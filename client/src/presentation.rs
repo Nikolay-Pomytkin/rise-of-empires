@@ -4,6 +4,7 @@
 //! Nothing in this module writes back into the simulation.
 
 use std::collections::{HashMap, HashSet};
+use std::f32::consts::FRAC_PI_4;
 
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
@@ -15,8 +16,7 @@ use shared::{
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{self, grid_to_screen, MAP_HALF};
-use crate::render::layers;
-use crate::render::SpriteAssets;
+use crate::render::{layers, team_index, ArtAssets, CitizenAnim};
 use crate::session::SimSession;
 
 #[derive(Resource, Clone)]
@@ -28,18 +28,27 @@ pub struct MapExtents {
 #[derive(Component)]
 pub struct SimVisual {
     pub sim_id: EntityId,
-    pub kind: EntityType,
-    pub size: Vec2,
+    /// Height above the ground point where clicks should be tested, in world px.
+    pub pick_offset: f32,
+}
+
+/// Per-citizen animation state, driven by observed movement and gathering.
+#[derive(Component)]
+struct CitizenVisual {
+    anim: CitizenAnim,
+    direction: usize,
+    clock: f32,
+    last_grid: Vec2,
+    still_for: f32,
+    team: usize,
 }
 
 #[derive(Component)]
-struct SelectionRing {
-    sim_id: EntityId,
-}
+struct SelectionRing;
 
 #[derive(Component)]
 struct HealthBar {
-    sim_id: EntityId,
+    width: f32,
 }
 
 #[derive(Component)]
@@ -50,6 +59,8 @@ struct VisualLink {
     root: Entity,
     ring: Entity,
     bar: Option<Entity>,
+    /// Height of the health bar above the ground point, in world px.
+    bar_height: f32,
 }
 
 #[derive(Resource, Default)]
@@ -79,6 +90,7 @@ fn spawn_terrain(
     mut commands: Commands,
     existing: Query<Entity, With<IsoTile>>,
     extents: Option<Res<MapExtents>>,
+    art: Option<Res<ArtAssets>>,
 ) {
     if !existing.is_empty() {
         return;
@@ -91,36 +103,30 @@ fn spawn_terrain(
         });
     }
 
-    let overlap = 1.04;
-    let scale = Vec3::new(
-        iso::TILE_W / std::f32::consts::SQRT_2 * overlap,
-        iso::TILE_H / std::f32::consts::SQRT_2 * overlap,
-        1.0,
-    );
-    let rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
-
     for x in -MAP_HALF..=MAP_HALF {
         for z in -MAP_HALF..=MAP_HALF {
             let screen = grid_to_screen(x as f32, z as f32);
-            let color = if x % 4 == 0 || z % 4 == 0 {
-                Color::srgb(0.16, 0.36, 0.14)
-            } else if ((x + z) & 1) == 0 {
-                Color::srgb(0.24, 0.50, 0.20)
-            } else {
-                Color::srgb(0.19, 0.43, 0.16)
+            let sprite = match art.as_deref() {
+                Some(art) => Sprite {
+                    image: art.terrain.image.clone(),
+                    texture_atlas: Some(TextureAtlas {
+                        layout: art.terrain.layout.clone(),
+                        index: art.terrain.index(x, z),
+                    }),
+                    custom_size: Some(art.terrain.cell_size),
+                    ..default()
+                },
+                // Plain diamonds if the art manifest failed to load.
+                None => Sprite {
+                    color: Color::srgb(0.24, 0.45, 0.19),
+                    custom_size: Some(Vec2::new(iso::TILE_W, iso::TILE_H)),
+                    ..default()
+                },
             };
             commands.spawn((
                 IsoTile,
-                Sprite {
-                    color,
-                    custom_size: Some(Vec2::ONE),
-                    ..default()
-                },
-                Transform {
-                    translation: screen.extend(layers::GROUND),
-                    rotation,
-                    scale,
-                },
+                sprite,
+                Transform::from_translation(screen.extend(layers::GROUND)),
             ));
         }
     }
@@ -151,17 +157,16 @@ fn teardown_match(
     *session = SimSession::default();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_presentation(
     mut commands: Commands,
+    time: Res<Time>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
-    assets: Option<Res<SpriteAssets>>,
+    art: Option<Res<ArtAssets>>,
     mut map: ResMut<VisualMap>,
-    mut roots: Query<(&SimVisual, &mut Transform, &mut Sprite)>,
-    mut rings: Query<
-        (&SelectionRing, &mut Transform, &mut Visibility, &mut Sprite),
-        Without<SimVisual>,
-    >,
+    mut roots: Query<(&mut Transform, &mut Sprite, Option<&mut CitizenVisual>), With<SimVisual>>,
+    mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
     mut bars: Query<
         (&HealthBar, &mut Transform, &mut Sprite),
         (Without<SimVisual>, Without<SelectionRing>),
@@ -171,6 +176,7 @@ fn sync_presentation(
         return;
     };
     let alpha = session.alpha.clamp(0.0, 1.0);
+    let dt = time.delta_secs();
     let mut alive = HashSet::new();
 
     for entity in &current.entities {
@@ -183,45 +189,39 @@ fn sync_presentation(
             .unwrap_or(current_grid);
         let shown = previous_grid.lerp(current_grid, alpha);
         let screen = grid_to_screen(shown.x, shown.y);
-        let z = layer_z(entity.entity_type, shown);
+        let z = depth(shown);
 
-        if let Some(link) = map.entities.get(&entity.id).copied() {
-            if let Ok((_, mut transform, mut sprite)) = roots.get_mut(link.root) {
-                transform.translation = screen.extend(z);
-                if matches!(entity.entity_type, EntityType::Unit(_)) {
-                    let delta = grid_to_screen(current_grid.x, current_grid.y)
-                        - grid_to_screen(previous_grid.x, previous_grid.y);
-                    if delta.x.abs() > 0.4 {
-                        sprite.flip_x = delta.x < 0.0;
-                    }
-                }
-            }
-            let selected = selection.selected.contains(&entity.id);
-            if let Ok((_, mut transform, mut visibility, _)) = rings.get_mut(link.ring) {
-                transform.translation = Vec3::new(screen.x, screen.y - 6.0, z - 0.05);
-                *visibility = if selected {
-                    Visibility::Visible
-                } else {
-                    Visibility::Hidden
-                };
-            }
-            if let Some(bar) = link.bar {
-                if let Ok((_, mut transform, mut sprite)) = bars.get_mut(bar) {
-                    let ratio = health_ratio(entity);
-                    let width = (visual_size(entity.entity_type).x * 0.8 * ratio).max(2.0);
-                    sprite.custom_size = Some(Vec2::new(width, 5.0));
-                    sprite.color = if ratio > 0.35 {
-                        Color::srgb(0.25, 0.85, 0.3)
-                    } else {
-                        Color::srgb(0.85, 0.25, 0.2)
-                    };
-                    let height = visual_size(entity.entity_type).y;
-                    transform.translation = Vec3::new(screen.x, screen.y + height + 8.0, z + 0.2);
-                }
-            }
-        } else {
-            let link = spawn_visual(&mut commands, assets.as_deref(), entity, shown, screen, z);
+        let Some(link) = map.entities.get(&entity.id).copied() else {
+            let link = spawn_visual(&mut commands, art.as_deref(), entity, shown, screen);
             map.entities.insert(entity.id, link);
+            continue;
+        };
+
+        if let Ok((mut transform, mut sprite, citizen)) = roots.get_mut(link.root) {
+            transform.translation = screen.extend(z);
+            if let (Some(mut citizen), Some(art)) = (citizen, art.as_deref()) {
+                animate_citizen(&mut citizen, &mut sprite, art, entity, current, shown, dt);
+            }
+        }
+        if let Ok((mut transform, mut visibility)) = rings.get_mut(link.ring) {
+            transform.translation = screen.extend(layers::GROUND_DECAL);
+            *visibility = if selection.selected.contains(&entity.id) {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+        }
+        if let Some(bar) = link.bar {
+            if let Ok((bar_info, mut transform, mut sprite)) = bars.get_mut(bar) {
+                let ratio = health_ratio(entity);
+                sprite.custom_size = Some(Vec2::new((bar_info.width * ratio).max(2.0), 4.0));
+                sprite.color = health_color(ratio);
+                transform.translation = Vec3::new(
+                    screen.x - bar_info.width * (1.0 - ratio) * 0.5,
+                    screen.y + link.bar_height,
+                    layers::OVERLAY,
+                );
+            }
         }
     }
 
@@ -242,71 +242,197 @@ fn sync_presentation(
     }
 }
 
+/// Pick the citizen's animation and facing from what the snapshot shows.
+fn animate_citizen(
+    citizen: &mut CitizenVisual,
+    sprite: &mut Sprite,
+    art: &ArtAssets,
+    entity: &EntitySnapshot,
+    snapshot: &shared::WorldSnapshot,
+    shown: Vec2,
+    dt: f32,
+) {
+    let step = shown - citizen.last_grid;
+    citizen.last_grid = shown;
+    if step.length_squared() > 1e-8 {
+        citizen.still_for = 0.0;
+        citizen.direction = direction_index(step, art.citizen.directions);
+    } else {
+        citizen.still_for += dt;
+    }
+    // Snapshots arrive at the sim rate, so a frame or two without movement
+    // is normal while walking. Only switch to idle after a short pause.
+    let moving = citizen.still_for < 0.15;
+
+    let gather_target = entity
+        .gatherer_state
+        .as_ref()
+        .filter(|gatherer| !gatherer.is_returning)
+        .and_then(|gatherer| gatherer.target_node)
+        .and_then(|node| grid_of(snapshot, node))
+        .filter(|node| node.distance(shown) < 1.8);
+
+    let anim = if moving {
+        CitizenAnim::Walk
+    } else if let Some(node) = gather_target {
+        citizen.direction = direction_index(node - shown, art.citizen.directions);
+        CitizenAnim::Gather
+    } else {
+        CitizenAnim::Idle
+    };
+    if anim != citizen.anim {
+        citizen.anim = anim;
+        citizen.clock = 0.0;
+    }
+    citizen.clock += dt;
+
+    let sheet = art.citizen.anim(anim);
+    let frame = (citizen.clock * sheet.fps) as usize % sheet.frames;
+    let image = sheet.image(citizen.team);
+    if sprite.image != image {
+        sprite.image = image;
+    }
+    sprite.texture_atlas = Some(TextureAtlas {
+        layout: sheet.layout.clone(),
+        index: citizen.direction * sheet.frames + frame,
+    });
+}
+
+/// Facing index for a grid-space vector: 0 = +x, counter-clockwise toward +z
+/// in 45 degree steps. Matches the order the art pipeline renders in.
+fn direction_index(v: Vec2, directions: usize) -> usize {
+    let steps = (v.y.atan2(v.x) / FRAC_PI_4).round() as i32;
+    steps.rem_euclid(directions as i32) as usize
+}
+
 fn spawn_visual(
     commands: &mut Commands,
-    assets: Option<&SpriteAssets>,
+    art: Option<&ArtAssets>,
     entity: &EntitySnapshot,
     grid: Vec2,
     screen: Vec2,
-    z: f32,
 ) -> VisualLink {
-    let size = visual_size(entity.entity_type);
-    let mut sprite = Sprite {
-        color: fallback_color(entity),
-        custom_size: Some(size),
-        ..default()
+    let team = team_index(entity.owner);
+    let footprint = footprint_px(entity.entity_type);
+    let position = screen.extend(depth(grid));
+
+    let citizen_art = art.filter(|_| entity.entity_type == EntityType::Unit(UnitType::Citizen));
+    let static_art = art.and_then(|art| art.for_entity(entity.entity_type, entity.id));
+
+    let (root, top) = if let Some(art) = citizen_art {
+        let sheet = art.citizen.anim(CitizenAnim::Idle);
+        let root = commands
+            .spawn((
+                SimVisual {
+                    sim_id: entity.id,
+                    pick_offset: 24.0,
+                },
+                CitizenVisual {
+                    anim: CitizenAnim::Idle,
+                    direction: 6,
+                    clock: 0.0,
+                    last_grid: grid,
+                    still_for: 1.0,
+                    team,
+                },
+                Sprite {
+                    image: sheet.image(team),
+                    texture_atlas: Some(TextureAtlas {
+                        layout: sheet.layout.clone(),
+                        index: 6 * sheet.frames,
+                    }),
+                    custom_size: Some(art.citizen.size),
+                    ..default()
+                },
+                art.citizen.anchor,
+                Transform::from_translation(position),
+            ))
+            .id();
+        (root, 58.0)
+    } else if let Some(sprite) = static_art {
+        let top = sprite.top();
+        let root = commands
+            .spawn((
+                SimVisual {
+                    sim_id: entity.id,
+                    pick_offset: top * 0.4,
+                },
+                Sprite {
+                    image: sprite.image(team),
+                    custom_size: Some(sprite.size),
+                    ..default()
+                },
+                sprite.anchor,
+                Transform::from_translation(position),
+            ))
+            .id();
+        (root, top)
+    } else {
+        // No art yet (soldiers): a team-coloured placeholder block.
+        let size = Vec2::new(26.0, 44.0);
+        let root = commands
+            .spawn((
+                SimVisual {
+                    sim_id: entity.id,
+                    pick_offset: size.y * 0.5,
+                },
+                Sprite {
+                    color: placeholder_color(entity.owner),
+                    custom_size: Some(size),
+                    ..default()
+                },
+                Anchor::BOTTOM_CENTER,
+                Transform::from_translation(position),
+            ))
+            .id();
+        (root, size.y)
     };
-    if let Some(image) = assets.and_then(|assets| texture_for(assets, entity.entity_type)) {
-        sprite.image = image;
-        sprite.color = Color::WHITE;
-    }
 
-    let root = commands
-        .spawn((
-            SimVisual {
-                sim_id: entity.id,
-                kind: entity.entity_type,
-                size,
-            },
-            sprite,
-            Anchor::BOTTOM_CENTER,
-            Transform::from_xyz(screen.x, screen.y, z),
-        ))
-        .id();
-
+    let ring_sprite = match art.and_then(|art| art.sprite("selection_ring")) {
+        Some(ring) => Sprite {
+            image: ring.image(0),
+            color: Color::srgba(0.98, 0.86, 0.5, 0.95),
+            custom_size: Some(Vec2::new(footprint, footprint * 0.5)),
+            ..default()
+        },
+        None => Sprite {
+            color: Color::srgba(0.98, 0.86, 0.5, 0.6),
+            custom_size: Some(Vec2::new(footprint, 6.0)),
+            ..default()
+        },
+    };
     let ring = commands
         .spawn((
-            SelectionRing { sim_id: entity.id },
-            Sprite {
-                color: Color::srgba(0.35, 0.95, 0.4, 0.9),
-                custom_size: Some(Vec2::new(size.x * 0.9, 14.0)),
-                ..default()
-            },
-            Transform::from_xyz(screen.x, screen.y - 6.0, z - 0.05),
+            SelectionRing,
+            ring_sprite,
+            Transform::from_translation(screen.extend(layers::GROUND_DECAL)),
             Visibility::Hidden,
         ))
         .id();
 
-    let bar = entity.health.map(|(current, max)| {
-        let ratio = if max == 0 {
-            0.0
-        } else {
-            current as f32 / max as f32
-        };
+    let bar_height = top + 6.0;
+    let bar = entity.health.map(|_| {
+        let width = (footprint * 0.7).clamp(28.0, 90.0);
+        let ratio = health_ratio(entity);
         commands
             .spawn((
-                HealthBar { sim_id: entity.id },
+                HealthBar { width },
                 Sprite {
-                    color: Color::srgb(0.25, 0.85, 0.3),
-                    custom_size: Some(Vec2::new((size.x * 0.8 * ratio).max(2.0), 5.0)),
+                    color: health_color(ratio),
+                    custom_size: Some(Vec2::new((width * ratio).max(2.0), 4.0)),
                     ..default()
                 },
-                Transform::from_xyz(screen.x, screen.y + size.y + 8.0, z + 0.2),
+                Transform::from_xyz(screen.x, screen.y + bar_height, layers::OVERLAY),
             ))
             .id()
     });
 
-    VisualLink { root, ring, bar }
+    VisualLink {
+        root,
+        ring,
+        bar,
+        bar_height,
+    }
 }
 
 fn grid_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<Vec2> {
@@ -324,51 +450,56 @@ fn health_ratio(entity: &EntitySnapshot) -> f32 {
     }
 }
 
-fn layer_z(kind: EntityType, grid: Vec2) -> f32 {
-    let base = match kind {
-        EntityType::ResourceNode(_) => layers::RESOURCES,
-        EntityType::Building(_) => layers::BUILDINGS,
-        EntityType::Unit(_) => layers::UNITS_BASE,
-    };
-    base + (grid.x + grid.y) * 0.02
-}
-
-fn visual_size(kind: EntityType) -> Vec2 {
-    match kind {
-        EntityType::Unit(UnitType::Citizen) => Vec2::new(48.0, 64.0),
-        EntityType::Unit(UnitType::Soldier) => Vec2::new(52.0, 68.0),
-        EntityType::Building(BuildingType::TownCenter) => Vec2::new(128.0, 112.0),
-        EntityType::Building(BuildingType::Barracks) => Vec2::new(96.0, 84.0),
-        EntityType::ResourceNode(ResourceType::Wood) => Vec2::new(56.0, 78.0),
-        EntityType::ResourceNode(ResourceType::Food) => Vec2::new(42.0, 42.0),
-        EntityType::ResourceNode(ResourceType::Gold) => Vec2::new(64.0, 48.0),
-        EntityType::ResourceNode(ResourceType::Stone) => Vec2::new(64.0, 48.0),
+fn health_color(ratio: f32) -> Color {
+    if ratio > 0.35 {
+        Color::srgb(0.55, 0.8, 0.5)
+    } else {
+        Color::srgb(0.85, 0.42, 0.33)
     }
 }
 
-fn fallback_color(entity: &EntitySnapshot) -> Color {
-    match entity.entity_type {
-        EntityType::ResourceNode(ResourceType::Wood) => Color::srgb(0.13, 0.42, 0.16),
-        EntityType::ResourceNode(ResourceType::Food) => Color::srgb(0.72, 0.18, 0.22),
-        EntityType::ResourceNode(ResourceType::Gold) => Color::srgb(0.86, 0.72, 0.22),
-        EntityType::ResourceNode(ResourceType::Stone) => Color::srgb(0.55, 0.56, 0.6),
-        _ => match entity.owner {
-            Some(PlayerId::PLAYER_1) => Color::srgb(0.25, 0.48, 0.9),
-            Some(PlayerId::PLAYER_2) => Color::srgb(0.86, 0.28, 0.22),
-            _ => Color::srgb(0.6, 0.6, 0.62),
-        },
+/// One depth order for every object: further back (higher x + z) draws first.
+fn depth(grid: Vec2) -> f32 {
+    layers::OBJECTS - (grid.x + grid.y) * layers::DEPTH_PER_TILE
+}
+
+/// Selection ring width in world pixels, roughly the object's footprint.
+fn footprint_px(kind: EntityType) -> f32 {
+    match kind {
+        EntityType::Unit(_) => 40.0,
+        EntityType::Building(BuildingType::TownCenter) => 200.0,
+        EntityType::Building(BuildingType::Barracks) => 165.0,
+        EntityType::ResourceNode(ResourceType::Wood) => 56.0,
+        EntityType::ResourceNode(ResourceType::Food) => 60.0,
+        EntityType::ResourceNode(ResourceType::Gold | ResourceType::Stone) => 120.0,
     }
 }
 
-fn texture_for(assets: &SpriteAssets, kind: EntityType) -> Option<Handle<Image>> {
-    match kind {
-        EntityType::Unit(UnitType::Citizen) => assets.citizen.clone(),
-        EntityType::Unit(UnitType::Soldier) => assets.soldier.clone(),
-        EntityType::Building(BuildingType::TownCenter) => assets.town_center.clone(),
-        EntityType::Building(BuildingType::Barracks) => assets.barracks.clone(),
-        EntityType::ResourceNode(ResourceType::Wood) => assets.tree.clone(),
-        EntityType::ResourceNode(ResourceType::Food) => assets.berry_bush.clone(),
-        EntityType::ResourceNode(ResourceType::Gold) => assets.gold_mine.clone(),
-        EntityType::ResourceNode(ResourceType::Stone) => assets.stone_quarry.clone(),
+fn placeholder_color(owner: Option<PlayerId>) -> Color {
+    match owner {
+        Some(PlayerId::PLAYER_1) => Color::srgb(0.3, 0.46, 0.78),
+        Some(PlayerId::PLAYER_2) => Color::srgb(0.78, 0.3, 0.24),
+        _ => Color::srgb(0.6, 0.6, 0.62),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direction_index_matches_render_order() {
+        assert_eq!(direction_index(Vec2::new(1.0, 0.0), 8), 0);
+        assert_eq!(direction_index(Vec2::new(1.0, 1.0), 8), 1);
+        assert_eq!(direction_index(Vec2::new(0.0, 1.0), 8), 2);
+        assert_eq!(direction_index(Vec2::new(-1.0, 0.0), 8), 4);
+        assert_eq!(direction_index(Vec2::new(0.0, -1.0), 8), 6);
+        assert_eq!(direction_index(Vec2::new(1.0, -1.0), 8), 7);
+    }
+
+    #[test]
+    fn closer_objects_draw_in_front() {
+        // Lower x + z is closer to the camera, so it must have the higher z.
+        assert!(depth(Vec2::new(0.0, 0.0)) > depth(Vec2::new(1.0, 1.0)));
     }
 }

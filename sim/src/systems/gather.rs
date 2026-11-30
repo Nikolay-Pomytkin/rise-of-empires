@@ -65,6 +65,11 @@ pub fn gather_system(
 
             match update {
                 GathererUpdate::SetState(state) => {
+                    // Work happens in range of the node or drop-off; stop walking
+                    // instead of continuing to its centre.
+                    if matches!(state, GathererState::Gathering | GathererState::Depositing) {
+                        commands.entity(entity).remove::<MoveTarget>();
+                    }
                     gatherer.state = state;
                 }
                 GathererUpdate::MoveTo(x, z) => {

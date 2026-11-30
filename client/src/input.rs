@@ -306,7 +306,7 @@ fn pick_closest(
         if !owned(snapshot, visual.sim_id, player) || !selectable_kind(snapshot, visual.sim_id) {
             continue;
         }
-        let point = transform.translation.truncate();
+        let point = transform.translation.truncate() + Vec2::Y * visual.pick_offset;
         let distance = point.distance(world);
         if distance <= radius && best.map(|(_, best_d)| distance < best_d).unwrap_or(true) {
             best = Some((visual.sim_id, distance));
@@ -338,7 +338,8 @@ fn pick_kind(
         if !pred(kind) {
             continue;
         }
-        let distance = transform.translation.truncate().distance(world);
+        let point = transform.translation.truncate() + Vec2::Y * visual.pick_offset;
+        let distance = point.distance(world);
         if distance <= radius && best.map(|(_, best_d)| distance < best_d).unwrap_or(true) {
             best = Some((visual.sim_id, distance));
         }

@@ -477,3 +477,48 @@ fn shared_node_gathering_is_repeatable() {
         "the citizens should have delivered wood"
     );
 }
+
+#[test]
+fn gatherers_work_from_range_instead_of_walking_into_targets() {
+    let mut runtime = SimRuntime::init(20, 3);
+    let layout = runtime.bootstrap_skirmish();
+    let citizen = layout.citizens[0];
+    runtime.capture_snapshot();
+    let snapshot = runtime.get_snapshot().unwrap();
+    let node = position_of(snapshot, layout.wood[0]);
+    let town_center = position_of(snapshot, layout.town_center);
+
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Gather {
+            entities: vec![citizen],
+            node: layout.wood[0],
+        },
+    )]);
+
+    let flat = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let (mut closest_node, mut closest_town_center) = (f32::MAX, f32::MAX);
+    let mut deposited = false;
+    for _ in 0..1200 {
+        runtime.step();
+        let snapshot = runtime.get_snapshot().unwrap();
+        let pos = position_of(snapshot, citizen);
+        closest_node = closest_node.min(flat(pos, node));
+        closest_town_center = closest_town_center.min(flat(pos, town_center));
+        let player = snapshot
+            .players
+            .iter()
+            .find(|p| p.id == PlayerId::PLAYER_1)
+            .unwrap();
+        deposited |= player.resources.wood > 200;
+    }
+
+    assert!(deposited, "the citizen should complete a gather cycle");
+    assert!(closest_node > 1.0, "walked into the tree: {closest_node}");
+    assert!(
+        closest_town_center > 1.4,
+        "walked into the town center: {closest_town_center}"
+    );
+}
