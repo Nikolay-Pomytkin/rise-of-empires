@@ -65,6 +65,15 @@ impl SimRng {
         self.reset();
     }
 
+    /// Two values derived from the current generator state, without advancing it.
+    ///
+    /// Used by the state hash so runs that consumed a different amount of
+    /// randomness are told apart.
+    pub fn fingerprint(&self) -> [u64; 2] {
+        let mut probe = self.rng.clone();
+        [probe.random(), probe.random()]
+    }
+
     /// Generate a random f32 in [0, 1)
     pub fn random(&mut self) -> f32 {
         self.rng.random()

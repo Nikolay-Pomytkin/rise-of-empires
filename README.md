@@ -111,9 +111,9 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 ### Units
 
-1. Add the variant to `shared/src/commands.rs` (`UnitType`)
-2. Add the definition to `client/assets/data/units.roe`
-3. Spawn it from `sim/src/systems/production.rs`
+1. Add the variant to `shared/src/commands.rs` (`UnitType` and `UnitType::ALL`)
+2. Add exactly one definition for it to `assets/data/units.roe` (the sim reads all unit stats from there)
+3. Give it its marker components in `spawn_unit` in `sim/src/systems/production.rs`
 4. Map the sprite in `client/src/presentation.rs`
 
 ### Buildings
@@ -124,7 +124,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 ### Technologies
 
-Edit `client/assets/data/techs.roe`. Effects go through the modifier system.
+Edit `assets/data/techs.roe`. Effects go through the modifier system.
 
 ## Limits
 

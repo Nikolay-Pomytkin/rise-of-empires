@@ -6,8 +6,13 @@ use std::collections::HashMap;
 
 use crate::data::{TechEffect, TechTree, UnitDefs};
 
-/// Resource holding all game data loaded from RON files
-#[derive(Resource)]
+/// Unit stats, embedded at compile time so native and WASM builds agree.
+const UNITS_ROE: &str = include_str!("../../../assets/data/units.roe");
+/// Ages and technologies, embedded at compile time.
+const TECHS_ROE: &str = include_str!("../../../assets/data/techs.roe");
+
+/// Resource holding all game data loaded from `.roe` files
+#[derive(Resource, Debug, Clone)]
 pub struct GameData {
     pub tech_tree: TechTree,
     pub unit_defs: UnitDefs,
@@ -15,22 +20,28 @@ pub struct GameData {
 
 impl Default for GameData {
     fn default() -> Self {
-        Self {
-            tech_tree: TechTree::default(),
-            unit_defs: UnitDefs::default(),
-        }
+        Self::embedded()
     }
 }
 
 impl GameData {
-    /// Load game data from RON strings
-    pub fn load(tech_ron: &str, units_ron: &str) -> Result<Self, ron::error::SpannedError> {
-        let tech_tree: TechTree = ron::from_str(tech_ron)?;
-        let unit_defs: UnitDefs = ron::from_str(units_ron)?;
+    /// Load and validate game data from RON strings
+    pub fn load(tech_ron: &str, units_ron: &str) -> Result<Self, String> {
+        let tech_tree = TechTree::from_ron(tech_ron).map_err(|err| format!("techs: {err}"))?;
+        let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
         Ok(Self {
             tech_tree,
             unit_defs,
         })
+    }
+
+    /// The data files compiled into this build.
+    ///
+    /// Panics if they do not parse. They are part of the binary, and
+    /// `embedded_data_loads` in this module keeps them valid in CI.
+    pub fn embedded() -> Self {
+        Self::load(TECHS_ROE, UNITS_ROE)
+            .unwrap_or_else(|err| panic!("embedded game data is invalid: {err}"))
     }
 }
 
@@ -128,5 +139,21 @@ impl Modifiers {
     /// Get effective carry capacity (base + bonus)
     pub fn effective_carry_capacity(&self, base: u32) -> u32 {
         (base as i32 + self.carry_capacity_bonus).max(1) as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::UnitType;
+
+    #[test]
+    fn embedded_data_loads() {
+        let data = GameData::load(TECHS_ROE, UNITS_ROE).expect("embedded .roe files parse");
+        for unit_type in UnitType::ALL {
+            assert!(data.unit_defs.for_type(unit_type).is_some());
+        }
+        assert!(data.tech_tree.get_age("dark_age").is_some());
+        assert!(data.tech_tree.get_tech("loom").is_some());
     }
 }

@@ -291,3 +291,189 @@ fn queue_unit_respects_population_cap() {
     // The rejected third villager is not charged.
     assert_eq!(player_one(snapshot).resources.food, 100);
 }
+
+fn move_to(tick: u64, unit: EntityId, target_x: f32, target_z: f32) -> StampedCommand {
+    StampedCommand::new(
+        tick,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Move {
+            entities: vec![unit],
+            target_x,
+            target_z,
+        },
+    )
+}
+
+#[test]
+fn unit_stats_come_from_the_data_file() {
+    let data = GameData::embedded();
+    let militia = data
+        .unit_defs
+        .for_type(UnitType::Soldier)
+        .expect("soldier def");
+    let cost: ResourceBundle = militia.cost.clone().into();
+
+    let mut runtime = SimRuntime::init(20, 12345);
+    let layout = runtime.bootstrap_skirmish();
+    runtime
+        .sim_world_mut()
+        .get_player_mut(PlayerId::PLAYER_1)
+        .expect("player 1")
+        .resources = ResourceBundle::new(500, 500, 500, 500);
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::QueueUnit {
+            building: layout.town_center,
+            unit_type: UnitType::Soldier,
+        },
+    )]);
+
+    runtime.step();
+    let snapshot = runtime.get_snapshot().expect("snapshot");
+    let queue = snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == layout.town_center)
+        .and_then(|entity| entity.production_queue.as_ref())
+        .expect("town center queue");
+    assert_eq!(queue.items[0].total_ticks, militia.train_time_ticks);
+    assert_eq!(player_one(snapshot).resources.food, 500 - cost.food);
+    assert_eq!(player_one(snapshot).resources.gold, 500 - cost.gold);
+
+    for _ in 0..militia.train_time_ticks {
+        runtime.step();
+    }
+    let snapshot = runtime.get_snapshot().expect("snapshot");
+    let soldier = snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.entity_type == EntityType::Unit(UnitType::Soldier))
+        .expect("the soldier spawned when its train time elapsed");
+    assert_eq!(soldier.health, Some((militia.hp, militia.hp)));
+    assert_eq!(player_one(snapshot).population, 3 + militia.population);
+}
+
+#[test]
+fn non_finite_move_target_is_ignored() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut runtime = SimRuntime::init(20, 1);
+        let layout = runtime.bootstrap_skirmish();
+        let villager = layout.villagers[0];
+        runtime.capture_snapshot();
+        let start = position_of(runtime.get_snapshot().unwrap(), villager);
+
+        runtime.enqueue_commands(vec![move_to(1, villager, bad, 0.0)]);
+        for _ in 0..10 {
+            runtime.step();
+        }
+
+        let end = position_of(runtime.get_snapshot().unwrap(), villager);
+        assert_eq!(start, end, "target {bad} moved the unit");
+    }
+}
+
+#[test]
+fn move_target_is_clamped_to_the_world() {
+    let mut runtime = SimRuntime::init(20, 1);
+    let layout = runtime.bootstrap_skirmish();
+    let villager = layout.villagers[0];
+
+    runtime.enqueue_commands(vec![move_to(1, villager, 1.0e9, -1.0e9)]);
+    for _ in 0..600 {
+        runtime.step();
+    }
+
+    let end = position_of(runtime.get_snapshot().unwrap(), villager);
+    // Movement stops within its arrival threshold of the clamped corner.
+    assert!(
+        end[0] <= WORLD_HALF_EXTENT && end[0] > WORLD_HALF_EXTENT - 0.2,
+        "{end:?}"
+    );
+    assert!(
+        end[2] >= -WORLD_HALF_EXTENT && end[2] < -WORLD_HALF_EXTENT + 0.2,
+        "{end:?}"
+    );
+}
+
+#[test]
+fn command_for_a_past_tick_does_not_run() {
+    let mut runtime = SimRuntime::init(20, 1);
+    let layout = runtime.bootstrap_skirmish();
+    let villager = layout.villagers[0];
+    for _ in 0..5 {
+        runtime.step();
+    }
+    let start = position_of(runtime.get_snapshot().unwrap(), villager);
+
+    runtime.enqueue_commands(vec![move_to(2, villager, start[0] + 5.0, start[2])]);
+    for _ in 0..10 {
+        runtime.step();
+    }
+
+    let end = position_of(runtime.get_snapshot().unwrap(), villager);
+    assert_eq!(start, end);
+}
+
+/// Two runs whose rendered state is still identical, but whose units are
+/// headed to different places, must already hash differently.
+#[test]
+fn hash_sees_state_the_snapshot_does_not_render() {
+    let run = |distance: f32| {
+        let mut runtime = SimRuntime::init(20, 1);
+        let layout = runtime.bootstrap_skirmish();
+        let villager = layout.villagers[0];
+        runtime.capture_snapshot();
+        let start = position_of(runtime.get_snapshot().unwrap(), villager);
+        runtime.enqueue_commands(vec![move_to(1, villager, start[0] + distance, start[2])]);
+        for _ in 0..5 {
+            runtime.step();
+        }
+        runtime.get_snapshot().unwrap().clone()
+    };
+
+    let near = run(5.0);
+    let far = run(10.0);
+    assert_eq!(
+        ron::ser::to_string(&near.entities).unwrap(),
+        ron::ser::to_string(&far.entities).unwrap(),
+        "both units have walked the same distance so far"
+    );
+    assert_ne!(near.sim_digest, far.sim_digest);
+    assert_ne!(near.compute_hash(), far.compute_hash());
+}
+
+/// Villagers competing for one node settle the same way on every run.
+#[test]
+fn shared_node_gathering_is_repeatable() {
+    let run = || {
+        let mut runtime = SimRuntime::init(20, 5);
+        let layout = runtime.bootstrap_skirmish();
+        runtime.enqueue_commands(vec![StampedCommand::new(
+            1,
+            PlayerId::PLAYER_1,
+            0,
+            GameCommand::Gather {
+                entities: layout.villagers.clone(),
+                node: layout.wood[0],
+            },
+        )]);
+        let mut hashes = Vec::new();
+        for _ in 0..1200 {
+            runtime.step();
+            hashes.push(runtime.get_snapshot().unwrap().compute_hash());
+        }
+        let snapshot = runtime.get_snapshot().unwrap().clone();
+        (hashes, snapshot)
+    };
+
+    let (first, snapshot) = run();
+    let (second, _) = run();
+    assert_eq!(first, second);
+    assert!(
+        player_one(&snapshot).resources.wood > 200,
+        "the villagers should have delivered wood"
+    );
+}

@@ -120,20 +120,66 @@ fn test_command_buffer_multi_tick() {
     assert!(buffer.is_empty());
 }
 
-/// Test that late commands (tick already passed) are still processed
+/// A command whose tick has already run is dropped, never run late.
 #[test]
-fn test_late_commands() {
+fn test_late_commands_are_dropped() {
     let mut buffer = CommandBuffer::default();
 
-    // Add command for tick 5
     buffer.push_command(
         5,
         PlayerId::PLAYER_1,
         GameCommand::Stop { entities: vec![] },
     );
+    buffer.push_command(
+        10,
+        PlayerId::PLAYER_1,
+        GameCommand::Stop { entities: vec![] },
+    );
+    buffer.push_command(
+        11,
+        PlayerId::PLAYER_1,
+        GameCommand::Stop { entities: vec![] },
+    );
 
-    // Drain for tick 10 (command is late but should still be included)
     let commands = buffer.drain_for_tick(10);
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].tick, 5);
+    assert_eq!(commands[0].tick, 10);
+    assert_eq!(buffer.dropped_late(), 1);
+    // The tick 11 command is still waiting.
+    assert_eq!(buffer.len(), 1);
+}
+
+/// Commands that collide on (tick, player, sequence) come out in the same
+/// order whichever one arrived first.
+#[test]
+fn test_colliding_commands_ignore_arrival_order() {
+    let near = StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Move {
+            entities: vec![EntityId::new(2)],
+            target_x: 1.0,
+            target_z: 0.0,
+        },
+    );
+    let far = StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Move {
+            entities: vec![EntityId::new(2)],
+            target_x: 9.0,
+            target_z: 0.0,
+        },
+    );
+
+    let drained = |first: &StampedCommand, second: &StampedCommand| {
+        let mut buffer = CommandBuffer::default();
+        buffer.push(first.clone());
+        buffer.push(second.clone());
+        ron::ser::to_string(&buffer.drain_for_tick(1)).unwrap()
+    };
+
+    assert_eq!(drained(&near, &far), drained(&far, &near));
 }

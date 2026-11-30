@@ -15,13 +15,8 @@ pub enum UnitType {
 }
 
 impl UnitType {
-    /// Get the population cost for this unit type
-    pub fn population_cost(&self) -> u32 {
-        match self {
-            UnitType::Villager => 1,
-            UnitType::Soldier => 1,
-        }
-    }
+    /// Every unit type. Unit data must define each of these exactly once.
+    pub const ALL: [UnitType; 2] = [UnitType::Villager, UnitType::Soldier];
 }
 
 /// Types of buildings that can be constructed

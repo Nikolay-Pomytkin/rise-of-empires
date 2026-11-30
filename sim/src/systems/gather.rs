@@ -33,7 +33,7 @@ pub fn gather_system(
     >,
 ) {
     // Collect gatherer updates to avoid borrow conflicts
-    let mut gatherer_updates: Vec<(Entity, GathererUpdate)> = Vec::new();
+    let mut gatherer_updates: Vec<(shared::EntityId, Entity, GathererUpdate)> = Vec::new();
 
     for (entity, sim_entity, owner, pos, gatherer, unit) in gatherers.iter() {
         // Get player modifiers for gather rate
@@ -51,12 +51,15 @@ pub fn gather_system(
             &drop_offs,
         );
         if let Some(update) = update {
-            gatherer_updates.push((entity, update));
+            gatherer_updates.push((sim_entity.id, entity, update));
         }
     }
 
-    // Apply updates
-    for (entity, update) in gatherer_updates {
+    // Apply in sim-id order. Gatherers sharing a node compete for what is
+    // left in it, so the order must not depend on ECS storage layout.
+    gatherer_updates.sort_by_key(|(sim_id, _, _)| *sim_id);
+
+    for (_, entity, update) in gatherer_updates {
         if let Ok((_, _sim_entity, owner, _pos, mut gatherer, _)) = gatherers.get_mut(entity) {
             let modifiers = player_modifiers.get(owner.player_id);
 
@@ -218,7 +221,11 @@ fn process_gatherer(
                 }
 
                 let distance = pos.distance_xz(drop_pos);
-                if distance < nearest_distance {
+                // Equidistant drop-offs resolve to the lowest id.
+                let closer = distance < nearest_distance
+                    || (distance == nearest_distance
+                        && nearest_drop_off.is_some_and(|(id, ..)| drop_sim.id < id));
+                if closer {
                     nearest_distance = distance;
                     nearest_drop_off = Some((drop_sim.id, drop_pos.x, drop_pos.z, distance));
                 }
