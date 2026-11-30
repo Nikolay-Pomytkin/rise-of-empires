@@ -3,6 +3,8 @@
 use bevy_ecs::prelude::*;
 use shared::{BuildingType, ResourceBundle, UnitType};
 
+use crate::data::UnitDef;
+
 /// Marker component for building entities
 #[derive(Component, Clone, Debug)]
 pub struct Building {
@@ -94,26 +96,20 @@ impl ProductionQueue {
 pub struct ProductionItem {
     pub unit_type: UnitType,
     pub cost: ResourceBundle,
+    /// Population the unit takes once it spawns
+    pub population: u32,
     pub ticks_remaining: u32,
     pub total_ticks: u32,
 }
 
 impl ProductionItem {
-    pub fn villager() -> Self {
+    pub fn from_def(def: &UnitDef) -> Self {
         Self {
-            unit_type: UnitType::Villager,
-            cost: ResourceBundle::new(50, 0, 0, 0),
-            ticks_remaining: 50, // 2.5 seconds at 20 Hz
-            total_ticks: 50,
-        }
-    }
-
-    pub fn soldier() -> Self {
-        Self {
-            unit_type: UnitType::Soldier,
-            cost: ResourceBundle::new(60, 0, 20, 0),
-            ticks_remaining: 60, // 3 seconds at 20 Hz
-            total_ticks: 60,
+            unit_type: def.unit_type,
+            cost: def.cost.clone().into(),
+            population: def.population,
+            ticks_remaining: def.train_time_ticks,
+            total_ticks: def.train_time_ticks,
         }
     }
 

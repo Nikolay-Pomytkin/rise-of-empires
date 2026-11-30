@@ -1,5 +1,9 @@
 // Unit Definitions for Rise RTS
-// This file defines all unit types using RON format
+// This file defines all unit types using RON format.
+//
+// The sim embeds this file and treats it as the only source of unit stats.
+// There must be exactly one definition per `UnitType` variant in
+// `shared/src/commands.rs`; loading fails otherwise.
 
 UnitDefs(
     units: [
@@ -13,6 +17,7 @@ UnitDefs(
             speed: 2.0,
             attack: 3,
             attack_range: 0.5,
+            attack_cooldown_ticks: 30,
             armor: 0,
             population: 1,
         ),
@@ -26,22 +31,9 @@ UnitDefs(
             speed: 2.0,
             attack: 4,
             attack_range: 0.5,
+            attack_cooldown_ticks: 20,
             armor: 0,
-            population: 1,
-        ),
-        (
-            id: "man_at_arms",
-            name: "Man-at-Arms",
-            unit_type: Soldier,
-            cost: (food: 60, wood: 0, gold: 20, stone: 0),
-            train_time_ticks: 42,
-            hp: 45,
-            speed: 2.0,
-            attack: 6,
-            attack_range: 0.5,
-            armor: 1,
             population: 1,
         ),
     ],
 )
-

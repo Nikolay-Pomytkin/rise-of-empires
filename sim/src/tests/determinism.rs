@@ -171,6 +171,7 @@ fn test_snapshot_hash_consistency() {
             current_age: AgeId::new("dark_age"),
             researched_techs: vec![],
         }],
+        sim_digest: 0,
     };
 
     let snapshot2 = snapshot1.clone();
@@ -198,6 +199,7 @@ fn test_snapshot_hash_different() {
             current_age: AgeId::new("dark_age"),
             researched_techs: vec![],
         }],
+        sim_digest: 0,
     };
 
     let mut snapshot2 = snapshot1.clone();
@@ -254,3 +256,126 @@ fn test_tick_scheduler() {
     assert_eq!(scheduler.ticks_to_seconds(20), 1.0);
     assert_eq!(scheduler.seconds_to_ticks(1.0), 20);
 }
+
+fn full_snapshot() -> WorldSnapshot {
+    WorldSnapshot {
+        tick: 7,
+        entities: vec![
+            EntitySnapshot {
+                id: EntityId::new(1),
+                entity_type: EntityType::Unit(UnitType::Villager),
+                position: [1.0, 0.0, 2.0],
+                owner: Some(PlayerId::PLAYER_1),
+                health: Some((25, 25)),
+                selected_by: vec![],
+                gatherer_state: Some(shared::GathererState {
+                    target_node: Some(EntityId::new(3)),
+                    carrying: ResourceType::Food,
+                    carry_amount: 4,
+                    carry_capacity: 10,
+                    is_returning: false,
+                }),
+                production_queue: None,
+                resource_remaining: None,
+            },
+            EntitySnapshot {
+                id: EntityId::new(2),
+                entity_type: EntityType::Building(BuildingType::TownCenter),
+                position: [0.0, 0.0, 0.0],
+                owner: Some(PlayerId::PLAYER_1),
+                health: Some((2400, 2400)),
+                selected_by: vec![],
+                gatherer_state: None,
+                production_queue: Some(ProductionQueueState {
+                    items: vec![QueueItem {
+                        unit_type: UnitType::Villager,
+                        ticks_remaining: 10,
+                        total_ticks: 50,
+                    }],
+                }),
+                resource_remaining: None,
+            },
+        ],
+        players: vec![PlayerSnapshot {
+            id: PlayerId::PLAYER_1,
+            resources: ResourceBundle::new(200, 200, 0, 0),
+            population: 1,
+            population_cap: 5,
+            current_age: AgeId::new("dark_age"),
+            researched_techs: vec!["loom".to_string()],
+        }],
+        sim_digest: 0,
+    }
+}
+
+/// Every field a desync could hide in must move the hash.
+#[test]
+fn hash_covers_every_snapshot_field() {
+    type Edit = fn(&mut WorldSnapshot);
+    let edits: [(&str, Edit); 17] = [
+        ("tick", |s| s.tick += 1),
+        ("entity type", |s| {
+            s.entities[0].entity_type = EntityType::Unit(UnitType::Soldier)
+        }),
+        ("tiny position change", |s| {
+            s.entities[0].position[0] += 1e-5
+        }),
+        ("owner", |s| s.entities[0].owner = Some(PlayerId::PLAYER_2)),
+        ("health", |s| s.entities[0].health = Some((24, 25))),
+        ("selection", |s| {
+            s.entities[0].selected_by.push(PlayerId::PLAYER_1)
+        }),
+        ("gather target", |s| {
+            s.entities[0].gatherer_state.as_mut().unwrap().target_node = Some(EntityId::new(4))
+        }),
+        ("carried resource", |s| {
+            s.entities[0].gatherer_state.as_mut().unwrap().carrying = ResourceType::Wood
+        }),
+        ("carry amount", |s| {
+            s.entities[0].gatherer_state.as_mut().unwrap().carry_amount += 1
+        }),
+        ("returning flag", |s| {
+            s.entities[0].gatherer_state.as_mut().unwrap().is_returning = true
+        }),
+        ("queue progress", |s| {
+            s.entities[1].production_queue.as_mut().unwrap().items[0].ticks_remaining -= 1
+        }),
+        ("queued unit type", |s| {
+            s.entities[1].production_queue.as_mut().unwrap().items[0].unit_type = UnitType::Soldier
+        }),
+        ("queue length", |s| {
+            s.entities[1]
+                .production_queue
+                .as_mut()
+                .unwrap()
+                .items
+                .clear()
+        }),
+        ("population cap", |s| s.players[0].population_cap += 5),
+        ("age", |s| {
+            s.players[0].current_age = AgeId::new("feudal_age")
+        }),
+        ("techs", |s| s.players[0].researched_techs.clear()),
+        ("hidden sim state", |s| s.sim_digest ^= 1),
+    ];
+
+    let base = full_snapshot();
+    for (what, edit) in edits {
+        let mut changed = base.clone();
+        edit(&mut changed);
+        assert_ne!(
+            base.compute_hash(),
+            changed.compute_hash(),
+            "hash ignores {what}"
+        );
+    }
+}
+
+/// The hash is part of committed replay files, so its value must not drift
+/// between platforms or releases without the replays being regenerated.
+#[test]
+fn hash_value_is_pinned() {
+    assert_eq!(WorldSnapshot::new(0).compute_hash(), EMPTY_SNAPSHOT_HASH);
+}
+
+const EMPTY_SNAPSHOT_HASH: u64 = 901300984310592933;

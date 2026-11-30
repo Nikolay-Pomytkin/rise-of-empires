@@ -3,6 +3,8 @@
 use bevy_ecs::prelude::*;
 use shared::UnitType;
 
+use crate::data::UnitDef;
+
 /// Marker component for unit entities
 #[derive(Component, Clone, Debug)]
 pub struct Unit {
@@ -12,17 +14,10 @@ pub struct Unit {
 }
 
 impl Unit {
-    pub fn villager() -> Self {
+    pub fn from_def(def: &UnitDef) -> Self {
         Self {
-            unit_type: UnitType::Villager,
-            move_speed: 2.0,
-        }
-    }
-
-    pub fn soldier() -> Self {
-        Self {
-            unit_type: UnitType::Soldier,
-            move_speed: 2.5,
+            unit_type: def.unit_type,
+            move_speed: def.speed,
         }
     }
 }

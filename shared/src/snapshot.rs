@@ -6,7 +6,9 @@
 //! - Replay validation (hash comparison)
 //! - State synchronization in netcode
 
-use crate::{AgeId, BuildingType, EntityId, PlayerId, ResourceBundle, ResourceType, UnitType};
+use crate::{
+    AgeId, BuildingType, EntityId, PlayerId, ResourceBundle, ResourceType, StateHasher, UnitType,
+};
 use serde::{Deserialize, Serialize};
 
 /// Types of entities in the game
@@ -72,6 +74,14 @@ pub struct WorldSnapshot {
     pub tick: u64,
     pub entities: Vec<EntitySnapshot>,
     pub players: Vec<PlayerSnapshot>,
+    /// Hash of authoritative sim state that renderers do not need and the
+    /// fields above do not carry: move targets, gatherer state machines,
+    /// cooldowns, RNG state, the id counter, and tech modifiers.
+    ///
+    /// Folded into [`WorldSnapshot::compute_hash`] so a divergence in hidden
+    /// state fails a checkpoint on the tick it happens.
+    #[serde(default)]
+    pub sim_digest: u64,
 }
 
 impl WorldSnapshot {
@@ -80,68 +90,84 @@ impl WorldSnapshot {
             tick,
             entities: Vec::new(),
             players: Vec::new(),
+            sim_digest: 0,
         }
     }
 
-    /// Compute a deterministic hash of this snapshot for replay validation
+    /// Compute a deterministic hash of this snapshot for replay validation.
+    ///
+    /// Covers every field, plus [`Self::sim_digest`]. Floats are hashed by
+    /// exact bit pattern. When a field is added to a snapshot type, add it here.
     pub fn compute_hash(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
+        let mut h = StateHasher::new();
 
-        // Use a simple but deterministic hasher
-        struct DeterministicHasher(u64);
+        h.u64(self.tick);
 
-        impl Hasher for DeterministicHasher {
-            fn finish(&self) -> u64 {
-                self.0
-            }
-
-            fn write(&mut self, bytes: &[u8]) {
-                for byte in bytes {
-                    self.0 = self.0.wrapping_mul(31).wrapping_add(*byte as u64);
+        h.len(self.entities.len());
+        for entity in &self.entities {
+            h.u64(entity.id.0);
+            match entity.entity_type {
+                EntityType::Unit(unit) => {
+                    h.u8(0);
+                    h.u8(unit as u8);
+                }
+                EntityType::Building(building) => {
+                    h.u8(1);
+                    h.u8(building as u8);
+                }
+                EntityType::ResourceNode(resource) => {
+                    h.u8(2);
+                    h.u8(resource as u8);
                 }
             }
+            for coordinate in entity.position {
+                h.f32(coordinate);
+            }
+            h.option(entity.owner, |h, owner| h.u8(owner.0));
+            h.option(entity.health, |h, (current, max)| {
+                h.u32(current);
+                h.u32(max);
+            });
+            h.len(entity.selected_by.len());
+            for player in &entity.selected_by {
+                h.u8(player.0);
+            }
+            h.option(entity.gatherer_state.as_ref(), |h, gatherer| {
+                h.option(gatherer.target_node, |h, node| h.u64(node.0));
+                h.u8(gatherer.carrying as u8);
+                h.u32(gatherer.carry_amount);
+                h.u32(gatherer.carry_capacity);
+                h.bool(gatherer.is_returning);
+            });
+            h.option(entity.production_queue.as_ref(), |h, queue| {
+                h.len(queue.items.len());
+                for item in &queue.items {
+                    h.u8(item.unit_type as u8);
+                    h.u32(item.ticks_remaining);
+                    h.u32(item.total_ticks);
+                }
+            });
+            h.option(entity.resource_remaining, |h, remaining| h.u32(remaining));
         }
 
-        let mut hasher = DeterministicHasher(0);
-
-        // Hash tick
-        self.tick.hash(&mut hasher);
-
-        // Hash entities in order
-        for entity in &self.entities {
-            entity.id.0.hash(&mut hasher);
-            // Hash position as fixed-point to avoid float issues
-            let px = (entity.position[0] * 1000.0) as i64;
-            let py = (entity.position[1] * 1000.0) as i64;
-            let pz = (entity.position[2] * 1000.0) as i64;
-            px.hash(&mut hasher);
-            py.hash(&mut hasher);
-            pz.hash(&mut hasher);
-
-            if let Some((current, max)) = entity.health {
-                current.hash(&mut hasher);
-                max.hash(&mut hasher);
-            }
-
-            if let Some(remaining) = entity.resource_remaining {
-                remaining.hash(&mut hasher);
-            }
-
-            if let Some(ref gs) = entity.gatherer_state {
-                gs.carry_amount.hash(&mut hasher);
-            }
-        }
-
-        // Hash player states
+        h.len(self.players.len());
         for player in &self.players {
-            player.id.0.hash(&mut hasher);
-            player.resources.food.hash(&mut hasher);
-            player.resources.wood.hash(&mut hasher);
-            player.resources.gold.hash(&mut hasher);
-            player.resources.stone.hash(&mut hasher);
-            player.population.hash(&mut hasher);
+            h.u8(player.id.0);
+            h.u32(player.resources.food);
+            h.u32(player.resources.wood);
+            h.u32(player.resources.gold);
+            h.u32(player.resources.stone);
+            h.u32(player.population);
+            h.u32(player.population_cap);
+            h.str(&player.current_age.0);
+            h.len(player.researched_techs.len());
+            for tech in &player.researched_techs {
+                h.str(tech);
+            }
         }
 
-        hasher.finish()
+        h.u64(self.sim_digest);
+
+        h.finish()
     }
 }
