@@ -29,10 +29,24 @@ Upload `client/dist/`. That directory contains `index.html`, the wasm module, th
 
 Serve it as static files. Opening `index.html` from disk will not load wasm or assets. Any static host works:
 
-- Cloudflare Pages (CI deploys `client/dist` on pushes to `main`)
+- Cloudflare Pages
 - Netlify
 - GitHub Pages
 - An S3-compatible bucket
+
+### Cloudflare Pages git builds
+
+The connected project is `rise-of-empires`. `client/dist` is not committed, so the dashboard must run a build. In **Settings → Builds → Build configuration**:
+
+| Field | Value |
+| --- | --- |
+| Build command | `bash scripts/cloudflare-pages-build.sh` |
+| Build output directory | `client/dist` |
+| Root directory | `/` |
+
+Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `trunk build --release`.
+
+GitHub Actions deploys a prebuilt bundle to the Pages project named `rise-rts` on pushes to `main`. That job is separate from the git integration above.
 
 Required GitHub secrets for the Pages job:
 
