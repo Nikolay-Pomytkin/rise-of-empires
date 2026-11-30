@@ -30,7 +30,7 @@
             ),
             passive_traits: [
                 PopulationCap(5),
-                StartingVillagers(1),
+                StartingCitizens(1),
             ],
         ),
     ],

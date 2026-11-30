@@ -82,8 +82,6 @@ pub struct BuildingPlacementState {
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
-const PICK_RADIUS: f32 = 36.0;
-const GATHER_RADIUS: f32 = 42.0;
 
 pub fn handle_pointer(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -181,8 +179,8 @@ pub fn handle_pointer(
                     if !selectable_kind(snapshot.as_ref(), visual.sim_id) {
                         continue;
                     }
-                    let Ok(screen) =
-                        camera.world_to_viewport(camera_transform, transform.translation)
+                    let center = visual.pick_center(transform.translation.truncate());
+                    let Ok(screen) = camera.world_to_viewport(camera_transform, center.extend(0.0))
                     else {
                         continue;
                     };
@@ -195,13 +193,9 @@ pub fn handle_pointer(
                 selection.select(picked);
             }
         } else if let Some(world) = input_state.mouse_world {
-            if let Some(id) = pick_closest(
-                &visuals,
-                snapshot.as_ref(),
-                selection.active_player,
-                world,
-                PICK_RADIUS,
-            ) {
+            if let Some(id) =
+                pick_closest(&visuals, snapshot.as_ref(), selection.active_player, world)
+            {
                 if shift {
                     selection.add(id);
                 } else {
@@ -219,11 +213,9 @@ pub fn handle_pointer(
     if mouse.just_pressed(MouseButton::Right) && !selection.is_empty() {
         let snapshot = session.current.clone();
         if let Some(world) = input_state.mouse_world {
-            if let Some(node) =
-                pick_kind(&visuals, snapshot.as_ref(), world, GATHER_RADIUS, |kind| {
-                    matches!(kind, EntityType::ResourceNode(_))
-                })
-            {
+            if let Some(node) = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                matches!(kind, EntityType::ResourceNode(_))
+            }) {
                 session.enqueue(GameCommand::Gather {
                     entities: selection.selected.clone(),
                     node,
@@ -299,16 +291,16 @@ fn pick_closest(
     snapshot: Option<&shared::WorldSnapshot>,
     player: PlayerId,
     world: Vec2,
-    radius: f32,
 ) -> Option<EntityId> {
     let mut best: Option<(EntityId, f32)> = None;
     for (visual, transform) in visuals.iter() {
         if !owned(snapshot, visual.sim_id, player) || !selectable_kind(snapshot, visual.sim_id) {
             continue;
         }
-        let point = transform.translation.truncate();
-        let distance = point.distance(world);
-        if distance <= radius && best.map(|(_, best_d)| distance < best_d).unwrap_or(true) {
+        let Some(distance) = visual.pick_distance(transform.translation.truncate(), world) else {
+            continue;
+        };
+        if best.is_none_or(|(_, best_d)| distance < best_d) {
             best = Some((visual.sim_id, distance));
         }
     }
@@ -319,7 +311,6 @@ fn pick_kind(
     visuals: &Query<(&SimVisual, &Transform)>,
     snapshot: Option<&shared::WorldSnapshot>,
     world: Vec2,
-    radius: f32,
     pred: impl Fn(EntityType) -> bool,
 ) -> Option<EntityId> {
     let mut best: Option<(EntityId, f32)> = None;
@@ -338,8 +329,10 @@ fn pick_kind(
         if !pred(kind) {
             continue;
         }
-        let distance = transform.translation.truncate().distance(world);
-        if distance <= radius && best.map(|(_, best_d)| distance < best_d).unwrap_or(true) {
+        let Some(distance) = visual.pick_distance(transform.translation.truncate(), world) else {
+            continue;
+        };
+        if best.is_none_or(|(_, best_d)| distance < best_d) {
             best = Some((visual.sim_id, distance));
         }
     }

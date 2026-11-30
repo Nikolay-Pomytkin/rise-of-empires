@@ -28,7 +28,7 @@
                 defense_bonus: {Cavalry: 2},
             ),
             passive_traits: [
-                StartingVillagers(2),
+                StartingCitizens(2),
                 TownCenterBonus(0.15),
             ],
         ),

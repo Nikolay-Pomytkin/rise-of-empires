@@ -154,7 +154,7 @@ fn test_snapshot_hash_consistency() {
         tick: 100,
         entities: vec![EntitySnapshot {
             id: EntityId::new(1),
-            entity_type: EntityType::Unit(UnitType::Villager),
+            entity_type: EntityType::Unit(UnitType::Citizen),
             position: [1.0, 0.0, 2.0],
             owner: Some(PlayerId::PLAYER_1),
             health: Some((25, 25)),
@@ -263,7 +263,7 @@ fn full_snapshot() -> WorldSnapshot {
         entities: vec![
             EntitySnapshot {
                 id: EntityId::new(1),
-                entity_type: EntityType::Unit(UnitType::Villager),
+                entity_type: EntityType::Unit(UnitType::Citizen),
                 position: [1.0, 0.0, 2.0],
                 owner: Some(PlayerId::PLAYER_1),
                 health: Some((25, 25)),
@@ -273,7 +273,7 @@ fn full_snapshot() -> WorldSnapshot {
                     carrying: ResourceType::Food,
                     carry_amount: 4,
                     carry_capacity: 10,
-                    is_returning: false,
+                    activity: GatherActivity::Idle,
                 }),
                 production_queue: None,
                 resource_remaining: None,
@@ -288,7 +288,7 @@ fn full_snapshot() -> WorldSnapshot {
                 gatherer_state: None,
                 production_queue: Some(ProductionQueueState {
                     items: vec![QueueItem {
-                        unit_type: UnitType::Villager,
+                        unit_type: UnitType::Citizen,
                         ticks_remaining: 10,
                         total_ticks: 50,
                     }],
@@ -334,8 +334,8 @@ fn hash_covers_every_snapshot_field() {
         ("carry amount", |s| {
             s.entities[0].gatherer_state.as_mut().unwrap().carry_amount += 1
         }),
-        ("returning flag", |s| {
-            s.entities[0].gatherer_state.as_mut().unwrap().is_returning = true
+        ("gather activity", |s| {
+            s.entities[0].gatherer_state.as_mut().unwrap().activity = GatherActivity::Gathering
         }),
         ("queue progress", |s| {
             s.entities[1].production_queue.as_mut().unwrap().items[0].ticks_remaining -= 1

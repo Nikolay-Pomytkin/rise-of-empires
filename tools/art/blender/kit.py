@@ -1,0 +1,324 @@
+"""Shared Blender helpers for the Rise of Empires art pipeline.
+
+Camera, lighting, painterly materials, primitive builders, and framing math.
+Runs inside Blender (bpy). See tools/art/README.md.
+
+Coordinate convention: Blender X = sim grid x, Blender Y = sim grid z,
+Blender Z = up. One Blender unit = one sim grid tile.
+"""
+
+import math
+
+import bpy
+from mathutils import Euler, Vector
+
+# Screen projection of one grid step, in world pixels (client/src/iso.rs).
+TILE_W = 64.0
+TILE_H = 32.0
+
+# Camera: 2:1 dimetric. Pitch 60 deg from vertical (30 deg elevation) gives
+# tiles twice as wide as tall; yaw -45 deg looks toward +X +Y.
+CAM_ROT = Euler((math.radians(60.0), 0.0, math.radians(-45.0)))
+CAM_RIGHT = CAM_ROT.to_matrix() @ Vector((1.0, 0.0, 0.0))
+CAM_UP = CAM_ROT.to_matrix() @ Vector((0.0, 1.0, 0.0))
+CAM_FWD = CAM_ROT.to_matrix() @ Vector((0.0, 0.0, -1.0))
+
+# One grid step along X moves TILE_W / 2 px right; that step is cos(45 deg)
+# long in the image plane, so image-plane units -> world px is:
+PX_PER_UNIT = (TILE_W / 2.0) / math.cos(math.radians(45.0))
+
+
+def reset_scene(size_px=(256, 256)):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _materials.clear()  # the reset deleted every material
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.film_transparent = True
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.render.resolution_percentage = 100
+    scene.render.resolution_x, scene.render.resolution_y = size_px
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    scene.eevee.taa_render_samples = 32
+    scene.eevee.use_shadows = True
+    _setup_world(scene)
+    _setup_lights(scene)
+    _setup_camera(scene)
+    return scene
+
+
+def _setup_world(scene):
+    world = bpy.data.worlds.new("atlas_world")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes["Background"]
+    # Cool sky fill so shadow sides read blue-violet, as in painted art.
+    bg.inputs["Color"].default_value = (0.42, 0.48, 0.62, 1.0)
+    bg.inputs["Strength"].default_value = 0.55
+
+
+def _setup_lights(scene):
+    # Warm key light from the upper left of the screen.
+    key = bpy.data.lights.new("key", "SUN")
+    key.energy = 3.2
+    key.color = (1.0, 0.9, 0.74)
+    key.angle = math.radians(12.0)
+    key_obj = bpy.data.objects.new("key", key)
+    key_obj.rotation_euler = Euler((math.radians(48.0), 0.0, math.radians(-100.0)))
+    scene.collection.objects.link(key_obj)
+
+    # Faint warm bounce from below-right to keep shadows from going black.
+    bounce = bpy.data.lights.new("bounce", "SUN")
+    bounce.energy = 0.35
+    bounce.color = (0.95, 0.78, 0.6)
+    bounce.use_shadow = False
+    bounce_obj = bpy.data.objects.new("bounce", bounce)
+    bounce_obj.rotation_euler = Euler((math.radians(110.0), 0.0, math.radians(60.0)))
+    scene.collection.objects.link(bounce_obj)
+
+
+def _setup_camera(scene):
+    cam = bpy.data.cameras.new("iso")
+    cam.type = "ORTHO"
+    cam.clip_start = 0.1
+    cam.clip_end = 200.0
+    obj = bpy.data.objects.new("iso", cam)
+    obj.rotation_euler = CAM_ROT
+    scene.collection.objects.link(obj)
+    scene.camera = obj
+
+
+def frame_bounds(scene, lo, hi, supersample, density, pad_px=6):
+    """Fit the camera to the world-space box lo..hi.
+
+    Returns the anchor: pixel position of the world origin in the final
+    (post-downsample) image, measured from the left and from the bottom.
+    """
+    corners = [
+        Vector((x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])
+    ]
+    rs = [c.dot(CAM_RIGHT) for c in corners]
+    us = [c.dot(CAM_UP) for c in corners]
+    scale = PX_PER_UNIT * density * supersample
+    pad = pad_px * supersample
+    # Round to whole final pixels so frames stay aligned after downsampling.
+    width = int(math.ceil(((max(rs) - min(rs)) * scale + 2 * pad) / supersample)) * supersample
+    height = int(math.ceil(((max(us) - min(us)) * scale + 2 * pad) / supersample)) * supersample
+    scene.render.resolution_x, scene.render.resolution_y = width, height
+
+    r_lo = min(rs) - pad / scale
+    u_lo = min(us) - pad / scale
+    r_mid = r_lo + width / scale / 2.0
+    u_mid = u_lo + height / scale / 2.0
+    cam = scene.camera
+    cam.data.ortho_scale = max(width, height) / scale
+    cam.location = CAM_RIGHT * r_mid + CAM_UP * u_mid - CAM_FWD * 60.0
+
+    anchor_x = (0.0 - r_lo) * scale / supersample
+    anchor_y = (0.0 - u_lo) * scale / supersample
+    return (round(anchor_x, 2), round(anchor_y, 2)), (width // supersample, height // supersample)
+
+
+# -----------------------------------------------------------------------------
+# Materials
+# -----------------------------------------------------------------------------
+
+_materials = {}
+
+
+def paint(name, base, shade=None, scale=6.0, roughness=0.85, team=False, metallic=0.0):
+    """Painterly material: base colour broken up by soft noise toward `shade`.
+
+    Team materials are painted neutral grey; post-processing tints them
+    using the mask pass.
+    """
+    key = (name, team)
+    if key in _materials:
+        return _materials[key]
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    bsdf = nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    if team:
+        base, shade = (0.78, 0.78, 0.78), (0.6, 0.6, 0.6)
+    shade = shade or tuple(c * 0.7 for c in base)
+
+    coord = nodes.new("ShaderNodeTexCoord")
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = scale
+    noise.inputs["Detail"].default_value = 3.0
+    noise.inputs["Roughness"].default_value = 0.55
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "EASE"
+    ramp.color_ramp.elements[0].position = 0.35
+    ramp.color_ramp.elements[0].color = (*shade, 1.0)
+    ramp.color_ramp.elements[1].position = 0.7
+    ramp.color_ramp.elements[1].color = (*base, 1.0)
+    links.new(coord.outputs["Object"], noise.inputs["Vector"])
+    links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+
+    mat["team"] = 1 if team else 0
+    _materials[key] = mat
+    return mat
+
+
+def solid_emission(name, color):
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    emit = nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (*color, 1.0)
+    emit.inputs["Strength"].default_value = 1.0
+    mat.node_tree.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+# -----------------------------------------------------------------------------
+# Primitive builders (all return the new object)
+# -----------------------------------------------------------------------------
+
+
+def _finish(obj, mat, parent=None, smooth=False):
+    obj.data.materials.append(mat)
+    if smooth:
+        for poly in obj.data.polygons:
+            poly.use_smooth = True
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
+def box(size, loc, mat, rot=(0, 0, 0), parent=None):
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc, rotation=rot)
+    obj = bpy.context.active_object
+    obj.scale = size
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return _finish(obj, mat, parent)
+
+
+def cylinder(radius, depth, loc, mat, verts=12, radius_top=None, rot=(0, 0, 0), parent=None, smooth=True):
+    if radius_top is None:
+        bpy.ops.mesh.primitive_cylinder_add(
+            vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot
+        )
+    else:
+        bpy.ops.mesh.primitive_cone_add(
+            vertices=verts, radius1=radius, radius2=radius_top, depth=depth, location=loc, rotation=rot
+        )
+    return _finish(bpy.context.active_object, mat, parent, smooth)
+
+
+def sphere(radius, loc, mat, scale=(1, 1, 1), subdiv=2, parent=None, smooth=True):
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdiv, radius=radius, location=loc)
+    obj = bpy.context.active_object
+    obj.scale = scale
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return _finish(obj, mat, parent, smooth)
+
+
+def lumpy(obj, strength=0.12, size=0.4, seed=0):
+    """Displace a mesh with cloud noise for organic, hand-made shapes."""
+    tex = bpy.data.textures.new(f"lump{seed}", "CLOUDS")
+    # Vary the noise scale per seed so neighbouring blobs don't match.
+    tex.noise_scale = size * (1.0 + 0.13 * (seed % 5))
+    mod = obj.modifiers.new("lump", "DISPLACE")
+    mod.texture = tex
+    mod.strength = strength
+    mod.texture_coords = "GLOBAL"
+    return obj
+
+
+def roof_hip(width, depth, height, loc, mat, overhang=0.15, ridge=0.35, parent=None):
+    """Hipped roof: a frustum whose top is a short ridge."""
+    import bmesh
+
+    w, d = width / 2 + overhang, depth / 2 + overhang
+    r = ridge / 2
+    mesh = bpy.data.meshes.new("roof")
+    bm = bmesh.new()
+    base = [bm.verts.new(v) for v in [(-w, -d, 0), (w, -d, 0), (w, d, 0), (-w, d, 0)]]
+    # The ridge runs along the longer side.
+    if depth > width:
+        top = [bm.verts.new(v) for v in [(0, -r, height), (0, r, height)]]
+        bm.faces.new([base[0], base[1], top[0]])
+        bm.faces.new([base[1], base[2], top[1], top[0]])
+        bm.faces.new([base[2], base[3], top[1]])
+        bm.faces.new([base[3], base[0], top[0], top[1]])
+    else:
+        top = [bm.verts.new(v) for v in [(-r, 0, height), (r, 0, height)]]
+        bm.faces.new([base[0], base[1], top[1], top[0]])
+        bm.faces.new([base[1], base[2], top[1]])
+        bm.faces.new([base[2], base[3], top[0], top[1]])
+        bm.faces.new([base[3], base[0], top[0]])
+    bm.faces.new(list(reversed(base)))
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new("roof", mesh)
+    obj.location = loc
+    bpy.context.scene.collection.objects.link(obj)
+    return _finish(obj, mat, parent)
+
+
+def roof_gable(width, depth, height, loc, mat, overhang=0.12, parent=None):
+    """Gabled roof with the ridge along X."""
+    import bmesh
+
+    w, d = width / 2 + overhang, depth / 2 + overhang
+    mesh = bpy.data.meshes.new("gable")
+    bm = bmesh.new()
+    v = [bm.verts.new(p) for p in [(-w, -d, 0), (w, -d, 0), (w, d, 0), (-w, d, 0), (-w, 0, height), (w, 0, height)]]
+    bm.faces.new([v[0], v[1], v[5], v[4]])
+    bm.faces.new([v[2], v[3], v[4], v[5]])
+    bm.faces.new([v[0], v[4], v[3]])
+    bm.faces.new([v[1], v[2], v[5]])
+    bm.faces.new([v[3], v[2], v[1], v[0]])
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new("gable", mesh)
+    obj.location = loc
+    bpy.context.scene.collection.objects.link(obj)
+    return _finish(obj, mat, parent)
+
+
+def empty(name, loc=(0, 0, 0), parent=None):
+    obj = bpy.data.objects.new(name, None)
+    obj.location = loc
+    if parent is not None:
+        obj.parent = parent
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+# -----------------------------------------------------------------------------
+# Rendering
+# -----------------------------------------------------------------------------
+
+
+def render_to(path):
+    scene = bpy.context.scene
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+
+
+def render_mask_to(path):
+    """Second pass: team materials white, everything else black, no lighting."""
+    white = solid_emission("mask_white", (1.0, 1.0, 1.0))
+    black = solid_emission("mask_black", (0.0, 0.0, 0.0))
+    saved = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        for slot in obj.material_slots:
+            saved.append((slot, slot.material))
+            is_team = slot.material is not None and slot.material.get("team", 0) == 1
+            slot.material = white if is_team else black
+    render_to(path)
+    for slot, mat in saved:
+        slot.material = mat

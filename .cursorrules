@@ -55,7 +55,7 @@ rise/
 - The client does not run `SimPlugin`. It steps `SimRuntime` and renders snapshots.
 - Camera: `Camera2d` with `OrthographicProjection`
 - Sim positions stay in grid x/z. `client/src/iso.rs` projects them to the camera plane.
-- Z-ordering: higher Z is in front. Terrain is 0, resources 2, buildings 4, units 6.
+- Z-ordering: higher Z is in front. Terrain is 0 and selection rings 1. Buildings, resource nodes and units share one layer (5), offset by grid depth so closer objects draw in front. Health bars are at 9. See `client/src/render/grid.rs`.
 - Use `Sprite` with `custom_size` for colored shapes
 
 #### Data Files

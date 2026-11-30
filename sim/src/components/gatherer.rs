@@ -1,9 +1,9 @@
-//! Gatherer component for villagers
+//! Gatherer component for citizens
 
 use bevy_ecs::prelude::*;
 use shared::{EntityId, ResourceType};
 
-/// Gatherer state for villager units
+/// Gatherer state for citizen units
 #[derive(Component, Clone, Debug)]
 pub struct Gatherer {
     /// Target resource node (if gathering)

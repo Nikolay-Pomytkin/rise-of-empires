@@ -32,7 +32,7 @@ TechTree(
         (
             id: "loom",
             name: "Loom",
-            description: "Villagers gain +15 HP and +1 armor",
+            description: "Citizens gain +15 HP and +1 armor",
             cost: (food: 0, wood: 0, gold: 50, stone: 0),
             research_time_ticks: 50,
             effects: [
@@ -44,7 +44,7 @@ TechTree(
         (
             id: "wheelbarrow",
             name: "Wheelbarrow",
-            description: "Villagers work 10% faster and carry +3 resources",
+            description: "Citizens work 10% faster and carry +3 resources",
             cost: (food: 175, wood: 50, gold: 0, stone: 0),
             research_time_ticks: 150,
             effects: [
@@ -60,7 +60,7 @@ TechTree(
         (
             id: "double_bit_axe",
             name: "Double-Bit Axe",
-            description: "Villagers chop wood 20% faster",
+            description: "Citizens chop wood 20% faster",
             cost: (food: 100, wood: 50, gold: 0, stone: 0),
             research_time_ticks: 50,
             effects: [
@@ -84,7 +84,7 @@ TechTree(
         (
             id: "gold_mining",
             name: "Gold Mining",
-            description: "Villagers mine gold 15% faster",
+            description: "Citizens mine gold 15% faster",
             cost: (food: 100, wood: 75, gold: 0, stone: 0),
             research_time_ticks: 60,
             effects: [
