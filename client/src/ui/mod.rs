@@ -10,6 +10,7 @@ mod play_menu;
 mod resources;
 mod selection;
 mod tech_panel;
+pub mod theme;
 
 pub use building_panel::*;
 pub use debug_overlay::*;
@@ -33,6 +34,8 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TechPanelState>()
             .init_resource::<PauseMenuState>()
+            // Menu fonts (installed once; active from the next egui pass)
+            .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,
