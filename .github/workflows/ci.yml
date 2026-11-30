@@ -109,21 +109,3 @@ jobs:
         with:
           name: wasm-build
           path: client/dist/
-
-  deploy-cloudflare:
-    needs: build-wasm
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    steps:
-      - name: Download WASM build
-        uses: actions/download-artifact@v4
-        with:
-          name: wasm-build
-          path: dist
-
-      - name: Deploy Bevy client to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=rise-rts

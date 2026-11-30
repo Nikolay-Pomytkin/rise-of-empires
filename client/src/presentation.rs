@@ -33,12 +33,6 @@ pub struct SimVisual {
 }
 
 #[derive(Component)]
-struct InterpPos {
-    previous: Vec2,
-    current: Vec2,
-}
-
-#[derive(Component)]
 struct SelectionRing {
     sim_id: EntityId,
 }
@@ -163,7 +157,7 @@ fn sync_presentation(
     selection: Res<SelectionState>,
     assets: Option<Res<SpriteAssets>>,
     mut map: ResMut<VisualMap>,
-    mut roots: Query<(&SimVisual, &mut InterpPos, &mut Transform, &mut Sprite)>,
+    mut roots: Query<(&SimVisual, &mut Transform, &mut Sprite)>,
     mut rings: Query<
         (&SelectionRing, &mut Transform, &mut Visibility, &mut Sprite),
         Without<SimVisual>,
@@ -192,9 +186,7 @@ fn sync_presentation(
         let z = layer_z(entity.entity_type, shown);
 
         if let Some(link) = map.entities.get(&entity.id).copied() {
-            if let Ok((_, mut interp, mut transform, mut sprite)) = roots.get_mut(link.root) {
-                interp.previous = previous_grid;
-                interp.current = current_grid;
+            if let Ok((_, mut transform, mut sprite)) = roots.get_mut(link.root) {
                 transform.translation = screen.extend(z);
                 if matches!(entity.entity_type, EntityType::Unit(_)) {
                     let delta = grid_to_screen(current_grid.x, current_grid.y)
@@ -275,10 +267,6 @@ fn spawn_visual(
                 sim_id: entity.id,
                 kind: entity.entity_type,
                 size,
-            },
-            InterpPos {
-                previous: grid,
-                current: grid,
             },
             sprite,
             Anchor::BOTTOM_CENTER,

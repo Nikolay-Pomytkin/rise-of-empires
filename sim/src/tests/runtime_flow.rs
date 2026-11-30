@@ -218,3 +218,76 @@ fn replay_of_recorded_commands_repeats_checkpoint_hashes() {
 
     assert_eq!(hashes(12345), hashes(12345));
 }
+
+fn queue_villager(tick: u64, sequence: u64, building: EntityId) -> StampedCommand {
+    StampedCommand::new(
+        tick,
+        PlayerId::PLAYER_1,
+        sequence,
+        GameCommand::QueueUnit {
+            building,
+            unit_type: UnitType::Villager,
+        },
+    )
+}
+
+fn queue_len(snapshot: &WorldSnapshot, building: EntityId) -> usize {
+    snapshot
+        .entities
+        .iter()
+        .find(|entity| entity.id == building)
+        .and_then(|entity| entity.production_queue.as_ref())
+        .map_or(0, |queue| queue.items.len())
+}
+
+fn player_one(snapshot: &WorldSnapshot) -> &PlayerSnapshot {
+    snapshot
+        .players
+        .iter()
+        .find(|player| player.id == PlayerId::PLAYER_1)
+        .expect("player 1")
+}
+
+#[test]
+fn queued_villager_is_paid_for_and_spawns() {
+    let mut runtime = SimRuntime::init(20, 12345);
+    let layout = runtime.bootstrap_skirmish();
+    runtime.enqueue_commands(vec![queue_villager(1, 0, layout.town_center)]);
+
+    runtime.step();
+    let snapshot = runtime.get_snapshot().expect("snapshot");
+    assert_eq!(queue_len(snapshot, layout.town_center), 1);
+    assert_eq!(player_one(snapshot).resources.food, 150);
+    assert_eq!(player_one(snapshot).population, 3);
+
+    for _ in 0..60 {
+        runtime.step();
+    }
+    let snapshot = runtime.get_snapshot().expect("snapshot");
+    assert_eq!(queue_len(snapshot, layout.town_center), 0);
+    assert_eq!(player_one(snapshot).population, 4);
+}
+
+#[test]
+fn queue_unit_respects_population_cap() {
+    let mut runtime = SimRuntime::init(20, 12345);
+    let layout = runtime.bootstrap_skirmish();
+    // Population is 3; leave room for exactly two more units.
+    runtime
+        .sim_world_mut()
+        .get_player_mut(PlayerId::PLAYER_1)
+        .expect("player 1")
+        .population_cap = 5;
+
+    runtime.enqueue_commands(vec![
+        queue_villager(1, 0, layout.town_center),
+        queue_villager(1, 1, layout.town_center),
+        queue_villager(1, 2, layout.town_center),
+    ]);
+    runtime.step();
+
+    let snapshot = runtime.get_snapshot().expect("snapshot");
+    assert_eq!(queue_len(snapshot, layout.town_center), 2);
+    // The rejected third villager is not charged.
+    assert_eq!(player_one(snapshot).resources.food, 100);
+}

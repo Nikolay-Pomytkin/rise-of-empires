@@ -29,7 +29,6 @@ rand_xoshiro = "0.7.0"
 rand_core = "0.9.0"
 
 # Hashing for determinism validation
-seahash = "4.1.0"
 
 # WASM support
 console_error_panic_hook = "0.1"

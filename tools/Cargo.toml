@@ -19,5 +19,4 @@ shared = { workspace = true }
 sim = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
-seahash = { workspace = true }
 
