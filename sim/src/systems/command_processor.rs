@@ -7,9 +7,24 @@ use shared::{EntityId, GameCommand, PlayerId, UnitType};
 
 use crate::{
     components::*,
-    world::{CommandBuffer, EntityIdGenerator, SimWorld},
+    data::GameData,
+    world::{CommandBuffer, SimWorld, WORLD_HALF_EXTENT},
     TickScheduler,
 };
+
+/// Clamp a commanded position into the world. `None` if it is not a number.
+///
+/// Targets come straight from clients, and a NaN or infinite target would
+/// spread into unit positions and every later hash.
+fn sanitize_target(x: f32, z: f32) -> Option<(f32, f32)> {
+    if !x.is_finite() || !z.is_finite() {
+        return None;
+    }
+    Some((
+        x.clamp(-WORLD_HALF_EXTENT, WORLD_HALF_EXTENT),
+        z.clamp(-WORLD_HALF_EXTENT, WORLD_HALF_EXTENT),
+    ))
+}
 
 /// Process all commands for the current tick
 pub fn process_commands(
@@ -17,7 +32,7 @@ pub fn process_commands(
     mut buffer: ResMut<CommandBuffer>,
     mut tick_scheduler: ResMut<TickScheduler>,
     mut sim_world: ResMut<SimWorld>,
-    mut id_gen: ResMut<EntityIdGenerator>,
+    game_data: Res<GameData>,
     mut units: Query<(
         Entity,
         &SimEntity,
@@ -42,6 +57,13 @@ pub fn process_commands(
                 target_x,
                 target_z,
             } => {
+                let Some((target_x, target_z)) = sanitize_target(target_x, target_z) else {
+                    bevy_log::warn!(
+                        "ignored move with a non-finite target from player {}",
+                        stamped.player_id.0
+                    );
+                    continue;
+                };
                 handle_move_command(
                     &mut commands,
                     &sim_world,
@@ -71,6 +93,7 @@ pub fn process_commands(
             } => {
                 handle_queue_unit_command(
                     &mut sim_world,
+                    &game_data,
                     building,
                     stamped.player_id,
                     unit_type,
@@ -207,17 +230,22 @@ fn handle_gather_command(
 
 fn handle_queue_unit_command(
     sim_world: &mut SimWorld,
+    game_data: &GameData,
     building_id: EntityId,
     player_id: PlayerId,
     unit_type: UnitType,
     buildings: &mut Query<(Entity, &SimEntity, &Owner, &mut ProductionQueue), With<Building>>,
 ) {
+    let Some(def) = game_data.unit_defs.for_type(unit_type) else {
+        return;
+    };
+
     // Population already committed to this player's production queues.
     let queued_population: u32 = buildings
         .iter()
         .filter(|(_, _, owner, _)| owner.player_id == player_id)
         .flat_map(|(_, _, _, queue)| queue.items.iter())
-        .map(|item| item.unit_type.population_cost())
+        .map(|item| item.population)
         .sum();
 
     for (_, sim_entity, owner, mut queue) in buildings.iter_mut() {
@@ -233,7 +261,7 @@ fn handle_queue_unit_command(
         // Check population room, counting units already queued
         match sim_world.get_player_mut(player_id) {
             Some(player)
-                if player.population + queued_population + unit_type.population_cost()
+                if player.population + queued_population + def.population
                     <= player.population_cap => {}
             _ => return,
         }
@@ -244,10 +272,7 @@ fn handle_queue_unit_command(
         }
 
         // Get production item
-        let item = match unit_type {
-            UnitType::Villager => ProductionItem::villager(),
-            UnitType::Soldier => ProductionItem::soldier(),
-        };
+        let item = ProductionItem::from_def(def);
 
         // Check if player can afford
         if let Some(player) = sim_world.get_player_mut(player_id) {

@@ -10,8 +10,8 @@ pub const TILE_W: f32 = 64.0;
 /// Height of one grid step on screen, in world pixels.
 pub const TILE_H: f32 = 32.0;
 
-/// Half-extent of the rendered terrain, in grid tiles.
-pub const MAP_HALF: i32 = 16;
+/// Half-extent of the rendered terrain, in grid tiles. Matches the sim's world bounds.
+pub const MAP_HALF: i32 = sim::WORLD_HALF_EXTENT as i32;
 
 /// Project sim grid coordinates onto the camera plane.
 pub fn grid_to_screen(x: f32, z: f32) -> Vec2 {

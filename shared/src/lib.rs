@@ -9,12 +9,14 @@
 
 pub mod commands;
 pub mod empires;
+pub mod hash;
 pub mod ids;
 pub mod resources;
 pub mod snapshot;
 
 pub use commands::*;
 pub use empires::*;
+pub use hash::*;
 pub use ids::*;
 pub use resources::*;
 pub use snapshot::*;

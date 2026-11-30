@@ -2,7 +2,11 @@
 
 use bevy_ecs::prelude::*;
 use shared::{AgeId, EntityId, PlayerId, ResourceBundle};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+/// Half-extent of the playable area, in tiles. Positions stay within
+/// `-WORLD_HALF_EXTENT..=WORLD_HALF_EXTENT` on both axes.
+pub const WORLD_HALF_EXTENT: f32 = 16.0;
 
 /// Generator for unique entity IDs
 #[derive(Resource, Default)]
@@ -85,8 +89,8 @@ pub struct TechModifiers {
 /// Main simulation world resource
 #[derive(Resource, Default)]
 pub struct SimWorld {
-    /// Player states indexed by PlayerId
-    pub players: HashMap<u8, PlayerState>,
+    /// Player states indexed by PlayerId. Ordered so iteration is deterministic.
+    pub players: BTreeMap<u8, PlayerState>,
     /// Mapping from our EntityId to Bevy Entity
     pub entity_map: HashMap<EntityId, Entity>,
     /// Reverse mapping
@@ -132,6 +136,12 @@ impl SimWorld {
 pub struct CommandBuffer {
     commands: Vec<shared::StampedCommand>,
     command_sequence: u64,
+    dropped_late: u64,
+}
+
+/// Canonical text of a command, used only to break ordering ties.
+fn payload_key(command: &shared::GameCommand) -> String {
+    ron::ser::to_string(command).unwrap_or_default()
 }
 
 impl CommandBuffer {
@@ -151,19 +161,44 @@ impl CommandBuffer {
         self.commands.push(stamped);
     }
 
-    /// Drain all commands for the given tick, sorted deterministically
+    /// Take the commands stamped for exactly `tick`, in deterministic order.
+    ///
+    /// Commands stamped for an earlier tick arrived too late and are dropped:
+    /// running them now would execute them on a different tick than a peer or
+    /// a replay does. Commands for later ticks stay queued.
     pub fn drain_for_tick(&mut self, tick: u64) -> Vec<shared::StampedCommand> {
-        // Partition: commands for this tick vs future commands
-        let (for_tick, remaining): (Vec<_>, Vec<_>) =
-            self.commands.drain(..).partition(|cmd| cmd.tick <= tick);
-
+        let mut for_tick = Vec::new();
+        let mut remaining = Vec::new();
+        for command in self.commands.drain(..) {
+            match command.tick.cmp(&tick) {
+                std::cmp::Ordering::Less => {
+                    self.dropped_late += 1;
+                    bevy_log::warn!(
+                        "dropped late command from player {} (stamped tick {}, now {})",
+                        command.player_id.0,
+                        command.tick,
+                        tick
+                    );
+                }
+                std::cmp::Ordering::Equal => for_tick.push(command),
+                std::cmp::Ordering::Greater => remaining.push(command),
+            }
+        }
         self.commands = remaining;
 
-        // Sort deterministically
-        let mut sorted = for_tick;
-        sorted.sort();
+        // (tick, player, sequence) first. Two commands that collide on all
+        // three are ordered by payload, so arrival order never decides.
+        for_tick.sort_by(|a, b| {
+            a.cmp(b)
+                .then_with(|| payload_key(&a.command).cmp(&payload_key(&b.command)))
+        });
 
-        sorted
+        for_tick
+    }
+
+    /// Number of commands dropped because their tick had already run.
+    pub fn dropped_late(&self) -> u64 {
+        self.dropped_late
     }
 
     /// Check if there are any pending commands

@@ -2,6 +2,8 @@
 
 use bevy_ecs::prelude::*;
 
+use crate::data::UnitDef;
+
 /// Health component for damageable entities
 #[derive(Component, Clone, Debug)]
 pub struct Health {
@@ -67,23 +69,13 @@ impl Default for CombatStats {
 }
 
 impl CombatStats {
-    pub fn villager() -> Self {
+    pub fn from_def(def: &UnitDef) -> Self {
         Self {
-            attack_damage: 3,
-            attack_range: 0.5,
-            attack_cooldown: 30,
+            attack_damage: def.attack,
+            attack_range: def.attack_range,
+            attack_cooldown: def.attack_cooldown_ticks,
             cooldown_remaining: 0,
-            armor: 0,
-        }
-    }
-
-    pub fn soldier() -> Self {
-        Self {
-            attack_damage: 8,
-            attack_range: 1.0,
-            attack_cooldown: 20,
-            cooldown_remaining: 0,
-            armor: 1,
+            armor: def.armor,
         }
     }
 

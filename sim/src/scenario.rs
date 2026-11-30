@@ -3,9 +3,11 @@
 //! Spawning happens inside the sim world. Renderers only see the resulting snapshot.
 
 use bevy_ecs::prelude::*;
-use shared::{EntityId, PlayerId};
+use shared::{EntityId, PlayerId, UnitType};
 
 use crate::components::*;
+use crate::data::GameData;
+use crate::systems::spawn_unit;
 use crate::world::{EntityIdGenerator, SimWorld};
 
 /// Entity ids created by [`spawn_skirmish`].
@@ -87,28 +89,27 @@ fn spawn_town_center(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> 
 }
 
 fn spawn_villager(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> EntityId {
-    let sim_id = world.resource_mut::<EntityIdGenerator>().next();
-    let entity = world
-        .spawn((
-            SimEntity::new(sim_id),
-            SimPosition::new(x, z),
-            Owner::new(player_id),
-            Unit::villager(),
-            Villager,
-            Gatherer::new(),
-            Health::new(25),
-            CombatStats::villager(),
-            Selected::default(),
-            Velocity::zero(),
-        ))
-        .id();
+    let def = world
+        .resource::<GameData>()
+        .unit_defs
+        .for_type(UnitType::Villager)
+        .cloned()
+        .expect("validated game data defines every unit type");
 
-    world
-        .resource_mut::<SimWorld>()
-        .register_entity(sim_id, entity);
-    if let Some(player) = world.resource_mut::<SimWorld>().get_player_mut(player_id) {
-        player.population += 1;
-    }
+    let sim_id = world.resource_scope(|world, mut sim_world: Mut<SimWorld>| {
+        world.resource_scope(|world, mut id_gen: Mut<EntityIdGenerator>| {
+            spawn_unit(
+                &mut world.commands(),
+                &mut sim_world,
+                &mut id_gen,
+                &def,
+                player_id,
+                x,
+                z,
+            )
+        })
+    });
+    world.flush();
     sim_id
 }
 

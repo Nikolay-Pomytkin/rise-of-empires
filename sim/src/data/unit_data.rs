@@ -15,6 +15,8 @@ pub struct UnitDef {
     pub speed: f32,
     pub attack: u32,
     pub attack_range: f32,
+    /// Ticks between attacks
+    pub attack_cooldown_ticks: u32,
     pub armor: u32,
     pub population: u32,
 }
@@ -45,49 +47,86 @@ pub struct UnitDefs {
 }
 
 impl UnitDefs {
+    /// Parse and validate unit definitions from a RON string.
+    pub fn from_ron(data: &str) -> Result<Self, String> {
+        let defs: UnitDefs = ron::from_str(data).map_err(|err| err.to_string())?;
+        defs.validate()?;
+        Ok(defs)
+    }
+
     pub fn get(&self, id: &str) -> Option<&UnitDef> {
         self.units.iter().find(|u| u.id == id)
     }
+
+    /// The definition for a unit type. Always present once [`Self::validate`] passed.
+    pub fn for_type(&self, unit_type: UnitType) -> Option<&UnitDef> {
+        self.units.iter().find(|u| u.unit_type == unit_type)
+    }
+
+    /// Check that commands, which name units by `UnitType`, resolve to exactly
+    /// one definition and that the numbers are usable by the sim.
+    pub fn validate(&self) -> Result<(), String> {
+        for unit_type in UnitType::ALL {
+            let count = self
+                .units
+                .iter()
+                .filter(|u| u.unit_type == unit_type)
+                .count();
+            if count != 1 {
+                return Err(format!(
+                    "expected exactly one unit definition for {unit_type:?}, found {count}"
+                ));
+            }
+        }
+        for (index, unit) in self.units.iter().enumerate() {
+            if self.units[..index].iter().any(|u| u.id == unit.id) {
+                return Err(format!("duplicate unit id '{}'", unit.id));
+            }
+            if !unit.speed.is_finite() || unit.speed < 0.0 {
+                return Err(format!("unit '{}' has invalid speed", unit.id));
+            }
+            if !unit.attack_range.is_finite() || unit.attack_range < 0.0 {
+                return Err(format!("unit '{}' has invalid attack_range", unit.id));
+            }
+            if unit.hp == 0 {
+                return Err(format!("unit '{}' has zero hp", unit.id));
+            }
+        }
+        Ok(())
+    }
 }
 
-impl Default for UnitDefs {
-    fn default() -> Self {
-        Self {
-            units: vec![
-                UnitDef {
-                    id: "villager".to_string(),
-                    name: "Villager".to_string(),
-                    unit_type: UnitType::Villager,
-                    cost: UnitCost {
-                        food: 50,
-                        ..Default::default()
-                    },
-                    train_time_ticks: 50,
-                    hp: 25,
-                    speed: 2.0,
-                    attack: 3,
-                    attack_range: 0.5,
-                    armor: 0,
-                    population: 1,
-                },
-                UnitDef {
-                    id: "soldier".to_string(),
-                    name: "Soldier".to_string(),
-                    unit_type: UnitType::Soldier,
-                    cost: UnitCost {
-                        food: 60,
-                        gold: 20,
-                        ..Default::default()
-                    },
-                    train_time_ticks: 60,
-                    hp: 40,
-                    speed: 2.5,
-                    attack: 8,
-                    attack_range: 1.0,
-                    armor: 1,
-                    population: 1,
-                },
-            ],
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VILLAGER: &str = r#"(id: "villager", name: "Villager", unit_type: Villager,
+        cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, attack: 3,
+        attack_range: 0.5, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
+    const MILITIA: &str = r#"(id: "militia", name: "Militia", unit_type: Soldier,
+        cost: (food: 60, gold: 20), train_time_ticks: 42, hp: 40, speed: 2.0, attack: 4,
+        attack_range: 0.5, attack_cooldown_ticks: 20, armor: 0, population: 1)"#;
+
+    #[test]
+    fn one_definition_per_unit_type_is_accepted() {
+        let defs = UnitDefs::from_ron(&format!("UnitDefs(units: [{VILLAGER}, {MILITIA}])"))
+            .expect("valid defs");
+        assert_eq!(defs.for_type(UnitType::Soldier).unwrap().id, "militia");
+    }
+
+    #[test]
+    fn missing_unit_type_is_rejected() {
+        let err = UnitDefs::from_ron(&format!("UnitDefs(units: [{VILLAGER}])")).unwrap_err();
+        assert!(err.contains("Soldier"), "{err}");
+    }
+
+    #[test]
+    fn two_definitions_for_one_unit_type_are_rejected() {
+        let second = MILITIA.replace("militia", "man_at_arms");
+        let err = UnitDefs::from_ron(&format!(
+            "UnitDefs(units: [{VILLAGER}, {MILITIA}, {second}])"
+        ))
+        .unwrap_err();
+        assert!(err.contains("found 2"), "{err}");
     }
 }
