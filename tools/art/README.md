@@ -44,7 +44,7 @@ Raw renders go to `target/art/` (ignored by git). The outputs that ship are comm
 | Facing | 8 directions, 0 = +x, counter-clockwise | `Citizen.face`, `presentation::direction_index` |
 | Teams | blue, red (index = player id − 1) | `post.TEAMS`, `art::team_index` |
 
-Anchors in `art.roe` give the pixel where the model's ground origin lands, so the client places each sprite exactly on its sim position. Everything that stands on the map shares one depth order (closer to the camera draws in front), so units walk behind buildings and trees correctly.
+Anchors in `art.roe` give the pixel where the model's ground origin lands, so the client places each sprite exactly on its sim position. Each sprite also has a `footprint`: the selection-ring width, derived from the ground radius in `post.ASSETS_CFG`. Make that radius cover anything baked onto the ground (like dirt patches), or the ring hides under the sprite. Everything that stands on the map shares one depth order (closer to the camera draws in front), so units walk behind buildings and trees correctly.
 
 ## The painterly look
 
@@ -62,7 +62,7 @@ Parts that should take the player's colour (tunics, banners, shutters, hat bands
 The models in `blender/models.py` are procedural placeholders built from primitives. To add an asset:
 
 1. Write a builder that places it at the origin, standing on Z = 0. Mark team-coloured materials with `team=True`.
-2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder, paint-filter radius, shadow size).
+2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder, paint-filter radius, shadow size, ground radius).
 3. Map the entity type to its sprite name in `client/src/render/art.rs` (`ArtAssets::for_entity`).
 
 To use a hand-made or AI-generated model instead (e.g. a GLB from Tripo or Meshy), import it inside its builder with `bpy.ops.import_scene.gltf(filepath=...)`, scale it to tile units, and assign the `team` material to the cloth parts. Animated units need their animation driven per frame, as `Citizen.pose` does now.

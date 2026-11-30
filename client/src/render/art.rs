@@ -18,6 +18,8 @@ struct SpriteDef {
     path: String,
     size: (u32, u32),
     anchor: (f32, f32),
+    /// Width of the ground contact in texture pixels (selection ring size).
+    footprint: f32,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +33,7 @@ struct CitizenDef {
     sheet: String,
     frame: (u32, u32),
     anchor: (f32, f32),
+    footprint: f32,
     directions: u32,
     animations: HashMap<String, AnimDef>,
 }
@@ -57,6 +60,8 @@ pub struct ArtSprite {
     /// Size in world pixels.
     pub size: Vec2,
     pub anchor: Anchor,
+    /// Ground contact width in world pixels.
+    pub footprint: f32,
 }
 
 impl ArtSprite {
@@ -108,6 +113,8 @@ pub struct CitizenArt {
     pub directions: usize,
     pub size: Vec2,
     pub anchor: Anchor,
+    /// Ground contact width in world pixels.
+    pub footprint: f32,
 }
 
 impl CitizenArt {
@@ -147,16 +154,17 @@ impl ArtAssets {
 
     /// Static sprite for a building or resource node, if one exists.
     pub fn for_entity(&self, kind: EntityType, id: EntityId) -> Option<&ArtSprite> {
+        const TREES: [&str; 3] = ["tree_0", "tree_1", "tree_2"];
         let name = match kind {
-            EntityType::Building(BuildingType::TownCenter) => "town_center".to_owned(),
-            EntityType::Building(BuildingType::Barracks) => "barracks".to_owned(),
-            EntityType::ResourceNode(ResourceType::Wood) => format!("tree_{}", id.0 % 3),
-            EntityType::ResourceNode(ResourceType::Food) => "berry_bush".to_owned(),
-            EntityType::ResourceNode(ResourceType::Gold) => "gold_mine".to_owned(),
-            EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry".to_owned(),
+            EntityType::Building(BuildingType::TownCenter) => "town_center",
+            EntityType::Building(BuildingType::Barracks) => "barracks",
+            EntityType::ResourceNode(ResourceType::Wood) => TREES[(id.0 % 3) as usize],
+            EntityType::ResourceNode(ResourceType::Food) => "berry_bush",
+            EntityType::ResourceNode(ResourceType::Gold) => "gold_mine",
+            EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
             EntityType::Unit(_) => return None,
         };
-        self.sprites.get(&name)
+        self.sprites.get(name)
     }
 }
 
@@ -170,6 +178,31 @@ fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {
         anchor.0 / size.0 as f32 - 0.5,
         anchor.1 / size.1 as f32 - 0.5,
     ))
+}
+
+/// Reject manifests the loader can't use, instead of panicking on them.
+fn validate(manifest: &Manifest) -> Result<(), String> {
+    if manifest.density <= 0.0 {
+        return Err("density must be positive".into());
+    }
+    if manifest.teams.is_empty() {
+        return Err("no teams listed".into());
+    }
+    let c = &manifest.citizen;
+    if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
+        return Err("citizen sheet has no frames or directions".into());
+    }
+    for anim in CitizenAnim::ALL {
+        match c.animations.get(anim.key()) {
+            Some(def) if def.frames > 0 && def.fps > 0.0 => {}
+            Some(_) => return Err(format!("citizen animation {} is empty", anim.key())),
+            None => return Err(format!("missing citizen animation {}", anim.key())),
+        }
+    }
+    if manifest.terrain.tiles == 0 {
+        return Err("terrain atlas has no tiles".into());
+    }
+    Ok(())
 }
 
 fn team_paths(path: &str, teams: &[String]) -> Vec<String> {
@@ -195,6 +228,10 @@ pub fn load_art_assets(
             return;
         }
     };
+    if let Err(err) = validate(&manifest) {
+        error!("Unusable assets/data/art.roe: {err}");
+        return;
+    }
     let density = manifest.density;
     let load_all = |path: &str| -> Vec<Handle<Image>> {
         team_paths(path, &manifest.teams)
@@ -211,6 +248,7 @@ pub fn load_art_assets(
                 images: load_all(&def.path),
                 size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
                 anchor: anchor(def.size, def.anchor),
+                footprint: def.footprint / density,
             };
             (name.clone(), sprite)
         })
@@ -241,6 +279,7 @@ pub fn load_art_assets(
         directions: c.directions as usize,
         size: Vec2::new(c.frame.0 as f32, c.frame.1 as f32) / density,
         anchor: anchor(c.frame, c.anchor),
+        footprint: c.footprint / density,
     };
 
     let t = &manifest.terrain;
@@ -272,15 +311,7 @@ mod tests {
     #[test]
     fn manifest_parses_and_lists_every_animation() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
-        assert!(manifest.density > 0.0);
-        assert!(!manifest.teams.is_empty());
-        for anim in CitizenAnim::ALL {
-            assert!(
-                manifest.citizen.animations.contains_key(anim.key()),
-                "missing citizen animation {}",
-                anim.key()
-            );
-        }
+        validate(&manifest).expect("art.roe is usable");
         for name in [
             "town_center",
             "barracks",
@@ -316,6 +347,21 @@ mod tests {
                 "missing {path}"
             );
         }
+    }
+
+    #[test]
+    fn validate_rejects_unusable_manifests() {
+        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        manifest.teams.clear();
+        assert!(validate(&manifest).is_err());
+
+        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        manifest.citizen.animations.remove("gather");
+        assert!(validate(&manifest).is_err());
+
+        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        manifest.citizen.directions = 0;
+        assert!(validate(&manifest).is_err());
     }
 
     #[test]

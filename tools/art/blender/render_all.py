@@ -80,7 +80,10 @@ def main():
     out, only = os.path.abspath(argv[0]), set(argv[1:])
     os.makedirs(out, exist_ok=True)
     meta_path = os.path.join(out, "meta.json")
-    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    meta = {}
+    if os.path.exists(meta_path):
+        with open(meta_path) as f:
+            meta = json.load(f)
     meta["_config"] = {"supersample": SUPERSAMPLE, "density": DENSITY}
 
     for name in STATIC:

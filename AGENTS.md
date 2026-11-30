@@ -10,7 +10,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - `sim/`: Fixed-tick simulation, `SimRuntime`, optional `wasm_api`.
 - `client/`: Bevy client. Reads snapshots, sends stamped commands.
 - `tools/`: `headless_sim` and `replay_runner`.
-- `assets/`: sim data embedded at compile time (`assets/data/empires/*.roe`, `assets/data/units.roe`, `assets/data/techs.roe`) and replay fixtures. Animation data lives in `client/assets/data/`.
+- `assets/`: sim data embedded at compile time (`assets/data/empires/*.roe`, `assets/data/units.roe`, `assets/data/techs.roe`) and replay fixtures. The generated art manifest (`art.roe`) lives in `client/assets/data/`.
 
 `docs/web-client-migration.md` records the retired TypeScript/Pixi direction. Do not add a Pixi or TypeScript gameplay path.
 

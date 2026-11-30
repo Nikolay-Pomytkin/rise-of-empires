@@ -2,19 +2,20 @@
 
 use bevy::prelude::*;
 
-use super::{layers, ArtAssets};
-use crate::input::{BuildingPlacementState, InputState};
+use super::{layers, team_index, ArtAssets};
+use crate::input::{BuildingPlacementState, InputState, SelectionState};
 use crate::iso::grid_to_screen;
 
 /// Marker component for placement ghost.
 #[derive(Component)]
-pub struct PlacementGhost(shared::BuildingType);
+pub struct PlacementGhost(pub shared::BuildingType);
 
 /// Update placement ghost position and visibility.
 pub fn update_placement_ghost(
     mut commands: Commands,
     placement: Res<BuildingPlacementState>,
     input_state: Res<InputState>,
+    selection: Res<SelectionState>,
     art: Option<Res<ArtAssets>>,
     mut ghost: Query<(Entity, &PlacementGhost, &mut Transform)>,
 ) {
@@ -46,7 +47,7 @@ pub fn update_placement_ghost(
             {
                 Some(art_sprite) => (
                     Sprite {
-                        image: art_sprite.image(0),
+                        image: art_sprite.image(team_index(Some(selection.active_player))),
                         color: Color::srgba(0.75, 1.0, 0.75, 0.6),
                         custom_size: Some(art_sprite.size),
                         ..default()

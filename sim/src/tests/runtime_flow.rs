@@ -522,3 +522,61 @@ fn gatherers_work_from_range_instead_of_walking_into_targets() {
         "walked into the town center: {closest_town_center}"
     );
 }
+
+#[test]
+fn gatherers_stop_when_their_node_runs_out() {
+    let mut runtime = SimRuntime::init(20, 4);
+    let layout = runtime.bootstrap_skirmish();
+    runtime.capture_snapshot();
+    let node = position_of(runtime.get_snapshot().unwrap(), layout.wood[0]);
+
+    // Leave a single unit of wood: the first citizen to arrive takes it, and
+    // the others find the node depleted while still walking.
+    {
+        let world = runtime.world_mut();
+        let mut nodes = world.query::<(&SimEntity, &mut ResourceNode)>();
+        for (sim_entity, mut node) in nodes.iter_mut(world) {
+            if sim_entity.id == layout.wood[0] {
+                node.remaining = 1;
+            }
+        }
+    }
+
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Gather {
+            entities: layout.citizens.clone(),
+            node: layout.wood[0],
+        },
+    )]);
+    for _ in 0..400 {
+        runtime.step();
+    }
+
+    let world = runtime.world_mut();
+    let mut units = world.query::<(&SimEntity, &SimPosition, &Velocity, Option<&MoveTarget>)>();
+    for (sim_entity, pos, velocity, move_target) in units.iter(world) {
+        if !layout.citizens.contains(&sim_entity.id) {
+            continue;
+        }
+        let distance = ((pos.x - node[0]).powi(2) + (pos.z - node[2]).powi(2)).sqrt();
+        assert!(
+            move_target.is_none(),
+            "citizen {} still has a move order",
+            sim_entity.id.0
+        );
+        assert_eq!(
+            (velocity.x, velocity.z),
+            (0.0, 0.0),
+            "citizen {} is still moving",
+            sim_entity.id.0
+        );
+        assert!(
+            distance > 1.0,
+            "citizen {} walked into the depleted tree: {distance}",
+            sim_entity.id.0
+        );
+    }
+}

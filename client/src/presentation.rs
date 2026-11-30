@@ -4,19 +4,20 @@
 //! Nothing in this module writes back into the simulation.
 
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::FRAC_PI_4;
+use std::f32::consts::TAU;
 
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use shared::{
-    BuildingType, EntityId, EntitySnapshot, EntityType, PlayerId, ResourceType, UnitType,
+    BuildingType, EntityId, EntitySnapshot, EntityType, GatherActivity, PlayerId, ResourceType,
+    UnitType,
 };
 
 use crate::game_state::GameState;
-use crate::input::SelectionState;
+use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::{self, grid_to_screen, MAP_HALF};
-use crate::render::{layers, team_index, ArtAssets, CitizenAnim};
+use crate::render::{layers, team_index, ArtAssets, CitizenAnim, PlacementGhost};
 use crate::session::SimSession;
 
 #[derive(Resource, Clone)]
@@ -28,8 +29,32 @@ pub struct MapExtents {
 #[derive(Component)]
 pub struct SimVisual {
     pub sim_id: EntityId,
-    /// Height above the ground point where clicks should be tested, in world px.
-    pub pick_offset: f32,
+    /// Clickable area relative to the ground point, in world px.
+    pub pick: Rect,
+}
+
+impl SimVisual {
+    /// Centre of the clickable area, for box selection.
+    pub fn pick_center(&self, ground: Vec2) -> Vec2 {
+        ground + self.pick.center()
+    }
+
+    /// Distance from the cursor to the clickable area's centre, if the
+    /// cursor is inside it. Smaller wins when areas overlap.
+    pub fn pick_distance(&self, ground: Vec2, cursor: Vec2) -> Option<f32> {
+        let local = cursor - ground;
+        self.pick
+            .contains(local)
+            .then(|| local.distance(self.pick.center()))
+    }
+}
+
+/// Clickable area for a sprite: its image bounds, trimmed at the sides where
+/// shadows and padding sit.
+fn sprite_pick_rect(size: Vec2, anchor: Anchor) -> Rect {
+    let min = -size * (anchor.0 + Vec2::splat(0.5));
+    let full = Rect::from_corners(min, min + size);
+    Rect::from_center_size(full.center(), full.size() * Vec2::new(0.8, 0.95))
 }
 
 /// Per-citizen animation state, driven by observed movement and gathering.
@@ -140,6 +165,7 @@ fn teardown_match(
     mut commands: Commands,
     mut session: NonSendMut<SimSession>,
     mut map: ResMut<VisualMap>,
+    mut placement: ResMut<BuildingPlacementState>,
     visuals: Query<
         Entity,
         Or<(
@@ -147,6 +173,7 @@ fn teardown_match(
             With<IsoTile>,
             With<SelectionRing>,
             With<HealthBar>,
+            With<PlacementGhost>,
         )>,
     >,
 ) {
@@ -154,6 +181,7 @@ fn teardown_match(
         commands.entity(entity).despawn();
     }
     map.entities.clear();
+    placement.placing = None;
     *session = SimSession::default();
 }
 
@@ -161,6 +189,7 @@ fn teardown_match(
 fn sync_presentation(
     mut commands: Commands,
     time: Res<Time>,
+    state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     art: Option<Res<ArtAssets>>,
@@ -176,7 +205,12 @@ fn sync_presentation(
         return;
     };
     let alpha = session.alpha.clamp(0.0, 1.0);
-    let dt = time.delta_secs();
+    // The sim stops while paused, so animations hold their current frame.
+    let dt = if *state.get() == GameState::Paused {
+        0.0
+    } else {
+        time.delta_secs()
+    };
     let mut alive = HashSet::new();
 
     for entity in &current.entities {
@@ -252,33 +286,34 @@ fn animate_citizen(
     shown: Vec2,
     dt: f32,
 ) {
+    let directions = art.citizen.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
     if step.length_squared() > 1e-8 {
         citizen.still_for = 0.0;
-        citizen.direction = direction_index(step, art.citizen.directions);
+        citizen.direction = direction_index(step, directions);
     } else {
         citizen.still_for += dt;
     }
-    // Snapshots arrive at the sim rate, so a frame or two without movement
-    // is normal while walking. Only switch to idle after a short pause.
-    let moving = citizen.still_for < 0.15;
 
-    let gather_target = entity
-        .gatherer_state
-        .as_ref()
-        .filter(|gatherer| !gatherer.is_returning)
-        .and_then(|gatherer| gatherer.target_node)
-        .and_then(|node| grid_of(snapshot, node))
-        .filter(|node| node.distance(shown) < 1.8);
-
-    let anim = if moving {
-        CitizenAnim::Walk
-    } else if let Some(node) = gather_target {
-        citizen.direction = direction_index(node - shown, art.citizen.directions);
-        CitizenAnim::Gather
-    } else {
-        CitizenAnim::Idle
+    let gatherer = entity.gatherer_state.as_ref();
+    let anim = match gatherer.map(|g| g.activity) {
+        // The sim says what the citizen is doing; trust it over guesses.
+        Some(GatherActivity::Gathering) => {
+            if let Some(node) = gatherer
+                .and_then(|g| g.target_node)
+                .and_then(|node| grid_of(snapshot, node))
+            {
+                citizen.direction = direction_index(node - shown, directions);
+            }
+            CitizenAnim::Gather
+        }
+        Some(GatherActivity::MovingToNode | GatherActivity::Returning) => CitizenAnim::Walk,
+        Some(GatherActivity::Depositing) => CitizenAnim::Idle,
+        // Plain move orders: snapshots arrive at the sim rate, so a frame or
+        // two without movement is normal while walking.
+        Some(GatherActivity::Idle) | None if citizen.still_for < 0.15 => CitizenAnim::Walk,
+        Some(GatherActivity::Idle) | None => CitizenAnim::Idle,
     };
     if anim != citizen.anim {
         citizen.anim = anim;
@@ -292,16 +327,26 @@ fn animate_citizen(
     if sprite.image != image {
         sprite.image = image;
     }
-    sprite.texture_atlas = Some(TextureAtlas {
-        layout: sheet.layout.clone(),
-        index: citizen.direction * sheet.frames + frame,
-    });
+    let index = citizen.direction * sheet.frames + frame;
+    // Only touch the atlas when the frame changes, so Bevy doesn't see the
+    // sprite as modified every frame.
+    let unchanged = sprite
+        .texture_atlas
+        .as_ref()
+        .is_some_and(|atlas| atlas.index == index && atlas.layout == sheet.layout);
+    if !unchanged {
+        sprite.texture_atlas = Some(TextureAtlas {
+            layout: sheet.layout.clone(),
+            index,
+        });
+    }
 }
 
-/// Facing index for a grid-space vector: 0 = +x, counter-clockwise toward +z
-/// in 45 degree steps. Matches the order the art pipeline renders in.
+/// Facing index for a grid-space vector: 0 = +x, counter-clockwise toward +z,
+/// in equal steps. Matches the order the art pipeline renders in.
 fn direction_index(v: Vec2, directions: usize) -> usize {
-    let steps = (v.y.atan2(v.x) / FRAC_PI_4).round() as i32;
+    let step = TAU / directions as f32;
+    let steps = (v.y.atan2(v.x) / step).round() as i32;
     steps.rem_euclid(directions as i32) as usize
 }
 
@@ -313,7 +358,7 @@ fn spawn_visual(
     screen: Vec2,
 ) -> VisualLink {
     let team = team_index(entity.owner);
-    let footprint = footprint_px(entity.entity_type);
+    let mut footprint = footprint_px(entity.entity_type);
     let position = screen.extend(depth(grid));
 
     let citizen_art = art.filter(|_| entity.entity_type == EntityType::Unit(UnitType::Citizen));
@@ -321,15 +366,18 @@ fn spawn_visual(
 
     let (root, top) = if let Some(art) = citizen_art {
         let sheet = art.citizen.anim(CitizenAnim::Idle);
+        let facing = 6 % art.citizen.directions; // toward the camera
+        footprint = art.citizen.footprint;
         let root = commands
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
-                    pick_offset: 24.0,
+                    // The body, not the whole frame (which has room for the axe swing).
+                    pick: Rect::new(-15.0, -4.0, 15.0, 58.0),
                 },
                 CitizenVisual {
                     anim: CitizenAnim::Idle,
-                    direction: 6,
+                    direction: facing,
                     clock: 0.0,
                     last_grid: grid,
                     still_for: 1.0,
@@ -339,7 +387,7 @@ fn spawn_visual(
                     image: sheet.image(team),
                     texture_atlas: Some(TextureAtlas {
                         layout: sheet.layout.clone(),
-                        index: 6 * sheet.frames,
+                        index: facing * sheet.frames,
                     }),
                     custom_size: Some(art.citizen.size),
                     ..default()
@@ -351,11 +399,12 @@ fn spawn_visual(
         (root, 58.0)
     } else if let Some(sprite) = static_art {
         let top = sprite.top();
+        footprint = sprite.footprint;
         let root = commands
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
-                    pick_offset: top * 0.4,
+                    pick: sprite_pick_rect(sprite.size, sprite.anchor),
                 },
                 Sprite {
                     image: sprite.image(team),
@@ -374,7 +423,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
-                    pick_offset: size.y * 0.5,
+                    pick: sprite_pick_rect(size, Anchor::BOTTOM_CENTER),
                 },
                 Sprite {
                     color: placeholder_color(entity.owner),
@@ -435,12 +484,14 @@ fn spawn_visual(
     }
 }
 
+/// Snapshot entities are sorted by id, so this is a binary search.
 fn grid_of(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<Vec2> {
-    snapshot
+    let index = snapshot
         .entities
-        .iter()
-        .find(|entity| entity.id == id)
-        .map(|entity| Vec2::new(entity.position[0], entity.position[2]))
+        .binary_search_by_key(&id.0, |entity| entity.id.0)
+        .ok()?;
+    let entity = &snapshot.entities[index];
+    Some(Vec2::new(entity.position[0], entity.position[2]))
 }
 
 fn health_ratio(entity: &EntitySnapshot) -> f32 {
@@ -463,7 +514,7 @@ fn depth(grid: Vec2) -> f32 {
     layers::OBJECTS - (grid.x + grid.y) * layers::DEPTH_PER_TILE
 }
 
-/// Selection ring width in world pixels, roughly the object's footprint.
+/// Fallback selection ring width in world pixels, used when there is no art.
 fn footprint_px(kind: EntityType) -> f32 {
     match kind {
         EntityType::Unit(_) => 40.0,
@@ -495,6 +546,17 @@ mod tests {
         assert_eq!(direction_index(Vec2::new(-1.0, 0.0), 8), 4);
         assert_eq!(direction_index(Vec2::new(0.0, -1.0), 8), 6);
         assert_eq!(direction_index(Vec2::new(1.0, -1.0), 8), 7);
+    }
+
+    #[test]
+    fn pick_rect_covers_the_visible_sprite() {
+        // A 100 x 200 sprite anchored at its bottom centre.
+        let rect = sprite_pick_rect(Vec2::new(100.0, 200.0), Anchor::BOTTOM_CENTER);
+        assert!(rect.contains(Vec2::new(0.0, 5.0)), "near the base");
+        assert!(rect.contains(Vec2::new(0.0, 190.0)), "near the top");
+        assert!(rect.contains(Vec2::new(35.0, 100.0)), "toward the side");
+        assert!(!rect.contains(Vec2::new(0.0, -20.0)), "below the sprite");
+        assert!(!rect.contains(Vec2::new(49.0, 100.0)), "the trimmed margin");
     }
 
     #[test]

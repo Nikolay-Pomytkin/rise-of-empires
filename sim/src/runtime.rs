@@ -79,6 +79,12 @@ impl SimRuntime {
         self.app.world_mut().resource_mut::<SimWorld>()
     }
 
+    /// The ECS world, for test setup and inspection only.
+    #[cfg(test)]
+    pub(crate) fn world_mut(&mut self) -> &mut World {
+        self.app.world_mut()
+    }
+
     /// Add a player to sim world state.
     pub fn add_player(&mut self, player_id: PlayerId) {
         self.app

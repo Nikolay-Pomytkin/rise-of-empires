@@ -273,7 +273,7 @@ fn full_snapshot() -> WorldSnapshot {
                     carrying: ResourceType::Food,
                     carry_amount: 4,
                     carry_capacity: 10,
-                    is_returning: false,
+                    activity: GatherActivity::Idle,
                 }),
                 production_queue: None,
                 resource_remaining: None,
@@ -334,8 +334,8 @@ fn hash_covers_every_snapshot_field() {
         ("carry amount", |s| {
             s.entities[0].gatherer_state.as_mut().unwrap().carry_amount += 1
         }),
-        ("returning flag", |s| {
-            s.entities[0].gatherer_state.as_mut().unwrap().is_returning = true
+        ("gather activity", |s| {
+            s.entities[0].gatherer_state.as_mut().unwrap().activity = GatherActivity::Gathering
         }),
         ("queue progress", |s| {
             s.entities[1].production_queue.as_mut().unwrap().items[0].ticks_remaining -= 1

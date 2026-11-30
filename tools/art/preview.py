@@ -20,7 +20,8 @@ ASSETS = os.path.join(REPO, "client", "assets")
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, "target", "art", "preview_scene.png")
-    manifest = open(os.path.join(ASSETS, "data", "art.roe")).read()
+    with open(os.path.join(ASSETS, "data", "art.roe")) as f:
+        manifest = f.read()
     density = float(re.search(r"density: ([\d.]+)", manifest).group(1))
 
     def sprite(name, team="blue"):
@@ -28,7 +29,7 @@ def main():
         img = Image.open(os.path.join(ASSETS, m.group(1).replace("{team}", team)))
         return img, float(m.group(2)), float(m.group(3))
 
-    cm = re.search(r"frame: \((\d+), (\d+)\),\s*anchor: \(([\d.]+), ([\d.]+)\)", manifest)
+    cm = re.search(r"frame: \((\d+), (\d+)\),\s*anchor: \(([\d.]+), ([\d.]+)\)", manifest)  # citizen sheet
     fw, fh, cax, cay = int(cm.group(1)), int(cm.group(2)), float(cm.group(3)), float(cm.group(4))
     tm = re.search(r"cell: \((\d+), (\d+)\),\s*tiles: (\d+)", manifest)
     cw, ch, tiles = int(tm.group(1)), int(tm.group(2)), int(tm.group(3))

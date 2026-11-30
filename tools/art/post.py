@@ -33,20 +33,31 @@ TEAMS = {
     "red": (0.78, 0.3, 0.24),
 }
 
-# Per-asset settings: output folder, Kuwahara radius (render pixels),
-# ground shadow radius in tiles (0 = none).
+# Per-asset settings: output folder, Kuwahara radius (render pixels), ground
+# shadow radius in tiles (0 = none), and ground radius in tiles. The ground
+# radius covers anything baked onto the ground (dirt patches), so selection
+# rings drawn under the sprite stay visible around it.
 ASSETS_CFG = {
-    "town_center": ("buildings", 6, 0.0),
-    "barracks": ("buildings", 6, 0.0),
-    "tree_0": ("resources", 6, 0.55),
-    "tree_1": ("resources", 6, 0.55),
-    "tree_2": ("resources", 5, 0.45),
-    "berry_bush": ("resources", 4, 0.45),
-    "gold_mine": ("resources", 4, 0.0),
-    "stone_quarry": ("resources", 4, 0.0),
+    "town_center": ("buildings", 6, 0.0, 2.0),
+    "barracks": ("buildings", 6, 0.0, 1.75),
+    "tree_0": ("resources", 6, 0.55, 0.45),
+    "tree_1": ("resources", 6, 0.55, 0.45),
+    "tree_2": ("resources", 5, 0.45, 0.42),
+    "berry_bush": ("resources", 4, 0.45, 0.55),
+    "gold_mine": ("resources", 4, 0.0, 1.05),
+    "stone_quarry": ("resources", 4, 0.0, 1.05),
 }
 CITIZEN_KUWAHARA = 3
 CITIZEN_SHADOW = 0.26
+CITIZEN_GROUND = 0.32
+
+# The selection ring's brightest line sits at 86% of its half-width; this
+# margin puts it just outside the ground radius.
+RING_MARGIN = 1.25
+
+# Playback speed per citizen animation. One chop takes 0.5 s, the same as a
+# gather trip's harvesting time at 20 ticks per second.
+ANIM_FPS = {"idle": 6.0, "walk": 12.0, "gather": 16.0}
 
 OUTLINE = np.array([0.16, 0.11, 0.08])
 
@@ -56,10 +67,21 @@ OUTLINE = np.array([0.16, 0.11, 0.08])
 # -----------------------------------------------------------------------------
 
 
-def load(path):
+def load(path, premultiply=True):
     a = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float64) / 255.0
-    a[..., :3] *= a[..., 3:4]
+    if premultiply:
+        a[..., :3] *= a[..., 3:4]
     return a
+
+
+def shift(arr, dy, dx):
+    """Shift an array by (dy, dx), filling with zeros instead of wrapping."""
+    out = np.zeros_like(arr)
+    h, w = arr.shape[:2]
+    ys, yd = (slice(0, h - dy), slice(dy, h)) if dy >= 0 else (slice(-dy, h), slice(0, h + dy))
+    xs, xd = (slice(0, w - dx), slice(dx, w)) if dx >= 0 else (slice(-dx, w), slice(0, w + dx))
+    out[yd, xd] = arr[ys, xs]
+    return out
 
 
 def bleed(rgb, alpha, iterations=6):
@@ -74,8 +96,8 @@ def bleed(rgb, alpha, iterations=6):
         acc = np.zeros_like(rgb)
         count = np.zeros(alpha.shape)
         for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            shifted_known = np.roll(np.roll(known, dy, 0), dx, 1)
-            acc += np.roll(np.roll(rgb, dy, 0), dx, 1) * shifted_known[..., None]
+            shifted_known = shift(known, dy, dx)
+            acc += shift(rgb, dy, dx) * shifted_known[..., None]
             count += shifted_known
         grow = ~known & (count > 0)
         rgb[grow] = acc[grow] / count[grow][..., None]
@@ -83,14 +105,28 @@ def bleed(rgb, alpha, iterations=6):
     return rgb
 
 
-def save(arr, path):
-    out = arr.copy()
+def finalize(img):
+    """Premultiplied RGBA -> straight RGBA with colour bled into transparency.
+
+    Run per frame or per tile, before packing, so colour never bleeds from
+    one frame into its neighbour in the sheet.
+    """
+    out = img.copy()
     alpha = out[..., 3:4]
     out[..., :3] = np.where(alpha > 1e-4, out[..., :3] / np.maximum(alpha, 1e-4), 0.0)
     out[..., :3] = bleed(out[..., :3], out[..., 3])
-    img = Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))
+    return out
+
+
+def write_png(straight, path):
+    """Write a straight-alpha RGBA array (already finalized) to a PNG."""
+    img = Image.fromarray((np.clip(straight, 0, 1) * 255 + 0.5).astype(np.uint8))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     img.save(path, optimize=True)
+
+
+def save(img, path):
+    write_png(finalize(img), path)
 
 
 def luminance(rgb):
@@ -173,7 +209,7 @@ def dilate(alpha, radius=1):
     out = alpha.copy()
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
-            out = np.maximum(out, np.roll(np.roll(alpha, dy, 0), dx, 1))
+            out = np.maximum(out, shift(alpha, dy, dx))
     return out
 
 
@@ -216,7 +252,8 @@ def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team):
     color = load(os.path.join(raw_dir, stem + ".png"))
     variants = {}
     if team:
-        mask = load(os.path.join(raw_dir, stem + "_mask.png"))[..., 0]
+        # Straight (not premultiplied) so edge pixels keep their full team weight.
+        mask = load(os.path.join(raw_dir, stem + "_mask.png"), premultiply=False)[..., 0]
         for name, rgb in TEAMS.items():
             variants[name] = tint(color, mask, rgb)
     else:
@@ -253,12 +290,13 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     raw = os.path.abspath(sys.argv[1])
-    meta = json.load(open(os.path.join(raw, "meta.json")))
+    with open(os.path.join(raw, "meta.json")) as f:
+        meta = json.load(f)
     ss = meta["_config"]["supersample"]
     density = meta["_config"]["density"]
     manifest_sprites = []
 
-    for name, (folder, radius, shadow_r) in ASSETS_CFG.items():
+    for name, (folder, radius, shadow_r, ground) in ASSETS_CFG.items():
         info = meta[name]
         images = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"])
         box, anchor = crop(list(images.values()), info["anchor"])
@@ -267,7 +305,7 @@ def main():
             save(img[box[1] : box[3], box[0] : box[2]], os.path.join(ASSETS, "sprites", folder, f"{name}{suffix}.png"))
         path = f"sprites/{folder}/{name}" + ("_{team}" if info["team"] else "") + ".png"
         size = (box[2] - box[0], box[3] - box[1])
-        manifest_sprites.append((name, path, size, anchor))
+        manifest_sprites.append((name, path, size, anchor, ring_width(ground, density)))
         print(f"[post] {name}: {size[0]}x{size[1]}")
 
     manifest_sprites.append(selection_ring(density))
@@ -293,10 +331,21 @@ def citizen_sheets(raw, info, ss, density):
             for d in range(info["directions"]):
                 for f in range(count):
                     img = frames[(anim, d, f)][team][box[1] : box[3], box[0] : box[2]]
-                    sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = img
-            save(sheet, os.path.join(ASSETS, "sprites", "units", f"citizen_{anim}_{team}.png"))
+                    sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = finalize(img)
+            write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"citizen_{anim}_{team}.png"))
     print(f"[post] citizen: frame {fw}x{fh}")
-    return {"frame": (fw, fh), "anchor": anchor, "directions": info["directions"], "animations": info["animations"]}
+    return {
+        "frame": (fw, fh),
+        "anchor": anchor,
+        "footprint": ring_width(CITIZEN_GROUND, density),
+        "directions": info["directions"],
+        "animations": info["animations"],
+    }
+
+
+def ring_width(ground_tiles, density):
+    """Selection ring width in texture pixels for a ground radius in tiles."""
+    return 2 * ground_tiles * PX_PER_UNIT * density * RING_MARGIN
 
 
 def selection_ring(density):
@@ -309,7 +358,7 @@ def selection_ring(density):
     img[..., :3] = a[..., None]
     img[..., 3] = a
     save(img, os.path.join(ASSETS, "sprites", "ui", "selection_ring.png"))
-    return ("selection_ring", "sprites/ui/selection_ring.png", (w, h), (w / 2, h / 2))
+    return ("selection_ring", "sprites/ui/selection_ring.png", (w, h), (w / 2, h / 2), float(w))
 
 
 # -----------------------------------------------------------------------------
@@ -422,10 +471,12 @@ def terrain_atlas(density):
                 + tex[v1, u0] * (1 - fu) * fv
                 + tex[v1, u1] * fu * fv
             )
-            sample[~inside] = 0
+            # Outside the diamond only alpha drops to 0; RGB keeps the real
+            # continuous texture, which is the ideal colour bleed for filtering.
+            sample[..., 3] = np.where(inside, sample[..., 3], 0.0)
             # Atlas row = grid z, column = grid x.
             atlas[j * cell_h : (j + 1) * cell_h, i * cell_w : (i + 1) * cell_w] = sample
-    save(atlas, os.path.join(ASSETS, "sprites", "terrain", "grass.png"))
+    write_png(atlas, os.path.join(ASSETS, "sprites", "terrain", "grass.png"))
     print(f"[post] terrain: {TERRAIN_TILES}x{TERRAIN_TILES} tiles, cell {cell_w}x{cell_h}")
     return {"cell": (cell_w, cell_h), "tiles": TERRAIN_TILES}
 
@@ -440,9 +491,10 @@ def write_manifest(density, sprites, citizen, terrain):
         f"    teams: [{', '.join(ron_str(t) for t in TEAMS)}],",
         "    sprites: {",
     ]
-    for name, path, size, anchor in sprites:
+    for name, path, size, anchor, footprint in sprites:
         lines.append(
-            f"        {ron_str(name)}: (path: {ron_str(path)}, size: ({size[0]}, {size[1]}), anchor: ({anchor[0]:.2f}, {anchor[1]:.2f})),"
+            f"        {ron_str(name)}: (path: {ron_str(path)}, size: ({size[0]}, {size[1]}), "
+            f"anchor: ({anchor[0]:.2f}, {anchor[1]:.2f}), footprint: {footprint:.1f}),"
         )
     lines += [
         "    },",
@@ -450,12 +502,12 @@ def write_manifest(density, sprites, citizen, terrain):
         '        sheet: "sprites/units/citizen_{anim}_{team}.png",',
         f"        frame: ({citizen['frame'][0]}, {citizen['frame'][1]}),",
         f"        anchor: ({citizen['anchor'][0]:.2f}, {citizen['anchor'][1]:.2f}),",
+        f"        footprint: {citizen['footprint']:.1f},",
         f"        directions: {citizen['directions']},",
         "        animations: {",
     ]
-    fps = {"idle": 6.0, "walk": 12.0, "gather": 10.0}
     for anim, count in citizen["animations"].items():
-        lines.append(f"            {ron_str(anim)}: (frames: {count}, fps: {fps.get(anim, 10.0):.1f}),")
+        lines.append(f"            {ron_str(anim)}: (frames: {count}, fps: {ANIM_FPS.get(anim, 10.0):.1f}),")
     lines += [
         "        },",
         "    ),",

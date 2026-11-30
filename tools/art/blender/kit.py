@@ -244,7 +244,7 @@ def roof_hip(width, depth, height, loc, mat, overhang=0.15, ridge=0.35, parent=N
     mesh = bpy.data.meshes.new("roof")
     bm = bmesh.new()
     base = [bm.verts.new(v) for v in [(-w, -d, 0), (w, -d, 0), (w, d, 0), (-w, d, 0)]]
-    top = [bm.verts.new(v) for v in [(-r, 0, height), (r, 0, height)]]
+    # The ridge runs along the longer side.
     if depth > width:
         top = [bm.verts.new(v) for v in [(0, -r, height), (0, r, height)]]
         bm.faces.new([base[0], base[1], top[0]])
@@ -252,6 +252,7 @@ def roof_hip(width, depth, height, loc, mat, overhang=0.15, ridge=0.35, parent=N
         bm.faces.new([base[2], base[3], top[1]])
         bm.faces.new([base[3], base[0], top[0], top[1]])
     else:
+        top = [bm.verts.new(v) for v in [(-r, 0, height), (r, 0, height)]]
         bm.faces.new([base[0], base[1], top[1], top[0]])
         bm.faces.new([base[1], base[2], top[1]])
         bm.faces.new([base[2], base[3], top[0], top[1]])
