@@ -1,62 +1,89 @@
 # Rise RTS
 
-A real-time strategy game built with a Rust simulation core and a TypeScript + Pixi renderer.
+A real-time strategy game. The simulation is a deterministic Rust core. The playable client is Bevy 0.17, on the desktop and in the browser through WebAssembly.
 
 ## Features
 
-- **Deterministic Simulation**: Fixed-tick simulation with seeded RNG for replay and lockstep multiplayer support
-- **Economy System**: Resource gathering (food, wood, gold, stone), villagers, and production queues
-- **Tech Tree**: Data-driven technology system with ages and upgrades
-- **Cross-Platform**: Runs in modern browsers via Pixi + WASM simulation
+- **Deterministic simulation**: fixed tick (default 20 Hz), seeded RNG, stamped commands
+- **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
+- **Economy**: food, wood, gold, stone, villagers, production queues
+- **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
-## Project Structure
+## Project structure
 
 ```
 rise/
-├── shared/     # Shared types (IDs, commands, resources, snapshots)
-├── sim/        # Deterministic simulation core
-├── web-client/ # TypeScript Pixi client (rendering, input, UI)
-├── tools/      # Headless sim runner, replay tools
-└── assets/     # Game data files (ROE format)
+├── shared/     # IDs, commands, resources, snapshots
+├── sim/        # Deterministic simulation and SimRuntime
+├── client/     # Bevy 0.17 client (native and WASM)
+├── tools/      # headless_sim and replay_runner
+├── assets/     # Game data (.roe) and replay fixtures
+└── docs/       # Packaging notes and the retired Pixi plan
 ```
 
-## Quick Start
+Dependency direction is `shared ← sim ← client`. The sim crate does not depend on the client.
+
+## Quick start
 
 ### Prerequisites
 
-- Rust 1.75+ (install via [rustup](https://rustup.rs/)) for the simulation/runtime crates
-- Bun (or npm) for the Pixi web client
+- Rust 1.88+ via [rustup](https://rustup.rs/), with the `wasm32-unknown-unknown` target for browser builds
+- [Trunk](https://trunkrs.dev/) for the browser client
+- Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`)
+
+### Native client
+
+```bash
+cargo run -p client
+```
+
+`cargo run -p client --features dev` enables Bevy dynamic linking for faster rebuilds. Do not use that feature for release or WASM builds.
+
+### Browser client
+
+```bash
+rustup target add wasm32-unknown-unknown
+cd client
+trunk serve
+```
+
+Production output:
+
+```bash
+cd client
+trunk build --release
+```
+
+Files land in `client/dist/`. Serve that directory as a static site. Cloudflare Pages deploys this bundle from CI.
 
 ### Controls
 
-- **WASD / Arrow Keys**: Pan camera
-- **Mouse Scroll**: Zoom in/out
-- **Left Click**: Select units
-- **Shift + Left Click**: Add to selection
-- **Left Drag**: Box select
-- **Right Click**: Move selected units
-- **Right Click on Resource**: Gather from resource node
-- **S**: Stop current action
+- **WASD / arrows**: pan
+- **Mouse wheel**: zoom
+- **Left click**: select a unit or building
+- **Drag**: box select
+- **Shift + click**: add to the selection
+- **Right click**: move, or gather when the cursor is on a resource
+- **S**: stop
+- **Esc**: pause
 
-### Running Headless Simulation
+### Headless simulation
 
 ```bash
 cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron]
 ```
 
+The runner boots `SimRuntime`, spawns the skirmish, steps the requested ticks, and prints the snapshot hash.
 
-### Running the Web Client (TypeScript + Pixi)
+### Replay check
 
 ```bash
-cd web-client
-bun run doctor:registry  # verify registry/proxy access first
-bun install
-bun run dev
+cargo run -p tools --bin replay_runner -- assets/replays/move_villager.ron
 ```
 
-See `docs/web-client-migration.md` for the runtime bridge API.
+Checkpoint mismatches exit non-zero. A replay with no checkpoints is rejected.
 
-### Running Tests
+### Tests
 
 ```bash
 cargo test --workspace
@@ -64,102 +91,48 @@ cargo test --workspace
 
 ## Architecture
 
-### Determinism & Command Model
-
-The simulation is designed for deterministic replay and lockstep multiplayer:
-
-1. **Fixed Tick Rate**: All game logic runs at a fixed rate (default 20 Hz)
-2. **Stamped Commands**: Player inputs are converted to commands with tick + player_id stamps
-3. **Deterministic Ordering**: Commands are processed in order: tick → player_id → sequence
-4. **Seeded RNG**: All random operations use a deterministic Xoshiro128++ RNG
+The sim advances only when something calls `SimRuntime::step`. Each step is one fixed tick. The client accumulates frame time and steps at the configured rate (default 20 Hz). Render FPS does not move units.
 
 ```
-┌─────────┐     ┌──────────────┐     ┌─────────┐     ┌──────────┐
-│ Client  │────▶│ CommandBuffer │────▶│ SimTick │────▶│ Snapshot │
-│ Input   │     │ (stamped)     │     │ Systems │     │ Output   │
-└─────────┘     └──────────────┘     └─────────┘     └──────────┘
+input → stamped command → SimRuntime::enqueue_commands
+                              ↓
+                         SimRuntime::step  (20 Hz)
+                              ↓
+                         WorldSnapshot
+                              ↓
+                    sim-id → sprite map + interpolation
 ```
 
-### Snapshots
+Stamped commands keep their tick, player, sequence, and payload. `wasm_api` (feature `wasm_api`) exports `init`, `enqueue_commands`, `step`, and `get_snapshot` for a non-Bevy host. The Bevy client calls `SimRuntime` directly and does not run a second copy of the sim.
 
-Each tick produces a `WorldSnapshot` containing:
-- Entity states (position, health, type, owner)
-- Player states (resources, population, age)
-- Gatherer states, production queues, etc.
+Grid coordinates stay in sim space (`x`, `z`). The client projects them to an isometric camera plane for drawing and unprojects pointer positions before it builds a command.
 
-Snapshots can be hashed for replay validation.
+## Adding content
 
-## Adding New Content
+### Units
 
-### New Units
+1. Add the variant to `shared/src/commands.rs` (`UnitType`)
+2. Add the definition to `assets/data/units.roe`
+3. Spawn it from `sim/src/systems/production.rs`
+4. Map the sprite in `client/src/presentation.rs`
 
-1. Add unit type to `shared/src/commands.rs` (`UnitType` enum)
-2. Add unit definition to `assets/data/units.roe`
-3. Add component setup in `sim/src/systems/production.rs`
-4. Add visual rendering in `web-client/src/render/`
+### Buildings
 
-### New Buildings
+1. Add the variant to `BuildingType`
+2. Add the component and spawn path in `sim`
+3. Map the sprite in the presentation module
 
-1. Add building type to `shared/src/commands.rs` (`BuildingType` enum)
-2. Add building component in `sim/src/components/building.rs`
-3. Add spawn logic and visual rendering
+### Technologies
 
-### New Technologies
+Edit `assets/data/techs.roe`. Effects go through the modifier system.
 
-1. Edit `assets/data/techs.roe` to add new tech definitions
-2. Tech effects are automatically applied through the modifier system
-3. Available effects:
-   - `GatherRateBonus { resource, percent }`
-   - `CarryCapacityBonus { amount }`
-   - `BuildSpeedBonus { percent }`
-   - `ProductionSpeedBonus { percent }`
-   - `UnitHpBonus { percent }`
-   - `UnitAttackBonus { amount }`
+## Limits
 
-## TODO / Future Features
-
-- [ ] **A\* Pathfinding**: Replace naive steering with proper pathfinding
-- [ ] **Formations**: Group movement with formation shapes
-- [ ] **Fog of War**: Vision system and unexplored areas
-- [ ] **Projectiles**: Ranged unit attack animations
-- [ ] **Lockstep Netcode**: Multiplayer synchronization
-- [ ] **Replay System**: Record and playback games
-- [ ] **Diff-based Snapshots**: Bandwidth optimization for netcode
-- [ ] **Building Construction**: Builder units and construction progress
-- [ ] **More Unit Types**: Archers, cavalry, siege weapons
-- [ ] **Map Editor**: Create custom maps
-
-## Data Files
-
-Game data is stored in RON format for easy editing:
-
-- `assets/data/techs.roe` - Technology tree definitions
-- `assets/data/units.roe` - Unit type definitions
-
-Hot reloading is enabled - changes to these files are picked up automatically.
-
-## Building for Release
-
-See [docs/packaging.md](docs/packaging.md) for platform-specific build instructions.
-
-### Web (Pixi)
-
-```bash
-cd web-client
-bun run build
-
-# Built files are in web-client/dist/
-# Deploy the dist/ folder to any static hosting (Cloudflare Pages, Netlify, etc.)
-```
-
-### Cloudflare Pages Deployment
-
-The CI workflow automatically deploys to Cloudflare Pages on pushes to main/master.
-
-Required GitHub secrets:
-- `CLOUDFLARE_API_TOKEN`: API token with Pages edit permissions
-- `CLOUDFLARE_ACCOUNT_ID`: Your Cloudflare account ID
+- Building construction and tech research commands are accepted and not yet applied
+- Empire bonuses chosen in the menu are not yet applied to the sim skirmish
+- Save writes a snapshot file. Loading that file does not restore `SimRuntime`
+- Pathfinding is direct steering
 
 ## License
 
-MIT License - see LICENSE file for details.
+MIT

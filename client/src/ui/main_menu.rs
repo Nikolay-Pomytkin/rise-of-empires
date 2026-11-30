@@ -59,9 +59,9 @@ pub fn ui_main_menu(
     egui::Area::new(egui::Id::new("main_menu"))
         .fixed_pos(egui::pos2(panel_x, panel_y))
         .show(ctx, |ui| {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(MENU_BG)
-                .rounding(egui::Rounding::same(8))
+                .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(30))
                 .stroke(egui::Stroke::new(2.0, BORDER_COLOR))
                 .show(ui, |ui| {
@@ -74,16 +74,12 @@ pub fn ui_main_menu(
                         // Game logo/title
                         ui.colored_label(
                             TITLE_COLOR,
-                            egui::RichText::new("RISE")
-                                .size(64.0)
-                                .strong(),
+                            egui::RichText::new("RISE").size(64.0).strong(),
                         );
 
                         ui.colored_label(
                             SUBTITLE_COLOR,
-                            egui::RichText::new("of Empires")
-                                .size(28.0)
-                                .italics(),
+                            egui::RichText::new("of Empires").size(28.0).italics(),
                         );
 
                         ui.add_space(10.0);
@@ -148,15 +144,11 @@ pub fn ui_main_menu(
 }
 
 fn menu_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Response {
-    let button = egui::Button::new(
-        egui::RichText::new(text)
-            .size(18.0)
-            .color(BUTTON_TEXT),
-    )
-    .min_size(size)
-    .fill(BUTTON_BG)
-    .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
-    .rounding(egui::Rounding::same(4));
+    let button = egui::Button::new(egui::RichText::new(text).size(18.0).color(BUTTON_TEXT))
+        .min_size(size)
+        .fill(BUTTON_BG)
+        .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
+        .corner_radius(egui::CornerRadius::same(4));
 
     let response = ui.add(button);
 
@@ -164,7 +156,7 @@ fn menu_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Respons
     if response.hovered() {
         ui.painter().rect_stroke(
             response.rect,
-            egui::Rounding::same(4),
+            egui::CornerRadius::same(4),
             egui::Stroke::new(2.0, egui::Color32::from_rgb(180, 150, 80)),
             egui::StrokeKind::Outside,
         );

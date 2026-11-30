@@ -1,39 +1,21 @@
-# Web Client Migration Plan
+# Web client history
 
-The Pixi web client is now the primary renderer, with the deterministic Rust sim retained as authoritative logic.
+An earlier pass moved rendering toward a TypeScript + Pixi app in `web-client/`, with the Rust sim behind a small WASM bridge and a mock bridge in the browser.
 
-## Direction
+That direction is retired. The active client is Bevy 0.17 in `client/`, built for the desktop with Cargo and for the browser with Trunk. The Pixi mock, the Vite app, and the second source of truth have been removed.
 
-- Keep `sim/` as source of truth for gameplay + determinism.
-- Expose a compact runtime API for WASM clients:
-  - `init`
-  - `enqueue_commands`
-  - `step`
-  - `get_snapshot`
-- Rendering/UI/input lives in the web-first TypeScript client (`web-client/`) using Pixi.
+What stayed:
 
-## What is included
+- `SimRuntime` (`init`, `enqueue_commands`, `step`, `get_snapshot`)
+- Optional `sim` feature `wasm_api` for a non-Bevy host
+- Stamped commands and `WorldSnapshot`
+- Fixed 20 Hz ticks
 
-1. `sim::SimRuntime` wrapper for browser-oriented control flow.
-2. Optional `sim::wasm_api` (`wasm_api` feature) exposing the runtime through `wasm-bindgen`.
-3. A new `web-client/` TypeScript + Vite + Pixi skeleton that runs a render loop and sim step loop.
-4. Bun-first workflow for the web client (`bun install`, `bun run dev`) with standard npm-compatible package metadata.
+What the Bevy client does instead of the Pixi loop:
 
-## Next steps
+- Steps `SimRuntime` from accumulated frame time
+- Spawns and despawns sprites from snapshots
+- Keeps sim grid coordinates separate from the isometric camera plane
+- Loads sprites over HTTP in the browser
 
-- Replace `MockSimBridge` with real WASM bindings from the `sim` crate.
-- Map browser input into `GameCommand` creation and command stamping.
-- Render snapshot entities with sprites, selection outlines, and UI overlays.
-- Bevy rendering has been removed from the workspace in favor of Pixi.
-
-
-## Bun/network troubleshooting
-
-If `bun install` fails, run:
-
-```bash
-cd web-client
-bun run doctor:registry
-```
-
-A 403 status from the registry check indicates proxy/firewall policy is blocking npm registry access, not a client code issue.
+See the README for run commands.

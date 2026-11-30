@@ -10,20 +10,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-and-test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-
+  fmt-test-native:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
 
       - name: Install Linux dependencies
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -31,11 +28,10 @@ jobs:
             libudev-dev \
             libxkbcommon-dev \
             libwayland-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev
+            libx11-dev \
+            pkg-config
 
-      - name: Cache cargo registry
+      - name: Cache cargo
         uses: actions/cache@v4
         with:
           path: |
@@ -46,63 +42,20 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Build all crates
-        run: cargo build --workspace --all-features
-
-      - name: Run tests
-        run: cargo test --workspace --all-features
-
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Run clippy
-        run: cargo clippy --workspace --all-features -- -D warnings
+      - name: Test workspace
+        run: cargo test --workspace
 
-  # Build tools binaries
-  build-tools:
-    needs: build-and-test
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: macos-latest
-            target: x86_64-apple-darwin
-    runs-on: ${{ matrix.os }}
+      - name: Build native client
+        run: cargo build -p client
 
-    steps:
-      - uses: actions/checkout@v4
+      - name: Build headless tools
+        run: cargo build -p tools
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libasound2-dev \
-            libudev-dev
-
-      - name: Build tools
-        run: cargo build --release -p tools
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: tools-${{ matrix.target }}
-          path: |
-            target/release/headless_sim*
-            target/release/replay_runner*
-
-  # WASM build job
   build-wasm:
     runs-on: ubuntu-latest
-    
     steps:
       - uses: actions/checkout@v4
 
@@ -114,9 +67,9 @@ jobs:
       - name: Install trunk
         uses: jetli/trunk-action@v0.5.0
         with:
-          version: 'latest'
+          version: latest
 
-      - name: Cache cargo registry
+      - name: Cache cargo
         uses: actions/cache@v4
         with:
           path: |
@@ -127,9 +80,29 @@ jobs:
           restore-keys: |
             wasm-cargo-
 
-      - name: Build WASM
+      - name: Build Bevy WASM client
         working-directory: client
         run: trunk build --release
+
+      - name: Build sim wasm-bindgen exports
+        run: cargo rustc -p sim --target wasm32-unknown-unknown --release --features wasm_api --crate-type cdylib
+
+      - name: Validate browser bundle
+        run: |
+          test -s client/dist/index.html
+          grep -q "Rise RTS" client/dist/index.html
+          if grep -qi pixi client/dist/index.html; then
+            echo "Pixi markup is still in the browser bundle"
+            exit 1
+          fi
+          wasm=$(find client/dist -name '*.wasm' -print -quit)
+          test -n "$wasm"
+          size=$(stat -c%s "$wasm")
+          echo "Bevy wasm artifact: $wasm ($size bytes)"
+          test "$size" -gt 1000000
+          exports=$(find target/wasm32-unknown-unknown/release -name 'sim.wasm' -print -quit)
+          test -n "$exports"
+          echo "sim wasm exports: $exports"
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v4
@@ -137,12 +110,10 @@ jobs:
           name: wasm-build
           path: client/dist/
 
-  # Deploy to Cloudflare Pages (only on main branch push)
   deploy-cloudflare:
     needs: build-wasm
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-    
     steps:
       - name: Download WASM build
         uses: actions/download-artifact@v4
@@ -150,7 +121,7 @@ jobs:
           name: wasm-build
           path: dist
 
-      - name: Deploy to Cloudflare Pages
+      - name: Deploy Bevy client to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

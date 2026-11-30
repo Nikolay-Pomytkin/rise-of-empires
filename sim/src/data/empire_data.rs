@@ -5,7 +5,7 @@
 use bevy_ecs::prelude::*;
 use std::collections::HashMap;
 
-use shared::{EmpireDef, EmpireId, LeaderId, LeaderDef};
+use shared::{EmpireDef, EmpireId, LeaderDef, LeaderId};
 
 /// Resource containing all loaded empire data
 #[derive(Resource, Debug, Clone, Default)]
@@ -49,15 +49,42 @@ impl EmpireData {
 
 // Embed empire data at compile time for WASM compatibility
 const EMPIRE_DATA: &[(&str, &str)] = &[
-    ("aztecs", include_str!("../../../assets/data/empires/aztecs.roe")),
-    ("chinese", include_str!("../../../assets/data/empires/chinese.roe")),
-    ("egyptians", include_str!("../../../assets/data/empires/egyptians.roe")),
-    ("greeks", include_str!("../../../assets/data/empires/greeks.roe")),
-    ("mongols", include_str!("../../../assets/data/empires/mongols.roe")),
-    ("persians", include_str!("../../../assets/data/empires/persians.roe")),
-    ("romans", include_str!("../../../assets/data/empires/romans.roe")),
-    ("russians", include_str!("../../../assets/data/empires/russians.roe")),
-    ("vikings", include_str!("../../../assets/data/empires/vikings.roe")),
+    (
+        "aztecs",
+        include_str!("../../../assets/data/empires/aztecs.roe"),
+    ),
+    (
+        "chinese",
+        include_str!("../../../assets/data/empires/chinese.roe"),
+    ),
+    (
+        "egyptians",
+        include_str!("../../../assets/data/empires/egyptians.roe"),
+    ),
+    (
+        "greeks",
+        include_str!("../../../assets/data/empires/greeks.roe"),
+    ),
+    (
+        "mongols",
+        include_str!("../../../assets/data/empires/mongols.roe"),
+    ),
+    (
+        "persians",
+        include_str!("../../../assets/data/empires/persians.roe"),
+    ),
+    (
+        "romans",
+        include_str!("../../../assets/data/empires/romans.roe"),
+    ),
+    (
+        "russians",
+        include_str!("../../../assets/data/empires/russians.roe"),
+    ),
+    (
+        "vikings",
+        include_str!("../../../assets/data/empires/vikings.roe"),
+    ),
 ];
 
 /// Load empire data from embedded strings (works in WASM)

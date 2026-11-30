@@ -16,10 +16,7 @@ const TITLE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 215, 100);
 const SUBTITLE_COLOR: egui::Color32 = egui::Color32::from_rgb(180, 170, 150);
 const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(100, 85, 60);
 
-pub fn ui_play_menu(
-    mut contexts: EguiContexts,
-    mut next_state: ResMut<NextState<GameState>>,
-) {
+pub fn ui_play_menu(mut contexts: EguiContexts, mut next_state: ResMut<NextState<GameState>>) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -29,11 +26,8 @@ pub fn ui_play_menu(
     egui::Area::new(egui::Id::new("play_menu_bg"))
         .fixed_pos(egui::pos2(0.0, 0.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(
-                screen_rect,
-                0.0,
-                egui::Color32::from_rgb(15, 15, 20),
-            );
+            ui.painter()
+                .rect_filled(screen_rect, 0.0, egui::Color32::from_rgb(15, 15, 20));
         });
 
     // Center panel
@@ -45,9 +39,9 @@ pub fn ui_play_menu(
     egui::Area::new(egui::Id::new("play_menu_panel"))
         .fixed_pos(egui::pos2(panel_x, panel_y))
         .show(ctx, |ui| {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(PANEL_BG)
-                .rounding(egui::Rounding::same(12))
+                .corner_radius(egui::CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(40))
                 .stroke(egui::Stroke::new(2.0, BORDER_COLOR))
                 .show(ui, |ui| {
@@ -81,7 +75,7 @@ pub fn ui_play_menu(
                             .min_size(new_game_size)
                             .fill(BUTTON_BG)
                             .stroke(egui::Stroke::new(2.0, BORDER_COLOR))
-                            .rounding(egui::Rounding::same(8)),
+                            .corner_radius(egui::CornerRadius::same(8)),
                         );
 
                         if new_game_btn.clicked() {
@@ -91,7 +85,7 @@ pub fn ui_play_menu(
                         if new_game_btn.hovered() {
                             ui.painter().rect_stroke(
                                 new_game_btn.rect,
-                                egui::Rounding::same(8),
+                                egui::CornerRadius::same(8),
                                 egui::Stroke::new(2.0, TITLE_COLOR),
                                 egui::StrokeKind::Outside,
                             );
@@ -99,9 +93,11 @@ pub fn ui_play_menu(
 
                         ui.add_space(8.0);
                         ui.label(
-                            egui::RichText::new("Select an empire and leader to forge your destiny")
-                                .size(12.0)
-                                .color(SUBTITLE_COLOR),
+                            egui::RichText::new(
+                                "Select an empire and leader to forge your destiny",
+                            )
+                            .size(12.0)
+                            .color(SUBTITLE_COLOR),
                         );
 
                         ui.add_space(30.0);
@@ -117,7 +113,7 @@ pub fn ui_play_menu(
                             .min_size(load_size)
                             .fill(BUTTON_BG)
                             .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
-                            .rounding(egui::Rounding::same(6)),
+                            .corner_radius(egui::CornerRadius::same(6)),
                         );
 
                         if load_btn.clicked() {
@@ -128,7 +124,7 @@ pub fn ui_play_menu(
                         if load_btn.hovered() {
                             ui.painter().rect_stroke(
                                 load_btn.rect,
-                                egui::Rounding::same(6),
+                                egui::CornerRadius::same(6),
                                 egui::Stroke::new(2.0, egui::Color32::from_rgb(150, 140, 100)),
                                 egui::StrokeKind::Outside,
                             );

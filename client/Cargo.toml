@@ -8,7 +8,7 @@ description = "Bevy client for Rise RTS: rendering, input, UI"
 
 [features]
 default = []
-# Enable for faster incremental builds during development (not for release!)
+# Faster incremental native builds. Never enable this for release or WASM.
 dev = ["bevy/dynamic_linking"]
 
 [dependencies]
@@ -17,9 +17,18 @@ sim = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
 bevy_egui = { workspace = true }
+# Derive macros emit `::bevy_ecs` / `::bevy_state` paths, so the crates must be direct deps.
+bevy_ecs = { workspace = true }
+bevy_state = { workspace = true }
 
-# Bevy with 2D-only features (no PBR for smaller WASM)
-[dependencies.bevy]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = { workspace = true }
+web-sys = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+# Browser: WebGL2, no filesystem watcher, no threads.
+[target.'cfg(target_arch = "wasm32")'.dependencies.bevy]
 workspace = true
 default-features = false
 features = [
@@ -28,7 +37,9 @@ features = [
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
+    "bevy_sprite_render",
     "bevy_text",
+    "bevy_ui",
     "bevy_state",
     "bevy_log",
     "webgl2",
@@ -36,19 +47,10 @@ features = [
     "default_font",
 ]
 
-# Native-only dependencies
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(all(not(target_arch = "wasm32"), target_os = "linux"))'.dependencies]
 dirs = "5.0"
 
-# WASM-only dependencies
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-console_error_panic_hook = { workspace = true }
-web-sys = { workspace = true }
-js-sys = { workspace = true }
-wasm-bindgen = { workspace = true }
-
-# Native: add back extra features for development
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.bevy]
+[target.'cfg(all(not(target_arch = "wasm32"), target_os = "linux"))'.dependencies.bevy]
 workspace = true
 default-features = false
 features = [
@@ -57,6 +59,7 @@ features = [
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
+    "bevy_sprite_render",
     "bevy_text",
     "bevy_ui",
     "bevy_picking",
@@ -67,4 +70,29 @@ features = [
     "x11",
     "wayland",
     "png",
+    "default_font",
+]
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "linux")))'.dependencies]
+dirs = "5.0"
+
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "linux")))'.dependencies.bevy]
+workspace = true
+default-features = false
+features = [
+    "bevy_asset",
+    "bevy_winit",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_sprite",
+    "bevy_sprite_render",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_picking",
+    "bevy_state",
+    "bevy_log",
+    "file_watcher",
+    "multi_threaded",
+    "png",
+    "default_font",
 ]

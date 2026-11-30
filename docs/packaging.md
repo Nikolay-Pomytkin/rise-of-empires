@@ -1,36 +1,64 @@
-# Packaging Guide
+# Packaging
 
-Rise RTS now ships as a web-first Pixi client that can be hosted on any static site provider.
+The shippable client is the Bevy app in `client/`. Native binaries come from Cargo. The browser build comes from Trunk.
 
-## Prerequisites
-
-- Bun (or npm) for building the web client
-
-## Build the Web Client
+## Native
 
 ```bash
-cd web-client
-bun install
-bun run build
+cargo build -p client --release
 ```
 
-The optimized output is written to `web-client/dist/`.
+The binary is `target/release/client`. Do not enable the `dev` feature for this build. Linux packages need the usual Bevy runtime libraries (Wayland or X11, `libxkbcommon`).
 
-## Deploy
+Headless tools, which do not open a window:
 
-Upload the `web-client/dist/` folder to your static host of choice:
+```bash
+cargo build -p tools --release
+```
+
+## Browser
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+cd client
+trunk build --release
+```
+
+Upload `client/dist/`. That directory contains `index.html`, the wasm module, the JS bindings, and `assets/` copied from `client/assets`.
+
+Serve it as static files. Opening `index.html` from disk will not load wasm or assets. Any static host works:
 
 - Cloudflare Pages
 - Netlify
-- Vercel
 - GitHub Pages
-- Any S3-compatible static hosting
+- An S3-compatible bucket
 
-## Optional: Local Preview
+### Cloudflare Pages git builds
+
+The connected project is `rise-of-empires`. `client/dist` is not committed, so the dashboard must run a build. In **Settings → Builds → Build configuration**:
+
+| Field | Value |
+| --- | --- |
+| Build command | `bash scripts/cloudflare-pages-build.sh` |
+| Build output directory | `client/dist` |
+| Root directory | `/` |
+
+Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `trunk build --release`.
+
+GitHub Actions deploys a prebuilt bundle to the Pages project named `rise-rts` on pushes to `main`. That job is separate from the git integration above.
+
+Required GitHub secrets for the Pages job:
+
+- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_ACCOUNT_ID`
+
+## Sim exports
+
+A separate wasm-bindgen crate build exposes `init`, `enqueue_commands`, `step`, and `get_snapshot` without the renderer:
 
 ```bash
-cd web-client
-bun run dev
+cargo rustc -p sim --target wasm32-unknown-unknown --release --features wasm_api --crate-type cdylib
 ```
 
-Then open the local URL printed by Vite.
+The Bevy client does not call those exports. It links `sim` as a normal Rust library.

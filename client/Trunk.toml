@@ -4,8 +4,8 @@
 [build]
 # Output directory for built files
 dist = "dist"
-# Build in release mode by default for WASM
-release = true
+# CI and release builds pass --release. Local `trunk serve` stays debug.
+release = false
 
 [watch]
 # Watch these paths for changes during development

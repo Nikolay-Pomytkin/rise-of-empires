@@ -3,7 +3,8 @@ use bevy_ecs::prelude::*;
 use bevy_time::{Fixed, Time};
 use shared::{GameCommand, PlayerId, StampedCommand, WorldSnapshot};
 
-use crate::{CommandBuffer, SimPlugin, SimWorld, SnapshotEvent, TickScheduler};
+use crate::scenario::SkirmishLayout;
+use crate::{CommandBuffer, SimPlugin, SimWorld, SnapshotEvent, TickConfig, TickScheduler};
 
 /// Thin runtime wrapper intended for web clients.
 ///
@@ -90,10 +91,50 @@ impl SimRuntime {
         }
     }
 
+    /// Spawn the standard skirmish inside this runtime.
+    ///
+    /// Adds both players, then the town center, villagers, and resource nodes.
+    pub fn bootstrap_skirmish(&mut self) -> SkirmishLayout {
+        self.add_player(PlayerId::PLAYER_1);
+        self.add_player(PlayerId::PLAYER_2);
+        crate::scenario::spawn_skirmish(self.app.world_mut())
+    }
+
+    /// Current simulation tick (0 before the first [`Self::step`]).
+    pub fn current_tick(&self) -> u64 {
+        self.app.world().resource::<TickScheduler>().tick()
+    }
+
+    /// Configured ticks per second.
+    pub fn tick_rate(&self) -> u32 {
+        self.app.world().resource::<TickConfig>().tick_rate
+    }
+
+    /// Seconds represented by one call to [`Self::step`].
+    pub fn tick_duration(&self) -> f32 {
+        self.app.world().resource::<TickScheduler>().tick_duration
+    }
+
+    /// Publish a snapshot of the current world without advancing the tick.
+    pub fn capture_snapshot(&mut self) {
+        use bevy_ecs::system::RunSystemOnce;
+        if let Err(err) = self
+            .app
+            .world_mut()
+            .run_system_once(crate::systems::generate_snapshot)
+        {
+            bevy_log::warn!("capture_snapshot failed: {err}");
+        }
+        self.collect_latest_snapshot();
+    }
+
     /// Advance the simulation by one fixed tick.
     pub fn step(&mut self) {
         self.app.world_mut().run_schedule(FixedUpdate);
+        self.collect_latest_snapshot();
+    }
 
+    fn collect_latest_snapshot(&mut self) {
         let mut events = self
             .app
             .world_mut()

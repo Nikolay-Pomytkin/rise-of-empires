@@ -24,6 +24,7 @@
 *.so
 *.dylib
 *.dll
+client/dist/
 
 # Local configuration
 .env

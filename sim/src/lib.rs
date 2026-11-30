@@ -25,6 +25,7 @@ pub mod components;
 pub mod data;
 pub mod rng;
 pub mod runtime;
+pub mod scenario;
 pub mod systems;
 pub mod tick;
 #[cfg(feature = "wasm_api")]
@@ -42,6 +43,7 @@ pub use components::*;
 pub use data::*;
 pub use rng::*;
 pub use runtime::*;
+pub use scenario::SkirmishLayout;
 pub use tick::*;
 pub use world::*;
 
