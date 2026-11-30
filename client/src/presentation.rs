@@ -335,7 +335,7 @@ fn layer_z(kind: EntityType, grid: Vec2) -> f32 {
 
 fn visual_size(kind: EntityType) -> Vec2 {
     match kind {
-        EntityType::Unit(UnitType::Villager) => Vec2::new(48.0, 64.0),
+        EntityType::Unit(UnitType::Citizen) => Vec2::new(48.0, 64.0),
         EntityType::Unit(UnitType::Soldier) => Vec2::new(52.0, 68.0),
         EntityType::Building(BuildingType::TownCenter) => Vec2::new(128.0, 112.0),
         EntityType::Building(BuildingType::Barracks) => Vec2::new(96.0, 84.0),
@@ -362,7 +362,7 @@ fn fallback_color(entity: &EntitySnapshot) -> Color {
 
 fn texture_for(assets: &SpriteAssets, kind: EntityType) -> Option<Handle<Image>> {
     match kind {
-        EntityType::Unit(UnitType::Villager) => assets.villager.clone(),
+        EntityType::Unit(UnitType::Citizen) => assets.citizen.clone(),
         EntityType::Unit(UnitType::Soldier) => assets.soldier.clone(),
         EntityType::Building(BuildingType::TownCenter) => assets.town_center.clone(),
         EntityType::Building(BuildingType::Barracks) => assets.barracks.clone(),

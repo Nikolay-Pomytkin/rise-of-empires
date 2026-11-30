@@ -34,7 +34,7 @@
             passive_traits: [
                 BuildSpeed(0.25),
                 VisionRange(0.20),
-                StartingVillagers(2),
+                StartingCitizens(2),
             ],
         ),
     ],

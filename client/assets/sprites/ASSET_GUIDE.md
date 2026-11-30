@@ -43,7 +43,7 @@ Row 6: East
 Row 7: Southeast
 ```
 
-#### Villager (`villager_sheet.png`)
+#### Citizen (`citizen_sheet.png`)
 - **Sheet Size**: 1024x1024 pixels
 - **Frame Size**: 128x128 pixels
 - **Animations**:
@@ -121,9 +121,9 @@ Resources show depletion stages.
 
 ### Unit Prompts
 
-#### Villager - Idle (8 directions)
+#### Citizen - Idle (8 directions)
 ```
-Professional game asset sprite sheet, isometric 2:1 perspective medieval peasant villager,
+Professional game asset sprite sheet, isometric 2:1 perspective medieval peasant citizen,
 8 directions arranged in single row (S, SW, W, NW, N, NE, E, SE), 128x128 pixels per frame,
 idle stance holding wicker basket, Age of Empires 2 HD style, soft cel shading,
 transparent PNG background, single character centered per frame,
@@ -131,7 +131,7 @@ consistent top-left lighting with soft shadow, earth tone clothing (brown tunic,
 game-ready asset, clean edges, no anti-aliasing artifacts
 ```
 
-#### Villager - Walk Animation (single direction, 8 frames)
+#### Citizen - Walk Animation (single direction, 8 frames)
 ```
 Professional game asset sprite sheet, isometric 2:1 perspective medieval peasant walking,
 8 frame walk cycle arranged horizontally, 128x128 pixels per frame, facing south (toward camera),
@@ -139,7 +139,7 @@ Age of Empires 2 HD style, transparent background, smooth animation progression,
 earth tone clothing, carrying basket, consistent lighting, game-ready sprite sheet
 ```
 
-#### Villager - Gathering Animation
+#### Citizen - Gathering Animation
 ```
 Professional game asset sprite sheet, isometric medieval peasant gathering resources,
 8 frame gathering animation, 128x128 pixels per frame, facing south,
@@ -297,8 +297,8 @@ client/assets/sprites/
 │   ├── barracks.png
 │   └── barracks_sheet.png
 ├── units/
-│   ├── villager.png             # Single static sprite
-│   ├── villager_sheet.png       # Full animation sheet
+│   ├── citizen.png             # Single static sprite
+│   ├── citizen_sheet.png       # Full animation sheet
 │   ├── soldier.png
 │   └── soldier_sheet.png
 ├── resources/

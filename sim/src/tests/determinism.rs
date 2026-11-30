@@ -154,7 +154,7 @@ fn test_snapshot_hash_consistency() {
         tick: 100,
         entities: vec![EntitySnapshot {
             id: EntityId::new(1),
-            entity_type: EntityType::Unit(UnitType::Villager),
+            entity_type: EntityType::Unit(UnitType::Citizen),
             position: [1.0, 0.0, 2.0],
             owner: Some(PlayerId::PLAYER_1),
             health: Some((25, 25)),
@@ -263,7 +263,7 @@ fn full_snapshot() -> WorldSnapshot {
         entities: vec![
             EntitySnapshot {
                 id: EntityId::new(1),
-                entity_type: EntityType::Unit(UnitType::Villager),
+                entity_type: EntityType::Unit(UnitType::Citizen),
                 position: [1.0, 0.0, 2.0],
                 owner: Some(PlayerId::PLAYER_1),
                 health: Some((25, 25)),
@@ -288,7 +288,7 @@ fn full_snapshot() -> WorldSnapshot {
                 gatherer_state: None,
                 production_queue: Some(ProductionQueueState {
                     items: vec![QueueItem {
-                        unit_type: UnitType::Villager,
+                        unit_type: UnitType::Citizen,
                         ticks_remaining: 10,
                         total_ticks: 50,
                     }],

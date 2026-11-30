@@ -97,7 +97,7 @@ impl SimRuntime {
 
     /// Spawn the standard skirmish inside this runtime.
     ///
-    /// Adds both players, then the town center, villagers, and resource nodes.
+    /// Adds both players, then the town center, citizens, and resource nodes.
     pub fn bootstrap_skirmish(&mut self) -> SkirmishLayout {
         self.add_player(PlayerId::PLAYER_1);
         self.add_player(PlayerId::PLAYER_2);

@@ -216,7 +216,7 @@ fn handle_gather_command(
                     continue;
                 }
 
-                // Only villagers can gather
+                // Only citizens can gather
                 if let Some(mut gatherer) = gatherer {
                     gatherer.set_target(node_id, resource_type);
                 } else {

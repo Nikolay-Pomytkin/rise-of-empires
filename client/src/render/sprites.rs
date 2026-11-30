@@ -10,7 +10,7 @@ use bevy::prelude::*;
 pub struct SpriteAssets {
     pub town_center: Option<Handle<Image>>,
     pub barracks: Option<Handle<Image>>,
-    pub villager: Option<Handle<Image>>,
+    pub citizen: Option<Handle<Image>>,
     pub soldier: Option<Handle<Image>>,
     pub tree: Option<Handle<Image>>,
     pub gold_mine: Option<Handle<Image>>,
@@ -23,7 +23,7 @@ pub fn load_sprite_assets(mut commands: Commands, asset_server: Res<AssetServer>
     commands.insert_resource(SpriteAssets {
         town_center: Some(asset_server.load("sprites/buildings/town_center.png")),
         barracks: Some(asset_server.load("sprites/buildings/barracks.png")),
-        villager: Some(asset_server.load("sprites/units/villager.png")),
+        citizen: Some(asset_server.load("sprites/units/citizen.png")),
         soldier: Some(asset_server.load("sprites/units/soldier_idle.png")),
         tree: Some(asset_server.load("sprites/resources/tree.png")),
         gold_mine: Some(asset_server.load("sprites/resources/gold_mine.png")),

@@ -10,13 +10,13 @@ use serde::{Deserialize, Serialize};
 /// Types of units that can be produced
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum UnitType {
-    Villager,
+    Citizen,
     Soldier,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 2] = [UnitType::Villager, UnitType::Soldier];
+    pub const ALL: [UnitType; 2] = [UnitType::Citizen, UnitType::Soldier];
 }
 
 /// Types of buildings that can be constructed

@@ -13,7 +13,7 @@ See **[ASSET_GUIDE.md](ASSET_GUIDE.md)** for:
 ## Current Assets
 
 ### Units (`units/`)
-- `villager.png` - 128x128, transparent background
+- `citizen.png` - 128x128, transparent background
 - `soldier.png` - 128x128, transparent background
 
 ### Buildings (`buildings/`)

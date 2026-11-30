@@ -4,8 +4,8 @@
 // Unit animation definitions
 (
     units: {
-        "villager": (
-            sprite_sheet: "sprites/units/villager_sheet.png",
+        "citizen": (
+            sprite_sheet: "sprites/units/citizen_sheet.png",
             frame_size: (128, 128),
             animations: {
                 Idle: (

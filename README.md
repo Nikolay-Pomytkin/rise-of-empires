@@ -6,7 +6,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 
 - **Deterministic simulation**: fixed tick (default 20 Hz), seeded RNG, stamped commands
 - **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
-- **Economy**: food, wood, gold, stone, villagers, production queues
+- **Economy**: food, wood, gold, stone, citizens, production queues
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
 ## Project structure
@@ -78,7 +78,7 @@ The runner boots `SimRuntime`, spawns the skirmish, steps the requested ticks, a
 ### Replay check
 
 ```bash
-cargo run -p tools --bin replay_runner -- assets/replays/move_villager.ron
+cargo run -p tools --bin replay_runner -- assets/replays/move_citizen.ron
 ```
 
 Checkpoint mismatches exit non-zero. A replay with no checkpoints is rejected.

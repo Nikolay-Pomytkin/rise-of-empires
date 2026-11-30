@@ -221,7 +221,7 @@ def batch_process(input_dir: Path, output_dir: Path):
     
     # Define processing rules based on filename patterns
     rules = {
-        "villager": {"frame_size": (128, 128), "num_frames": 8},
+        "citizen": {"frame_size": (128, 128), "num_frames": 8},
         "soldier": {"frame_size": (128, 128), "num_frames": 8},
         "town_center": {"frame_size": (256, 256), "num_frames": 1},
         "barracks": {"frame_size": (192, 192), "num_frames": 1},
@@ -355,7 +355,7 @@ def main():
     print()
     print("Next steps:")
     print("1. Review the preview/ folder to identify each sprite")
-    print("2. Rename appropriately (villager.png, soldier.png, etc.)")
+    print("2. Rename appropriately (citizen.png, soldier.png, etc.)")
     print("3. Copy from game_ready/ to client/assets/sprites/units/, buildings/, or resources/")
 
 

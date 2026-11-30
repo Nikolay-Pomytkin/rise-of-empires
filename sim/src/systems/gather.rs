@@ -1,6 +1,6 @@
 //! Gather system
 //!
-//! Handles villager resource gathering:
+//! Handles citizen resource gathering:
 //! - Move to resource node
 //! - Harvest resources per tick
 //! - Return to drop-off when full

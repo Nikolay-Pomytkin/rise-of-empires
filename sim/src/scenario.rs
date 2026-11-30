@@ -14,7 +14,7 @@ use crate::world::{EntityIdGenerator, SimWorld};
 #[derive(Clone, Debug)]
 pub struct SkirmishLayout {
     pub town_center: EntityId,
-    pub villagers: Vec<EntityId>,
+    pub citizens: Vec<EntityId>,
     pub food: EntityId,
     pub wood: Vec<EntityId>,
     pub gold: EntityId,
@@ -27,9 +27,9 @@ pub struct SkirmishLayout {
 pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
     let town_center = spawn_town_center(world, PlayerId::PLAYER_1, 0.0, 0.0);
 
-    let mut villagers = Vec::with_capacity(3);
+    let mut citizens = Vec::with_capacity(3);
     for i in 0..3 {
-        villagers.push(spawn_villager(
+        citizens.push(spawn_citizen(
             world,
             PlayerId::PLAYER_1,
             -3.0 + i as f32 * 2.0,
@@ -54,7 +54,7 @@ pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
 
     SkirmishLayout {
         town_center,
-        villagers,
+        citizens,
         food,
         wood,
         gold,
@@ -88,11 +88,11 @@ fn spawn_town_center(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> 
     sim_id
 }
 
-fn spawn_villager(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> EntityId {
+fn spawn_citizen(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> EntityId {
     let def = world
         .resource::<GameData>()
         .unit_defs
-        .for_type(UnitType::Villager)
+        .for_type(UnitType::Citizen)
         .cloned()
         .expect("validated game data defines every unit type");
 

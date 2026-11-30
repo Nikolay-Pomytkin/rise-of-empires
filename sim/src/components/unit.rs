@@ -22,9 +22,9 @@ impl Unit {
     }
 }
 
-/// Marker for villager-specific behavior
+/// Marker for citizen-specific behavior
 #[derive(Component, Clone, Debug, Default)]
-pub struct Villager;
+pub struct Citizen;
 
 /// Marker for soldier units (stub for future combat)
 #[derive(Component, Clone, Debug, Default)]
