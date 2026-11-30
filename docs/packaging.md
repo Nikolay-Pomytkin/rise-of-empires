@@ -46,12 +46,7 @@ The connected project is `rise-of-empires`. `client/dist` is not committed, so t
 
 Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `trunk build --release`.
 
-GitHub Actions deploys a prebuilt bundle to the Pages project named `rise-rts` on pushes to `main`. That job is separate from the git integration above.
-
-Required GitHub secrets for the Pages job:
-
-- `CLOUDFLARE_API_TOKEN`
-- `CLOUDFLARE_ACCOUNT_ID`
+The git integration deploys every push to `main` to production, with automatic deployments enabled. Other branches get preview deployments. GitHub Actions only builds and checks the WASM bundle and uploads it as a `wasm-build` artifact. It does not deploy.
 
 ## Sim exports
 

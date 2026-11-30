@@ -212,6 +212,14 @@ fn handle_queue_unit_command(
     unit_type: UnitType,
     buildings: &mut Query<(Entity, &SimEntity, &Owner, &mut ProductionQueue), With<Building>>,
 ) {
+    // Population already committed to this player's production queues.
+    let queued_population: u32 = buildings
+        .iter()
+        .filter(|(_, _, owner, _)| owner.player_id == player_id)
+        .flat_map(|(_, _, _, queue)| queue.items.iter())
+        .map(|item| item.unit_type.population_cost())
+        .sum();
+
     for (_, sim_entity, owner, mut queue) in buildings.iter_mut() {
         if sim_entity.id != building_id {
             continue;
@@ -220,6 +228,14 @@ fn handle_queue_unit_command(
         // Verify ownership
         if owner.player_id != player_id {
             return;
+        }
+
+        // Check population room, counting units already queued
+        match sim_world.get_player_mut(player_id) {
+            Some(player)
+                if player.population + queued_population + unit_type.population_cost()
+                    <= player.population_cap => {}
+            _ => return,
         }
 
         // Check queue capacity

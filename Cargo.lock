@@ -3945,12 +3945,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "seahash"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
-
-[[package]]
 name = "self_cell"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4027,12 +4021,10 @@ dependencies = [
  "bevy_app",
  "bevy_ecs",
  "bevy_log",
- "bevy_time",
  "rand",
  "rand_core",
  "rand_xoshiro",
  "ron 0.8.1",
- "seahash",
  "serde",
  "shared",
  "wasm-bindgen",
@@ -4371,7 +4363,6 @@ name = "tools"
 version = "0.1.0"
 dependencies = [
  "ron 0.8.1",
- "seahash",
  "serde",
  "shared",
  "sim",
