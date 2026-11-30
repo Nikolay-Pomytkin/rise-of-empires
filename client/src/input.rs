@@ -1,71 +1,58 @@
-//! Input handling
+//! Pointer input.
 //!
-//! Selection, commands, and input state management.
+//! Selection stays on the client. Orders become stamped commands on `SimSession`.
 
-use bevy::ecs::message::{Message, MessageReader, MessageWriter};
+use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use shared::{BuildingType, EntityId, EntityType, GameCommand, PlayerId};
 
 use crate::game_state::GameState;
-use crate::render::TILE_SIZE;
+use crate::iso::screen_to_grid;
+use crate::presentation::SimVisual;
+use crate::session::SimSession;
 
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(InputState::default())
-            .insert_resource(SelectionState::default())
-            .insert_resource(BuildingPlacementState::default())
-            .add_message::<SelectionEvent>()
-            .add_message::<CommandEvent>()
+        app.init_resource::<InputState>()
+            .init_resource::<SelectionState>()
+            .init_resource::<BuildingPlacementState>()
+            .add_systems(Update, handle_pointer.run_if(in_state(GameState::InGame)))
             .add_systems(
-                Update,
-                (
-                    handle_mouse_input,
-                    update_drag_box.after(handle_mouse_input),
-                    process_selection.after(update_drag_box),
-                    process_commands.after(process_selection),
-                )
-                    .run_if(in_state(GameState::InGame)),
+                EguiPrimaryContextPass,
+                draw_drag_box.run_if(in_state(GameState::InGame)),
             );
     }
 }
 
-/// Current input state
 #[derive(Resource, Default)]
 pub struct InputState {
-    /// Is left mouse button held?
-    pub left_mouse_held: bool,
-    /// Position where left mouse was pressed
-    pub left_mouse_start: Option<Vec2>,
-    /// Is a drag box active?
+    pub left_held: bool,
+    pub drag_start: Option<Vec2>,
     pub dragging: bool,
-    /// Current mouse world position (in 2D world coordinates)
-    pub mouse_world_pos: Option<Vec3>,
+    pub mouse_screen: Option<Vec2>,
+    /// Camera-plane position under the cursor.
+    pub mouse_world: Option<Vec2>,
+    /// Sim grid coordinate under the cursor (x, z).
+    pub mouse_grid: Option<Vec2>,
 }
 
-/// Current selection state
 #[derive(Resource)]
 pub struct SelectionState {
-    /// Currently selected entities
-    pub selected: Vec<Entity>,
-    /// Active player (for multiplayer, would be set differently)
-    pub active_player: shared::PlayerId,
+    pub selected: Vec<EntityId>,
+    pub active_player: PlayerId,
 }
 
 impl Default for SelectionState {
     fn default() -> Self {
         Self {
             selected: Vec::new(),
-            active_player: shared::PlayerId::PLAYER_1,
+            active_player: PlayerId::PLAYER_1,
         }
     }
-}
-
-#[derive(Resource, Default)]
-pub struct BuildingPlacementState {
-    pub placing: Option<shared::BuildingType>,
-    pub valid: bool,
 }
 
 impl SelectionState {
@@ -73,11 +60,11 @@ impl SelectionState {
         self.selected.clear();
     }
 
-    pub fn select(&mut self, entities: Vec<Entity>) {
+    pub fn select(&mut self, entities: Vec<EntityId>) {
         self.selected = entities;
     }
 
-    pub fn add(&mut self, entity: Entity) {
+    pub fn add(&mut self, entity: EntityId) {
         if !self.selected.contains(&entity) {
             self.selected.push(entity);
         }
@@ -88,423 +75,273 @@ impl SelectionState {
     }
 }
 
-/// Selection event
-#[derive(Message, Clone)]
-pub enum SelectionEvent {
-    /// Clear current selection
-    Clear,
-    /// Select entities (replace current)
-    Select(Vec<Entity>),
-    /// Add to current selection
-    Add(Vec<Entity>),
-    /// Toggle selection
-    Toggle(Entity),
+#[derive(Resource, Default)]
+pub struct BuildingPlacementState {
+    pub placing: Option<BuildingType>,
+    pub valid: bool,
 }
 
-/// Command event (from input to bridge)
-#[derive(Message, Clone)]
-pub enum CommandEvent {
-    Move {
-        target: Vec3,
-    },
-    Gather {
-        node: Entity,
-    },
-    Stop,
-    Build {
-        building_type: shared::BuildingType,
-        tile_x: i32,
-        tile_z: i32,
-    },
-}
+const DRAG_THRESHOLD: f32 = 6.0;
+const PICK_RADIUS: f32 = 36.0;
+const GATHER_RADIUS: f32 = 42.0;
 
-/// Convert screen position to world position in 2D
-fn screen_to_world_2d(
-    cursor_pos: Vec2,
-    camera: &Camera,
-    camera_transform: &GlobalTransform,
-) -> Option<Vec3> {
-    camera.viewport_to_world_2d(camera_transform, cursor_pos).ok().map(|pos| {
-        // Return as Vec3 with Z=0 (ground plane)
-        Vec3::new(pos.x, pos.y, 0.0)
-    })
-}
-
-/// Handle mouse input
-fn handle_mouse_input(
+pub fn handle_pointer(
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
+    visuals: Query<(&SimVisual, &Transform)>,
     mut input_state: ResMut<InputState>,
-    mut placement_state: ResMut<BuildingPlacementState>,
-    mut selection_events: MessageWriter<SelectionEvent>,
-    mut command_events: MessageWriter<CommandEvent>,
-    selectable: Query<(Entity, &sim::SimPosition, &sim::Owner), With<sim::SimEntity>>,
-    resource_nodes: Query<Entity, With<sim::ResourceNode>>,
-    selection_state: Res<SelectionState>,
+    mut selection: ResMut<SelectionState>,
+    mut placement: ResMut<BuildingPlacementState>,
+    mut session: NonSendMut<SimSession>,
+    mut egui: EguiContexts,
 ) {
-    let Ok(window) = windows.single() else { return };
+    let Ok(window) = windows.single() else {
+        return;
+    };
     let Ok((camera, camera_transform)) = camera.single() else {
         return;
     };
-    let placement_mode = placement_state.placing.is_some();
 
-    // Update mouse world position (2D)
-    if let Some(cursor_pos) = window.cursor_position() {
-        input_state.mouse_world_pos = screen_to_world_2d(cursor_pos, camera, camera_transform);
+    let (pointer_blocked, keyboard_blocked) = match egui.ctx_mut() {
+        Ok(ctx) => (ctx.wants_pointer_input(), ctx.wants_keyboard_input()),
+        Err(_) => (false, false),
+    };
+
+    if let Some(cursor) = window.cursor_position() {
+        input_state.mouse_screen = Some(cursor);
+        if let Ok(world) = camera.viewport_to_world_2d(camera_transform, cursor) {
+            input_state.mouse_world = Some(world);
+            input_state.mouse_grid = Some(screen_to_grid(world));
+        }
     }
 
-    // Escape cancels placement
-    if keyboard.just_pressed(KeyCode::Escape) && placement_mode {
-        placement_state.placing = None;
+    if keyboard_blocked {
+        // The UI owns the keys.
+    } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
+        placement.placing = None;
+    } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
+        session.enqueue(GameCommand::Stop {
+            entities: selection.selected.clone(),
+        });
+    }
+
+    if pointer_blocked {
+        input_state.left_held = false;
+        input_state.dragging = false;
+        input_state.drag_start = None;
         return;
     }
 
-    // Left click while placing = confirm placement
-    if mouse.just_pressed(MouseButton::Left) && placement_mode {
-        if let Some(building_type) = placement_state.placing {
-            if let Some(world_pos) = input_state.mouse_world_pos {
-                // Convert to tile coordinates (world pos is in pixels, divide by TILE_SIZE)
-                let tile_x = (world_pos.x / TILE_SIZE).round() as i32;
-                let tile_z = (world_pos.y / TILE_SIZE).round() as i32; // Y in 2D = Z in sim
-
-                command_events.write(CommandEvent::Build {
-                    building_type,
-                    tile_x,
-                    tile_z,
+    if mouse.just_pressed(MouseButton::Left) {
+        if let Some(building) = placement.placing {
+            if let Some(grid) = input_state.mouse_grid {
+                session.enqueue(GameCommand::Build {
+                    builder: selection
+                        .selected
+                        .first()
+                        .copied()
+                        .unwrap_or(shared::EntityId::INVALID),
+                    building_type: building,
+                    tile_x: grid.x.round() as i32,
+                    tile_z: grid.y.round() as i32,
                 });
-                placement_state.placing = None;
+                placement.placing = None;
             }
+            return;
         }
-        return; // Don't do normal selection
+        input_state.left_held = true;
+        input_state.drag_start = input_state.mouse_screen;
+        input_state.dragging = false;
     }
 
-    // Left mouse button - selection
-    if mouse.just_pressed(MouseButton::Left) {
-        input_state.left_mouse_held = true;
-        if let Some(cursor_pos) = window.cursor_position() {
-            input_state.left_mouse_start = Some(cursor_pos);
+    if input_state.left_held {
+        if let (Some(start), Some(now)) = (input_state.drag_start, input_state.mouse_screen) {
+            if start.distance(now) > DRAG_THRESHOLD {
+                input_state.dragging = true;
+            }
         }
-        input_state.dragging = false;
     }
 
     if mouse.just_released(MouseButton::Left) {
-        let shift_held =
-            keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-
+        let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        let snapshot = session.current.clone();
         if input_state.dragging {
-            // Drag box selection is handled in update_drag_box
-        } else {
-            // Click selection
-            if let Some(world_pos) = input_state.mouse_world_pos {
-                // Find entity under cursor
-                let clicked =
-                    find_entity_at_position(&selectable, world_pos, selection_state.active_player);
-
-                if let Some(entity) = clicked {
-                    if shift_held {
-                        selection_events.write(SelectionEvent::Toggle(entity));
-                    } else {
-                        selection_events.write(SelectionEvent::Select(vec![entity]));
+            if let (Some(start), Some(end)) = (input_state.drag_start, input_state.mouse_screen) {
+                let mut picked = if shift {
+                    selection.selected.clone()
+                } else {
+                    Vec::new()
+                };
+                for (visual, transform) in visuals.iter() {
+                    if !owned(snapshot.as_ref(), visual.sim_id, selection.active_player) {
+                        continue;
                     }
-                } else if !shift_held {
-                    selection_events.write(SelectionEvent::Clear);
-                }
-            }
-        }
-
-        input_state.left_mouse_held = false;
-        input_state.left_mouse_start = None;
-        input_state.dragging = false;
-    }
-
-    // Right mouse button - commands
-    if mouse.just_pressed(MouseButton::Right) {
-        if !selection_state.is_empty() {
-            if let Some(world_pos) = input_state.mouse_world_pos {
-                // Check if clicking on a resource node
-                let clicked_node =
-                    find_resource_node_at_position(&selectable, &resource_nodes, world_pos);
-
-                if let Some(node_entity) = clicked_node {
-                    command_events.write(CommandEvent::Gather { node: node_entity });
-                } else {
-                    command_events.write(CommandEvent::Move { target: world_pos });
-                }
-            }
-        }
-    }
-
-    // Stop command (S key)
-    if keyboard.just_pressed(KeyCode::KeyS) && !keyboard.pressed(KeyCode::ControlLeft) {
-        if !selection_state.is_empty() {
-            command_events.write(CommandEvent::Stop);
-        }
-    }
-}
-
-/// Update drag box state
-fn update_drag_box(
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mut input_state: ResMut<InputState>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut selection_events: MessageWriter<SelectionEvent>,
-    camera: Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
-    selectable: Query<(Entity, &sim::SimPosition, &sim::Owner), With<sim::SimEntity>>,
-    selection_state: Res<SelectionState>,
-) {
-    if !input_state.left_mouse_held {
-        return;
-    }
-
-    let Ok(window) = windows.single() else { return };
-    let Some(start) = input_state.left_mouse_start else {
-        return;
-    };
-    let Some(current) = window.cursor_position() else {
-        return;
-    };
-
-    // Check if dragging
-    let drag_threshold = 5.0;
-    let drag_distance = (current - start).length();
-
-    if drag_distance > drag_threshold {
-        input_state.dragging = true;
-    }
-
-    // If drag box released, select entities in box
-    if input_state.dragging && !input_state.left_mouse_held {
-        let Ok((camera, camera_transform)) = camera.single() else {
-            return;
-        };
-
-        // Get box corners in world space
-        let min_screen = start.min(current);
-        let max_screen = start.max(current);
-
-        let shift_held =
-            keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-
-        // Find all entities in the box
-        let mut selected_entities = Vec::new();
-
-        for (entity, pos, owner) in selectable.iter() {
-            // Only select own units
-            if owner.player_id != selection_state.active_player {
-                continue;
-            }
-
-            // Convert sim position to 2D world position
-            let world_pos = Vec3::new(pos.x * TILE_SIZE, pos.z * TILE_SIZE, 0.0);
-            
-            // Project entity position to screen
-            if let Ok(screen_pos) = camera.world_to_viewport(camera_transform, world_pos) {
-                if screen_pos.x >= min_screen.x
-                    && screen_pos.x <= max_screen.x
-                    && screen_pos.y >= min_screen.y
-                    && screen_pos.y <= max_screen.y
-                {
-                    selected_entities.push(entity);
-                }
-            }
-        }
-
-        if !selected_entities.is_empty() {
-            if shift_held {
-                selection_events.write(SelectionEvent::Add(selected_entities));
-            } else {
-                selection_events.write(SelectionEvent::Select(selected_entities));
-            }
-        }
-    }
-}
-
-/// Process selection events
-fn process_selection(
-    mut selection_events: MessageReader<SelectionEvent>,
-    mut selection_state: ResMut<SelectionState>,
-    mut selectables: Query<&mut sim::Selected>,
-) {
-    for event in selection_events.read() {
-        // Clear old selection markers
-        for entity in &selection_state.selected {
-            if let Ok(mut selected) = selectables.get_mut(*entity) {
-                selected.deselect(selection_state.active_player);
-            }
-        }
-
-        match event {
-            SelectionEvent::Clear => {
-                selection_state.clear();
-            }
-            SelectionEvent::Select(entities) => {
-                selection_state.select(entities.clone());
-            }
-            SelectionEvent::Add(entities) => {
-                for entity in entities {
-                    selection_state.add(*entity);
-                }
-            }
-            SelectionEvent::Toggle(entity) => {
-                if selection_state.selected.contains(entity) {
-                    selection_state.selected.retain(|e| e != entity);
-                } else {
-                    selection_state.add(*entity);
-                }
-            }
-        }
-
-        // Set new selection markers
-        for entity in &selection_state.selected {
-            if let Ok(mut selected) = selectables.get_mut(*entity) {
-                selected.select(selection_state.active_player);
-            }
-        }
-    }
-}
-
-/// Process command events and send to sim
-fn process_commands(
-    mut command_events: MessageReader<CommandEvent>,
-    selection_state: Res<SelectionState>,
-    tick: Res<sim::TickScheduler>,
-    mut command_buffer: ResMut<sim::CommandBuffer>,
-    sim_entities: Query<&sim::SimEntity>,
-    units: Query<&sim::Unit>,
-) {
-    for event in command_events.read() {
-        let entity_ids: Vec<shared::EntityId> = selection_state
-            .selected
-            .iter()
-            .filter_map(|e| sim_entities.get(*e).ok().map(|se| se.id))
-            .collect();
-
-        if entity_ids.is_empty() {
-            continue;
-        }
-
-        let command = match event {
-            CommandEvent::Move { target } => {
-                // Convert 2D world position (pixels) to sim coordinates
-                let target_x = target.x / TILE_SIZE;
-                let target_z = target.y / TILE_SIZE; // 2D Y = sim Z
-                shared::GameCommand::Move {
-                    entities: entity_ids,
-                    target_x,
-                    target_z,
-                }
-            }
-            CommandEvent::Gather { node } => {
-                if let Ok(sim_entity) = sim_entities.get(*node) {
-                    shared::GameCommand::Gather {
-                        entities: entity_ids,
-                        node: sim_entity.id,
+                    if !selectable_kind(snapshot.as_ref(), visual.sim_id) {
+                        continue;
                     }
-                } else {
-                    continue;
-                }
-            }
-            CommandEvent::Stop => shared::GameCommand::Stop {
-                entities: entity_ids,
-            },
-            CommandEvent::Build {
-                building_type,
-                tile_x,
-                tile_z,
-            } => {
-                // Find first villager in selection to be the builder
-                let builder_id = selection_state
-                    .selected
-                    .iter()
-                    .filter_map(|e| {
-                        let sim_entity = sim_entities.get(*e).ok()?;
-                        let unit = units.get(*e).ok()?;
-                        if unit.unit_type == shared::UnitType::Villager {
-                            Some(sim_entity.id)
-                        } else {
-                            None
+                    let Ok(screen) =
+                        camera.world_to_viewport(camera_transform, transform.translation)
+                    else {
+                        continue;
+                    };
+                    if rect_contains(start, end, screen) {
+                        if !picked.contains(&visual.sim_id) {
+                            picked.push(visual.sim_id);
                         }
-                    })
-                    .next();
-
-                if let Some(builder) = builder_id {
-                    shared::GameCommand::Build {
-                        builder,
-                        building_type: *building_type,
-                        tile_x: *tile_x,
-                        tile_z: *tile_z,
                     }
-                } else {
-                    // No villager selected, can't build
-                    continue;
                 }
+                selection.select(picked);
             }
-        };
-
-        command_buffer.push_command(
-            tick.tick() + 1, // Execute next tick
-            selection_state.active_player,
-            command,
-        );
+        } else if let Some(world) = input_state.mouse_world {
+            if let Some(id) = pick_closest(
+                &visuals,
+                snapshot.as_ref(),
+                selection.active_player,
+                world,
+                PICK_RADIUS,
+            ) {
+                if shift {
+                    selection.add(id);
+                } else {
+                    selection.select(vec![id]);
+                }
+            } else if !shift {
+                selection.clear();
+            }
+        }
+        input_state.left_held = false;
+        input_state.dragging = false;
+        input_state.drag_start = None;
     }
-}
 
-fn find_entity_at_position(
-    selectable: &Query<(Entity, &sim::SimPosition, &sim::Owner), With<sim::SimEntity>>,
-    world_pos: Vec3,
-    active_player: shared::PlayerId,
-) -> Option<Entity> {
-    let click_radius = TILE_SIZE * 1.0; // Click radius in pixels
-
-    let mut closest: Option<(Entity, f32)> = None;
-
-    for (entity, pos, owner) in selectable.iter() {
-        // Convert sim position to 2D world position (pixels)
-        let entity_x = pos.x * TILE_SIZE;
-        let entity_y = pos.z * TILE_SIZE; // sim Z = 2D Y
-
-        let distance = ((entity_x - world_pos.x).powi(2) + (entity_y - world_pos.y).powi(2)).sqrt();
-
-        if distance < click_radius {
-            let priority_distance = if owner.player_id == active_player {
-                distance
-            } else {
-                distance + TILE_SIZE * 0.5 // Slight penalty for enemy units
-            };
-
-            if closest.is_none() || priority_distance < closest.unwrap().1 {
-                closest = Some((entity, priority_distance));
+    if mouse.just_pressed(MouseButton::Right) && !selection.is_empty() {
+        let snapshot = session.current.clone();
+        if let Some(world) = input_state.mouse_world {
+            if let Some(node) =
+                pick_kind(&visuals, snapshot.as_ref(), world, GATHER_RADIUS, |kind| {
+                    matches!(kind, EntityType::ResourceNode(_))
+                })
+            {
+                session.enqueue(GameCommand::Gather {
+                    entities: selection.selected.clone(),
+                    node,
+                });
+            } else if let Some(grid) = input_state.mouse_grid {
+                session.enqueue(GameCommand::Move {
+                    entities: selection.selected.clone(),
+                    target_x: grid.x,
+                    target_z: grid.y,
+                });
             }
         }
     }
-
-    closest.map(|(e, _)| e)
 }
 
-fn find_resource_node_at_position(
-    selectable: &Query<(Entity, &sim::SimPosition, &sim::Owner), With<sim::SimEntity>>,
-    resource_nodes: &Query<Entity, With<sim::ResourceNode>>,
-    world_pos: Vec3,
-) -> Option<Entity> {
-    let click_radius = TILE_SIZE * 1.5;
+fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
+    if !input.dragging {
+        return;
+    }
+    let (Some(start), Some(end)) = (input.drag_start, input.mouse_screen) else {
+        return;
+    };
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let rect = egui::Rect::from_two_pos(egui::pos2(start.x, start.y), egui::pos2(end.x, end.y));
+    egui::Area::new(egui::Id::new("selection_drag"))
+        .fixed_pos(egui::pos2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.painter().rect_stroke(
+                rect,
+                2.0,
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(90, 220, 120)),
+                egui::StrokeKind::Outside,
+            );
+            ui.painter().rect_filled(
+                rect,
+                2.0,
+                egui::Color32::from_rgba_premultiplied(80, 200, 100, 40),
+            );
+        });
+}
 
-    for (entity, pos, _) in selectable.iter() {
-        if !resource_nodes.contains(entity) {
+fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
+    let min_x = a.x.min(b.x);
+    let max_x = a.x.max(b.x);
+    let min_y = a.y.min(b.y);
+    let max_y = a.y.max(b.y);
+    point.x >= min_x && point.x <= max_x && point.y >= min_y && point.y <= max_y
+}
+
+fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
+    snapshot
+        .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
+        .and_then(|entity| entity.owner)
+        == Some(player)
+}
+
+fn selectable_kind(snapshot: Option<&shared::WorldSnapshot>, id: EntityId) -> bool {
+    snapshot
+        .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
+        .is_some_and(|entity| {
+            matches!(
+                entity.entity_type,
+                EntityType::Unit(_) | EntityType::Building(_)
+            )
+        })
+}
+
+fn pick_closest(
+    visuals: &Query<(&SimVisual, &Transform)>,
+    snapshot: Option<&shared::WorldSnapshot>,
+    player: PlayerId,
+    world: Vec2,
+    radius: f32,
+) -> Option<EntityId> {
+    let mut best: Option<(EntityId, f32)> = None;
+    for (visual, transform) in visuals.iter() {
+        if !owned(snapshot, visual.sim_id, player) || !selectable_kind(snapshot, visual.sim_id) {
             continue;
         }
-
-        // Convert sim position to 2D world position (pixels)
-        let entity_x = pos.x * TILE_SIZE;
-        let entity_y = pos.z * TILE_SIZE;
-
-        let distance = ((entity_x - world_pos.x).powi(2) + (entity_y - world_pos.y).powi(2)).sqrt();
-
-        if distance < click_radius {
-            return Some(entity);
+        let point = transform.translation.truncate();
+        let distance = point.distance(world);
+        if distance <= radius && best.map(|(_, best_d)| distance < best_d).unwrap_or(true) {
+            best = Some((visual.sim_id, distance));
         }
     }
+    best.map(|(id, _)| id)
+}
 
-    None
+fn pick_kind(
+    visuals: &Query<(&SimVisual, &Transform)>,
+    snapshot: Option<&shared::WorldSnapshot>,
+    world: Vec2,
+    radius: f32,
+    pred: impl Fn(EntityType) -> bool,
+) -> Option<EntityId> {
+    let mut best: Option<(EntityId, f32)> = None;
+    for (visual, transform) in visuals.iter() {
+        let kind = snapshot
+            .and_then(|snapshot| {
+                snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| entity.id == visual.sim_id)
+            })
+            .map(|entity| entity.entity_type);
+        let Some(kind) = kind else {
+            continue;
+        };
+        if !pred(kind) {
+            continue;
+        }
+        let distance = transform.translation.truncate().distance(world);
+        if distance <= radius && best.map(|(_, best_d)| distance < best_d).unwrap_or(true) {
+            best = Some((visual.sim_id, distance));
+        }
+    }
+    best.map(|(id, _)| id)
 }

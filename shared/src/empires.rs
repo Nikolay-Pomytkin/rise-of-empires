@@ -6,9 +6,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::ids::{LeaderId, EmpireId, TechId};
+use crate::commands::{BuildingType, UnitType};
+use crate::ids::{EmpireId, LeaderId, TechId};
 use crate::resources::{ResourceBundle, ResourceType};
-use crate::commands::{UnitType, BuildingType};
 
 /// Definition of an empire/civilization
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,13 +247,19 @@ pub struct UniqueTechDef {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TechEffect {
     /// Bonus to gather rate for a resource
-    GatherRateBonus { resource: ResourceType, percent: i32 },
+    GatherRateBonus {
+        resource: ResourceType,
+        percent: i32,
+    },
     /// Bonus to unit attack
     AttackBonus { category: UnitCategory, amount: i32 },
     /// Bonus to unit defense
     DefenseBonus { category: UnitCategory, amount: i32 },
     /// Bonus to unit speed
-    SpeedBonus { category: UnitCategory, percent: f32 },
+    SpeedBonus {
+        category: UnitCategory,
+        percent: f32,
+    },
     /// Bonus to building HP
     BuildingHpBonus { percent: i32 },
     /// Bonus to population cap
@@ -295,9 +301,15 @@ impl std::fmt::Display for PassiveTrait {
             PassiveTrait::StartingVillagers(v) => write!(f, "+{} starting villagers", v),
             PassiveTrait::FoodCostReduction(v) => write!(f, "-{:.0}% food cost", v * 100.0),
             PassiveTrait::FreeBuildingOnce => write!(f, "First building of each type is free"),
-            PassiveTrait::TownCenterBonus(v) => write!(f, "+{:.0}% gather rate near Town Center", v * 100.0),
-            PassiveTrait::MilitaryTrainingSpeed(v) => write!(f, "+{:.0}% military training speed", v * 100.0),
-            PassiveTrait::SiegeDamageBonus(v) => write!(f, "+{:.0}% siege damage to buildings", v * 100.0),
+            PassiveTrait::TownCenterBonus(v) => {
+                write!(f, "+{:.0}% gather rate near Town Center", v * 100.0)
+            }
+            PassiveTrait::MilitaryTrainingSpeed(v) => {
+                write!(f, "+{:.0}% military training speed", v * 100.0)
+            }
+            PassiveTrait::SiegeDamageBonus(v) => {
+                write!(f, "+{:.0}% siege damage to buildings", v * 100.0)
+            }
         }
     }
 }

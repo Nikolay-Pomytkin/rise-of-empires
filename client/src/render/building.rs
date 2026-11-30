@@ -1,57 +1,52 @@
-//! Building placement ghost rendering (2D)
+//! Building placement ghost. The ghost is visual only; the sim ignores Build today.
 
 use bevy::prelude::*;
 
-use super::{layers, TILE_SIZE};
+use super::layers;
 use crate::input::{BuildingPlacementState, InputState};
+use crate::iso::grid_to_screen;
 
-/// Marker component for placement ghost
+/// Marker component for placement ghost.
 #[derive(Component)]
 pub struct PlacementGhost;
 
-/// Update placement ghost position and visibility
+/// Update placement ghost position and visibility.
 pub fn update_placement_ghost(
     mut commands: Commands,
     placement: Res<BuildingPlacementState>,
     input_state: Res<InputState>,
     mut ghost: Query<(Entity, &mut Transform, &mut Sprite), With<PlacementGhost>>,
 ) {
+    let snapped = input_state.mouse_grid.map(|grid| {
+        let screen = grid_to_screen(grid.x.round(), grid.y.round());
+        Vec3::new(screen.x, screen.y, layers::PLACEMENT_GHOST)
+    });
+
     match (placement.placing, ghost.single_mut()) {
-        // Has placement, has ghost -> update position
         (Some(_), Ok((_, mut transform, _))) => {
-            if let Some(pos) = input_state.mouse_world_pos {
-                // Snap to tile grid (in 2D, pos.x and pos.y are the ground plane)
-                let tile_x = (pos.x / TILE_SIZE).round() * TILE_SIZE;
-                let tile_y = (pos.y / TILE_SIZE).round() * TILE_SIZE;
-                transform.translation = Vec3::new(tile_x, tile_y, layers::PLACEMENT_GHOST);
+            if let Some(position) = snapped {
+                transform.translation = position;
             }
         }
-        // Has placement, no ghost -> spawn ghost
         (Some(building_type), Err(_)) => {
             let size = match building_type {
-                shared::BuildingType::TownCenter => TILE_SIZE * 4.0,
-                shared::BuildingType::Barracks => TILE_SIZE * 3.0,
+                shared::BuildingType::TownCenter => Vec2::new(120.0, 96.0),
+                shared::BuildingType::Barracks => Vec2::new(90.0, 72.0),
             };
-
-            let pos = input_state.mouse_world_pos.unwrap_or(Vec3::ZERO);
-            let tile_x = (pos.x / TILE_SIZE).round() * TILE_SIZE;
-            let tile_y = (pos.y / TILE_SIZE).round() * TILE_SIZE;
-
+            let position = snapped.unwrap_or(Vec3::new(0.0, 0.0, layers::PLACEMENT_GHOST));
             commands.spawn((
                 Sprite {
-                    color: Color::srgba(0.2, 0.8, 0.2, 0.5), // Semi-transparent green
-                    custom_size: Some(Vec2::splat(size)),
+                    color: Color::srgba(0.2, 0.85, 0.25, 0.45),
+                    custom_size: Some(size),
                     ..default()
                 },
-                Transform::from_xyz(tile_x, tile_y, layers::PLACEMENT_GHOST),
+                Transform::from_translation(position),
                 PlacementGhost,
             ));
         }
-        // No placement, has ghost -> despawn
         (None, Ok((entity, _, _))) => {
             commands.entity(entity).despawn();
         }
-        // No placement, no ghost -> nothing
         (None, Err(_)) => {}
     }
 }

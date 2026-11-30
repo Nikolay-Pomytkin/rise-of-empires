@@ -3,10 +3,9 @@
 ## User Preferences
 
 ### Build & Test
-- **DO NOT run `cargo build`, `cargo run`, `cargo test`, or any compilation commands**
-- The user handles all building and testing manually
-- Just make code changes and describe what was changed
-- This applies to both native and WASM targets
+- Client, sim, and WASM changes are verified with `cargo fmt`, `cargo test --workspace`, `cargo build -p client`, and `cd client && trunk build --release`
+- `cargo run -p client --features dev` is for native iteration only. Never ship or publish a WASM build with `dev`
+- Do not add a second renderer or a TypeScript gameplay client
 
 ### Communication Style
 - Be direct and concise
@@ -53,13 +52,11 @@ rise/
 - Use `NextState<T>` to transition states
 
 #### Rendering (2D Sprites)
+- The client does not run `SimPlugin`. It steps `SimRuntime` and renders snapshots.
 - Camera: `Camera2d` with `OrthographicProjection`
-- Z-ordering: Higher Z = in front, Lower Z = behind
-  - Ground: Z = -100
-  - Grid lines: Z = -99
-  - Entities: Z = 0-100 range
+- Sim positions stay in grid x/z. `client/src/iso.rs` projects them to the camera plane.
+- Z-ordering: higher Z is in front. Terrain is 0, resources 2, buildings 4, units 6.
 - Use `Sprite` with `custom_size` for colored shapes
-- `sim_pos_to_vec3()` converts sim coordinates to world coordinates
 
 #### Data Files
 - Empire/leader definitions: `assets/data/empires/*.roe` (RON format)
@@ -80,8 +77,8 @@ rise/
 
 ### WASM Considerations
 - Conditional compilation: `#[cfg(target_arch = "wasm32")]`
-- No filesystem access - use `include_str!` for data
-- LocalStorage for saves via `web-sys`
+- No filesystem access. Sprites load over HTTP. Embedded `.roe` data uses `include_str!`
+- Browser build: `cd client && trunk build --release`
 - Minimize features to reduce binary size
 
 ## Code Style

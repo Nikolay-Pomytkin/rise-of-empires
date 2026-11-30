@@ -35,7 +35,7 @@ pub fn ui_leader_select(
         Some(state) if *state.get() == SetupState::LeaderSelect => {}
         _ => return,
     }
-    
+
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -43,19 +43,16 @@ pub fn ui_leader_select(
 
     // Get selected empire
     let selected_empire_id = setup_data.selected_empire.clone();
-    let empire = selected_empire_id.as_ref().and_then(|id| {
-        empire_data.get_empire(id)
-    });
+    let empire = selected_empire_id
+        .as_ref()
+        .and_then(|id| empire_data.get_empire(id));
 
     // Full screen dark background
     egui::Area::new(egui::Id::new("leader_select_bg"))
         .fixed_pos(egui::pos2(0.0, 0.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(
-                screen_rect,
-                0.0,
-                egui::Color32::from_rgb(12, 12, 18),
-            );
+            ui.painter()
+                .rect_filled(screen_rect, 0.0, egui::Color32::from_rgb(12, 12, 18));
         });
 
     // Main content area - use Window instead of CentralPanel for better WASM visibility
@@ -66,7 +63,12 @@ pub fn ui_leader_select(
         .min_width(screen_rect.width() * 0.9)
         .min_height(screen_rect.height() * 0.85)
         .title_bar(false)
-        .frame(egui::Frame::none().fill(PANEL_BG).rounding(12.0).inner_margin(30.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL_BG)
+                .corner_radius(12.0)
+                .inner_margin(30.0),
+        )
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 // Title with empire name
@@ -100,13 +102,15 @@ pub fn ui_leader_select(
                         let card_width = 350.0;
                         let card_height = 320.0;
                         let spacing = 40.0;
-                        let total_width = leaders.len() as f32 * card_width + (leaders.len() - 1) as f32 * spacing;
+                        let total_width = leaders.len() as f32 * card_width
+                            + (leaders.len() - 1) as f32 * spacing;
 
                         ui.horizontal(|ui| {
                             ui.add_space((ui.available_width() - total_width).max(0.0) / 2.0);
 
                             for leader in leaders {
-                                let is_selected = setup_data.selected_leader.as_ref() == Some(&leader.id);
+                                let is_selected =
+                                    setup_data.selected_leader.as_ref() == Some(&leader.id);
 
                                 let card_response = leader_card(
                                     ui,
@@ -139,7 +143,7 @@ pub fn ui_leader_select(
         .resizable(false)
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -30.0])
         .title_bar(false)
-        .frame(egui::Frame::none())
+        .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let button_width = 150.0;
@@ -148,14 +152,12 @@ pub fn ui_leader_select(
                 if ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new("← Back")
-                                .size(16.0)
-                                .color(TEXT_COLOR),
+                            egui::RichText::new("← Back").size(16.0).color(TEXT_COLOR),
                         )
                         .min_size(egui::vec2(button_width, 40.0))
                         .fill(CARD_BG)
                         .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
-                        .rounding(egui::Rounding::same(6)),
+                        .corner_radius(egui::CornerRadius::same(6)),
                     )
                     .clicked()
                 {
@@ -168,18 +170,28 @@ pub fn ui_leader_select(
                 let start_enabled = setup_data.is_ready();
                 let start_btn = ui.add_enabled(
                     start_enabled,
-                    egui::Button::new(
-                        egui::RichText::new("⚔ Start Game")
-                            .size(18.0)
-                            .color(if start_enabled { TITLE_COLOR } else { SUBTITLE_COLOR }),
-                    )
+                    egui::Button::new(egui::RichText::new("⚔ Start Game").size(18.0).color(
+                        if start_enabled {
+                            TITLE_COLOR
+                        } else {
+                            SUBTITLE_COLOR
+                        },
+                    ))
                     .min_size(egui::vec2(button_width + 30.0, 45.0))
-                    .fill(if start_enabled { CARD_SELECTED } else { CARD_BG })
+                    .fill(if start_enabled {
+                        CARD_SELECTED
+                    } else {
+                        CARD_BG
+                    })
                     .stroke(egui::Stroke::new(
                         if start_enabled { 2.0 } else { 1.0 },
-                        if start_enabled { SELECTED_BORDER } else { BORDER_COLOR },
+                        if start_enabled {
+                            SELECTED_BORDER
+                        } else {
+                            BORDER_COLOR
+                        },
                     ))
-                    .rounding(egui::Rounding::same(6)),
+                    .corner_radius(egui::CornerRadius::same(6)),
                 );
 
                 if start_btn.clicked() {
@@ -220,7 +232,7 @@ fn leader_card(
         // Draw card background
         ui.painter().rect(
             rect,
-            egui::Rounding::same(10),
+            egui::CornerRadius::same(10),
             bg_color,
             egui::Stroke::new(border_width, border_color),
             egui::StrokeKind::Inside,
@@ -331,7 +343,11 @@ fn leader_card(
 
         // Show speed bonuses
         for (category, bonus) in &leader.military_bonuses.speed_bonus {
-            let bonus_text = format!("• +{:.0}% Speed ({})", bonus * 100.0, format_category(category));
+            let bonus_text = format!(
+                "• +{:.0}% Speed ({})",
+                bonus * 100.0,
+                format_category(category)
+            );
             let bonus_galley = ui.painter().layout_no_wrap(
                 bonus_text,
                 egui::FontId::proportional(11.0),

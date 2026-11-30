@@ -1,0 +1,6 @@
+# Pages project connected in the Cloudflare dashboard as rise-of-empires.
+# The git build command is not read from this file. Set it in the dashboard to:
+#   bash scripts/cloudflare-pages-build.sh
+name = "rise-of-empires"
+pages_build_output_dir = "client/dist"
+compatibility_date = "2026-11-30"

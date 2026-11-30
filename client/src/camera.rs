@@ -4,11 +4,12 @@
 //! Top-down view where X/Y are the ground plane.
 //! Z is used purely for sprite layering (higher Z = on top).
 
+use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 use crate::game_state::GameState;
-use crate::render::GridConfig;
+use crate::presentation::MapExtents;
 
 pub struct CameraPlugin;
 
@@ -18,7 +19,12 @@ impl Plugin for CameraPlugin {
             .add_systems(Startup, setup_camera)
             .add_systems(
                 Update,
-                (camera_pan, camera_zoom, camera_edge_pan, clamp_camera_to_bounds)
+                (
+                    camera_pan,
+                    camera_zoom,
+                    camera_edge_pan,
+                    clamp_camera_to_bounds,
+                )
                     .run_if(in_state(GameState::InGame)),
             );
     }
@@ -46,8 +52,8 @@ impl Default for CameraSettings {
         Self {
             pan_speed: 500.0,
             zoom_speed: 0.1,
-            min_zoom: 0.5,   // Zoomed in
-            max_zoom: 3.0,   // Zoomed out
+            min_zoom: 0.5, // Zoomed in
+            max_zoom: 3.0, // Zoomed out
             edge_pan_margin: 20.0,
             edge_pan_enabled: true,
         }
@@ -85,7 +91,7 @@ fn setup_camera(mut commands: Commands) {
         MainCamera,
         camera_state,
     ));
-    
+
     bevy::log::info!("Camera spawned at (0, 0, 0)");
 }
 
@@ -127,7 +133,7 @@ fn camera_pan(
 
 /// Handle mouse scroll zoom
 fn camera_zoom(
-    mut scroll_events: EventReader<MouseWheel>,
+    mut scroll_events: MessageReader<MouseWheel>,
     settings: Res<CameraSettings>,
     mut camera: Query<(&mut Projection, &mut CameraState), With<MainCamera>>,
 ) {
@@ -205,11 +211,11 @@ fn camera_edge_pan(
 
 /// Clamp camera position to map boundaries
 fn clamp_camera_to_bounds(
-    grid_config: Option<Res<GridConfig>>,
+    extents: Option<Res<MapExtents>>,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
     windows: Query<&Window>,
 ) {
-    let Some(config) = grid_config else {
+    let Some(extents) = extents else {
         return;
     };
 
@@ -221,19 +227,13 @@ fn clamp_camera_to_bounds(
         return;
     };
 
-    // In 2D, the map is on XY plane
-    // Convert grid bounds to 2D (grid uses X/Z, we use X/Y)
-    let half_size = config.half_size();
-    
-    // Calculate visible area based on zoom and window size
     let visible_width = window.width() * state.zoom / 2.0;
     let visible_height = window.height() * state.zoom / 2.0;
 
-    // Clamp camera position
-    let min_x = -half_size + visible_width;
-    let max_x = half_size - visible_width;
-    let min_y = -half_size + visible_height;
-    let max_y = half_size - visible_height;
+    let min_x = -extents.half_x + visible_width;
+    let max_x = extents.half_x - visible_width;
+    let min_y = -extents.half_y + visible_height;
+    let max_y = extents.half_y - visible_height;
 
     // Only clamp if the map is larger than the visible area
     if max_x > min_x {

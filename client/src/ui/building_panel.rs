@@ -24,9 +24,9 @@ pub fn ui_building_panel(
     egui::Area::new(egui::Id::new("building_panel"))
         .fixed_pos(egui::pos2(10.0, screen_rect.height() - 70.0))
         .show(ctx, |ui| {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(PANEL_BG)
-                .rounding(egui::Rounding::same(4))
+                .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::same(8))
                 .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(60, 60, 80)))
                 .show(ui, |ui| {
@@ -40,14 +40,15 @@ pub fn ui_building_panel(
                         ui.add_space(10.0);
 
                         // Town Center button
-                        let tc_selected = placement.placing == Some(shared::BuildingType::TownCenter);
-                        let tc_button = egui::Button::new("🏛️\nTC")
-                            .min_size(BUTTON_SIZE)
-                            .fill(if tc_selected {
+                        let tc_selected =
+                            placement.placing == Some(shared::BuildingType::TownCenter);
+                        let tc_button = egui::Button::new("🏛️\nTC").min_size(BUTTON_SIZE).fill(
+                            if tc_selected {
                                 egui::Color32::from_rgb(60, 80, 60)
                             } else {
                                 egui::Color32::from_rgb(40, 40, 50)
-                            });
+                            },
+                        );
 
                         if ui
                             .add(tc_button)
@@ -105,17 +106,23 @@ pub fn ui_building_panel(
     // Show placement mode indicator
     if let Some(building_type) = placement.placing {
         egui::Area::new(egui::Id::new("placement_indicator"))
-            .fixed_pos(egui::pos2(screen_rect.width() / 2.0 - 100.0, screen_rect.height() - 100.0))
+            .fixed_pos(egui::pos2(
+                screen_rect.width() / 2.0 - 100.0,
+                screen_rect.height() - 100.0,
+            ))
             .show(ctx, |ui| {
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(egui::Color32::from_rgba_premultiplied(40, 60, 40, 200))
-                    .rounding(egui::Rounding::same(4))
+                    .corner_radius(egui::CornerRadius::same(4))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.colored_label(
                             egui::Color32::from_rgb(150, 255, 150),
-                            egui::RichText::new(format!("Placing {:?} - Click to place", building_type))
-                                .size(14.0),
+                            egui::RichText::new(format!(
+                                "Placing {:?} - Click to place",
+                                building_type
+                            ))
+                            .size(14.0),
                         );
                     });
             });

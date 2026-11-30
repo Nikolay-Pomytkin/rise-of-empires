@@ -1,0 +1,24 @@
+(
+    seed: 99,
+    tick_rate: 20,
+    commands: [
+        (
+            tick: 2,
+            player_id: (1),
+            sequence: 0,
+            command: Move(
+                entities: [
+                    (2),
+                ],
+                target_x: 4.0,
+                target_z: 4.0,
+            ),
+        ),
+    ],
+    checkpoints: [
+        (
+            tick: 5,
+            hash: 8218589755974784709,
+        ),
+    ],
+)

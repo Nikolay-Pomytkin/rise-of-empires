@@ -5,11 +5,14 @@
 //! TODO: Formation movement
 
 use bevy_ecs::prelude::*;
-use bevy_time::{Fixed, Time};
 
 use crate::components::*;
+use crate::TickScheduler;
 
-/// Naive movement system - direct steering toward target
+/// Naive movement system - direct steering toward target.
+///
+/// Distance per tick comes from the sim tick duration, not render time,
+/// so `SimRuntime::step` advances movement by exactly one fixed tick.
 pub fn movement_system(
     mut commands: Commands,
     mut units: Query<(
@@ -19,9 +22,9 @@ pub fn movement_system(
         &MoveTarget,
         Option<&mut Velocity>,
     )>,
-    time: Res<Time<Fixed>>,
+    tick: Res<TickScheduler>,
 ) {
-    let dt = time.delta_secs();
+    let dt = tick.tick_duration;
 
     for (entity, unit, mut pos, target, velocity) in units.iter_mut() {
         let dx = target.x - pos.x;

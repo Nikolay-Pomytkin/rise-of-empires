@@ -47,7 +47,7 @@ pub struct Projectile {
 
 /// Damage event
 /// TODO: Full combat implementation
-#[derive(Event)]
+#[derive(bevy_ecs::message::Message, Clone)]
 #[allow(dead_code)]
 pub struct DamageEvent {
     pub target: Entity,
@@ -57,7 +57,7 @@ pub struct DamageEvent {
 
 /// Death event
 /// TODO: Full combat implementation
-#[derive(Event)]
+#[derive(bevy_ecs::message::Message, Clone)]
 #[allow(dead_code)]
 pub struct DeathEvent {
     pub entity: Entity,

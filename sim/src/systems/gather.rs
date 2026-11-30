@@ -173,8 +173,9 @@ fn process_gatherer(
                 return Some(GathererUpdate::SetState(GathererState::Gathering));
             }
 
-            // Keep moving (MoveTarget should be set by command processor)
-            None
+            // The move order is issued here so a gather command starts walking
+            // on the next tick even when the command processor did not insert one.
+            Some(GathererUpdate::MoveTo(node_pos.x, node_pos.z))
         }
 
         GathererState::Gathering => {

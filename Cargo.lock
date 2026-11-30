@@ -672,6 +672,7 @@ dependencies = [
  "bevy_reflect",
  "bevy_render",
  "bevy_shader",
+ "bevy_sprite_render",
  "bevy_time",
  "bevy_transform",
  "bevy_utils",
@@ -1572,7 +1573,9 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_ecs",
  "bevy_egui",
+ "bevy_state",
  "console_error_panic_hook",
  "dirs",
  "js-sys",
@@ -4032,6 +4035,7 @@ dependencies = [
  "seahash",
  "serde",
  "shared",
+ "wasm-bindgen",
 ]
 
 [[package]]
