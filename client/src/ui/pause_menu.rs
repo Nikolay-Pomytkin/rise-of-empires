@@ -62,7 +62,11 @@ pub fn ui_pause_menu(
 
     // Center pause panel
     let panel_width = 350.0;
-    let panel_height = if menu_state.show_save_dialog { 480.0 } else { 400.0 };
+    let panel_height = if menu_state.show_save_dialog {
+        480.0
+    } else {
+        400.0
+    };
     let panel_x = (screen_rect.width() - panel_width) / 2.0;
     let panel_y = (screen_rect.height() - panel_height) / 2.0;
 
@@ -70,9 +74,9 @@ pub fn ui_pause_menu(
         .fixed_pos(egui::pos2(panel_x, panel_y))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(PANEL_BG)
-                .rounding(egui::Rounding::same(8))
+                .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::same(25))
                 .stroke(egui::Stroke::new(2.0, BORDER_COLOR))
                 .show(ui, |ui| {
@@ -82,9 +86,7 @@ pub fn ui_pause_menu(
                         // Title
                         ui.colored_label(
                             TITLE_COLOR,
-                            egui::RichText::new("Game Paused")
-                                .size(32.0)
-                                .strong(),
+                            egui::RichText::new("Game Paused").size(32.0).strong(),
                         );
 
                         ui.add_space(5.0);
@@ -126,10 +128,10 @@ pub fn ui_pause_menu(
                         // Save dialog
                         if menu_state.show_save_dialog {
                             ui.add_space(10.0);
-                            
-                            egui::Frame::none()
+
+                            egui::Frame::NONE
                                 .fill(egui::Color32::from_rgba_premultiplied(30, 28, 25, 200))
-                                .rounding(egui::Rounding::same(4))
+                                .corner_radius(egui::CornerRadius::same(4))
                                 .inner_margin(egui::Margin::same(10))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
@@ -143,18 +145,31 @@ pub fn ui_pause_menu(
                                     ui.add_space(5.0);
 
                                     ui.horizontal(|ui| {
-                                        if ui.add(egui::Button::new("💾 Save").min_size(egui::vec2(80.0, 30.0))).clicked() {
+                                        if ui
+                                            .add(
+                                                egui::Button::new("💾 Save")
+                                                    .min_size(egui::vec2(80.0, 30.0)),
+                                            )
+                                            .clicked()
+                                        {
                                             if !menu_state.save_name.is_empty() {
                                                 save_events.write(SaveGameEvent {
                                                     name: menu_state.save_name.clone(),
                                                 });
-                                                menu_state.save_message = Some(("Saving...".to_string(), true));
+                                                menu_state.save_message =
+                                                    Some(("Saving...".to_string(), true));
                                                 menu_state.message_timer = 3.0;
                                                 menu_state.show_save_dialog = false;
                                             }
                                         }
 
-                                        if ui.add(egui::Button::new("Cancel").min_size(egui::vec2(80.0, 30.0))).clicked() {
+                                        if ui
+                                            .add(
+                                                egui::Button::new("Cancel")
+                                                    .min_size(egui::vec2(80.0, 30.0)),
+                                            )
+                                            .clicked()
+                                        {
                                             menu_state.show_save_dialog = false;
                                         }
                                     });
@@ -164,7 +179,11 @@ pub fn ui_pause_menu(
                         // Show save message
                         if let Some((ref msg, is_success)) = menu_state.save_message {
                             ui.add_space(5.0);
-                            let color = if is_success { SUCCESS_COLOR } else { egui::Color32::from_rgb(200, 100, 100) };
+                            let color = if is_success {
+                                SUCCESS_COLOR
+                            } else {
+                                egui::Color32::from_rgb(200, 100, 100)
+                            };
                             ui.colored_label(color, msg);
                         }
 
@@ -210,22 +229,18 @@ pub fn ui_pause_menu(
 }
 
 fn pause_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Response {
-    let button = egui::Button::new(
-        egui::RichText::new(text)
-            .size(16.0)
-            .color(BUTTON_TEXT),
-    )
-    .min_size(size)
-    .fill(BUTTON_BG)
-    .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
-    .rounding(egui::Rounding::same(4));
+    let button = egui::Button::new(egui::RichText::new(text).size(16.0).color(BUTTON_TEXT))
+        .min_size(size)
+        .fill(BUTTON_BG)
+        .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
+        .corner_radius(egui::CornerRadius::same(4));
 
     let response = ui.add(button);
 
     if response.hovered() {
         ui.painter().rect_stroke(
             response.rect,
-            egui::Rounding::same(4),
+            egui::CornerRadius::same(4),
             egui::Stroke::new(2.0, egui::Color32::from_rgb(180, 150, 80)),
             egui::StrokeKind::Outside,
         );
@@ -237,12 +252,12 @@ fn pause_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Respon
 /// Simple timestamp without external crate
 fn chrono_lite_timestamp() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    
+
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    
+
     // Simple formatting: just use the timestamp
     format!("{}", secs % 1000000) // Last 6 digits for uniqueness
 }

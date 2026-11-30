@@ -1,70 +1,66 @@
-//! Headless simulation runner
+//! Headless simulation runner.
 //!
-//! Runs the simulation without graphics for testing and validation.
+//! Initializes `SimRuntime`, optionally loads stamped commands, and steps.
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
-fn main() {
+use tools::simulate;
+
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-
-    let ticks = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(100);
-
-    let seed = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(12345u64);
-
+    let ticks = args
+        .get(1)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
+    let seed = args
+        .get(2)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(12345);
     let commands_file = args.get(3).map(PathBuf::from);
 
     println!("Rise RTS Headless Simulation");
     println!("============================");
-    println!("Ticks: {}", ticks);
-    println!("Seed: {}", seed);
-    println!();
+    println!("Ticks: {ticks}");
+    println!("Seed: {seed}");
 
-    // Load commands if provided
-    let commands: Vec<shared::StampedCommand> = if let Some(path) = commands_file {
+    let commands = if let Some(path) = commands_file {
         println!("Loading commands from: {}", path.display());
-        let content = fs::read_to_string(&path).expect("Failed to read commands file");
-        ron::from_str(&content).expect("Failed to parse commands")
+        match fs::read_to_string(&path) {
+            Ok(content) => match ron::from_str(&content) {
+                Ok(commands) => commands,
+                Err(err) => {
+                    eprintln!("Failed to parse commands: {err}");
+                    return ExitCode::from(1);
+                }
+            },
+            Err(err) => {
+                eprintln!("Failed to read commands file: {err}");
+                return ExitCode::from(1);
+            }
+        }
     } else {
-        println!("No commands file provided, running empty simulation");
+        println!("No commands file provided, running the skirmish with an empty queue");
         Vec::new()
     };
-
     println!("Loaded {} commands", commands.len());
-    println!();
 
-    // Run simulation
-    // Note: In a real implementation, we would run the sim without Bevy's windowing
-    // For now, we just demonstrate the structure
-
-    println!("Running simulation for {} ticks...", ticks);
-
-    // Create a minimal simulation state
-    let mut rng = sim::SimRng::new(seed);
-    let mut tick = 0u64;
-
-    // Simulate ticks
-    for _ in 0..ticks {
-        tick += 1;
-
-        // In a full implementation, we would:
-        // 1. Process commands for this tick
-        // 2. Run all simulation systems
-        // 3. Generate snapshot
-
-        // For demonstration, just advance
-        if tick % 100 == 0 {
-            println!("  Tick {}", tick);
+    let checkpoints = if ticks == 0 { vec![0] } else { vec![ticks] };
+    match simulate(20, seed, commands, ticks, &checkpoints) {
+        Ok(record) => {
+            let snapshot = &record.final_snapshot;
+            println!();
+            println!("Simulation complete");
+            println!("Final tick: {}", snapshot.tick);
+            println!("Entities: {}", snapshot.entities.len());
+            println!("Players: {}", snapshot.players.len());
+            println!("Snapshot hash: {}", snapshot.compute_hash());
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("Simulation failed: {err}");
+            ExitCode::from(1)
         }
     }
-
-    println!();
-    println!("Simulation complete!");
-    println!("Final tick: {}", tick);
-    println!("RNG state check: {}", rng.next_u64());
-
-    // In a full implementation, we would output the final snapshot hash
-    println!();
-    println!("To validate determinism, run twice with same seed and commands.");
-    println!("The final RNG state and snapshot hash should match.");
 }

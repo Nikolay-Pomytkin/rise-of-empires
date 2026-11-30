@@ -135,10 +135,12 @@ pub struct CommandBuffer {
 }
 
 impl CommandBuffer {
-    /// Add a command to the buffer
-    pub fn push(&mut self, mut command: shared::StampedCommand) {
-        command.sequence = self.command_sequence;
-        self.command_sequence += 1;
+    /// Add a stamped command, preserving tick, player, sequence, and payload.
+    pub fn push(&mut self, command: shared::StampedCommand) {
+        let next = command.sequence.saturating_add(1);
+        if next > self.command_sequence {
+            self.command_sequence = next;
+        }
         self.commands.push(command);
     }
 

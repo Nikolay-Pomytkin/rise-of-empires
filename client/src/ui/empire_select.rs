@@ -6,8 +6,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
 use crate::game_state::{GameSetupData, GameState, SetupState};
-use sim::EmpireData;
 use shared::EmpireId;
+use sim::EmpireData;
 
 // UI Colors
 const PANEL_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(20, 20, 30, 245);
@@ -37,7 +37,7 @@ pub fn ui_empire_select(
     }
     // If current_setup_state is None, we're in the first frame after state transition
     // In that case, show the empire select UI since EmpireSelect is the default
-    
+
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -47,11 +47,8 @@ pub fn ui_empire_select(
     egui::Area::new(egui::Id::new("empire_select_bg"))
         .fixed_pos(egui::pos2(0.0, 0.0))
         .show(ctx, |ui| {
-            ui.painter().rect_filled(
-                screen_rect,
-                0.0,
-                egui::Color32::from_rgb(12, 12, 18),
-            );
+            ui.painter()
+                .rect_filled(screen_rect, 0.0, egui::Color32::from_rgb(12, 12, 18));
         });
 
     // Main content area - use Window instead of CentralPanel for better visibility
@@ -62,7 +59,12 @@ pub fn ui_empire_select(
         .min_width(screen_rect.width() * 0.9)
         .min_height(screen_rect.height() * 0.8)
         .title_bar(false)
-        .frame(egui::Frame::none().fill(PANEL_BG).rounding(12.0).inner_margin(30.0))
+        .frame(
+            egui::Frame::NONE
+                .fill(PANEL_BG)
+                .corner_radius(12.0)
+                .inner_margin(30.0),
+        )
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 // Title
@@ -94,11 +96,19 @@ pub fn ui_empire_select(
                             ui.spacing_mut().item_spacing = egui::vec2(20.0, 20.0);
 
                             for empire in &empires {
-                                let is_selected = setup_data.selected_empire.as_ref()
+                                let is_selected = setup_data
+                                    .selected_empire
+                                    .as_ref()
                                     .map(|e| e.0 == empire.id.0)
                                     .unwrap_or(false);
 
-                                let card_response = draw_empire_card(ui, empire, is_selected, card_width, card_height);
+                                let card_response = draw_empire_card(
+                                    ui,
+                                    empire,
+                                    is_selected,
+                                    card_width,
+                                    card_height,
+                                );
 
                                 if card_response.clicked() {
                                     setup_data.select_empire(empire.id.clone());
@@ -112,15 +122,18 @@ pub fn ui_empire_select(
                 // Bottom buttons
                 ui.horizontal(|ui| {
                     // Back button
-                    if ui.add(
-                        egui::Button::new(
-                            egui::RichText::new("← Back")
-                                .size(16.0)
-                                .color(SUBTITLE_COLOR),
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("← Back")
+                                    .size(16.0)
+                                    .color(SUBTITLE_COLOR),
+                            )
+                            .fill(egui::Color32::TRANSPARENT)
+                            .min_size(egui::vec2(100.0, 40.0)),
                         )
-                        .fill(egui::Color32::TRANSPARENT)
-                        .min_size(egui::vec2(100.0, 40.0)),
-                    ).clicked() {
+                        .clicked()
+                    {
                         // Go back to play menu
                         next_game_state.set(GameState::PlayMenu);
                     }
@@ -131,15 +144,28 @@ pub fn ui_empire_select(
                     let continue_enabled = setup_data.selected_empire.is_some();
                     let continue_btn = ui.add_enabled(
                         continue_enabled,
-                        egui::Button::new(
-                            egui::RichText::new("Continue →")
-                                .size(18.0)
-                                .color(if continue_enabled { TEXT_COLOR } else { SUBTITLE_COLOR }),
-                        )
-                        .fill(if continue_enabled { CARD_SELECTED } else { CARD_BG })
-                        .stroke(egui::Stroke::new(2.0, if continue_enabled { HIGHLIGHT_COLOR } else { BORDER_COLOR }))
+                        egui::Button::new(egui::RichText::new("Continue →").size(18.0).color(
+                            if continue_enabled {
+                                TEXT_COLOR
+                            } else {
+                                SUBTITLE_COLOR
+                            },
+                        ))
+                        .fill(if continue_enabled {
+                            CARD_SELECTED
+                        } else {
+                            CARD_BG
+                        })
+                        .stroke(egui::Stroke::new(
+                            2.0,
+                            if continue_enabled {
+                                HIGHLIGHT_COLOR
+                            } else {
+                                BORDER_COLOR
+                            },
+                        ))
                         .min_size(egui::vec2(140.0, 45.0))
-                        .rounding(egui::Rounding::same(6)),
+                        .corner_radius(egui::CornerRadius::same(6)),
                     );
 
                     if continue_btn.clicked() {
@@ -179,7 +205,7 @@ fn draw_empire_card(
         // Card background
         ui.painter().rect(
             rect,
-            egui::Rounding::same(8),
+            egui::CornerRadius::same(8),
             bg_color,
             egui::Stroke::new(if is_selected { 3.0 } else { 1.5 }, border_color),
             egui::StrokeKind::Inside,
@@ -238,7 +264,11 @@ fn draw_empire_card(
 
         // Unique units
         if !empire.unique_units.is_empty() {
-            let unit_names: Vec<_> = empire.unique_units.iter().map(|u| u.name.as_str()).collect();
+            let unit_names: Vec<_> = empire
+                .unique_units
+                .iter()
+                .map(|u| u.name.as_str())
+                .collect();
             bonus_text.push_str(&format!("• {} ", unit_names.join(", ")));
         }
 
@@ -253,7 +283,11 @@ fn draw_empire_card(
         }
 
         // Leaders count
-        let leaders_text = format!("{} Leader{}", empire.leaders.len(), if empire.leaders.len() != 1 { "s" } else { "" });
+        let leaders_text = format!(
+            "{} Leader{}",
+            empire.leaders.len(),
+            if empire.leaders.len() != 1 { "s" } else { "" }
+        );
         ui.painter().text(
             egui::pos2(inner_rect.max.x, inner_rect.min.y),
             egui::Align2::RIGHT_TOP,

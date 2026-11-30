@@ -106,11 +106,11 @@ impl FacingDirection {
         }
 
         let angle = dir.y.atan2(dir.x).to_degrees();
-        
+
         // Convert angle to 8 directions
         // 0 degrees = East, 90 = North, etc.
         let normalized = if angle < 0.0 { angle + 360.0 } else { angle };
-        
+
         match normalized as i32 {
             338..=360 | 0..=22 => FacingDirection::East,
             23..=67 => FacingDirection::NorthEast,
@@ -148,8 +148,8 @@ pub enum AnimationState {
     Attack,
     Gather,
     Die,
-    Build,      // For buildings under construction
-    Produce,    // For buildings producing units
+    Build,   // For buildings under construction
+    Produce, // For buildings producing units
 }
 
 impl AnimationState {
@@ -162,7 +162,7 @@ impl AnimationState {
             AnimationState::Attack => 2,
             AnimationState::Gather => 3,
             AnimationState::Die => 4,
-            AnimationState::Build => 0,   // Buildings don't have directions
+            AnimationState::Build => 0, // Buildings don't have directions
             AnimationState::Produce => 1,
         };
         state_index * directions_per_state
@@ -264,16 +264,19 @@ impl AnimationConfig {
         } else {
             0
         };
-        
+
         let row = state.row_offset(self.directions) + dir_index;
         let col = frame % self.frames_per_animation;
-        
+
         row * self.columns + col
     }
 }
 
-/// Bundle for animated sprites (components needed for animation)
-#[derive(Bundle, Default)]
+/// Components that make up an animated sprite.
+///
+/// Spawn the fields individually. Bevy 0.17 required-component spawning
+/// replaced the old bundle derive for this set.
+#[derive(Default)]
 pub struct AnimationBundle {
     pub animation_state: AnimationState,
     pub facing_direction: FacingDirection,
@@ -301,31 +304,29 @@ impl AnimationBundle {
 pub fn load_animation_data() -> AnimationData {
     use std::fs;
     use std::path::Path;
-    
+
     let path = Path::new("assets/data/animations.roe");
-    
+
     match fs::read_to_string(path) {
-        Ok(content) => {
-            match ron::from_str::<AnimationDataFile>(&content) {
-                Ok(data) => {
-                    bevy::log::info!(
-                        "Loaded animation data: {} units, {} buildings, {} resources",
-                        data.units.len(),
-                        data.buildings.len(),
-                        data.resources.len()
-                    );
-                    AnimationData {
-                        data,
-                        atlases: HashMap::new(),
-                        textures: HashMap::new(),
-                    }
-                }
-                Err(e) => {
-                    bevy::log::warn!("Failed to parse animations.roe: {}", e);
-                    AnimationData::default()
+        Ok(content) => match ron::from_str::<AnimationDataFile>(&content) {
+            Ok(data) => {
+                bevy::log::info!(
+                    "Loaded animation data: {} units, {} buildings, {} resources",
+                    data.units.len(),
+                    data.buildings.len(),
+                    data.resources.len()
+                );
+                AnimationData {
+                    data,
+                    atlases: HashMap::new(),
+                    textures: HashMap::new(),
                 }
             }
-        }
+            Err(e) => {
+                bevy::log::warn!("Failed to parse animations.roe: {}", e);
+                AnimationData::default()
+            }
+        },
         Err(e) => {
             bevy::log::warn!("Failed to read animations.roe: {}", e);
             AnimationData::default()
@@ -337,7 +338,7 @@ pub fn load_animation_data() -> AnimationData {
 #[cfg(target_arch = "wasm32")]
 pub fn load_animation_data() -> AnimationData {
     let content = include_str!("../../assets/data/animations.roe");
-    
+
     match ron::from_str::<AnimationDataFile>(content) {
         Ok(data) => {
             bevy::log::info!(
