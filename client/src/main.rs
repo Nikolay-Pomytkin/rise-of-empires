@@ -54,7 +54,7 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "Rise RTS".to_string(),
+                    title: "Rise of Empires".to_string(),
                     fit_canvas_to_parent: true,
                     prevent_default_event_handling: true,
                     ..default()
@@ -72,7 +72,7 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "Rise RTS".to_string(),
+                    title: "Rise of Empires".to_string(),
                     resolution: bevy::window::WindowResolution::new(1280, 720),
                     ..default()
                 }),

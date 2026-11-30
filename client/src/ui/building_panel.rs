@@ -1,14 +1,32 @@
 //! Building placement panel
 //!
-//! Bottom bar with building buttons
+//! Bottom-left build bar and the "placing" prompt.
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
+use egui::{vec2, Align2, Color32, FontId, Stroke};
+use shared::BuildingType;
 
+use super::theme::{self, palette};
 use crate::input::BuildingPlacementState;
 
-const PANEL_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(20, 20, 30, 230);
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(70.0, 50.0);
+const TILE_SIZE: egui::Vec2 = egui::vec2(122.0, 52.0);
+
+/// (building, name, short cost, tooltip)
+const BUILDINGS: [(BuildingType, &str, &str, &str); 2] = [
+    (
+        BuildingType::TownCenter,
+        "Town Center",
+        "400 wood · 200 stone",
+        "Town Center\n400 Wood, 200 Stone\nRaises the population cap",
+    ),
+    (
+        BuildingType::Barracks,
+        "Barracks",
+        "200 wood · 100 stone",
+        "Barracks\n200 Wood, 100 Stone\nTrains soldiers",
+    ),
+];
 
 pub fn ui_building_panel(
     mut contexts: EguiContexts,
@@ -18,113 +36,143 @@ pub fn ui_building_panel(
         return;
     };
 
-    let screen_rect = ctx.screen_rect();
-
-    // Bottom-left command panel
     egui::Area::new(egui::Id::new("building_panel"))
-        .fixed_pos(egui::pos2(10.0, screen_rect.height() - 70.0))
+        .anchor(Align2::LEFT_BOTTOM, [10.0, -10.0])
         .show(ctx, |ui| {
-            egui::Frame::NONE
-                .fill(PANEL_BG)
-                .corner_radius(egui::CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(8))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(60, 60, 80)))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        // Build label
-                        ui.colored_label(
-                            egui::Color32::from_rgb(200, 180, 140),
-                            egui::RichText::new("Build:").size(12.0),
-                        );
+            let panel = theme::hud_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let label = theme::display_galley(ui, "Build", 14.0, 1.5, palette::GOLD);
+                    let (rect, _) = ui.allocate_exact_size(
+                        vec2(label.size().x + 6.0, TILE_SIZE.y),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().galley(
+                        rect.left_center() - vec2(0.0, label.size().y / 2.0),
+                        label,
+                        palette::GOLD,
+                    );
 
-                        ui.add_space(10.0);
-
-                        // Town Center button
-                        let tc_selected =
-                            placement.placing == Some(shared::BuildingType::TownCenter);
-                        let tc_button = egui::Button::new("🏛️\nTC").min_size(BUTTON_SIZE).fill(
-                            if tc_selected {
-                                egui::Color32::from_rgb(60, 80, 60)
-                            } else {
-                                egui::Color32::from_rgb(40, 40, 50)
-                            },
-                        );
-
-                        if ui
-                            .add(tc_button)
-                            .on_hover_text("Town Center\n400 Wood, 200 Stone")
+                    for (building, name, cost, tooltip) in BUILDINGS {
+                        let selected = placement.placing == Some(building);
+                        if build_tile(ui, name, cost, selected, false)
+                            .on_hover_text(tooltip)
                             .clicked()
                         {
-                            if tc_selected {
-                                placement.placing = None;
-                            } else {
-                                placement.placing = Some(shared::BuildingType::TownCenter);
-                            }
+                            placement.placing = if selected { None } else { Some(building) };
                         }
+                    }
 
-                        // Barracks button
-                        let br_selected = placement.placing == Some(shared::BuildingType::Barracks);
-                        let br_button = egui::Button::new("⚔️\nBarracks")
-                            .min_size(BUTTON_SIZE)
-                            .fill(if br_selected {
-                                egui::Color32::from_rgb(60, 80, 60)
-                            } else {
-                                egui::Color32::from_rgb(40, 40, 50)
-                            });
-
-                        if ui
-                            .add(br_button)
-                            .on_hover_text("Barracks\n200 Wood, 100 Stone")
+                    if placement.placing.is_some()
+                        && build_tile(ui, "Cancel", "Esc", false, true)
+                            .on_hover_text("Cancel placement (Esc)")
                             .clicked()
-                        {
-                            if br_selected {
-                                placement.placing = None;
-                            } else {
-                                placement.placing = Some(shared::BuildingType::Barracks);
-                            }
-                        }
-
-                        // Cancel button (only show when placing)
-                        if placement.placing.is_some() {
-                            ui.add_space(20.0);
-                            if ui
-                                .add(
-                                    egui::Button::new("❌\nCancel")
-                                        .min_size(BUTTON_SIZE)
-                                        .fill(egui::Color32::from_rgb(80, 40, 40)),
-                                )
-                                .on_hover_text("Cancel placement (Esc)")
-                                .clicked()
-                            {
-                                placement.placing = None;
-                            }
-                        }
-                    });
+                    {
+                        placement.placing = None;
+                    }
                 });
+            });
+            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
         });
 
-    // Show placement mode indicator
-    if let Some(building_type) = placement.placing {
+    // Placement prompt
+    if let Some(building) = placement.placing {
+        let name = BUILDINGS
+            .iter()
+            .find(|(b, ..)| *b == building)
+            .map_or("building", |(_, name, ..)| *name);
         egui::Area::new(egui::Id::new("placement_indicator"))
-            .fixed_pos(egui::pos2(
-                screen_rect.width() / 2.0 - 100.0,
-                screen_rect.height() - 100.0,
-            ))
+            .anchor(Align2::CENTER_BOTTOM, [0.0, -96.0])
             .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(egui::Color32::from_rgba_premultiplied(40, 60, 40, 200))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(150, 255, 150),
-                            egui::RichText::new(format!(
-                                "Placing {:?} - Click to place",
-                                building_type
-                            ))
-                            .size(14.0),
+                let panel = theme::hud_frame().show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let title = theme::display_galley(
+                            ui,
+                            &format!("Placing {name}"),
+                            15.0,
+                            1.0,
+                            palette::GOLD_BRIGHT,
+                        );
+                        let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
+                        ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
+                        ui.label(
+                            egui::RichText::new("Click to place · Esc to cancel")
+                                .size(11.5)
+                                .color(palette::PARCHMENT_DIM),
                         );
                     });
+                });
+                theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
             });
     }
+}
+
+/// A two-line build tile: name in the display font, cost underneath.
+fn build_tile(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    cancel: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(TILE_SIZE, egui::Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+
+    let accent = if cancel {
+        palette::DANGER
+    } else {
+        palette::GOLD
+    };
+    let fill = match (selected, hovered) {
+        (true, _) => palette::CARD_SELECTED,
+        (false, true) => palette::BUTTON_HOVER,
+        (false, false) => palette::BUTTON,
+    };
+    let border = if selected || hovered {
+        accent
+    } else {
+        palette::GOLD_DIM
+    };
+    if selected {
+        painter.rect_stroke(
+            rect.expand(2.0),
+            3.0,
+            Stroke::new(
+                2.0,
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 50),
+            ),
+            egui::StrokeKind::Outside,
+        );
+    }
+    painter.rect(
+        rect,
+        2.0,
+        fill,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let title_color = if cancel {
+        palette::DANGER
+    } else if selected || hovered {
+        palette::GOLD_BRIGHT
+    } else {
+        palette::PARCHMENT
+    };
+    let galley = theme::display_galley(ui, title, 13.0, 0.8, title_color);
+    painter.galley(
+        rect.center_top() + vec2(-galley.size().x / 2.0, 9.0),
+        galley,
+        title_color,
+    );
+    painter.text(
+        rect.center_bottom() - vec2(0.0, 9.0),
+        Align2::CENTER_BOTTOM,
+        subtitle,
+        FontId::proportional(11.0),
+        palette::PARCHMENT_DIM,
+    );
+
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
