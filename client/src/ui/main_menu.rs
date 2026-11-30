@@ -1,21 +1,17 @@
 //! Main menu UI
 //!
-//! Title screen with game options
+//! Title screen in the cartographer's atlas theme (see `theme.rs`).
 
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
+use egui::{vec2, Color32};
 
+use super::theme::{self, palette};
 use crate::game_state::GameState;
 
-// Colors matching the dark bronze/gold theme
-const MENU_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(15, 12, 8, 250);
-const BUTTON_BG: egui::Color32 = egui::Color32::from_rgb(30, 50, 80);
-const BUTTON_HOVER: egui::Color32 = egui::Color32::from_rgb(50, 80, 120);
-const BUTTON_TEXT: egui::Color32 = egui::Color32::from_rgb(220, 200, 160);
-const TITLE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 200, 100);
-const SUBTITLE_COLOR: egui::Color32 = egui::Color32::from_rgb(200, 160, 100);
-const BORDER_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 90, 50);
+const BUTTON_SIZE: egui::Vec2 = egui::vec2(300.0, 46.0);
+const BUTTON_GAP: f32 = 12.0;
 
 pub fn ui_main_menu(
     mut contexts: EguiContexts,
@@ -26,141 +22,99 @@ pub fn ui_main_menu(
         return;
     };
 
-    let screen_rect = ctx.screen_rect();
-
-    // Full screen dark background
-    egui::Area::new(egui::Id::new("menu_bg"))
-        .fixed_pos(egui::pos2(0.0, 0.0))
-        .show(ctx, |ui| {
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), screen_rect.size()),
-                0.0,
-                egui::Color32::from_rgb(20, 15, 10),
-            );
-
-            // Add some decorative gradient overlay
-            let gradient_rect = egui::Rect::from_min_size(
-                egui::pos2(0.0, 0.0),
-                egui::vec2(screen_rect.width(), screen_rect.height() * 0.4),
-            );
-            ui.painter().rect_filled(
-                gradient_rect,
-                0.0,
-                egui::Color32::from_rgba_premultiplied(60, 40, 20, 100),
-            );
-        });
-
-    // Center menu panel
-    let panel_width = 400.0;
-    let panel_height = 500.0;
-    let panel_x = (screen_rect.width() - panel_width) / 2.0;
-    let panel_y = (screen_rect.height() - panel_height) / 2.0;
+    theme::paint_atlas_backdrop(ctx);
+    let screen = ctx.screen_rect();
+    let time = ctx.input(|input| input.time) as f32;
 
     egui::Area::new(egui::Id::new("main_menu"))
-        .fixed_pos(egui::pos2(panel_x, panel_y))
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            egui::Frame::NONE
-                .fill(MENU_BG)
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(30))
-                .stroke(egui::Stroke::new(2.0, BORDER_COLOR))
-                .show(ui, |ui| {
-                    ui.set_min_width(panel_width - 60.0);
+            ui.vertical_centered(|ui| {
+                // Compass rose emblem, swaying slightly like a settling needle.
+                let radius = (screen.height() * 0.075).clamp(34.0, 62.0);
+                let (rose, _) = ui.allocate_exact_size(
+                    vec2(radius * 2.0 + 4.0, radius * 2.0 + 4.0),
+                    egui::Sense::hover(),
+                );
+                theme::paint_compass_rose(
+                    ui.painter(),
+                    rose.center(),
+                    radius,
+                    0.04 * (time * 0.7).sin(),
+                );
 
-                    // Title
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(10.0);
+                ui.add_space(14.0);
+                paint_title(ui);
+                ui.add_space(6.0);
+                theme::paint_divider(ui, 380.0);
+                ui.add_space(4.0);
+                let tagline = theme::display_galley(
+                    ui,
+                    "Forge an empire across the ages",
+                    14.0,
+                    1.5,
+                    palette::PARCHMENT_DIM,
+                );
+                let (rect, _) = ui.allocate_exact_size(tagline.size(), egui::Sense::hover());
+                ui.painter()
+                    .galley(rect.min, tagline, palette::PARCHMENT_DIM);
+                ui.add_space(26.0);
 
-                        // Game logo/title
-                        ui.colored_label(
-                            TITLE_COLOR,
-                            egui::RichText::new("RISE").size(64.0).strong(),
-                        );
+                let plaque = theme::plaque_frame().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = BUTTON_GAP;
+                    ui.set_width(BUTTON_SIZE.x);
 
-                        ui.colored_label(
-                            SUBTITLE_COLOR,
-                            egui::RichText::new("of Empires").size(28.0).italics(),
-                        );
-
-                        ui.add_space(10.0);
-
-                        // Decorative line
-                        ui.horizontal(|ui| {
-                            ui.add_space(50.0);
-                            let line_width = panel_width - 160.0;
-                            ui.painter().line_segment(
-                                [
-                                    ui.cursor().min + egui::vec2(0.0, 5.0),
-                                    ui.cursor().min + egui::vec2(line_width, 5.0),
-                                ],
-                                egui::Stroke::new(2.0, BORDER_COLOR),
-                            );
-                        });
-
-                        ui.add_space(30.0);
-
-                        // Menu buttons
-                        let button_size = egui::vec2(280.0, 45.0);
-
-                        if menu_button(ui, "Play Game", button_size).clicked() {
-                            next_state.set(GameState::PlayMenu);
-                        }
-
-                        ui.add_space(10.0);
-
-                        if menu_button(ui, "Quick Battle", button_size).clicked() {
-                            // Quick battle skips setup and goes straight to game
-                            next_state.set(GameState::InGame);
-                        }
-
-                        ui.add_space(10.0);
-
-                        if menu_button(ui, "Multiplayer", button_size).clicked() {
-                            // TODO: Multiplayer lobby
-                        }
-
-                        ui.add_space(10.0);
-
-                        if menu_button(ui, "Options", button_size).clicked() {
-                            // TODO: Options menu
-                        }
-
-                        ui.add_space(10.0);
-
-                        if menu_button(ui, "Exit", button_size).clicked() {
-                            exit.write(AppExit::Success);
-                        }
-
-                        ui.add_space(20.0);
-
-                        // Version info
-                        ui.colored_label(
-                            egui::Color32::from_rgb(100, 90, 70),
-                            egui::RichText::new("Version 0.1.0").size(11.0),
-                        );
-                    });
+                    if theme::atlas_button(ui, "Play Game", BUTTON_SIZE, true).clicked() {
+                        next_state.set(GameState::PlayMenu);
+                    }
+                    if theme::atlas_button(ui, "Quick Battle", BUTTON_SIZE, true).clicked() {
+                        // Quick battle skips setup and goes straight to the game.
+                        next_state.set(GameState::InGame);
+                    }
+                    // TODO: multiplayer lobby and options screen.
+                    theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, false)
+                        .on_hover_text("Coming soon");
+                    theme::atlas_button(ui, "Options", BUTTON_SIZE, false)
+                        .on_hover_text("Coming soon");
+                    if theme::atlas_button(ui, "Exit", BUTTON_SIZE, true).clicked() {
+                        exit.write(AppExit::Success);
+                    }
                 });
+                theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
+            });
         });
+
+    // Version, bottom centre.
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    painter.text(
+        screen.center_bottom() - vec2(0.0, 16.0),
+        egui::Align2::CENTER_BOTTOM,
+        concat!("Version ", env!("CARGO_PKG_VERSION")),
+        egui::FontId::proportional(11.0),
+        palette::PARCHMENT_DIM.gamma_multiply(0.7),
+    );
 }
 
-fn menu_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Response {
-    let button = egui::Button::new(egui::RichText::new(text).size(18.0).color(BUTTON_TEXT))
-        .min_size(size)
-        .fill(BUTTON_BG)
-        .stroke(egui::Stroke::new(1.0, BORDER_COLOR))
-        .corner_radius(egui::CornerRadius::same(4));
-
-    let response = ui.add(button);
-
-    // Custom hover effect
-    if response.hovered() {
-        ui.painter().rect_stroke(
-            response.rect,
-            egui::CornerRadius::same(4),
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(180, 150, 80)),
-            egui::StrokeKind::Outside,
+/// "RISE of EMPIRES" with a soft drop shadow.
+fn paint_title(ui: &mut egui::Ui) {
+    let mut job = egui::text::LayoutJob::default();
+    for (text, size) in [("RISE ", 56.0), ("of", 30.0), (" EMPIRES", 56.0)] {
+        job.append(
+            text,
+            0.0,
+            egui::TextFormat {
+                font_id: theme::display_font(ui.ctx(), size),
+                color: palette::GOLD_BRIGHT,
+                extra_letter_spacing: 4.0,
+                valign: egui::Align::Center,
+                ..Default::default()
+            },
         );
     }
-
-    response
+    let galley = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    let shadow = Color32::from_black_alpha(170);
+    ui.painter()
+        .galley_with_override_text_color(rect.min + vec2(0.0, 3.0), galley.clone(), shadow);
+    ui.painter().galley(rect.min, galley, palette::GOLD_BRIGHT);
 }

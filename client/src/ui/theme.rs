@@ -1,0 +1,579 @@
+//! "Cartographer's atlas" menu theme.
+//!
+//! Shared palette, display font, painted map backdrop, compass rose, and
+//! plaque buttons. Everything is drawn with the egui painter, so it stays
+//! crisp at any resolution and needs no image assets. A painted map texture
+//! can replace `paint_atlas_backdrop` later without touching the menus.
+
+use std::f32::consts::{FRAC_PI_4, TAU};
+use std::sync::Arc;
+
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use egui::{pos2, vec2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Shape, Stroke};
+
+/// Menu palette: deep ink navy, aged gold, parchment text.
+pub mod palette {
+    use bevy_egui::egui::Color32;
+
+    pub const INK_DEEP: Color32 = Color32::from_rgb(7, 13, 20);
+    pub const INK: Color32 = Color32::from_rgb(20, 36, 50);
+    pub const PLAQUE: Color32 = Color32::from_rgb(10, 18, 27);
+    /// In-game panels: slightly translucent so the map reads through edges.
+    pub const HUD: Color32 = Color32::from_rgba_premultiplied(9, 16, 24, 240);
+    pub const BUTTON: Color32 = Color32::from_rgba_premultiplied(6, 11, 17, 170);
+    pub const BUTTON_HOVER: Color32 = Color32::from_rgb(30, 50, 68);
+    pub const GOLD: Color32 = Color32::from_rgb(212, 176, 104);
+    pub const GOLD_BRIGHT: Color32 = Color32::from_rgb(242, 212, 146);
+    pub const GOLD_DIM: Color32 = Color32::from_rgb(132, 104, 58);
+    pub const PARCHMENT: Color32 = Color32::from_rgb(232, 219, 188);
+    pub const PARCHMENT_DIM: Color32 = Color32::from_rgb(150, 140, 118);
+    pub const CARD_SELECTED: Color32 = Color32::from_rgb(38, 52, 58);
+    /// Positive stats and bonuses: a muted verdigris that sits with gold.
+    pub const BONUS: Color32 = Color32::from_rgb(150, 192, 150);
+    pub const DANGER: Color32 = Color32::from_rgb(214, 120, 100);
+
+    // Resource accents for the HUD.
+    pub const FOOD: Color32 = Color32::from_rgb(208, 112, 86);
+    pub const WOOD: Color32 = Color32::from_rgb(176, 130, 84);
+    pub const GOLD_ORE: Color32 = Color32::from_rgb(236, 196, 92);
+    pub const STONE: Color32 = Color32::from_rgb(168, 170, 176);
+}
+
+use palette::*;
+
+const DISPLAY_FONT: &str = "display";
+
+fn display_family() -> FontFamily {
+    FontFamily::Name(DISPLAY_FONT.into())
+}
+
+/// Install the theme: register Cinzel (SIL OFL, see
+/// `assets/fonts/Cinzel-OFL.txt`) as the `display` font family, then restyle
+/// egui's default widgets. The font is embedded so native and WASM match.
+///
+/// This takes two passes: egui activates new fonts only on the next pass, and
+/// the style points window titles at the display family, which must already
+/// exist or egui panics.
+pub fn install_menu_fonts(mut contexts: EguiContexts, mut step: Local<u8>) {
+    if *step >= 2 {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+
+    if *step == 0 {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "cinzel".to_owned(),
+            Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../assets/fonts/Cinzel.ttf"
+            ))),
+        );
+        // Fall back to the default fonts for glyphs Cinzel lacks.
+        let mut family = vec!["cinzel".to_owned()];
+        family.extend(
+            fonts
+                .families
+                .get(&FontFamily::Proportional)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        fonts.families.insert(display_family(), family);
+        ctx.set_fonts(fonts);
+        *step = 1;
+    } else if ctx.fonts(|fonts| fonts.families().contains(&display_family())) {
+        apply_atlas_style(ctx);
+        *step = 2;
+    }
+}
+
+/// Restyle egui's built-in widgets (windows, buttons, tooltips, text fields,
+/// checkboxes) to match the atlas palette.
+fn apply_atlas_style(ctx: &egui::Context) {
+    let mut style = (*ctx.style()).clone();
+    style.text_styles.insert(
+        egui::TextStyle::Heading,
+        FontId::new(17.0, display_family()),
+    );
+
+    let shadow = egui::Shadow {
+        offset: [0, 4],
+        blur: 14,
+        spread: 0,
+        color: Color32::from_black_alpha(140),
+    };
+    let v = &mut style.visuals;
+    v.window_fill = HUD;
+    v.panel_fill = HUD;
+    v.window_stroke = Stroke::new(1.0, GOLD_DIM);
+    v.window_corner_radius = egui::CornerRadius::same(3);
+    v.menu_corner_radius = egui::CornerRadius::same(3);
+    v.window_shadow = shadow;
+    v.popup_shadow = shadow;
+    v.extreme_bg_color = INK_DEEP;
+    v.faint_bg_color = BUTTON;
+    v.selection.bg_fill = with_alpha(GOLD, 90);
+    v.selection.stroke = Stroke::new(1.0, GOLD_BRIGHT);
+    v.hyperlink_color = GOLD;
+
+    let w = &mut v.widgets;
+    let radius = egui::CornerRadius::same(2);
+    w.noninteractive.bg_fill = HUD;
+    w.noninteractive.weak_bg_fill = HUD;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, GOLD_DIM);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, PARCHMENT);
+    for (widget, fill, border, text) in [
+        (&mut w.inactive, BUTTON, GOLD_DIM, PARCHMENT),
+        (&mut w.hovered, BUTTON_HOVER, GOLD, GOLD_BRIGHT),
+        (&mut w.active, CARD_SELECTED, GOLD_BRIGHT, GOLD_BRIGHT),
+        (&mut w.open, BUTTON_HOVER, GOLD, GOLD_BRIGHT),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1.0, border);
+        widget.fg_stroke = Stroke::new(1.0, text);
+        widget.corner_radius = radius;
+    }
+    ctx.set_style(style);
+}
+
+/// The display font, or the default proportional font until fonts finish
+/// installing (egui only activates new fonts on the next pass).
+pub fn display_font(ctx: &egui::Context, size: f32) -> FontId {
+    let family = display_family();
+    if ctx.fonts(|fonts| fonts.families().contains(&family)) {
+        FontId::new(size, family)
+    } else {
+        FontId::proportional(size)
+    }
+}
+
+/// Lay out spaced display text.
+pub fn display_galley(
+    ui: &egui::Ui,
+    text: &str,
+    size: f32,
+    spacing: f32,
+    color: Color32,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: display_font(ui.ctx(), size),
+            color,
+            extra_letter_spacing: spacing,
+            ..Default::default()
+        },
+    );
+    ui.painter().layout_job(job)
+}
+
+fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+fn dir(angle: f32) -> egui::Vec2 {
+    vec2(angle.cos(), angle.sin())
+}
+
+/// Small filled diamond, the theme's ornament.
+pub fn paint_diamond(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
+    painter.add(Shape::convex_polygon(
+        vec![
+            center + vec2(0.0, -radius),
+            center + vec2(radius, 0.0),
+            center + vec2(0.0, radius),
+            center + vec2(-radius, 0.0),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+/// Full-screen sea-chart backdrop: vignette, graticule, and portolan rhumb
+/// lines radiating from two wind roses.
+pub fn paint_atlas_backdrop(ctx: &egui::Context) {
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let rect = ctx.screen_rect();
+    let center = rect.center();
+
+    // Radial vignette as a triangle fan: lighter ink in the middle.
+    let radius = rect.size().length() * 0.6;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center + vec2(0.0, -rect.height() * 0.05), INK);
+    let segments = 64;
+    for i in 0..=segments {
+        let angle = i as f32 / segments as f32 * TAU;
+        mesh.colored_vertex(center + dir(angle) * radius, INK_DEEP);
+    }
+    for i in 1..=segments as u32 {
+        mesh.add_triangle(0, i, i + 1);
+    }
+    painter.rect_filled(rect, 0.0, INK_DEEP);
+    painter.add(Shape::mesh(mesh));
+
+    // Graticule: straight parallels, meridians bowing gently outward.
+    let grid = Stroke::new(1.0, with_alpha(GOLD, 16));
+    let spacing = (rect.width().max(rect.height()) / 12.0).max(60.0);
+    let mut y = center.y % spacing;
+    while y < rect.bottom() {
+        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], grid);
+        y += spacing;
+    }
+    let half_h = rect.height() * 0.5;
+    let columns = (rect.width() / spacing / 2.0).ceil() as i32 + 1;
+    for k in -columns..=columns {
+        let offset = k as f32 * spacing;
+        let points: Vec<Pos2> = (0..=24)
+            .map(|step| {
+                let y = rect.top() + rect.height() * step as f32 / 24.0;
+                let t = (y - center.y) / half_h;
+                pos2(center.x + offset * (1.0 - 0.10 * t * t), y)
+            })
+            .collect();
+        painter.add(Shape::line(points, grid));
+    }
+
+    // Portolan rhumb lines: 32 rays per hub, the 8 principal winds stronger.
+    let reach = rect.size().length();
+    for hub in [
+        pos2(
+            rect.left() + rect.width() * 0.2,
+            rect.top() + rect.height() * 0.3,
+        ),
+        pos2(
+            rect.left() + rect.width() * 0.82,
+            rect.top() + rect.height() * 0.7,
+        ),
+    ] {
+        for i in 0..32 {
+            let alpha = if i % 4 == 0 { 26 } else { 12 };
+            let end = hub + dir(i as f32 / 32.0 * TAU) * reach;
+            painter.line_segment([hub, end], Stroke::new(1.0, with_alpha(GOLD, alpha)));
+        }
+        painter.circle_stroke(hub, 14.0, Stroke::new(1.0, with_alpha(GOLD, 40)));
+        paint_diamond(&painter, hub, 4.0, with_alpha(GOLD, 70));
+    }
+}
+
+/// Eight-point compass rose with a ticked bezel. `sway` (radians) tilts the
+/// star slightly, like a needle settling.
+pub fn paint_compass_rose(painter: &Painter, center: Pos2, radius: f32, sway: f32) {
+    let bezel = Stroke::new(1.5, GOLD);
+    painter.circle_filled(center, radius, with_alpha(INK_DEEP, 200));
+    painter.circle_stroke(center, radius, bezel);
+    painter.circle_stroke(center, radius * 0.86, Stroke::new(1.0, GOLD_DIM));
+    for i in 0..64 {
+        let angle = i as f32 / 64.0 * TAU;
+        let inner = if i % 8 == 0 { 0.76 } else { 0.86 };
+        painter.line_segment(
+            [
+                center + dir(angle) * radius * inner,
+                center + dir(angle) * radius * 0.97,
+            ],
+            Stroke::new(1.0, if i % 8 == 0 { GOLD } else { GOLD_DIM }),
+        );
+    }
+
+    // Intercardinal points first so the cardinal points overlap them.
+    let north = -std::f32::consts::FRAC_PI_2 + sway;
+    for (offset, length, width) in [(FRAC_PI_4, 0.55, 0.13), (0.0, 0.84, 0.17)] {
+        for quarter in 0..4 {
+            let angle = north + offset + quarter as f32 * std::f32::consts::FRAC_PI_2;
+            let tip = center + dir(angle) * radius * length;
+            let left = center + dir(angle - FRAC_PI_4) * radius * width;
+            let right = center + dir(angle + FRAC_PI_4) * radius * width;
+            painter.add(Shape::convex_polygon(
+                vec![center, left, tip],
+                GOLD_BRIGHT,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![center, tip, right],
+                GOLD_DIM,
+                Stroke::NONE,
+            ));
+        }
+    }
+    painter.circle_filled(center, radius * 0.07, INK_DEEP);
+    painter.circle_stroke(center, radius * 0.07, Stroke::new(1.0, GOLD));
+}
+
+/// Draw the plaque ornaments (inner gold rule and corner diamonds) on a frame.
+pub fn paint_plaque_ornaments(painter: &Painter, rect: Rect) {
+    let inner = rect.shrink(6.0);
+    painter.rect_stroke(
+        inner,
+        2.0,
+        Stroke::new(1.0, with_alpha(GOLD, 110)),
+        egui::StrokeKind::Inside,
+    );
+    for corner in [
+        inner.left_top(),
+        inner.right_top(),
+        inner.left_bottom(),
+        inner.right_bottom(),
+    ] {
+        paint_diamond(painter, corner, 4.0, GOLD);
+    }
+}
+
+/// The outer frame for a menu plaque.
+pub fn plaque_frame() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(PLAQUE)
+        .stroke(Stroke::new(1.0, GOLD_DIM))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(32, 26))
+}
+
+/// Gold rule with a centre diamond.
+pub fn paint_divider(ui: &mut egui::Ui, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 12.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let c = rect.center();
+    let stroke = Stroke::new(1.0, GOLD_DIM);
+    painter.line_segment([pos2(rect.left(), c.y), pos2(c.x - 10.0, c.y)], stroke);
+    painter.line_segment([pos2(c.x + 10.0, c.y), pos2(rect.right(), c.y)], stroke);
+    paint_diamond(painter, c, 4.0, GOLD);
+}
+
+/// Screen heading: display-font title, gold divider, and a muted subtitle.
+pub fn paint_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    let galley = display_galley(ui, title, 40.0, 3.0, GOLD_BRIGHT);
+    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    ui.painter().galley_with_override_text_color(
+        rect.min + vec2(0.0, 2.0),
+        galley.clone(),
+        Color32::from_black_alpha(170),
+    );
+    ui.painter().galley(rect.min, galley, GOLD_BRIGHT);
+    ui.add_space(4.0);
+    paint_divider(ui, (rect.width() + 80.0).max(320.0));
+    if !subtitle.is_empty() {
+        ui.add_space(2.0);
+        let galley = display_galley(ui, subtitle, 15.0, 1.0, PARCHMENT_DIM);
+        let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+        ui.painter().galley(rect.min, galley, PARCHMENT_DIM);
+    }
+}
+
+/// Darken whatever is behind a modal menu (used over the paused game).
+pub fn paint_modal_scrim(ctx: &egui::Context) {
+    let rect = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("atlas_scrim"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            ui.painter()
+                .rect_filled(rect, 0.0, with_alpha(INK_DEEP, 215));
+        });
+}
+
+/// Paint a selectable card (empire, leader). Selected cards get a bright
+/// double border, a glow, and corner diamonds.
+pub fn paint_card(painter: &Painter, rect: Rect, hovered: bool, selected: bool) {
+    if selected || hovered {
+        let alpha = if selected { 45 } else { 25 };
+        painter.rect_stroke(
+            rect.expand(3.0),
+            4.0,
+            Stroke::new(3.0, with_alpha(GOLD, alpha)),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let fill = match (selected, hovered) {
+        (true, _) => CARD_SELECTED,
+        (false, true) => BUTTON_HOVER,
+        (false, false) => BUTTON,
+    };
+    let border = match (selected, hovered) {
+        (true, _) => GOLD_BRIGHT,
+        (false, true) => GOLD,
+        (false, false) => GOLD_DIM,
+    };
+    painter.rect(
+        rect,
+        3.0,
+        fill,
+        Stroke::new(if selected { 1.5 } else { 1.0 }, border),
+        egui::StrokeKind::Inside,
+    );
+    if selected {
+        paint_plaque_ornaments(painter, rect);
+    }
+}
+
+/// Frame for the full-screen setup windows (empire and leader select).
+pub fn window_frame() -> egui::Frame {
+    plaque_frame().inner_margin(egui::Margin::same(30))
+}
+
+/// A plaque button. Disabled buttons are dimmed; callers add their own
+/// tooltip explaining why.
+pub fn atlas_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: egui::Vec2,
+    enabled: bool,
+) -> egui::Response {
+    button_impl(ui, text, size, enabled, false)
+}
+
+/// A call-to-action plaque button (start, continue): gold border and text at rest.
+pub fn atlas_button_primary(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: egui::Vec2,
+    enabled: bool,
+) -> egui::Response {
+    button_impl(ui, text, size, enabled, true)
+}
+
+fn button_impl(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: egui::Vec2,
+    enabled: bool,
+    primary: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let hovered = enabled && response.hovered();
+    let pressed = hovered && response.is_pointer_button_down_on();
+    let lit = hovered || (primary && enabled);
+    let painter = ui.painter();
+
+    if lit {
+        let strength = if hovered { 1.0 } else { 0.6 };
+        for (grow, alpha) in [(4.0, 18.0), (2.0, 40.0)] {
+            painter.rect_stroke(
+                rect.expand(grow),
+                3.0,
+                Stroke::new(2.0, with_alpha(GOLD, (alpha * strength) as u8)),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+    let fill = if hovered || (primary && enabled) {
+        BUTTON_HOVER
+    } else {
+        BUTTON
+    };
+    painter.rect(
+        rect,
+        2.0,
+        fill,
+        Stroke::new(1.0, if lit { GOLD } else { GOLD_DIM }),
+        egui::StrokeKind::Inside,
+    );
+
+    let color = match (enabled, lit) {
+        (false, _) => with_alpha(PARCHMENT_DIM, 140),
+        (true, true) => GOLD_BRIGHT,
+        (true, false) => PARCHMENT,
+    };
+    let text_size = (size.y * 0.41).clamp(13.0, 24.0);
+    let galley = display_galley(ui, text, text_size, text_size * 0.1, color);
+    let offset = if pressed { 1.0 } else { 0.0 };
+    let text_pos = rect.center() - galley.size() * 0.5 + vec2(0.0, offset);
+    let gap = galley.size().x * 0.5 + 16.0;
+    if hovered && gap + 6.0 < rect.width() * 0.5 {
+        let y = rect.center().y + offset;
+        paint_diamond(painter, pos2(rect.center().x - gap, y), 3.5, GOLD);
+        paint_diamond(painter, pos2(rect.center().x + gap, y), 3.5, GOLD);
+    }
+    painter.galley(text_pos, galley, color);
+
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Lay out body text wrapped to `width`, cut to `max_rows` with an ellipsis.
+pub fn wrapped_galley(
+    ui: &egui::Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+    max_rows: usize,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: width,
+        max_rows,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    ui.painter().layout_job(job)
+}
+
+/// Frame for in-game HUD panels: compact plaque with a thin gold border.
+pub fn hud_frame() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(HUD)
+        .stroke(Stroke::new(1.0, GOLD_DIM))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(12, 9))
+        .shadow(egui::Shadow {
+            offset: [0, 3],
+            blur: 10,
+            spread: 0,
+            color: Color32::from_black_alpha(120),
+        })
+}
+
+/// Corner diamonds for a HUD panel (lighter than the menu plaque ornaments).
+pub fn paint_hud_ornaments(painter: &Painter, rect: Rect) {
+    for corner in [
+        rect.left_top(),
+        rect.right_top(),
+        rect.left_bottom(),
+        rect.right_bottom(),
+    ] {
+        paint_diamond(painter, corner, 3.0, GOLD);
+    }
+}
+
+/// Small resource glyph: a gold-rimmed coin in the resource's colour.
+pub fn paint_resource_icon(painter: &Painter, center: Pos2, color: Color32) {
+    painter.circle_filled(center, 6.0, color);
+    painter.circle_stroke(center, 6.5, Stroke::new(1.0, GOLD));
+    painter.circle_filled(
+        center + vec2(-1.8, -1.8),
+        1.6,
+        with_alpha(Color32::WHITE, 90),
+    );
+}
+
+/// Horizontal health or progress bar; colour runs from DANGER to BONUS.
+pub fn paint_meter(painter: &Painter, rect: Rect, fraction: f32) {
+    let fraction = fraction.clamp(0.0, 1.0);
+    painter.rect_filled(rect, 1.0, INK_DEEP);
+    let fill = Rect::from_min_size(rect.min, vec2(rect.width() * fraction, rect.height()));
+    painter.rect_filled(fill, 1.0, DANGER.lerp_to_gamma(BONUS, fraction));
+    painter.rect_stroke(
+        rect,
+        1.0,
+        Stroke::new(1.0, GOLD_DIM),
+        egui::StrokeKind::Outside,
+    );
+}
