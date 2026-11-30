@@ -168,7 +168,13 @@ pub fn generate_snapshot(
                 carrying: g.carrying_type,
                 carry_amount: g.carry_amount,
                 carry_capacity: g.carry_capacity,
-                is_returning: g.state == GathererState::ReturningToDropOff,
+                activity: match g.state {
+                    GathererState::Idle => shared::GatherActivity::Idle,
+                    GathererState::MovingToNode => shared::GatherActivity::MovingToNode,
+                    GathererState::Gathering => shared::GatherActivity::Gathering,
+                    GathererState::ReturningToDropOff => shared::GatherActivity::Returning,
+                    GathererState::Depositing => shared::GatherActivity::Depositing,
+                },
             }),
             production_queue: queue.map(|q| ProductionQueueState {
                 items: q

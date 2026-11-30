@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn committed_replay_file_matches() {
         let replay: ReplayFile =
-            ron::from_str(include_str!("../../assets/replays/move_villager.ron")).unwrap();
+            ron::from_str(include_str!("../../assets/replays/move_citizen.ron")).unwrap();
         validate_replay(&replay).unwrap();
     }
 }

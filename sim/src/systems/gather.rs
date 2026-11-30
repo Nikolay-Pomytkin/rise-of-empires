@@ -1,6 +1,6 @@
 //! Gather system
 //!
-//! Handles villager resource gathering:
+//! Handles citizen resource gathering:
 //! - Move to resource node
 //! - Harvest resources per tick
 //! - Return to drop-off when full
@@ -65,6 +65,14 @@ pub fn gather_system(
 
             match update {
                 GathererUpdate::SetState(state) => {
+                    // Work happens in range of the node or drop-off, so stop
+                    // walking instead of continuing to its centre. Idle stops too.
+                    if matches!(
+                        state,
+                        GathererState::Idle | GathererState::Gathering | GathererState::Depositing
+                    ) {
+                        stop(&mut commands, entity);
+                    }
                     gatherer.state = state;
                 }
                 GathererUpdate::MoveTo(x, z) => {
@@ -102,6 +110,7 @@ pub fn gather_system(
                         gatherer.state = GathererState::MovingToNode;
                     } else {
                         gatherer.state = GathererState::Idle;
+                        stop(&mut commands, entity);
                     }
                 }
                 GathererUpdate::FindDropOff(drop_off_id) => {
@@ -110,10 +119,20 @@ pub fn gather_system(
                 GathererUpdate::ClearTarget => {
                     gatherer.target_node = None;
                     gatherer.state = GathererState::Idle;
+                    stop(&mut commands, entity);
                 }
             }
         }
     }
+}
+
+/// Cancel any walk in progress: drop the move order and zero velocity, the
+/// same way `movement_system` does on arrival.
+fn stop(commands: &mut Commands, entity: Entity) {
+    commands
+        .entity(entity)
+        .remove::<MoveTarget>()
+        .insert(Velocity::zero());
 }
 
 enum GathererUpdate {

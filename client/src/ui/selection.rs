@@ -116,7 +116,7 @@ fn entity_row(ui: &mut egui::Ui, entity: &EntitySnapshot) {
 
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
-        EntityType::Unit(shared::UnitType::Villager) => "Villager",
+        EntityType::Unit(shared::UnitType::Citizen) => "Citizen",
         EntityType::Unit(shared::UnitType::Soldier) => "Soldier",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",

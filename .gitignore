@@ -39,6 +39,6 @@ flamegraph.svg
 # OpenMemory - IDE/Assistant specific rules
 .cursor/rules/openmemory.mdc
 
-# Sprite pipeline outputs (tools/process_sprites.py, tools/organize_sprites.py)
-generated_assets/
-client/assets/sprites/processed/
+# Python bytecode
+__pycache__/
+*.pyc

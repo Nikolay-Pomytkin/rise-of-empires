@@ -137,7 +137,7 @@ pub enum UnitCategory {
     Ranged,
     Siege,
     Naval,
-    Villager,
+    Citizen,
 }
 
 /// Unique building that an empire can construct
@@ -277,13 +277,13 @@ pub enum PassiveTrait {
     BuildSpeed(f32),
     /// +X to maximum population cap
     PopulationCap(i32),
-    /// Start with X extra villagers
-    StartingVillagers(i32),
+    /// Start with X extra citizens
+    StartingCitizens(i32),
     /// Units cost X% less food
     FoodCostReduction(f32),
     /// First building of each type is free
     FreeBuildingOnce,
-    /// Villagers work X% faster when near Town Center
+    /// Citizens work X% faster when near Town Center
     TownCenterBonus(f32),
     /// Military units train X% faster
     MilitaryTrainingSpeed(f32),
@@ -298,7 +298,7 @@ impl std::fmt::Display for PassiveTrait {
             PassiveTrait::VisionRange(v) => write!(f, "+{:.0}% vision range", v * 100.0),
             PassiveTrait::BuildSpeed(v) => write!(f, "+{:.0}% build speed", v * 100.0),
             PassiveTrait::PopulationCap(v) => write!(f, "+{} population cap", v),
-            PassiveTrait::StartingVillagers(v) => write!(f, "+{} starting villagers", v),
+            PassiveTrait::StartingCitizens(v) => write!(f, "+{} starting citizens", v),
             PassiveTrait::FoodCostReduction(v) => write!(f, "-{:.0}% food cost", v * 100.0),
             PassiveTrait::FreeBuildingOnce => write!(f, "First building of each type is free"),
             PassiveTrait::TownCenterBonus(v) => {

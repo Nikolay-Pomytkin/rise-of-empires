@@ -100,7 +100,7 @@ impl UnitDefs {
 mod tests {
     use super::*;
 
-    const VILLAGER: &str = r#"(id: "villager", name: "Villager", unit_type: Villager,
+    const CITIZEN: &str = r#"(id: "citizen", name: "Citizen", unit_type: Citizen,
         cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, attack: 3,
         attack_range: 0.5, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
     const MILITIA: &str = r#"(id: "militia", name: "Militia", unit_type: Soldier,
@@ -109,14 +109,14 @@ mod tests {
 
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
-        let defs = UnitDefs::from_ron(&format!("UnitDefs(units: [{VILLAGER}, {MILITIA}])"))
+        let defs = UnitDefs::from_ron(&format!("UnitDefs(units: [{CITIZEN}, {MILITIA}])"))
             .expect("valid defs");
         assert_eq!(defs.for_type(UnitType::Soldier).unwrap().id, "militia");
     }
 
     #[test]
     fn missing_unit_type_is_rejected() {
-        let err = UnitDefs::from_ron(&format!("UnitDefs(units: [{VILLAGER}])")).unwrap_err();
+        let err = UnitDefs::from_ron(&format!("UnitDefs(units: [{CITIZEN}])")).unwrap_err();
         assert!(err.contains("Soldier"), "{err}");
     }
 
@@ -124,7 +124,7 @@ mod tests {
     fn two_definitions_for_one_unit_type_are_rejected() {
         let second = MILITIA.replace("militia", "man_at_arms");
         let err = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{VILLAGER}, {MILITIA}, {second}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {second}])"
         ))
         .unwrap_err();
         assert!(err.contains("found 2"), "{err}");

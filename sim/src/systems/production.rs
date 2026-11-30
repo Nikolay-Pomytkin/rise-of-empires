@@ -90,8 +90,8 @@ pub(crate) fn spawn_unit(
     ));
 
     match def.unit_type {
-        UnitType::Villager => {
-            entity_commands.insert((Villager, Gatherer::new()));
+        UnitType::Citizen => {
+            entity_commands.insert((Citizen, Gatherer::new()));
         }
         UnitType::Soldier => {
             entity_commands.insert(Soldier);

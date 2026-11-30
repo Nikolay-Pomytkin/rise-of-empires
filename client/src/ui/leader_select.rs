@@ -232,6 +232,6 @@ fn format_category(category: &UnitCategory) -> &'static str {
         UnitCategory::Ranged => "Ranged",
         UnitCategory::Siege => "Siege",
         UnitCategory::Naval => "Naval",
-        UnitCategory::Villager => "Villager",
+        UnitCategory::Citizen => "Citizen",
     }
 }

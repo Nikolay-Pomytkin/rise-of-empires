@@ -8,9 +8,9 @@
 UnitDefs(
     units: [
         (
-            id: "villager",
-            name: "Villager",
-            unit_type: Villager,
+            id: "citizen",
+            name: "Citizen",
+            unit_type: Citizen,
             cost: (food: 50, wood: 0, gold: 0, stone: 0),
             train_time_ticks: 50,
             hp: 25,

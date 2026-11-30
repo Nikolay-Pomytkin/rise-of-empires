@@ -169,7 +169,7 @@ impl Default for TechTree {
                 TechDef {
                     id: "loom".to_string(),
                     name: "Loom".to_string(),
-                    description: "Villagers +15 HP".to_string(),
+                    description: "Citizens +15 HP".to_string(),
                     cost: TechCost {
                         food: 0,
                         wood: 0,

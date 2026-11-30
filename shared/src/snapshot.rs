@@ -19,6 +19,20 @@ pub enum EntityType {
     ResourceNode(ResourceType),
 }
 
+/// What a gatherer is doing this tick.
+///
+/// `Idle` must stay first: it hashes as 0, the same byte the old
+/// `is_returning: false` flag produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GatherActivity {
+    #[default]
+    Idle,
+    MovingToNode,
+    Gathering,
+    Returning,
+    Depositing,
+}
+
 /// State of a gatherer unit
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GathererState {
@@ -26,7 +40,7 @@ pub struct GathererState {
     pub carrying: ResourceType,
     pub carry_amount: u32,
     pub carry_capacity: u32,
-    pub is_returning: bool,
+    pub activity: GatherActivity,
 }
 
 /// An item in a production queue
@@ -137,7 +151,7 @@ impl WorldSnapshot {
                 h.u8(gatherer.carrying as u8);
                 h.u32(gatherer.carry_amount);
                 h.u32(gatherer.carry_capacity);
-                h.bool(gatherer.is_returning);
+                h.u8(gatherer.activity as u8);
             });
             h.option(entity.production_queue.as_ref(), |h, queue| {
                 h.len(queue.items.len());

@@ -75,7 +75,11 @@ impl Plugin for GameStatePlugin {
             .add_systems(OnExit(GameState::GameSetup), on_exit_setup)
             .add_systems(
                 Update,
-                handle_pause_input.run_if(in_state(GameState::InGame)),
+                // Before the pointer handler, which cancels building placement
+                // on the same Esc press.
+                handle_pause_input
+                    .before(crate::input::handle_pointer)
+                    .run_if(in_state(GameState::InGame)),
             )
             .add_systems(
                 Update,
@@ -113,9 +117,11 @@ fn on_exit_setup() {
 
 fn handle_pause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    placement: Res<crate::input::BuildingPlacementState>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Escape) {
+    // While placing a building, Esc cancels placement instead of pausing.
+    if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_none() {
         next_state.set(GameState::Paused);
     }
 }
