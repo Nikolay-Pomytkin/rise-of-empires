@@ -133,6 +133,35 @@ fn later_sequence_wins_when_enqueued_first() {
 }
 
 #[test]
+fn gather_command_walks_toward_the_node() {
+    let mut runtime = SimRuntime::init(20, 1);
+    let layout = runtime.bootstrap_skirmish();
+    let villager = layout.villagers[0];
+    runtime.capture_snapshot();
+    let start = position_of(runtime.get_snapshot().unwrap(), villager);
+
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Gather {
+            entities: vec![villager],
+            node: layout.food,
+        },
+    )]);
+
+    for _ in 0..30 {
+        runtime.step();
+    }
+
+    let end = position_of(runtime.get_snapshot().unwrap(), villager);
+    assert!(
+        end[0] > start[0] + 1.0,
+        "villager should walk toward the food node, {start:?} -> {end:?}"
+    );
+}
+
+#[test]
 fn identical_seeded_reruns_match() {
     let (first, _) = run_move(99);
     let (second, _) = run_move(99);
