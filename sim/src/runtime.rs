@@ -1,6 +1,5 @@
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
-use bevy_time::{Fixed, Time};
 use shared::{GameCommand, PlayerId, StampedCommand, WorldSnapshot};
 
 use crate::scenario::SkirmishLayout;
@@ -67,12 +66,17 @@ impl SimRuntime {
             tick_rate,
             rng_seed,
         });
-        app.world_mut().insert_resource(Time::<Fixed>::default());
 
         Self {
             app,
             latest_snapshot: None,
         }
+    }
+
+    /// Mutable access to sim world state, for test setup only.
+    #[cfg(test)]
+    pub(crate) fn sim_world_mut(&mut self) -> Mut<'_, SimWorld> {
+        self.app.world_mut().resource_mut::<SimWorld>()
     }
 
     /// Add a player to sim world state.
