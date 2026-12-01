@@ -5,6 +5,10 @@
 //! goes to the older one (lower entity id). Players may only build inside
 //! their own borders, and enemy units inside them suffer attrition.
 //!
+//! Each finished town center is also a *city*, with a smaller city border
+//! ([`CITY_RADIUS`]). Most buildings must stand inside a city border, and a
+//! city's granary and lumber mill boost the farms and lumber camps inside it.
+//!
 //! The sim enforces this and the client draws it, so both compute it here,
 //! with deterministic arithmetic only.
 
@@ -12,6 +16,9 @@ use crate::ids::PlayerId;
 
 /// How far a town center's border reaches, in tiles.
 pub const BORDER_RADIUS: f32 = 14.0;
+
+/// How far a city's own border reaches from its town center, in tiles.
+pub const CITY_RADIUS: f32 = 9.0;
 
 /// A town center claiming land.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +104,35 @@ impl Territory {
         self.owner((x + 0.5).floor() as i32, (z + 0.5).floor() as i32)
     }
 
+    /// The city of `player` whose border contains grid position (x, z): the
+    /// nearest of their town centers within [`CITY_RADIUS`], the older one on
+    /// a tie. Only on the player's own land: where an enemy border has taken
+    /// the ground, it belongs to no city of theirs.
+    pub fn city_at(&self, player: PlayerId, x: f32, z: f32) -> Option<&Claim> {
+        if self.owner_at(x, z) != Some(player) {
+            return None;
+        }
+        let limit = CITY_RADIUS * CITY_RADIUS;
+        let mut best: Option<(&Claim, f32)> = None;
+        // Claims are sorted by id, so strictly-nearer keeps the older on a tie.
+        for claim in self.claims.iter().filter(|c| c.owner == player) {
+            let (dx, dz) = (x - claim.x, z - claim.z);
+            let d2 = dx * dx + dz * dz;
+            if d2 <= limit && best.is_none_or(|(_, b)| d2 < b) {
+                best = Some((claim, d2));
+            }
+        }
+        best.map(|(claim, _)| claim)
+    }
+
+    /// Whether every one of `tiles` lies inside one of `player`'s city
+    /// borders (and inside their national borders).
+    pub fn in_city(&self, player: PlayerId, tiles: impl IntoIterator<Item = (i32, i32)>) -> bool {
+        tiles
+            .into_iter()
+            .all(|(x, z)| self.city_at(player, x as f32, z as f32).is_some())
+    }
+
     /// Whether `player` owns every one of `tiles`.
     pub fn covers(&self, player: PlayerId, tiles: impl IntoIterator<Item = (i32, i32)>) -> bool {
         tiles
@@ -126,6 +162,32 @@ mod tests {
         assert_eq!(territory.owner(9, 10), Some(P1));
         assert_eq!(territory.owner(10, 10), None);
         assert_eq!(territory.owner_at(f32::NAN, 0.0), None);
+    }
+
+    #[test]
+    fn cities_are_smaller_discs_inside_the_borders() {
+        let territory = Territory::compute(60, &[claim(1, P1, 0.0, 0.0), claim(2, P1, 15.0, 0.0)]);
+        assert_eq!(territory.city_at(P1, -9.0, 0.0).map(|c| c.id), Some(1));
+        assert_eq!(territory.city_at(P1, 0.0, 10.0), None);
+        // Nearer city wins; exactly between them, the older one.
+        assert_eq!(territory.city_at(P1, 8.0, 0.0).map(|c| c.id), Some(2));
+        assert_eq!(territory.city_at(P1, 7.5, 0.0).map(|c| c.id), Some(1));
+        assert_eq!(territory.city_at(P2, 0.0, 0.0), None);
+        assert!(territory.in_city(P1, [(0, 0), (9, 0), (24, 0)]));
+        // National land, but outside every city.
+        assert_eq!(territory.owner(0, 12), Some(P1));
+        assert!(!territory.in_city(P1, [(0, 12)]));
+    }
+
+    #[test]
+    fn an_enemy_border_takes_ground_out_of_a_city() {
+        // The enemy town center 12 tiles away wins the tiles nearer to it,
+        // including some within 9 tiles of ours.
+        let territory = Territory::compute(60, &[claim(1, P1, 0.0, 0.0), claim(2, P2, 12.0, 0.0)]);
+        assert_eq!(territory.owner(8, 0), Some(P2));
+        assert_eq!(territory.city_at(P1, 8.0, 0.0), None);
+        assert_eq!(territory.city_at(P1, 5.0, 0.0).map(|c| c.id), Some(1));
+        assert_eq!(territory.city_at(P2, 8.0, 0.0).map(|c| c.id), Some(2));
     }
 
     #[test]

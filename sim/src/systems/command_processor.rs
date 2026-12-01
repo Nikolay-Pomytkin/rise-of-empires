@@ -180,17 +180,19 @@ pub fn process_commands(
                 };
                 let mut occupants: Vec<Occupant> = buildings
                     .iter()
-                    .map(|(_, _, b, pos, ..)| Occupant {
+                    .map(|(_, owner, b, pos, ..)| Occupant {
                         x: pos.x,
                         z: pos.z,
                         size: b.footprint,
                         kind: OccupantKind::Building(b.building_type),
+                        owner: Some(owner.player_id),
                     })
                     .chain(node_list.iter().map(|&(x, z, resource)| Occupant {
                         x,
                         z,
                         size: 1,
                         kind: OccupantKind::Resource(resource),
+                        owner: None,
                     }))
                     .collect();
                 occupants.extend(laid_this_tick.iter().copied());
@@ -231,6 +233,7 @@ pub fn process_commands(
                     z: pos.1,
                     size: def.footprint,
                     kind: OccupantKind::Building(building_type),
+                    owner: Some(player),
                 });
                 for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
                     if let Some(mut task) = task {

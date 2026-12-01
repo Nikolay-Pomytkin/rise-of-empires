@@ -52,6 +52,9 @@ pub struct WorkplaceState {
     /// Citizens assigned here, working or on their way.
     pub workers: u32,
     pub slots: u32,
+    /// Extra output from the city's granary or lumber mill, in percent.
+    #[serde(default)]
+    pub city_boost: u32,
 }
 
 /// What a queue entry makes.
@@ -197,6 +200,7 @@ impl WorldSnapshot {
                 h.u8(workplace.resource as u8);
                 h.u32(workplace.workers);
                 h.u32(workplace.slots);
+                h.u32(workplace.city_boost);
             });
         }
 

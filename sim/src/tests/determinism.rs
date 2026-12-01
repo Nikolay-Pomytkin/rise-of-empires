@@ -297,6 +297,7 @@ fn full_snapshot() -> WorldSnapshot {
                     resource: ResourceType::Food,
                     workers: 1,
                     slots: 2,
+                    city_boost: 0,
                 }),
             },
         ],

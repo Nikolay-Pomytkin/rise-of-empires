@@ -29,6 +29,8 @@ pub enum BuildingType {
     LumberCamp,
     Mine,
     Library,
+    Granary,
+    LumberMill,
 }
 
 /// A game command representing a player action

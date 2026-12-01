@@ -48,6 +48,8 @@ ASSETS_CFG = {
     "lumber_camp": ("buildings", 5, 0.0, 1.0),
     "mine": ("buildings", 5, 0.0, 1.0),
     "library": ("buildings", 6, 0.0, 1.5),
+    "granary": ("buildings", 5, 0.0, 1.0),
+    "lumber_mill": ("buildings", 5, 0.0, 1.0),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -55,7 +57,16 @@ ASSETS_CFG = {
 # Culture variants share their European counterpart's settings.
 CULTURES = ("mediterranean", "asian")
 for _culture in CULTURES:
-    for _building in ("town_center", "barracks", "farm", "lumber_camp", "mine", "library"):
+    for _building in (
+        "town_center",
+        "barracks",
+        "farm",
+        "lumber_camp",
+        "mine",
+        "library",
+        "granary",
+        "lumber_mill",
+    ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 
 CITIZEN_KUWAHARA = 3

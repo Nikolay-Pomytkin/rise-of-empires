@@ -72,6 +72,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                 z: e.position[2],
                 size,
                 kind,
+                owner: e.owner,
             })
         })
         .collect()
@@ -470,4 +471,167 @@ fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32))
     assert!(world.get::<CitizenTask>(entity).is_some());
     assert!(world.get::<Health>(entity).is_some());
     id
+}
+
+/// Finish `building_type` on the nearest valid site and refresh the snapshot.
+fn finish_at_nearest_site(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    building_type: BuildingType,
+) -> ((i32, i32), EntityId) {
+    let site = find_site(runtime, layout, building_type, |_, _| true);
+    let def = runtime.building_def(building_type).unwrap().clone();
+    let id = spawn_finished(runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    runtime.capture_snapshot();
+    (site, id)
+}
+
+#[test]
+fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    for _ in 0..6 {
+        finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    }
+    // A free spot in the city: the farm is refused there, a granary isn't.
+    let free = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    assert_eq!(
+        check_site(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            &farm,
+            free.0,
+            free.1,
+            &occupants(&runtime),
+        ),
+        Err(SiteProblem::CityLimit {
+            building: BuildingType::Farm,
+            limit: 6
+        })
+    );
+    // A barracks inside the borders but outside the city is refused too.
+    let (sx, sz) = (layout.start.0, layout.start.1);
+    let far = |x: i32, z: i32| {
+        runtime
+            .territory()
+            .city_at(ME, x as f32, z as f32)
+            .is_none()
+            && runtime.territory().owner(x, z) == Some(ME)
+    };
+    let before = resources(&runtime);
+    let wilds = (sx as i32, sz as i32 + 11);
+    assert!(far(wilds.0, wilds.1), "test site is outside the city");
+    let barracks = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        check_site(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            &barracks,
+            wilds.0,
+            wilds.1,
+            &occupants(&runtime),
+        ),
+        Err(SiteProblem::OutsideCity)
+    );
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Farm, free)),
+        command(1, 1, build(&layout.citizens, BuildingType::Barracks, wilds)),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, free).is_none());
+    assert!(building_at(&runtime, wilds).is_none());
+    assert_eq!(resources(&runtime), before);
+}
+
+#[test]
+fn a_granary_boosts_the_farms_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (site, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 200); // walk there
+
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200);
+    let plain = resources(&runtime).food - before;
+
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
+    step(&mut runtime, 1);
+    let workplace = building_at(&runtime, site)
+        .unwrap()
+        .workplace
+        .clone()
+        .unwrap();
+    assert_eq!(workplace.city_boost, 25);
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200);
+    let boosted = resources(&runtime).food - before;
+    // 60 food a minute becomes 75.
+    assert!((55..=60).contains(&plain), "plain {plain}");
+    assert!((70..=75).contains(&boosted), "boosted {boosted}");
+}
+
+fn city_boost_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> u32 {
+    building_at(runtime, (x, z))
+        .and_then(|b| b.workplace.as_ref())
+        .map(|w| w.city_boost)
+        .expect("a workplace there")
+}
+
+#[test]
+fn a_lumber_mill_boosts_only_the_camps_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
+    let camp = runtime
+        .building_def(BuildingType::LumberCamp)
+        .unwrap()
+        .clone();
+    // One camp inside the city, one in the borders but outside the city.
+    let (inside, outside) = ((sx - 5, sz + 3), (sx, sz + 11));
+    assert!(runtime
+        .territory()
+        .city_at(ME, outside.0 as f32, outside.1 as f32)
+        .is_none());
+    for (x, z) in [inside, outside] {
+        spawn_finished(&mut runtime, &camp, ME, (x as f32, z as f32));
+    }
+    runtime.capture_snapshot();
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::LumberMill);
+    step(&mut runtime, 1);
+    assert_eq!(city_boost_at(&runtime, inside), 25);
+    assert_eq!(city_boost_at(&runtime, outside), 0);
+}
+
+#[test]
+fn a_granary_boosts_only_once_finished_and_one_per_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (farm_site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let site = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let other = find_site(&runtime, &layout, BuildingType::Granary, |x, z| {
+        (x - site.0).abs() > 3 || (z - site.1).abs() > 3
+    });
+    // Two granaries for the same city in one tick: only the first is laid.
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Granary, site)),
+        command(1, 1, build(&layout.citizens, BuildingType::Granary, other)),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, site).is_some());
+    assert!(building_at(&runtime, other).is_none());
+    // A foundation boosts nothing.
+    assert_eq!(city_boost_at(&runtime, farm_site), 0);
+    step(&mut runtime, 600);
+    assert_eq!(building_at(&runtime, site).unwrap().construction, None);
+    assert_eq!(city_boost_at(&runtime, farm_site), 25);
 }
