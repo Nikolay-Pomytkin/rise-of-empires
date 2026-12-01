@@ -8,6 +8,7 @@
 //! - Empire and leader definitions
 //! - Generated maps (land and water)
 
+pub mod buildings;
 pub mod commands;
 pub mod empires;
 pub mod hash;
@@ -17,6 +18,7 @@ pub mod placement;
 pub mod resources;
 pub mod snapshot;
 
+pub use buildings::*;
 pub use commands::*;
 pub use empires::*;
 pub use hash::*;

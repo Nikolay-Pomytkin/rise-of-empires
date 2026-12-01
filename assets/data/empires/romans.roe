@@ -46,7 +46,7 @@
                 range: 1.0,
                 category: Infantry,
             ),
-            cost: (food: 50, wood: 0, gold: 30, stone: 0),
+            cost: (food: 50, wood: 0, stone: 0),
             train_time: 30,
             description: "Elite heavy infantry with superior armor and discipline. Forms the backbone of Roman military might.",
         ),
@@ -56,7 +56,7 @@
             id: "colosseum",
             name: "Colosseum",
             replaces: None,
-            cost: (food: 0, wood: 200, gold: 100, stone: 300),
+            cost: (food: 0, wood: 200, stone: 300),
             build_time: 120,
             description: "A grand arena that entertains the masses and increases population capacity.",
             effects: [
@@ -66,7 +66,7 @@
     ],
     resource_bonuses: (
         gather_rate: {Stone: 0.10},
-        starting_resources: (food: 100, wood: 100, gold: 50, stone: 50),
+        starting_resources: (food: 100, wood: 100, stone: 50),
     ),
     tech_bonuses: (
         research_speed: 1.0,

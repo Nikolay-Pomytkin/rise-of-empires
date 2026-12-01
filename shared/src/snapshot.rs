@@ -19,34 +19,53 @@ pub enum EntityType {
     ResourceNode(ResourceType),
 }
 
-/// What a gatherer is doing this tick.
-///
-/// `Idle` must stay first: it hashes as 0, the same byte the old
-/// `is_returning: false` flag produced.
+/// What a citizen is doing this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum GatherActivity {
+pub enum CitizenActivity {
     #[default]
     Idle,
-    MovingToNode,
-    Gathering,
-    Returning,
-    Depositing,
+    /// Walking to a construction site.
+    ToSite,
+    /// Constructing a building.
+    Building,
+    /// Walking to the building they'll work in.
+    ToWork,
+    /// Working in a building (farming, chopping, mining).
+    Working,
 }
 
-/// State of a gatherer unit
+/// A citizen's task, for animation and the selection panel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GathererState {
-    pub target_node: Option<EntityId>,
-    pub carrying: ResourceType,
-    pub carry_amount: u32,
-    pub carry_capacity: u32,
-    pub activity: GatherActivity,
+pub struct CitizenState {
+    pub activity: CitizenActivity,
+    /// The construction site or workplace.
+    pub building: Option<EntityId>,
+    /// Grid point the citizen faces while building or working (the site, a
+    /// tree, a deposit, the field).
+    pub facing: Option<[f32; 2]>,
+}
+
+/// A building citizens work in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkplaceState {
+    pub resource: ResourceType,
+    /// Citizens assigned here, working or on their way.
+    pub workers: u32,
+    pub slots: u32,
+}
+
+/// What a queue entry makes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QueueKind {
+    Unit(UnitType),
+    /// A technology or age, by id from `techs.roe`.
+    Research(String),
 }
 
 /// An item in a production queue
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueueItem {
-    pub unit_type: UnitType,
+    pub kind: QueueKind,
     pub ticks_remaining: u32,
     pub total_ticks: u32,
 }
@@ -66,9 +85,11 @@ pub struct EntitySnapshot {
     pub owner: Option<PlayerId>,
     pub health: Option<(u32, u32)>, // (current, max)
     pub selected_by: Vec<PlayerId>,
-    pub gatherer_state: Option<GathererState>,
+    pub citizen: Option<CitizenState>,
     pub production_queue: Option<ProductionQueueState>,
-    pub resource_remaining: Option<u32>, // For resource nodes
+    /// Construction progress, 0..1, while a building is unfinished.
+    pub construction: Option<f32>,
+    pub workplace: Option<WorkplaceState>,
 }
 
 /// Snapshot of a player's state
@@ -89,7 +110,7 @@ pub struct WorldSnapshot {
     pub entities: Vec<EntitySnapshot>,
     pub players: Vec<PlayerSnapshot>,
     /// Hash of authoritative sim state that renderers do not need and the
-    /// fields above do not carry: move targets, gatherer state machines,
+    /// fields above do not carry: move targets, citizen tasks,
     /// cooldowns, RNG state, the id counter, and tech modifiers.
     ///
     /// Folded into [`WorldSnapshot::compute_hash`] so a divergence in hidden
@@ -146,22 +167,37 @@ impl WorldSnapshot {
             for player in &entity.selected_by {
                 h.u8(player.0);
             }
-            h.option(entity.gatherer_state.as_ref(), |h, gatherer| {
-                h.option(gatherer.target_node, |h, node| h.u64(node.0));
-                h.u8(gatherer.carrying as u8);
-                h.u32(gatherer.carry_amount);
-                h.u32(gatherer.carry_capacity);
-                h.u8(gatherer.activity as u8);
+            h.option(entity.citizen.as_ref(), |h, citizen| {
+                h.u8(citizen.activity as u8);
+                h.option(citizen.building, |h, building| h.u64(building.0));
+                h.option(citizen.facing, |h, [x, z]| {
+                    h.f32(x);
+                    h.f32(z);
+                });
             });
             h.option(entity.production_queue.as_ref(), |h, queue| {
                 h.len(queue.items.len());
                 for item in &queue.items {
-                    h.u8(item.unit_type as u8);
+                    match &item.kind {
+                        QueueKind::Unit(unit) => {
+                            h.u8(0);
+                            h.u8(*unit as u8);
+                        }
+                        QueueKind::Research(id) => {
+                            h.u8(1);
+                            h.str(id);
+                        }
+                    }
                     h.u32(item.ticks_remaining);
                     h.u32(item.total_ticks);
                 }
             });
-            h.option(entity.resource_remaining, |h, remaining| h.u32(remaining));
+            h.option(entity.construction, |h, progress| h.f32(progress));
+            h.option(entity.workplace.as_ref(), |h, workplace| {
+                h.u8(workplace.resource as u8);
+                h.u32(workplace.workers);
+                h.u32(workplace.slots);
+            });
         }
 
         h.len(self.players.len());
@@ -169,7 +205,6 @@ impl WorldSnapshot {
             h.u8(player.id.0);
             h.u32(player.resources.food);
             h.u32(player.resources.wood);
-            h.u32(player.resources.gold);
             h.u32(player.resources.stone);
             h.u32(player.population);
             h.u32(player.population_cap);
