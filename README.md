@@ -79,7 +79,7 @@ Matches are played on a generated 513 × 513 tile "Continents" map: five or six 
 
 Citizens build everything and work in what they build:
 
-- **Building:** select citizens, pick a building from the command bar, and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
+- **Building:** select citizens, pick a building from the command bar (hover a picture for its name, what it does and its cost), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
   - **Farm** (in a city, at most 6 per city, paid in wood): food, 2 workers.
@@ -100,7 +100,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
-- **Right click**: move; on one of your buildings, build it or work in it. A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through
+- **Right click**: move; on one of your buildings, build it or work in it. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. Arrows swoop down onto the spot you clicked
 - **S**: stop
 - **Esc**: pause
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded

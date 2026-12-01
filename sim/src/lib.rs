@@ -99,6 +99,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(PlayerModifiers::default())
             .insert_resource(systems::AiPlayers::default())
             .insert_resource(systems::TerritoryMap::default())
+            .insert_resource(systems::Obstacles::default())
             .add_message::<SnapshotEvent>()
             // One fixed order per tick. Deferred commands apply between
             // steps, so each system sees what the previous one spawned.
@@ -108,6 +109,8 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::territory_system,
                     systems::process_commands,
                     systems::dispatch_citizens,
+                    systems::obstacle_system,
+                    systems::pathfinding_system,
                     systems::movement_system,
                     systems::separation_system,
                     systems::citizen_system,

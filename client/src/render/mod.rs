@@ -9,6 +9,7 @@ mod borders;
 mod building;
 mod grid;
 mod health_bar;
+mod move_marker;
 mod rally;
 mod terrain;
 
@@ -17,6 +18,7 @@ pub use borders::*;
 pub use building::*;
 pub use grid::*;
 pub use health_bar::*;
+pub use move_marker::*;
 pub use rally::*;
 pub use terrain::*;
 
@@ -30,6 +32,8 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DrawnBorders>()
             .init_resource::<HealthBarArt>()
+            .init_resource::<MoveMarkerArt>()
+            .init_resource::<MoveMarkerQueue>()
             .init_resource::<DrawnCities>()
             .init_resource::<DrawnRally>()
             .add_systems(Startup, load_art_assets)
@@ -39,20 +43,37 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(
                 Update,
-                (update_borders, update_city_borders, update_rally_markers)
+                (
+                    update_borders,
+                    update_city_borders,
+                    update_rally_markers,
+                    update_move_markers,
+                )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
             .add_systems(
                 OnEnter(GameState::MainMenu),
-                (teardown_borders, teardown_rally_markers),
+                (
+                    teardown_borders,
+                    teardown_rally_markers,
+                    teardown_move_markers,
+                ),
             )
             .add_systems(
                 OnEnter(GameState::PlayMenu),
-                (teardown_borders, teardown_rally_markers),
+                (
+                    teardown_borders,
+                    teardown_rally_markers,
+                    teardown_move_markers,
+                ),
             )
             .add_systems(
                 OnEnter(GameState::GameSetup),
-                (teardown_borders, teardown_rally_markers),
+                (
+                    teardown_borders,
+                    teardown_rally_markers,
+                    teardown_move_markers,
+                ),
             );
     }
 }

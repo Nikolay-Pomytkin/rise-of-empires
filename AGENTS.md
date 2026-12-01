@@ -54,7 +54,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
   - Its components in `spawn_building` (`sim/src/systems/production.rs`).
   - A model in `tools/art/blender/models.py` (sprite and portrait). Then re-run the art pipeline and map it in `client/src/render/art.rs` (`building_art`). A client test checks every building type has art.
 - **Economy**: citizens construct (`UnderConstruction`) and work (`Workplace`) through `CitizenTask`; the systems are in `sim/src/systems/economy.rs`. Borders come from `shared/src/territory.rs`.
-- **Movement**: `sim/src/systems/movement.rs`. `separation_system` runs after movement and pushes units closer than `UNIT_SPACING` apart (working citizens hold their spot); `formation_spots` spreads a group's move order.
+- **Movement**: `sim/src/systems/movement.rs` and `pathfinding.rs`. `pathfinding_system` plans an A* path (half-tile cells; buildings other than farms block, plus water) whenever a `MoveTarget` changes, stored as `Path` waypoints. `separation_system` runs after movement and pushes units closer than `UNIT_SPACING` apart (working citizens hold their spot); `formation_spots` spreads a group's move order.
 - **Placement**: `GameCommand::Build` and `check_site` take the building's centre in placement grid steps of half a tile (`shared::GRID_STEPS`); convert with `grid_position`, `nearest_grid_step` and `tile_grid_step`.
 - **New techs**: `assets/data/techs.roe`.
 - **New leaders**: a `LeaderDef` in `assets/data/empires/*.roe` and a look in `tools/art/blender/leaders.py`, then re-run the art pipeline. A client test checks that every leader has a portrait.

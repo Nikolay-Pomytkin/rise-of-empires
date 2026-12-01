@@ -1005,3 +1005,83 @@ fn farms_go_on_half_tiles_and_may_straddle_the_city_line() {
         "farm laid at ({x}, {z})"
     );
 }
+
+/// Steps `ticks`, returning `unit`'s position after each.
+fn walk(runtime: &mut SimRuntime, unit: EntityId, ticks: u32) -> Vec<(f32, f32)> {
+    (0..ticks)
+        .map(|_| {
+            runtime.step();
+            let e = snapshot(runtime)
+                .entities
+                .iter()
+                .find(|e| e.id == unit)
+                .expect("unit");
+            (e.position[0], e.position[2])
+        })
+        .collect()
+}
+
+#[test]
+fn units_walk_around_buildings_but_across_farms() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    let citizen = layout.citizens[0];
+    // Straight through the town center, from one side to the other.
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Move {
+            entities: vec![citizen],
+            target_x: sx,
+            target_z: sz - 6.0,
+        },
+    )]);
+    let track = walk(&mut runtime, citizen, 200);
+    let footprint = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .footprint as f32;
+    for &(x, z) in &track {
+        let inside = (x - sx).abs() < footprint / 2.0 && (z - sz).abs() < footprint / 2.0;
+        assert!(!inside, "walked into the town center at ({x}, {z})");
+    }
+    let (x, z) = *track.last().unwrap();
+    assert!(
+        distance(x, z, sx, sz - 6.0) < 0.2,
+        "got round to ({x}, {z})"
+    );
+
+    // A farm is a field: walked straight across.
+    let (site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let (fx, fz) = (site.0 as f32, site.1 as f32);
+    let other = layout.citizens[1];
+    // Across the farm sideways, so the town center is not in the way: first
+    // to one side of it, then to the other.
+    let (dx, dz) = (fx - sx, fz - sz);
+    let length = (dx * dx + dz * dz).sqrt();
+    let (px, pz) = (-dz / length * 3.0, dx / length * 3.0);
+    let mut tick = snapshot(&runtime).tick + 1;
+    for (sequence, (tx, tz)) in [(fx + px, fz + pz), (fx - px, fz - pz)]
+        .into_iter()
+        .enumerate()
+    {
+        runtime.enqueue_commands(vec![command(
+            tick,
+            1 + sequence as u64,
+            GameCommand::Move {
+                entities: vec![other],
+                target_x: tx,
+                target_z: tz,
+            },
+        )]);
+        if sequence == 0 {
+            walk(&mut runtime, other, 300);
+            tick = snapshot(&runtime).tick + 1;
+        }
+    }
+    let track = walk(&mut runtime, other, 100);
+    assert!(
+        track.iter().any(|&(x, z)| distance(x, z, fx, fz) < 0.5),
+        "crossed the farm"
+    );
+}

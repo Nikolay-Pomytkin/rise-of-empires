@@ -99,6 +99,7 @@ pub fn handle_pointer(
     mut placement: ResMut<BuildingPlacementState>,
     mut session: NonSendMut<SimSession>,
     mut egui: EguiContexts,
+    mut move_markers: ResMut<crate::render::MoveMarkerQueue>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -260,6 +261,9 @@ pub fn handle_pointer(
                     };
                     session.enqueue(GameCommand::SetRally { building, rally });
                 }
+                if target.is_none() {
+                    move_markers.0.push(grid);
+                }
             }
             return;
         }
@@ -281,6 +285,7 @@ pub fn handle_pointer(
                     target_x: grid.x,
                     target_z: grid.y,
                 });
+                move_markers.0.push(grid);
             }
         }
     }

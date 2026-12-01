@@ -8,7 +8,7 @@
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId,
@@ -17,6 +17,7 @@ use shared::{
 
 use super::theme::{self, palette};
 use crate::input::{BuildingPlacementState, SelectionState};
+use crate::render::ArtAssets;
 use crate::session::SimSession;
 
 use shared::PRODUCTION_QUEUE_SIZE as QUEUE_SIZE;
@@ -107,6 +108,10 @@ struct Tile {
     badge: Option<usize>,
     /// Keyboard shortcut, drawn in the other corner.
     hotkey: Option<&'static str>,
+    /// Art for icon tiles (the build menu).
+    icon: Option<egui::TextureId>,
+    /// Why it can't be used now, for the tooltip.
+    blocker: Option<String>,
 }
 
 /// A click on a tile: left to use it, right to undo one (cancel training).
@@ -136,7 +141,12 @@ fn train_blocker(
     if !room {
         return Some("Population cap reached".to_owned());
     }
-    let missing: Vec<String> = [
+    missing(cost, have)
+}
+
+/// "Need 40 wood · 10 stone" when `have` falls short of `cost`.
+fn missing(cost: &ResourceBundle, have: &ResourceBundle) -> Option<String> {
+    let short: Vec<String> = [
         (cost.food, have.food, "food"),
         (cost.wood, have.wood, "wood"),
         (cost.stone, have.stone, "stone"),
@@ -145,7 +155,7 @@ fn train_blocker(
     .filter(|(need, have, _)| need > have)
     .map(|(need, have, name)| format!("{} {name}", need - have))
     .collect();
-    (!missing.is_empty()).then(|| format!("Need {}", missing.join(" · ")))
+    (!short.is_empty()).then(|| format!("Need {}", short.join(" · ")))
 }
 
 pub fn ui_command_card(
@@ -155,7 +165,21 @@ pub fn ui_command_card(
     mut placement: ResMut<BuildingPlacementState>,
     selection: Res<SelectionState>,
     mut session: NonSendMut<SimSession>,
+    art: Option<Res<ArtAssets>>,
 ) {
+    // Build menu art: every culture sees the same (European) buildings, in
+    // the player's colour. Registered before borrowing the egui context.
+    let icons: Vec<Option<egui::TextureId>> = BUILD_MENU
+        .iter()
+        .map(|&building| {
+            let image = art.as_ref()?.portrait(
+                EntityType::Building(building),
+                Some(selection.active_player),
+                shared::Culture::European,
+            )?;
+            Some(contexts.add_image(EguiTextureHandle::Strong(image)))
+        })
+        .collect();
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -186,12 +210,15 @@ pub fn ui_command_card(
                     heading(ui, "Build", width);
                     let tiles: Vec<(BuildingType, Tile)> = BUILD_MENU
                         .iter()
-                        .filter_map(|&building| {
+                        .zip(&icons)
+                        .filter_map(|(&building, &icon)| {
                             let def = session.runtime.as_ref()?.building_def(building)?;
-                            Some((building, build_tile(def, &player, &placement)))
+                            let mut tile = build_tile(def, &player, &placement);
+                            tile.icon = icon;
+                            Some((building, tile))
                         })
                         .collect();
-                    if let Some(index) = tile_grid(ui, tiles.iter().map(|(_, t)| t)) {
+                    if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
                         let building = tiles[index].0;
                         placement.placing = if placement.placing == Some(building) {
                             None
@@ -415,17 +442,14 @@ fn build_tile(
     player: &PlayerSnapshot,
     placement: &BuildingPlacementState,
 ) -> Tile {
+    let blocker = missing(&def.cost, &player.resources);
     Tile {
         title: def.name.clone(),
         subtitle: cost_label(&def.cost),
-        tooltip: format!(
-            "{}\n{}\n{}",
-            def.name,
-            cost_label(&def.cost),
-            def.description
-        ),
-        enabled: player.resources.can_afford(&def.cost),
+        tooltip: def.description.clone(),
+        enabled: blocker.is_none(),
         selected: placement.placing == Some(def.building_type),
+        blocker,
         ..Default::default()
     }
 }
@@ -557,6 +581,140 @@ fn tile_grid_clicks<'a>(
         });
     }
     clicked
+}
+
+/// Largest and smallest side of a build menu icon, in points.
+const ICON_MAX: f32 = 72.0;
+const ICON_MIN: f32 = 40.0;
+
+/// The side of square icons that fits `count` of them, edge to edge, in
+/// `width` and the height left in the well.
+fn icon_side(ui: &egui::Ui, count: usize, width: f32) -> f32 {
+    let room = ui.clip_rect().bottom() - (WELL_MARGIN.y - 1.0) - ui.cursor().top();
+    let mut side = ICON_MAX;
+    while side > ICON_MIN {
+        let columns = ((width / side).floor() as usize).max(1);
+        let rows = count.div_ceil(columns) as f32;
+        if rows * side <= room {
+            break;
+        }
+        side -= 2.0;
+    }
+    side
+}
+
+/// Square art tiles in a grid with no gaps. Hovering one shows its name,
+/// description and cost. Returns the index of the one clicked.
+fn icon_grid<'a>(
+    ui: &mut egui::Ui,
+    tiles: impl Iterator<Item = &'a Tile>,
+    width: f32,
+) -> Option<usize> {
+    let tiles: Vec<&Tile> = tiles.collect();
+    let side = icon_side(ui, tiles.len(), width);
+    let columns = ((width / side).floor() as usize).max(1);
+    let origin = ui.cursor().min;
+    let rows = tiles.len().div_ceil(columns);
+    ui.allocate_exact_size(
+        vec2(columns.min(tiles.len()) as f32 * side, rows as f32 * side),
+        egui::Sense::hover(),
+    );
+    let mut clicked = None;
+    for (index, tile) in tiles.iter().enumerate() {
+        let (row, col) = (index / columns, index % columns);
+        let rect = egui::Rect::from_min_size(
+            origin + vec2(col as f32 * side, row as f32 * side),
+            vec2(side, side),
+        );
+        let response = ui.interact(
+            rect,
+            ui.id().with(("build_icon", index)),
+            egui::Sense::click(),
+        );
+        paint_icon(ui, rect, tile, response.hovered());
+        if response.clicked() && tile.enabled {
+            clicked = Some(index);
+        }
+        response.on_hover_ui(|ui| icon_tooltip(ui, tile));
+    }
+    clicked
+}
+
+fn paint_icon(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, palette::BUTTON);
+    let tint = match (tile.enabled, hovered) {
+        (false, _) => Color32::from_gray(95),
+        (true, true) => Color32::WHITE,
+        (true, false) => Color32::from_gray(215),
+    };
+    match tile.icon {
+        Some(texture) => {
+            painter.image(
+                texture,
+                rect.shrink(1.0),
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                tint,
+            );
+        }
+        // No art (it failed to load): the name will do.
+        None => {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                &tile.title,
+                FontId::proportional(10.0),
+                palette::PARCHMENT,
+            );
+        }
+    }
+    if !tile.enabled {
+        // A thin red bar along the bottom: can't afford it yet.
+        let bar = egui::Rect::from_min_max(
+            rect.left_bottom() + vec2(1.0, -3.0),
+            rect.right_bottom() - vec2(1.0, 1.0),
+        );
+        painter.rect_filled(bar, 0.0, palette::DANGER.gamma_multiply(0.85));
+    }
+    let (stroke, width) = if tile.selected {
+        (palette::GOLD_BRIGHT, 2.0)
+    } else if hovered {
+        (palette::GOLD, 1.0)
+    } else {
+        (palette::GOLD_DIM.gamma_multiply(0.8), 1.0)
+    };
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(width, stroke),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
+    ui.set_max_width(240.0);
+    ui.label(
+        egui::RichText::new(&tile.title)
+            .color(palette::GOLD_BRIGHT)
+            .strong(),
+    );
+    ui.label(
+        egui::RichText::new(&tile.tooltip)
+            .color(palette::PARCHMENT)
+            .size(12.0),
+    );
+    ui.label(
+        egui::RichText::new(format!("Cost: {}", tile.subtitle))
+            .color(palette::PARCHMENT)
+            .size(12.0),
+    );
+    if let Some(blocker) = &tile.blocker {
+        ui.label(
+            egui::RichText::new(blocker)
+                .color(palette::DANGER)
+                .size(12.0),
+        );
+    }
 }
 
 /// Full-height tiles, or shorter ones when that many rows would run past

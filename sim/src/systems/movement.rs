@@ -2,7 +2,7 @@
 //!
 //! Handles unit movement with naive steering, keeps units from standing on
 //! top of each other, and spreads groups into a formation.
-//! TODO: A* pathfinding implementation
+//! Paths around buildings and water come from `pathfinding`.
 
 use std::collections::BTreeMap;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -11,6 +11,9 @@ use bevy_ecs::prelude::*;
 use shared::EntityId;
 
 use crate::components::*;
+use crate::systems::pathfinding::{
+    cell_centre, cell_of, nearest_free_cell, point_free, Obstacles, Walker,
+};
 use crate::world::WorldMap;
 use crate::TickScheduler;
 
@@ -35,79 +38,104 @@ const PUSH_DIRECTIONS: [(f32, f32); 8] = [
     (FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
 ];
 
-/// Naive movement system - direct steering toward target.
+type MovementQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Unit,
+        &'static mut SimPosition,
+        &'static MoveTarget,
+        Option<&'static mut Path>,
+        Option<&'static CitizenTask>,
+        Option<&'static mut Velocity>,
+    ),
+>;
+
+/// Walk units along their [`Path`] (if they have one) and then straight to
+/// their target.
 ///
 /// Distance per tick comes from the sim tick duration, not render time,
-/// so `SimRuntime::step` advances movement by exactly one fixed tick.
+/// so `SimRuntime::step` advances movement by exactly one fixed tick. A step
+/// into water stops the unit; a step into a building (one that went up after
+/// the path was planned) asks for a new path instead.
 pub fn movement_system(
     mut commands: Commands,
-    mut units: Query<(
-        Entity,
-        &Unit,
-        &mut SimPosition,
-        &MoveTarget,
-        Option<&mut Velocity>,
-    )>,
+    mut units: MovementQuery,
     tick: Res<TickScheduler>,
     map: Res<WorldMap>,
+    obstacles: Res<Obstacles>,
 ) {
     let dt = tick.tick_duration;
+    const ARRIVAL_THRESHOLD: f32 = 0.1;
 
-    for (entity, unit, mut pos, target, velocity) in units.iter_mut() {
-        let dx = target.x - pos.x;
-        let dz = target.z - pos.z;
+    for (entity, unit, mut pos, target, mut path, task, mut velocity) in units.iter_mut() {
+        // The next waypoint, or the target itself.
+        let waypoint = path.as_ref().and_then(|p| p.waypoints.first().copied());
+        let (goal_x, goal_z) = waypoint.unwrap_or((target.x, target.z));
+        let dx = goal_x - pos.x;
+        let dz = goal_z - pos.z;
         let distance = (dx * dx + dz * dz).sqrt();
 
-        const ARRIVAL_THRESHOLD: f32 = 0.1;
-
         if distance < ARRIVAL_THRESHOLD {
-            // Arrived at target
-            if target.stop_on_arrival {
-                commands.entity(entity).remove::<MoveTarget>();
-                if let Some(mut vel) = velocity {
-                    *vel = Velocity::zero();
-                }
-            }
-        } else {
-            // Move toward target
-            let speed = unit.move_speed;
-            let move_distance = speed * dt;
-            let (next_x, next_z) = if move_distance >= distance {
-                (target.x, target.z)
-            } else {
-                (
-                    pos.x + dx / distance * move_distance,
-                    pos.z + dz / distance * move_distance,
-                )
-            };
-
-            // Units walk on land only. With no pathfinding yet, a unit
-            // ordered across water stops at the shore.
-            if !map.0.is_land(next_x, next_z) {
-                commands.entity(entity).remove::<MoveTarget>();
-                if let Some(mut vel) = velocity {
-                    *vel = Velocity::zero();
+            if waypoint.is_some() {
+                if let Some(path) = path.as_mut() {
+                    path.waypoints.remove(0);
                 }
                 continue;
             }
-
-            if move_distance >= distance {
-                // Will arrive this tick
-                pos.x = target.x;
-                pos.z = target.z;
-            } else {
-                // Normalize direction and move
-                let nx = dx / distance;
-                let nz = dz / distance;
-                pos.x = next_x;
-                pos.z = next_z;
-
-                // Update velocity for interpolation
-                if let Some(mut vel) = velocity {
-                    vel.x = nx * speed;
-                    vel.z = nz * speed;
+            // Arrived at target
+            if target.stop_on_arrival {
+                commands.entity(entity).remove::<(MoveTarget, Path)>();
+                if let Some(vel) = velocity.as_mut() {
+                    **vel = Velocity::zero();
                 }
             }
+            continue;
+        }
+
+        let speed = unit.move_speed;
+        let move_distance = speed * dt;
+        let arrives = move_distance >= distance;
+        let (next_x, next_z) = if arrives {
+            (goal_x, goal_z)
+        } else {
+            (
+                pos.x + dx / distance * move_distance,
+                pos.z + dz / distance * move_distance,
+            )
+        };
+
+        // Units walk on land only. A unit ordered across water stops at the
+        // shore.
+        if !map.0.is_land(next_x, next_z) {
+            commands.entity(entity).remove::<(MoveTarget, Path)>();
+            if let Some(vel) = velocity.as_mut() {
+                **vel = Velocity::zero();
+            }
+            continue;
+        }
+        let walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z);
+        if !point_free(&map.0, &obstacles, &walker, next_x, next_z) {
+            commands.entity(entity).insert(Repath);
+            if let Some(vel) = velocity.as_mut() {
+                **vel = Velocity::zero();
+            }
+            continue;
+        }
+
+        pos.x = next_x;
+        pos.z = next_z;
+        if arrives {
+            if waypoint.is_some() {
+                if let Some(path) = path.as_mut() {
+                    path.waypoints.remove(0);
+                }
+            }
+        } else if let Some(vel) = velocity.as_mut() {
+            // Velocity for interpolation.
+            vel.x = dx / distance * speed;
+            vel.z = dz / distance * speed;
         }
     }
 }
@@ -150,7 +178,14 @@ struct Body {
 ///
 /// Deterministic: units are visited in sim-id order and only sums and square
 /// roots are used.
-pub fn separation_system(mut commands: Commands, mut units: SeparationQuery, map: Res<WorldMap>) {
+pub fn separation_system(
+    mut commands: Commands,
+    mut units: SeparationQuery,
+    map: Res<WorldMap>,
+    obstacles: Res<Obstacles>,
+) {
+    eject_from_buildings(&mut units, &map.0, &obstacles);
+
     let mut bodies: Vec<Body> = units
         .iter()
         .map(|(_, sim, pos, target, task, _)| {
@@ -183,7 +218,13 @@ pub fn separation_system(mut commands: Commands, mut units: SeparationQuery, map
             continue;
         };
         let (x, z) = (pos.x + px, pos.z + pz);
-        if !map.0.is_land(x, z) {
+        let walker = Walker::new(
+            &obstacles,
+            task.as_ref().and_then(|t| t.building()),
+            pos.x,
+            pos.z,
+        );
+        if !point_free(&map.0, &obstacles, &walker, x, z) {
             continue;
         }
         pos.x = x;
@@ -204,6 +245,30 @@ pub fn separation_system(mut commands: Commands, mut units: SeparationQuery, map
             if task.building().is_some() && !task.arrived {
                 task.arrived = true;
             }
+        }
+    }
+}
+
+/// Units standing still inside a building that isn't theirs (it went up
+/// around them, or they finished building it and have no work there) step
+/// out to the nearest free cell.
+fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obstacles: &Obstacles) {
+    for (_, _, mut pos, target, task, _) in units.iter_mut() {
+        if target.is_some() {
+            continue;
+        }
+        let own = task.as_ref().and_then(|t| t.building());
+        let Some(building) = obstacles.building_at(cell_of(pos.x, pos.z)) else {
+            continue;
+        };
+        if Some(building) == own {
+            continue;
+        }
+        let walker = Walker { own, inside: None };
+        if let Some(cell) = nearest_free_cell(map, obstacles, &walker, cell_of(pos.x, pos.z)) {
+            let (x, z) = cell_centre(cell);
+            pos.x = x;
+            pos.z = z;
         }
     }
 }
@@ -349,113 +414,6 @@ pub fn formation_spots(
         assigned[unit] = spot;
     }
     assigned
-}
-
-// =============================================================================
-// A* Pathfinding Stub
-// =============================================================================
-
-/// Pathfinding request for async computation
-/// TODO: A* pathfinding implementation
-#[allow(dead_code)]
-pub struct PathRequest {
-    pub entity: Entity,
-    pub start: (f32, f32),
-    pub goal: (f32, f32),
-}
-
-/// Computed path
-/// TODO: A* pathfinding implementation
-#[allow(dead_code)]
-pub struct Path {
-    pub waypoints: Vec<(f32, f32)>,
-    pub current_index: usize,
-}
-
-/// Pathfinding grid
-/// TODO: A* pathfinding implementation
-#[allow(dead_code)]
-pub struct PathfindingGrid {
-    pub width: u32,
-    pub height: u32,
-    pub tile_size: f32,
-    pub blocked: Vec<bool>,
-}
-
-#[allow(dead_code)]
-impl PathfindingGrid {
-    pub fn new(width: u32, height: u32, tile_size: f32) -> Self {
-        Self {
-            width,
-            height,
-            tile_size,
-            blocked: vec![false; (width * height) as usize],
-        }
-    }
-
-    pub fn is_blocked(&self, x: u32, y: u32) -> bool {
-        if x >= self.width || y >= self.height {
-            return true;
-        }
-        self.blocked[(y * self.width + x) as usize]
-    }
-
-    pub fn set_blocked(&mut self, x: u32, y: u32, blocked: bool) {
-        if x < self.width && y < self.height {
-            self.blocked[(y * self.width + x) as usize] = blocked;
-        }
-    }
-
-    /// Find path using A*
-    /// TODO: A* pathfinding implementation
-    pub fn find_path(&self, _start: (u32, u32), _goal: (u32, u32)) -> Option<Vec<(u32, u32)>> {
-        // TODO: Implement A* algorithm
-        // For now, return direct path
-        None
-    }
-}
-
-// =============================================================================
-// Formation Stub
-// =============================================================================
-
-/// Formation types
-/// TODO: Formation movement
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum FormationType {
-    Line,
-    Box,
-    Wedge,
-    Circle,
-}
-
-/// Formation component for groups of units
-/// TODO: Formation movement
-#[derive(Component, Clone, Debug)]
-#[allow(dead_code)]
-pub struct Formation {
-    pub formation_type: FormationType,
-    pub members: Vec<Entity>,
-    pub spacing: f32,
-}
-
-#[allow(dead_code)]
-impl Formation {
-    pub fn new(formation_type: FormationType) -> Self {
-        Self {
-            formation_type,
-            members: Vec::new(),
-            spacing: 1.5,
-        }
-    }
-
-    /// Calculate positions for formation members
-    /// TODO: Formation movement
-    pub fn calculate_positions(&self, _center: (f32, f32), _facing: f32) -> Vec<(f32, f32)> {
-        // TODO: Implement formation position calculation
-        Vec::new()
-    }
 }
 
 #[cfg(test)]

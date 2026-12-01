@@ -1,0 +1,456 @@
+//! Walking around buildings and water.
+//!
+//! The map is divided into cells half a tile across (the placement grid). A
+//! cell is blocked by water, or by a building whose footprint, grown by
+//! [`UNIT_RADIUS`], covers the cell's centre. Farms are fields and never
+//! block. A unit is never blocked by the building it is building or working
+//! in, nor by one it is standing inside (so it can walk out).
+//!
+//! [`pathfinding_system`] plans a path with A* whenever a unit's
+//! [`MoveTarget`] changes and smooths it to a few waypoints. Everything is
+//! deterministic: integer costs, ordered ties, and lookups (never
+//! iteration) in hash maps.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+use bevy_ecs::prelude::*;
+use shared::{BuildingType, EntityId, GameMap, GRID_STEPS};
+
+use crate::components::*;
+use crate::world::WorldMap;
+
+/// How far a unit's centre keeps from a building's edge, in tiles.
+pub const UNIT_RADIUS: f32 = 0.25;
+/// Cells A* may expand before giving up (the unit then walks straight).
+const MAX_EXPANSIONS: usize = 24_000;
+/// How far around a blocked destination to look for a free cell, in cells.
+const GOAL_SEARCH: i32 = 8;
+/// Spacing of the points checked along a smoothed path segment, in tiles.
+const SIGHT_STEP: f32 = 0.1;
+
+/// A cell of the movement grid: centre at (x, z) / [`GRID_STEPS`].
+pub type Cell = (i32, i32);
+
+/// The cell whose centre is nearest (x, z).
+pub fn cell_of(x: f32, z: f32) -> Cell {
+    let steps = GRID_STEPS as f32;
+    ((x * steps).round() as i32, (z * steps).round() as i32)
+}
+
+pub fn cell_centre(cell: Cell) -> (f32, f32) {
+    shared::grid_position(cell.0, cell.1)
+}
+
+/// Which building blocks each cell, rebuilt when buildings change.
+#[derive(Resource, Default)]
+pub struct Obstacles {
+    /// (id, x, z, footprint) of every blocking building, by id.
+    buildings: Vec<(EntityId, f32, f32, u32)>,
+    cells: HashMap<Cell, EntityId>,
+}
+
+impl Obstacles {
+    /// Rebuild from blocking buildings, given in id order.
+    pub fn set(&mut self, buildings: Vec<(EntityId, f32, f32, u32)>) {
+        if buildings == self.buildings {
+            return;
+        }
+        let mut cells = HashMap::new();
+        let steps = GRID_STEPS as f32;
+        for &(id, x, z, footprint) in &buildings {
+            let reach = footprint as f32 / 2.0 + UNIT_RADIUS;
+            let (lo_x, hi_x) = (((x - reach) * steps).floor(), ((x + reach) * steps).ceil());
+            let (lo_z, hi_z) = (((z - reach) * steps).floor(), ((z + reach) * steps).ceil());
+            for cz in lo_z as i32..=hi_z as i32 {
+                for cx in lo_x as i32..=hi_x as i32 {
+                    let (px, pz) = cell_centre((cx, cz));
+                    if (px - x).abs() < reach && (pz - z).abs() < reach {
+                        // Overlapping buildings: the older one owns the cell.
+                        cells.entry((cx, cz)).or_insert(id);
+                    }
+                }
+            }
+        }
+        self.buildings = buildings;
+        self.cells = cells;
+    }
+
+    /// The building blocking `cell`, if any.
+    pub fn building_at(&self, cell: Cell) -> Option<EntityId> {
+        self.cells.get(&cell).copied()
+    }
+}
+
+/// Who is walking, for deciding what blocks them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Walker {
+    /// The building they are building or working in.
+    pub own: Option<EntityId>,
+    /// The building they are standing inside, which they may walk out of.
+    pub inside: Option<EntityId>,
+}
+
+impl Walker {
+    pub fn new(obstacles: &Obstacles, own: Option<EntityId>, x: f32, z: f32) -> Self {
+        Self {
+            own,
+            inside: obstacles.building_at(cell_of(x, z)),
+        }
+    }
+
+    fn passes(&self, building: EntityId) -> bool {
+        Some(building) == self.own || Some(building) == self.inside
+    }
+}
+
+/// Whether `walker` may stand on `cell`.
+pub fn cell_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
+    let (x, z) = cell_centre(cell);
+    map.is_land(x, z)
+        && obstacles
+            .building_at(cell)
+            .is_none_or(|building| walker.passes(building))
+}
+
+/// Whether `walker` may stand at (x, z).
+pub fn point_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, x: f32, z: f32) -> bool {
+    map.is_land(x, z)
+        && obstacles
+            .building_at(cell_of(x, z))
+            .is_none_or(|building| walker.passes(building))
+}
+
+/// Keep [`Obstacles`] in step with the buildings on the map.
+pub fn obstacle_system(
+    mut obstacles: ResMut<Obstacles>,
+    buildings: Query<(&SimEntity, &SimPosition, &Building)>,
+) {
+    let mut list: Vec<(EntityId, f32, f32, u32)> = buildings
+        .iter()
+        .filter(|(_, _, b)| b.building_type != BuildingType::Farm)
+        .map(|(sim, pos, b)| (sim.id, pos.x, pos.z, b.footprint))
+        .collect();
+    list.sort_by_key(|row| row.0);
+    obstacles.set(list);
+}
+
+type PathQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SimPosition,
+        &'static mut MoveTarget,
+        Option<&'static mut CitizenTask>,
+        Option<&'static Repath>,
+    ),
+    Or<(Changed<MoveTarget>, With<Repath>)>,
+>;
+
+/// Plan a path for every unit whose target changed or whose path is blocked.
+///
+/// A destination inside a building moves to the nearest free cell (and so
+/// does a citizen's goal, if that was the destination). If no
+/// path is found, a new order walks straight (and stops at whatever is in the
+/// way), while a unit whose path became blocked stops.
+pub fn pathfinding_system(
+    mut commands: Commands,
+    map: Res<WorldMap>,
+    obstacles: Res<Obstacles>,
+    mut units: PathQuery,
+) {
+    for (entity, pos, mut target, mut task, repath) in units.iter_mut() {
+        let own = task.as_ref().and_then(|t| t.building());
+        let walker = Walker::new(&obstacles, own, pos.x, pos.z);
+        if repath.is_some() {
+            commands.entity(entity).remove::<Repath>();
+        }
+        let start = cell_of(pos.x, pos.z);
+        let goal = cell_of(target.x, target.z);
+        let goal = if cell_free(&map.0, &obstacles, &walker, goal) {
+            goal
+        } else {
+            match nearest_free_cell(&map.0, &obstacles, &walker, goal) {
+                Some(cell) => {
+                    // Not a new order, so no change is flagged: that would
+                    // plan again, and send a citizen off again.
+                    let (x, z) = cell_centre(cell);
+                    if let Some(task) = task.as_mut() {
+                        let task = task.bypass_change_detection();
+                        if task.goal == (target.x, target.z) {
+                            task.goal = (x, z);
+                        }
+                    }
+                    let target = target.bypass_change_detection();
+                    target.x = x;
+                    target.z = z;
+                    cell
+                }
+                None => goal,
+            }
+        };
+        match find_path(&map.0, &obstacles, &walker, start, goal) {
+            Some(cells) => {
+                let mut waypoints = smooth(&map.0, &obstacles, &walker, (pos.x, pos.z), &cells);
+                // The last cell is the target's own; the unit walks to the
+                // exact target after the waypoints.
+                waypoints.pop();
+                commands.entity(entity).insert(Path { waypoints });
+            }
+            None if repath.is_some() => {
+                commands.entity(entity).remove::<(MoveTarget, Path)>();
+            }
+            None => {
+                commands.entity(entity).remove::<Path>();
+            }
+        }
+    }
+}
+
+/// The free cell nearest `goal`, within [`GOAL_SEARCH`] cells. Ties go to
+/// the first in row order.
+pub fn nearest_free_cell(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    goal: Cell,
+) -> Option<Cell> {
+    let mut best: Option<(i32, Cell)> = None;
+    for dz in -GOAL_SEARCH..=GOAL_SEARCH {
+        for dx in -GOAL_SEARCH..=GOAL_SEARCH {
+            let cell = (goal.0 + dx, goal.1 + dz);
+            let d2 = dx * dx + dz * dz;
+            if best.is_some_and(|(b, _)| b <= d2) || !cell_free(map, obstacles, walker, cell) {
+                continue;
+            }
+            best = Some((d2, cell));
+        }
+    }
+    best.map(|(_, cell)| cell)
+}
+
+const STRAIGHT: u32 = 10;
+const DIAGONAL: u32 = 14;
+
+fn estimate(a: Cell, b: Cell) -> u32 {
+    let (dx, dz) = ((a.0 - b.0).unsigned_abs(), (a.1 - b.1).unsigned_abs());
+    STRAIGHT * dx.max(dz) + (DIAGONAL - STRAIGHT) * dx.min(dz)
+}
+
+/// A* from `start` to `goal` over free cells, eight ways, without cutting
+/// corners. Returns the cells after `start`, ending with `goal`.
+pub fn find_path(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    start: Cell,
+    goal: Cell,
+) -> Option<Vec<Cell>> {
+    if start == goal {
+        return Some(vec![goal]);
+    }
+    let free = |cell: Cell| cell == start || cell_free(map, obstacles, walker, cell);
+    if !free(goal) {
+        return None;
+    }
+    // (estimated total, estimate to go, cell): ties go to the cell nearer
+    // the goal, then the lowest cell.
+    let mut open = BinaryHeap::new();
+    let mut cost: HashMap<Cell, u32> = HashMap::new();
+    let mut came_from: HashMap<Cell, Cell> = HashMap::new();
+    cost.insert(start, 0);
+    open.push(Reverse((
+        estimate(start, goal),
+        estimate(start, goal),
+        start,
+    )));
+    let mut expanded = 0;
+    while let Some(Reverse((_, _, cell))) = open.pop() {
+        if cell == goal {
+            let mut cells = vec![goal];
+            let mut at = goal;
+            while let Some(&previous) = came_from.get(&at) {
+                if previous == start {
+                    break;
+                }
+                cells.push(previous);
+                at = previous;
+            }
+            cells.reverse();
+            return Some(cells);
+        }
+        expanded += 1;
+        if expanded > MAX_EXPANSIONS {
+            return None;
+        }
+        let here = cost[&cell];
+        for (dx, dz) in [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (1, -1),
+            (-1, 1),
+            (-1, -1),
+        ] {
+            let next = (cell.0 + dx, cell.1 + dz);
+            if !free(next) {
+                continue;
+            }
+            let step = if dx != 0 && dz != 0 {
+                // No squeezing between two blocked cells.
+                if !free((cell.0 + dx, cell.1)) || !free((cell.0, cell.1 + dz)) {
+                    continue;
+                }
+                DIAGONAL
+            } else {
+                STRAIGHT
+            };
+            let through = here + step;
+            if cost.get(&next).is_some_and(|&known| known <= through) {
+                continue;
+            }
+            cost.insert(next, through);
+            came_from.insert(next, cell);
+            let to_go = estimate(next, goal);
+            open.push(Reverse((through + to_go, to_go, next)));
+        }
+    }
+    None
+}
+
+/// Whether `walker` can walk straight from `a` to `b`.
+pub fn clear_line(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    a: (f32, f32),
+    b: (f32, f32),
+) -> bool {
+    let length = shared::distance(a.0, a.1, b.0, b.1);
+    let steps = (length / SIGHT_STEP).ceil().max(1.0) as i32;
+    (1..=steps).all(|i| {
+        let t = i as f32 / steps as f32;
+        point_free(
+            map,
+            obstacles,
+            walker,
+            a.0 + (b.0 - a.0) * t,
+            a.1 + (b.1 - a.1) * t,
+        )
+    })
+}
+
+/// Cut a cell path down to the corners that matter: from each point, skip
+/// ahead to the furthest cell in a straight, clear line.
+fn smooth(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    from: (f32, f32),
+    cells: &[Cell],
+) -> Vec<(f32, f32)> {
+    let mut waypoints = Vec::new();
+    let mut at = from;
+    let mut i = 0;
+    while i < cells.len() {
+        let mut furthest = i;
+        for j in (i + 1..cells.len()).rev() {
+            if clear_line(map, obstacles, walker, at, cell_centre(cells[j])) {
+                furthest = j;
+                break;
+            }
+        }
+        at = cell_centre(cells[furthest]);
+        waypoints.push(at);
+        i = furthest + 1;
+    }
+    waypoints
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::MapKind;
+
+    fn open_map() -> GameMap {
+        GameMap::generate(MapKind::Open, 1, 40)
+    }
+
+    fn walk_is_clear(map: &GameMap, obstacles: &Obstacles, from: (f32, f32), path: &[(f32, f32)]) {
+        let walker = Walker::default();
+        let mut at = from;
+        for &next in path {
+            assert!(
+                clear_line(map, obstacles, &walker, at, next),
+                "{at:?} -> {next:?}"
+            );
+            at = next;
+        }
+    }
+
+    #[test]
+    fn paths_go_around_buildings_but_through_farms() {
+        let map = open_map();
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![(EntityId(1), 0.0, 0.0, 4)]);
+        let walker = Walker::default();
+        let (from, to) = ((-5.0, 0.0), (5.0, 0.0));
+        assert!(!clear_line(&map, &obstacles, &walker, from, to));
+        let cells = find_path(
+            &map,
+            &obstacles,
+            &walker,
+            cell_of(from.0, from.1),
+            cell_of(to.0, to.1),
+        )
+        .expect("a way round");
+        let path = smooth(&map, &obstacles, &walker, from, &cells);
+        assert!(path.len() >= 2, "{path:?}");
+        assert_eq!(*path.last().unwrap(), to);
+        walk_is_clear(&map, &obstacles, from, &path);
+
+        // The building's own worker may cross it; nobody else may.
+        let own = Walker {
+            own: Some(EntityId(1)),
+            inside: None,
+        };
+        assert!(clear_line(&map, &obstacles, &own, from, to));
+        // Someone standing inside may walk out.
+        let inside = Walker::new(&obstacles, None, 0.5, 0.0);
+        assert_eq!(inside.inside, Some(EntityId(1)));
+        assert!(find_path(
+            &map,
+            &obstacles,
+            &inside,
+            cell_of(0.5, 0.0),
+            cell_of(5.0, 0.0)
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn a_footprint_blocks_its_cells_and_a_margin() {
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![(EntityId(7), 2.0, 2.0, 2)]);
+        // A 2x2 centred on (2, 2) spans 1..3; the margin reaches 0.75..3.25.
+        assert_eq!(obstacles.building_at(cell_of(1.0, 1.0)), Some(EntityId(7)));
+        assert_eq!(obstacles.building_at(cell_of(3.0, 2.0)), Some(EntityId(7)));
+        assert_eq!(obstacles.building_at(cell_of(3.5, 2.0)), None);
+        assert_eq!(obstacles.building_at(cell_of(0.5, 2.0)), None);
+    }
+
+    #[test]
+    fn blocked_destinations_move_to_the_nearest_free_cell() {
+        let map = open_map();
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![(EntityId(1), 0.0, 0.0, 4)]);
+        let free =
+            nearest_free_cell(&map, &obstacles, &Walker::default(), cell_of(0.0, 0.0)).unwrap();
+        assert!(obstacles.building_at(free).is_none());
+        let (x, z) = cell_centre(free);
+        assert!(x.abs().max(z.abs()) <= 2.5 + 0.01, "{free:?}");
+    }
+}
