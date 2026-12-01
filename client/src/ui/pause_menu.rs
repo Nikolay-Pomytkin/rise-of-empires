@@ -12,6 +12,7 @@ use crate::save_load::SaveGameEvent;
 
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(240.0, 42.0);
 const SMALL_BUTTON: egui::Vec2 = egui::vec2(105.0, 32.0);
+const PLAQUE_WIDTH: f32 = 400.0;
 
 /// State for the pause menu UI
 #[derive(Resource, Default)]
@@ -29,6 +30,7 @@ pub fn ui_pause_menu(
     mut save_events: MessageWriter<SaveGameEvent>,
     mut menu_state: ResMut<PauseMenuState>,
     time: Res<Time>,
+    mut settings_menu: ResMut<crate::settings::SettingsMenu>,
 ) {
     // Update message timer
     if menu_state.save_message.is_some() {
@@ -49,7 +51,9 @@ pub fn ui_pause_menu(
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let plaque = theme::plaque_frame().show(ui, |ui| {
-                ui.set_width(BUTTON_SIZE.x);
+                // Wide enough for the heading and its divider, so the anchor
+                // centres the plaque.
+                ui.set_width(PLAQUE_WIDTH);
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.vertical_centered(|ui| {
                     theme::paint_heading(ui, "Game Paused", "");
@@ -81,11 +85,13 @@ pub fn ui_pause_menu(
                         ui.colored_label(color, msg);
                     }
 
-                    // TODO: load dialog and options submenu.
+                    // TODO: load dialog.
                     theme::atlas_button(ui, "Load Game", BUTTON_SIZE, false)
                         .on_hover_text("Coming soon");
-                    theme::atlas_button(ui, "Options", BUTTON_SIZE, false)
-                        .on_hover_text("Coming soon");
+                    if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
+                        menu_state.show_save_dialog = false;
+                        settings_menu.open = true;
+                    }
 
                     if theme::atlas_button(ui, "Main Menu", BUTTON_SIZE, true).clicked() {
                         menu_state.show_save_dialog = false;

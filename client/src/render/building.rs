@@ -85,6 +85,7 @@ pub fn update_placement_ghost(
     selection: Res<SelectionState>,
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
+    cultures: Res<crate::game_state::PlayerCultures>,
     mut ghost: Query<(Entity, &PlacementGhost, &mut Transform, &mut Sprite)>,
 ) {
     let tile = input_state
@@ -124,10 +125,13 @@ pub fn update_placement_ghost(
             let position = snapped.unwrap_or(Vec3::new(0.0, 0.0, layers::PLACEMENT_GHOST));
             let kind = shared::EntityType::Building(building);
             // A translucent copy of the real building, or a block if art is missing.
-            let (sprite, anchor) = match art
-                .as_deref()
-                .and_then(|art| art.for_entity(kind, shared::EntityId(0)))
-            {
+            let (sprite, anchor) = match art.as_deref().and_then(|art| {
+                art.for_entity(
+                    kind,
+                    shared::EntityId(0),
+                    cultures.of(Some(selection.active_player)),
+                )
+            }) {
                 Some(art_sprite) => (
                     Sprite {
                         image: art_sprite.image(team_index(Some(selection.active_player))),

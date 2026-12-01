@@ -19,6 +19,7 @@ mod presentation;
 mod render;
 mod save_load;
 mod session;
+mod settings;
 mod ui;
 
 use camera::CameraPlugin;
@@ -48,6 +49,7 @@ fn main() {
             RenderPlugin,
             UiPlugin,
             SaveLoadPlugin,
+            settings::SettingsPlugin,
         ))
         .add_systems(Startup, load_game_data)
         .run();

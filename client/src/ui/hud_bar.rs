@@ -12,13 +12,13 @@ use super::minimap::MINIMAP_OUTER_RADIUS;
 use super::theme::{self, palette};
 
 /// Height of the bar, in logical pixels. The minimap crest rises above it.
-pub const BAR_HEIGHT: f32 = 160.0;
+pub const BAR_HEIGHT: f32 = 196.0;
 /// Gap between the screen edge, the wells, and the minimap crest.
 const PAD: f32 = 12.0;
 const WELL_TOP: f32 = 16.0;
 const WELL_BOTTOM: f32 = 10.0;
-const LEFT_WELL_WIDTH: f32 = 430.0;
-const RIGHT_WELL_WIDTH: f32 = 360.0;
+const LEFT_WELL_WIDTH: f32 = 560.0;
+const RIGHT_WELL_WIDTH: f32 = 460.0;
 
 pub(super) const BAR_TOP_COLOR: Color32 = Color32::from_rgb(22, 36, 50);
 const BAR_BOTTOM_COLOR: Color32 = Color32::from_rgb(8, 14, 21);

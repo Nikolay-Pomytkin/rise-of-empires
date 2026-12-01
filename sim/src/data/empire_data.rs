@@ -50,28 +50,20 @@ impl EmpireData {
 // Embed empire data at compile time for WASM compatibility
 const EMPIRE_DATA: &[(&str, &str)] = &[
     (
-        "aztecs",
-        include_str!("../../../assets/data/empires/aztecs.roe"),
+        "british",
+        include_str!("../../../assets/data/empires/british.roe"),
     ),
     (
         "chinese",
         include_str!("../../../assets/data/empires/chinese.roe"),
     ),
     (
-        "egyptians",
-        include_str!("../../../assets/data/empires/egyptians.roe"),
-    ),
-    (
         "greeks",
         include_str!("../../../assets/data/empires/greeks.roe"),
     ),
     (
-        "mongols",
-        include_str!("../../../assets/data/empires/mongols.roe"),
-    ),
-    (
-        "persians",
-        include_str!("../../../assets/data/empires/persians.roe"),
+        "japanese",
+        include_str!("../../../assets/data/empires/japanese.roe"),
     ),
     (
         "romans",
@@ -80,10 +72,6 @@ const EMPIRE_DATA: &[(&str, &str)] = &[
     (
         "russians",
         include_str!("../../../assets/data/empires/russians.roe"),
-    ),
-    (
-        "vikings",
-        include_str!("../../../assets/data/empires/vikings.roe"),
     ),
 ];
 
@@ -120,6 +108,16 @@ mod tests {
     #[test]
     fn test_load_embedded_empires() {
         let data = load_empire_data();
-        assert!(!data.empires.is_empty());
+        let mut ids: Vec<&str> = data.empires.keys().map(|id| id.0.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            ["british", "chinese", "greeks", "japanese", "romans", "russians"]
+        );
+        // Every culture is used, and each empire has two leaders.
+        for culture in shared::Culture::ALL {
+            assert!(data.empires.values().any(|e| e.culture == culture));
+        }
+        assert!(data.empires.values().all(|e| e.leaders.len() == 2));
     }
 }

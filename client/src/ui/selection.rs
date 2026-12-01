@@ -19,9 +19,9 @@ use crate::session::SimSession;
 /// Inset of the section's contents from its well.
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 /// Portrait size for a single selection.
-const LARGE: f32 = 92.0;
+const LARGE: f32 = 116.0;
 /// Portrait size in the multi-selection grid, and the gap between cells.
-const SMALL: f32 = 44.0;
+const SMALL: f32 = 52.0;
 const GAP: f32 = 6.0;
 /// Grid rows that fit in the well under the title.
 const GRID_ROWS: usize = 2;
@@ -37,6 +37,7 @@ pub fn ui_selection_panel(
     mut selection: ResMut<SelectionState>,
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
+    cultures: Res<crate::game_state::PlayerCultures>,
 ) {
     let selected: Vec<EntitySnapshot> = session
         .current
@@ -54,7 +55,10 @@ pub fn ui_selection_panel(
     let portraits: Vec<Option<egui::TextureId>> = selected
         .iter()
         .map(|entity| {
-            let image = art.as_ref()?.portrait(entity.entity_type, entity.owner)?;
+            let culture = cultures.of(entity.owner);
+            let image = art
+                .as_ref()?
+                .portrait(entity.entity_type, entity.owner, culture)?;
             Some(contexts.add_image(EguiTextureHandle::Strong(image)))
         })
         .collect();

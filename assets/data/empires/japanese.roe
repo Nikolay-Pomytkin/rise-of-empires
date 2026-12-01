@@ -1,0 +1,74 @@
+// Japanese Empire - Infantry and discipline
+(
+    id: EmpireId("japanese"),
+    name: "Japanese Shogunate",
+    description: "Island warlords bound by a code of honour. Samurai fight to the last, and terraced paddies feed armies that never break.",
+    theme: "Infantry, Discipline",
+    culture: Asian,
+    leaders: [
+        (
+            id: LeaderId("nobunaga"),
+            name: "Oda Nobunaga",
+            title: "The Great Unifier",
+            description: "Broke the old order with bold tactics and massed firearms, and began the unification of Japan.",
+            military_bonuses: (
+                attack_bonus: {Infantry: 2, Ranged: 1},
+                training_speed: 0.90,
+            ),
+            passive_traits: [
+                VisionRange(0.15),
+            ],
+        ),
+        (
+            id: LeaderId("tokugawa"),
+            name: "Tokugawa Ieyasu",
+            title: "The Shogun",
+            description: "Patient and methodical, he founded a shogunate that kept the peace for two and a half centuries.",
+            military_bonuses: (
+                defense_bonus: {Infantry: 3},
+            ),
+            passive_traits: [
+                FoodCostReduction(0.10),
+            ],
+        ),
+    ],
+    unique_units: [
+        (
+            id: "samurai",
+            name: "Samurai",
+            replaces: Some(Soldier),
+            stats: (
+                health: 65,
+                attack: 10,
+                defense: 6,
+                speed: 3.8,
+                range: 1.0,
+                category: Infantry,
+            ),
+            cost: (food: 60, stone: 30),
+            train_time: 32,
+            description: "Elite swordsmen in lacquered armour. Strong against other infantry.",
+        ),
+    ],
+    unique_buildings: [
+        (
+            id: "dojo",
+            name: "Dojo",
+            replaces: Some(Barracks),
+            cost: (wood: 150, stone: 75),
+            build_time: 60,
+            description: "A training hall where soldiers learn faster and hit harder.",
+            effects: [
+                TrainingSpeedBonus(0.15),
+                AttackAura(1),
+            ],
+        ),
+    ],
+    resource_bonuses: (
+        gather_rate: {Food: 0.10},
+        starting_resources: (food: 150, wood: 100, stone: 0),
+    ),
+    tech_bonuses: (
+        research_speed: 0.95,
+    ),
+)

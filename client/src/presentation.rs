@@ -10,12 +10,12 @@ use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use shared::{
-    BuildingType, CitizenActivity, EntityId, EntitySnapshot, EntityType, PlayerId, ResourceType,
-    UnitType,
+    BuildingType, CitizenActivity, Culture, EntityId, EntitySnapshot, EntityType, PlayerId,
+    ResourceType, UnitType,
 };
 
 use crate::fog::{spawn_fog, teardown_fog, FogOfWar};
-use crate::game_state::GameState;
+use crate::game_state::{GameState, PlayerCultures};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::{self, grid_to_screen};
 use crate::render::{
@@ -74,6 +74,7 @@ pub(crate) struct CitizenVisual {
     /// Smoothed ground speed in tiles per second, for pacing the walk cycle.
     pace: f32,
     team: usize,
+    culture: Culture,
 }
 
 /// Ground speed, in tiles per second, that the walk cycle's stride was
@@ -211,6 +212,8 @@ pub fn sync_presentation(
     selection: Res<SelectionState>,
     art: Option<Res<ArtAssets>>,
     fog: Option<Res<FogOfWar>>,
+    cultures: Res<PlayerCultures>,
+    settings: Res<crate::settings::Settings>,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -278,7 +281,16 @@ pub fn sync_presentation(
                     .map(|def| def.footprint),
                 _ => None,
             };
-            let link = spawn_visual(&mut commands, art.as_deref(), entity, shown, screen, tiles);
+            let culture = cultures.of(entity.owner);
+            let link = spawn_visual(
+                &mut commands,
+                art.as_deref(),
+                entity,
+                shown,
+                screen,
+                tiles,
+                culture,
+            );
             if !revealed {
                 // Hidden from the first frame, so nothing flashes up in the fog.
                 commands.entity(link.root).insert(Visibility::Hidden);
@@ -324,8 +336,11 @@ pub fn sync_presentation(
         }
         if let Some(bar) = link.bar {
             if let Ok((bar_info, mut transform, mut sprite, mut visibility)) = bars.get_mut(bar) {
-                visibility.set_if_neq(shown_if(revealed));
                 let ratio = health_ratio(entity);
+                let selected = selection.selected.contains(&entity.id);
+                visibility.set_if_neq(shown_if(
+                    revealed && settings.health_bars.shows(ratio, selected),
+                ));
                 sprite.custom_size = Some(Vec2::new((bar_info.width * ratio).max(2.0), 4.0));
                 sprite.color = health_color(ratio);
                 transform.translation = Vec3::new(
@@ -366,7 +381,8 @@ fn animate_citizen(
     shown: Vec2,
     dt: f32,
 ) {
-    let directions = art.citizen.directions;
+    let looks = art.citizen_for(citizen.culture);
+    let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
     if step.length_squared() > 1e-8 {
@@ -404,7 +420,7 @@ fn animate_citizen(
         _ => dt,
     };
 
-    let sheet = art.citizen.anim(anim);
+    let sheet = looks.anim(anim);
     let frame = (citizen.clock * sheet.fps) as usize % sheet.frames;
     let image = sheet.image(citizen.team);
     if sprite.image != image {
@@ -440,18 +456,20 @@ fn spawn_visual(
     grid: Vec2,
     screen: Vec2,
     footprint_tiles: Option<u32>,
+    culture: Culture,
 ) -> VisualLink {
     let team = team_index(entity.owner);
     let mut footprint = footprint_px(entity.entity_type);
     let position = screen.extend(depth(grid));
 
     let citizen_art = art.filter(|_| entity.entity_type == EntityType::Unit(UnitType::Citizen));
-    let static_art = art.and_then(|art| art.for_entity(entity.entity_type, entity.id));
+    let static_art = art.and_then(|art| art.for_entity(entity.entity_type, entity.id, culture));
 
     let (root, top) = if let Some(art) = citizen_art {
-        let sheet = art.citizen.anim(CitizenAnim::Idle);
-        let facing = 6 % art.citizen.directions; // toward the camera
-        footprint = art.citizen.footprint;
+        let looks = art.citizen_for(culture);
+        let sheet = looks.anim(CitizenAnim::Idle);
+        let facing = 6 % looks.directions; // toward the camera
+        footprint = looks.footprint;
         let root = commands
             .spawn((
                 SimVisual {
@@ -468,6 +486,7 @@ fn spawn_visual(
                     still_for: 1.0,
                     pace: 0.0,
                     team,
+                    culture,
                 },
                 Sprite {
                     image: sheet.image(team),
@@ -475,10 +494,10 @@ fn spawn_visual(
                         layout: sheet.layout.clone(),
                         index: facing * sheet.frames,
                     }),
-                    custom_size: Some(art.citizen.size),
+                    custom_size: Some(looks.size),
                     ..default()
                 },
-                art.citizen.anchor,
+                looks.anchor,
                 Transform::from_translation(position),
             ))
             .id();

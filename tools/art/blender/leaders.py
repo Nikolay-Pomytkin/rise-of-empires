@@ -34,53 +34,38 @@ FUR = ((0.42, 0.3, 0.2), (0.25, 0.17, 0.11))
 
 # id -> look. Colours are (lit, shade) pairs or single RGB (shade derived).
 LEADERS = {
-    # Greeks
-    "alexander": dict(skin="olive", hair="curly", hair_color=(0.6, 0.42, 0.2), beard=None,
-                      headwear="diadem", robe=BRONZE, metal_robe=True, cloak=(0.62, 0.12, 0.12)),
-    "pericles": dict(skin="olive", hair="curly", hair_color=(0.24, 0.16, 0.1), beard="full",
-                     headwear="corinthian", robe=(0.9, 0.87, 0.8), cloak=(0.2, 0.3, 0.55)),
+    # British
+    "elizabeth": dict(skin="light", hair="bob", hair_color=(0.72, 0.36, 0.16), beard=None, female=True,
+                      headwear="circlet", robe=(0.4, 0.08, 0.12), ruff=True, trim=True),
+    "victoria": dict(skin="light", hair="bun", hair_color=(0.26, 0.17, 0.1), beard=None, female=True,
+                     headwear="small_crown", robe=(0.1, 0.09, 0.1), sash=(0.24, 0.36, 0.7)),
+    # Russians
+    "ivan_the_terrible": dict(skin="light", hair="long", hair_color=(0.2, 0.14, 0.1), beard="long",
+                              headwear="monomakh", robe=(0.55, 0.1, 0.1), fur_collar=True, trim=True),
+    "peter_the_great": dict(skin="light", hair="wig", hair_color=(0.22, 0.15, 0.1), beard=None,
+                            mustache=True, headwear=None, robe=(0.18, 0.36, 0.22), buttons=True),
     # Romans
     "julius_caesar": dict(skin="light", hair="receding", hair_color=(0.42, 0.35, 0.28), beard=None,
                           headwear="laurel", laurel=(0.35, 0.5, 0.2), robe=(0.9, 0.88, 0.82),
                           sash=(0.42, 0.12, 0.36)),
     "augustus": dict(skin="light", hair="fringe", hair_color=(0.36, 0.25, 0.15), beard=None,
                      headwear="laurel", laurel=GOLD[0], robe=(0.9, 0.88, 0.82), cloak=(0.6, 0.12, 0.1)),
-    # Egyptians
-    "cleopatra": dict(skin="tan", hair="bob", hair_color=(0.08, 0.06, 0.06), beard=None, female=True,
-                      headwear="uraeus", robe=(0.92, 0.9, 0.84), collar=(0.15, 0.5, 0.55)),
-    "ramesses": dict(skin="brown", hair=None, hair_color=(0.1, 0.08, 0.07), beard="pharaoh",
-                     headwear="khepresh", robe=(0.92, 0.9, 0.84), collar=GOLD[0]),
-    # Persians
-    "cyrus": dict(skin="tan", hair="curly", hair_color=(0.1, 0.08, 0.07), beard="square",
-                  headwear="kidaris", robe=(0.36, 0.16, 0.46), trim=True),
-    "darius": dict(skin="tan", hair="curly", hair_color=(0.12, 0.09, 0.08), beard="long_square",
-                   headwear="crenellated", robe=(0.58, 0.12, 0.14), trim=True),
-    # Aztecs
-    "montezuma": dict(skin="brown", hair="long", hair_color=(0.07, 0.06, 0.06), beard=None,
-                      headwear="feathers", robe=(0.16, 0.55, 0.55), collar=(0.25, 0.6, 0.4)),
-    "cuauhtemoc": dict(skin="brown", hair="long", hair_color=(0.07, 0.06, 0.06), beard=None,
-                       headwear="band_feathers", robe=(0.7, 0.32, 0.15), collar=(0.25, 0.6, 0.4)),
+    # Greeks
+    "alexander": dict(skin="olive", hair="curly", hair_color=(0.6, 0.42, 0.2), beard=None,
+                      headwear="diadem", robe=BRONZE, metal_robe=True, cloak=(0.62, 0.12, 0.12)),
+    "pericles": dict(skin="olive", hair="curly", hair_color=(0.24, 0.16, 0.1), beard="full",
+                     headwear="corinthian", robe=(0.9, 0.87, 0.8), cloak=(0.2, 0.3, 0.55)),
     # Chinese
     "qin_shi_huang": dict(skin="east", hair="cap", hair_color=(0.06, 0.05, 0.05), beard="goatee",
                           mustache=True, headwear="mianguan", robe=(0.13, 0.11, 0.11),
                           cloak=(0.55, 0.12, 0.1)),
     "wu_zetian": dict(skin="east", hair="bun", hair_color=(0.06, 0.05, 0.05), beard=None, female=True,
                       headwear="phoenix", robe=(0.86, 0.66, 0.22), cloak=(0.62, 0.14, 0.14)),
-    # Mongols
-    "genghis_khan": dict(skin="steppe", hair="braids", hair_color=(0.28, 0.25, 0.22), beard="goatee",
-                         long_mustache=True, headwear="fur_cone", robe=(0.2, 0.3, 0.46), fur_collar=True),
-    "kublai_khan": dict(skin="steppe", hair="cap", hair_color=(0.08, 0.07, 0.06), beard="short",
-                        mustache=True, headwear="mongol_round", robe=(0.8, 0.6, 0.2), trim=True),
-    # Russians
-    "ivan_the_terrible": dict(skin="light", hair="long", hair_color=(0.2, 0.14, 0.1), beard="long",
-                              headwear="monomakh", robe=(0.55, 0.1, 0.1), fur_collar=True, trim=True),
-    "peter_the_great": dict(skin="light", hair="wig", hair_color=(0.22, 0.15, 0.1), beard=None,
-                            mustache=True, headwear=None, robe=(0.18, 0.36, 0.22), buttons=True),
-    # Vikings
-    "ragnar": dict(skin="light", hair="braids", hair_color=(0.58, 0.44, 0.26), beard="full",
-                   headwear="headband", robe=(0.42, 0.3, 0.2), cloak=(0.5, 0.5, 0.52), fur_collar=True),
-    "harald": dict(skin="light", hair="long", hair_color=(0.76, 0.6, 0.36), beard="long",
-                   headwear="spangenhelm", robe=(0.3, 0.36, 0.46), cloak=(0.55, 0.14, 0.12)),
+    # Japanese
+    "nobunaga": dict(skin="east", hair="topknot", hair_color=(0.07, 0.06, 0.05), beard=None,
+                     mustache=True, headwear=None, robe=(0.12, 0.12, 0.14), trim=True),
+    "tokugawa": dict(skin="east", hair="topknot", hair_color=(0.1, 0.09, 0.08), beard="goatee",
+                     headwear="eboshi", robe=(0.22, 0.3, 0.2), cloak=(0.36, 0.26, 0.16)),
 }
 
 # Framing: (look-at height, framed size). Tall headwear needs more room.
@@ -88,7 +73,7 @@ LEADERS = {
 FRAMING = {"feathers": (1.2, 0.78), "kidaris": (1.17, 0.64), "khepresh": (1.17, 0.64),
            "phoenix": (1.16, 0.6), "fur_cone": (1.17, 0.64), "corinthian": (1.17, 0.64),
            "monomakh": (1.16, 0.6), "mianguan": (1.15, 0.58), "crenellated": (1.15, 0.58),
-           "spangenhelm": (1.16, 0.6)}
+           "spangenhelm": (1.16, 0.6), "eboshi": (1.17, 0.64), "small_crown": (1.15, 0.6)}
 DEFAULT_FRAMING = (1.13, 0.54)
 
 
@@ -145,6 +130,9 @@ def _body(look, b, skin, robe, gold):
         collar = _mat(f"collar_{look['collar']}", look["collar"], scale=8, roughness=0.5)
         ring(0.1, 0.03, (0.01, 0, 0.985), collar, parent=b)
         ring(0.135, 0.02, (0.01, 0, 0.965), gold, parent=b)
+    if look.get("ruff"):
+        lace = _mat("lace", (0.96, 0.95, 0.9), scale=20)
+        ring(0.1, 0.045, (0, 0, 1.0), lace, parent=b)
     if look.get("fur_collar"):
         fur = _mat("fur", FUR, scale=14)
         ring(0.085, 0.04, (0, 0, 0.995), fur, parent=b)
@@ -179,7 +167,8 @@ def _hair(style, b, hair):
     if style is None:
         return
     back = {"receding": -0.075, "fringe": -0.05}.get(style, -0.055)
-    sphere(0.122, (back, 0, 1.17), hair, scale=(1.0, 1.02, 0.75), parent=b)  # cap
+    if style != "topknot":
+        sphere(0.122, (back, 0, 1.17), hair, scale=(1.0, 1.02, 0.75), parent=b)  # cap
     if style == "fringe":
         box((0.03, 0.17, 0.035), (0.085, 0, 1.215), hair, parent=b)
     if style == "curly":
@@ -200,6 +189,10 @@ def _hair(style, b, hair):
         for side in (-1, 1):
             box((0.17, 0.035, 0.17), (-0.02, 0.108 * side, 1.09), hair, parent=b)
         box((0.03, 0.2, 0.04), (0.098, 0, 1.208), hair, parent=b)  # fringe
+    if style == "topknot":
+        # Shaved crown with the hair tied in a small knot on top.
+        sphere(0.11, (-0.07, 0, 1.15), hair, scale=(0.9, 1.0, 0.7), parent=b)
+        cylinder(0.022, 0.09, (-0.02, 0, 1.26), hair, verts=8, rot=(0, math.radians(60), 0), parent=b)
     if style == "bun":
         sphere(0.07, (-0.07, 0, 1.27), hair, parent=b)
 
@@ -314,5 +307,22 @@ def _headwear(look, leader_id, b, hair, gold):
         cylinder(0.125, 0.17, (-0.01, 0, 1.27), iron, radius_top=0.02, parent=b)
         ring(0.122, 0.014, (-0.01, 0, 1.19), iron, parent=b)
         box((0.012, 0.022, 0.075), (0.124, 0, 1.15), iron, parent=b)  # nose guard
+    elif kind == "circlet":
+        ring(0.118, 0.012, (0.0, 0, 1.19), gold, parent=b)
+        pearl = _mat("pearl", (0.95, 0.94, 0.9), roughness=0.3)
+        for i in range(7):
+            a = math.radians(-70 + i * 23)
+            sphere(0.012, (0.118 * math.cos(a), 0.118 * math.sin(a), 1.205), pearl, parent=b)
+    elif kind == "small_crown":
+        cylinder(0.05, 0.05, (-0.04, 0, 1.3), gold, verts=10, parent=b)
+        for i in range(6):
+            a = 2 * math.pi * i / 6
+            sphere(0.012, (-0.04 + 0.05 * math.cos(a), 0.05 * math.sin(a), 1.33), gold, parent=b)
+        sphere(0.03, (-0.04, 0, 1.31), _mat("crown_velvet", (0.55, 0.1, 0.14)), parent=b)
+    elif kind == "eboshi":
+        lacquer = _mat("lacquer", (0.08, 0.07, 0.07), roughness=0.4)
+        sphere(0.1, (-0.06, 0, 1.3), lacquer, scale=(0.75, 0.9, 1.5), parent=b)
+        cylinder(0.008, 0.2, (0.03, 0.1, 1.15), lacquer, verts=6, parent=b)  # chin cord
+        cylinder(0.008, 0.2, (0.03, -0.1, 1.15), lacquer, verts=6, parent=b)
     elif kind == "headband":
         ring(0.121, 0.012, (0.0, 0, 1.185), _mat("leather_band", (0.36, 0.22, 0.13)), parent=b)

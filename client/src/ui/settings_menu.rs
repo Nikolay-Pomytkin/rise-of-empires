@@ -1,0 +1,198 @@
+//! Settings screen, opened from the main menu or the pause menu.
+
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use egui::{vec2, Color32};
+
+use super::theme::{self, palette};
+use crate::settings::{HealthBars, Settings, SettingsMenu};
+
+const WIDTH: f32 = 460.0;
+const LABEL_WIDTH: f32 = 170.0;
+const ROW_HEIGHT: f32 = 34.0;
+const CHOICE: egui::Vec2 = egui::vec2(92.0, 28.0);
+const BUTTON_SIZE: egui::Vec2 = egui::vec2(180.0, 40.0);
+
+pub fn ui_settings_menu(
+    mut contexts: EguiContexts,
+    mut menu: ResMut<SettingsMenu>,
+    mut settings: ResMut<Settings>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+) {
+    if !menu.open {
+        return;
+    }
+    if keyboard.just_pressed(KeyCode::Escape) {
+        menu.open = false;
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    theme::paint_modal_scrim(ctx);
+
+    // Edit a copy so the resource only reports a change (and saves) when a
+    // value really changes.
+    let mut edited = settings.clone();
+    egui::Area::new(egui::Id::new("settings_menu"))
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let plaque = theme::plaque_frame().show(ui, |ui| {
+                ui.set_width(WIDTH);
+                style_controls(ui);
+                ui.vertical_centered(|ui| theme::paint_heading(ui, "Settings", ""));
+                ui.add_space(10.0);
+
+                section(ui, "Camera");
+                row(ui, "Edge scrolling", |ui| on_off(ui, &mut edited.edge_pan));
+                row(ui, "Scroll speed", |ui| {
+                    slider(ui, &mut edited.pan_speed, Settings::PAN_SPEED_RANGE)
+                });
+
+                section(ui, "Interface");
+                row(ui, "Health bars", |ui| {
+                    for mode in HealthBars::ALL {
+                        if choice(ui, mode.label(), edited.health_bars == mode) {
+                            edited.health_bars = mode;
+                        }
+                    }
+                });
+                // Tiles rather than a slider: the menu resizes as the value
+                // changes, which would pull a slider out from under the cursor.
+                row(ui, "Interface size", |ui| {
+                    for (label, scale) in [("Small", 0.9), ("Normal", 1.0), ("Large", 1.2)] {
+                        if choice(ui, label, (edited.ui_scale - scale).abs() < 0.01) {
+                            edited.ui_scale = scale;
+                        }
+                    }
+                });
+                row(ui, "Debug readout (F3)", |ui| {
+                    on_off(ui, &mut edited.show_debug)
+                });
+
+                if cfg!(not(target_arch = "wasm32")) {
+                    section(ui, "Display");
+                    row(ui, "Fullscreen", |ui| on_off(ui, &mut edited.fullscreen));
+                }
+
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    let gap = (WIDTH - 2.0 * BUTTON_SIZE.x - 14.0) / 2.0;
+                    ui.add_space(gap.max(0.0));
+                    if theme::atlas_button(
+                        ui,
+                        "Defaults",
+                        BUTTON_SIZE,
+                        edited != Settings::default(),
+                    )
+                    .clicked()
+                    {
+                        edited = Settings::default();
+                    }
+                    if theme::atlas_button_primary(ui, "Done", BUTTON_SIZE, true).clicked() {
+                        menu.open = false;
+                    }
+                });
+                ui.add_space(4.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("Changes apply and save straight away")
+                            .size(12.0)
+                            .color(palette::PARCHMENT_DIM),
+                    );
+                });
+            });
+            theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
+        });
+
+    if edited != *settings {
+        *settings = edited;
+    }
+}
+
+/// Gold accents for the stock egui slider.
+fn style_controls(ui: &mut egui::Ui) {
+    let visuals = ui.visuals_mut();
+    visuals.selection.bg_fill = palette::GOLD_DIM;
+    visuals.slider_trailing_fill = true;
+    visuals.widgets.inactive.bg_fill = palette::BUTTON_HOVER;
+    visuals.widgets.inactive.fg_stroke.color = palette::PARCHMENT;
+    visuals.widgets.hovered.bg_fill = palette::GOLD;
+    visuals.widgets.active.bg_fill = palette::GOLD_BRIGHT;
+    visuals.override_text_color = Some(palette::PARCHMENT);
+}
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(10.0);
+    let galley = theme::display_galley(ui, title, 16.0, 1.5, palette::GOLD);
+    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, 24.0), egui::Sense::hover());
+    ui.painter().galley(
+        rect.left_center() - vec2(0.0, galley.size().y / 2.0),
+        galley,
+        palette::GOLD,
+    );
+    let y = rect.bottom() - 1.0;
+    ui.painter().line_segment(
+        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+        egui::Stroke::new(1.0, theme::with_alpha(palette::GOLD_DIM, 120)),
+    );
+    ui.add_space(4.0);
+}
+
+fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(ROW_HEIGHT);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(LABEL_WIDTH, ROW_HEIGHT), egui::Sense::hover());
+        ui.painter().text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(14.0),
+            palette::PARCHMENT,
+        );
+        control(ui);
+    });
+}
+
+/// A small toggle tile; returns true when clicked.
+fn choice(ui: &mut egui::Ui, text: &str, selected: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(CHOICE, egui::Sense::click());
+    theme::paint_card(ui.painter(), rect, response.hovered(), selected);
+    let color = if selected {
+        palette::GOLD_BRIGHT
+    } else if response.hovered() {
+        palette::PARCHMENT
+    } else {
+        palette::PARCHMENT_DIM
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(12.5),
+        color,
+    );
+    response.clicked()
+}
+
+fn on_off(ui: &mut egui::Ui, value: &mut bool) {
+    if choice(ui, "On", *value) {
+        *value = true;
+    }
+    if choice(ui, "Off", !*value) {
+        *value = false;
+    }
+}
+
+fn slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>) {
+    ui.spacing_mut().slider_width = WIDTH - LABEL_WIDTH - 70.0;
+    ui.add(
+        egui::Slider::new(value, range)
+            .step_by(0.05)
+            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+            .text_color(Color32::TRANSPARENT),
+    );
+}
