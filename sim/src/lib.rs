@@ -109,6 +109,7 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::process_commands,
                     systems::dispatch_citizens,
                     systems::movement_system,
+                    systems::separation_system,
                     systems::citizen_system,
                     systems::construction_system,
                     systems::work_system,

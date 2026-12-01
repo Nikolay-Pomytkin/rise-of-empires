@@ -100,7 +100,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
-- **Right click**: move; on one of your buildings, build it or work in it
+- **Right click**: move; on one of your buildings, build it or work in it. A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through
 - **S**: stop
 - **Esc**: pause
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded

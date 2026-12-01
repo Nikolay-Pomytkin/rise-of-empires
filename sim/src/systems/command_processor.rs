@@ -2,6 +2,8 @@
 //!
 //! Processes incoming commands in deterministic order.
 
+use std::collections::HashMap;
+
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind, RallyPoint,
@@ -11,7 +13,10 @@ use shared::{
 use crate::{
     components::*,
     data::GameData,
-    systems::{assign_build, free_slot, occupied_slots, spawn_building, work_spot, TerritoryMap},
+    systems::{
+        assign_build, formation_spots, free_slot, occupied_slots, spawn_building, work_spot,
+        TerritoryMap,
+    },
     world::{CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
 };
@@ -104,6 +109,25 @@ pub fn process_commands(
                     );
                     continue;
                 };
+                // A group spreads into a formation around the target, so
+                // its units don't all try to stand on one spot.
+                let mut group: Vec<(Entity, (f32, f32))> = Vec::new();
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, pos, _| {
+                        if !group.iter().any(|(e, _)| *e == entity) {
+                            group.push((entity, pos));
+                        }
+                    },
+                );
+                let positions: Vec<(f32, f32)> = group.iter().map(|(_, pos)| *pos).collect();
+                let spots = formation_spots(&map.0, (x, z), &positions);
+                // Looked up, never iterated.
+                let spot_of: HashMap<Entity, (f32, f32)> =
+                    group.iter().map(|(entity, _)| *entity).zip(spots).collect();
                 for_each_unit(
                     &sim_world,
                     &mut units,
@@ -113,7 +137,8 @@ pub fn process_commands(
                         if let Some(mut task) = task {
                             *task = CitizenTask::idle();
                         }
-                        commands.entity(entity).insert(MoveTarget::new(x, z));
+                        let (sx, sz) = spot_of.get(&entity).copied().unwrap_or((x, z));
+                        commands.entity(entity).insert(MoveTarget::new(sx, sz));
                     },
                 );
             }

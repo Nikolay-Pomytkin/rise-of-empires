@@ -83,6 +83,9 @@ for _culture in CULTURES:
 # Citizen animations: name -> frame count
 CITIZEN_ANIMS = {"idle": 6, "walk": 8, "gather": 8}
 CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
+# Map citizens are drawn at this size relative to the model (portraits use the
+# full-size model). post.py shrinks their selection ring and shadow to match.
+CITIZEN_SCALE = 0.85
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
 PORTRAIT_PX = 128
@@ -162,6 +165,7 @@ def render_citizen(out, meta, culture="european"):
     key = "citizen" if culture == "european" else f"citizen_{culture}"
     scene = kit.reset_scene()
     rig = models.Citizen(culture)
+    rig.root.scale = (CITIZEN_SCALE,) * 3
     anchor, size = kit.frame_bounds(scene, *CITIZEN_BOUNDS, SUPERSAMPLE, DENSITY)
     scene.eevee.taa_render_samples = 16
     frames_dir = os.path.join(out, key)
@@ -180,6 +184,7 @@ def render_citizen(out, meta, culture="european"):
         "team": True,
         "directions": 8,
         "animations": CITIZEN_ANIMS,
+        "scale": CITIZEN_SCALE,
     }
 
 

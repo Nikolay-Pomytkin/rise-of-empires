@@ -91,7 +91,9 @@ fn move_command_changes_position() {
         "expected the citizen to walk east, position {pos:?}"
     );
     assert!(pos[0] < start_x + 7.5, "walked too far: {pos:?}");
-    assert!((pos[2] - (sz + 4.0)).abs() < 0.01, "z drifted: {pos:?}");
+    // The other citizens stand in its path; they step aside, and it may
+    // brush past them.
+    assert!((pos[2] - (sz + 4.0)).abs() < 0.25, "z drifted: {pos:?}");
 }
 
 #[test]
@@ -485,4 +487,69 @@ fn every_seed_starts_on_land() {
             );
         }
     }
+}
+
+#[test]
+fn units_sent_to_one_spot_stand_apart() {
+    let mut runtime = SimRuntime::init(20, 7);
+    let layout = runtime.bootstrap_skirmish();
+    let (sx, sz) = layout.start;
+    // Send all three citizens to the same spot, then to another, one by one.
+    let mut commands = vec![StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::Move {
+            entities: layout.citizens.clone(),
+            target_x: sx + 5.0,
+            target_z: sz + 6.0,
+        },
+    )];
+    for (i, citizen) in layout.citizens.iter().enumerate() {
+        commands.push(StampedCommand::new(
+            100,
+            PlayerId::PLAYER_1,
+            1 + i as u64,
+            GameCommand::Move {
+                entities: vec![*citizen],
+                target_x: sx - 5.0,
+                target_z: sz + 6.0,
+            },
+        ));
+    }
+    runtime.enqueue_commands(commands);
+
+    let spread = |runtime: &SimRuntime| {
+        let snapshot = runtime.get_snapshot().expect("snapshot");
+        let spots: Vec<[f32; 3]> = layout
+            .citizens
+            .iter()
+            .map(|id| position_of(snapshot, *id))
+            .collect();
+        let mut closest = f32::MAX;
+        for (i, a) in spots.iter().enumerate() {
+            for b in &spots[..i] {
+                closest = closest.min(shared::distance(a[0], a[2], b[0], b[2]));
+            }
+        }
+        closest
+    };
+    for _ in 0..99 {
+        runtime.step();
+    }
+    // As a group: a formation.
+    assert!(
+        spread(&runtime) >= 0.6,
+        "group spacing {}",
+        spread(&runtime)
+    );
+    for _ in 0..150 {
+        runtime.step();
+    }
+    // One at a time to the same point: they push each other apart.
+    assert!(
+        spread(&runtime) >= 0.55,
+        "crowd spacing {}",
+        spread(&runtime)
+    );
 }
