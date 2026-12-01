@@ -112,7 +112,7 @@ fn main() -> ExitCode {
                 };
                 let resources = &player.resources;
                 println!(
-                    "  Player {}: {} units, {} buildings, pop {}/{}, food {} wood {} gold {} stone {}",
+                    "  Player {}: {} units, {} buildings, pop {}/{}, food {} wood {} stone {}",
                     player.id.0,
                     owned(|kind| matches!(kind, EntityType::Unit(_))),
                     owned(|kind| matches!(kind, EntityType::Building(_))),
@@ -120,7 +120,6 @@ fn main() -> ExitCode {
                     player.population_cap,
                     resources.food,
                     resources.wood,
-                    resources.gold,
                     resources.stone,
                 );
             }

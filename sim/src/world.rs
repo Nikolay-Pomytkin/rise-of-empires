@@ -52,7 +52,7 @@ impl PlayerState {
     pub fn new(id: PlayerId) -> Self {
         Self {
             id,
-            resources: ResourceBundle::new(200, 200, 0, 0), // Starting resources
+            resources: ResourceBundle::new(200, 300, 0), // Starting resources
             population: 0,
             population_cap: 5, // Starting pop cap
             current_age: AgeId::new("dark_age"),
@@ -79,8 +79,6 @@ impl PlayerState {
 pub struct TechModifiers {
     /// Gather rate bonus (percentage, e.g., 10 = +10%)
     pub gather_rate_bonus: HashMap<shared::ResourceType, i32>,
-    /// Carry capacity bonus (flat)
-    pub carry_capacity_bonus: i32,
     /// Build speed bonus (percentage)
     pub build_speed_bonus: i32,
     /// Unit production speed bonus (percentage)

@@ -1,4 +1,4 @@
-//! The empires in the match: a compact list under the resource bar, each in its
+//! The empires in the match: a compact list at the top right, each in its
 //! team colour with who plays it and how large it has grown.
 //!
 //! Opponents often start across the sea, out of sight; this is where the
@@ -33,8 +33,8 @@ pub fn ui_empires_panel(
     };
 
     egui::Area::new(egui::Id::new("empires_panel"))
-        // Under the resource bar, clear of the debug window on the right.
-        .fixed_pos(pos2(10.0, 90.0))
+        // Top right, below the debug window's title bar.
+        .anchor(Align2::RIGHT_TOP, [-10.0, 46.0])
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;

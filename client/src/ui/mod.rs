@@ -1,6 +1,6 @@
 //! UI systems using bevy_egui
 
-mod building_panel;
+mod command_card;
 mod debug_overlay;
 mod empire_select;
 mod empires_panel;
@@ -14,10 +14,9 @@ mod pause_menu;
 mod play_menu;
 mod resources;
 mod selection;
-mod tech_panel;
 pub mod theme;
 
-pub use building_panel::*;
+pub use command_card::*;
 pub use debug_overlay::*;
 pub use empire_select::*;
 pub use empires_panel::*;
@@ -31,7 +30,6 @@ pub use pause_menu::*;
 pub use play_menu::*;
 pub use resources::*;
 pub use selection::*;
-pub use tech_panel::*;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
@@ -42,8 +40,7 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TechPanelState>()
-            .init_resource::<PauseMenuState>()
+        app.init_resource::<PauseMenuState>()
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
             // Main menu (only in MainMenu state)
@@ -85,8 +82,7 @@ impl Plugin for UiPlugin {
                     ui_leader_medallion,
                     ui_empires_panel,
                     ui_selection_panel,
-                    ui_tech_panel,
-                    ui_building_panel,
+                    ui_command_card,
                     ui_minimap,
                     ui_debug_overlay,
                 )

@@ -1,0 +1,149 @@
+//! National borders: the land each player's town centers claim.
+//!
+//! Every finished town center claims the tiles within [`BORDER_RADIUS`] of
+//! it. Where claims overlap, the nearer town center wins, and an exact tie
+//! goes to the older one (lower entity id). Players may only build inside
+//! their own borders, and enemy units inside them suffer attrition.
+//!
+//! The sim enforces this and the client draws it, so both compute it here,
+//! with deterministic arithmetic only.
+
+use crate::ids::PlayerId;
+
+/// How far a town center's border reaches, in tiles.
+pub const BORDER_RADIUS: f32 = 14.0;
+
+/// A town center claiming land.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Claim {
+    /// Entity id, for tie-breaking (older wins).
+    pub id: u64,
+    pub owner: PlayerId,
+    pub x: f32,
+    pub z: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Territory {
+    half: i32,
+    side: usize,
+    /// Owning player id per tile, 0 for unclaimed. Row-major by z, then x.
+    owners: Vec<u8>,
+    /// The claims this was computed from, sorted by id.
+    claims: Vec<Claim>,
+}
+
+impl Territory {
+    /// Territory for a map of `half` tiles either side of the centre.
+    pub fn compute(half: i32, claims: &[Claim]) -> Self {
+        let half = half.max(0);
+        let side = (half * 2 + 1) as usize;
+        let mut claims = claims.to_vec();
+        claims.sort_by_key(|claim| claim.id);
+
+        let mut owners = vec![0u8; side * side];
+        let mut best = vec![f32::INFINITY; side * side];
+        let reach = BORDER_RADIUS.ceil() as i32;
+        let limit = BORDER_RADIUS * BORDER_RADIUS;
+        for claim in &claims {
+            let (cx, cz) = (claim.x.round() as i32, claim.z.round() as i32);
+            for z in (cz - reach).max(-half)..=(cz + reach).min(half) {
+                for x in (cx - reach).max(-half)..=(cx + reach).min(half) {
+                    let (dx, dz) = (x as f32 - claim.x, z as f32 - claim.z);
+                    let d2 = dx * dx + dz * dz;
+                    let i = (z + half) as usize * side + (x + half) as usize;
+                    // Strictly nearer: on a tie the earlier (older) claim keeps it.
+                    if d2 <= limit && d2 < best[i] {
+                        best[i] = d2;
+                        owners[i] = claim.owner.0;
+                    }
+                }
+            }
+        }
+        Self {
+            half,
+            side,
+            owners,
+            claims,
+        }
+    }
+
+    /// The claims this territory was computed from, sorted by id.
+    pub fn claims(&self) -> &[Claim] {
+        &self.claims
+    }
+
+    pub fn half(&self) -> i32 {
+        self.half
+    }
+
+    /// Who owns tile (x, z), if anyone.
+    pub fn owner(&self, x: i32, z: i32) -> Option<PlayerId> {
+        if x.abs() > self.half || z.abs() > self.half || self.owners.is_empty() {
+            return None;
+        }
+        let i = (z + self.half) as usize * self.side + (x + self.half) as usize;
+        match self.owners[i] {
+            0 => None,
+            id => Some(PlayerId(id)),
+        }
+    }
+
+    /// Who owns the tile under grid position (x, z).
+    pub fn owner_at(&self, x: f32, z: f32) -> Option<PlayerId> {
+        if !x.is_finite() || !z.is_finite() {
+            return None;
+        }
+        self.owner((x + 0.5).floor() as i32, (z + 0.5).floor() as i32)
+    }
+
+    /// Whether `player` owns every one of `tiles`.
+    pub fn covers(&self, player: PlayerId, tiles: impl IntoIterator<Item = (i32, i32)>) -> bool {
+        tiles
+            .into_iter()
+            .all(|(x, z)| self.owner(x, z) == Some(player))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P1: PlayerId = PlayerId(1);
+    const P2: PlayerId = PlayerId(2);
+
+    fn claim(id: u64, owner: PlayerId, x: f32, z: f32) -> Claim {
+        Claim { id, owner, x, z }
+    }
+
+    #[test]
+    fn a_town_center_claims_a_disc() {
+        let territory = Territory::compute(40, &[claim(1, P1, 0.0, 0.0)]);
+        assert_eq!(territory.owner(0, 0), Some(P1));
+        assert_eq!(territory.owner(14, 0), Some(P1));
+        assert_eq!(territory.owner(15, 0), None);
+        // A circle, not a square: (10, 10) is about 14.1 tiles away.
+        assert_eq!(territory.owner(9, 10), Some(P1));
+        assert_eq!(territory.owner(10, 10), None);
+        assert_eq!(territory.owner_at(f32::NAN, 0.0), None);
+    }
+
+    #[test]
+    fn overlapping_claims_split_by_distance() {
+        let territory =
+            Territory::compute(40, &[claim(2, P2, 10.0, 0.0), claim(1, P1, -10.0, 0.0)]);
+        assert_eq!(territory.owner(-3, 0), Some(P1));
+        assert_eq!(territory.owner(3, 0), Some(P2));
+        // Exactly between them: the older town center keeps it.
+        assert_eq!(territory.owner(0, 0), Some(P1));
+        assert!(territory.covers(P1, [(-10, 0), (-9, 1)]));
+        assert!(!territory.covers(P1, [(-1, 0), (1, 0)]));
+    }
+
+    #[test]
+    fn no_claims_means_no_borders() {
+        let territory = Territory::compute(10, &[]);
+        assert_eq!(territory.owner(0, 0), None);
+        assert_eq!(Territory::default().owner(0, 0), None);
+    }
+}

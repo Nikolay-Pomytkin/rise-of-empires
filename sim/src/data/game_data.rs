@@ -4,18 +4,21 @@ use bevy_ecs::prelude::*;
 use shared::{PlayerId, ResourceType};
 use std::collections::HashMap;
 
-use crate::data::{TechEffect, TechTree, UnitDefs};
+use crate::data::{BuildingDefs, TechEffect, TechTree, UnitDefs};
 
 /// Unit stats, embedded at compile time so native and WASM builds agree.
 const UNITS_ROE: &str = include_str!("../../../assets/data/units.roe");
 /// Ages and technologies, embedded at compile time.
 const TECHS_ROE: &str = include_str!("../../../assets/data/techs.roe");
+/// Building stats, embedded at compile time.
+const BUILDINGS_ROE: &str = include_str!("../../../assets/data/buildings.roe");
 
 /// Resource holding all game data loaded from `.roe` files
 #[derive(Resource, Debug, Clone)]
 pub struct GameData {
     pub tech_tree: TechTree,
     pub unit_defs: UnitDefs,
+    pub building_defs: BuildingDefs,
 }
 
 impl Default for GameData {
@@ -26,12 +29,15 @@ impl Default for GameData {
 
 impl GameData {
     /// Load and validate game data from RON strings
-    pub fn load(tech_ron: &str, units_ron: &str) -> Result<Self, String> {
+    pub fn load(tech_ron: &str, units_ron: &str, buildings_ron: &str) -> Result<Self, String> {
         let tech_tree = TechTree::from_ron(tech_ron).map_err(|err| format!("techs: {err}"))?;
         let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
+        let building_defs =
+            BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
         Ok(Self {
             tech_tree,
             unit_defs,
+            building_defs,
         })
     }
 
@@ -40,7 +46,7 @@ impl GameData {
     /// Panics if they do not parse. They are part of the binary, and
     /// `embedded_data_loads` in this module keeps them valid in CI.
     pub fn embedded() -> Self {
-        Self::load(TECHS_ROE, UNITS_ROE)
+        Self::load(TECHS_ROE, UNITS_ROE, BUILDINGS_ROE)
             .unwrap_or_else(|err| panic!("embedded game data is invalid: {err}"))
     }
 }
@@ -85,8 +91,6 @@ impl PlayerModifiers {
 pub struct Modifiers {
     /// Gather rate bonus per resource type (percentage, e.g., 10 = +10%)
     pub gather_rate_bonus: HashMap<ResourceType, i32>,
-    /// Flat carry capacity bonus
-    pub carry_capacity_bonus: i32,
     /// Build speed bonus (percentage)
     pub build_speed_bonus: i32,
     /// Production speed bonus (percentage)
@@ -108,9 +112,6 @@ impl Modifiers {
         match effect {
             TechEffect::GatherRateBonus { resource, percent } => {
                 *self.gather_rate_bonus.entry(*resource).or_insert(0) += percent;
-            }
-            TechEffect::CarryCapacityBonus { amount } => {
-                self.carry_capacity_bonus += amount;
             }
             TechEffect::BuildSpeedBonus { percent } => {
                 self.build_speed_bonus += percent;
@@ -135,11 +136,6 @@ impl Modifiers {
         let bonus = self.gather_rate_bonus.get(&resource).copied().unwrap_or(0);
         1.0 + (bonus as f32 / 100.0)
     }
-
-    /// Get effective carry capacity (base + bonus)
-    pub fn effective_carry_capacity(&self, base: u32) -> u32 {
-        (base as i32 + self.carry_capacity_bonus).max(1) as u32
-    }
 }
 
 #[cfg(test)]
@@ -149,11 +145,24 @@ mod tests {
 
     #[test]
     fn embedded_data_loads() {
-        let data = GameData::load(TECHS_ROE, UNITS_ROE).expect("embedded .roe files parse");
+        let data =
+            GameData::load(TECHS_ROE, UNITS_ROE, BUILDINGS_ROE).expect("embedded .roe files parse");
         for unit_type in UnitType::ALL {
             assert!(data.unit_defs.for_type(unit_type).is_some());
         }
+        for building_type in shared::BuildingType::ALL {
+            assert!(data.building_defs.for_type(building_type).is_some());
+        }
         assert!(data.tech_tree.get_age("dark_age").is_some());
-        assert!(data.tech_tree.get_tech("loom").is_some());
+        assert!(data.tech_tree.get_tech("irrigation").is_some());
+        // Every tech's prerequisites and age exist.
+        for tech in &data.tech_tree.techs {
+            for required in &tech.requires {
+                assert!(data.tech_tree.get_tech(required).is_some(), "{required}");
+            }
+            if let Some(age) = &tech.required_age {
+                assert!(data.tech_tree.get_age(age).is_some(), "{age}");
+            }
+        }
     }
 }

@@ -46,7 +46,7 @@ fn every_player_starts_with_the_same_base_at_their_own_start() {
 
     assert_eq!(snapshot.players.len(), 8);
     assert_eq!(starts.len(), 8);
-    for (seat, start) in starts.iter().enumerate() {
+    for (seat, &(sx, sz)) in starts.iter().enumerate() {
         let id = PlayerId(seat as u8 + 1);
         assert_eq!(count(&snapshot, id, TOWN_CENTER), 1, "player {}", id.0);
         assert_eq!(count(&snapshot, id, CITIZEN), 3, "player {}", id.0);
@@ -57,21 +57,27 @@ fn every_player_starts_with_the_same_base_at_their_own_start() {
             .unwrap();
         assert_eq!(
             (town_center.position[0], town_center.position[2]),
-            *start,
+            (sx, sz),
             "player {}",
             id.0
         );
         let state = player(&snapshot, id);
         assert_eq!(state.population, 3);
         assert_eq!(state.population_cap, 10);
+
+        // Borders from the first tick, with a forest and stone inside them.
+        assert_eq!(runtime.territory().owner_at(sx, sz), Some(id));
+        let inside = |resource: ResourceType| {
+            snapshot
+                .entities
+                .iter()
+                .filter(|e| e.entity_type == EntityType::ResourceNode(resource))
+                .filter(|e| runtime.territory().owner_at(e.position[0], e.position[2]) == Some(id))
+                .count()
+        };
+        assert!(inside(ResourceType::Wood) >= 3, "player {}", id.0);
+        assert!(inside(ResourceType::Stone) >= 1, "player {}", id.0);
     }
-    // Four resource kinds per base: one food, five wood, one gold, one stone.
-    let nodes = snapshot
-        .entities
-        .iter()
-        .filter(|e| matches!(e.entity_type, EntityType::ResourceNode(_)))
-        .count();
-    assert_eq!(nodes, 8 * 8);
 
     let opponents: Vec<u8> = runtime.ai_players().iter().map(|(id, _)| id.0).collect();
     assert_eq!(opponents, vec![2, 3, 4, 5, 6, 7, 8]);
@@ -99,35 +105,40 @@ fn no_opponents_is_the_original_skirmish() {
 #[test]
 fn opponents_build_an_economy_and_an_army() {
     let mut runtime = start(2, AiDifficulty::Medium);
-    let snapshot = run(&mut runtime, 3000);
+    let snapshot = run(&mut runtime, 7200);
     let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
 
     for id in [PlayerId(2), PlayerId(3)] {
+        let who = format!("player {}", id.0);
         assert_eq!(
             count(&snapshot, id, CITIZEN),
             profile.citizens as usize,
-            "player {}",
-            id.0
+            "{who}"
         );
-        assert_eq!(count(&snapshot, id, BARRACKS), 1, "player {}", id.0);
         assert_eq!(
             count(&snapshot, id, SOLDIER),
             profile.soldiers as usize,
-            "player {}",
-            id.0
+            "{who}"
         );
-        // Every citizen has been put to work.
-        let idle = snapshot
-            .entities
-            .iter()
-            .filter(|e| e.owner == Some(id) && e.entity_type == CITIZEN)
-            .filter(|e| {
-                e.gatherer_state
-                    .as_ref()
-                    .is_some_and(|g| g.target_node.is_none() && g.carry_amount == 0)
-            })
-            .count();
-        assert_eq!(idle, 0, "player {}", id.0);
+        assert_eq!(count(&snapshot, id, BARRACKS), 1, "{who}");
+        // A workplace for every resource.
+        for kind in [
+            BuildingType::Farm,
+            BuildingType::LumberCamp,
+            BuildingType::Mine,
+        ] {
+            assert!(
+                count(&snapshot, id, EntityType::Building(kind)) >= 1,
+                "{who}: {kind:?}"
+            );
+        }
+        for entity in snapshot.entities.iter().filter(|e| e.owner == Some(id)) {
+            // Everything laid has been finished, and every citizen has work.
+            assert_eq!(entity.construction, None, "{who}: {:?}", entity.entity_type);
+            if let Some(citizen) = &entity.citizen {
+                assert_eq!(citizen.activity, CitizenActivity::Working, "{who}");
+            }
+        }
         let state = player(&snapshot, id);
         assert_eq!(state.population, profile.citizens + profile.soldiers);
     }
@@ -149,9 +160,16 @@ fn opponents_leave_the_human_player_alone() {
             .find(|e| e.id == entity.id)
             .expect("the human's entities are still there");
         assert_eq!(now.position, entity.position);
+        assert_eq!(now.health, entity.health);
     }
     assert_eq!(count(&after, me, CITIZEN), 3);
-    assert_eq!(count(&after, me, BARRACKS), 0);
+    assert_eq!(count(&after, me, TOWN_CENTER), 1);
+    let buildings = after
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(me) && matches!(e.entity_type, EntityType::Building(_)))
+        .count();
+    assert_eq!(buildings, 1);
 }
 
 #[test]
@@ -174,9 +192,12 @@ fn harder_opponents_get_further() {
 #[test]
 fn hard_opponents_expand_past_the_first_town_center() {
     let mut runtime = start(1, AiDifficulty::Hard);
-    let snapshot = run(&mut runtime, 3000);
-    assert_eq!(count(&snapshot, PlayerId(2), TOWN_CENTER), 2);
-    assert_eq!(player(&snapshot, PlayerId(2)).population_cap, 15);
+    let snapshot = run(&mut runtime, 12000);
+    let me = PlayerId(2);
+    assert!(count(&snapshot, me, TOWN_CENTER) >= 2);
+    let state = player(&snapshot, me);
+    assert!(state.population_cap >= 15, "cap {}", state.population_cap);
+    assert!(state.population > 10, "population {}", state.population);
 }
 
 #[test]
@@ -197,7 +218,7 @@ fn matches_against_opponents_replay_exactly() {
 #[test]
 fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
     let mut runtime = start(MAX_AI_OPPONENTS, AiDifficulty::Hard);
-    let snapshot = run(&mut runtime, 2000);
+    let snapshot = run(&mut runtime, 4000);
 
     // A command stamped for a tick that has already run is dropped.
     assert_eq!(
@@ -208,60 +229,76 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
         0
     );
 
-    // Nobody outgrows their population cap, and buildings stand on land
-    // without overlapping anything.
     for state in &snapshot.players {
         assert!(state.population <= state.population_cap);
     }
-    let map = runtime.map().clone();
-    let obstacles: Vec<(EntityId, Obstacle)> = snapshot
+
+    // Every building stands where the placement rules allow: on land, inside
+    // its owner's borders, clear of everything else, by its resource.
+    let occupants: Vec<(EntityId, Occupant)> = snapshot
         .entities
         .iter()
         .filter_map(|e| {
-            let size = match e.entity_type {
-                EntityType::Building(kind) => kind.footprint(),
-                EntityType::ResourceNode(_) => 1,
+            let (size, kind) = match e.entity_type {
+                EntityType::Building(kind) => (
+                    runtime.building_def(kind)?.footprint,
+                    OccupantKind::Building(kind),
+                ),
+                EntityType::ResourceNode(resource) => (1, OccupantKind::Resource(resource)),
                 EntityType::Unit(_) => return None,
             };
             Some((
                 e.id,
-                Obstacle {
+                Occupant {
                     x: e.position[0],
                     z: e.position[2],
                     size,
+                    kind,
                 },
             ))
         })
         .collect();
+    let mut built = 0;
     for entity in &snapshot.entities {
-        let EntityType::Building(kind) = entity.entity_type else {
+        let (EntityType::Building(kind), Some(owner)) = (entity.entity_type, entity.owner) else {
             continue;
         };
-        let others = obstacles
+        let others: Vec<Occupant> = occupants
             .iter()
             .filter(|(id, _)| *id != entity.id)
-            .map(|(_, obstacle)| *obstacle);
+            .map(|(_, occupant)| *occupant)
+            .collect();
         assert_eq!(
             check_site(
-                &map,
-                kind,
+                runtime.map(),
+                runtime.territory(),
+                owner,
+                runtime.building_def(kind).unwrap(),
                 entity.position[0] as i32,
                 entity.position[2] as i32,
-                others
+                &others
             ),
             Ok(()),
-            "{kind:?} {} of player {:?}",
+            "{kind:?} {} of player {}",
             entity.id.0,
-            entity.owner
+            owner.0
         );
+        built += 1;
     }
-    // Units stay on land.
+    // The eight town centers, and at least a farm, camp and mine per opponent.
+    assert!(built >= 8 + 7 * 3, "{built} buildings");
+
+    // Units stay on land, and nobody has wandered into foreign borders.
     for entity in &snapshot.entities {
+        let (x, z) = (entity.position[0], entity.position[2]);
         assert!(
-            map.is_land(entity.position[0], entity.position[2]),
+            runtime.map().is_land(x, z),
             "entity {} is in the water",
             entity.id.0
         );
+        if let (EntityType::Unit(_), Some((current, max))) = (entity.entity_type, entity.health) {
+            assert_eq!(current, max, "unit {} has taken attrition", entity.id.0);
+        }
     }
 }
 

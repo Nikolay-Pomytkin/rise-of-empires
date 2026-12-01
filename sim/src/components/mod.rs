@@ -3,14 +3,14 @@
 //! These components define the data attached to game entities.
 
 mod building;
-mod gatherer;
+mod citizen;
 mod health;
 mod owner;
 mod resource_node;
 mod unit;
 
 pub use building::*;
-pub use gatherer::*;
+pub use citizen::*;
 pub use health::*;
 pub use owner::*;
 pub use resource_node::*;

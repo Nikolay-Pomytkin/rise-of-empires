@@ -9,7 +9,7 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
-use shared::{EntitySnapshot, EntityType, GatherActivity, ResourceType, UnitType};
+use shared::{CitizenActivity, EntitySnapshot, EntityType, QueueKind, ResourceType, UnitType};
 
 use super::theme::{self, palette};
 use crate::input::SelectionState;
@@ -53,6 +53,20 @@ pub fn ui_selection_panel(
         })
         .collect();
 
+    // Research ids to display names, from the tech tree.
+    let tech_name = |id: &str| -> String {
+        session
+            .runtime
+            .as_ref()
+            .and_then(|runtime| {
+                let tree = runtime.tech_tree();
+                tree.get_tech(id)
+                    .map(|t| t.name.clone())
+                    .or_else(|| tree.get_age(id).map(|a| a.name.clone()))
+            })
+            .unwrap_or_else(|| id.to_owned())
+    };
+
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -67,7 +81,7 @@ pub fn ui_selection_panel(
 
             match selected.as_slice() {
                 [] => empty_state(ui, width),
-                [one] => single(ui, one, portraits[0], width),
+                [one] => single(ui, one, portraits[0], width, &tech_name),
                 many => {
                     if let Some(index) = grid(ui, many, &portraits, width) {
                         selection.select(vec![many[index].id]);
@@ -93,7 +107,7 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
     for hint in [
         "Click a unit or building to select it",
         "Drag to box select · Shift adds to the selection",
-        "Right click to move or gather",
+        "Right click to move, build or work",
     ] {
         ui.label(
             egui::RichText::new(hint)
@@ -109,6 +123,7 @@ fn single(
     entity: &EntitySnapshot,
     portrait: Option<egui::TextureId>,
     width: f32,
+    tech_name: &dyn Fn(&str) -> String,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
@@ -142,7 +157,7 @@ fn single(
         y += 18.0;
     }
 
-    if let Some(status) = status_line(entity) {
+    if let Some(status) = status_line(entity, tech_name) {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -290,41 +305,51 @@ fn paint_portrait(
 }
 
 /// What the entity is doing, in a few words.
-fn status_line(entity: &EntitySnapshot) -> Option<String> {
-    if let Some(remaining) = entity.resource_remaining {
-        return Some(format!("{remaining} left"));
+fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> Option<String> {
+    if let Some(progress) = entity.construction {
+        return Some(format!("Under construction · {:.0}%", progress * 100.0));
     }
     if let Some(queue) = entity.production_queue.as_ref() {
-        let first = queue.items.first()?;
-        let more = queue.items.len() - 1;
-        let name = unit_name(first.unit_type);
-        return Some(if more > 0 {
-            format!("Training {name} (+{more} queued)")
-        } else {
-            format!("Training {name}")
-        });
+        if let Some(first) = queue.items.first() {
+            let more = queue.items.len() - 1;
+            let doing = match &first.kind {
+                QueueKind::Unit(unit) => format!("Training {}", unit_name(*unit)),
+                QueueKind::Research(id) => format!("Researching {}", tech_name(id)),
+            };
+            return Some(if more > 0 {
+                format!("{doing} (+{more} queued)")
+            } else {
+                doing
+            });
+        }
     }
-    let gatherer = entity.gatherer_state.as_ref()?;
-    let carrying = resource_name(gatherer.carrying);
-    Some(match gatherer.activity {
-        GatherActivity::Idle if gatherer.carry_amount > 0 => {
-            format!("Idle · carrying {} {carrying}", gatherer.carry_amount)
+    if let Some(place) = entity.workplace.as_ref() {
+        return Some(format!(
+            "{} of {} workers · {}",
+            place.workers,
+            place.slots,
+            resource_name(place.resource)
+        ));
+    }
+    let citizen = entity.citizen.as_ref()?;
+    Some(
+        match citizen.activity {
+            CitizenActivity::Idle => "Idle",
+            CitizenActivity::ToSite => "Heading to build",
+            CitizenActivity::Building => "Building",
+            CitizenActivity::ToWork => "Heading to work",
+            CitizenActivity::Working => "Working",
         }
-        GatherActivity::Idle => "Idle".to_owned(),
-        GatherActivity::MovingToNode => "Heading to gather".to_owned(),
-        GatherActivity::Gathering => format!(
-            "Gathering {carrying} · {}/{}",
-            gatherer.carry_amount, gatherer.carry_capacity
-        ),
-        GatherActivity::Returning => {
-            format!("Returning with {} {carrying}", gatherer.carry_amount)
-        }
-        GatherActivity::Depositing => "Dropping off".to_owned(),
-    })
+        .to_owned(),
+    )
 }
 
-/// Progress of the unit at the front of a building's queue, 0..=1.
+/// Progress of construction, or of the item at the front of a building's
+/// queue, 0..=1.
 fn production_progress(entity: &EntitySnapshot) -> Option<f32> {
+    if let Some(progress) = entity.construction {
+        return Some(progress);
+    }
     let item = entity.production_queue.as_ref()?.items.first()?;
     let total = item.total_ticks.max(1) as f32;
     Some(1.0 - item.ticks_remaining as f32 / total)
@@ -338,7 +363,6 @@ fn resource_name(resource: ResourceType) -> &'static str {
     match resource {
         ResourceType::Food => "food",
         ResourceType::Wood => "wood",
-        ResourceType::Gold => "gold",
         ResourceType::Stone => "stone",
     }
 }
@@ -349,17 +373,22 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Soldier) => "Soldier",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
-        EntityType::ResourceNode(ResourceType::Food) => "Berry Bush",
+        EntityType::Building(shared::BuildingType::Farm) => "Farm",
+        EntityType::Building(shared::BuildingType::LumberCamp) => "Lumber Camp",
+        EntityType::Building(shared::BuildingType::Mine) => "Mine",
+        EntityType::Building(shared::BuildingType::Library) => "Library",
+        EntityType::ResourceNode(ResourceType::Food) => "Food",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
-        EntityType::ResourceNode(ResourceType::Gold) => "Gold Mine",
-        EntityType::ResourceNode(ResourceType::Stone) => "Stone Quarry",
+        EntityType::ResourceNode(ResourceType::Stone) => "Stone Deposit",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{EntityId, GathererState, PlayerId, ProductionQueueState, QueueItem};
+    use shared::{
+        CitizenState, EntityId, PlayerId, ProductionQueueState, QueueItem, WorkplaceState,
+    };
 
     fn entity(kind: EntityType) -> EntitySnapshot {
         EntitySnapshot {
@@ -369,46 +398,63 @@ mod tests {
             owner: Some(PlayerId::PLAYER_1),
             health: Some((10, 25)),
             selected_by: Vec::new(),
-            gatherer_state: None,
+            citizen: None,
             production_queue: None,
-            resource_remaining: None,
+            construction: None,
+            workplace: None,
         }
     }
 
+    fn names(id: &str) -> String {
+        format!("<{id}>")
+    }
+
     #[test]
-    fn status_describes_gathering_and_training() {
+    fn status_describes_work_construction_and_queues() {
         let mut citizen = entity(EntityType::Unit(UnitType::Citizen));
-        citizen.gatherer_state = Some(GathererState {
-            target_node: None,
-            carrying: ResourceType::Wood,
-            carry_amount: 4,
-            carry_capacity: 10,
-            activity: GatherActivity::Gathering,
+        citizen.citizen = Some(CitizenState {
+            activity: CitizenActivity::Working,
+            building: Some(EntityId::new(3)),
+            facing: None,
+        });
+        assert_eq!(status_line(&citizen, &names).as_deref(), Some("Working"));
+
+        let mut farm = entity(EntityType::Building(shared::BuildingType::Farm));
+        farm.workplace = Some(WorkplaceState {
+            resource: ResourceType::Food,
+            workers: 1,
+            slots: 2,
         });
         assert_eq!(
-            status_line(&citizen).as_deref(),
-            Some("Gathering wood · 4/10")
+            status_line(&farm, &names).as_deref(),
+            Some("1 of 2 workers · food")
         );
+        farm.construction = Some(0.25);
+        assert_eq!(
+            status_line(&farm, &names).as_deref(),
+            Some("Under construction · 25%")
+        );
+        assert_eq!(production_progress(&farm), Some(0.25));
 
-        let mut town = entity(EntityType::Building(shared::BuildingType::TownCenter));
-        town.production_queue = Some(ProductionQueueState {
+        let mut library = entity(EntityType::Building(shared::BuildingType::Library));
+        library.production_queue = Some(ProductionQueueState {
             items: vec![
                 QueueItem {
-                    unit_type: UnitType::Citizen,
+                    kind: QueueKind::Research("irrigation".into()),
                     ticks_remaining: 25,
                     total_ticks: 100,
                 },
                 QueueItem {
-                    unit_type: UnitType::Citizen,
+                    kind: QueueKind::Research("feudal_age".into()),
                     ticks_remaining: 100,
                     total_ticks: 100,
                 },
             ],
         });
         assert_eq!(
-            status_line(&town).as_deref(),
-            Some("Training Citizen (+1 queued)")
+            status_line(&library, &names).as_deref(),
+            Some("Researching <irrigation> (+1 queued)")
         );
-        assert_eq!(production_progress(&town), Some(0.75));
+        assert_eq!(production_progress(&library), Some(0.75));
     }
 }

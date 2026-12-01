@@ -34,10 +34,10 @@ pub mod palette {
     pub const DANGER: Color32 = Color32::from_rgb(214, 120, 100);
 
     // Resource accents for the HUD.
-    pub const FOOD: Color32 = Color32::from_rgb(208, 112, 86);
+    /// Ripe wheat.
+    pub const FOOD: Color32 = Color32::from_rgb(230, 190, 92);
     pub const WOOD: Color32 = Color32::from_rgb(176, 130, 84);
-    pub const GOLD_ORE: Color32 = Color32::from_rgb(236, 196, 92);
-    pub const STONE: Color32 = Color32::from_rgb(168, 170, 176);
+    pub const STONE: Color32 = Color32::from_rgb(168, 172, 182);
 }
 
 use palette::*;
@@ -559,15 +559,100 @@ pub fn paint_hud_ornaments(painter: &Painter, rect: Rect) {
     }
 }
 
-/// Small resource glyph: a gold-rimmed coin in the resource's colour.
-pub fn paint_resource_icon(painter: &Painter, center: Pos2, color: Color32) {
-    painter.circle_filled(center, 6.0, color);
-    painter.circle_stroke(center, 6.5, Stroke::new(1.0, GOLD));
-    painter.circle_filled(
-        center + vec2(-1.8, -1.8),
-        1.6,
-        with_alpha(Color32::WHITE, 90),
-    );
+/// A small drawn icon for a resource, about 18 px across, centred on
+/// `center`: a wheat sheaf, a log, or a block of stone.
+pub fn paint_resource_glyph(painter: &Painter, center: Pos2, resource: shared::ResourceType) {
+    let c = center;
+    let outline = Stroke::new(1.0, Color32::from_rgb(40, 30, 22));
+    match resource {
+        shared::ResourceType::Food => {
+            let stalk = Stroke::new(1.4, Color32::from_rgb(170, 128, 54));
+            let tops = [vec2(-4.5, -5.5), vec2(0.0, -7.5), vec2(4.5, -5.5)];
+            for top in tops {
+                painter.line_segment([c + vec2(0.0, 8.0), c + top], stalk);
+            }
+            // Grain heads: pairs of kernels up the top of each stalk.
+            for top in tops {
+                let dir = top.normalized();
+                let side = vec2(-dir.y, dir.x) * 1.6;
+                for k in 0..3 {
+                    let at = c + top - dir * (k as f32 * 2.2);
+                    painter.circle_filled(at + side, 1.5, palette::FOOD);
+                    painter.circle_filled(at - side, 1.5, palette::FOOD);
+                }
+                painter.circle_filled(c + top + dir * 1.2, 1.3, palette::FOOD);
+            }
+            // The tie around the sheaf.
+            painter.line_segment(
+                [c + vec2(-2.6, 3.0), c + vec2(2.6, 3.0)],
+                Stroke::new(2.0, Color32::from_rgb(140, 84, 44)),
+            );
+        }
+        shared::ResourceType::Wood => {
+            let body = Rect::from_min_max(c + vec2(-8.5, -4.0), c + vec2(4.0, 4.0));
+            painter.rect(body, 2.5, palette::WOOD, outline, egui::StrokeKind::Inside);
+            let grain = Stroke::new(1.0, Color32::from_rgb(120, 82, 48));
+            painter.line_segment([c + vec2(-7.0, -1.3), c + vec2(1.5, -1.3)], grain);
+            painter.line_segment([c + vec2(-5.5, 1.6), c + vec2(2.5, 1.6)], grain);
+            // The cut end, with its rings.
+            let end = c + vec2(4.5, 0.0);
+            painter.circle(end, 4.2, Color32::from_rgb(226, 190, 138), outline);
+            painter.circle_stroke(end, 2.3, Stroke::new(1.0, Color32::from_rgb(160, 112, 66)));
+            painter.circle_filled(end, 0.8, Color32::from_rgb(160, 112, 66));
+        }
+        shared::ResourceType::Stone => {
+            let p = |x: f32, y: f32| c + vec2(x, y);
+            let top = vec![p(0.0, -7.0), p(7.0, -3.5), p(0.0, 0.0), p(-7.0, -3.5)];
+            let left = vec![p(-7.0, -3.5), p(0.0, 0.0), p(0.0, 7.0), p(-7.0, 3.5)];
+            let right = vec![p(0.0, 0.0), p(7.0, -3.5), p(7.0, 3.5), p(0.0, 7.0)];
+            painter.add(Shape::convex_polygon(
+                top,
+                Color32::from_rgb(206, 208, 214),
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(left, palette::STONE, Stroke::NONE));
+            painter.add(Shape::convex_polygon(
+                right,
+                Color32::from_rgb(118, 122, 132),
+                Stroke::NONE,
+            ));
+            painter.add(Shape::closed_line(
+                vec![
+                    p(0.0, -7.0),
+                    p(7.0, -3.5),
+                    p(7.0, 3.5),
+                    p(0.0, 7.0),
+                    p(-7.0, 3.5),
+                    p(-7.0, -3.5),
+                ],
+                outline,
+            ));
+            painter.line_segment(
+                [p(-7.0, -3.5), p(0.0, 0.0)],
+                Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
+            );
+            painter.line_segment(
+                [p(0.0, 0.0), p(7.0, -3.5)],
+                Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
+            );
+            painter.line_segment(
+                [p(0.0, 0.0), p(0.0, 7.0)],
+                Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
+            );
+        }
+    }
+}
+
+/// A small figure (head and shoulders) for population.
+pub fn paint_population_glyph(painter: &Painter, center: Pos2, color: Color32) {
+    painter.circle_filled(center + vec2(0.0, -3.5), 3.2, color);
+    let shoulders: Vec<Pos2> = (0..=10)
+        .map(|i| {
+            let angle = PI + PI * i as f32 / 10.0;
+            center + vec2(0.0, 7.5) + vec2(angle.cos() * 6.5, angle.sin() * 5.5)
+        })
+        .collect();
+    painter.add(Shape::convex_polygon(shoulders, color, Stroke::NONE));
 }
 
 /// Horizontal health or progress bar; colour runs from DANGER to BONUS.

@@ -13,13 +13,15 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, AiDifficulty, BuildingType, EntityId, GameCommand, GameMap, Obstacle, PlayerId,
-    ResourceBundle, ResourceType, StampedCommand, UnitType,
+    check_site, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand, GameMap, Occupant,
+    OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType, StampedCommand,
+    Territory, UnitType, BORDER_RADIUS,
 };
 
 use crate::{
     components::*,
     data::GameData,
+    systems::TerritoryMap,
     world::{CommandBuffer, PlayerState, SimWorld, WorldMap},
     TickScheduler,
 };
@@ -112,20 +114,22 @@ impl AiPlayers {
     }
 }
 
-/// Resources are gathered within this distance of the first town center.
-const HOME_RANGE: f32 = 30.0;
-/// Citizens sent to each resource, as shares of the workforce. Food pays for
-/// every unit, wood and stone for buildings, gold for soldiers.
-const GATHER_WEIGHTS: [(ResourceType, u32); 4] = [
+/// Citizens put on each resource, as shares of the workforce. Food pays for
+/// every unit, wood for every building, stone for the larger buildings.
+const WORK_WEIGHTS: [(ResourceType, u32); 3] = [
     (ResourceType::Food, 3),
-    (ResourceType::Wood, 2),
-    (ResourceType::Gold, 1),
-    (ResourceType::Stone, 1),
+    (ResourceType::Wood, 3),
+    (ResourceType::Stone, 2),
 ];
-/// Rings of tiles around the town center searched for a barracks site.
-const BARRACKS_RINGS: std::ops::RangeInclusive<i32> = 7..=18;
-/// Rings searched for another town center.
-const EXPANSION_RINGS: std::ops::RangeInclusive<i32> = 12..=24;
+/// Buildings are searched for this far from a town center, in tiles: its
+/// borders, rounded up.
+const SITE_REACH: i32 = BORDER_RADIUS as i32 + 1;
+/// Buildings with no placement rule go on every third tile, which leaves a
+/// path between neighbours.
+const SITE_GRID: i32 = 3;
+/// They also keep this far from trees and deposits, so lumber camps and
+/// mines still fit beside them.
+const NODE_MARGIN: f32 = 4.0;
 /// A soldier this close to its muster post is left alone.
 const MUSTER_SLACK: f32 = 1.0;
 
@@ -137,8 +141,8 @@ struct UnitView {
     x: f32,
     z: f32,
     unit_type: UnitType,
-    /// `Some` for gatherers: the node they are working, and what they carry.
-    gathering: Option<(Option<EntityId>, u32)>,
+    /// `Some` for citizens.
+    task: Option<Task>,
     moving: bool,
 }
 
@@ -149,8 +153,11 @@ struct BuildingView {
     x: f32,
     z: f32,
     building_type: BuildingType,
-    /// (unit type, population) of each queued unit.
-    queue: Vec<(UnitType, u32)>,
+    footprint: u32,
+    under_construction: bool,
+    /// What the building's queue holds, with each entry's population.
+    /// Empty for buildings without a queue.
+    queue: Vec<(QueueKind, u32)>,
     queue_full: bool,
 }
 
@@ -160,8 +167,6 @@ struct NodeView {
     x: f32,
     z: f32,
     resource_type: ResourceType,
-    depleted: bool,
-    max_gatherers: u32,
 }
 
 /// The world for one decision, with every list in sim-id order.
@@ -172,6 +177,13 @@ struct WorldView {
     nodes: Vec<NodeView>,
 }
 
+/// What a decision reads besides the world: the rules and the land.
+struct Rules<'a> {
+    data: &'a GameData,
+    map: &'a GameMap,
+    territory: &'a Territory,
+}
+
 type AiUnits<'w, 's> = Query<
     'w,
     's,
@@ -180,7 +192,7 @@ type AiUnits<'w, 's> = Query<
         &'static Owner,
         &'static SimPosition,
         &'static Unit,
-        Option<&'static Gatherer>,
+        Option<&'static CitizenTask>,
         Option<&'static MoveTarget>,
     ),
 >;
@@ -193,7 +205,8 @@ type AiBuildings<'w, 's> = Query<
         &'static Owner,
         &'static SimPosition,
         &'static Building,
-        &'static ProductionQueue,
+        Option<&'static ProductionQueue>,
+        Option<&'static UnderConstruction>,
     ),
 >;
 
@@ -217,6 +230,7 @@ pub fn ai_system(
     sim_world: Res<SimWorld>,
     game_data: Res<GameData>,
     map: Res<WorldMap>,
+    territory: Res<TerritoryMap>,
     units: AiUnits,
     buildings: AiBuildings,
     nodes: AiNodes,
@@ -232,6 +246,11 @@ pub fn ai_system(
     }
 
     let view = collect_view(&units, &buildings, &nodes);
+    let rules = Rules {
+        data: &game_data,
+        map: &map.0,
+        territory: &territory.0,
+    };
 
     for (id, controller) in ai.controllers.iter_mut() {
         if !due(*id, controller.difficulty) {
@@ -242,7 +261,7 @@ pub fn ai_system(
             continue;
         };
         let profile = AiProfile::for_difficulty(controller.difficulty);
-        for command in decide(player, &profile, state, &view, &game_data, &map.0) {
+        for command in decide(player, &profile, state, &view, &rules) {
             buffer.push(StampedCommand::new(
                 now + 1,
                 player,
@@ -256,30 +275,34 @@ pub fn ai_system(
 
 fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> WorldView {
     let mut view = WorldView::default();
-    for (sim, owner, pos, unit, gatherer, target) in units.iter() {
+    for (sim, owner, pos, unit, task, target) in units.iter() {
         view.units.push(UnitView {
             id: sim.id,
             owner: owner.player_id,
             x: pos.x,
             z: pos.z,
             unit_type: unit.unit_type,
-            gathering: gatherer.map(|g| (g.target_node, g.carry_amount)),
+            task: task.map(|task| task.task),
             moving: target.is_some(),
         });
     }
-    for (sim, owner, pos, building, queue) in buildings.iter() {
+    for (sim, owner, pos, building, queue, site) in buildings.iter() {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
             x: pos.x,
             z: pos.z,
             building_type: building.building_type,
-            queue: queue
-                .items
-                .iter()
-                .map(|item| (item.unit_type, item.population))
-                .collect(),
-            queue_full: !queue.can_queue(),
+            footprint: building.footprint,
+            under_construction: site.is_some(),
+            queue: queue.map_or_else(Vec::new, |queue| {
+                queue
+                    .items
+                    .iter()
+                    .map(|item| (item.kind.clone(), item.population))
+                    .collect()
+            }),
+            queue_full: queue.is_some_and(|queue| !queue.can_queue()),
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -288,8 +311,6 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             x: pos.x,
             z: pos.z,
             resource_type: node.resource_type,
-            depleted: node.is_depleted(),
-            max_gatherers: node.max_gatherers,
         });
     }
     // Query order follows ECS storage; decisions must not.
@@ -299,115 +320,527 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
     view
 }
 
+/// One player's decision in progress: what it has seen, what it has already
+/// ordered this turn, and what it can still pay for.
+struct Turn<'a> {
+    player: PlayerId,
+    profile: &'a AiProfile,
+    state: &'a PlayerState,
+    view: &'a WorldView,
+    rules: &'a Rules<'a>,
+    commands: Vec<GameCommand>,
+    /// Resources left after this turn's orders.
+    budget: ResourceBundle,
+    /// Citizens with nothing to do, in id order.
+    idle: Vec<EntityId>,
+    /// Citizens building each site, and working in each workplace.
+    crew: BTreeMap<EntityId, u32>,
+    /// Foundations ordered this turn. They are not in the view yet.
+    laid: Vec<Foundation>,
+}
+
+/// A foundation ordered this turn.
+struct Foundation {
+    /// Index of its `Build` order in the turn's commands.
+    command: usize,
+    /// The resource its workers will produce, if it is a workplace.
+    resource: Option<ResourceType>,
+    /// Work slots its builders will not fill.
+    open_slots: u32,
+    /// The ground it takes up, for placing the next one.
+    ground: Occupant,
+}
+
 /// One decision for `player`: put idle citizens to work, muster soldiers,
-/// and spend on at most one thing.
+/// and spend on units and buildings.
 fn decide(
     player: PlayerId,
     profile: &AiProfile,
     state: &PlayerState,
     view: &WorldView,
-    game_data: &GameData,
-    map: &GameMap,
+    rules: &Rules,
 ) -> Vec<GameCommand> {
-    let mut commands = Vec::new();
-
-    let own_buildings = || view.buildings.iter().filter(|b| b.owner == player);
-    // A player with no town center has nowhere to gather to or train from.
-    let Some(home) = own_buildings().find(|b| b.building_type == BuildingType::TownCenter) else {
-        return commands;
+    let mut turn = Turn {
+        player,
+        profile,
+        state,
+        view,
+        rules,
+        commands: Vec::new(),
+        budget: state.resources,
+        idle: Vec::new(),
+        crew: BTreeMap::new(),
+        laid: Vec::new(),
     };
-
-    assign_gatherers(player, home, view, &mut commands);
-    muster_soldiers(player, home, view, map, &mut commands);
-    if let Some(command) = spend(player, profile, state, home, view, game_data, map) {
-        commands.push(command);
+    // A player with no finished town center has no borders to build in and
+    // nowhere to train from.
+    if turn.towns().next().is_none() {
+        return turn.commands;
     }
-    commands
+    for unit in view.units.iter().filter(|unit| unit.owner == player) {
+        match unit.task {
+            Some(Task::Idle) => turn.idle.push(unit.id),
+            Some(Task::Build(building) | Task::Work { building, .. }) => {
+                *turn.crew.entry(building).or_default() += 1;
+            }
+            None => {}
+        }
+    }
+
+    turn.resume_abandoned_sites();
+    turn.employ_idle_citizens();
+    turn.muster_soldiers();
+    turn.spend();
+    turn.commands
 }
 
-/// Send each idle citizen to the resource the workforce is shortest of.
-fn assign_gatherers(
-    player: PlayerId,
-    home: &BuildingView,
-    view: &WorldView,
-    commands: &mut Vec<GameCommand>,
-) {
-    let near_home = |node: &NodeView| {
-        let (dx, dz) = (node.x - home.x, node.z - home.z);
-        dx * dx + dz * dz <= HOME_RANGE * HOME_RANGE
-    };
-    let nodes: Vec<&NodeView> = view
-        .nodes
-        .iter()
-        .filter(|node| !node.depleted && near_home(node))
-        .collect();
+impl<'a> Turn<'a> {
+    fn own_buildings(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
+        let player = self.player;
+        self.view
+            .buildings
+            .iter()
+            .filter(move |b| b.owner == player)
+    }
 
-    // Own citizens already working each node.
-    let mut workers: BTreeMap<EntityId, u32> = BTreeMap::new();
-    let mut idle = Vec::new();
-    for unit in view.units.iter().filter(|unit| unit.owner == player) {
-        match unit.gathering {
-            Some((Some(node), _)) => *workers.entry(node).or_default() += 1,
-            // A citizen still carrying a load is on its way to drop it off.
-            Some((None, 0)) => idle.push(unit.id),
-            _ => {}
+    /// Finished town centers, oldest first.
+    fn towns(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
+        self.own_buildings()
+            .filter(|b| b.building_type == BuildingType::TownCenter && !b.under_construction)
+    }
+
+    fn def(&self, building_type: BuildingType) -> Option<&'a BuildingDef> {
+        self.rules.data.building_defs.for_type(building_type)
+    }
+
+    /// The building citizens work in to produce `resource`.
+    fn workplace_for(&self, resource: ResourceType) -> Option<&'a BuildingDef> {
+        self.rules
+            .data
+            .building_defs
+            .buildings
+            .iter()
+            .find(|def| def.work.is_some_and(|work| work.resource == resource))
+    }
+
+    fn crew_of(&self, building: EntityId) -> u32 {
+        self.crew.get(&building).copied().unwrap_or(0)
+    }
+
+    /// Citizens producing `resource`, counting those still building their
+    /// workplace and those joining a foundation ordered this turn.
+    fn workforce(&self, resource: ResourceType) -> u32 {
+        let standing: u32 = self
+            .own_buildings()
+            .filter(|b| {
+                self.def(b.building_type)
+                    .and_then(|def| def.work)
+                    .is_some_and(|work| work.resource == resource)
+            })
+            .map(|b| self.crew_of(b.id))
+            .sum();
+        let slots = self
+            .workplace_for(resource)
+            .and_then(|def| def.work)
+            .map_or(0, |work| work.slots);
+        let joining: u32 = self
+            .laid
+            .iter()
+            .filter(|laid| laid.resource == Some(resource))
+            .map(|laid| slots.saturating_sub(laid.open_slots))
+            .sum();
+        standing + joining
+    }
+
+    /// A site nobody is building never finishes. Send it a citizen: an idle
+    /// one, or failing that one taken off work.
+    fn resume_abandoned_sites(&mut self) {
+        let abandoned: Vec<EntityId> = self
+            .own_buildings()
+            .filter(|b| b.under_construction && self.crew_of(b.id) == 0)
+            .map(|b| b.id)
+            .collect();
+        for site in abandoned {
+            let Some(citizen) = self.take_builder() else {
+                break;
+            };
+            *self.crew.entry(site).or_default() += 1;
+            self.commands.push(GameCommand::Work {
+                entities: vec![citizen],
+                building: site,
+            });
         }
     }
 
-    for citizen in idle {
-        let open =
-            |node: &&&NodeView| workers.get(&node.id).copied().unwrap_or(0) < node.max_gatherers;
-        let on = |resource: ResourceType| -> u32 {
-            nodes
-                .iter()
-                .filter(|node| node.resource_type == resource)
-                .map(|node| workers.get(&node.id).copied().unwrap_or(0))
-                .sum()
-        };
-
-        // The resource with the fewest workers for its weight. Compared by
-        // cross-multiplying, so no division; ties keep the earlier resource.
-        let mut wanted: Option<(ResourceType, u32, u32)> = None;
-        for (resource, weight) in GATHER_WEIGHTS {
-            if !nodes
-                .iter()
-                .any(|node| node.resource_type == resource && open(&node))
-            {
+    /// A citizen to construct something: an idle one, or else the newest
+    /// worker on the resource that can best spare one.
+    fn take_builder(&mut self) -> Option<EntityId> {
+        if !self.idle.is_empty() {
+            return Some(self.idle.remove(0));
+        }
+        let mut spare: Option<(EntityId, EntityId, u32, u32)> = None;
+        for unit in self.view.units.iter().filter(|u| u.owner == self.player) {
+            let Some(Task::Work { building, .. }) = unit.task else {
+                continue;
+            };
+            // Already taken off this workplace earlier in the turn.
+            if self.crew_of(building) == 0 {
                 continue;
             }
-            let count = on(resource);
-            if wanted.is_none_or(|(_, best_count, best_weight)| {
-                count * best_weight < best_count * weight
+            let Some(resource) = self
+                .view
+                .buildings
+                .iter()
+                .find(|b| b.id == building)
+                .and_then(|b| self.def(b.building_type))
+                .and_then(|def| def.work)
+                .map(|work| work.resource)
+            else {
+                continue;
+            };
+            let (count, weight) = (self.workforce(resource), weight_of(resource));
+            // Most workers for its weight; on a tie the later citizen.
+            if spare.is_none_or(|(.., best_count, best_weight)| {
+                count * best_weight >= best_count * weight
             }) {
-                wanted = Some((resource, count, weight));
+                spare = Some((unit.id, building, count, weight));
             }
         }
-        let Some((resource, ..)) = wanted else {
-            break;
-        };
-
-        // The nearest open node of that resource; ties keep the lowest id.
-        let mut nearest: Option<(&NodeView, f32)> = None;
-        for node in nodes
-            .iter()
-            .filter(|node| node.resource_type == resource && open(node))
-        {
-            let (dx, dz) = (node.x - home.x, node.z - home.z);
-            let distance = dx * dx + dz * dz;
-            if nearest.is_none_or(|(_, best)| distance < best) {
-                nearest = Some((node, distance));
-            }
+        let (citizen, building, ..) = spare?;
+        if let Some(crew) = self.crew.get_mut(&building) {
+            *crew -= 1;
         }
-        let Some((node, _)) = nearest else {
-            break;
-        };
-
-        *workers.entry(node.id).or_default() += 1;
-        commands.push(GameCommand::Gather {
-            entities: vec![citizen],
-            node: node.id,
-        });
+        Some(citizen)
     }
+
+    /// Give each idle citizen a job on the resource the workforce is
+    /// shortest of: a free slot in a workplace, a place on a workplace being
+    /// built, or a new workplace to build.
+    fn employ_idle_citizens(&mut self) {
+        for citizen in std::mem::take(&mut self.idle) {
+            if !self.employ(citizen) {
+                self.idle.push(citizen);
+            }
+        }
+    }
+
+    fn employ(&mut self, citizen: EntityId) -> bool {
+        // Resources from the shortest-staffed for its weight to the best.
+        // Compared by cross-multiplying, so no division; the sort is stable,
+        // so ties keep the order of `WORK_WEIGHTS`.
+        let mut needs: Vec<(ResourceType, u32, u32)> = WORK_WEIGHTS
+            .iter()
+            .map(|&(resource, weight)| (resource, self.workforce(resource), weight))
+            .collect();
+        needs.sort_by(|a, b| (a.1 * b.2).cmp(&(b.1 * a.2)));
+
+        for (resource, ..) in needs {
+            let Some(def) = self.workplace_for(resource) else {
+                continue;
+            };
+            let slots = def.work.map_or(0, |work| work.slots);
+
+            // A finished workplace with a free slot, or one under
+            // construction whose builders will not fill it.
+            let open = self
+                .own_buildings()
+                .find(|b| b.building_type == def.building_type && self.crew_of(b.id) < slots)
+                .map(|b| b.id);
+            if let Some(building) = open {
+                *self.crew.entry(building).or_default() += 1;
+                self.commands.push(GameCommand::Work {
+                    entities: vec![citizen],
+                    building,
+                });
+                return true;
+            }
+
+            // A foundation laid earlier this turn for the same resource.
+            let joinable = self
+                .laid
+                .iter_mut()
+                .find(|laid| laid.resource == Some(resource) && laid.open_slots > 0);
+            if let Some(laid) = joinable {
+                laid.open_slots -= 1;
+                if let GameCommand::Build { builders, .. } = &mut self.commands[laid.command] {
+                    builders.push(citizen);
+                }
+                return true;
+            }
+
+            // A new workplace.
+            if self.lay(def, vec![citizen]) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Order a foundation for `def` with `builders`, if it can be paid for
+    /// and there is a site for it.
+    fn lay(&mut self, def: &'a BuildingDef, builders: Vec<EntityId>) -> bool {
+        if !self.budget.can_afford(&def.cost) {
+            return false;
+        }
+        let Some((tile_x, tile_z)) = self.find_site(def) else {
+            return false;
+        };
+        self.budget.subtract(&def.cost);
+        let slots = def.work.map_or(0, |work| work.slots);
+        self.laid.push(Foundation {
+            command: self.commands.len(),
+            resource: def.work.map(|work| work.resource),
+            open_slots: slots.saturating_sub(builders.len() as u32),
+            ground: Occupant {
+                x: tile_x as f32,
+                z: tile_z as f32,
+                size: def.footprint,
+                kind: OccupantKind::Building(def.building_type),
+            },
+        });
+        self.commands.push(GameCommand::Build {
+            builders,
+            building_type: def.building_type,
+            tile_x,
+            tile_z,
+        });
+        true
+    }
+
+    /// Walk soldiers that are standing around to their muster posts: rows of
+    /// five below the first town center.
+    fn muster_soldiers(&mut self) {
+        let Some(home) = self.towns().next() else {
+            return;
+        };
+        let soldiers = self
+            .view
+            .units
+            .iter()
+            .filter(|unit| unit.owner == self.player && unit.unit_type == UnitType::Soldier);
+        for (index, soldier) in soldiers.enumerate() {
+            if soldier.moving {
+                continue;
+            }
+            let (post_x, post_z) = muster_post(home, index);
+            let Some((x, z)) = self.rules.map.nearest_land(post_x, post_z, 4) else {
+                continue;
+            };
+            if shared::distance(soldier.x, soldier.z, x, z) > MUSTER_SLACK {
+                self.commands.push(GameCommand::Move {
+                    entities: vec![soldier.id],
+                    target_x: x,
+                    target_z: z,
+                });
+            }
+        }
+    }
+
+    /// Units of a type, alive or in a queue.
+    fn count_units(&self, unit_type: UnitType) -> u32 {
+        let alive = self
+            .view
+            .units
+            .iter()
+            .filter(|unit| unit.owner == self.player && unit.unit_type == unit_type)
+            .count();
+        let queued = self
+            .own_buildings()
+            .flat_map(|building| building.queue.iter())
+            .filter(|(kind, _)| *kind == QueueKind::Unit(unit_type))
+            .count();
+        (alive + queued) as u32
+    }
+
+    /// Population in use, counting units still in a queue, as the command
+    /// processor does.
+    fn committed_population(&self) -> u32 {
+        self.state.population
+            + self
+                .own_buildings()
+                .flat_map(|building| building.queue.iter())
+                .map(|(_, population)| population)
+                .sum::<u32>()
+    }
+
+    /// Queue one `unit_type` if the profile wants more, a building that
+    /// trains it is free, and there is food and room for it. One at a time
+    /// per building, so resources are not tied up in a queue.
+    fn train(&mut self, unit_type: UnitType, target: u32) -> bool {
+        if self.count_units(unit_type) >= target {
+            return false;
+        }
+        let Some(def) = self.rules.data.unit_defs.for_type(unit_type) else {
+            return false;
+        };
+        let cost: ResourceBundle = def.cost.clone().into();
+        if !self.budget.can_afford(&cost)
+            || self.committed_population() + def.population > self.state.population_cap
+        {
+            return false;
+        }
+        let trainer = self.own_buildings().find(|building| {
+            !building.under_construction
+                && building.queue.is_empty()
+                && !building.queue_full
+                && self
+                    .def(building.building_type)
+                    .is_some_and(|def| def.trains.contains(&unit_type))
+        });
+        let Some(trainer) = trainer else {
+            return false;
+        };
+        self.budget.subtract(&cost);
+        self.commands.push(GameCommand::QueueUnit {
+            building: trainer.id,
+            unit_type,
+        });
+        true
+    }
+
+    /// Lay a building that is not a workplace, taking a citizen to build it.
+    fn construct(&mut self, building_type: BuildingType) -> bool {
+        let Some(def) = self.def(building_type) else {
+            return false;
+        };
+        // Check everything else first: a citizen is only taken off work for
+        // a building that will really be laid.
+        if !self.budget.can_afford(&def.cost) || self.find_site(def).is_none() {
+            return false;
+        }
+        let Some(builder) = self.take_builder() else {
+            return false;
+        };
+        self.lay(def, vec![builder])
+    }
+
+    /// Spend on at most one more thing: citizens first, then a
+    /// barracks once the economy is staffed, then soldiers, then (for
+    /// profiles that expand) another town center when population runs out.
+    fn spend(&mut self) {
+        let citizens = self.profile.citizens;
+        if self.train(UnitType::Citizen, citizens) {
+            return;
+        }
+        if self.count_units(UnitType::Citizen) < citizens {
+            // Still growing the economy: keep wood for its workplaces.
+            return;
+        }
+        let has = |turn: &Self, building_type: BuildingType| {
+            turn.own_buildings()
+                .any(|b| b.building_type == building_type)
+        };
+        if !has(self, BuildingType::Barracks) {
+            self.construct(BuildingType::Barracks);
+            return;
+        }
+        let soldiers = self.profile.soldiers;
+        if self.train(UnitType::Soldier, soldiers) {
+            return;
+        }
+        let wants_more = self.count_units(UnitType::Soldier) < soldiers;
+        let growing = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
+        if self.profile.expands
+            && wants_more
+            && !growing
+            && self.committed_population() >= self.state.population_cap
+        {
+            self.construct(BuildingType::TownCenter);
+        }
+    }
+
+    /// The clear site for `def` nearest a town center, oldest town first.
+    fn find_site(&self, def: &BuildingDef) -> Option<(i32, i32)> {
+        let towns: Vec<&BuildingView> = self.towns().collect();
+        // Everything that could be in the way or count for a placement rule.
+        let near_a_town = |x: f32, z: f32| {
+            towns
+                .iter()
+                .any(|town| shared::distance(x, z, town.x, town.z) <= (SITE_REACH + 8) as f32)
+        };
+        let occupants: Vec<Occupant> = self
+            .view
+            .buildings
+            .iter()
+            .filter(|b| near_a_town(b.x, b.z))
+            .map(|b| Occupant {
+                x: b.x,
+                z: b.z,
+                size: b.footprint,
+                kind: OccupantKind::Building(b.building_type),
+            })
+            .chain(
+                self.view
+                    .nodes
+                    .iter()
+                    .filter(|node| near_a_town(node.x, node.z))
+                    .map(|node| Occupant {
+                        x: node.x,
+                        z: node.z,
+                        size: 1,
+                        kind: OccupantKind::Resource(node.resource_type),
+                    }),
+            )
+            .chain(self.laid.iter().map(|laid| laid.ground))
+            .collect();
+        let free_standing = def.placement == Placement::Anywhere;
+
+        for town in towns {
+            let (home_x, home_z) = ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
+            for (dx, dz) in site_offsets() {
+                if free_standing {
+                    // On the grid, off the lane below the town center where
+                    // units appear and soldiers muster, and clear of the
+                    // resources.
+                    let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
+                    if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
+                        continue;
+                    }
+                }
+                let (x, z) = (home_x + dx, home_z + dz);
+                if free_standing
+                    && occupants.iter().any(|o| {
+                        matches!(o.kind, OccupantKind::Resource(_))
+                            && shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
+                    })
+                {
+                    continue;
+                }
+                let clear = check_site(
+                    self.rules.map,
+                    self.rules.territory,
+                    self.player,
+                    def,
+                    x,
+                    z,
+                    &occupants,
+                );
+                if clear.is_ok() {
+                    return Some((x, z));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn weight_of(resource: ResourceType) -> u32 {
+    WORK_WEIGHTS
+        .iter()
+        .find(|(r, _)| *r == resource)
+        .map_or(1, |(_, weight)| *weight)
+}
+
+/// Tile offsets around a town center, nearest first. Equal distances are
+/// ordered by row then column, so the order is the same everywhere.
+fn site_offsets() -> Vec<(i32, i32)> {
+    let mut offsets: Vec<(i32, i32)> = (-SITE_REACH..=SITE_REACH)
+        .flat_map(|dz| (-SITE_REACH..=SITE_REACH).map(move |dx| (dx, dz)))
+        .collect();
+    offsets.sort_by_key(|&(dx, dz)| (dx * dx + dz * dz, dz, dx));
+    offsets
 }
 
 /// Where the `index`-th soldier waits: rows of five below the town center.
@@ -416,266 +849,193 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
     (home.x - 4.0 + column * 2.0, home.z + 8.0 + row * 2.0)
 }
 
-/// Walk soldiers that are standing around to their muster posts.
-fn muster_soldiers(
-    player: PlayerId,
-    home: &BuildingView,
-    view: &WorldView,
-    map: &GameMap,
-    commands: &mut Vec<GameCommand>,
-) {
-    let soldiers = view
-        .units
-        .iter()
-        .filter(|unit| unit.owner == player && unit.unit_type == UnitType::Soldier);
-    for (index, soldier) in soldiers.enumerate() {
-        if soldier.moving {
-            continue;
-        }
-        let (post_x, post_z) = muster_post(home, index);
-        let Some((x, z)) = map.nearest_land(post_x, post_z, 4) else {
-            continue;
-        };
-        let (dx, dz) = (soldier.x - x, soldier.z - z);
-        if dx * dx + dz * dz > MUSTER_SLACK * MUSTER_SLACK {
-            commands.push(GameCommand::Move {
-                entities: vec![soldier.id],
-                target_x: x,
-                target_z: z,
-            });
-        }
-    }
-}
-
-/// The one thing to pay for now, if anything: a citizen, then a barracks,
-/// then a soldier, then (for profiles that expand) another town center.
-fn spend(
-    player: PlayerId,
-    profile: &AiProfile,
-    state: &PlayerState,
-    home: &BuildingView,
-    view: &WorldView,
-    game_data: &GameData,
-    map: &GameMap,
-) -> Option<GameCommand> {
-    let own_buildings = || view.buildings.iter().filter(|b| b.owner == player);
-    let count_units = |unit_type: UnitType| {
-        let alive = view
-            .units
-            .iter()
-            .filter(|unit| unit.owner == player && unit.unit_type == unit_type)
-            .count();
-        let queued = own_buildings()
-            .flat_map(|building| building.queue.iter())
-            .filter(|(queued, _)| *queued == unit_type)
-            .count();
-        (alive + queued) as u32
-    };
-    // Population in use, counting units still in a queue, as the command
-    // processor does.
-    let committed: u32 = state.population
-        + own_buildings()
-            .flat_map(|building| building.queue.iter())
-            .map(|(_, population)| population)
-            .sum::<u32>();
-
-    // Train one unit at a time per building, so resources are not tied up in
-    // a queue while something else is needed.
-    let train = |unit_type: UnitType, at: BuildingType, target: u32| -> Option<GameCommand> {
-        if count_units(unit_type) >= target {
-            return None;
-        }
-        let def = game_data.unit_defs.for_type(unit_type)?;
-        let cost: ResourceBundle = def.cost.clone().into();
-        if !state.can_afford(&cost) || committed + def.population > state.population_cap {
-            return None;
-        }
-        let building = own_buildings().find(|building| {
-            building.building_type == at && building.queue.is_empty() && !building.queue_full
-        })?;
-        Some(GameCommand::QueueUnit {
-            building: building.id,
-            unit_type,
-        })
-    };
-    let build = |building_type: BuildingType, rings: std::ops::RangeInclusive<i32>| {
-        if !state.can_afford(&building_type.cost()) {
-            return None;
-        }
-        let (tile_x, tile_z) = find_site(map, building_type, home, view, rings)?;
-        // The sim does not send a builder yet; name a citizen anyway.
-        let builder = view
-            .units
-            .iter()
-            .find(|unit| unit.owner == player && unit.unit_type == UnitType::Citizen)
-            .map_or(EntityId::INVALID, |unit| unit.id);
-        Some(GameCommand::Build {
-            builder,
-            building_type,
-            tile_x,
-            tile_z,
-        })
-    };
-
-    if let Some(command) = train(
-        UnitType::Citizen,
-        BuildingType::TownCenter,
-        profile.citizens,
-    ) {
-        return Some(command);
-    }
-    let has_barracks = own_buildings().any(|b| b.building_type == BuildingType::Barracks);
-    if !has_barracks {
-        // Nothing else is worth buying before the barracks stands.
-        return build(BuildingType::Barracks, BARRACKS_RINGS);
-    }
-    if let Some(command) = train(UnitType::Soldier, BuildingType::Barracks, profile.soldiers) {
-        return Some(command);
-    }
-    let wants_more = count_units(UnitType::Citizen) < profile.citizens
-        || count_units(UnitType::Soldier) < profile.soldiers;
-    if profile.expands && wants_more && committed >= state.population_cap {
-        return build(BuildingType::TownCenter, EXPANSION_RINGS);
-    }
-    None
-}
-
-/// The first clear site for `building` around the town center, trying the
-/// eight compass points of each ring from the innermost out.
-fn find_site(
-    map: &GameMap,
-    building: BuildingType,
-    home: &BuildingView,
-    view: &WorldView,
-    rings: std::ops::RangeInclusive<i32>,
-) -> Option<(i32, i32)> {
-    /// North-east first, so buildings stay off the lane below the town
-    /// center where units appear and soldiers muster.
-    const DIRECTIONS: [(i32, i32); 8] = [
-        (1, -1),
-        (-1, -1),
-        (1, 0),
-        (-1, 0),
-        (0, -1),
-        (1, 1),
-        (-1, 1),
-        (0, 1),
-    ];
-    let obstacles = || {
-        let buildings = view.buildings.iter().map(|b| Obstacle {
-            x: b.x,
-            z: b.z,
-            size: b.building_type.footprint(),
-        });
-        let nodes = view.nodes.iter().map(|node| Obstacle {
-            x: node.x,
-            z: node.z,
-            size: 1,
-        });
-        buildings.chain(nodes)
-    };
-    let (home_x, home_z) = ((home.x + 0.5).floor() as i32, (home.z + 0.5).floor() as i32);
-    for ring in rings {
-        for (dx, dz) in DIRECTIONS {
-            let (x, z) = (home_x + dx * ring, home_z + dz * ring);
-            if check_site(map, building, x, z, obstacles()).is_ok() {
-                return Some((x, z));
-            }
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::MapKind;
+    use shared::{Claim, MapKind};
 
     const ME: PlayerId = PlayerId(2);
 
-    fn town_center() -> BuildingView {
-        BuildingView {
-            id: EntityId(1),
-            owner: ME,
-            x: 0.0,
-            z: 0.0,
-            building_type: BuildingType::TownCenter,
-            queue: Vec::new(),
-            queue_full: false,
+    /// A town at the origin of an open map, with its borders, and whatever
+    /// the test adds to it.
+    struct Table {
+        data: GameData,
+        map: GameMap,
+        territory: Territory,
+        view: WorldView,
+        state: PlayerState,
+        next_id: u64,
+    }
+
+    impl Table {
+        fn new() -> Self {
+            let map = GameMap::generate(MapKind::Open, 1, 64);
+            let territory = Territory::compute(
+                map.half(),
+                &[Claim {
+                    id: 1,
+                    owner: ME,
+                    x: 0.0,
+                    z: 0.0,
+                }],
+            );
+            let mut state = PlayerState::new(ME);
+            state.resources = ResourceBundle::new(0, 0, 0);
+            state.population_cap = 10;
+            let mut table = Self {
+                data: GameData::default(),
+                map,
+                territory,
+                view: WorldView::default(),
+                state,
+                next_id: 0,
+            };
+            table.building(BuildingType::TownCenter, (0.0, 0.0), false);
+            // A forest and a stone deposit inside the borders.
+            for (x, z) in [(-9.0, -8.0), (-8.0, -9.0), (-10.0, -7.0), (-8.0, -7.0)] {
+                table.node(ResourceType::Wood, x, z);
+            }
+            table.node(ResourceType::Stone, 10.0, 7.0);
+            table
+        }
+
+        fn id(&mut self) -> EntityId {
+            self.next_id += 1;
+            EntityId(self.next_id)
+        }
+
+        fn node(&mut self, resource_type: ResourceType, x: f32, z: f32) {
+            let id = self.id();
+            self.view.nodes.push(NodeView {
+                id,
+                x,
+                z,
+                resource_type,
+            });
+        }
+
+        fn building(&mut self, kind: BuildingType, at: (f32, f32), site: bool) -> EntityId {
+            let id = self.id();
+            let footprint = self.data.building_defs.for_type(kind).unwrap().footprint;
+            self.view.buildings.push(BuildingView {
+                id,
+                owner: ME,
+                x: at.0,
+                z: at.1,
+                building_type: kind,
+                footprint,
+                under_construction: site,
+                queue: Vec::new(),
+                queue_full: false,
+            });
+            id
+        }
+
+        fn unit(&mut self, unit_type: UnitType, task: Option<Task>) -> EntityId {
+            let id = self.id();
+            self.view.units.push(UnitView {
+                id,
+                owner: ME,
+                x: 0.0,
+                z: 4.0,
+                unit_type,
+                task,
+                moving: false,
+            });
+            self.state.population += 1;
+            id
+        }
+
+        fn citizen(&mut self, task: Task) -> EntityId {
+            self.unit(UnitType::Citizen, Some(task))
+        }
+
+        fn worker(&mut self, building: EntityId, slot: u32) -> EntityId {
+            self.citizen(Task::Work { building, slot })
+        }
+
+        fn resources(&mut self, food: u32, wood: u32, stone: u32) {
+            self.state.resources = ResourceBundle::new(food, wood, stone);
+        }
+
+        fn decide(&self, difficulty: AiDifficulty) -> Vec<GameCommand> {
+            decide(
+                ME,
+                &AiProfile::for_difficulty(difficulty),
+                &self.state,
+                &self.view,
+                &Rules {
+                    data: &self.data,
+                    map: &self.map,
+                    territory: &self.territory,
+                },
+            )
+        }
+
+        fn occupants(&self) -> Vec<Occupant> {
+            let buildings = self.view.buildings.iter().map(|b| Occupant {
+                x: b.x,
+                z: b.z,
+                size: b.footprint,
+                kind: OccupantKind::Building(b.building_type),
+            });
+            let nodes = self.view.nodes.iter().map(|n| Occupant {
+                x: n.x,
+                z: n.z,
+                size: 1,
+                kind: OccupantKind::Resource(n.resource_type),
+            });
+            buildings.chain(nodes).collect()
+        }
+
+        /// The foundations in `commands`, each checked against the sim's own
+        /// placement rules.
+        fn foundations(&self, commands: &[GameCommand]) -> Vec<(BuildingType, Vec<EntityId>)> {
+            commands
+                .iter()
+                .filter_map(|command| match command {
+                    GameCommand::Build {
+                        builders,
+                        building_type,
+                        tile_x,
+                        tile_z,
+                    } => {
+                        let def = self.data.building_defs.for_type(*building_type).unwrap();
+                        assert_eq!(
+                            check_site(
+                                &self.map,
+                                &self.territory,
+                                ME,
+                                def,
+                                *tile_x,
+                                *tile_z,
+                                &self.occupants()
+                            ),
+                            Ok(()),
+                            "{building_type:?} at ({tile_x}, {tile_z})"
+                        );
+                        Some((*building_type, builders.clone()))
+                    }
+                    _ => None,
+                })
+                .collect()
         }
     }
 
-    fn citizen(id: u64, node: Option<u64>) -> UnitView {
-        UnitView {
-            id: EntityId(id),
-            owner: ME,
-            x: 0.0,
-            z: 4.0,
-            unit_type: UnitType::Citizen,
-            gathering: Some((node.map(EntityId), 0)),
-            moving: false,
-        }
-    }
-
-    fn node(id: u64, resource_type: ResourceType, x: f32) -> NodeView {
-        NodeView {
-            id: EntityId(id),
-            x,
-            z: 6.0,
-            resource_type,
-            depleted: false,
-            max_gatherers: 4,
-        }
-    }
-
-    fn base(citizens: u64) -> WorldView {
-        WorldView {
-            units: (0..citizens).map(|i| citizen(10 + i, None)).collect(),
-            buildings: vec![town_center()],
-            nodes: vec![
-                node(2, ResourceType::Food, 8.0),
-                node(3, ResourceType::Wood, -8.0),
-                node(4, ResourceType::Gold, -10.0),
-                node(5, ResourceType::Stone, 10.0),
-            ],
-        }
-    }
-
-    fn player(food: u32, wood: u32, gold: u32, stone: u32, population: u32) -> PlayerState {
-        let mut state = PlayerState::new(ME);
-        state.resources = ResourceBundle::new(food, wood, gold, stone);
-        state.population = population;
-        state.population_cap = 10;
-        state
-    }
-
-    fn open_map() -> GameMap {
-        GameMap::generate(MapKind::Open, 1, 64)
-    }
-
-    fn decide_with(
-        profile: AiDifficulty,
-        state: &PlayerState,
-        view: &WorldView,
-    ) -> Vec<GameCommand> {
-        decide(
-            ME,
-            &AiProfile::for_difficulty(profile),
-            state,
-            view,
-            &GameData::default(),
-            &open_map(),
-        )
-    }
-
-    fn gather_orders(commands: &[GameCommand]) -> Vec<(u64, u64)> {
+    fn work_orders(commands: &[GameCommand]) -> Vec<(EntityId, EntityId)> {
         commands
             .iter()
             .filter_map(|command| match command {
-                GameCommand::Gather { entities, node } => Some((entities[0].0, node.0)),
+                GameCommand::Work { entities, building } => Some((entities[0], *building)),
                 _ => None,
             })
             .collect()
+    }
+
+    fn trains(commands: &[GameCommand], wanted: UnitType) -> bool {
+        commands.iter().any(|command| {
+            matches!(command, GameCommand::QueueUnit { unit_type, .. } if *unit_type == wanted)
+        })
     }
 
     #[test]
@@ -689,164 +1049,246 @@ mod tests {
     }
 
     #[test]
-    fn idle_citizens_are_spread_over_the_resources() {
-        let view = base(7);
-        let state = player(0, 0, 0, 0, 7);
-        let orders = gather_orders(&decide_with(AiDifficulty::Medium, &state, &view));
-        // Food, wood, gold and stone first, then the heavier weights again.
+    fn the_first_citizens_start_a_workplace_for_each_resource() {
+        let mut table = Table::new();
+        table.resources(0, 300, 0);
+        let crew: Vec<EntityId> = (0..3).map(|_| table.citizen(Task::Idle)).collect();
+
+        let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(
-            orders,
+            table.foundations(&commands),
             vec![
-                (10, 2),
-                (11, 3),
-                (12, 4),
-                (13, 5),
-                (14, 2),
-                (15, 3),
-                (16, 2)
+                (BuildingType::Farm, vec![crew[0]]),
+                (BuildingType::LumberCamp, vec![crew[1]]),
+                (BuildingType::Mine, vec![crew[2]]),
+            ]
+        );
+        assert!(work_orders(&commands).is_empty());
+
+        // Foundations laid in one turn leave each other room.
+        let sites: Vec<(f32, f32)> = commands
+            .iter()
+            .filter_map(|command| match command {
+                GameCommand::Build { tile_x, tile_z, .. } => Some((*tile_x as f32, *tile_z as f32)),
+                _ => None,
+            })
+            .collect();
+        for (i, a) in sites.iter().enumerate() {
+            for b in &sites[..i] {
+                // Every workplace is two tiles across.
+                assert!((a.0 - b.0).abs() >= 2.0 || (a.1 - b.1).abs() >= 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn foundations_stop_when_the_wood_runs_out() {
+        let mut table = Table::new();
+        // Enough for a farm and a lumber camp, not for the mine as well.
+        table.resources(0, 150, 0);
+        let crew: Vec<EntityId> = (0..3).map(|_| table.citizen(Task::Idle)).collect();
+        let commands = table.decide(AiDifficulty::Medium);
+        // The third citizen joins the farm, which has a second slot.
+        assert_eq!(
+            table.foundations(&commands),
+            vec![
+                (BuildingType::Farm, vec![crew[0], crew[2]]),
+                (BuildingType::LumberCamp, vec![crew[1]]),
             ]
         );
     }
 
     #[test]
-    fn busy_and_loaded_citizens_are_left_alone() {
-        let mut view = base(3);
-        view.units[0].gathering = Some((Some(EntityId(3)), 0));
-        view.units[1].gathering = Some((None, 6));
-        let state = player(0, 0, 0, 0, 3);
-        let orders = gather_orders(&decide_with(AiDifficulty::Medium, &state, &view));
-        // Only the third citizen is free; wood already has a worker.
-        assert_eq!(orders, vec![(12, 2)]);
+    fn each_resource_gets_its_workplace_in_turn() {
+        let mut table = Table::new();
+        table.resources(0, 300, 0);
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        table.worker(farm, 0);
+        table.worker(farm, 1);
+        let third = table.citizen(Task::Idle);
+
+        // Wood is next, and a lumber camp must stand by the forest.
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(
+            table.foundations(&commands),
+            vec![(BuildingType::LumberCamp, vec![third])]
+        );
+
+        // With wood staffed too, the next citizen goes to stone: a mine by
+        // the deposit.
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        table.view.units.last_mut().unwrap().task = Some(Task::Work {
+            building: camp,
+            slot: 0,
+        });
+        let fourth = table.citizen(Task::Idle);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(
+            table.foundations(&commands),
+            vec![(BuildingType::Mine, vec![fourth])]
+        );
     }
 
     #[test]
-    fn depleted_full_and_distant_nodes_are_skipped() {
-        let mut view = base(1);
-        view.nodes[0].depleted = true;
-        view.nodes[1].max_gatherers = 0;
-        view.nodes[2].x = HOME_RANGE + 50.0;
-        let state = player(0, 0, 0, 0, 1);
-        let orders = gather_orders(&decide_with(AiDifficulty::Medium, &state, &view));
-        assert_eq!(orders, vec![(10, 5)]);
+    fn idle_citizens_take_free_slots_before_anything_new_is_built() {
+        let mut table = Table::new();
+        table.resources(0, 300, 0);
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        let mine = table.building(BuildingType::Mine, (8.0, 6.0), false);
+        table.worker(farm, 0);
+        table.worker(farm, 1);
+        table.worker(camp, 0);
+        table.worker(mine, 0);
+        let idle = table.citizen(Task::Idle);
 
-        view.nodes[3].depleted = true;
-        assert!(gather_orders(&decide_with(AiDifficulty::Medium, &state, &view)).is_empty());
+        // Food is shortest for its weight but the farm is full; wood is next
+        // and the camp has room.
+        let commands = table.decide(AiDifficulty::Easy);
+        assert_eq!(work_orders(&commands), vec![(idle, camp)]);
+        assert!(table.foundations(&commands).is_empty());
+    }
+
+    #[test]
+    fn a_citizen_joins_a_workplace_under_construction() {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), true);
+        table.citizen(Task::Build(farm));
+        let idle = table.citizen(Task::Idle);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(work_orders(&commands), vec![(idle, farm)]);
+    }
+
+    #[test]
+    fn without_wood_idle_citizens_take_what_work_there_is() {
+        let mut table = Table::new();
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        let idle = table.citizen(Task::Idle);
+        // No wood for a farm, so the citizen cuts some.
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(work_orders(&commands), vec![(idle, camp)]);
+    }
+
+    #[test]
+    fn an_abandoned_site_gets_a_builder_back() {
+        let mut table = Table::new();
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
+        let worker = table.worker(camp, 0);
+        // Nobody is idle, so the worker is taken off the camp.
+        let commands = table.decide(AiDifficulty::Easy);
+        assert_eq!(work_orders(&commands), vec![(worker, barracks)]);
     }
 
     #[test]
     fn trains_citizens_until_the_profile_is_met() {
-        let state = player(500, 0, 0, 0, 3);
-        let mut view = base(3);
-        let commands = decide_with(AiDifficulty::Easy, &state, &view);
-        assert!(commands.iter().any(|command| matches!(
-            command,
-            GameCommand::QueueUnit {
-                unit_type: UnitType::Citizen,
-                ..
-            }
-        )));
+        let mut table = Table::new();
+        table.resources(500, 0, 0);
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        table.worker(farm, 0);
+        table.worker(farm, 1);
+        assert!(trains(&table.decide(AiDifficulty::Easy), UnitType::Citizen));
 
-        // One in the queue counts towards the target of four, and the town
+        // Easy wants four. Two alive and two queued is enough, and the town
         // center is busy anyway.
-        view.buildings[0].queue.push((UnitType::Citizen, 1));
-        let commands = decide_with(AiDifficulty::Easy, &state, &view);
-        assert!(!commands
-            .iter()
-            .any(|command| matches!(command, GameCommand::QueueUnit { .. })));
+        table.view.buildings[0].queue = vec![
+            (QueueKind::Unit(UnitType::Citizen), 1),
+            (QueueKind::Unit(UnitType::Citizen), 1),
+        ];
+        assert!(!trains(
+            &table.decide(AiDifficulty::Easy),
+            UnitType::Citizen
+        ));
     }
 
     #[test]
     fn does_not_train_past_the_population_cap_or_its_purse() {
-        let view = base(3);
-        let broke = player(10, 0, 0, 0, 3);
-        assert!(!decide_with(AiDifficulty::Hard, &broke, &view)
-            .iter()
-            .any(|command| matches!(command, GameCommand::QueueUnit { .. })));
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        table.worker(farm, 0);
+        table.resources(10, 0, 0);
+        assert!(!trains(
+            &table.decide(AiDifficulty::Hard),
+            UnitType::Citizen
+        ));
 
-        let full = player(500, 0, 0, 0, 10);
-        assert!(!decide_with(AiDifficulty::Hard, &full, &view)
-            .iter()
-            .any(|command| matches!(command, GameCommand::QueueUnit { .. })));
+        table.resources(500, 0, 0);
+        table.state.population = 10;
+        assert!(!trains(
+            &table.decide(AiDifficulty::Hard),
+            UnitType::Citizen
+        ));
+    }
+
+    /// A staffed economy with as many citizens as easy asks for.
+    fn settled() -> (Table, EntityId, EntityId) {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        table.worker(farm, 0);
+        table.worker(farm, 1);
+        table.worker(camp, 0);
+        let last = table.worker(camp, 1);
+        (table, camp, last)
     }
 
     #[test]
-    fn builds_a_barracks_on_a_clear_site_then_trains_soldiers() {
-        let mut view = base(4);
-        // Easy wants four citizens, so the next purchase is the barracks.
-        let state = player(500, 500, 500, 500, 4);
-        let commands = decide_with(AiDifficulty::Easy, &state, &view);
-        let site = commands
-            .iter()
-            .find_map(|command| match command {
-                GameCommand::Build {
-                    building_type: BuildingType::Barracks,
-                    tile_x,
-                    tile_z,
-                    ..
-                } => Some((*tile_x, *tile_z)),
-                _ => None,
-            })
-            .expect("a barracks should be ordered");
-        let obstacles = view.buildings.iter().map(|b| Obstacle {
-            x: b.x,
-            z: b.z,
-            size: b.building_type.footprint(),
-        });
+    fn builds_a_barracks_once_the_economy_is_staffed_then_trains_soldiers() {
+        let (mut table, _, last) = settled();
+        table.resources(500, 500, 500);
+        // Everyone is at work, so the newest wood cutter builds it: wood has
+        // the most workers for its weight.
+        let commands = table.decide(AiDifficulty::Easy);
         assert_eq!(
-            check_site(
-                &open_map(),
-                BuildingType::Barracks,
-                site.0,
-                site.1,
-                obstacles
-            ),
-            Ok(())
+            table.foundations(&commands),
+            vec![(BuildingType::Barracks, vec![last])]
         );
+        assert!(!trains(&commands, UnitType::Soldier));
 
-        view.buildings.push(BuildingView {
-            id: EntityId(50),
-            owner: ME,
-            x: site.0 as f32,
-            z: site.1 as f32,
-            building_type: BuildingType::Barracks,
-            queue: Vec::new(),
-            queue_full: false,
-        });
-        let commands = decide_with(AiDifficulty::Easy, &state, &view);
+        // Under construction it trains nothing, and no second one is laid.
+        let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
+        table.citizen(Task::Build(barracks));
+        table.state.population -= 1; // the builder is one of the four
+        table.view.units.remove(3);
+        let commands = table.decide(AiDifficulty::Easy);
+        assert!(table.foundations(&commands).is_empty());
+        assert!(!trains(&commands, UnitType::Soldier));
+
+        table.view.buildings.last_mut().unwrap().under_construction = false;
+        let commands = table.decide(AiDifficulty::Easy);
         assert!(commands.iter().any(|command| matches!(
             command,
-            GameCommand::QueueUnit {
-                building: EntityId(50),
-                unit_type: UnitType::Soldier,
-            }
+            GameCommand::QueueUnit { building, unit_type: UnitType::Soldier } if *building == barracks
         )));
     }
 
     #[test]
+    fn no_barracks_while_citizens_are_still_wanted() {
+        let (mut table, ..) = settled();
+        // Medium wants six citizens and has four, with no food to train more.
+        table.resources(0, 500, 500);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(table.foundations(&commands).is_empty());
+    }
+
+    #[test]
     fn only_hard_expands_when_out_of_population() {
-        let mut view = base(8);
-        view.buildings.push(BuildingView {
-            id: EntityId(50),
-            owner: ME,
-            x: 7.0,
-            z: -7.0,
-            building_type: BuildingType::Barracks,
-            queue: Vec::new(),
-            queue_full: false,
-        });
-        let state = player(1000, 1000, 1000, 1000, 10);
-        let expands = |difficulty| {
-            decide_with(difficulty, &state, &view)
+        let expands = |difficulty: AiDifficulty| {
+            let (mut table, camp, _) = settled();
+            let profile = AiProfile::for_difficulty(difficulty);
+            for slot in 2..profile.citizens.saturating_sub(2) {
+                table.worker(camp, slot);
+            }
+            table.building(BuildingType::Barracks, (6.0, -6.0), false);
+            while table.state.population < 10 {
+                table.unit(UnitType::Soldier, None);
+            }
+            table.resources(1000, 1000, 1000);
+            let commands = table.decide(difficulty);
+            table
+                .foundations(&commands)
                 .iter()
-                .any(|command| {
-                    matches!(
-                        command,
-                        GameCommand::Build {
-                            building_type: BuildingType::TownCenter,
-                            ..
-                        }
-                    )
-                })
+                .any(|(kind, _)| *kind == BuildingType::TownCenter)
         };
         assert!(expands(AiDifficulty::Hard));
         assert!(!expands(AiDifficulty::Medium));
@@ -854,53 +1296,47 @@ mod tests {
 
     #[test]
     fn idle_soldiers_walk_to_their_own_posts() {
-        let mut view = base(0);
-        for id in [20, 21] {
-            view.units.push(UnitView {
-                id: EntityId(id),
-                owner: ME,
-                x: 7.0,
-                z: -4.5,
-                unit_type: UnitType::Soldier,
-                gathering: None,
-                moving: false,
-            });
-        }
-        let state = player(0, 0, 0, 0, 2);
-        let posts: Vec<(u64, f32, f32)> = decide_with(AiDifficulty::Medium, &state, &view)
+        let mut table = Table::new();
+        let first = table.unit(UnitType::Soldier, None);
+        let second = table.unit(UnitType::Soldier, None);
+        let posts: Vec<(EntityId, f32, f32)> = table
+            .decide(AiDifficulty::Medium)
             .iter()
             .filter_map(|command| match command {
                 GameCommand::Move {
                     entities,
                     target_x,
                     target_z,
-                } => Some((entities[0].0, *target_x, *target_z)),
+                } => Some((entities[0], *target_x, *target_z)),
                 _ => None,
             })
             .collect();
-        assert_eq!(posts, vec![(20, -4.0, 8.0), (21, -2.0, 8.0)]);
+        assert_eq!(posts, vec![(first, -4.0, 8.0), (second, -2.0, 8.0)]);
 
         // Once there, or on the way, they get no more orders.
-        view.units[0].x = -4.0;
-        view.units[0].z = 8.0;
-        view.units[1].moving = true;
-        assert!(decide_with(AiDifficulty::Medium, &state, &view).is_empty());
+        table.view.units[0].x = -4.0;
+        table.view.units[0].z = 8.0;
+        table.view.units[1].moving = true;
+        assert!(table.decide(AiDifficulty::Medium).is_empty());
     }
 
     #[test]
-    fn a_player_without_a_town_center_does_nothing() {
-        let mut view = base(3);
-        view.buildings.clear();
-        let state = player(500, 500, 500, 500, 3);
-        assert!(decide_with(AiDifficulty::Hard, &state, &view).is_empty());
+    fn a_player_without_a_finished_town_center_does_nothing() {
+        let mut table = Table::new();
+        table.resources(500, 500, 500);
+        table.citizen(Task::Idle);
+        table.view.buildings[0].under_construction = true;
+        assert!(table.decide(AiDifficulty::Hard).is_empty());
     }
 
     #[test]
-    fn other_players_units_are_not_commanded() {
-        let mut view = base(2);
-        view.units[1].owner = PlayerId(3);
-        let state = player(0, 0, 0, 0, 1);
-        let orders = gather_orders(&decide_with(AiDifficulty::Medium, &state, &view));
-        assert_eq!(orders, vec![(10, 2)]);
+    fn other_players_units_and_buildings_are_not_used() {
+        let mut table = Table::new();
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        table.view.buildings.last_mut().unwrap().owner = PlayerId(3);
+        let theirs = table.citizen(Task::Idle);
+        table.view.units.last_mut().unwrap().owner = PlayerId(3);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(commands.is_empty(), "{commands:?} ({theirs:?}, {camp:?})");
     }
 }

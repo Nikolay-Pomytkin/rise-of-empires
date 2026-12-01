@@ -45,7 +45,7 @@
                 range: 1.0,
                 category: Infantry,
             ),
-            cost: (food: 40, wood: 0, gold: 25, stone: 0),
+            cost: (food: 40, wood: 0, stone: 0),
             train_time: 28,
             description: "Heavy infantry armed with spear and large shield. Excels in defensive formations.",
         ),
@@ -55,7 +55,7 @@
             id: "academy",
             name: "Academy",
             replaces: None,
-            cost: (food: 0, wood: 150, gold: 100, stone: 50),
+            cost: (food: 0, wood: 150, stone: 50),
             build_time: 60,
             description: "A center of learning that accelerates all research.",
             effects: [
@@ -65,7 +65,7 @@
     ],
     resource_bonuses: (
         gather_rate: {},
-        starting_resources: (food: 100, wood: 100, gold: 100, stone: 0),
+        starting_resources: (food: 100, wood: 100, stone: 0),
     ),
     tech_bonuses: (
         research_speed: 0.90,

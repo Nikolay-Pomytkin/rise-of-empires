@@ -1,9 +1,11 @@
 //! Snapshot generation system
 
 use bevy_ecs::prelude::*;
+use std::collections::BTreeMap;
+
 use shared::{
-    EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem,
-    ResourceType, StateHasher, WorldSnapshot,
+    CitizenActivity, CitizenState, EntityId, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot,
+    ProductionQueueState, QueueItem, ResourceType, StateHasher, WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -21,9 +23,10 @@ type HiddenState<'a> = (
     Option<&'a MoveTarget>,
     Option<&'a Velocity>,
     Option<&'a Unit>,
-    Option<&'a Gatherer>,
+    Option<&'a CitizenTask>,
     Option<&'a CombatStats>,
-    Option<&'a ResourceNode>,
+    Option<&'a UnderConstruction>,
+    Option<&'a Workplace>,
     Option<&'a ProductionQueue>,
 );
 
@@ -47,7 +50,7 @@ fn hidden_state_digest(
     rows.sort_by_key(|row| row.0.id);
 
     h.len(rows.len());
-    for (sim_entity, move_target, velocity, unit, gatherer, combat, node, queue) in rows {
+    for (sim_entity, move_target, velocity, unit, task, combat, site, workplace, queue) in rows {
         h.u64(sim_entity.id.0);
         h.option(move_target, |h, target| {
             h.f32(target.x);
@@ -59,11 +62,24 @@ fn hidden_state_digest(
             h.f32(velocity.z);
         });
         h.option(unit, |h, unit| h.f32(unit.move_speed));
-        h.option(gatherer, |h, gatherer| {
-            h.u8(gatherer.state as u8);
-            h.option(gatherer.drop_off_target, |h, id| h.u64(id.0));
-            h.f32(gatherer.gather_rate);
-            h.f32(gatherer.gather_accumulator);
+        h.option(task, |h, task| {
+            match task.task {
+                Task::Idle => h.u8(0),
+                Task::Build(site) => {
+                    h.u8(1);
+                    h.u64(site.0);
+                }
+                Task::Work { building, slot } => {
+                    h.u8(2);
+                    h.u64(building.0);
+                    h.u32(slot);
+                }
+            }
+            h.f32(task.goal.0);
+            h.f32(task.goal.1);
+            h.f32(task.facing.0);
+            h.f32(task.facing.1);
+            h.bool(task.arrived);
         });
         h.option(combat, |h, combat| {
             h.u32(combat.attack_damage);
@@ -72,19 +88,22 @@ fn hidden_state_digest(
             h.u32(combat.cooldown_remaining);
             h.u32(combat.armor);
         });
-        h.option(node, |h, node| {
-            h.u32(node.max_amount);
-            h.u32(node.max_gatherers);
-            h.u32(node.current_gatherers);
+        h.option(site, |h, site| {
+            h.u32(site.progress);
+            h.u32(site.total);
+        });
+        h.option(workplace, |h, workplace| {
+            h.u32(workplace.milli_per_tick);
+            h.u32(workplace.accumulator);
         });
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {
                 h.u32(item.cost.food);
                 h.u32(item.cost.wood);
-                h.u32(item.cost.gold);
                 h.u32(item.cost.stone);
                 h.u32(item.population);
+                h.u32(item.bonus_carry);
             }
         });
     }
@@ -101,7 +120,6 @@ fn hidden_state_digest(
         for resource in ResourceType::ALL {
             h.i32(mods.gather_rate_bonus.get(&resource).copied().unwrap_or(0));
         }
-        h.i32(mods.carry_capacity_bonus);
         h.i32(mods.build_speed_bonus);
         h.i32(mods.production_speed_bonus);
         h.i32(mods.unit_hp_bonus);
@@ -133,8 +151,10 @@ pub fn generate_snapshot(
         Option<&Unit>,
         Option<&Building>,
         Option<&ResourceNode>,
-        Option<&Gatherer>,
+        Option<&CitizenTask>,
         Option<&ProductionQueue>,
+        Option<&UnderConstruction>,
+        Option<&Workplace>,
     )>,
     hidden: Query<HiddenState>,
     rng: Res<SimRng>,
@@ -146,6 +166,18 @@ pub fn generate_snapshot(
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
 
+    // Citizens assigned to each workplace, working or on their way.
+    let mut workers: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for (.., task, _, _, _) in entities.iter() {
+        if let Some(CitizenTask {
+            task: Task::Work { building, .. },
+            ..
+        }) = task
+        {
+            *workers.entry(*building).or_default() += 1;
+        }
+    }
+
     // Collect entity snapshots
     for (
         sim_entity,
@@ -156,8 +188,10 @@ pub fn generate_snapshot(
         unit,
         building,
         resource_node,
-        gatherer,
+        task,
         queue,
+        site,
+        workplace,
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -177,31 +211,35 @@ pub fn generate_snapshot(
             owner: owner.map(|o| o.player_id),
             health: health.map(|h| (h.current, h.max)),
             selected_by: selected.map(|s| s.by_players.clone()).unwrap_or_default(),
-            gatherer_state: gatherer.map(|g| shared::GathererState {
-                target_node: g.target_node,
-                carrying: g.carrying_type,
-                carry_amount: g.carry_amount,
-                carry_capacity: g.carry_capacity,
-                activity: match g.state {
-                    GathererState::Idle => shared::GatherActivity::Idle,
-                    GathererState::MovingToNode => shared::GatherActivity::MovingToNode,
-                    GathererState::Gathering => shared::GatherActivity::Gathering,
-                    GathererState::ReturningToDropOff => shared::GatherActivity::Returning,
-                    GathererState::Depositing => shared::GatherActivity::Depositing,
+            citizen: task.map(|task| CitizenState {
+                activity: match (task.task, task.arrived) {
+                    (Task::Idle, _) => CitizenActivity::Idle,
+                    (Task::Build(_), false) => CitizenActivity::ToSite,
+                    (Task::Build(_), true) => CitizenActivity::Building,
+                    (Task::Work { .. }, false) => CitizenActivity::ToWork,
+                    (Task::Work { .. }, true) => CitizenActivity::Working,
                 },
+                building: task.building(),
+                facing: (task.arrived && task.building().is_some())
+                    .then_some([task.facing.0, task.facing.1]),
             }),
             production_queue: queue.map(|q| ProductionQueueState {
                 items: q
                     .items
                     .iter()
                     .map(|item| QueueItem {
-                        unit_type: item.unit_type,
+                        kind: item.kind.clone(),
                         ticks_remaining: item.ticks_remaining,
                         total_ticks: item.total_ticks,
                     })
                     .collect(),
             }),
-            resource_remaining: resource_node.map(|r| r.remaining),
+            construction: site.map(|site| site.fraction()),
+            workplace: workplace.map(|workplace| WorkplaceState {
+                resource: workplace.resource,
+                workers: workers.get(&sim_entity.id).copied().unwrap_or(0),
+                slots: workplace.slots,
+            }),
         };
 
         snapshot.entities.push(entity_snapshot);

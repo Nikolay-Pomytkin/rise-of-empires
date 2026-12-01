@@ -73,14 +73,29 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 - **Mouse near a screen edge**: pan (faster the closer to the edge)
 - **Minimap** (bottom centre): click or drag to move the camera, right click to move the selection
 
-Matches are played on a generated 513 × 513 tile "Continents" map: five or six large islands with sea between them. Units walk on land only; with no pathfinding yet, a unit ordered across water stops at the shore. Buildings go on dry land only, clear of other buildings and resources: the placement ghost turns red and says why when a spot is refused. Placed buildings go up instantly for now.
+Matches are played on a generated 513 × 513 tile "Continents" map: five or six large islands with sea between them. Units walk on land only; with no pathfinding yet, a unit ordered across water stops at the shore. 
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe`; buildings in `shared/src/placement.rs`). Ground you have seen stays explored, dimmed, and shows terrain and resources, but not enemy units or buildings. Ground you have never seen is black. The Debug window has a "Reveal map" switch.
+### Economy
+
+Citizens build everything and work in what they build:
+
+- **Building:** select citizens, pick a building from the command bar, and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
+- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. The placement ghost turns red and says why when a spot is refused.
+- **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
+  - **Farm** (anywhere): food, 2 workers.
+  - **Lumber Camp** (next to a forest): wood, 5 workers.
+  - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
+- **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
+- **Other buildings:** the Town Center trains citizens and the Barracks soldiers.
+- **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
+- **Stats** live in `assets/data/buildings.roe`.
+
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The Debug window has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
-- **Right click**: move, or gather when the cursor is on a resource
+- **Right click**: move; on one of your buildings, build it or work in it
 - **S**: stop
 - **Esc**: pause
 
@@ -128,7 +143,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. It uses no randomness.
 
-Each opponent starts with the same base as the player, at its own start position. It sends idle citizens to gather, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for; a hard opponent also builds a second town center. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for; a hard opponent also builds more town centers to raise its population cap. No level gets free resources.
 
 ## Adding content
 

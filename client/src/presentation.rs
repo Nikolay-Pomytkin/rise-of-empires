@@ -10,7 +10,7 @@ use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use shared::{
-    BuildingType, EntityId, EntitySnapshot, EntityType, GatherActivity, PlayerId, ResourceType,
+    BuildingType, CitizenActivity, EntityId, EntitySnapshot, EntityType, PlayerId, ResourceType,
     UnitType,
 };
 
@@ -94,9 +94,15 @@ struct VisualLink {
     root: Entity,
     ring: Entity,
     bar: Option<Entity>,
+    /// Scaffolding drawn in front of a building while it's being built.
+    scaffold: Option<Entity>,
     /// Height of the health bar above the ground point, in world px.
     bar_height: f32,
 }
+
+/// Construction scaffolding in front of an unfinished building.
+#[derive(Component)]
+pub(crate) struct Scaffold;
 
 #[derive(Resource, Default)]
 pub struct VisualMap {
@@ -185,6 +191,7 @@ fn teardown_match(
             With<SelectionRing>,
             With<HealthBar>,
             With<PlacementGhost>,
+            With<Scaffold>,
         )>,
     >,
 ) {
@@ -217,6 +224,15 @@ pub fn sync_presentation(
     mut bars: Query<
         (&HealthBar, &mut Transform, &mut Sprite, &mut Visibility),
         (Without<SimVisual>, Without<SelectionRing>),
+    >,
+    mut scaffolds: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<Scaffold>,
+            Without<SimVisual>,
+            Without<SelectionRing>,
+            Without<HealthBar>,
+        ),
     >,
 ) {
     let Some(current) = session.current.as_ref() else {
@@ -255,7 +271,15 @@ pub fn sync_presentation(
         };
 
         let Some(link) = map.entities.get(&entity.id).copied() else {
-            let link = spawn_visual(&mut commands, art.as_deref(), entity, shown, screen);
+            let tiles = match entity.entity_type {
+                EntityType::Building(building) => session
+                    .runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.building_def(building))
+                    .map(|def| def.footprint),
+                _ => None,
+            };
+            let link = spawn_visual(&mut commands, art.as_deref(), entity, shown, screen, tiles);
             if !revealed {
                 // Hidden from the first frame, so nothing flashes up in the fog.
                 commands.entity(link.root).insert(Visibility::Hidden);
@@ -274,7 +298,21 @@ pub fn sync_presentation(
             visual.revealed = revealed;
             visibility.set_if_neq(shown_if(revealed));
             if let (Some(mut citizen), Some(art)) = (citizen, art.as_deref()) {
-                animate_citizen(&mut citizen, &mut sprite, art, entity, current, shown, dt);
+                animate_citizen(&mut citizen, &mut sprite, art, entity, shown, dt);
+            }
+            // Unfinished buildings are faded, filling in as they go up.
+            if matches!(entity.entity_type, EntityType::Building(_)) {
+                let alpha = entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p);
+                let color = sprite.color.to_srgba();
+                if (color.alpha - alpha).abs() > 0.004 {
+                    sprite.color = Color::srgba(color.red, color.green, color.blue, alpha);
+                }
+            }
+        }
+        if let Some(scaffold) = link.scaffold {
+            if let Ok((mut transform, mut visibility)) = scaffolds.get_mut(scaffold) {
+                transform.translation = screen.extend(z + 0.0005);
+                visibility.set_if_neq(shown_if(revealed && entity.construction.is_some()));
             }
         }
         if let Ok((mut transform, mut visibility)) = rings.get_mut(link.ring) {
@@ -310,6 +348,9 @@ pub fn sync_presentation(
         if let Some(link) = map.entities.remove(&id) {
             commands.entity(link.root).despawn();
             commands.entity(link.ring).despawn();
+            if let Some(scaffold) = link.scaffold {
+                commands.entity(scaffold).despawn();
+            }
             if let Some(bar) = link.bar {
                 commands.entity(bar).despawn();
             }
@@ -323,7 +364,6 @@ fn animate_citizen(
     sprite: &mut Sprite,
     art: &ArtAssets,
     entity: &EntitySnapshot,
-    snapshot: &shared::WorldSnapshot,
     shown: Vec2,
     dt: f32,
 ) {
@@ -341,24 +381,20 @@ fn animate_citizen(
         citizen.pace += (observed - citizen.pace) * (1.0 - (-dt * 8.0).exp());
     }
 
-    let gatherer = entity.gatherer_state.as_ref();
-    let anim = match gatherer.map(|g| g.activity) {
+    let state = entity.citizen.as_ref();
+    let anim = match state.map(|c| c.activity) {
         // The sim says what the citizen is doing; trust it over guesses.
-        Some(GatherActivity::Gathering) => {
-            if let Some(node) = gatherer
-                .and_then(|g| g.target_node)
-                .and_then(|node| grid_of(snapshot, node))
-            {
-                citizen.direction = direction_index(node - shown, directions);
+        Some(CitizenActivity::Building | CitizenActivity::Working) => {
+            if let Some([x, z]) = state.and_then(|c| c.facing) {
+                citizen.direction = direction_index(Vec2::new(x, z) - shown, directions);
             }
             CitizenAnim::Gather
         }
-        Some(GatherActivity::MovingToNode | GatherActivity::Returning) => CitizenAnim::Walk,
-        Some(GatherActivity::Depositing) => CitizenAnim::Idle,
+        Some(CitizenActivity::ToSite | CitizenActivity::ToWork) => CitizenAnim::Walk,
         // Plain move orders: snapshots arrive at the sim rate, so a frame or
         // two without movement is normal while walking.
-        Some(GatherActivity::Idle) | None if citizen.still_for < 0.15 => CitizenAnim::Walk,
-        Some(GatherActivity::Idle) | None => CitizenAnim::Idle,
+        Some(CitizenActivity::Idle) | None if citizen.still_for < 0.15 => CitizenAnim::Walk,
+        Some(CitizenActivity::Idle) | None => CitizenAnim::Idle,
     };
     if anim != citizen.anim {
         citizen.anim = anim;
@@ -404,6 +440,7 @@ fn spawn_visual(
     entity: &EntitySnapshot,
     grid: Vec2,
     screen: Vec2,
+    footprint_tiles: Option<u32>,
 ) -> VisualLink {
     let team = team_index(entity.owner);
     let mut footprint = footprint_px(entity.entity_type);
@@ -528,10 +565,33 @@ fn spawn_visual(
             .id()
     });
 
+    let scaffold = footprint_tiles
+        .and_then(|tiles| art.and_then(|art| art.scaffold(tiles)))
+        .map(|sprite| {
+            commands
+                .spawn((
+                    Scaffold,
+                    Sprite {
+                        image: sprite.image(0),
+                        custom_size: Some(sprite.size),
+                        ..default()
+                    },
+                    sprite.anchor,
+                    Transform::from_translation(position + Vec3::Z * 0.0005),
+                    if entity.construction.is_some() {
+                        Visibility::Inherited
+                    } else {
+                        Visibility::Hidden
+                    },
+                ))
+                .id()
+        });
+
     VisualLink {
         root,
         ring,
         bar,
+        scaffold,
         bar_height,
     }
 }
@@ -571,10 +631,10 @@ fn footprint_px(kind: EntityType) -> f32 {
     match kind {
         EntityType::Unit(_) => 40.0,
         EntityType::Building(BuildingType::TownCenter) => 200.0,
-        EntityType::Building(BuildingType::Barracks) => 165.0,
+        EntityType::Building(_) => 140.0,
         EntityType::ResourceNode(ResourceType::Wood) => 56.0,
         EntityType::ResourceNode(ResourceType::Food) => 60.0,
-        EntityType::ResourceNode(ResourceType::Gold | ResourceType::Stone) => 120.0,
+        EntityType::ResourceNode(ResourceType::Stone) => 120.0,
     }
 }
 

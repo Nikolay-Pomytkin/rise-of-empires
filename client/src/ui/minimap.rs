@@ -21,7 +21,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
-use crate::render::{layer_of, value_noise, DepthField, TerrainLayer};
+use crate::render::{border_segments, layer_of, value_noise, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
 /// Width and height of the minimap diamond, in logical pixels.
@@ -155,6 +155,9 @@ pub fn ui_minimap(
             paint_map_layer(&painter, center, texture);
             if let Some(overlay) = fog_overlay {
                 paint_map_layer(&painter, center, overlay);
+            }
+            if let Some(runtime) = session.runtime.as_ref() {
+                paint_borders(&painter, center, runtime.territory());
             }
             if let Some(snapshot) = session.current.as_ref() {
                 paint_entities(&painter, center, snapshot, &selection, fog.as_deref());
@@ -328,7 +331,6 @@ fn paint_entities(
                 let color = match kind {
                     ResourceType::Food => palette::FOOD,
                     ResourceType::Wood => TREE,
-                    ResourceType::Gold => palette::GOLD_ORE,
                     ResourceType::Stone => palette::STONE,
                 };
                 let radius = if kind == ResourceType::Wood { 1.6 } else { 2.4 };
@@ -354,6 +356,20 @@ fn paint_entities(
                     );
                 }
             }
+        }
+    }
+}
+
+/// Every player's borders, as thin team-coloured lines.
+fn paint_borders(painter: &egui::Painter, center: Pos2, territory: &shared::Territory) {
+    for (player, segments) in border_segments(territory) {
+        let color = theme::team_color(Some(player));
+        let stroke = Stroke::new(1.25, color);
+        for [a, b] in segments {
+            painter.line_segment(
+                [grid_to_minimap(center, a), grid_to_minimap(center, b)],
+                stroke,
+            );
         }
     }
 }
