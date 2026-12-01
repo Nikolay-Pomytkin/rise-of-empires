@@ -130,9 +130,11 @@ fn handle_pause_input(
 
 fn handle_unpause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    settings_menu: Res<crate::settings::SettingsMenu>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Escape) {
+    // With settings open, Esc closes them instead (see `ui_settings_menu`).
+    if keyboard.just_pressed(KeyCode::Escape) && !settings_menu.open {
         next_state.set(GameState::InGame);
     }
 }

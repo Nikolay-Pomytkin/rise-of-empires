@@ -302,7 +302,9 @@ fn clamp_camera_to_bounds(
     extents: Option<Res<MapExtents>>,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
     windows: Query<&Window>,
+    settings: Option<Res<crate::settings::Settings>>,
 ) {
+    let ui_scale = settings.map_or(1.0, |s| s.ui_scale);
     let Some(extents) = extents else {
         return;
     };
@@ -322,7 +324,8 @@ fn clamp_camera_to_bounds(
     let max_x = extents.half_x - visible_width;
     // The command bar covers the bottom of the screen; let the camera go far
     // enough down that the map's bottom edge clears it.
-    let min_y = -extents.half_y + visible_height - crate::ui::BAR_HEIGHT * state.zoom;
+    let bar = crate::ui::BAR_HEIGHT * ui_scale;
+    let min_y = -extents.half_y + visible_height - bar * state.zoom;
     let max_y = extents.half_y - visible_height;
 
     // Only clamp if the map is larger than the visible area

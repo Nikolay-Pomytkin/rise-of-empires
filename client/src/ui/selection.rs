@@ -19,9 +19,9 @@ use crate::session::SimSession;
 /// Inset of the section's contents from its well.
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 /// Portrait size for a single selection.
-const LARGE: f32 = 92.0;
+const LARGE: f32 = 116.0;
 /// Portrait size in the multi-selection grid, and the gap between cells.
-const SMALL: f32 = 44.0;
+const SMALL: f32 = 52.0;
 const GAP: f32 = 6.0;
 /// Grid rows that fit in the well under the title.
 const GRID_ROWS: usize = 2;
