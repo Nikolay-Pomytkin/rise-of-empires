@@ -38,6 +38,9 @@ pub struct InputState {
     pub mouse_world: Option<Vec2>,
     /// Sim grid coordinate under the cursor (x, z).
     pub mouse_grid: Option<Vec2>,
+    /// The visible unit or building under the cursor, if any (not while the
+    /// cursor is over the HUD).
+    pub hovered: Option<EntityId>,
 }
 
 #[derive(Resource)]
@@ -109,13 +112,22 @@ pub fn handle_pointer(
         Err(_) => (false, false),
     };
 
-    if let Some(cursor) = window.cursor_position() {
+    let cursor = window.cursor_position();
+    if let Some(cursor) = cursor {
         input_state.mouse_screen = Some(cursor);
         if let Ok(world) = camera.viewport_to_world_2d(camera_transform, cursor) {
             input_state.mouse_world = Some(world);
             input_state.mouse_grid = Some(screen_to_grid(world));
         }
     }
+    input_state.hovered = match (cursor, input_state.mouse_world) {
+        (Some(_), Some(world)) if !pointer_blocked => {
+            pick_kind(&visuals, session.current.as_ref(), world, |kind| {
+                matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
+            })
+        }
+        _ => None,
+    };
 
     if keyboard_blocked {
         // The UI owns the keys.

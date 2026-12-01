@@ -214,6 +214,7 @@ pub fn sync_presentation(
     fog: Option<Res<FogOfWar>>,
     cultures: Res<PlayerCultures>,
     settings: Res<crate::settings::Settings>,
+    input: Res<crate::input::InputState>,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -338,8 +339,9 @@ pub fn sync_presentation(
             if let Ok((bar_info, mut transform, mut sprite, mut visibility)) = bars.get_mut(bar) {
                 let ratio = health_ratio(entity);
                 let selected = selection.selected.contains(&entity.id);
+                let hovered = input.hovered == Some(entity.id);
                 visibility.set_if_neq(shown_if(
-                    revealed && settings.health_bars.shows(ratio, selected),
+                    revealed && settings.health_bars.shows(ratio, selected, hovered),
                 ));
                 sprite.custom_size = Some(Vec2::new((bar_info.width * ratio).max(2.0), 4.0));
                 sprite.color = health_color(ratio);
