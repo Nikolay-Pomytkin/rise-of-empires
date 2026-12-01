@@ -79,17 +79,20 @@ Matches are played on a generated 513 × 513 tile "Continents" map: five or six 
 
 Citizens build everything and work in what they build:
 
-- **Building:** select citizens, pick a building from the command bar, and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
-- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also stand inside a city's borders. The placement ghost turns red and says why when a spot is refused.
+- **Building:** select citizens, pick a building from the command bar (hover a picture for its name, what it does and its cost), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
+- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
-  - **Farm** (in a city, at most 6 per city): food, 2 workers.
-  - **Lumber Camp** (next to a forest): wood, 5 workers.
+  - **Farm** (in a city, at most 6 per city, paid in wood): food, 2 workers.
+  - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 6 free trees within 6 tiles, one woodcutter per tree, and each woodcutter adds 24 wood a minute. The trees it would claim turn red while you place it; select a workplace to see its workers over its capacity above it.
   - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
-- **Other buildings:** the Town Center trains citizens and the Barracks soldiers.
+- **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
 - **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
-- **Granary and Lumber Mill** (one each per city): farms or lumber camps inside the same city produce 25% more.
+- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource.
+- **Storage:** each town center stores 500 of each resource. Whatever workers produce past the limit is lost. Refunds are always paid in full.
+- **Resource bar** (top left): each resource's stock, its limit, and what your workers produce per minute. It turns red when full. Hover an icon for its name and details.
+- **Empires panel** (top right): every empire's score. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
 
 Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
@@ -97,12 +100,14 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
-- **Right click**: move; on one of your buildings, build it or work in it
+- **Right click**: move; on one of your buildings, build it or work in it. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. Arrows swoop down onto the spot you clicked
 - **S**: stop
 - **Esc**: pause
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
 - **F3**: show or hide the debug readout
+
+**Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders, against the opponents last chosen in match settings. **Play Game** lets you choose.
 
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
@@ -150,7 +155,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. It uses no randomness.
 
-Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary and a lumber mill, starting with the one for the resource they are short of; a hard opponent builds more town centers to raise its population cap. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of; a hard opponent builds more town centers to raise its population cap, before anything else once it runs out of room. No level gets free resources.
 
 ## Adding content
 

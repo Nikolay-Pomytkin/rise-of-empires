@@ -46,6 +46,14 @@ pub struct PlayerState {
     pub current_age: AgeId,
     pub researched_techs: Vec<String>,
     pub tech_modifiers: TechModifiers,
+    /// The most of each resource the player can hold, from their finished
+    /// buildings. Recounted every tick by `work_system`.
+    pub storage: ResourceBundle,
+    /// What their workers produce per minute, as of the last tick.
+    pub income: ResourceBundle,
+    /// Units ordered (queued and not cancelled), by type. Prices that rise
+    /// with each one (`UnitDef::cost_step`) read it.
+    pub ordered: BTreeMap<shared::UnitType, u32>,
 }
 
 impl PlayerState {
@@ -58,7 +66,15 @@ impl PlayerState {
             current_age: AgeId::new("dark_age"),
             researched_techs: Vec::new(),
             tech_modifiers: TechModifiers::default(),
+            storage: ResourceBundle::ZERO,
+            income: ResourceBundle::ZERO,
+            ordered: BTreeMap::new(),
         }
+    }
+
+    /// How many `unit_type` this player has ordered.
+    pub fn ordered(&self, unit_type: shared::UnitType) -> u32 {
+        self.ordered.get(&unit_type).copied().unwrap_or(0)
     }
 
     pub fn can_afford(&self, cost: &ResourceBundle) -> bool {
@@ -69,8 +85,21 @@ impl PlayerState {
         self.resources.subtract(cost)
     }
 
+    /// Add resources regardless of storage, as for a refund.
     pub fn add_resources(&mut self, amount: &ResourceBundle) {
         self.resources.add(amount);
+    }
+
+    /// Add gathered resources up to the storage limit; the rest is lost.
+    /// A stock already over the limit (from refunds, or a storehouse lost)
+    /// is kept but does not grow.
+    pub fn gather(&mut self, amount: &ResourceBundle) {
+        for resource in shared::ResourceType::ALL {
+            let have = self.resources.get(resource);
+            let limit = self.storage.get(resource).max(have);
+            let total = have.saturating_add(amount.get(resource)).min(limit);
+            self.resources.set(resource, total);
+        }
     }
 }
 

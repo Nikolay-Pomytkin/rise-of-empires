@@ -13,9 +13,11 @@ mod minimap;
 mod pause_menu;
 mod play_menu;
 mod resources;
+mod score;
 mod selection;
 mod settings_menu;
 pub mod theme;
+mod workplace_label;
 
 pub use command_card::*;
 pub use debug_overlay::*;
@@ -92,6 +94,7 @@ impl Plugin for UiPlugin {
                     ui_leader_medallion,
                     ui_empires_panel,
                     ui_selection_panel,
+                    workplace_label::ui_workplace_labels,
                     ui_command_card,
                     ui_minimap,
                     ui_debug_overlay.run_if(debug_enabled),

@@ -28,6 +28,8 @@ type HiddenState<'a> = (
     Option<&'a UnderConstruction>,
     Option<&'a Workplace>,
     Option<&'a ProductionQueue>,
+    Option<&'a Path>,
+    Option<&'a Repath>,
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -50,7 +52,20 @@ fn hidden_state_digest(
     rows.sort_by_key(|row| row.0.id);
 
     h.len(rows.len());
-    for (sim_entity, move_target, velocity, unit, task, combat, site, workplace, queue) in rows {
+    for (
+        sim_entity,
+        move_target,
+        velocity,
+        unit,
+        task,
+        combat,
+        site,
+        workplace,
+        queue,
+        path,
+        repath,
+    ) in rows
+    {
         h.u64(sim_entity.id.0);
         h.option(move_target, |h, target| {
             h.f32(target.x);
@@ -96,6 +111,14 @@ fn hidden_state_digest(
             h.u32(workplace.milli_per_tick);
             h.u32(workplace.accumulator);
         });
+        h.option(path, |h, path| {
+            h.len(path.waypoints.len());
+            for &(x, z) in &path.waypoints {
+                h.f32(x);
+                h.f32(z);
+            }
+        });
+        h.bool(repath.is_some());
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {
@@ -241,6 +264,7 @@ pub fn generate_snapshot(
                 workers: workers.get(&sim_entity.id).copied().unwrap_or(0),
                 slots: workplace.slots,
                 city_boost: workplace.city_boost,
+                nodes: workplace.nodes.iter().map(|node| node.0).collect(),
             }),
         };
 
@@ -256,6 +280,13 @@ pub fn generate_snapshot(
             population_cap: player.population_cap,
             current_age: player.current_age.clone(),
             researched_techs: player.researched_techs.clone(),
+            storage: player.storage,
+            income: player.income,
+            ordered: player
+                .ordered
+                .iter()
+                .map(|(unit, count)| (*unit, *count))
+                .collect(),
         };
         snapshot.players.push(player_snapshot);
     }

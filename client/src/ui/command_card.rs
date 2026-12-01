@@ -8,7 +8,7 @@
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId,
@@ -17,6 +17,7 @@ use shared::{
 
 use super::theme::{self, palette};
 use crate::input::{BuildingPlacementState, SelectionState};
+use crate::render::ArtAssets;
 use crate::session::SimSession;
 
 use shared::PRODUCTION_QUEUE_SIZE as QUEUE_SIZE;
@@ -41,18 +42,21 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 }
 
 const TILE: egui::Vec2 = egui::vec2(126.0, 50.0);
+/// Tiles get no shorter than this when a third row has to fit.
+const MIN_TILE_HEIGHT: f32 = 36.0;
 const GAP: f32 = 6.0;
 const COLUMNS: usize = 4;
 /// Inset of the section's contents from its well.
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 8] = [
+const BUILD_MENU: [BuildingType; 9] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
     BuildingType::Granary,
     BuildingType::LumberMill,
+    BuildingType::Smelter,
     BuildingType::Library,
     BuildingType::Barracks,
     BuildingType::TownCenter,
@@ -104,6 +108,10 @@ struct Tile {
     badge: Option<usize>,
     /// Keyboard shortcut, drawn in the other corner.
     hotkey: Option<&'static str>,
+    /// Art for icon tiles (the build menu).
+    icon: Option<egui::TextureId>,
+    /// Why it can't be used now, for the tooltip.
+    blocker: Option<String>,
 }
 
 /// A click on a tile: left to use it, right to undo one (cancel training).
@@ -133,7 +141,12 @@ fn train_blocker(
     if !room {
         return Some("Population cap reached".to_owned());
     }
-    let missing: Vec<String> = [
+    missing(cost, have)
+}
+
+/// "Need 40 wood · 10 stone" when `have` falls short of `cost`.
+fn missing(cost: &ResourceBundle, have: &ResourceBundle) -> Option<String> {
+    let short: Vec<String> = [
         (cost.food, have.food, "food"),
         (cost.wood, have.wood, "wood"),
         (cost.stone, have.stone, "stone"),
@@ -142,7 +155,7 @@ fn train_blocker(
     .filter(|(need, have, _)| need > have)
     .map(|(need, have, name)| format!("{} {name}", need - have))
     .collect();
-    (!missing.is_empty()).then(|| format!("Need {}", missing.join(" · ")))
+    (!short.is_empty()).then(|| format!("Need {}", short.join(" · ")))
 }
 
 pub fn ui_command_card(
@@ -152,7 +165,21 @@ pub fn ui_command_card(
     mut placement: ResMut<BuildingPlacementState>,
     selection: Res<SelectionState>,
     mut session: NonSendMut<SimSession>,
+    art: Option<Res<ArtAssets>>,
 ) {
+    // Build menu art: every culture sees the same (European) buildings, in
+    // the player's colour. Registered before borrowing the egui context.
+    let icons: Vec<Option<egui::TextureId>> = BUILD_MENU
+        .iter()
+        .map(|&building| {
+            let image = art.as_ref()?.portrait(
+                EntityType::Building(building),
+                Some(selection.active_player),
+                shared::Culture::European,
+            )?;
+            Some(contexts.add_image(EguiTextureHandle::Strong(image)))
+        })
+        .collect();
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -183,12 +210,15 @@ pub fn ui_command_card(
                     heading(ui, "Build", width);
                     let tiles: Vec<(BuildingType, Tile)> = BUILD_MENU
                         .iter()
-                        .filter_map(|&building| {
+                        .zip(&icons)
+                        .filter_map(|(&building, &icon)| {
                             let def = session.runtime.as_ref()?.building_def(building)?;
-                            Some((building, build_tile(def, &player, &placement)))
+                            let mut tile = build_tile(def, &player, &placement);
+                            tile.icon = icon;
+                            Some((building, tile))
                         })
                         .collect();
-                    if let Some(index) = tile_grid(ui, tiles.iter().map(|(_, t)| t)) {
+                    if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
                         let building = tiles[index].0;
                         placement.placing = if placement.placing == Some(building) {
                             None
@@ -210,7 +240,9 @@ pub fn ui_command_card(
                         .iter()
                         .filter_map(|&unit| {
                             let def = session.runtime.as_ref()?.unit_def(unit)?;
-                            let cost: ResourceBundle = def.cost.clone().into();
+                            // The price of the next one: some units grow dearer
+                            // with every one ordered.
+                            let cost = def.cost_for(player.ordered(unit));
                             let room = player.population + queued_population + def.population
                                 <= player.population_cap;
                             let here = queue
@@ -222,6 +254,13 @@ pub fn ui_command_card(
                                 train_blocker(queue.items.len(), room, &cost, &player.resources);
                             let mut tooltip =
                                 format!("Train a {} ({})", def.name, cost_label(&cost));
+                            let step: ResourceBundle = def.cost_step.clone().into();
+                            if step != ResourceBundle::ZERO {
+                                tooltip.push_str(&format!(
+                                    "\nEach one ordered adds {} to the price",
+                                    cost_label(&step)
+                                ));
+                            }
                             if let Some(reason) = &blocker {
                                 tooltip = format!("{reason}\n{tooltip}");
                             }
@@ -412,17 +451,14 @@ fn build_tile(
     player: &PlayerSnapshot,
     placement: &BuildingPlacementState,
 ) -> Tile {
+    let blocker = missing(&def.cost, &player.resources);
     Tile {
         title: def.name.clone(),
         subtitle: cost_label(&def.cost),
-        tooltip: format!(
-            "{}\n{}\n{}",
-            def.name,
-            cost_label(&def.cost),
-            def.description
-        ),
-        enabled: player.resources.can_afford(&def.cost),
+        tooltip: def.description.clone(),
+        enabled: blocker.is_none(),
         selected: placement.placing == Some(def.building_type),
+        blocker,
         ..Default::default()
     }
 }
@@ -535,6 +571,7 @@ fn tile_grid_clicks<'a>(
 ) -> Option<TileClick> {
     let mut clicked = None;
     let tiles: Vec<&Tile> = tiles.collect();
+    let size = vec2(TILE.x, tile_height(ui, tiles.len()));
     for (row, chunk) in tiles.chunks(COLUMNS).enumerate() {
         if row > 0 {
             ui.add_space(GAP);
@@ -542,7 +579,7 @@ fn tile_grid_clicks<'a>(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for (col, tile) in chunk.iter().enumerate() {
-                let response = paint_tile(ui, tile);
+                let response = paint_tile(ui, tile, size);
                 let index = row * COLUMNS + col;
                 if response.clicked() && tile.enabled {
                     clicked = Some(TileClick::Primary(index));
@@ -555,10 +592,154 @@ fn tile_grid_clicks<'a>(
     clicked
 }
 
+/// Largest and smallest side of a build menu icon, in points.
+const ICON_MAX: f32 = 72.0;
+const ICON_MIN: f32 = 40.0;
+
+/// The side of square icons that fits `count` of them, edge to edge, in
+/// `width` and the height left in the well.
+fn icon_side(ui: &egui::Ui, count: usize, width: f32) -> f32 {
+    let room = ui.clip_rect().bottom() - (WELL_MARGIN.y - 1.0) - ui.cursor().top();
+    let mut side = ICON_MAX;
+    while side > ICON_MIN {
+        let columns = ((width / side).floor() as usize).max(1);
+        let rows = count.div_ceil(columns) as f32;
+        if rows * side <= room {
+            break;
+        }
+        side -= 2.0;
+    }
+    side
+}
+
+/// Square art tiles in a grid with no gaps. Hovering one shows its name,
+/// description and cost. Returns the index of the one clicked.
+fn icon_grid<'a>(
+    ui: &mut egui::Ui,
+    tiles: impl Iterator<Item = &'a Tile>,
+    width: f32,
+) -> Option<usize> {
+    let tiles: Vec<&Tile> = tiles.collect();
+    let side = icon_side(ui, tiles.len(), width);
+    let columns = ((width / side).floor() as usize).max(1);
+    let origin = ui.cursor().min;
+    let rows = tiles.len().div_ceil(columns);
+    ui.allocate_exact_size(
+        vec2(columns.min(tiles.len()) as f32 * side, rows as f32 * side),
+        egui::Sense::hover(),
+    );
+    let mut clicked = None;
+    for (index, tile) in tiles.iter().enumerate() {
+        let (row, col) = (index / columns, index % columns);
+        let rect = egui::Rect::from_min_size(
+            origin + vec2(col as f32 * side, row as f32 * side),
+            vec2(side, side),
+        );
+        let response = ui.interact(
+            rect,
+            ui.id().with(("build_icon", index)),
+            egui::Sense::click(),
+        );
+        paint_icon(ui, rect, tile, response.hovered());
+        if response.clicked() && tile.enabled {
+            clicked = Some(index);
+        }
+        response.on_hover_ui(|ui| icon_tooltip(ui, tile));
+    }
+    clicked
+}
+
+fn paint_icon(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, palette::BUTTON);
+    let tint = match (tile.enabled, hovered) {
+        (false, _) => Color32::from_gray(95),
+        (true, true) => Color32::WHITE,
+        (true, false) => Color32::from_gray(215),
+    };
+    match tile.icon {
+        Some(texture) => {
+            painter.image(
+                texture,
+                rect.shrink(1.0),
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                tint,
+            );
+        }
+        // No art (it failed to load): the name will do.
+        None => {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                &tile.title,
+                FontId::proportional(10.0),
+                palette::PARCHMENT,
+            );
+        }
+    }
+    if !tile.enabled {
+        // A thin red bar along the bottom: can't afford it yet.
+        let bar = egui::Rect::from_min_max(
+            rect.left_bottom() + vec2(1.0, -3.0),
+            rect.right_bottom() - vec2(1.0, 1.0),
+        );
+        painter.rect_filled(bar, 0.0, palette::DANGER.gamma_multiply(0.85));
+    }
+    let (stroke, width) = if tile.selected {
+        (palette::GOLD_BRIGHT, 2.0)
+    } else if hovered {
+        (palette::GOLD, 1.0)
+    } else {
+        (palette::GOLD_DIM.gamma_multiply(0.8), 1.0)
+    };
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(width, stroke),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
+    ui.set_max_width(240.0);
+    ui.label(
+        egui::RichText::new(&tile.title)
+            .color(palette::GOLD_BRIGHT)
+            .strong(),
+    );
+    ui.label(
+        egui::RichText::new(&tile.tooltip)
+            .color(palette::PARCHMENT)
+            .size(12.0),
+    );
+    ui.label(
+        egui::RichText::new(format!("Cost: {}", tile.subtitle))
+            .color(palette::PARCHMENT)
+            .size(12.0),
+    );
+    if let Some(blocker) = &tile.blocker {
+        ui.label(
+            egui::RichText::new(blocker)
+                .color(palette::DANGER)
+                .size(12.0),
+        );
+    }
+}
+
+/// Full-height tiles, or shorter ones when that many rows would run past
+/// the bottom of the well.
+fn tile_height(ui: &egui::Ui, count: usize) -> f32 {
+    let rows = count.div_ceil(COLUMNS).max(1) as f32;
+    let room = ui.clip_rect().bottom() - (WELL_MARGIN.y - 1.0) - ui.cursor().top();
+    ((room - GAP * (rows - 1.0)) / rows).clamp(MIN_TILE_HEIGHT, TILE.y)
+}
+
 /// A two-line tile: name in the display font, cost underneath. Disabled
 /// tiles (can't afford) are dimmed.
-fn paint_tile(ui: &mut egui::Ui, tile: &Tile) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(TILE, egui::Sense::click());
+fn paint_tile(ui: &mut egui::Ui, tile: &Tile, size: egui::Vec2) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    // Shorter tiles pull the two lines in from the edges.
+    let pad = ((size.y - 30.0) / 2.0).clamp(3.0, 7.0);
     let hovered = response.hovered() && tile.enabled;
     let painter = ui.painter();
     let fill = match (tile.selected, hovered) {
@@ -594,12 +775,12 @@ fn paint_tile(ui: &mut egui::Ui, tile: &Tile) -> egui::Response {
     };
     let galley = theme::display_galley(ui, &tile.title, 11.5, 0.5, title_color);
     painter.galley(
-        rect.center_top() + vec2(-galley.size().x.min(TILE.x - 8.0) / 2.0, 7.0),
+        rect.center_top() + vec2(-galley.size().x.min(size.x - 8.0) / 2.0, pad),
         galley,
         title_color,
     );
     painter.text(
-        rect.center_bottom() - vec2(0.0, 7.0),
+        rect.center_bottom() - vec2(0.0, pad),
         Align2::CENTER_BOTTOM,
         &tile.subtitle,
         FontId::proportional(10.0),
@@ -644,6 +825,35 @@ fn paint_tile(ui: &mut egui::Ui, tile: &Tile) -> egui::Response {
     }
 }
 
+/// For a building that claims nodes (a lumber camp): how many it would
+/// claim under the cursor and what that's worth, e.g. "4 trees (max 6) ·
+/// 4 woodcutters · 96 wood/min".
+fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Option<String> {
+    let def = session.runtime.as_ref()?.building_def(placement.placing?)?;
+    let work = def.work.filter(|work| work.per_node)?;
+    let trees = placement.claims.len() as u32;
+    let (node, worker) = match work.resource {
+        shared::ResourceType::Wood => ("tree", "woodcutter"),
+        shared::ResourceType::Stone => ("deposit", "quarryman"),
+        shared::ResourceType::Food => ("field", "farmer"),
+    };
+    let plural = |n: u32, word: &str| {
+        if n == 1 {
+            format!("{n} {word}")
+        } else {
+            format!("{n} {word}s")
+        }
+    };
+    let resource = format!("{:?}", work.resource).to_lowercase();
+    Some(format!(
+        "{} (max {}) · {} · {} {resource}/min",
+        plural(trees, node),
+        work.slots,
+        plural(trees, worker),
+        trees * work.per_minute
+    ))
+}
+
 /// "Placing Farm", with why the spot under the cursor is refused, if it is.
 fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, session: &SimSession) {
     let Some(building) = placement.placing else {
@@ -671,6 +881,16 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                     );
                     let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
                     ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
+                    if let Some(line) = claims_line(placement, session) {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(line)
+                                    .size(12.5)
+                                    .color(palette::PARCHMENT),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    }
                     let (hint, color) = match placement.blocked.as_deref() {
                         Some(reason) => (reason, palette::DANGER),
                         None => (

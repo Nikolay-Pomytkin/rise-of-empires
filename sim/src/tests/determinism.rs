@@ -171,6 +171,9 @@ fn test_snapshot_hash_consistency() {
             population_cap: 5,
             current_age: AgeId::new("dark_age"),
             researched_techs: vec![],
+            storage: ResourceBundle::ZERO,
+            income: ResourceBundle::ZERO,
+            ordered: vec![],
         }],
         sim_digest: 0,
     };
@@ -199,6 +202,9 @@ fn test_snapshot_hash_different() {
             population_cap: 5,
             current_age: AgeId::new("dark_age"),
             researched_techs: vec![],
+            storage: ResourceBundle::ZERO,
+            income: ResourceBundle::ZERO,
+            ordered: vec![],
         }],
         sim_digest: 0,
     };
@@ -299,6 +305,7 @@ fn full_snapshot() -> WorldSnapshot {
                     workers: 1,
                     slots: 2,
                     city_boost: 0,
+                    nodes: vec![],
                 }),
             },
         ],
@@ -309,6 +316,9 @@ fn full_snapshot() -> WorldSnapshot {
             population_cap: 5,
             current_age: AgeId::new("dark_age"),
             researched_techs: vec!["irrigation".to_string()],
+            storage: ResourceBundle::ZERO,
+            income: ResourceBundle::ZERO,
+            ordered: vec![],
         }],
         sim_digest: 0,
     }

@@ -20,6 +20,18 @@ fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
     (runtime, layout)
 }
 
+/// Set one resource's stock, so gathering is measured below the storage
+/// limit (`rich_runtime` starts far over it).
+fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources
+        .set(resource, amount);
+    runtime.capture_snapshot();
+}
+
 fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
     StampedCommand::new(tick, ME, sequence, command)
 }
@@ -28,9 +40,30 @@ fn build(builders: &[EntityId], building_type: BuildingType, (x, z): (i32, i32))
     GameCommand::Build {
         builders: builders.to_vec(),
         building_type,
-        tile_x: x,
-        tile_z: z,
+        grid_x: tile_grid_step(x),
+        grid_z: tile_grid_step(z),
     }
+}
+
+/// [`check_site`] for a building centred on whole tile (x, z).
+fn check_tile(
+    map: &GameMap,
+    territory: &Territory,
+    player: PlayerId,
+    def: &BuildingDef,
+    x: i32,
+    z: i32,
+    occupants: &[Occupant],
+) -> Result<(), SiteProblem> {
+    check_site(
+        map,
+        territory,
+        player,
+        def,
+        tile_grid_step(x),
+        tile_grid_step(z),
+        occupants,
+    )
 }
 
 fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
@@ -55,6 +88,12 @@ fn resources(runtime: &SimRuntime) -> ResourceBundle {
 }
 
 fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
+    let claimed: Vec<EntityId> = snapshot(runtime)
+        .entities
+        .iter()
+        .filter_map(|e| e.workplace.as_ref())
+        .flat_map(|w| w.nodes.iter().copied())
+        .collect();
     snapshot(runtime)
         .entities
         .iter()
@@ -73,6 +112,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                 size,
                 kind,
                 owner: e.owner,
+                claimed: claimed.contains(&e.id),
             })
         })
         .collect()
@@ -96,7 +136,7 @@ fn find_site(
         .into_iter()
         .find(|&(x, z)| {
             accept(x, z)
-                && check_site(
+                && check_tile(
                     runtime.map(),
                     runtime.territory(),
                     ME,
@@ -142,6 +182,7 @@ fn citizens_construct_a_farm_then_farm_it() {
     let workplace = farm.workplace.as_ref().unwrap();
     assert_eq!((workplace.workers, workplace.slots), (2, 2));
 
+    set_stock(&mut runtime, ResourceType::Food, 0);
     let before = resources(&runtime).food;
     step(&mut runtime, 1200); // a minute
     let gained = resources(&runtime).food - before;
@@ -211,6 +252,7 @@ fn lumber_camps_need_a_forest_and_cut_wood() {
     let camp = building_at(&runtime, site).unwrap();
     assert_eq!(camp.construction, None);
     assert_eq!(camp.workplace.as_ref().unwrap().workers, 3);
+    set_stock(&mut runtime, ResourceType::Wood, 0);
     let before = resources(&runtime).wood;
     step(&mut runtime, 1200);
     let gained = resources(&runtime).wood - before;
@@ -245,7 +287,7 @@ fn one_mine_per_stone_deposit() {
         .map(|(ox, oz)| (dx + ox, dz + oz))
         .filter(|&(x, z)| x != site.0 || z != site.1)
         .map(|(x, z)| {
-            check_site(
+            check_tile(
                 runtime.map(),
                 runtime.territory(),
                 ME,
@@ -413,7 +455,7 @@ fn units_trained_by_the_shore_spawn_on_land() {
     let site = (-60..=60)
         .flat_map(|dx| (-80..=80).map(move |dz| (sx + dx, sz + dz)))
         .find(|&(x, z)| {
-            footprint_tiles(def.footprint, x, z)
+            footprint_tiles(def.footprint, x as f32, z as f32)
                 .all(|(tx, tz)| map.terrain(tx, tz) == Terrain::Land)
                 && !map.is_land(x as f32, z as f32 + 2.5)
         })
@@ -496,7 +538,7 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
     let free = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
     assert_eq!(
-        check_site(
+        check_tile(
             runtime.map(),
             runtime.territory(),
             ME,
@@ -527,7 +569,7 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
         .unwrap()
         .clone();
     assert_eq!(
-        check_site(
+        check_tile(
             runtime.map(),
             runtime.territory(),
             ME,
@@ -562,6 +604,7 @@ fn a_granary_boosts_the_farms_in_its_city() {
     )]);
     step(&mut runtime, 200); // walk there
 
+    set_stock(&mut runtime, ResourceType::Food, 0);
     let before = resources(&runtime).food;
     step(&mut runtime, 1200);
     let plain = resources(&runtime).food - before;
@@ -574,6 +617,7 @@ fn a_granary_boosts_the_farms_in_its_city() {
         .clone()
         .unwrap();
     assert_eq!(workplace.city_boost, 25);
+    set_stock(&mut runtime, ResourceType::Food, 0);
     let before = resources(&runtime).food;
     step(&mut runtime, 1200);
     let boosted = resources(&runtime).food - before;
@@ -804,4 +848,396 @@ fn rally_points_on_the_ground_and_refused_ones() {
         .find(|c| c.id != citizen.id)
         .expect("second citizen");
     assert!(second.position[0] < sx - 2.0 && second.position[2] < sz - 2.0);
+}
+
+fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
+    snapshot(runtime)
+        .players
+        .iter()
+        .find(|p| p.id == ME)
+        .expect("player 1")
+}
+
+#[test]
+fn a_smelter_boosts_the_mines_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (site, mine) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Mine);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: mine,
+        },
+    )]);
+    step(&mut runtime, 200);
+    // Two quarrymen at 18 stone a minute each.
+    assert_eq!(me(&runtime).income.stone, 36);
+
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Smelter);
+    step(&mut runtime, 1);
+    assert_eq!(
+        city_boost_at(&runtime, site),
+        25,
+        "the start's mine is in the city"
+    );
+    // 45 a minute, less rounding per tick.
+    assert!((44..=45).contains(&me(&runtime).income.stone));
+    set_stock(&mut runtime, ResourceType::Stone, 0);
+    step(&mut runtime, 1200);
+    let gained = me(&runtime).resources.stone;
+    assert!((42..=45).contains(&gained), "gained {gained} stone");
+}
+
+#[test]
+fn storage_limits_what_is_gathered() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 200);
+    // The town center stores 500 of each.
+    assert_eq!(me(&runtime).storage, ResourceBundle::new(500, 500, 500));
+    assert_eq!(me(&runtime).income, ResourceBundle::new(60, 0, 0));
+
+    // Food stops at the limit, a stock over it is kept but does not grow.
+    set_stock(&mut runtime, ResourceType::Food, 480);
+    step(&mut runtime, 1200);
+    assert_eq!(me(&runtime).resources.food, 500);
+    set_stock(&mut runtime, ResourceType::Food, 650);
+    step(&mut runtime, 1200);
+    assert_eq!(me(&runtime).resources.food, 650);
+
+    // A granary holds 300 more food.
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
+    step(&mut runtime, 1200);
+    assert_eq!(me(&runtime).storage, ResourceBundle::new(800, 500, 500));
+    assert!(me(&runtime).resources.food > 650);
+}
+
+#[test]
+fn refunds_are_not_limited_by_storage() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    step(&mut runtime, 1);
+    set_stock(&mut runtime, ResourceType::Food, 500);
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        0,
+        GameCommand::QueueUnit {
+            building: layout.town_center,
+            unit_type: UnitType::Citizen,
+        },
+    )]);
+    step(&mut runtime, 1);
+    let cost = runtime.unit_def(UnitType::Citizen).unwrap().cost.food;
+    assert_eq!(me(&runtime).resources.food, 500 - cost);
+    // Stock back at the limit, then the queued citizen is cancelled.
+    set_stock(&mut runtime, ResourceType::Food, 500);
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        1,
+        GameCommand::CancelProduction {
+            building: layout.town_center,
+            queue_index: 0,
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(me(&runtime).resources.food, 500 + cost);
+}
+
+#[test]
+fn farms_go_on_half_tiles_and_may_straddle_the_city_line() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let occupants = occupants(&runtime);
+    let (sx, sz) = layout.start;
+    // A half-tile site whose centre is just inside the city, so the farm's
+    // far side hangs over the line.
+    let (gx, gz) = (-40..=40)
+        .flat_map(|dz| (-40..=40).map(move |dx| (dx, dz)))
+        .map(|(dx, dz)| {
+            (
+                tile_grid_step(sx as i32) + dx,
+                tile_grid_step(sz as i32) + dz,
+            )
+        })
+        .find(|&(gx, gz)| {
+            let (x, z) = grid_position(gx, gz);
+            let reach = distance(x, z, sx, sz);
+            gx % 2 != 0
+                && (8.5..=9.0).contains(&reach)
+                && check_site(
+                    runtime.map(),
+                    runtime.territory(),
+                    ME,
+                    &farm,
+                    gx,
+                    gz,
+                    &occupants,
+                )
+                .is_ok()
+        })
+        .expect("a site on the city line");
+    let (x, z) = grid_position(gx, gz);
+    assert!(
+        footprint_tiles(farm.footprint, x, z)
+            .any(|(tx, tz)| distance(tx as f32, tz as f32, sx, sz) > 9.0),
+        "the farm reaches past the city line"
+    );
+
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Build {
+            builders: layout.citizens.clone(),
+            building_type: BuildingType::Farm,
+            grid_x: gx,
+            grid_z: gz,
+        },
+    )]);
+    step(&mut runtime, 2);
+    assert!(
+        snapshot(&runtime).entities.iter().any(|e| {
+            e.entity_type == EntityType::Building(BuildingType::Farm)
+                && e.position[0] == x
+                && e.position[2] == z
+        }),
+        "farm laid at ({x}, {z})"
+    );
+}
+
+/// Steps `ticks`, returning `unit`'s position after each.
+fn walk(runtime: &mut SimRuntime, unit: EntityId, ticks: u32) -> Vec<(f32, f32)> {
+    (0..ticks)
+        .map(|_| {
+            runtime.step();
+            let e = snapshot(runtime)
+                .entities
+                .iter()
+                .find(|e| e.id == unit)
+                .expect("unit");
+            (e.position[0], e.position[2])
+        })
+        .collect()
+}
+
+#[test]
+fn units_walk_around_buildings_but_across_farms() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    let citizen = layout.citizens[0];
+    // Straight through the town center, from one side to the other.
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Move {
+            entities: vec![citizen],
+            target_x: sx,
+            target_z: sz - 6.0,
+        },
+    )]);
+    let track = walk(&mut runtime, citizen, 200);
+    let footprint = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .footprint as f32;
+    for &(x, z) in &track {
+        let inside = (x - sx).abs() < footprint / 2.0 && (z - sz).abs() < footprint / 2.0;
+        assert!(!inside, "walked into the town center at ({x}, {z})");
+    }
+    let (x, z) = *track.last().unwrap();
+    assert!(
+        distance(x, z, sx, sz - 6.0) < 0.2,
+        "got round to ({x}, {z})"
+    );
+
+    // A farm is a field: walked straight across.
+    let (site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let (fx, fz) = (site.0 as f32, site.1 as f32);
+    let other = layout.citizens[1];
+    // Across the farm sideways, so the town center is not in the way: first
+    // to one side of it, then to the other.
+    let (dx, dz) = (fx - sx, fz - sz);
+    let length = (dx * dx + dz * dz).sqrt();
+    let (px, pz) = (-dz / length * 3.0, dx / length * 3.0);
+    let mut tick = snapshot(&runtime).tick + 1;
+    for (sequence, (tx, tz)) in [(fx + px, fz + pz), (fx - px, fz - pz)]
+        .into_iter()
+        .enumerate()
+    {
+        runtime.enqueue_commands(vec![command(
+            tick,
+            1 + sequence as u64,
+            GameCommand::Move {
+                entities: vec![other],
+                target_x: tx,
+                target_z: tz,
+            },
+        )]);
+        if sequence == 0 {
+            walk(&mut runtime, other, 300);
+            tick = snapshot(&runtime).tick + 1;
+        }
+    }
+    let track = walk(&mut runtime, other, 100);
+    assert!(
+        track.iter().any(|&(x, z)| distance(x, z, fx, fz) < 0.5),
+        "crossed the farm"
+    );
+}
+
+fn workplace_of(runtime: &SimRuntime, id: EntityId) -> WorkplaceState {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == id)
+        .and_then(|e| e.workplace.clone())
+        .expect("a workplace")
+}
+
+#[test]
+fn lumber_camps_claim_their_own_trees() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let trees: Vec<(EntityId, f32, f32)> = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| layout.forest.contains(&e.id))
+        .map(|e| (e.id, e.position[0], e.position[2]))
+        .collect();
+    let in_reach = |x: i32, z: i32| {
+        trees
+            .iter()
+            .filter(|t| distance(t.1, t.2, x as f32, z as f32) <= 6.0)
+            .count()
+    };
+    // In the middle of the forest: six trees, the most a camp takes.
+    let site = find_site(&runtime, &layout, BuildingType::LumberCamp, |x, z| {
+        in_reach(x, z) >= 8
+    });
+    let def = runtime
+        .building_def(BuildingType::LumberCamp)
+        .unwrap()
+        .clone();
+    let first = spawn_finished(&mut runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    step(&mut runtime, 1);
+    let camp = workplace_of(&runtime, first);
+    assert_eq!((camp.slots, camp.nodes.len()), (6, 6));
+    // The nearest trees, all in reach.
+    for node in &camp.nodes {
+        let tree = trees
+            .iter()
+            .find(|t| t.0 == *node)
+            .expect("one of the forest's trees");
+        assert!(distance(tree.1, tree.2, site.0 as f32, site.1 as f32) <= 6.0);
+    }
+
+    // A second camp by the same forest only gets the trees left over.
+    let second_site = find_site(&runtime, &layout, BuildingType::LumberCamp, |x, z| {
+        in_reach(x, z) >= 3
+    });
+    let second = spawn_finished(
+        &mut runtime,
+        &def,
+        ME,
+        (second_site.0 as f32, second_site.1 as f32),
+    );
+    step(&mut runtime, 1);
+    let other = workplace_of(&runtime, second);
+    assert!(other.slots >= 1 && other.slots <= 6, "{other:?}");
+    assert_eq!(other.slots as usize, other.nodes.len());
+    assert!(other.nodes.iter().all(|node| !camp.nodes.contains(node)));
+
+    // Every woodcutter adds the same: 24 wood a minute each.
+    let work = |runtime: &mut SimRuntime, sequence: u64, citizens: &[EntityId]| {
+        let tick = snapshot(runtime).tick + 1;
+        runtime.enqueue_commands(vec![command(
+            tick,
+            sequence,
+            GameCommand::Work {
+                entities: citizens.to_vec(),
+                building: first,
+            },
+        )]);
+        step(runtime, 300);
+        let player = snapshot(runtime)
+            .players
+            .iter()
+            .find(|p| p.id == ME)
+            .unwrap()
+            .clone();
+        player.income.wood
+    };
+    assert_eq!(work(&mut runtime, 0, &layout.citizens[..1]), 24);
+    assert_eq!(work(&mut runtime, 1, &layout.citizens[1..2]), 48);
+    assert_eq!(work(&mut runtime, 2, &layout.citizens[2..]), 72);
+    // Each stands by a tree of their own.
+    let spots: Vec<[f32; 3]> = layout
+        .citizens
+        .iter()
+        .map(|id| {
+            snapshot(&runtime)
+                .entities
+                .iter()
+                .find(|e| e.id == *id)
+                .unwrap()
+                .position
+        })
+        .collect();
+    for (i, a) in spots.iter().enumerate() {
+        for b in &spots[..i] {
+            assert!(distance(a[0], a[2], b[0], b[2]) > 0.5, "{a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn every_citizen_ordered_makes_the_next_one_dearer() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    step(&mut runtime, 1);
+    let food = |runtime: &SimRuntime| me(runtime).resources.food;
+    let queue = |runtime: &mut SimRuntime, sequence: u64| {
+        let tick = snapshot(runtime).tick + 1;
+        runtime.enqueue_commands(vec![command(
+            tick,
+            sequence,
+            GameCommand::QueueUnit {
+                building: layout.town_center,
+                unit_type: UnitType::Citizen,
+            },
+        )]);
+        step(runtime, 1);
+    };
+    let before = food(&runtime);
+    queue(&mut runtime, 0);
+    queue(&mut runtime, 1);
+    queue(&mut runtime, 2);
+    // 50, then 51, then 52.
+    assert_eq!(before - food(&runtime), 50 + 51 + 52);
+    assert_eq!(me(&runtime).ordered(UnitType::Citizen), 3);
+
+    // Cancelling the last refunds what it cost, and the price comes back.
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        3,
+        GameCommand::CancelProduction {
+            building: layout.town_center,
+            queue_index: 2,
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(before - food(&runtime), 50 + 51);
+    queue(&mut runtime, 4);
+    assert_eq!(before - food(&runtime), 50 + 51 + 52);
+
+    // Soldiers keep their price.
+    let soldier = runtime.unit_def(UnitType::Soldier).unwrap();
+    assert_eq!(soldier.cost_for(10), soldier.cost_for(0));
 }

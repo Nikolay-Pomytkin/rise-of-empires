@@ -100,7 +100,8 @@ fn spawn_base(
     }
 
     let forest = spawn_forest(world, map, (sx - 9.0, sz - 8.0), FOREST.len());
-    let stone = [(sx + 10.0, sz + 7.0), (sx - 11.0, sz + 5.0)]
+    // Inside the city border, so a smelter there helps their mines.
+    let stone = [(sx + 7.0, sz + 5.0), (sx - 8.0, sz + 3.0)]
         .into_iter()
         .filter(|&(x, z)| map.is_land(x, z))
         .map(|(x, z)| spawn_resource(world, ResourceType::Stone, x, z))

@@ -1,7 +1,7 @@
 //! Building components
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingDef, BuildingType, QueueKind, ResourceBundle, ResourceType};
+use shared::{BuildingDef, BuildingType, EntityId, QueueKind, ResourceBundle, ResourceType};
 
 use crate::data::UnitDef;
 
@@ -59,6 +59,11 @@ pub struct Workplace {
     /// Extra output from its city's granary or lumber mill, in percent.
     /// Refreshed every tick by `work_system`.
     pub city_boost: u32,
+    /// Waiting for `claim_nodes_system` to claim its resource nodes (for
+    /// workplaces whose workers each need a node; see `WorkDef::per_node`).
+    pub claim_pending: bool,
+    /// The nodes it claimed (id, x, z), one per slot.
+    pub nodes: Vec<(EntityId, f32, f32)>,
 }
 
 impl Workplace {
@@ -69,6 +74,21 @@ impl Workplace {
             milli_per_tick: per_minute * 1000 / (60 * tick_rate.max(1)),
             accumulator: 0,
             city_boost: 0,
+            claim_pending: false,
+            nodes: Vec::new(),
+        }
+    }
+
+    /// The nodes its workers stand by: the ones it claimed, if it claims
+    /// nodes, otherwise every node on the map.
+    pub fn work_nodes(&self, all: &[(f32, f32, ResourceType)]) -> Vec<(f32, f32, ResourceType)> {
+        if self.nodes.is_empty() {
+            all.to_vec()
+        } else {
+            self.nodes
+                .iter()
+                .map(|&(_, x, z)| (x, z, self.resource))
+                .collect()
         }
     }
 }
@@ -152,10 +172,11 @@ pub struct ProductionItem {
 }
 
 impl ProductionItem {
-    pub fn from_def(def: &UnitDef) -> Self {
+    /// A unit, at the price the player pays for it.
+    pub fn unit(def: &UnitDef, cost: ResourceBundle) -> Self {
         Self {
             kind: QueueKind::Unit(def.unit_type),
-            cost: def.cost.clone().into(),
+            cost,
             population: def.population,
             ticks_remaining: def.train_time_ticks,
             total_ticks: def.train_time_ticks,

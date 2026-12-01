@@ -113,6 +113,19 @@ impl MoveTarget {
     }
 }
 
+/// Waypoints around buildings and water towards a [`MoveTarget`], nearest
+/// first. Set by `pathfinding_system` whenever the target changes; the unit
+/// walks to each in turn, then to the target itself.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct Path {
+    pub waypoints: Vec<(f32, f32)>,
+}
+
+/// Asks `pathfinding_system` for a new path: the old one ran into something
+/// that wasn't there when it was planned.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Repath;
+
 /// Selection state - which players have this entity selected
 #[derive(Component, Clone, Debug, Default)]
 pub struct Selected {

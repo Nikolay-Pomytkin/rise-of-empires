@@ -8,7 +8,7 @@ use crate::{EntityId, PlayerId, TechId};
 use serde::{Deserialize, Serialize};
 
 /// Types of units that can be produced
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum UnitType {
     Citizen,
     Soldier,
@@ -31,6 +31,7 @@ pub enum BuildingType {
     Library,
     Granary,
     LumberMill,
+    Smelter,
 }
 
 /// Where a building sends the units it trains.
@@ -65,8 +66,10 @@ pub enum GameCommand {
     Build {
         builders: Vec<EntityId>,
         building_type: BuildingType,
-        tile_x: i32,
-        tile_z: i32,
+        /// Centre of the building, in placement grid steps (half tiles; see
+        /// `placement::GRID_STEPS`).
+        grid_x: i32,
+        grid_z: i32,
     },
 
     /// Queue a unit for production at a building

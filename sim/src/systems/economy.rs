@@ -10,12 +10,12 @@
 //!   suffer attrition. Each town center is also a city with a smaller border;
 //!   a city's granary or lumber mill boosts the farms or lumber camps in it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, Claim, EntityId, PlayerId, RallyPoint, ResourceType, Territory,
-    UnitType,
+    BuildingDef, BuildingType, Claim, EntityId, Placement, PlayerId, RallyPoint, ResourceType,
+    Territory, UnitType,
 };
 
 use crate::components::*;
@@ -244,6 +244,7 @@ pub fn construction_system(
         &SimPosition,
         &mut UnderConstruction,
         &mut Health,
+        Option<&Workplace>,
     )>,
     mut citizens: Query<(&SimEntity, &mut CitizenTask, &SimPosition), Without<Building>>,
     nodes: Query<(&SimPosition, &ResourceNode)>,
@@ -255,8 +256,17 @@ pub fn construction_system(
         }
     }
 
-    let mut finished: Vec<(EntityId, PlayerId, BuildingType, (f32, f32))> = Vec::new();
-    for (entity, sim_entity, owner, building, pos, mut site, mut health) in sites.iter_mut() {
+    // (site, owner, type, position, its workplace's slots and work nodes)
+    let mut finished: Vec<(
+        EntityId,
+        PlayerId,
+        BuildingType,
+        (f32, f32),
+        Option<Workplace>,
+    )> = Vec::new();
+    for (entity, sim_entity, owner, building, pos, mut site, mut health, workplace) in
+        sites.iter_mut()
+    {
         let count = builders.get(&sim_entity.id).copied().unwrap_or(0);
         if count == 0 {
             continue;
@@ -274,6 +284,7 @@ pub fn construction_system(
                 owner.player_id,
                 building.building_type,
                 (pos.x, pos.z),
+                workplace.cloned(),
             ));
         }
     }
@@ -285,7 +296,7 @@ pub fn construction_system(
         .iter()
         .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
         .collect();
-    for (site, player, building_type, pos) in finished {
+    for (site, player, building_type, pos, workplace) in finished {
         let Some(def) = game_data.building_defs.for_type(building_type) else {
             continue;
         };
@@ -301,11 +312,15 @@ pub fn construction_system(
             .map(|(entity, task, _)| (entity.id, task))
             .collect();
         crew.sort_by_key(|(id, _)| *id);
-        let slots = def.work.map_or(0, |work| work.slots);
+        let slots = workplace.as_ref().map_or(0, |w| w.slots);
+        let work_nodes = workplace
+            .as_ref()
+            .map(|w| w.work_nodes(&node_list))
+            .unwrap_or_default();
         for (index, (_, mut task)) in crew.into_iter().enumerate() {
             let slot = index as u32;
             if slot < slots {
-                let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
                 *task = CitizenTask {
                     task: Task::Work {
                         building: site,
@@ -338,10 +353,59 @@ pub fn dispatch_citizens(
     }
 }
 
+/// Workplaces whose workers each need a node of their own (lumber camps:
+/// one woodcutter per tree) claim up to their data's slots of the free nodes
+/// within their placement radius when they are laid, nearest first, and get
+/// one slot per node. A node stays claimed while its workplace stands.
+/// Several laid in one tick claim in id order.
+pub fn claim_nodes_system(
+    game_data: Res<GameData>,
+    mut workplaces: Query<(&SimEntity, &SimPosition, &Building, &mut Workplace)>,
+    nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
+) {
+    if !workplaces.iter().any(|(.., w)| w.claim_pending) {
+        return;
+    }
+    let mut claimed: BTreeSet<EntityId> = workplaces
+        .iter()
+        .flat_map(|(.., w)| w.nodes.iter().map(|node| node.0))
+        .collect();
+    let mut pending: Vec<_> = workplaces
+        .iter_mut()
+        .filter(|(.., w)| w.claim_pending)
+        .collect();
+    pending.sort_by_key(|(sim, ..)| sim.id);
+    for (_, pos, building, mut workplace) in pending {
+        workplace.claim_pending = false;
+        let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+            continue;
+        };
+        let radius = match def.placement {
+            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
+                radius
+            }
+            Placement::Anywhere => 0.0,
+        };
+        let max = def.work.map_or(0, |work| work.slots);
+        let free = nodes
+            .iter()
+            .filter(|(sim, _, node)| {
+                node.resource_type == workplace.resource && !claimed.contains(&sim.id)
+            })
+            .map(|(sim, node_pos, _)| (sim.id, node_pos.x, node_pos.z));
+        let got = shared::claim_nodes(pos.x, pos.z, radius, max, free);
+        claimed.extend(got.iter().map(|node| node.0));
+        workplace.slots = got.len() as u32;
+        workplace.nodes = got;
+    }
+}
+
 /// Working citizens produce their workplace's resource.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub fn work_system(
     mut sim_world: ResMut<SimWorld>,
+    tick: Res<TickScheduler>,
     modifiers: Res<PlayerModifiers>,
     game_data: Res<GameData>,
     territory: Res<TerritoryMap>,
@@ -359,6 +423,20 @@ pub fn work_system(
         }
     }
     let boosts = city_boosts(&territory.0, &game_data, &buildings);
+
+    // Storage, from finished buildings. Sums, so query order does not matter.
+    let mut storage: BTreeMap<u8, shared::ResourceBundle> = BTreeMap::new();
+    for (owner, _, building) in buildings.iter() {
+        if let Some(def) = game_data.building_defs.for_type(building.building_type) {
+            storage
+                .entry(owner.player_id.0)
+                .or_default()
+                .add(&def.storage);
+        }
+    }
+    // Income in thousandths per tick, by player and resource.
+    let mut income: BTreeMap<(u8, u8), u64> = BTreeMap::new();
+
     for (entity, owner, pos, mut workplace) in workplaces.iter_mut() {
         let city_boost = territory
             .0
@@ -382,16 +460,32 @@ pub fn work_system(
             .max(-100);
         let percent = (100 + bonus) as u32 + city_boost;
         let gained = workplace.milli_per_tick * workers * percent / 100;
+        *income
+            .entry((owner.player_id.0, workplace.resource as u8))
+            .or_default() += u64::from(gained);
         workplace.accumulator += gained;
         let whole = workplace.accumulator / 1000;
         workplace.accumulator %= 1000;
         if whole > 0 {
             if let Some(player) = sim_world.get_player_mut(owner.player_id) {
-                let mut income = shared::ResourceBundle::ZERO;
-                income.set(workplace.resource, whole);
-                player.add_resources(&income);
+                player.storage = storage.get(&owner.player_id.0).copied().unwrap_or_default();
+                let mut gathered = shared::ResourceBundle::ZERO;
+                gathered.set(workplace.resource, whole);
+                player.gather(&gathered);
             }
         }
+    }
+
+    let ticks_per_minute = u64::from(tick.tick_rate.max(1)) * 60;
+    for player in sim_world.players.values_mut() {
+        let id = player.id.0;
+        player.storage = storage.get(&id).copied().unwrap_or_default();
+        let mut per_minute = shared::ResourceBundle::ZERO;
+        for resource in shared::ResourceType::ALL {
+            let milli = income.get(&(id, resource as u8)).copied().unwrap_or(0);
+            per_minute.set(resource, (milli * ticks_per_minute / 1000) as u32);
+        }
+        player.income = per_minute;
     }
 }
 
@@ -506,7 +600,13 @@ pub fn rally_system(
         Option<&mut CitizenTask>,
     )>,
     others: Query<&CitizenTask, Without<Rallying>>,
-    buildings: Query<(&Owner, &SimPosition, &Building, Has<UnderConstruction>)>,
+    buildings: Query<(
+        &Owner,
+        &SimPosition,
+        &Building,
+        Has<UnderConstruction>,
+        Option<&Workplace>,
+    )>,
     nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
     if rallying.is_empty() {
@@ -538,11 +638,11 @@ pub fn rally_system(
             }
             RallyPoint::Building(id) => id,
         };
-        let Some((pos, building, site)) = sim_world
+        let Some((pos, building, site, workplace)) = sim_world
             .get_bevy_entity(target)
             .and_then(|e| buildings.get(e).ok())
             .filter(|(o, ..)| o.player_id == owner.player_id)
-            .map(|(_, pos, building, site)| ((pos.x, pos.z), building, site))
+            .map(|(_, pos, building, site, workplace)| ((pos.x, pos.z), building, site, workplace))
         else {
             continue; // the rally building is gone: stay put
         };
@@ -554,10 +654,11 @@ pub fn rally_system(
                 assign_build(&mut task, target, pos, def.footprint, at);
                 continue;
             }
-            if let Some(work) = def.work {
-                if let Some(slot) = free_slot(used.get(&target), work.slots) {
+            if let Some(workplace) = workplace {
+                if let Some(slot) = free_slot(used.get(&target), workplace.slots) {
                     used.entry(target).or_default().push(slot);
-                    let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                    let work_nodes = workplace.work_nodes(&node_list);
+                    let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
                     *task = CitizenTask {
                         task: Task::Work {
                             building: target,

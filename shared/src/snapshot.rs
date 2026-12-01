@@ -56,6 +56,9 @@ pub struct WorkplaceState {
     /// Extra output from the city's granary or lumber mill, in percent.
     #[serde(default)]
     pub city_boost: u32,
+    /// The resource nodes it claimed (a lumber camp's trees), one per slot.
+    #[serde(default)]
+    pub nodes: Vec<EntityId>,
 }
 
 /// What a queue entry makes.
@@ -111,6 +114,27 @@ pub struct PlayerSnapshot {
     pub population_cap: u32,
     pub current_age: AgeId,
     pub researched_techs: Vec<String>,
+    /// The most of each resource the player can hold; income past it is lost.
+    #[serde(default)]
+    pub storage: ResourceBundle,
+    /// Resources the player's workers produce per minute at the current
+    /// staffing and bonuses.
+    #[serde(default)]
+    pub income: ResourceBundle,
+    /// How many of each unit the player has ordered (and not cancelled), by
+    /// unit type. A unit's price rises with it (`cost_step` in units.roe).
+    #[serde(default)]
+    pub ordered: Vec<(UnitType, u32)>,
+}
+
+impl PlayerSnapshot {
+    /// How many `unit_type` the player has ordered.
+    pub fn ordered(&self, unit_type: UnitType) -> u32 {
+        self.ordered
+            .iter()
+            .find(|(kind, _)| *kind == unit_type)
+            .map_or(0, |(_, count)| *count)
+    }
 }
 
 /// Complete snapshot of the world state
@@ -219,6 +243,10 @@ impl WorldSnapshot {
                 h.u32(workplace.workers);
                 h.u32(workplace.slots);
                 h.u32(workplace.city_boost);
+                h.len(workplace.nodes.len());
+                for node in &workplace.nodes {
+                    h.u64(node.0);
+                }
             });
         }
 
@@ -234,6 +262,16 @@ impl WorldSnapshot {
             h.len(player.researched_techs.len());
             for tech in &player.researched_techs {
                 h.str(tech);
+            }
+            for bundle in [player.storage, player.income] {
+                h.u32(bundle.food);
+                h.u32(bundle.wood);
+                h.u32(bundle.stone);
+            }
+            h.len(player.ordered.len());
+            for (unit, count) in &player.ordered {
+                h.u8(*unit as u8);
+                h.u32(*count);
             }
         }
 

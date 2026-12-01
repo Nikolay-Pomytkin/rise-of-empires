@@ -18,6 +18,8 @@ pub fn ui_main_menu(
     mut next_state: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
+    mut setup: ResMut<crate::game_state::GameSetupData>,
+    empires: Option<Res<sim::EmpireData>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -69,7 +71,11 @@ pub fn ui_main_menu(
                         next_state.set(GameState::PlayMenu);
                     }
                     if theme::atlas_button(ui, "Quick Battle", BUTTON_SIZE, true).clicked() {
-                        // Quick battle skips setup and goes straight to the game.
+                        // Quick battle skips setup and goes straight to the
+                        // game, leading a random empire.
+                        if let Some(empires) = empires.as_deref() {
+                            setup.choose_random_empire(empires);
+                        }
                         next_state.set(GameState::InGame);
                     }
                     // TODO: multiplayer lobby.
