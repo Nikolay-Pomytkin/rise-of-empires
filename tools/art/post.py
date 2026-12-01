@@ -310,9 +310,10 @@ def main():
 
     manifest_sprites.append(selection_ring(density))
     citizen = citizen_sheets(raw, meta["citizen"], ss, density)
-    terrain = terrain_atlas(density)
+    terrain = terrain_textures()
+    portraits = portrait_images(raw, meta["portraits"], ss)
 
-    write_manifest(density, manifest_sprites, citizen, terrain)
+    write_manifest(density, manifest_sprites, citizen, terrain, portraits)
 
 
 def citizen_sheets(raw, info, ss, density):
@@ -365,7 +366,7 @@ def selection_ring(density):
 # Terrain
 # -----------------------------------------------------------------------------
 
-TERRAIN_TILES = 12  # atlas is TERRAIN_TILES x TERRAIN_TILES; repeats every 12 tiles
+TERRAIN_TILES = 12  # terrain textures repeat every 12 tiles
 TEXELS_PER_TILE = 80
 
 
@@ -408,7 +409,10 @@ def grass_texture(rng):
     big = tileable_noise(n, 2.4, rng)
     mid = tileable_noise(n, 1.6, rng)
     strokes = stroke_noise(n, rng, math.radians(-30))
-    v = np.clip(0.55 * big + 0.3 * mid + 0.25 * strokes - 0.05, 0, 1)
+    # Broad light and dark patches would repeat visibly every TERRAIN_TILES
+    # tiles; the client adds those as a non-repeating tint instead, so the
+    # texture keeps mostly mid and fine detail.
+    v = np.clip(0.25 * big + 0.42 * mid + 0.38 * strokes - 0.02, 0, 1)
     rgb = palette_map(
         v,
         [
@@ -421,67 +425,133 @@ def grass_texture(rng):
     )
     # Sparse wildflowers and dry patches, placed on the periodic grid.
     dry = tileable_noise(n, 2.0, rng)
-    rgb = np.where((dry > 0.78)[..., None], rgb * 0.75 + np.array([0.55, 0.48, 0.3]) * 0.25, rgb)
+    rgb = np.where((dry > 0.9)[..., None], rgb * 0.85 + np.array([0.55, 0.48, 0.3]) * 0.15, rgb)
     for color, count in (((0.95, 0.9, 0.55), 220), ((0.92, 0.92, 0.95), 140), ((0.78, 0.5, 0.75), 60)):
         ys = rng.integers(0, n, count)
         xs = rng.integers(0, n, count)
         for y, x in zip(ys, xs):
             for oy, ox in ((0, 0), (1, 0), (0, 1)):
                 rgb[(y + oy) % n, (x + ox) % n] = color
+    return paint_tileable(rgb, saturation=1.08)
+
+
+def paint_tileable(rgb, saturation=1.08):
+    """Paint filter with wrap-around, so the texture stays seamless."""
+    n = rgb.shape[0]
     img = np.concatenate([rgb, np.ones((n, n, 1))], axis=2)
-    # Paint filter, applied with wrap-around so the texture stays seamless.
     tiled = np.tile(img, (3, 3, 1))
     painted = kuwahara(tiled, 3)[n : 2 * n, n : 2 * n]
-    return grade(painted, saturation=1.08)
+    return grade(painted, saturation=saturation)
 
 
-def terrain_atlas(density):
+def sand_texture(rng):
+    """Beach sand: warm tans with wind-swept streaks and scattered pebbles."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    big = tileable_noise(n, 2.2, rng)
+    strokes = stroke_noise(n, rng, math.radians(-20))
+    v = np.clip(0.6 * big + 0.4 * strokes, 0, 1)
+    rgb = palette_map(
+        v,
+        [
+            (0.0, (0.62, 0.52, 0.34)),
+            (0.45, (0.76, 0.66, 0.45)),
+            (0.8, (0.85, 0.77, 0.56)),
+            (1.0, (0.9, 0.84, 0.66)),
+        ],
+    )
+    for color, count in (((0.55, 0.5, 0.44), 160), ((0.95, 0.92, 0.84), 120)):
+        ys = rng.integers(0, n, count)
+        xs = rng.integers(0, n, count)
+        for y, x in zip(ys, xs):
+            for oy, ox in ((0, 0), (1, 0), (0, 1)):
+                rgb[(y + oy) % n, (x + ox) % n] = color
+    return paint_tileable(rgb, saturation=1.02)
+
+
+def water_texture(rng):
+    """Light, nearly neutral water with ripple strokes. The client tints it
+    per vertex: pale turquoise near the shore, deep blue offshore."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    big = tileable_noise(n, 2.0, rng)
+    ripples = stroke_noise(n, rng, math.radians(-12), length=13)
+    v = np.clip(0.45 * big + 0.55 * ripples, 0, 1)
+    rgb = palette_map(
+        v,
+        [
+            (0.0, (0.74, 0.84, 0.9)),
+            (0.55, (0.86, 0.92, 0.95)),
+            (0.85, (0.95, 0.98, 0.99)),
+            (1.0, (1.0, 1.0, 1.0)),
+        ],
+    )
+    return paint_tileable(rgb, saturation=1.0)
+
+
+# Terrain layers, in manifest order. Each gets its own atlas with the same layout.
+TERRAIN_LAYERS = ("grass", "sand", "water")
+
+
+def terrain_textures():
+    """Seamless square textures, one per terrain layer.
+
+    The client maps them straight onto its terrain mesh in grid space (one
+    texture repeat every TERRAIN_TILES tiles), so no diamond atlas is needed
+    and neighbouring tiles share vertices with no seams.
+    """
     rng = np.random.default_rng(20261130)
-    tex = grass_texture(rng)
-    n = tex.shape[0]
-    T = TEXELS_PER_TILE
-    tw, th = TILE_W * density, TILE_H * density
-    # Each diamond is drawn slightly oversized, with padding around it in the
-    # atlas. Neighbouring tiles overlap by a few texels of identical texture, so
-    # bilinear filtering at a tile's edge happens underneath its neighbour.
-    bleed = 4
-    cell_w, cell_h = tw + 2 * bleed, th + 2 * bleed
-    atlas = np.zeros((cell_h * TERRAIN_TILES, cell_w * TERRAIN_TILES, 4))
-
-    ys, xs = np.mgrid[0:cell_h, 0:cell_w]
-    sx = xs + 0.5 - cell_w / 2
-    sy = -(ys + 0.5 - cell_h / 2)
-    half_x = TILE_W / 2 * density
-    half_y = TILE_H / 2 * density
-    gx = (sx / half_x + sy / half_y) / 2
-    gz = (sy / half_y - sx / half_x) / 2
-    overlap = 3.0 / tw  # in tiles, about 3 texels along each edge
-    inside = (np.abs(gx) <= 0.5 + overlap) & (np.abs(gz) <= 0.5 + overlap)
-
-    for i in range(TERRAIN_TILES):  # grid x
-        for j in range(TERRAIN_TILES):  # grid z
-            u = ((i + gx + 0.5) * T) % n
-            v = ((j + gz + 0.5) * T) % n
-            u0, v0 = np.floor(u).astype(int), np.floor(v).astype(int)
-            fu, fv = (u - u0)[..., None], (v - v0)[..., None]
-            u1, v1 = (u0 + 1) % n, (v0 + 1) % n
-            sample = (
-                tex[v0, u0] * (1 - fu) * (1 - fv)
-                + tex[v0, u1] * fu * (1 - fv)
-                + tex[v1, u0] * (1 - fu) * fv
-                + tex[v1, u1] * fu * fv
-            )
-            # Outside the diamond only alpha drops to 0; RGB keeps the real
-            # continuous texture, which is the ideal colour bleed for filtering.
-            sample[..., 3] = np.where(inside, sample[..., 3], 0.0)
-            # Atlas row = grid z, column = grid x.
-            atlas[j * cell_h : (j + 1) * cell_h, i * cell_w : (i + 1) * cell_w] = sample
-    write_png(atlas, os.path.join(ASSETS, "sprites", "terrain", "grass.png"))
-    print(f"[post] terrain: {TERRAIN_TILES}x{TERRAIN_TILES} tiles, cell {cell_w}x{cell_h}")
-    return {"cell": (cell_w, cell_h), "tiles": TERRAIN_TILES}
+    textures = {"grass": grass_texture(rng)}
+    # Separate generators, so adding layers never changes the grass.
+    textures["sand"] = sand_texture(np.random.default_rng(20261201))
+    textures["water"] = water_texture(np.random.default_rng(20261202))
+    for name in TERRAIN_LAYERS:
+        write_png(textures[name], os.path.join(ASSETS, "sprites", "terrain", f"{name}.png"))
+    n = textures["grass"].shape[0]
+    print(f"[post] terrain: {', '.join(TERRAIN_LAYERS)}; {n}x{n}, repeats every {TERRAIN_TILES} tiles")
+    return {"tiles": TERRAIN_TILES}
 
 
-def write_manifest(density, sprites, citizen, terrain):
+# Painted sky behind portraits: cool blue overhead to a warm haze at the horizon.
+PORTRAIT_SKY_TOP = np.array([0.42, 0.55, 0.7])
+PORTRAIT_SKY_HORIZON = np.array([0.86, 0.8, 0.66])
+
+
+def portrait_images(raw, info, ss):
+    """Square HUD portraits: render over a painted sky, filtered like the sprites.
+
+    Returns {name: manifest path}.
+    """
+    paths = {}
+    for name, subject in info["subjects"].items():
+        stem = os.path.join(raw, "portrait", name)
+        color = load(stem + ".png")
+        h, w = color.shape[:2]
+        sky = np.ones((h, w, 4))
+        t = (np.arange(h) / (h - 1))[:, None, None] ** 0.8
+        sky[..., :3] = PORTRAIT_SKY_TOP * (1 - t[..., 0:1]) + PORTRAIT_SKY_HORIZON * t[..., 0:1]
+
+        if subject["team"]:
+            mask = load(stem + "_mask.png", premultiply=False)[..., 0]
+            variants = {team: tint(color, mask, rgb) for team, rgb in TEAMS.items()}
+        else:
+            variants = {None: color}
+
+        # Darken toward the corners so the subject pops inside the HUD frame.
+        ys, xs = np.mgrid[0:h, 0:w]
+        d = np.hypot((xs + 0.5) / w - 0.5, (ys + 0.5) / h - 0.5) / 0.7071
+        vignette = (1.0 - 0.45 * np.clip(d - 0.35, 0, 1) ** 1.4)[..., None]
+
+        for team, img in variants.items():
+            img = grade(kuwahara(over(img, sky), 3))
+            img = downsample(img, ss)
+            img[..., :3] *= downsample(np.repeat(vignette, 4, axis=2), ss)[..., :3]
+            suffix = f"_{team}" if team else ""
+            save(img, os.path.join(ASSETS, "sprites", "portraits", f"{name}{suffix}.png"))
+        paths[name] = f"sprites/portraits/{name}" + ("_{team}" if subject["team"] else "") + ".png"
+        print(f"[post] portrait {name}")
+    return paths
+
+
+def write_manifest(density, sprites, citizen, terrain, portraits):
     lines = [
         "// Generated by tools/art/post.py. Do not edit by hand.",
         "// Sizes and anchors are in texture pixels; divide by `density` for world pixels.",
@@ -512,10 +582,14 @@ def write_manifest(density, sprites, citizen, terrain):
         "        },",
         "    ),",
         "    terrain: (",
-        '        path: "sprites/terrain/grass.png",',
-        f"        cell: ({terrain['cell'][0]}, {terrain['cell'][1]}),",
+        "        layers: {",
+        *[f'            {ron_str(name)}: "sprites/terrain/{name}.png",' for name in TERRAIN_LAYERS],
+        "        },",
         f"        tiles: {terrain['tiles']},",
         "    ),",
+        "    portraits: {",
+        *[f"        {ron_str(name)}: {ron_str(path)}," for name, path in portraits.items()],
+        "    },",
         ")",
         "",
     ]

@@ -10,6 +10,7 @@ use crate::session::SimSession;
 
 #[derive(Resource, Default)]
 pub struct TechPanelState {
+    /// Whether the window above the command bar is showing.
     pub open: bool,
 }
 
@@ -33,9 +34,18 @@ pub fn ui_tech_panel(
         return;
     };
 
+    if !panel.open {
+        return;
+    }
+    let mut open = true;
     egui::Window::new("Technologies")
-        .default_open(panel.open)
-        .anchor(egui::Align2::LEFT_BOTTOM, [10.0, -100.0])
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(
+            egui::Align2::LEFT_BOTTOM,
+            [12.0, -(super::BAR_HEIGHT + 12.0)],
+        )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.colored_label(palette::PARCHMENT_DIM, "Age");
@@ -48,9 +58,8 @@ pub fn ui_tech_panel(
                     ui.colored_label(palette::BONUS, tech);
                 }
             }
-            ui.separator();
-            ui.checkbox(&mut panel.open, "Start open next time");
         });
+    panel.open = open;
 }
 
 /// "dark_age" -> "Dark Age".

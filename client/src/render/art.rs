@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use serde::Deserialize;
@@ -40,8 +41,9 @@ struct CitizenDef {
 
 #[derive(Deserialize)]
 struct TerrainDef {
-    path: String,
-    cell: (u32, u32),
+    /// One seamless square texture per terrain layer.
+    layers: HashMap<String, String>,
+    /// Each texture repeats every `tiles` tiles along both grid axes.
     tiles: u32,
 }
 
@@ -52,6 +54,9 @@ struct Manifest {
     sprites: HashMap<String, SpriteDef>,
     citizen: CitizenDef,
     terrain: TerrainDef,
+    /// HUD portrait per subject; `{team}` in a path means one image per team.
+    #[serde(default)]
+    portraits: HashMap<String, String>,
 }
 
 /// One static sprite: one image per team (or a single shared image).
@@ -123,20 +128,42 @@ impl CitizenArt {
     }
 }
 
+/// Terrain layers. Water is near-white and tinted per vertex by depth.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TerrainLayer {
+    Grass,
+    Sand,
+    Water,
+}
+
+impl TerrainLayer {
+    pub const ALL: [TerrainLayer; 3] =
+        [TerrainLayer::Grass, TerrainLayer::Sand, TerrainLayer::Water];
+
+    fn key(self) -> &'static str {
+        match self {
+            TerrainLayer::Grass => "grass",
+            TerrainLayer::Sand => "sand",
+            TerrainLayer::Water => "water",
+        }
+    }
+}
+
 pub struct TerrainArt {
-    pub image: Handle<Image>,
-    pub layout: Handle<TextureAtlasLayout>,
-    pub tiles: i32,
-    /// Size of one atlas cell in world pixels (a tile plus its bleed edge).
-    pub cell_size: Vec2,
+    images: Vec<Handle<Image>>,
+    /// Each texture repeats every `tiles` tiles along both grid axes.
+    pub tiles: f32,
 }
 
 impl TerrainArt {
-    /// Atlas index for grid tile (x, z); the texture repeats every `tiles` tiles.
-    pub fn index(&self, x: i32, z: i32) -> usize {
-        let col = x.rem_euclid(self.tiles);
-        let row = z.rem_euclid(self.tiles);
-        (row * self.tiles + col) as usize
+    pub fn image(&self, layer: TerrainLayer) -> Handle<Image> {
+        self.images[layer as usize].clone()
+    }
+
+    /// Texture coordinate of a grid position. The sampler repeats, so the
+    /// texture tiles across the whole map.
+    pub fn uv(&self, grid: Vec2) -> Vec2 {
+        grid / self.tiles
     }
 }
 
@@ -145,6 +172,7 @@ pub struct ArtAssets {
     sprites: HashMap<String, ArtSprite>,
     pub citizen: CitizenArt,
     pub terrain: TerrainArt,
+    portraits: HashMap<String, Vec<Handle<Image>>>,
 }
 
 impl ArtAssets {
@@ -165,6 +193,23 @@ impl ArtAssets {
             EntityType::Unit(_) => return None,
         };
         self.sprites.get(name)
+    }
+
+    /// HUD portrait for an entity, in its owner's team colour, if one exists.
+    pub fn portrait(&self, kind: EntityType, owner: Option<PlayerId>) -> Option<Handle<Image>> {
+        let name = match kind {
+            EntityType::Unit(shared::UnitType::Citizen) => "citizen",
+            EntityType::Unit(_) => return None,
+            EntityType::Building(BuildingType::TownCenter) => "town_center",
+            EntityType::Building(BuildingType::Barracks) => "barracks",
+            EntityType::ResourceNode(ResourceType::Wood) => "tree",
+            EntityType::ResourceNode(ResourceType::Food) => "berry_bush",
+            EntityType::ResourceNode(ResourceType::Gold) => "gold_mine",
+            EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
+        };
+        let images = self.portraits.get(name)?;
+        let team = team_index(owner).min(images.len().checked_sub(1)?);
+        Some(images[team].clone())
     }
 }
 
@@ -201,6 +246,11 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
     }
     if manifest.terrain.tiles == 0 {
         return Err("terrain atlas has no tiles".into());
+    }
+    for layer in TerrainLayer::ALL {
+        if !manifest.terrain.layers.contains_key(layer.key()) {
+            return Err(format!("missing terrain layer {}", layer.key()));
+        }
     }
     Ok(())
 }
@@ -284,23 +334,36 @@ pub fn load_art_assets(
 
     let t = &manifest.terrain;
     let terrain = TerrainArt {
-        image: asset_server.load(t.path.clone()),
-        layout: layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::new(t.cell.0, t.cell.1),
-            t.tiles,
-            t.tiles,
-            None,
-            None,
-        )),
-        tiles: t.tiles as i32,
-        cell_size: Vec2::new(t.cell.0 as f32, t.cell.1 as f32) / density,
+        images: TerrainLayer::ALL
+            .iter()
+            .map(|layer| {
+                asset_server.load_with_settings(
+                    t.layers[layer.key()].clone(),
+                    |settings: &mut ImageLoaderSettings| {
+                        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                            address_mode_u: ImageAddressMode::Repeat,
+                            address_mode_v: ImageAddressMode::Repeat,
+                            ..ImageSamplerDescriptor::linear()
+                        });
+                    },
+                )
+            })
+            .collect(),
+        tiles: t.tiles as f32,
     };
+
+    let portraits = manifest
+        .portraits
+        .iter()
+        .map(|(name, path)| (name.clone(), load_all(path)))
+        .collect();
 
     info!("Loaded art manifest: {} sprites", manifest.sprites.len());
     commands.insert_resource(ArtAssets {
         sprites,
         citizen,
         terrain,
+        portraits,
     });
 }
 
@@ -325,6 +388,20 @@ mod tests {
         ] {
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
         }
+        for name in [
+            "citizen",
+            "town_center",
+            "barracks",
+            "tree",
+            "berry_bush",
+            "gold_mine",
+            "stone_quarry",
+        ] {
+            assert!(
+                manifest.portraits.contains_key(name),
+                "missing portrait {name}"
+            );
+        }
     }
 
     #[test]
@@ -340,7 +417,10 @@ mod tests {
             let sheet = manifest.citizen.sheet.replace("{anim}", anim.key());
             paths.extend(team_paths(&sheet, &manifest.teams));
         }
-        paths.push(manifest.terrain.path.clone());
+        paths.extend(manifest.terrain.layers.values().cloned());
+        for path in manifest.portraits.values() {
+            paths.extend(team_paths(path, &manifest.teams));
+        }
         for path in paths {
             assert!(
                 std::path::Path::new(&format!("{root}{path}")).exists(),
@@ -365,16 +445,12 @@ mod tests {
     }
 
     #[test]
-    fn terrain_index_wraps_negative_coordinates() {
+    fn terrain_uv_repeats_every_tiles() {
         let art = TerrainArt {
-            image: Handle::default(),
-            layout: Handle::default(),
-            tiles: 12,
-            cell_size: Vec2::ONE,
+            images: Vec::new(),
+            tiles: 12.0,
         };
-        assert_eq!(art.index(0, 0), 0);
-        assert_eq!(art.index(-1, 0), 11);
-        assert_eq!(art.index(0, -1), 132);
-        assert_eq!(art.index(13, 1), 13);
+        assert_eq!(art.uv(Vec2::ZERO), Vec2::ZERO);
+        assert_eq!(art.uv(Vec2::new(12.0, -6.0)), Vec2::new(1.0, -0.5));
     }
 }

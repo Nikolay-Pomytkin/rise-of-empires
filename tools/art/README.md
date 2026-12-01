@@ -2,7 +2,9 @@
 
 The game's world art is rendered from 3D and baked to 2D sprites. Buildings, resource nodes and citizens are 3D models. Blender renders them from the game's fixed isometric camera, then a Python pass gives them the painterly look and packs them for Bevy. Terrain tiles are generated in the Python pass.
 
-Rendering everything from one camera with one set of lights keeps perspective and lighting consistent between buildings and units, and the game only ever draws sprites, which keeps the WebGL2 build light.
+Rendering everything from one camera with one set of lights keeps perspective and lighting consistent between buildings and units, and the game only ever draws sprites and a few terrain meshes, which keeps the WebGL2 build light.
+
+The same pass also renders the HUD portraits: close-ups of each unit, building and resource from the game camera's side, on a painted sky.
 
 ## Requirements
 
@@ -25,11 +27,11 @@ python3 tools/art/post.py target/art/raw
 python3 tools/art/preview.py   # writes target/art/preview_scene.png
 ```
 
-To re-render only some assets, list them after the output folder, e.g. `-- target/art/raw town_center tree_0`. `post.py` always rebuilds everything from the raw folder.
+To re-render only some assets, list them after the output folder, e.g. `-- target/art/raw town_center tree_0`, or `-- target/art/raw portraits` for just the portraits. `post.py` always rebuilds everything from the raw folder.
 
 Raw renders go to `target/art/` (ignored by git). The outputs that ship are committed:
 
-- `client/assets/sprites/{buildings,resources,units,terrain,ui}/*.png`
+- `client/assets/sprites/{buildings,resources,units,terrain,ui,portraits}/*.png`
 - `client/assets/data/art.roe`: the manifest the client reads (sizes, anchors, sheet layout). It is generated, so don't edit it by hand. `cargo test -p client` checks that it parses and that every image it lists exists.
 
 ## How it fits the game
@@ -51,7 +53,11 @@ Anchors in `art.roe` give the pixel where the model's ground origin lands, so th
 - **Materials** (`kit.paint`) break each colour up with soft noise between a lit tone and a shade tone.
 - **Lighting**: a warm key light from the upper left, a cool sky fill and a faint warm bounce.
 - **Post** (`post.py`): a Kuwahara filter (flattens colour into brush-like patches while keeping edges), a colour grade (warm highlights, cool shadows), a soft ground shadow for units and trees, and a thin painted outline.
-- **Terrain**: tileable spectral noise and brush-stroke noise mapped through a grass palette, Kuwahara-filtered with wrap-around, then projected into 2:1 diamonds. The atlas repeats every 12 tiles.
+- **Terrain**: one seamless square texture per layer (grass, sand, water): tileable spectral and brush-stroke noise mapped through a palette and Kuwahara-filtered with wrap-around. The client maps them onto its terrain meshes in grid space, repeating every 12 tiles, and adds what the textures leave out on purpose:
+  - broad light, dark and dry patches, as a tint that never repeats;
+  - soft fades where sand meets grass and water;
+  - water depth, as a colour from turquoise shallows to deep blue. The water texture is nearly white so this tint sets its colour.
+- **Portraits**: rendered with a perspective camera, composited over a painted sky, Kuwahara-filtered and vignetted. The citizen bust adds a face the map sprite doesn't need.
 
 ## Team colours
 
@@ -64,6 +70,7 @@ The models in `blender/models.py` are procedural placeholders built from primiti
 1. Write a builder that places it at the origin, standing on Z = 0. Mark team-coloured materials with `team=True`.
 2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder, paint-filter radius, shadow size, ground radius).
 3. Map the entity type to its sprite name in `client/src/render/art.rs` (`ArtAssets::for_entity`).
+4. For a HUD portrait, add it to `PORTRAITS` in `render_all.py` (look-at target, framed size, camera elevation) and map it in `ArtAssets::portrait`.
 
 To use a hand-made or AI-generated model instead (e.g. a GLB from Tripo or Meshy), import it inside its builder with `bpy.ops.import_scene.gltf(filepath=...)`, scale it to tile units, and assign the `team` material to the cloth parts. Animated units need their animation driven per frame, as `Citizen.pose` does now.
 

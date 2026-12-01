@@ -6,7 +6,12 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Half-extent of the playable area, in tiles. Positions stay within
 /// `-WORLD_HALF_EXTENT..=WORLD_HALF_EXTENT` on both axes.
-pub const WORLD_HALF_EXTENT: f32 = 16.0;
+pub const WORLD_HALF_EXTENT: f32 = 256.0;
+
+/// The match's terrain, generated from the seed at startup. It never changes
+/// during a match.
+#[derive(Resource)]
+pub struct WorldMap(pub shared::GameMap);
 
 /// Generator for unique entity IDs
 #[derive(Resource, Default)]

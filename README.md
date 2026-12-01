@@ -59,6 +59,12 @@ Files land in `client/dist/`. Serve that directory as a static site. Cloudflare 
 ### Controls
 
 - **WASD / arrows**: pan
+- **Mouse near a screen edge**: pan (faster the closer to the edge)
+- **Minimap** (bottom centre): click or drag to move the camera, right click to move the selection
+
+Matches are played on a generated 513 × 513 tile "Continents" map: five or six large islands with sea between them. Units walk on land only; with no pathfinding yet, a unit ordered across water stops at the shore. Buildings go on dry land only, clear of other buildings and resources: the placement ghost turns red and says why when a spot is refused. Placed buildings go up instantly for now.
+
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe`; buildings in `shared/src/placement.rs`). Ground you have seen stays explored, dimmed, and shows terrain and resources, but not enemy units or buildings. Ground you have never seen is black. The Debug window has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building
 - **Drag**: box select

@@ -12,6 +12,7 @@ import os
 import re
 import sys
 
+import numpy as np
 from PIL import Image
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -31,9 +32,8 @@ def main():
 
     cm = re.search(r"frame: \((\d+), (\d+)\),\s*anchor: \(([\d.]+), ([\d.]+)\)", manifest)  # citizen sheet
     fw, fh, cax, cay = int(cm.group(1)), int(cm.group(2)), float(cm.group(3)), float(cm.group(4))
-    tm = re.search(r"cell: \((\d+), (\d+)\),\s*tiles: (\d+)", manifest)
-    cw, ch, tiles = int(tm.group(1)), int(tm.group(2)), int(tm.group(3))
-    grass = Image.open(os.path.join(ASSETS, "sprites", "terrain", "grass.png"))
+    tiles = int(re.search(r"tiles: (\d+)", manifest).group(1))
+    grass = np.asarray(Image.open(os.path.join(ASSETS, "sprites", "terrain", "grass.png")).convert("RGBA"))
 
     width, height = 1800, 1100
     scene = Image.new("RGBA", (width, height), (12, 20, 28, 255))
@@ -42,12 +42,18 @@ def main():
     def to_screen(x, z):
         return cx + (x - z) * 32 * density, cy - (x + z) * 16 * density
 
-    for x in range(-9, 10):
-        for z in range(-9, 10):
-            col, row = x % tiles, z % tiles
-            tile = grass.crop((col * cw, row * ch, (col + 1) * cw, (row + 1) * ch))
-            sx, sy = to_screen(x, z)
-            scene.alpha_composite(tile, (int(sx - cw / 2), int(sy - ch / 2)))
+    # The grass texture repeats every `tiles` tiles in grid space; map each
+    # scene pixel back to the grid and sample it, as the game's mesh does.
+    ys, xs = np.mgrid[0:height, 0:width]
+    a = (xs + 0.5 - cx) / (32 * density)
+    b = (cy - ys - 0.5) / (16 * density)
+    gx, gz = (a + b) / 2, (b - a) / 2
+    n = grass.shape[0]
+    u = ((gx / tiles) * n).astype(int) % n
+    v = ((gz / tiles) * n).astype(int) % n
+    inside = (np.abs(gx) <= 9.5) & (np.abs(gz) <= 9.5)
+    ground = np.where(inside[..., None], grass[v, u], np.array(scene)).astype(np.uint8)
+    scene = Image.fromarray(ground)
 
     items = [
         ("town_center", "blue", 0, 0),

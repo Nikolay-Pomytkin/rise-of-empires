@@ -1,78 +1,126 @@
 //! Building placement panel
 //!
-//! Bottom-left build bar and the "placing" prompt.
+//! Build commands in the command bar's left section, and the "placing" prompt.
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use egui::{vec2, Align2, Color32, FontId, Stroke};
+use egui::{vec2, Align2, Color32, FontId, Rect, Stroke};
 use shared::BuildingType;
 
 use super::theme::{self, palette};
+use super::TechPanelState;
 use crate::input::BuildingPlacementState;
 
 const TILE_SIZE: egui::Vec2 = egui::vec2(122.0, 52.0);
+const TECH_BUTTON: egui::Vec2 = egui::vec2(132.0, 24.0);
+/// Inset of the section's contents from its well.
+const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
-/// (building, name, short cost, tooltip)
-const BUILDINGS: [(BuildingType, &str, &str, &str); 2] = [
+/// (building, name, what it's for). Costs come from the shared placement
+/// rules, so the buttons always match what the sim charges.
+const BUILDINGS: [(BuildingType, &str, &str); 2] = [
     (
         BuildingType::TownCenter,
         "Town Center",
-        "400 wood · 200 stone",
-        "Town Center\n400 Wood, 200 Stone\nRaises the population cap",
+        "Raises the population cap",
     ),
-    (
-        BuildingType::Barracks,
-        "Barracks",
-        "200 wood · 100 stone",
-        "Barracks\n200 Wood, 100 Stone\nTrains soldiers",
-    ),
+    (BuildingType::Barracks, "Barracks", "Trains soldiers"),
 ];
+
+/// "400 wood · 200 stone"
+fn cost_label(building: BuildingType) -> String {
+    let cost = building.cost();
+    [
+        (cost.food, "food"),
+        (cost.wood, "wood"),
+        (cost.gold, "gold"),
+        (cost.stone, "stone"),
+    ]
+    .into_iter()
+    .filter(|(amount, _)| *amount > 0)
+    .map(|(amount, name)| format!("{amount} {name}"))
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
 
 pub fn ui_building_panel(
     mut contexts: EguiContexts,
     mut placement: ResMut<BuildingPlacementState>,
+    mut tech_panel: ResMut<TechPanelState>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let well = super::left_well(ctx);
 
     egui::Area::new(egui::Id::new("building_panel"))
-        .anchor(Align2::LEFT_BOTTOM, [10.0, -10.0])
+        .fixed_pos(well.min + vec2(WELL_MARGIN.x, WELL_MARGIN.y))
         .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let label = theme::display_galley(ui, "Build", 14.0, 1.5, palette::GOLD);
-                    let (rect, _) = ui.allocate_exact_size(
-                        vec2(label.size().x + 6.0, TILE_SIZE.y),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().galley(
-                        rect.left_center() - vec2(0.0, label.size().y / 2.0),
-                        label,
-                        palette::GOLD,
-                    );
+            ui.set_clip_rect(well.shrink(1.0));
+            let width = well.width() - 2.0 * WELL_MARGIN.x;
+            ui.set_width(width);
 
-                    for (building, name, cost, tooltip) in BUILDINGS {
-                        let selected = placement.placing == Some(building);
-                        if build_tile(ui, name, cost, selected, false)
-                            .on_hover_text(tooltip)
-                            .clicked()
-                        {
-                            placement.placing = if selected { None } else { Some(building) };
-                        }
+            // Section title on the left, the technologies toggle on the right.
+            let (header, _) = ui.allocate_exact_size(vec2(width, 24.0), egui::Sense::hover());
+            let label = theme::display_galley(ui, "Build", 15.0, 1.5, palette::GOLD);
+            ui.painter().galley(
+                header.left_center() - vec2(0.0, label.size().y / 2.0),
+                label,
+                palette::GOLD,
+            );
+            let toggle_rect =
+                Rect::from_min_size(header.right_top() - vec2(TECH_BUTTON.x, 0.0), TECH_BUTTON);
+            let toggle = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(toggle_rect), |ui| {
+                    if tech_panel.open {
+                        theme::atlas_button_primary(ui, "Technologies", TECH_BUTTON, true)
+                    } else {
+                        theme::atlas_button(ui, "Technologies", TECH_BUTTON, true)
                     }
+                })
+                .inner;
+            if toggle
+                .on_hover_text("Ages and researched technologies")
+                .clicked()
+            {
+                tech_panel.open = !tech_panel.open;
+            }
+            ui.add_space(8.0);
 
-                    if placement.placing.is_some()
-                        && build_tile(ui, "Cancel", "Esc", false, true)
-                            .on_hover_text("Cancel placement (Esc)")
-                            .clicked()
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (building, name, purpose) in BUILDINGS {
+                    let cost = cost_label(building);
+                    let tooltip = format!("{name}\n{cost}\n{purpose}");
+                    let selected = placement.placing == Some(building);
+                    if build_tile(ui, name, &cost, selected, false)
+                        .on_hover_text(tooltip)
+                        .clicked()
                     {
-                        placement.placing = None;
+                        placement.placing = if selected { None } else { Some(building) };
                     }
-                });
+                }
+
+                if placement.placing.is_some()
+                    && build_tile(ui, "Cancel", "Esc", false, true)
+                        .on_hover_text("Cancel placement (Esc)")
+                        .clicked()
+                {
+                    placement.placing = None;
+                }
             });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            ui.add_space(8.0);
+
+            let hint = if placement.placing.is_some() {
+                "Click the map to place it · Esc to cancel"
+            } else {
+                "Choose a building, then click the map to place it"
+            };
+            ui.label(
+                egui::RichText::new(hint)
+                    .size(11.5)
+                    .color(palette::PARCHMENT_DIM),
+            );
         });
 
     // Placement prompt
@@ -82,7 +130,10 @@ pub fn ui_building_panel(
             .find(|(b, ..)| *b == building)
             .map_or("building", |(_, name, ..)| *name);
         egui::Area::new(egui::Id::new("placement_indicator"))
-            .anchor(Align2::CENTER_BOTTOM, [0.0, -96.0])
+            .anchor(
+                Align2::CENTER_BOTTOM,
+                [0.0, -(super::MINIMAP_FOOTPRINT + 8.0)],
+            )
             .show(ctx, |ui| {
                 let panel = theme::hud_frame().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -95,11 +146,11 @@ pub fn ui_building_panel(
                         );
                         let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
                         ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
-                        ui.label(
-                            egui::RichText::new("Click to place · Esc to cancel")
-                                .size(11.5)
-                                .color(palette::PARCHMENT_DIM),
-                        );
+                        let (hint, color) = match placement.blocked {
+                            Some(reason) => (reason, palette::DANGER),
+                            None => ("Click to place · Esc to cancel", palette::PARCHMENT_DIM),
+                        };
+                        ui.label(egui::RichText::new(hint).size(11.5).color(color));
                     });
                 });
                 theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
