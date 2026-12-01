@@ -47,14 +47,24 @@ cd client
 trunk serve
 ```
 
-Production output:
+### Website
 
 ```bash
-cd client
-trunk build --release
+bash scripts/build-site.sh
 ```
 
-Files land in `client/dist/`. Serve that directory as a static site. Cloudflare Pages deploys this bundle from CI.
+This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, and the web game at `/play/`. Serve that directory as a static site. Cloudflare Pages runs the same script (via `scripts/cloudflare-pages-build.sh`) on every push. The landing page reads the latest GitHub Release to fill in its download buttons.
+
+### Desktop releases (Windows, macOS)
+
+The version lives in `Cargo.toml` (`[workspace.package] version`) and follows semver. To ship a release:
+
+1. `scripts/release.sh bump 0.2.0`, then commit `Cargo.toml` and `Cargo.lock` and merge as usual.
+2. On an up-to-date `main`: `scripts/release.sh tag`, then `git push origin v0.2.0`.
+
+The tag runs `.github/workflows/release.yml`. It builds `RiseOfEmpires-windows-x64.zip` and `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and publishes them as a GitHub Release, which the website links to. The workflow refuses a tag that doesn't match `Cargo.toml`. Run it by hand from the Actions tab to build the packages without publishing.
+
+The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
 
 ### Controls
 

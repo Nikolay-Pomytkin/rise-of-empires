@@ -1,0 +1,462 @@
+/* Rise of Empires website: the game's "cartographer's atlas" theme.
+   Colours match client/src/ui/theme.rs and the game's loading screen. */
+
+@font-face {
+    font-family: 'Cinzel';
+    src: url('play/assets/fonts/Cinzel.ttf') format('truetype');
+    font-weight: 400 900;
+    font-display: swap;
+}
+
+:root {
+    --ink-deep: #070d14;
+    --ink: #142432;
+    --plaque: #0a121b;
+    --gold: #d4b068;
+    --gold-bright: #f2d492;
+    --gold-dim: #84683a;
+    --parchment: #e8dbbc;
+    --parchment-dim: #968c76;
+    --display: 'Cinzel', 'Trajan Pro', Georgia, serif;
+    --body: Georgia, 'Iowan Old Style', 'Palatino Linotype', serif;
+    --graticule:
+        repeating-linear-gradient(0deg, rgba(212, 176, 104, 0.05) 0 1px, transparent 1px 120px),
+        repeating-linear-gradient(90deg, rgba(212, 176, 104, 0.05) 0 1px, transparent 1px 120px);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    scroll-behavior: smooth;
+}
+
+body {
+    margin: 0;
+    background: var(--graticule), var(--ink-deep);
+    color: var(--parchment);
+    font-family: var(--body);
+    font-size: 1.05rem;
+    line-height: 1.6;
+}
+
+a {
+    color: var(--gold-bright);
+}
+
+a:focus-visible,
+.button:focus-visible {
+    outline: 2px solid var(--gold-bright);
+    outline-offset: 3px;
+}
+
+h1,
+h2,
+h3 {
+    font-family: var(--display);
+    font-weight: 400;
+    color: var(--gold-bright);
+    letter-spacing: 0.08em;
+    margin: 0;
+}
+
+h1 small,
+.brand small {
+    font-size: 0.55em;
+    letter-spacing: 0.06em;
+}
+
+/* ------------------------------------------------------------------ */
+/* Header                                                             */
+/* ------------------------------------------------------------------ */
+
+.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem clamp(1rem, 4vw, 2.5rem);
+    background: rgba(7, 13, 20, 0.88);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--gold-dim);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-family: var(--display);
+    font-size: 1.05rem;
+    letter-spacing: 0.1em;
+    color: var(--gold-bright);
+    text-decoration: none;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.brand-rose {
+    width: 30px;
+    height: 30px;
+}
+
+nav {
+    display: flex;
+    align-items: center;
+    gap: clamp(0.8rem, 2.5vw, 1.8rem);
+    font-family: var(--display);
+    font-size: 0.85rem;
+    letter-spacing: 0.1em;
+}
+
+nav a {
+    color: var(--parchment);
+    text-decoration: none;
+}
+
+nav a:hover {
+    color: var(--gold-bright);
+}
+
+nav .nav-play {
+    padding: 0.3rem 0.9rem;
+    border: 1px solid var(--gold);
+    color: var(--gold-bright);
+}
+
+/* ------------------------------------------------------------------ */
+/* Buttons and ornaments                                              */
+/* ------------------------------------------------------------------ */
+
+.button {
+    display: inline-block;
+    padding: 0.75rem 1.6rem;
+    border: 1px solid var(--gold-dim);
+    background: rgba(6, 11, 17, 0.75);
+    color: var(--parchment);
+    font-family: var(--display);
+    font-size: 1rem;
+    letter-spacing: 0.1em;
+    text-decoration: none;
+    transition: background 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s;
+}
+
+.button:hover {
+    background: #1e3244;
+    border-color: var(--gold);
+    color: var(--gold-bright);
+}
+
+.button.primary {
+    border-color: var(--gold);
+    color: var(--gold-bright);
+    background: #1e3244;
+    box-shadow: 0 0 0 3px rgba(212, 176, 104, 0.12);
+}
+
+.button.primary:hover {
+    background: #27405a;
+    box-shadow: 0 0 0 4px rgba(212, 176, 104, 0.22);
+}
+
+.button[aria-disabled='true'] {
+    pointer-events: none;
+    border-color: var(--gold-dim);
+    color: var(--parchment-dim);
+    background: rgba(6, 11, 17, 0.6);
+    box-shadow: none;
+}
+
+.divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(380px, 80%);
+    margin: 0.8rem auto 1.4rem;
+}
+
+.divider::before,
+.divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--gold-dim);
+}
+
+.divider span {
+    width: 8px;
+    height: 8px;
+    background: var(--gold);
+    transform: rotate(45deg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Hero                                                               */
+/* ------------------------------------------------------------------ */
+
+.hero {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: min(92vh, 860px);
+    padding: 4rem 1.25rem 5rem;
+    overflow: hidden;
+    text-align: center;
+    border-bottom: 1px solid var(--gold-dim);
+}
+
+.hero-art {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(ellipse at 50% 45%, rgba(7, 13, 20, 0.55) 0%, rgba(7, 13, 20, 0.92) 70%),
+        url('img/hero.webp') center / cover no-repeat;
+}
+
+.hero-content {
+    position: relative;
+    max-width: 760px;
+}
+
+.rose {
+    width: clamp(80px, 12vw, 120px);
+    height: clamp(80px, 12vw, 120px);
+    filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.6));
+}
+
+.hero h1 {
+    margin-top: 1rem;
+    font-size: clamp(2.4rem, 7vw, 4.4rem);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.8);
+}
+
+.tagline {
+    margin: 0;
+    font-family: var(--display);
+    font-size: clamp(0.95rem, 2vw, 1.15rem);
+    letter-spacing: 0.14em;
+    color: var(--parchment-dim);
+    text-transform: uppercase;
+}
+
+.lede {
+    margin: 1.2rem auto 2rem;
+    max-width: 34em;
+    font-size: 1.15rem;
+    color: var(--parchment);
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1rem;
+}
+
+.release-line {
+    margin-top: 1.2rem;
+    font-family: var(--display);
+    font-size: 0.85rem;
+    letter-spacing: 0.12em;
+    color: var(--parchment-dim);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sections                                                           */
+/* ------------------------------------------------------------------ */
+
+section {
+    padding: clamp(3.5rem, 8vw, 6rem) clamp(1.25rem, 5vw, 3rem);
+}
+
+section > h2 {
+    text-align: center;
+    font-size: clamp(1.7rem, 4vw, 2.4rem);
+}
+
+.section-note {
+    max-width: 44em;
+    margin: 0 auto;
+    text-align: center;
+    color: var(--parchment-dim);
+}
+
+.feature-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1.5rem;
+    max-width: 1100px;
+    margin: 0 auto;
+}
+
+.feature,
+.download-card {
+    position: relative;
+    padding: 1.6rem 1.5rem;
+    background: rgba(10, 18, 27, 0.9);
+    border: 1px solid var(--gold-dim);
+    outline: 1px solid rgba(212, 176, 104, 0.2);
+    outline-offset: -7px;
+}
+
+/* Diamond studs at the corners, like the game's plaques. */
+.feature::before,
+.feature::after,
+.download-card::before,
+.download-card::after {
+    content: '';
+    position: absolute;
+    top: -4px;
+    width: 7px;
+    height: 7px;
+    background: var(--gold);
+    transform: rotate(45deg);
+}
+
+.feature::before,
+.download-card::before {
+    left: -4px;
+}
+
+.feature::after,
+.download-card::after {
+    right: -4px;
+}
+
+.feature img {
+    display: block;
+    width: 72px;
+    height: 72px;
+    margin-bottom: 1rem;
+    border: 1px solid var(--gold-dim);
+}
+
+.feature h3 {
+    font-size: 1.1rem;
+    margin-bottom: 0.5rem;
+}
+
+.feature p {
+    margin: 0;
+    color: var(--parchment);
+    font-size: 0.98rem;
+}
+
+.gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1.5rem;
+    max-width: 1300px;
+    margin: 0 auto;
+    padding-top: 0;
+}
+
+.gallery figure {
+    margin: 0;
+}
+
+.gallery img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--gold-dim);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.gallery figcaption {
+    margin-top: 0.6rem;
+    text-align: center;
+    color: var(--parchment-dim);
+    font-style: italic;
+}
+
+.download {
+    background:
+        radial-gradient(ellipse at 50% 0%, rgba(30, 50, 68, 0.6) 0%, transparent 70%);
+    border-top: 1px solid var(--gold-dim);
+}
+
+.download-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1.75rem;
+    max-width: 860px;
+    margin: 2rem auto;
+}
+
+.download-card {
+    text-align: center;
+}
+
+.download-card.detected {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(212, 176, 104, 0.15);
+}
+
+.download-card h3 {
+    font-size: 1.5rem;
+}
+
+.platform-detail {
+    margin: 0.2rem 0 1.2rem;
+    color: var(--parchment-dim);
+    font-size: 0.95rem;
+}
+
+.file-meta {
+    margin: 0.6rem 0 0;
+    font-family: var(--display);
+    font-size: 0.8rem;
+    letter-spacing: 0.1em;
+    color: var(--parchment-dim);
+}
+
+.hint {
+    margin: 1rem 0 0;
+    font-size: 0.9rem;
+    color: var(--parchment-dim);
+    text-align: left;
+}
+
+.hint em {
+    color: var(--parchment);
+    font-style: normal;
+}
+
+footer {
+    padding: 2rem 1.25rem 3rem;
+    text-align: center;
+    color: var(--parchment-dim);
+    font-size: 0.9rem;
+    border-top: 1px solid rgba(132, 104, 58, 0.5);
+}
+
+footer p {
+    margin: 0.3rem 0;
+}
+
+@media (max-width: 640px) {
+    nav a:not(.nav-play) {
+        display: none;
+    }
+
+    .brand span {
+        font-size: 0.9rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    .button {
+        transition: none;
+    }
+}
