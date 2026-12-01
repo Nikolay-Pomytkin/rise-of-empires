@@ -49,6 +49,14 @@ impl BuildingDefs {
             if !b.sight.is_finite() || b.sight <= 0.0 {
                 return Err(format!("building '{name}' has invalid sight"));
             }
+            if b.per_city == Some(0) {
+                return Err(format!("building '{name}' has a per-city limit of 0"));
+            }
+            if let Some(boost) = b.boost {
+                if boost.percent == 0 || boost.percent > 500 {
+                    return Err(format!("building '{name}' has a boost outside 1-500%"));
+                }
+            }
             if let Some(work) = b.work {
                 if work.slots == 0 || work.per_minute == 0 {
                     return Err(format!("building '{name}' has an unusable work definition"));

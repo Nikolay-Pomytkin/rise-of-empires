@@ -47,10 +47,12 @@ const COLUMNS: usize = 4;
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 6] = [
+const BUILD_MENU: [BuildingType; 8] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
+    BuildingType::Granary,
+    BuildingType::LumberMill,
     BuildingType::Library,
     BuildingType::Barracks,
     BuildingType::TownCenter,
@@ -376,11 +378,16 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
             title: def.name.clone(),
             lines: vec![
                 format!(
-                    "{} of {} workers · {} {} per worker each minute.",
+                    "{} of {} workers · {} {} per worker each minute{}.",
                     place.workers,
                     place.slots,
-                    work.per_minute,
-                    resource_word(work.resource)
+                    work.per_minute * (100 + place.city_boost) / 100,
+                    resource_word(work.resource),
+                    if place.city_boost > 0 {
+                        format!(" (+{}% from this city)", place.city_boost)
+                    } else {
+                        String::new()
+                    }
                 ),
                 "Right click it with citizens to put them to work.".to_owned(),
             ],
@@ -664,7 +671,7 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                     );
                     let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
                     ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
-                    let (hint, color) = match placement.blocked {
+                    let (hint, color) = match placement.blocked.as_deref() {
                         Some(reason) => (reason, palette::DANGER),
                         None => (
                             "Click to place · the selected citizens build it · Esc to cancel",

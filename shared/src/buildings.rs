@@ -38,6 +38,24 @@ pub struct BuildingDef {
     pub work: Option<WorkDef>,
     #[serde(default)]
     pub placement: Placement,
+    /// Must stand inside one of the player's city borders (otherwise anywhere
+    /// inside their national borders).
+    #[serde(default)]
+    pub city_only: bool,
+    /// At most this many of the building in each city.
+    #[serde(default)]
+    pub per_city: Option<u32>,
+    /// Raises the output of workplaces of one resource in the same city.
+    #[serde(default)]
+    pub boost: Option<BoostDef>,
+}
+
+/// A city-wide bonus to one resource (a granary for farms).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoostDef {
+    pub resource: ResourceType,
+    /// Extra output, in percent.
+    pub percent: u32,
 }
 
 /// A building citizens work in.

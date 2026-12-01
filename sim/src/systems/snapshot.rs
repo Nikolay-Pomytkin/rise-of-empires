@@ -229,6 +229,7 @@ pub fn generate_snapshot(
                 resource: workplace.resource,
                 workers: workers.get(&sim_entity.id).copied().unwrap_or(0),
                 slots: workplace.slots,
+                city_boost: workplace.city_boost,
             }),
         };
 
