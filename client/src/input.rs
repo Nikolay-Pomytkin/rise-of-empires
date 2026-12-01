@@ -84,6 +84,9 @@ pub struct BuildingPlacementState {
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
+    /// For a building that claims resource nodes (a lumber camp's trees):
+    /// the ones it would claim under the cursor, highlighted on the map.
+    pub claims: Vec<shared::EntityId>,
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -99,6 +102,7 @@ pub fn handle_pointer(
     mut placement: ResMut<BuildingPlacementState>,
     mut session: NonSendMut<SimSession>,
     mut egui: EguiContexts,
+    mut move_markers: ResMut<crate::render::MoveMarkerQueue>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -152,12 +156,12 @@ pub fn handle_pointer(
             if let Some(grid) = input_state.mouse_grid {
                 // Same rules the sim enforces; a refused site keeps placement
                 // open so the player can pick another spot.
-                let tile = IVec2::new(grid.x.round() as i32, grid.y.round() as i32);
+                let step = crate::render::placement_step(grid);
                 if crate::render::placement_problem(
                     &session,
                     selection.active_player,
                     building,
-                    tile,
+                    step,
                 )
                 .is_some()
                 {
@@ -167,8 +171,8 @@ pub fn handle_pointer(
                     // Every selected citizen helps; the sim ignores the rest.
                     builders: selection.selected.clone(),
                     building_type: building,
-                    tile_x: grid.x.round() as i32,
-                    tile_z: grid.y.round() as i32,
+                    grid_x: step.x,
+                    grid_z: step.y,
                 });
                 placement.placing = None;
             }
@@ -260,6 +264,9 @@ pub fn handle_pointer(
                     };
                     session.enqueue(GameCommand::SetRally { building, rally });
                 }
+                if target.is_none() {
+                    move_markers.0.push(grid);
+                }
             }
             return;
         }
@@ -281,6 +288,7 @@ pub fn handle_pointer(
                     target_x: grid.x,
                     target_z: grid.y,
                 });
+                move_markers.0.push(grid);
             }
         }
     }

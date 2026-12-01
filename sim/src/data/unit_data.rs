@@ -21,6 +21,22 @@ pub struct UnitDef {
     pub attack_cooldown_ticks: u32,
     pub armor: u32,
     pub population: u32,
+    /// Added to the cost for every one of these the player has already
+    /// ordered (citizens grow dearer as the population does).
+    #[serde(default)]
+    pub cost_step: UnitCost,
+}
+
+impl UnitDef {
+    /// The price of the next one for a player who has ordered `ordered`.
+    pub fn cost_for(&self, ordered: u32) -> ResourceBundle {
+        let step = |base: u32, step: u32| base.saturating_add(step.saturating_mul(ordered));
+        ResourceBundle::new(
+            step(self.cost.food, self.cost_step.food),
+            step(self.cost.wood, self.cost_step.wood),
+            step(self.cost.stone, self.cost_step.stone),
+        )
+    }
 }
 
 /// Cost to train a unit

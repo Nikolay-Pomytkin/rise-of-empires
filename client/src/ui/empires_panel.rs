@@ -1,5 +1,5 @@
 //! The empires in the match: a compact list at the top right, each in its
-//! team colour with who plays it and how large it has grown.
+//! team colour with who plays it and its score.
 //!
 //! Opponents often start across the sea, out of sight; this is where the
 //! player sees that they are there and how they are doing.
@@ -9,12 +9,13 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, FontId};
 
+use super::score::Score;
 use super::theme::{self, palette};
 use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
 
 const ROW: egui::Vec2 = egui::vec2(252.0, 22.0);
 /// Right edge of the "who plays it" column, measured from the row's right.
-const POPULATION_COLUMN: f32 = 34.0;
+const SCORE_COLUMN: f32 = 40.0;
 
 pub fn ui_empires_panel(
     mut contexts: EguiContexts,
@@ -44,12 +45,23 @@ pub fn ui_empires_panel(
                 ui.spacing_mut().item_spacing.y = 0.0;
                 header(ui);
                 for seat in &roster.seats {
-                    let population = snapshot
+                    let score = snapshot
                         .players
                         .iter()
                         .find(|player| player.id == seat.player)
-                        .map(|player| player.population);
-                    seat_row(ui, seat, population);
+                        .map(|player| {
+                            let runtime = session.runtime.as_ref();
+                            let age = runtime
+                                .and_then(|r| r.tech_tree().get_age(&player.current_age.0))
+                                .map_or(1, |age| age.order);
+                            Score::of(
+                                player,
+                                &snapshot.entities,
+                                |building| Some(runtime?.building_def(building)?.cost),
+                                age,
+                            )
+                        });
+                    seat_row(ui, seat, score);
                 }
             });
             theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
@@ -68,7 +80,7 @@ fn header(ui: &mut egui::Ui) {
     painter.text(
         pos2(rect.right(), rect.center().y),
         Align2::RIGHT_CENTER,
-        "Pop",
+        "Score",
         FontId::proportional(11.0),
         palette::PARCHMENT_DIM,
     );
@@ -82,7 +94,7 @@ fn role(seat: &Seat) -> String {
     }
 }
 
-fn seat_row(ui: &mut egui::Ui, seat: &Seat, population: Option<u32>) {
+fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>) {
     let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
     let painter = ui.painter();
     let y = rect.center().y;
@@ -104,7 +116,7 @@ fn seat_row(ui: &mut egui::Ui, seat: &Seat, population: Option<u32>) {
         },
     );
     painter.text(
-        pos2(rect.right() - POPULATION_COLUMN, y),
+        pos2(rect.right() - SCORE_COLUMN, y),
         Align2::RIGHT_CENTER,
         role(seat),
         FontId::proportional(11.0),
@@ -113,7 +125,7 @@ fn seat_row(ui: &mut egui::Ui, seat: &Seat, population: Option<u32>) {
     painter.text(
         pos2(rect.right(), y),
         Align2::RIGHT_CENTER,
-        population.map_or_else(|| "-".to_owned(), |population| population.to_string()),
+        score.map_or_else(|| "-".to_owned(), |score| score.total().to_string()),
         FontId::proportional(13.0),
         palette::PARCHMENT,
     );
@@ -140,6 +152,38 @@ fn seat_row(ui: &mut egui::Ui, seat: &Seat, population: Option<u32>) {
                 .color(palette::PARCHMENT_DIM)
                 .size(11.5),
         );
+        if let Some(score) = score {
+            ui.add_space(4.0);
+            egui::Grid::new("score_parts")
+                .num_columns(2)
+                .spacing(vec2(16.0, 2.0))
+                .show(ui, |ui| {
+                    for (name, points) in score.parts() {
+                        ui.label(
+                            egui::RichText::new(name)
+                                .color(palette::PARCHMENT)
+                                .size(12.0),
+                        );
+                        ui.label(
+                            egui::RichText::new(points.to_string())
+                                .color(palette::PARCHMENT)
+                                .size(12.0),
+                        );
+                        ui.end_row();
+                    }
+                    ui.label(
+                        egui::RichText::new("Score")
+                            .color(palette::GOLD_BRIGHT)
+                            .strong(),
+                    );
+                    ui.label(
+                        egui::RichText::new(score.total().to_string())
+                            .color(palette::GOLD_BRIGHT)
+                            .strong(),
+                    );
+                    ui.end_row();
+                });
+        }
         ui.allocate_space(vec2(0.0, 0.0));
     });
 }

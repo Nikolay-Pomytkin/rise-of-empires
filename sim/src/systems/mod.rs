@@ -7,6 +7,7 @@ mod combat;
 mod command_processor;
 mod economy;
 mod movement;
+mod pathfinding;
 mod production;
 mod snapshot;
 
@@ -15,5 +16,6 @@ pub use combat::*;
 pub use command_processor::*;
 pub use economy::*;
 pub use movement::*;
+pub use pathfinding::*;
 pub use production::*;
 pub use snapshot::*;

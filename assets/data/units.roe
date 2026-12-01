@@ -4,6 +4,9 @@
 // The sim embeds this file and treats it as the only source of unit stats.
 // There must be exactly one definition per `UnitType` variant in
 // `shared/src/commands.rs`; loading fails otherwise.
+//
+// - cost_step: added to `cost` for every one of the unit the player has
+//   already ordered (counted when ordered, given back when cancelled).
 
 UnitDefs(
     units: [
@@ -12,6 +15,8 @@ UnitDefs(
             name: "Citizen",
             unit_type: Citizen,
             cost: (food: 50, wood: 0, stone: 0),
+            // Each citizen ordered makes the next one 1 food dearer.
+            cost_step: (food: 1),
             train_time_ticks: 50,
             hp: 25,
             speed: 3.5,

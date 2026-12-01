@@ -216,10 +216,11 @@ fn opponents_leave_the_human_player_alone() {
 
 #[test]
 fn harder_opponents_get_further() {
-    // A minute in: each level has trained up to its own pace.
+    // Two minutes in (the first lumber camp takes food that would otherwise
+    // train citizens): each level has trained up to its own pace.
     let strength = |difficulty| {
         let mut runtime = start(1, difficulty);
-        let snapshot = run(&mut runtime, 1200);
+        let snapshot = run(&mut runtime, 2400);
         player(&snapshot, PlayerId(2)).population
     };
     let (easy, medium, hard) = (
@@ -299,10 +300,24 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
                     owner: e
                         .owner
                         .filter(|_| matches!(kind, OccupantKind::Building(_))),
+                    // As when it was laid: the trees a camp claims were free.
+                    claimed: false,
                 },
             ))
         })
         .collect();
+    // No tree is cut by two camps, and no camp has more workers than trees.
+    let mut trees = std::collections::BTreeSet::new();
+    for workplace in snapshot
+        .entities
+        .iter()
+        .filter_map(|e| e.workplace.as_ref())
+    {
+        assert!(workplace.workers <= workplace.slots);
+        for node in &workplace.nodes {
+            assert!(trees.insert(*node), "tree {} claimed twice", node.0);
+        }
+    }
     let mut built = 0;
     for entity in &snapshot.entities {
         let (EntityType::Building(kind), Some(owner)) = (entity.entity_type, entity.owner) else {
@@ -319,8 +334,8 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
                 runtime.territory(),
                 owner,
                 runtime.building_def(kind).unwrap(),
-                entity.position[0] as i32,
-                entity.position[2] as i32,
+                nearest_grid_step(entity.position[0]),
+                nearest_grid_step(entity.position[2]),
                 &others
             ),
             Ok(()),

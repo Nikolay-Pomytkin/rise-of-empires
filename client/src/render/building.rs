@@ -4,7 +4,12 @@
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{check_site, BuildingType, EntityType, Occupant, OccupantKind, PlayerId};
+use std::collections::BTreeSet;
+
+use shared::{
+    check_site, claim_nodes, grid_position, nearest_grid_step, BuildingType, EntityId, EntityType,
+    Occupant, OccupantKind, Placement, PlayerId, WorldSnapshot,
+};
 
 use super::{layers, team_index, ArtAssets};
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
@@ -21,6 +26,7 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
     else {
         return Vec::new();
     };
+    let claimed = claimed_nodes(snapshot);
     snapshot
         .entities
         .iter()
@@ -39,18 +45,68 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
                 size,
                 kind,
                 owner: entity.owner,
+                claimed: claimed.contains(&entity.id),
             })
         })
         .collect()
 }
 
-/// Why `building` can't go centred on `tile`, judged with the same rules the
-/// sim applies to the Build command. `None` means it can.
+/// Every resource node a workplace has claimed (lumber camps' trees).
+pub fn claimed_nodes(snapshot: &WorldSnapshot) -> BTreeSet<EntityId> {
+    snapshot
+        .entities
+        .iter()
+        .filter_map(|e| e.workplace.as_ref())
+        .flat_map(|w| w.nodes.iter().copied())
+        .collect()
+}
+
+/// The nodes `building` would claim centred on grid step `step`, if it is a
+/// building whose workers each need a node of their own; empty otherwise.
+/// The same rule the sim applies when the foundation is laid.
+pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) -> Vec<EntityId> {
+    let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
+    else {
+        return Vec::new();
+    };
+    let Some(def) = runtime.building_def(building) else {
+        return Vec::new();
+    };
+    let Some(work) = def.work.filter(|work| work.per_node) else {
+        return Vec::new();
+    };
+    let radius = match def.placement {
+        Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => radius,
+        Placement::Anywhere => 0.0,
+    };
+    let claimed = claimed_nodes(snapshot);
+    let free = snapshot
+        .entities
+        .iter()
+        .filter(|e| {
+            e.entity_type == EntityType::ResourceNode(work.resource) && !claimed.contains(&e.id)
+        })
+        .map(|e| (e.id, e.position[0], e.position[2]));
+    let (x, z) = grid_position(step.x, step.y);
+    claim_nodes(x, z, radius, work.slots, free)
+        .into_iter()
+        .map(|node| node.0)
+        .collect()
+}
+
+/// The placement grid step (half tiles) nearest a point on the map.
+pub fn placement_step(grid: Vec2) -> IVec2 {
+    IVec2::new(nearest_grid_step(grid.x), nearest_grid_step(grid.y))
+}
+
+/// Why `building` can't go centred on grid step `step` (see
+/// [`placement_step`]), judged with the same rules the sim applies to the
+/// Build command. `None` means it can.
 pub fn placement_problem(
     session: &SimSession,
     player: PlayerId,
     building: BuildingType,
-    tile: IVec2,
+    step: IVec2,
 ) -> Option<String> {
     let runtime = session.runtime.as_ref()?;
     let snapshot = session.current.as_ref()?;
@@ -60,8 +116,8 @@ pub fn placement_problem(
         runtime.territory(),
         player,
         def,
-        tile.x,
-        tile.y,
+        step.x,
+        step.y,
         &occupants(session),
     ) {
         return Some(problem.describe());
@@ -89,19 +145,25 @@ pub fn update_placement_ghost(
     cultures: Res<crate::game_state::PlayerCultures>,
     mut ghost: Query<(Entity, &PlacementGhost, &mut Transform, &mut Sprite)>,
 ) {
-    let tile = input_state
-        .mouse_grid
-        .map(|grid| IVec2::new(grid.x.round() as i32, grid.y.round() as i32));
-    let snapped = tile.map(|tile| {
-        let screen = grid_to_screen(tile.x as f32, tile.y as f32);
+    let step = input_state.mouse_grid.map(placement_step);
+    let snapped = step.map(|step| {
+        let (x, z) = grid_position(step.x, step.y);
+        let screen = grid_to_screen(x, z);
         Vec3::new(screen.x, screen.y, layers::PLACEMENT_GHOST)
     });
-    placement.blocked = match (placement.placing, tile) {
-        (Some(building), Some(tile)) => {
-            placement_problem(&session, selection.active_player, building, tile)
+    placement.blocked = match (placement.placing, step) {
+        (Some(building), Some(step)) => {
+            placement_problem(&session, selection.active_player, building, step)
         }
         _ => None,
     };
+    let claims = match (placement.placing, step) {
+        (Some(building), Some(step)) => claim_preview(&session, building, step),
+        _ => Vec::new(),
+    };
+    if placement.claims != claims {
+        placement.claims = claims;
+    }
     let tint = if placement.blocked.is_some() {
         GHOST_BLOCKED
     } else {

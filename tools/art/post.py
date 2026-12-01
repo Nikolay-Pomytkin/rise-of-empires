@@ -50,6 +50,7 @@ ASSETS_CFG = {
     "library": ("buildings", 6, 0.0, 1.5),
     "granary": ("buildings", 5, 0.0, 1.0),
     "lumber_mill": ("buildings", 5, 0.0, 1.0),
+    "smelter": ("buildings", 5, 0.0, 1.0),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -66,6 +67,7 @@ for _culture in CULTURES:
         "library",
         "granary",
         "lumber_mill",
+        "smelter",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 
@@ -346,12 +348,14 @@ def main():
 def citizen_sheets(raw, key, info, ss, density):
     """Pack one citizen look's frames (`raw/<key>/`) into per-animation,
     per-team sheets named `<key>_<anim>_<team>.png`."""
+    # How much render_all.py shrank the model; the shadow and ring follow.
+    scale = info.get("scale", 1.0)
     frames = {}  # (anim, dir, frame) -> {team: img}
     for anim, count in info["animations"].items():
         for d in range(info["directions"]):
             for f in range(count):
                 stem = os.path.join(key, f"{anim}_{d}_{f}")
-                frames[(anim, d, f)] = process(raw, stem, ss, density, CITIZEN_KUWAHARA, CITIZEN_SHADOW, info["anchor"], True)
+                frames[(anim, d, f)] = process(raw, stem, ss, density, CITIZEN_KUWAHARA, CITIZEN_SHADOW * scale, info["anchor"], True)
     all_imgs = [img for per_team in frames.values() for img in per_team.values()]
     box, anchor = crop(all_imgs, info["anchor"])
     fw, fh = box[2] - box[0], box[3] - box[1]
@@ -368,7 +372,7 @@ def citizen_sheets(raw, key, info, ss, density):
         "sheet": f"sprites/units/{key}_{{anim}}_{{team}}.png",
         "frame": (fw, fh),
         "anchor": anchor,
-        "footprint": ring_width(CITIZEN_GROUND, density),
+        "footprint": ring_width(CITIZEN_GROUND * scale, density),
         "directions": info["directions"],
         "animations": info["animations"],
     }

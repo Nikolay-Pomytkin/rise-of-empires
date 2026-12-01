@@ -18,6 +18,7 @@ from kit import (
     roof_gable,
     roof_hip,
     roof_pagoda,
+    solid_emission,
     sphere,
 )
 
@@ -890,3 +891,118 @@ def lumber_mill_asian():
     for k in range(4):
         cylinder(0.025, 0.85, (-0.45 + k * 0.06, -0.55, 0.04), m["bamboo"], verts=6, rot=(0, math.radians(90), 0))
     _nobori(m, 0.85, 0.85, 1.1)
+
+
+# Smelters ---------------------------------------------------------------------
+#
+# The stone counterpart of the granary and lumber mill: a masonry furnace that
+# boosts nearby mines. Two tiles square. The furnace mouth faces the camera
+# (-Y) so its glow reads on the map.
+
+
+def _glow():
+    """Flat emissive fire colours: they stay bright on the furnace's shade side."""
+    return solid_emission("furnace_glow", (1.0, 0.36, 0.06)), solid_emission("furnace_hot", (1.0, 0.72, 0.24))
+
+
+def _furnace_mouth(m, x, y, z, width=0.28, height=0.24, frame="dark_stone"):
+    """An arched, glowing furnace mouth on a wall whose face is at `y` (facing -Y)."""
+    glow, hot = _glow()
+    box((width + 0.16, 0.08, height + 0.1), (x, y - 0.02, z + (height + 0.1) / 2), m[frame])
+    cylinder((width + 0.16) / 2, 0.08, (x, y - 0.02, z + height + 0.1), m[frame], verts=16, rot=(math.radians(90), 0, 0))
+    box((width, 0.04, height), (x, y - 0.05, z + height / 2), glow)
+    cylinder(width / 2, 0.04, (x, y - 0.05, z + height), glow, verts=16, rot=(math.radians(90), 0, 0))
+    box((width * 0.55, 0.02, height * 0.45), (x, y - 0.07, z + height * 0.25), hot)
+    for k in (-1, 0, 1):  # iron grate bars
+        box((0.02, 0.02, height + 0.06), (x + k * width * 0.3, y - 0.085, z + height / 2 + 0.03), m["metal"])
+    # Embers spilled on the ground before the mouth.
+    sphere(0.06, (x - 0.05, y - 0.16, 0.0), glow, scale=(1.4, 1.0, 0.35), subdiv=1)
+
+
+def _stone_blocks(m, x, y, mat="cut_stone"):
+    """A stack of dressed stone blocks: two rows of three, then two, then one."""
+    size = (0.2, 0.17, 0.13)
+    for row in (-1, 1):
+        for k in range(3):
+            box(size, (x + (k - 1) * 0.22, y + row * 0.1, 0.065), m[mat], rot=(0, 0, math.radians(4 * (k - 1) * row)))
+    for k in range(2):
+        box(size, (x + (k - 0.5) * 0.22, y, 0.195), m[mat], rot=(0, 0, math.radians(5 - 10 * k)))
+    box(size, (x, y, 0.325), m[mat], rot=(0, 0, math.radians(8)))
+
+
+def _ore_heap(m, x, y, seed, radius=0.26):
+    """A heap of broken ore, with a few loose chunks around it."""
+    heap = sphere(radius, (x, y, 0.0), m["rock"], scale=(1.15, 1.0, 0.75), subdiv=3)
+    lumpy(heap, strength=0.07, size=0.15, seed=seed)
+    for (dx, dy) in ((radius * 1.1, -radius * 0.6), (-radius * 0.9, -radius * 0.9), (radius * 0.3, -radius * 1.25)):
+        chunk = sphere(0.055, (x + dx, y + dy, 0.035), m["dark_stone"], subdiv=1, smooth=False)
+        lumpy(chunk, strength=0.02, size=0.05, seed=seed + 1)
+
+
+def smelter():
+    """A squat stone furnace under a slate roof, with a tall chimney, cut
+    blocks stacked out front and a heap of ore waiting to be fired."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=57)
+    box((1.2, 0.95, 0.1), (0.1, 0.3, 0.05), m["dark_stone"])
+    box((1.1, 0.85, 0.55), (0.1, 0.3, 0.375), m["stone"])
+    # Quoins at the front corners, so the masonry reads.
+    for x in (-0.45, 0.65):
+        for k in range(3):
+            box((0.12 if k % 2 else 0.18, 0.12, 0.12), (x, -0.12, 0.17 + k * 0.17), m["cut_stone"])
+    roof_hip(1.1, 0.85, 0.3, (0.1, 0.3, 0.65), m["slate"], overhang=0.08, ridge=0.4)
+    # Chimney at the back, rising through the roof.
+    box((0.3, 0.3, 0.95), (0.42, 0.5, 0.95), m["stone"])
+    box((0.36, 0.36, 0.06), (0.42, 0.5, 1.45), m["dark_stone"])
+    box((0.2, 0.2, 0.02), (0.42, 0.5, 1.48), m["window"])
+    _furnace_mouth(m, -0.05, -0.125, 0.1)
+    _stone_blocks(m, 0.45, -0.62)
+    _ore_heap(m, -0.6, -0.55, seed=61)
+    # Firewood for the furnace along the left wall.
+    for k in range(3):
+        cylinder(0.07, 0.6, (-0.68, 0.35, 0.07 + k * 0.12), m["bark"], verts=10, rot=(math.radians(90), 0, 0))
+    _pennant(m, -0.85, 0.85)  # back left: the chimney hides the back right corner
+
+
+def smelter_mediterranean():
+    """A domed brick kiln with an arched mouth and a clay chimney."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=58)
+    box((1.9, 1.9, 0.08), (0, 0, 0.04), m["stone"])
+    cylinder(0.52, 0.4, (0.15, 0.35, 0.28), m["plaster"], verts=24)
+    cylinder(0.54, 0.06, (0.15, 0.35, 0.49), m["marble"], verts=24)
+    sphere(0.5, (0.15, 0.35, 0.52), m["roof_tile"], scale=(1, 1, 0.62), subdiv=3)
+    cylinder(0.12, 0.62, (0.25, 0.45, 1.0), m["roof_tile"], verts=14, radius_top=0.09)
+    cylinder(0.11, 0.05, (0.25, 0.45, 1.33), m["marble"], verts=14)
+    # A marble porch around the mouth, proud of the curved wall.
+    box((0.5, 0.2, 0.08), (0.15, -0.12, 0.08), m["marble"])
+    _furnace_mouth(m, 0.15, -0.14, 0.12, frame="marble")
+    _stone_blocks(m, 0.5, -0.65, mat="marble")
+    _ore_heap(m, -0.55, -0.5, seed=62)
+    for k in range(2):
+        cylinder(0.08, 0.26, (-0.7 + k * 0.2, 0.45, 0.17), m["roof_tile"], verts=12, radius_top=0.04)
+    _pennant(m, 0.85, 0.85)
+
+
+def smelter_asian():
+    """A clay furnace under a curved tile roof, its chimney rising through it,
+    with ore carried in in baskets."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=59)
+    box((1.2, 0.95, 0.14), (0.1, 0.3, 0.07), m["stone"])
+    box((1.0, 0.8, 0.5), (0.1, 0.3, 0.39), m["plaster"])
+    for x in (-0.4, 0.6):
+        for y in (-0.1, 0.7):
+            cylinder(0.04, 0.55, (x, y, 0.42), m["lacquer"], verts=8)
+    roof_pagoda(1.0, 0.8, 0.36, (0.1, 0.3, 0.66), m["tile_dark"], overhang=0.2, flare=0.12, ridge=0.3)
+    cylinder(0.13, 1.2, (0.42, 0.5, 0.8), m["dark_stone"], verts=12, radius_top=0.1)
+    roof_pagoda(0.24, 0.24, 0.1, (0.42, 0.5, 1.42), m["tile_dark"], overhang=0.06, flare=0.04, ridge=0.02)
+    _furnace_mouth(m, -0.05, -0.1, 0.14)
+    _stone_blocks(m, 0.45, -0.62)
+    # Ore heap and two baskets of ore.
+    _ore_heap(m, -0.62, -0.42, seed=63, radius=0.22)
+    for (x, y) in ((-0.3, -0.72), (-0.7, -0.05)):
+        cylinder(0.12, 0.16, (x, y, 0.08), m["straw"], verts=12, radius_top=0.14)
+        heap = sphere(0.12, (x, y, 0.16), m["rock"], scale=(1, 1, 0.5), subdiv=2)
+        lumpy(heap, strength=0.03, size=0.06, seed=64)
+    _nobori(m, -0.85, 0.85, 1.1)

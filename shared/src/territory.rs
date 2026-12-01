@@ -125,14 +125,6 @@ impl Territory {
         best.map(|(claim, _)| claim)
     }
 
-    /// Whether every one of `tiles` lies inside one of `player`'s city
-    /// borders (and inside their national borders).
-    pub fn in_city(&self, player: PlayerId, tiles: impl IntoIterator<Item = (i32, i32)>) -> bool {
-        tiles
-            .into_iter()
-            .all(|(x, z)| self.city_at(player, x as f32, z as f32).is_some())
-    }
-
     /// Whether `player` owns every one of `tiles`.
     pub fn covers(&self, player: PlayerId, tiles: impl IntoIterator<Item = (i32, i32)>) -> bool {
         tiles
@@ -173,10 +165,11 @@ mod tests {
         assert_eq!(territory.city_at(P1, 8.0, 0.0).map(|c| c.id), Some(2));
         assert_eq!(territory.city_at(P1, 7.5, 0.0).map(|c| c.id), Some(1));
         assert_eq!(territory.city_at(P2, 0.0, 0.0), None);
-        assert!(territory.in_city(P1, [(0, 0), (9, 0), (24, 0)]));
+        assert!(territory.city_at(P1, 9.0, 0.0).is_some());
+        assert!(territory.city_at(P1, 24.0, 0.0).is_some());
         // National land, but outside every city.
         assert_eq!(territory.owner(0, 12), Some(P1));
-        assert!(!territory.in_city(P1, [(0, 12)]));
+        assert_eq!(territory.city_at(P1, 0.0, 12.0), None);
     }
 
     #[test]

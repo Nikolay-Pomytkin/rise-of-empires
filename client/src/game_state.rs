@@ -76,12 +76,55 @@ impl GameSetupData {
         self.player_setup.is_some()
     }
 
+    /// Lead a random empire under one of its leaders, as a quick battle
+    /// does. Keeps the current choice if there are no empires.
+    pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
+        if let Some(setup) = random_setup(empires, random_u64()) {
+            self.selected_empire = Some(setup.empire.clone());
+            self.selected_leader = Some(setup.leader.clone());
+            self.player_setup = Some(setup);
+        }
+    }
+
     /// Clear the empire and leader for a new setup. The opponent settings
     /// stay as the player last left them.
     pub fn reset(&mut self) {
         self.player_setup = None;
         self.selected_empire = None;
         self.selected_leader = None;
+    }
+}
+
+/// The empire and leader `roll` picks: an empire, then one of its leaders,
+/// each equally likely. `None` if no empire has a leader.
+fn random_setup(empires: &sim::EmpireData, roll: u64) -> Option<PlayerSetup> {
+    let candidates: Vec<_> = empires
+        .all_empires()
+        .into_iter()
+        .filter(|empire| !empire.leaders.is_empty())
+        .collect();
+    let count = candidates.len() as u64;
+    let empire = candidates.get((roll % count.max(1)) as usize)?;
+    let leaders = empire.leaders.len() as u64;
+    let leader = &empire.leaders[((roll / count) % leaders) as usize];
+    Some(PlayerSetup::new(empire.id.clone(), leader.id.clone()))
+}
+
+/// A fresh random number for choices outside the sim (never for anything
+/// the sim decides, which must stay deterministic).
+fn random_u64() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        // 53 random bits from the browser.
+        (js_sys::Math::random() * (1u64 << 53) as f64) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::hash::{BuildHasher, Hasher};
+        // Each RandomState gets fresh random keys.
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
     }
 }
 
@@ -122,6 +165,29 @@ impl Plugin for GameStatePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_battles_can_lead_every_empire_under_every_leader() {
+        let empires = sim::load_empire_data();
+        let mut seen = std::collections::BTreeSet::new();
+        for roll in 0..200u64 {
+            let setup = random_setup(&empires, roll).expect("an empire");
+            // The leader belongs to the empire.
+            assert!(empires
+                .get_leaders_for_empire(&setup.empire)
+                .iter()
+                .any(|leader| leader.id == setup.leader));
+            seen.insert(setup.leader.0.clone());
+        }
+        let leaders: usize = empires.all_empires().iter().map(|e| e.leaders.len()).sum();
+        assert_eq!(seen.len(), leaders);
+        // No empires: nothing to pick.
+        assert!(random_setup(&sim::EmpireData::default(), 7).is_none());
+
+        let mut data = GameSetupData::default();
+        data.choose_random_empire(&empires);
+        assert!(data.is_ready());
+    }
 
     #[test]
     fn cultures_default_to_european_for_unknown_players() {

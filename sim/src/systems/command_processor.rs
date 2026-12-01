@@ -2,6 +2,8 @@
 //!
 //! Processes incoming commands in deterministic order.
 
+use std::collections::HashMap;
+
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind, RallyPoint,
@@ -11,7 +13,10 @@ use shared::{
 use crate::{
     components::*,
     data::GameData,
-    systems::{assign_build, free_slot, occupied_slots, spawn_building, work_spot, TerritoryMap},
+    systems::{
+        assign_build, formation_spots, free_slot, occupied_slots, spawn_building, work_spot,
+        TerritoryMap,
+    },
     world::{CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
 };
@@ -54,6 +59,7 @@ type Buildings<'w, 's> = Query<
         Option<&'static mut ProductionQueue>,
         Option<&'static UnderConstruction>,
         Option<&'static Researcher>,
+        Option<&'static Workplace>,
     ),
 >;
 
@@ -71,7 +77,7 @@ pub fn process_commands(
     mut id_gen: ResMut<EntityIdGenerator>,
     mut units: Units,
     mut buildings: Buildings,
-    nodes: Query<(&SimPosition, &ResourceNode)>,
+    nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -83,7 +89,13 @@ pub fn process_commands(
 
     let node_list: Vec<(f32, f32, ResourceType)> = nodes
         .iter()
-        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
+        .map(|(_, pos, node)| (pos.x, pos.z, node.resource_type))
+        .collect();
+    // Nodes a workplace already claimed, which placement rules skip.
+    let claimed: std::collections::BTreeSet<EntityId> = buildings
+        .iter()
+        .filter_map(|(.., workplace)| workplace)
+        .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
         .collect();
     // Buildings laid this tick are spawned through deferred commands, so the
     // building query can't see them yet.
@@ -104,6 +116,25 @@ pub fn process_commands(
                     );
                     continue;
                 };
+                // A group spreads into a formation around the target, so
+                // its units don't all try to stand on one spot.
+                let mut group: Vec<(Entity, (f32, f32))> = Vec::new();
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, pos, _| {
+                        if !group.iter().any(|(e, _)| *e == entity) {
+                            group.push((entity, pos));
+                        }
+                    },
+                );
+                let positions: Vec<(f32, f32)> = group.iter().map(|(_, pos)| *pos).collect();
+                let spots = formation_spots(&map.0, (x, z), &positions);
+                // Looked up, never iterated.
+                let spot_of: HashMap<Entity, (f32, f32)> =
+                    group.iter().map(|(entity, _)| *entity).zip(spots).collect();
                 for_each_unit(
                     &sim_world,
                     &mut units,
@@ -113,7 +144,8 @@ pub fn process_commands(
                         if let Some(mut task) = task {
                             *task = CitizenTask::idle();
                         }
-                        commands.entity(entity).insert(MoveTarget::new(x, z));
+                        let (sx, sz) = spot_of.get(&entity).copied().unwrap_or((x, z));
+                        commands.entity(entity).insert(MoveTarget::new(sx, sz));
                     },
                 );
             }
@@ -134,13 +166,16 @@ pub fn process_commands(
             }
 
             GameCommand::Work { entities, building } => {
-                let Some((pos, def, under_construction)) =
+                let Some((pos, def, under_construction, workplace)) =
                     own_building(&sim_world, &buildings, &game_data, building, player)
                 else {
                     continue;
                 };
                 let mut used = occupied_slots(units.iter().filter_map(|(.., task)| task));
-                let slots = def.work.map_or(0, |work| work.slots);
+                let slots = workplace.map_or(0, |w| w.slots);
+                let work_nodes = workplace
+                    .map(|w| w.work_nodes(&node_list))
+                    .unwrap_or_default();
                 for_each_unit(&sim_world, &mut units, &entities, player, |_, at, task| {
                     let Some(mut task) = task else {
                         return; // only citizens build and work
@@ -159,7 +194,7 @@ pub fn process_commands(
                         return;
                     };
                     used.entry(building).or_default().push(slot);
-                    let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                    let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
                     *task = CitizenTask {
                         task: Task::Work { building, slot },
                         goal,
@@ -172,8 +207,8 @@ pub fn process_commands(
             GameCommand::Build {
                 builders,
                 building_type,
-                tile_x,
-                tile_z,
+                grid_x,
+                grid_z,
             } => {
                 let Some(def) = game_data.building_defs.for_type(building_type) else {
                     continue;
@@ -186,13 +221,15 @@ pub fn process_commands(
                         size: b.footprint,
                         kind: OccupantKind::Building(b.building_type),
                         owner: Some(owner.player_id),
+                        claimed: false,
                     })
-                    .chain(node_list.iter().map(|&(x, z, resource)| Occupant {
-                        x,
-                        z,
+                    .chain(nodes.iter().map(|(sim, pos, node)| Occupant {
+                        x: pos.x,
+                        z: pos.z,
                         size: 1,
-                        kind: OccupantKind::Resource(resource),
+                        kind: OccupantKind::Resource(node.resource_type),
                         owner: None,
+                        claimed: claimed.contains(&sim.id),
                     }))
                     .collect();
                 occupants.extend(laid_this_tick.iter().copied());
@@ -201,12 +238,12 @@ pub fn process_commands(
                     &territory.0,
                     player,
                     def,
-                    tile_x,
-                    tile_z,
+                    grid_x,
+                    grid_z,
                     &occupants,
                 ) {
                     bevy_log::debug!(
-                        "player {} can't place {building_type:?} at ({tile_x}, {tile_z}): {problem:?}",
+                        "player {} can't place {building_type:?} at grid ({grid_x}, {grid_z}): {problem:?}",
                         player.0
                     );
                     continue;
@@ -217,7 +254,7 @@ pub fn process_commands(
                 if !paid {
                     continue;
                 }
-                let pos = (tile_x as f32, tile_z as f32);
+                let pos = shared::grid_position(grid_x, grid_z);
                 let site = spawn_building(
                     &mut commands,
                     &mut sim_world,
@@ -234,6 +271,7 @@ pub fn process_commands(
                     size: def.footprint,
                     kind: OccupantKind::Building(building_type),
                     owner: Some(player),
+                    claimed: false,
                 });
                 for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
                     if let Some(mut task) = task {
@@ -282,11 +320,11 @@ pub fn process_commands(
                 };
                 // Only buildings that train units have somewhere to send them.
                 let trains = own_building(&sim_world, &buildings, &game_data, building, player)
-                    .is_some_and(|(_, def, _)| !def.trains.is_empty());
+                    .is_some_and(|(_, def, ..)| !def.trains.is_empty());
                 let Some(entity) = sim_world.get_bevy_entity(building).filter(|_| trains) else {
                     continue;
                 };
-                if let Ok((.., Some(mut queue), _, _)) = buildings.get_mut(entity) {
+                if let Ok((.., Some(mut queue), _, _, _)) = buildings.get_mut(entity) {
                     queue.rally = rally;
                 }
             }
@@ -302,6 +340,12 @@ pub fn process_commands(
                     if let Some(item) = queue.and_then(|mut queue| queue.cancel(queue_index)) {
                         if let Some(state) = sim_world.get_player_mut(player) {
                             state.add_resources(&item.cost);
+                            // Never ordered after all: the price comes down.
+                            if let QueueKind::Unit(unit) = item.kind {
+                                if let Some(count) = state.ordered.get_mut(&unit) {
+                                    *count = count.saturating_sub(1);
+                                }
+                            }
                         }
                     }
                     break;
@@ -332,22 +376,27 @@ fn for_each_unit(
     }
 }
 
-/// A building owned by `player`: its position, definition, and whether it is
-/// still under construction.
-fn own_building<'a>(
+/// A building owned by `player`: its position, definition, whether it is
+/// still under construction, and its workplace if it has one.
+fn own_building<'a, 'b>(
     sim_world: &SimWorld,
-    buildings: &Buildings,
+    buildings: &'b Buildings,
     game_data: &'a GameData,
     id: EntityId,
     player: PlayerId,
-) -> Option<((f32, f32), &'a shared::BuildingDef, bool)> {
+) -> Option<(
+    (f32, f32),
+    &'a shared::BuildingDef,
+    bool,
+    Option<&'b Workplace>,
+)> {
     let entity = sim_world.get_bevy_entity(id)?;
-    let (_, owner, building, pos, _, site, _) = buildings.get(entity).ok()?;
+    let (_, owner, building, pos, _, site, _, workplace) = buildings.get(entity).ok()?;
     if owner.player_id != player {
         return None;
     }
     let def = game_data.building_defs.for_type(building.building_type)?;
-    Some(((pos.x, pos.z), def, site.is_some()))
+    Some(((pos.x, pos.z), def, site.is_some(), workplace))
 }
 
 fn queue_unit(
@@ -366,12 +415,12 @@ fn queue_unit(
     let queued_population: u32 = buildings
         .iter()
         .filter(|(_, owner, ..)| owner.player_id == player)
-        .filter_map(|(_, _, _, _, queue, _, _)| queue)
+        .filter_map(|(_, _, _, _, queue, ..)| queue)
         .flat_map(|queue| queue.items.iter())
         .map(|item| item.population)
         .sum();
 
-    for (entity, owner, building, _, queue, site, _) in buildings.iter_mut() {
+    for (entity, owner, building, _, queue, site, ..) in buildings.iter_mut() {
         if entity.id != building_id {
             continue;
         }
@@ -391,11 +440,12 @@ fn queue_unit(
         if !room {
             return;
         }
-        let item = ProductionItem::from_def(def);
-        let paid = sim_world
-            .get_player_mut(player)
-            .is_some_and(|state| state.spend(&item.cost));
-        if paid {
+        let Some(state) = sim_world.get_player_mut(player) else {
+            return;
+        };
+        let item = ProductionItem::unit(def, def.cost_for(state.ordered(unit_type)));
+        if state.spend(&item.cost) {
+            *state.ordered.entry(unit_type).or_default() += 1;
             queue.queue(item);
         }
         return;
@@ -418,7 +468,7 @@ fn research(
     let queued = buildings
         .iter()
         .filter(|(_, owner, ..)| owner.player_id == player)
-        .filter_map(|(_, _, _, _, queue, _, _)| queue)
+        .filter_map(|(_, _, _, _, queue, ..)| queue)
         .flat_map(|queue| queue.items.iter())
         .any(|item| item.kind == QueueKind::Research(id.to_owned()));
     if queued {
@@ -440,7 +490,7 @@ fn research(
         return;
     };
 
-    for (entity, owner, _, _, queue, site, researcher) in buildings.iter_mut() {
+    for (entity, owner, _, _, queue, site, researcher, _) in buildings.iter_mut() {
         if entity.id != building_id {
             continue;
         }

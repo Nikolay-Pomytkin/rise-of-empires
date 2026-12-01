@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand, GameMap, Occupant,
-    OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType, StampedCommand,
-    Territory, UnitType, BORDER_RADIUS,
+    check_site, tile_grid_step, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand,
+    GameMap, Occupant, OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType,
+    StampedCommand, Territory, UnitType, BORDER_RADIUS,
 };
 
 use crate::{
@@ -165,6 +165,9 @@ struct BuildingView {
     /// Empty for buildings without a queue.
     queue: Vec<(QueueKind, u32)>,
     queue_full: bool,
+    /// Work slots, for workplaces: fewer than the data's for a lumber camp
+    /// by a small forest.
+    slots: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +176,8 @@ struct NodeView {
     x: f32,
     z: f32,
     resource_type: ResourceType,
+    /// Already worked by a workplace that claims its nodes.
+    claimed: bool,
 }
 
 /// The world for one decision, with every list in sim-id order.
@@ -213,6 +218,7 @@ type AiBuildings<'w, 's> = Query<
         &'static Building,
         Option<&'static ProductionQueue>,
         Option<&'static UnderConstruction>,
+        Option<&'static Workplace>,
     ),
 >;
 
@@ -292,7 +298,12 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             moving: target.is_some(),
         });
     }
-    for (sim, owner, pos, building, queue, site) in buildings.iter() {
+    let claimed: std::collections::BTreeSet<EntityId> = buildings
+        .iter()
+        .filter_map(|(.., workplace)| workplace)
+        .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
+        .collect();
+    for (sim, owner, pos, building, queue, site, workplace) in buildings.iter() {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -309,6 +320,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
                     .collect()
             }),
             queue_full: queue.is_some_and(|queue| !queue.can_queue()),
+            slots: workplace.map(|workplace| workplace.slots),
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -317,6 +329,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             x: pos.x,
             z: pos.z,
             resource_type: node.resource_type,
+            claimed: claimed.contains(&sim.id),
         });
     }
     // Query order follows ECS storage; decisions must not.
@@ -563,7 +576,10 @@ impl<'a> Turn<'a> {
             // construction whose builders will not fill it.
             let open = self
                 .own_buildings()
-                .find(|b| b.building_type == def.building_type && self.crew_of(b.id) < slots)
+                .find(|b| {
+                    b.building_type == def.building_type
+                        && self.crew_of(b.id) < b.slots.unwrap_or(slots)
+                })
                 .map(|b| b.id);
             if let Some(building) = open {
                 *self.crew.entry(building).or_default() += 1;
@@ -613,7 +629,7 @@ impl<'a> Turn<'a> {
     fn lay_at(&mut self, def: &'a BuildingDef, builders: Vec<EntityId>, site: (i32, i32)) {
         let (tile_x, tile_z) = site;
         self.budget.subtract(&def.cost);
-        let slots = def.work.map_or(0, |work| work.slots);
+        let slots = self.claimable(def, site);
         self.laid.push(Foundation {
             command: self.commands.len(),
             resource: def.work.map(|work| work.resource),
@@ -624,13 +640,15 @@ impl<'a> Turn<'a> {
                 size: def.footprint,
                 kind: OccupantKind::Building(def.building_type),
                 owner: Some(self.player),
+                claimed: false,
             },
         });
+        // The AI lays buildings on whole tiles.
         self.commands.push(GameCommand::Build {
             builders,
             building_type: def.building_type,
-            tile_x,
-            tile_z,
+            grid_x: tile_grid_step(tile_x),
+            grid_z: tile_grid_step(tile_z),
         });
     }
 
@@ -700,7 +718,7 @@ impl<'a> Turn<'a> {
         let Some(def) = self.rules.data.unit_defs.for_type(unit_type) else {
             return false;
         };
-        let cost: ResourceBundle = def.cost.clone().into();
+        let cost = def.cost_for(self.state.ordered(unit_type));
         if !self.budget.can_afford(&cost)
             || self.committed_population() + def.population > self.state.population_cap
         {
@@ -751,12 +769,12 @@ impl<'a> Turn<'a> {
     }
 
     /// Spend on at most one more thing: citizens first, then a barracks once
-    /// the economy is staffed, then soldiers, then (for profiles that expand)
-    /// another town center when population runs out.
+    /// the economy is staffed, then (for profiles that expand) another town
+    /// center if population has run out, then soldiers.
     ///
-    /// Profiles that improve their cities fit a granary and a lumber mill
-    /// around that: the one for the resource they are short of before the
-    /// soldiers, the other once nothing else is wanted.
+    /// Profiles that improve their cities fit a granary, lumber mill and
+    /// smelter around that: the one for the resource they are short of
+    /// before the soldiers, the others once nothing else is wanted.
     fn spend(&mut self) {
         let citizens = self.profile.citizens;
         if self.train(UnitType::Citizen, citizens) {
@@ -774,13 +792,7 @@ impl<'a> Turn<'a> {
             self.construct(BuildingType::Barracks);
             return;
         }
-        if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
-            return;
-        }
         let soldiers = self.profile.soldiers;
-        if self.train(UnitType::Soldier, soldiers) {
-            return;
-        }
         let wants_more = self.count_units(UnitType::Soldier) < soldiers;
         let growing = self
             .own_buildings()
@@ -790,8 +802,16 @@ impl<'a> Turn<'a> {
             && !growing
             && self.committed_population() >= self.state.population_cap
         {
-            // Whether or not it can be paid for yet, the wood is spoken for.
+            // Out of room: nothing else gets trained until a town center
+            // stands, so whether or not it can be paid for yet, the
+            // resources are spoken for.
             self.construct(BuildingType::TownCenter);
+            return;
+        }
+        if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
+            return;
+        }
+        if self.train(UnitType::Soldier, soldiers) {
             return;
         }
         if self.profile.improves {
@@ -908,6 +928,7 @@ impl<'a> Turn<'a> {
                 size: b.footprint,
                 kind: OccupantKind::Building(b.building_type),
                 owner: Some(b.owner),
+                claimed: false,
             })
             .chain(
                 self.view
@@ -920,6 +941,7 @@ impl<'a> Turn<'a> {
                         size: 1,
                         kind: OccupantKind::Resource(node.resource_type),
                         owner: None,
+                        claimed: node.claimed,
                     }),
             )
             .chain(self.laid.iter().map(|laid| laid.ground))
@@ -927,7 +949,9 @@ impl<'a> Turn<'a> {
         let free_standing = def.placement == Placement::Anywhere;
 
         let offsets = site_offsets();
-        for town in towns {
+        // (nodes it would claim, site), for workplaces that claim nodes.
+        let mut best: Option<(u32, (i32, i32))> = None;
+        'towns: for town in towns {
             let (home_x, home_z) = ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
             for &(dx, dz) in &offsets {
                 if free_standing {
@@ -955,16 +979,52 @@ impl<'a> Turn<'a> {
                     self.rules.territory,
                     self.player,
                     def,
-                    x,
-                    z,
+                    tile_grid_step(x),
+                    tile_grid_step(z),
                     &occupants,
                 );
-                if clear.is_ok() {
+                if clear.is_err() {
+                    continue;
+                }
+                // A workplace that claims its nodes goes where it gets the
+                // most; the nearest such site wins a tie.
+                let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
                     return Some((x, z));
+                };
+                let claims = self.claimable(def, (x, z));
+                if best.is_none_or(|(most, _)| claims > most) {
+                    best = Some((claims, (x, z)));
+                }
+                if claims >= max {
+                    break 'towns;
                 }
             }
         }
-        None
+        best.map(|(_, site)| site)
+    }
+
+    /// How many nodes a workplace laid at `site` would claim (see
+    /// `claim_nodes_system`), or its data's slots if it doesn't claim nodes.
+    fn claimable(&self, def: &BuildingDef, site: (i32, i32)) -> u32 {
+        let Some(work) = def.work else {
+            return 0;
+        };
+        if !work.per_node {
+            return work.slots;
+        }
+        let radius = match def.placement {
+            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
+                radius
+            }
+            Placement::Anywhere => 0.0,
+        };
+        let free = self
+            .view
+            .nodes
+            .iter()
+            .filter(|n| n.resource_type == work.resource && !n.claimed)
+            .map(|n| (n.id, n.x, n.z));
+        shared::claim_nodes(site.0 as f32, site.1 as f32, radius, work.slots, free).len() as u32
     }
 }
 
@@ -994,7 +1054,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{Claim, MapKind};
+    use shared::{grid_position, Claim, MapKind};
 
     const ME: PlayerId = PlayerId(2);
 
@@ -1033,11 +1093,11 @@ mod tests {
                 next_id: 0,
             };
             table.building(BuildingType::TownCenter, (0.0, 0.0), false);
-            // A forest and a stone deposit inside the borders.
+            // A forest inside the borders, and a stone deposit inside the city.
             for (x, z) in [(-9.0, -8.0), (-8.0, -9.0), (-10.0, -7.0), (-8.0, -7.0)] {
                 table.node(ResourceType::Wood, x, z);
             }
-            table.node(ResourceType::Stone, 10.0, 7.0);
+            table.node(ResourceType::Stone, 7.0, 5.0);
             table
         }
 
@@ -1053,6 +1113,7 @@ mod tests {
                 x,
                 z,
                 resource_type,
+                claimed: false,
             });
         }
 
@@ -1069,6 +1130,7 @@ mod tests {
                 under_construction: site,
                 queue: Vec::new(),
                 queue_full: false,
+                slots: None,
             });
             id
         }
@@ -1121,6 +1183,7 @@ mod tests {
                 size: b.footprint,
                 kind: OccupantKind::Building(b.building_type),
                 owner: Some(b.owner),
+                claimed: false,
             });
             let nodes = self.view.nodes.iter().map(|n| Occupant {
                 x: n.x,
@@ -1128,6 +1191,7 @@ mod tests {
                 size: 1,
                 kind: OccupantKind::Resource(n.resource_type),
                 owner: None,
+                claimed: n.claimed,
             });
             buildings.chain(nodes).collect()
         }
@@ -1141,8 +1205,8 @@ mod tests {
                     GameCommand::Build {
                         builders,
                         building_type,
-                        tile_x,
-                        tile_z,
+                        grid_x,
+                        grid_z,
                     } => {
                         let def = self.data.building_defs.for_type(*building_type).unwrap();
                         assert_eq!(
@@ -1151,12 +1215,12 @@ mod tests {
                                 &self.territory,
                                 ME,
                                 def,
-                                *tile_x,
-                                *tile_z,
+                                *grid_x,
+                                *grid_z,
                                 &self.occupants()
                             ),
                             Ok(()),
-                            "{building_type:?} at ({tile_x}, {tile_z})"
+                            "{building_type:?} at grid ({grid_x}, {grid_z})"
                         );
                         Some((*building_type, builders.clone()))
                     }
@@ -1196,7 +1260,8 @@ mod tests {
     #[test]
     fn the_first_citizens_start_a_workplace_for_each_resource() {
         let mut table = Table::new();
-        table.resources(0, 300, 0);
+        // Farms and mines are paid in wood, lumber camps in food.
+        table.resources(100, 300, 0);
         let crew: Vec<EntityId> = (0..3).map(|_| table.citizen(Task::Idle)).collect();
 
         let commands = table.decide(AiDifficulty::Medium);
@@ -1214,7 +1279,7 @@ mod tests {
         let sites: Vec<(f32, f32)> = commands
             .iter()
             .filter_map(|command| match command {
-                GameCommand::Build { tile_x, tile_z, .. } => Some((*tile_x as f32, *tile_z as f32)),
+                GameCommand::Build { grid_x, grid_z, .. } => Some(grid_position(*grid_x, *grid_z)),
                 _ => None,
             })
             .collect();
@@ -1230,7 +1295,7 @@ mod tests {
     fn foundations_stop_when_the_wood_runs_out() {
         let mut table = Table::new();
         // Enough for a farm and a lumber camp, not for the mine as well.
-        table.resources(0, 150, 0);
+        table.resources(100, 150, 0);
         let crew: Vec<EntityId> = (0..3).map(|_| table.citizen(Task::Idle)).collect();
         let commands = table.decide(AiDifficulty::Medium);
         // The third citizen joins the farm, which has a second slot.
@@ -1246,7 +1311,7 @@ mod tests {
     #[test]
     fn each_resource_gets_its_workplace_in_turn() {
         let mut table = Table::new();
-        table.resources(0, 300, 0);
+        table.resources(100, 300, 0);
         let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
         table.worker(farm, 0);
         table.worker(farm, 1);
@@ -1280,7 +1345,7 @@ mod tests {
         table.resources(0, 300, 0);
         let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
         let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
-        let mine = table.building(BuildingType::Mine, (8.0, 6.0), false);
+        let mine = table.building(BuildingType::Mine, (5.0, 4.0), false);
         table.worker(farm, 0);
         table.worker(farm, 1);
         table.worker(camp, 0);
@@ -1442,7 +1507,7 @@ mod tests {
         table.worker(farm, 0);
         table.worker(farm, 1);
         let profile = AiProfile::for_difficulty(difficulty);
-        let mine = table.building(BuildingType::Mine, (8.0, 6.0), false);
+        let mine = table.building(BuildingType::Mine, (5.0, 4.0), false);
         for extra in 0..profile.citizens.saturating_sub(2) {
             // Three to the camp, anyone after that to the mine.
             match extra {
@@ -1483,16 +1548,22 @@ mod tests {
     #[test]
     fn the_improvement_for_the_short_resource_comes_before_soldiers() {
         let (mut table, ..) = garrisoned(AiDifficulty::Medium);
-        // Plenty of food, little wood: a lumber mill, inside the city.
-        table.resources(500, 150, 50);
+        // Plenty of food and stone, little wood: a lumber mill, inside the
+        // city.
+        table.resources(500, 150, 400);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::LumberMill]);
         assert!(!trains(&commands, UnitType::Soldier));
 
         // Short of food instead: a granary.
-        table.resources(100, 500, 50);
+        table.resources(100, 500, 400);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
+
+        // Short of stone: a smelter, which helps the mine in the city.
+        table.resources(500, 500, 100);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Smelter]);
     }
 
     #[test]

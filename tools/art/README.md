@@ -27,7 +27,7 @@ python3 tools/art/post.py target/art/raw
 python3 tools/art/preview.py   # writes target/art/preview_scene.png
 ```
 
-To re-render only some assets, list them after the output folder, e.g. `-- target/art/raw town_center tree_0`, or `-- target/art/raw portraits` for just the portraits. `post.py` always rebuilds everything from the raw folder.
+To re-render only some assets, list them after the output folder, e.g. `-- target/art/raw town_center tree_0`, or `-- target/art/raw portraits` for just the portraits. `portrait:<name>` renders a single portrait, e.g. `-- target/art/raw granary portrait:granary`. `post.py` always rebuilds everything from the raw folder.
 
 Raw renders go to `target/art/` (ignored by git). The outputs that ship are committed:
 

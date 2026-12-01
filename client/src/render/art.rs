@@ -273,6 +273,7 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Library => "library",
         BuildingType::Granary => "granary",
         BuildingType::LumberMill => "lumber_mill",
+        BuildingType::Smelter => "smelter",
     }
 }
 
