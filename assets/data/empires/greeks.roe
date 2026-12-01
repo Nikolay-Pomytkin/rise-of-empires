@@ -4,6 +4,7 @@
     name: "Greek City-States",
     description: "Birthplace of democracy and philosophy. Greek hoplites form impenetrable phalanxes, while their scholars advance technology faster than any other civilization.",
     theme: "Infantry, Philosophy",
+    culture: Mediterranean,
     leaders: [
         (
             id: LeaderId("alexander"),

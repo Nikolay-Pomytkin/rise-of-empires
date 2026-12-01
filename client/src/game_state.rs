@@ -93,6 +93,8 @@ impl Plugin for GameStatePlugin {
         app.init_state::<GameState>()
             .add_sub_state::<SetupState>()
             .init_resource::<GameSetupData>()
+            .init_resource::<PlayerCultures>()
+            .add_systems(Update, update_cultures)
             .add_systems(OnEnter(GameState::InGame), on_enter_game)
             .add_systems(OnExit(GameState::InGame), on_exit_game)
             .add_systems(OnEnter(GameState::GameSetup), on_enter_setup)
@@ -120,6 +122,33 @@ impl Plugin for GameStatePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cultures_default_to_european_for_unknown_players() {
+        let mut cultures = PlayerCultures::default();
+        cultures.set(shared::PlayerId(3), shared::Culture::Asian);
+        // Out of range: ignored, not a panic.
+        cultures.set(shared::PlayerId(0), shared::Culture::Asian);
+        cultures.set(shared::PlayerId(200), shared::Culture::Asian);
+
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId(3))),
+            shared::Culture::Asian
+        );
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId(2))),
+            shared::Culture::European
+        );
+        assert_eq!(cultures.of(None), shared::Culture::European);
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId::NEUTRAL)),
+            shared::Culture::European
+        );
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId(200))),
+            shared::Culture::European
+        );
+    }
 
     #[test]
     fn a_new_setup_keeps_the_opponent_settings() {
@@ -179,9 +208,11 @@ fn handle_pause_input(
 
 fn handle_unpause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    settings_menu: Res<crate::settings::SettingsMenu>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Escape) {
+    // With settings open, Esc closes them instead (see `ui_settings_menu`).
+    if keyboard.just_pressed(KeyCode::Escape) && !settings_menu.open {
         next_state.set(GameState::InGame);
     }
 }
@@ -202,5 +233,59 @@ fn debug_skip_setup(
             shared::LeaderId("julius_caesar".to_string()),
         ));
         next_state.set(GameState::InGame);
+    }
+}
+
+/// Each player's culture, which picks the look of their buildings and
+/// citizens. Player 1's comes from the empire they chose; a computer
+/// opponent's from the empire it was given for the match. Anyone else, and a
+/// quick battle without a chosen empire, looks European.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PlayerCultures {
+    /// Indexed by player id minus one.
+    by_player: [shared::Culture; shared::MAX_STARTS],
+}
+
+impl PlayerCultures {
+    pub fn of(&self, owner: Option<shared::PlayerId>) -> shared::Culture {
+        owner
+            .and_then(|player| usize::from(player.0).checked_sub(1))
+            .and_then(|index| self.by_player.get(index).copied())
+            .unwrap_or_default()
+    }
+
+    fn set(&mut self, player: shared::PlayerId, culture: shared::Culture) {
+        if let Some(slot) = usize::from(player.0)
+            .checked_sub(1)
+            .and_then(|index| self.by_player.get_mut(index))
+        {
+            *slot = culture;
+        }
+    }
+}
+
+/// Keep [`PlayerCultures`] in step with the empire picked at setup and the
+/// empires the opponents were given.
+fn update_cultures(
+    setup: Res<GameSetupData>,
+    empires: Option<Res<sim::EmpireData>>,
+    roster: Option<Res<crate::session::MatchRoster>>,
+    mut cultures: ResMut<PlayerCultures>,
+) {
+    let mut next = PlayerCultures::default();
+    if let Some(roster) = &roster {
+        for seat in &roster.seats {
+            next.set(seat.player, seat.culture);
+        }
+    }
+    // The player's own look follows their choice even before a match starts.
+    let player_one = setup
+        .player_setup
+        .as_ref()
+        .and_then(|setup| empires.as_ref()?.get_empire(&setup.empire))
+        .map_or(shared::Culture::European, |empire| empire.culture);
+    next.set(shared::PlayerId::PLAYER_1, player_one);
+    if *cultures != next {
+        *cultures = next;
     }
 }

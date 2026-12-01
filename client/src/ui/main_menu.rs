@@ -17,6 +17,7 @@ pub fn ui_main_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<GameState>>,
     mut exit: MessageWriter<AppExit>,
+    mut settings_menu: ResMut<crate::settings::SettingsMenu>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -71,11 +72,12 @@ pub fn ui_main_menu(
                         // Quick battle skips setup and goes straight to the game.
                         next_state.set(GameState::InGame);
                     }
-                    // TODO: multiplayer lobby and options screen.
+                    // TODO: multiplayer lobby.
                     theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, false)
                         .on_hover_text("Coming soon");
-                    theme::atlas_button(ui, "Options", BUTTON_SIZE, false)
-                        .on_hover_text("Coming soon");
+                    if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
+                        settings_menu.open = true;
+                    }
                     // In the browser there is nothing to exit to; offer the
                     // desktop app instead.
                     #[cfg(target_arch = "wasm32")]

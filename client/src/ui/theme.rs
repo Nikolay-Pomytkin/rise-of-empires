@@ -178,7 +178,7 @@ pub fn display_galley(
     ui.painter().layout_job(job)
 }
 
-fn with_alpha(color: Color32, alpha: u8) -> Color32 {
+pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
@@ -721,4 +721,19 @@ pub fn paint_medallion(
         None => paint_compass_rose(painter, center, radius, 0.0),
     }
     painter.circle_stroke(center, radius, Stroke::new(1.25, GOLD));
+}
+
+/// Keep the atlas backdrop behind the settings screen when it is opened from
+/// the main menu (which stops drawing while settings are open).
+pub fn backdrop_behind_settings(
+    mut contexts: bevy_egui::EguiContexts,
+    menu: bevy::prelude::Res<crate::settings::SettingsMenu>,
+    state: bevy::prelude::Res<bevy::prelude::State<crate::game_state::GameState>>,
+) {
+    if !menu.open || *state.get() != crate::game_state::GameState::MainMenu {
+        return;
+    }
+    if let Ok(ctx) = contexts.ctx_mut() {
+        paint_atlas_backdrop(ctx);
+    }
 }

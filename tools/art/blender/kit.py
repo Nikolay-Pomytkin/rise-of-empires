@@ -321,6 +321,42 @@ def roof_gable(width, depth, height, loc, mat, overhang=0.12, parent=None):
     return _finish(obj, mat, parent)
 
 
+def roof_pagoda(width, depth, height, loc, mat, overhang=0.25, flare=0.18, ridge=0.3, parent=None):
+    """East Asian hip roof: the eave corners sweep up by `flare` above the
+    middle of each eave, and a short ridge runs along X."""
+    import bmesh
+
+    w, d = width / 2 + overhang, depth / 2 + overhang
+    r = min(ridge, w * 0.8)
+    mesh = bpy.data.meshes.new("pagoda_roof")
+    bm = bmesh.new()
+    V = bm.verts.new
+    corners = [V((-w, -d, flare)), V((w, -d, flare)), V((w, d, flare)), V((-w, d, flare))]
+    mids = [V((0, -d, 0)), V((w, 0, 0)), V((0, d, 0)), V((-w, 0, 0))]
+    left, right = V((-r, 0, height)), V((r, 0, height))
+    # Front and back: two triangles from the corners to the eave middle, and
+    # a triangle up to the ridge.
+    for c0, mid, c1, a, b in (
+        (corners[0], mids[0], corners[1], left, right),
+        (corners[2], mids[2], corners[3], right, left),
+    ):
+        bm.faces.new([c0, mid, a])
+        bm.faces.new([mid, c1, b])
+        bm.faces.new([mid, b, a])
+    # Ends: hips up to the ridge ends.
+    bm.faces.new([corners[1], mids[1], right])
+    bm.faces.new([mids[1], corners[2], right])
+    bm.faces.new([corners[3], mids[3], left])
+    bm.faces.new([mids[3], corners[0], left])
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new("pagoda_roof", mesh)
+    obj.location = loc
+    bpy.context.scene.collection.objects.link(obj)
+    return _finish(obj, mat, parent)
+
+
 def empty(name, loc=(0, 0, 0), parent=None):
     obj = bpy.data.objects.new(name, None)
     obj.location = loc

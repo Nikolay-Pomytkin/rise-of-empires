@@ -10,7 +10,7 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use serde::Deserialize;
-use shared::{BuildingType, EntityId, EntityType, PlayerId, ResourceType};
+use shared::{BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType};
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
 
@@ -53,6 +53,9 @@ struct Manifest {
     teams: Vec<String>,
     sprites: HashMap<String, SpriteDef>,
     citizen: CitizenDef,
+    /// Citizen looks for the other cultures, by `Culture::key`.
+    #[serde(default)]
+    citizens: HashMap<String, CitizenDef>,
     terrain: TerrainDef,
     /// HUD portrait per subject; `{team}` in a path means one image per team.
     #[serde(default)]
@@ -170,7 +173,9 @@ impl TerrainArt {
 #[derive(Resource)]
 pub struct ArtAssets {
     sprites: HashMap<String, ArtSprite>,
+    /// European citizens; [`ArtAssets::citizen_for`] picks a culture's look.
     pub citizen: CitizenArt,
+    citizen_variants: HashMap<Culture, CitizenArt>,
     pub terrain: TerrainArt,
     portraits: HashMap<String, Vec<Handle<Image>>>,
 }
@@ -181,7 +186,24 @@ impl ArtAssets {
     }
 
     /// Static sprite for a building or resource node, if one exists.
-    pub fn for_entity(&self, kind: EntityType, id: EntityId) -> Option<&ArtSprite> {
+    /// Citizens in a culture's dress, or the European look if it has none.
+    pub fn citizen_for(&self, culture: Culture) -> &CitizenArt {
+        self.citizen_variants.get(&culture).unwrap_or(&self.citizen)
+    }
+
+    /// Static sprite for a building or resource node, in a culture's style
+    /// where the building has one.
+    pub fn for_entity(
+        &self,
+        kind: EntityType,
+        id: EntityId,
+        culture: Culture,
+    ) -> Option<&ArtSprite> {
+        if let EntityType::Building(building) = kind {
+            if let Some(sprite) = self.sprites.get(&cultured(building_art(building), culture)) {
+                return Some(sprite);
+            }
+        }
         const TREES: [&str; 3] = ["tree_0", "tree_1", "tree_2"];
         let name = match kind {
             EntityType::Building(building) => building_art(building),
@@ -201,7 +223,12 @@ impl ArtAssets {
     }
 
     /// HUD portrait for an entity, in its owner's team colour, if one exists.
-    pub fn portrait(&self, kind: EntityType, owner: Option<PlayerId>) -> Option<Handle<Image>> {
+    pub fn portrait(
+        &self,
+        kind: EntityType,
+        owner: Option<PlayerId>,
+        culture: Culture,
+    ) -> Option<Handle<Image>> {
         let name = match kind {
             EntityType::Unit(shared::UnitType::Citizen) => "citizen",
             EntityType::Unit(_) => return None,
@@ -210,7 +237,10 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
             EntityType::ResourceNode(ResourceType::Food) => return None,
         };
-        let images = self.portraits.get(name)?;
+        let images = self
+            .portraits
+            .get(&cultured(name, culture))
+            .or_else(|| self.portraits.get(name))?;
         let team = team_index(owner).min(images.len().checked_sub(1)?);
         Some(images[team].clone())
     }
@@ -221,6 +251,14 @@ impl ArtAssets {
             .get(&format!("leader_{}", leader.0))?
             .first()
             .cloned()
+    }
+}
+
+/// Art name for a culture's version of `name`: European art has no suffix.
+fn cultured(name: &str, culture: Culture) -> String {
+    match culture {
+        Culture::European => name.to_owned(),
+        _ => format!("{name}_{}", culture.key()),
     }
 }
 
@@ -278,15 +316,16 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
     if manifest.teams.is_empty() {
         return Err("no teams listed".into());
     }
-    let c = &manifest.citizen;
-    if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
-        return Err("citizen sheet has no frames or directions".into());
-    }
-    for anim in CitizenAnim::ALL {
-        match c.animations.get(anim.key()) {
-            Some(def) if def.frames > 0 && def.fps > 0.0 => {}
-            Some(_) => return Err(format!("citizen animation {} is empty", anim.key())),
-            None => return Err(format!("missing citizen animation {}", anim.key())),
+    for c in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
+        if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
+            return Err("citizen sheet has no frames or directions".into());
+        }
+        for anim in CitizenAnim::ALL {
+            match c.animations.get(anim.key()) {
+                Some(def) if def.frames > 0 && def.fps > 0.0 => {}
+                Some(_) => return Err(format!("citizen animation {} is empty", anim.key())),
+                None => return Err(format!("missing citizen animation {}", anim.key())),
+            }
         }
     }
     if manifest.terrain.tiles == 0 {
@@ -349,33 +388,42 @@ pub fn load_art_assets(
         })
         .collect();
 
-    let c = &manifest.citizen;
-    let anims = CitizenAnim::ALL
+    let mut citizen_art = |c: &CitizenDef| {
+        let anims = CitizenAnim::ALL
+            .iter()
+            .map(|anim| {
+                let def = &c.animations[anim.key()];
+                let layout = TextureAtlasLayout::from_grid(
+                    UVec2::new(c.frame.0, c.frame.1),
+                    def.frames,
+                    c.directions,
+                    None,
+                    None,
+                );
+                SheetAnim {
+                    images: load_all(&c.sheet.replace("{anim}", anim.key())),
+                    layout: layouts.add(layout),
+                    frames: def.frames as usize,
+                    fps: def.fps,
+                }
+            })
+            .collect();
+        CitizenArt {
+            anims,
+            directions: c.directions as usize,
+            size: Vec2::new(c.frame.0 as f32, c.frame.1 as f32) / density,
+            anchor: anchor(c.frame, c.anchor),
+            footprint: c.footprint / density,
+        }
+    };
+    let citizen = citizen_art(&manifest.citizen);
+    let citizen_variants = Culture::ALL
         .iter()
-        .map(|anim| {
-            let def = &c.animations[anim.key()];
-            let layout = TextureAtlasLayout::from_grid(
-                UVec2::new(c.frame.0, c.frame.1),
-                def.frames,
-                c.directions,
-                None,
-                None,
-            );
-            SheetAnim {
-                images: load_all(&c.sheet.replace("{anim}", anim.key())),
-                layout: layouts.add(layout),
-                frames: def.frames as usize,
-                fps: def.fps,
-            }
+        .filter_map(|&culture| {
+            let def = manifest.citizens.get(culture.key())?;
+            Some((culture, citizen_art(def)))
         })
         .collect();
-    let citizen = CitizenArt {
-        anims,
-        directions: c.directions as usize,
-        size: Vec2::new(c.frame.0 as f32, c.frame.1 as f32) / density,
-        anchor: anchor(c.frame, c.anchor),
-        footprint: c.footprint / density,
-    };
 
     let t = &manifest.terrain;
     let terrain = TerrainArt {
@@ -407,6 +455,7 @@ pub fn load_art_assets(
     commands.insert_resource(ArtAssets {
         sprites,
         citizen,
+        citizen_variants,
         terrain,
         portraits,
     });
@@ -441,6 +490,31 @@ mod tests {
         ] {
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
         }
+        // Every culture has its own buildings, citizens and portraits.
+        for culture in Culture::ALL {
+            for building in BuildingType::ALL {
+                let name = cultured(building_art(building), culture);
+                assert!(
+                    manifest.sprites.contains_key(&name),
+                    "missing sprite {name}"
+                );
+                assert!(
+                    manifest.portraits.contains_key(&name),
+                    "missing portrait {name}"
+                );
+            }
+            let citizen = cultured("citizen", culture);
+            assert!(
+                manifest.portraits.contains_key(&citizen),
+                "missing {citizen}"
+            );
+            if culture != Culture::European {
+                assert!(
+                    manifest.citizens.contains_key(culture.key()),
+                    "no {citizen} sheets"
+                );
+            }
+        }
         for name in ["citizen", "tree", "stone_quarry"] {
             assert!(
                 manifest.portraits.contains_key(name),
@@ -458,9 +532,11 @@ mod tests {
             .values()
             .flat_map(|def| team_paths(&def.path, &manifest.teams))
             .collect();
-        for anim in CitizenAnim::ALL {
-            let sheet = manifest.citizen.sheet.replace("{anim}", anim.key());
-            paths.extend(team_paths(&sheet, &manifest.teams));
+        for citizen in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
+            for anim in CitizenAnim::ALL {
+                let sheet = citizen.sheet.replace("{anim}", anim.key());
+                paths.extend(team_paths(&sheet, &manifest.teams));
+            }
         }
         paths.extend(manifest.terrain.layers.values().cloned());
         for path in manifest.portraits.values() {

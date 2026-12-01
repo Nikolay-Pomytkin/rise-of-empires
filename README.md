@@ -90,7 +90,7 @@ Citizens build everything and work in what they build:
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
 - **Stats** live in `assets/data/buildings.roe`.
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The Debug window has a "Reveal map" switch.
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building
 - **Drag**: box select
@@ -98,6 +98,9 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Right click**: move; on one of your buildings, build it or work in it
 - **S**: stop
 - **Esc**: pause
+- **F3**: show or hide the debug readout
+
+**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
 ### Headless simulation
 

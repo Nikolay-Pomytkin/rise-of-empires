@@ -14,6 +14,7 @@ mod pause_menu;
 mod play_menu;
 mod resources;
 mod selection;
+mod settings_menu;
 pub mod theme;
 
 pub use command_card::*;
@@ -30,11 +31,13 @@ pub use pause_menu::*;
 pub use play_menu::*;
 pub use resources::*;
 pub use selection::*;
+pub use settings_menu::*;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
 
 use crate::game_state::GameState;
+use crate::settings::{debug_enabled, settings_closed};
 
 pub struct UiPlugin;
 
@@ -46,7 +49,7 @@ impl Plugin for UiPlugin {
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_main_menu.run_if(in_state(GameState::MainMenu)),
+                ui_main_menu.run_if(in_state(GameState::MainMenu).and(settings_closed)),
             )
             // Play menu (choose new game or load)
             .add_systems(
@@ -71,7 +74,14 @@ impl Plugin for UiPlugin {
             // Pause menu (only in Paused state)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_pause_menu.run_if(in_state(GameState::Paused)),
+                ui_pause_menu.run_if(in_state(GameState::Paused).and(settings_closed)),
+            )
+            // Settings, over the main menu or the pause menu.
+            .add_systems(
+                EguiPrimaryContextPass,
+                (theme::backdrop_behind_settings, ui_settings_menu)
+                    .chain()
+                    .run_if(in_state(GameState::MainMenu).or(in_state(GameState::Paused))),
             )
             // In-game UI (in InGame or Paused state - so it shows behind pause menu)
             .add_systems(
@@ -84,7 +94,7 @@ impl Plugin for UiPlugin {
                     ui_selection_panel,
                     ui_command_card,
                     ui_minimap,
-                    ui_debug_overlay,
+                    ui_debug_overlay.run_if(debug_enabled),
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             );

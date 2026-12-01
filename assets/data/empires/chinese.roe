@@ -4,6 +4,7 @@
     name: "Chinese Empire",
     description: "Ancient civilization with unmatched technological advancement. Chinese inventions and fortifications have shaped history.",
     theme: "Tech, Defense",
+    culture: Asian,
     leaders: [
         (
             id: LeaderId("qin_shi_huang"),

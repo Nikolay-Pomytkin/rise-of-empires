@@ -103,6 +103,8 @@ pub struct Seat {
     pub empire: String,
     /// Leader name; empty when there is none.
     pub leader: String,
+    /// The look of the empire's buildings and citizens.
+    pub culture: shared::Culture,
 }
 
 /// The empires in the current match, in player order. Presentation only:
@@ -113,8 +115,10 @@ pub struct MatchRoster {
 }
 
 impl MatchRoster {
-    /// Seat the local player, then give each computer opponent an empire of
-    /// its own, taken in name order starting after the player's.
+    /// Seat the local player, then give each computer opponent an empire,
+    /// taken in name order starting after the player's. With more opponents
+    /// than other empires, the empires come round again under their next
+    /// leader.
     pub fn build(
         player: Option<&shared::PlayerSetup>,
         opponents: &[(PlayerId, AiDifficulty)],
@@ -131,6 +135,7 @@ impl MatchRoster {
             kind: SeatKind::Human,
             empire: chosen.map_or_else(|| "Your Empire".to_owned(), |empire| empire.name.clone()),
             leader: leader.unwrap_or_default(),
+            culture: chosen.map_or_else(shared::Culture::default, |empire| empire.culture),
         }];
 
         let first = chosen
@@ -143,15 +148,18 @@ impl MatchRoster {
             .collect();
         for (index, (id, difficulty)) in opponents.iter().enumerate() {
             let empire = (!others.is_empty()).then(|| others[index % others.len()]);
+            // First time round the first leader, second time the second.
+            let round = index / others.len().max(1);
+            let leader = empire
+                .filter(|empire| !empire.leaders.is_empty())
+                .map(|empire| &empire.leaders[round % empire.leaders.len()]);
             seats.push(Seat {
                 player: *id,
                 kind: SeatKind::Computer(*difficulty),
                 empire: empire
                     .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
-                leader: empire
-                    .and_then(|empire| empire.leaders.first())
-                    .map(|leader| leader.name.clone())
-                    .unwrap_or_default(),
+                leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
+                culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
             });
         }
         Self { seats }
@@ -283,13 +291,39 @@ mod tests {
         assert_eq!(me.empire, empires.get_empire(&mine.empire).unwrap().name);
         assert_eq!(me.leader, "Julius Caesar");
 
-        let mut names: Vec<&str> = roster.seats.iter().map(|s| s.empire.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), 8, "empires repeat: {:?}", roster.seats);
+        // Nobody else leads the player's empire, and no two seats share
+        // both an empire and a leader, even with more seats than empires.
+        assert!(roster.seats[1..]
+            .iter()
+            .all(|seat| seat.empire != me.empire));
+        let mut leaders: Vec<(&str, &str)> = roster
+            .seats
+            .iter()
+            .map(|seat| (seat.empire.as_str(), seat.leader.as_str()))
+            .collect();
+        leaders.sort_unstable();
+        leaders.dedup();
+        assert_eq!(leaders.len(), 8, "seats repeat: {:?}", roster.seats);
+        // Every other empire is in the match before any comes round again.
+        let others = empires.empires.len() - 1;
+        let mut first_round: Vec<&str> = roster.seats[1..]
+            .iter()
+            .take(others)
+            .map(|seat| seat.empire.as_str())
+            .collect();
+        first_round.sort_unstable();
+        first_round.dedup();
+        assert_eq!(first_round.len(), others.min(7));
         for seat in &roster.seats[1..] {
             assert_eq!(seat.kind, SeatKind::Computer(AiDifficulty::Hard));
             assert!(!seat.leader.is_empty());
+            // Each opponent looks like the empire it is named after.
+            let empire = empires
+                .empires
+                .values()
+                .find(|empire| empire.name == seat.empire)
+                .unwrap();
+            assert_eq!(seat.culture, empire.culture);
         }
         // The same choices seat the same empires.
         let again = MatchRoster::build(Some(&mine), &opponents(MAX_AI_OPPONENTS), &empires);

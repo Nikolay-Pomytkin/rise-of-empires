@@ -25,7 +25,7 @@ use crate::render::{border_segments, layer_of, value_noise, DepthField, TerrainL
 use crate::session::SimSession;
 
 /// Width and height of the minimap diamond, in logical pixels.
-pub const MINIMAP_SIZE: f32 = 200.0;
+pub const MINIMAP_SIZE: f32 = 264.0;
 /// Frame around the diamond.
 const FRAME: f32 = 7.0;
 /// Raised housing around the frame; its top half rises above the command bar.

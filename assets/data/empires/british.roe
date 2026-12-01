@@ -1,0 +1,73 @@
+// British Empire - Naval power and economy
+(
+    id: EmpireId("british"),
+    name: "British Empire",
+    description: "An island nation that ruled the waves. British longbowmen held the line while merchants and shipwrights carried the empire across every ocean.",
+    theme: "Ranged, Economy",
+    culture: European,
+    leaders: [
+        (
+            id: LeaderId("elizabeth"),
+            name: "Elizabeth I",
+            title: "Gloriana",
+            description: "Presided over a golden age of exploration, theatre and trade. Her captains made England a power at sea.",
+            military_bonuses: (
+                defense_bonus: {Naval: 3},
+                speed_bonus: {Naval: 0.15},
+            ),
+            passive_traits: [
+                BuildSpeed(0.15),
+            ],
+        ),
+        (
+            id: LeaderId("victoria"),
+            name: "Victoria",
+            title: "The Empress",
+            description: "Reigned over an industrial empire on which the sun never set. Her workshops and railways out-produce any rival.",
+            military_bonuses: (
+                training_speed: 0.85,
+            ),
+            passive_traits: [
+                PopulationCap(5),
+            ],
+        ),
+    ],
+    unique_units: [
+        (
+            id: "longbowman",
+            name: "Longbowman",
+            replaces: Some(Soldier),
+            stats: (
+                health: 45,
+                attack: 9,
+                defense: 2,
+                speed: 3.5,
+                range: 6.0,
+                category: Ranged,
+            ),
+            cost: (food: 50, wood: 40),
+            train_time: 30,
+            description: "Archers with a yew longbow and a long reach. Devastating behind a line of infantry.",
+        ),
+    ],
+    unique_buildings: [
+        (
+            id: "dockyard",
+            name: "Royal Dockyard",
+            replaces: None,
+            cost: (wood: 200, stone: 50),
+            build_time: 70,
+            description: "Builds ships faster and trains sailors for the fleet.",
+            effects: [
+                TrainingSpeedBonus(0.2),
+            ],
+        ),
+    ],
+    resource_bonuses: (
+        gather_rate: {Wood: 0.10},
+        starting_resources: (food: 100, wood: 150, stone: 0),
+    ),
+    tech_bonuses: (
+        research_speed: 0.95,
+    ),
+)

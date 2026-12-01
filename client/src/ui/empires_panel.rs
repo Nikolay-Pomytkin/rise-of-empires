@@ -152,6 +152,7 @@ mod tests {
             kind: SeatKind::Human,
             empire: "Romans".to_owned(),
             leader: String::new(),
+            culture: shared::Culture::default(),
         };
         assert_eq!(role(&seat), "You");
         seat.kind = SeatKind::Computer(AiDifficulty::Hard);
