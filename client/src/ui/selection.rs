@@ -63,6 +63,11 @@ pub fn ui_selection_panel(
         })
         .collect();
 
+    let city = match selected.as_slice() {
+        [one] => city_summary(&session, one),
+        _ => None,
+    };
+
     // Research ids to display names, from the tech tree.
     let tech_name = |id: &str| -> String {
         session
@@ -91,7 +96,7 @@ pub fn ui_selection_panel(
 
             match selected.as_slice() {
                 [] => empty_state(ui, width),
-                [one] => single(ui, one, portraits[0], width, &tech_name),
+                [one] => single(ui, one, portraits[0], width, &tech_name, city.as_deref()),
                 many => {
                     if let Some(index) = grid(ui, many, &portraits, width) {
                         selection.select(vec![many[index].id]);
@@ -134,6 +139,7 @@ fn single(
     portrait: Option<egui::TextureId>,
     width: f32,
     tech_name: &dyn Fn(&str) -> String,
+    city: Option<&str>,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
@@ -180,7 +186,56 @@ fn single(
     if let Some(progress) = production_progress(entity) {
         let bar = Rect::from_min_size(pos2(left, y + 2.0), vec2(text_width.min(160.0), 5.0));
         theme::paint_meter(painter, bar, progress);
+        y += 12.0;
     }
+    if let Some(city) = city {
+        painter.text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            city,
+            FontId::proportional(12.0),
+            palette::PARCHMENT,
+        );
+    }
+}
+
+/// For a finished town center: its city's farms against the limit, and
+/// whether it has a granary and a lumber mill.
+fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+    use shared::BuildingType;
+    if entity.entity_type != EntityType::Building(BuildingType::TownCenter)
+        || entity.construction.is_some()
+    {
+        return None;
+    }
+    let (runtime, snapshot) = (session.runtime.as_ref()?, session.current.as_ref()?);
+    let owner = entity.owner?;
+    let territory = runtime.territory();
+    let in_city = |kind: BuildingType| {
+        snapshot
+            .entities
+            .iter()
+            .filter(|e| e.entity_type == EntityType::Building(kind) && e.owner == Some(owner))
+            .filter(|e| {
+                territory
+                    .city_at(owner, e.position[0], e.position[2])
+                    .is_some_and(|city| city.id == entity.id.0)
+            })
+            .count()
+    };
+    let mut parts = vec![match runtime.building_def(BuildingType::Farm)?.per_city {
+        Some(limit) => format!("Farms {} / {limit}", in_city(BuildingType::Farm)),
+        None => format!("Farms {}", in_city(BuildingType::Farm)),
+    }];
+    for (kind, name) in [
+        (BuildingType::Granary, "granary"),
+        (BuildingType::LumberMill, "lumber mill"),
+    ] {
+        if in_city(kind) > 0 {
+            parts.push(name.to_owned());
+        }
+    }
+    Some(parts.join(" · "))
 }
 
 /// Grid of small portraits with health bars. Returns the index clicked.
@@ -334,8 +389,13 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
         }
     }
     if let Some(place) = entity.workplace.as_ref() {
+        let boost = if place.city_boost > 0 {
+            format!(" · +{}%", place.city_boost)
+        } else {
+            String::new()
+        };
         return Some(format!(
-            "{} of {} workers · {}",
+            "{} of {} workers · {}{boost}",
             place.workers,
             place.slots,
             resource_name(place.resource)
@@ -387,6 +447,8 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::LumberCamp) => "Lumber Camp",
         EntityType::Building(shared::BuildingType::Mine) => "Mine",
         EntityType::Building(shared::BuildingType::Library) => "Library",
+        EntityType::Building(shared::BuildingType::Granary) => "Granary",
+        EntityType::Building(shared::BuildingType::LumberMill) => "Lumber Mill",
         EntityType::ResourceNode(ResourceType::Food) => "Food",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
         EntityType::ResourceNode(ResourceType::Stone) => "Stone Deposit",
@@ -434,10 +496,16 @@ mod tests {
             resource: ResourceType::Food,
             workers: 1,
             slots: 2,
+            city_boost: 0,
         });
         assert_eq!(
             status_line(&farm, &names).as_deref(),
             Some("1 of 2 workers · food")
+        );
+        farm.workplace.as_mut().unwrap().city_boost = 25;
+        assert_eq!(
+            status_line(&farm, &names).as_deref(),
+            Some("1 of 2 workers · food · +25%")
         );
         farm.construction = Some(0.25);
         assert_eq!(

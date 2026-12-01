@@ -93,6 +93,7 @@ fn hidden_state_digest(
         h.option(workplace, |h, workplace| {
             h.u32(workplace.milli_per_tick);
             h.u32(workplace.accumulator);
+            h.u32(workplace.city_boost);
         });
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
@@ -228,6 +229,7 @@ pub fn generate_snapshot(
                 resource: workplace.resource,
                 workers: workers.get(&sim_entity.id).copied().unwrap_or(0),
                 slots: workplace.slots,
+                city_boost: workplace.city_boost,
             }),
         };
 

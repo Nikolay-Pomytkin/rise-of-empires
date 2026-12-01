@@ -7,7 +7,8 @@
 //!   working there produces a steady share of the resource.
 //! - Every finished town center claims the land around it ([`TerritoryMap`]);
 //!   players build only inside their borders, and enemy units inside them
-//!   suffer attrition.
+//!   suffer attrition. Each town center is also a city with a smaller border;
+//!   a city's granary or lumber mill boosts the farms or lumber camps in it.
 
 use std::collections::BTreeMap;
 
@@ -337,10 +338,17 @@ pub fn dispatch_citizens(
 }
 
 /// Working citizens produce their workplace's resource.
+#[allow(clippy::type_complexity)]
 pub fn work_system(
     mut sim_world: ResMut<SimWorld>,
     modifiers: Res<PlayerModifiers>,
-    mut workplaces: Query<(&SimEntity, &Owner, &mut Workplace), Without<UnderConstruction>>,
+    game_data: Res<GameData>,
+    territory: Res<TerritoryMap>,
+    mut workplaces: Query<
+        (&SimEntity, &Owner, &SimPosition, &mut Workplace),
+        Without<UnderConstruction>,
+    >,
+    buildings: Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
     citizens: Query<&CitizenTask>,
 ) {
     let mut working: BTreeMap<EntityId, u32> = BTreeMap::new();
@@ -349,7 +357,17 @@ pub fn work_system(
             *working.entry(building).or_default() += 1;
         }
     }
-    for (entity, owner, mut workplace) in workplaces.iter_mut() {
+    let boosts = city_boosts(&territory.0, &game_data, &buildings);
+    for (entity, owner, pos, mut workplace) in workplaces.iter_mut() {
+        let city_boost = territory
+            .0
+            .city_at(owner.player_id, pos.x, pos.z)
+            .and_then(|city| boosts.get(&(city.id, workplace.resource as u8)))
+            .copied()
+            .unwrap_or(0);
+        if workplace.city_boost != city_boost {
+            workplace.city_boost = city_boost;
+        }
         let workers = working.get(&entity.id).copied().unwrap_or(0);
         if workers == 0 {
             continue;
@@ -361,7 +379,8 @@ pub fn work_system(
             .copied()
             .unwrap_or(0)
             .max(-100);
-        let gained = workplace.milli_per_tick * workers * (100 + bonus) as u32 / 100;
+        let percent = (100 + bonus) as u32 + city_boost;
+        let gained = workplace.milli_per_tick * workers * percent / 100;
         workplace.accumulator += gained;
         let whole = workplace.accumulator / 1000;
         workplace.accumulator %= 1000;
@@ -373,6 +392,30 @@ pub fn work_system(
             }
         }
     }
+}
+
+/// The boost each city gives each resource, keyed by (town center id,
+/// resource): the largest boost among its finished buildings.
+fn city_boosts(
+    territory: &Territory,
+    game_data: &GameData,
+    buildings: &Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
+) -> BTreeMap<(u64, u8), u32> {
+    let mut boosts = BTreeMap::new();
+    for (owner, pos, building) in buildings.iter() {
+        let Some(boost) = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .and_then(|def| def.boost)
+        else {
+            continue;
+        };
+        if let Some(city) = territory.city_at(owner.player_id, pos.x, pos.z) {
+            let entry = boosts.entry((city.id, boost.resource as u8)).or_insert(0);
+            *entry = (*entry).max(boost.percent);
+        }
+    }
+    boosts
 }
 
 /// Enemy units inside a player's borders lose health over time.

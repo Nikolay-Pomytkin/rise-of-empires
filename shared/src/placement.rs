@@ -12,14 +12,30 @@ use crate::resources::ResourceType;
 use crate::territory::Territory;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 6] = [
+    pub const ALL: [BuildingType; 8] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
         BuildingType::Mine,
+        BuildingType::Granary,
+        BuildingType::LumberMill,
         BuildingType::Barracks,
         BuildingType::Library,
     ];
+
+    /// Lower-case name for messages ("farm", "lumber mill").
+    pub fn noun(self) -> &'static str {
+        match self {
+            BuildingType::TownCenter => "town center",
+            BuildingType::Barracks => "barracks",
+            BuildingType::Farm => "farm",
+            BuildingType::LumberCamp => "lumber camp",
+            BuildingType::Mine => "mine",
+            BuildingType::Library => "library",
+            BuildingType::Granary => "granary",
+            BuildingType::LumberMill => "lumber mill",
+        }
+    }
 }
 
 /// What already stands on a spot of the map.
@@ -38,6 +54,8 @@ pub struct Occupant {
     /// Side of its square footprint, in tiles (1 for a resource node).
     pub size: u32,
     pub kind: OccupantKind,
+    /// Who owns it (`None` for a resource node).
+    pub owner: Option<PlayerId>,
 }
 
 /// Why a building can't go on a site.
@@ -57,11 +75,15 @@ pub enum SiteProblem {
     DepositTaken,
     /// Part of the footprint is outside the player's borders.
     OutsideBorders,
+    /// Part of the footprint is outside every one of the player's cities.
+    OutsideCity,
+    /// The city already has as many of this building as it may.
+    CityLimit { building: BuildingType, limit: u32 },
 }
 
 impl SiteProblem {
-    pub fn describe(self) -> &'static str {
-        match self {
+    pub fn describe(self) -> String {
+        let text = match self {
             SiteProblem::OffMap => "Too close to the edge of the map",
             SiteProblem::Water => "Can't build on water",
             SiteProblem::Occupied => "Something is in the way",
@@ -71,7 +93,15 @@ impl SiteProblem {
             SiteProblem::NeedsDeposit(_) => "Build it next to a deposit",
             SiteProblem::DepositTaken => "That deposit already has one",
             SiteProblem::OutsideBorders => "Build inside your borders",
-        }
+            SiteProblem::OutsideCity => "Build inside a city's borders",
+            SiteProblem::CityLimit { building, limit: 1 } => {
+                return format!("This city already has a {}", building.noun());
+            }
+            SiteProblem::CityLimit { building, limit } => {
+                return format!("This city already has {limit} {}s", building.noun());
+            }
+        };
+        text.to_owned()
     }
 }
 
@@ -91,8 +121,9 @@ pub fn footprint_tiles(size: u32, x: i32, z: i32) -> impl Iterator<Item = (i32, 
 }
 
 /// Check whether `player` may place the building `def` centred on tile
-/// (x, z): on dry land, inside their borders, clear of everything, and
-/// meeting the building's own placement rule.
+/// (x, z): on dry land, inside their borders (and a city's, for city
+/// buildings), clear of everything, under the city's limit for the building,
+/// and meeting the building's own placement rule.
 pub fn check_site(
     map: &GameMap,
     territory: &Territory,
@@ -130,6 +161,29 @@ pub fn check_site(
         let reach = (size + occupant.size as f32) / 2.0;
         if (occupant.x - cx).abs() < reach && (occupant.z - cz).abs() < reach {
             return Err(SiteProblem::Occupied);
+        }
+    }
+
+    if def.city_only && !territory.in_city(player, footprint_tiles(def.footprint, x, z)) {
+        return Err(SiteProblem::OutsideCity);
+    }
+    if let Some(limit) = def.per_city {
+        let Some(city) = territory.city_at(player, cx, cz) else {
+            return Err(SiteProblem::OutsideCity);
+        };
+        let in_city = occupants
+            .iter()
+            .filter(|o| {
+                o.kind == OccupantKind::Building(def.building_type)
+                    && o.owner == Some(player)
+                    && territory.city_at(player, o.x, o.z).map(|c| c.id) == Some(city.id)
+            })
+            .count();
+        if in_city as u32 >= limit {
+            return Err(SiteProblem::CityLimit {
+                building: def.building_type,
+                limit,
+            });
         }
     }
 
@@ -204,6 +258,9 @@ mod tests {
                 per_minute: 1,
             }),
             placement,
+            city_only: false,
+            per_city: None,
+            boost: None,
         }
     }
 
@@ -228,6 +285,17 @@ mod tests {
             z,
             size: 1,
             kind: OccupantKind::Resource(resource),
+            owner: None,
+        }
+    }
+
+    fn building(x: f32, z: f32, building_type: BuildingType, owner: PlayerId) -> Occupant {
+        Occupant {
+            x,
+            z,
+            size: 2,
+            kind: OccupantKind::Building(building_type),
+            owner: Some(owner),
         }
     }
 
@@ -363,15 +431,82 @@ mod tests {
             check_site(&map, &land, ME, &mine, 6, 0, &[deposit]),
             Err(SiteProblem::NeedsDeposit(ResourceType::Stone))
         );
-        let existing = Occupant {
-            x: 0.0,
-            z: 2.0,
-            size: 2,
-            kind: OccupantKind::Building(BuildingType::Mine),
-        };
+        let existing = building(0.0, 2.0, BuildingType::Mine, ME);
         assert_eq!(
             check_site(&map, &land, ME, &mine, 2, 0, &[deposit, existing]),
             Err(SiteProblem::DepositTaken)
+        );
+    }
+
+    #[test]
+    fn city_buildings_stay_inside_a_city() {
+        let map = GameMap::generate(MapKind::Open, 1, 40);
+        let land = borders(&map, 0.0, 0.0);
+        let mut library = def(BuildingType::Library, 3, Placement::Anywhere);
+        library.city_only = true;
+        assert_eq!(check_site(&map, &land, ME, &library, 5, 0, &[]), Ok(()));
+        // Inside the national borders but past the city's.
+        assert_eq!(
+            check_site(&map, &land, ME, &library, 0, 11, &[]),
+            Err(SiteProblem::OutsideCity)
+        );
+        // Mines and lumber camps aren't city buildings.
+        let camp = def(BuildingType::LumberCamp, 2, Placement::Anywhere);
+        assert_eq!(check_site(&map, &land, ME, &camp, 0, 11, &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_city_holds_a_limited_number_of_farms() {
+        let map = GameMap::generate(MapKind::Open, 1, 60);
+        let land = Territory::compute(
+            map.half(),
+            &[
+                Claim {
+                    id: 1,
+                    owner: ME,
+                    x: 0.0,
+                    z: 0.0,
+                },
+                Claim {
+                    id: 2,
+                    owner: ME,
+                    x: 20.0,
+                    z: 0.0,
+                },
+            ],
+        );
+        let mut farm = def(BuildingType::Farm, 2, Placement::Anywhere);
+        farm.city_only = true;
+        farm.per_city = Some(2);
+        let farms = [
+            building(-4.0, 4.0, BuildingType::Farm, ME),
+            building(-4.0, -4.0, BuildingType::Farm, ME),
+        ];
+        assert_eq!(
+            check_site(&map, &land, ME, &farm, 4, 4, &farms[..1]),
+            Ok(())
+        );
+        assert_eq!(
+            check_site(&map, &land, ME, &farm, 4, 4, &farms),
+            Err(SiteProblem::CityLimit {
+                building: BuildingType::Farm,
+                limit: 2
+            })
+        );
+        // The other city has room, and other players' farms don't count.
+        assert_eq!(check_site(&map, &land, ME, &farm, 24, 4, &farms), Ok(()));
+        let theirs = [
+            building(-4.0, 4.0, BuildingType::Farm, PlayerId(2)),
+            building(-4.0, -4.0, BuildingType::Farm, PlayerId(2)),
+        ];
+        assert_eq!(check_site(&map, &land, ME, &farm, 4, 4, &theirs), Ok(()));
+        assert_eq!(
+            SiteProblem::CityLimit {
+                building: BuildingType::Farm,
+                limit: 6
+            }
+            .describe(),
+            "This city already has 6 farms"
         );
     }
 }

@@ -748,3 +748,145 @@ def library_asian():
         cylinder(0.07 - k * 0.015, 0.03, (0, 0, 2.34 + k * 0.1), m["gold"], verts=10)
     _nobori(m, -1.0, -1.05, 1.5)
 
+
+
+# Granaries and lumber mills ---------------------------------------------------
+#
+# City buildings that boost farms and lumber camps. Two tiles square, like the
+# workplaces they serve.
+
+
+def _grain_sacks(m, x, y):
+    for (dx, dy, dz) in ((0, 0, 0.1), (0.2, 0.05, 0.1), (0.1, 0.02, 0.27)):
+        sphere(0.12, (x + dx, y + dy, dz), m["sack"], scale=(1.0, 0.8, 0.85))
+
+
+def _planks(m, x, y, levels=4, length=0.8):
+    """A stack of sawn planks, crosswise every other layer."""
+    for level in range(levels):
+        for k in range(3):
+            if level % 2 == 0:
+                box((length, 0.12, 0.05), (x, y - 0.14 + k * 0.14, 0.03 + level * 0.06), m["wood"])
+            else:
+                box((0.12, length * 0.5, 0.05), (x - 0.25 + k * 0.25, y, 0.03 + level * 0.06), m["timber"])
+
+
+def _water_wheel(m, x, y, z, radius=0.42, mat="wood"):
+    """A wheel standing in the X-Z plane, turning about the Y axis."""
+    rim = ring(radius, 0.03, (x, y, z), m[mat], rot=(math.radians(90), 0, 0))
+    cylinder(0.06, 0.12, (x, y, z), m["metal"], verts=10, rot=(math.radians(90), 0, 0))
+    for k in range(8):
+        a = math.pi * k / 4
+        box((0.03, 0.04, radius * 2), (x, y, z), m[mat], rot=(0, a, 0))
+        px, pz = x + radius * math.sin(a), z + radius * math.cos(a)
+        box((0.1, 0.16, 0.04), (px, y, pz), m[mat], rot=(0, a, 0))
+    return rim
+
+
+def granary():
+    """A timber granary raised on staddle stones against damp and rats."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=51)
+    for x in (-0.45, 0.0, 0.45):
+        for y in (-0.05, 0.6):
+            cylinder(0.05, 0.22, (x, y, 0.11), m["stone"], verts=8)
+            cylinder(0.11, 0.05, (x, y, 0.245), m["stone"], verts=10)  # cap
+    box((1.15, 0.85, 0.08), (0, 0.27, 0.31), m["wood"])
+    box((1.1, 0.8, 0.55), (0, 0.27, 0.62), m["plaster"])
+    for x in (-0.55, -0.18, 0.18, 0.55):
+        box((0.06, 0.82, 0.57), (x, 0.27, 0.62), m["timber"])
+    roof_gable(1.1, 0.8, 0.45, (0, 0.27, 0.9), m["thatch"], overhang=0.14)
+    box((0.26, 0.05, 0.38), (0.0, -0.14, 0.58), m["door"])
+    # Steps up to the door, and the harvest waiting to go in.
+    box((0.3, 0.2, 0.06), (0, -0.3, 0.2), m["wood"])
+    _grain_sacks(m, -0.55, -0.55)
+    for k in range(3):
+        cylinder(0.12, 0.2, (0.35 + k * 0.22, -0.6, 0.1), m["wheat"], verts=10)
+    _pennant(m, 0.85, 0.85)
+
+
+def granary_mediterranean():
+    """A stone horreum with a domed silo beside it."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=52)
+    box((1.9, 1.9, 0.08), (0, 0, 0.04), m["stone"])
+    box((1.0, 0.8, 0.7), (-0.3, 0.3, 0.43), m["marble"])
+    roof_gable(1.0, 0.8, 0.28, (-0.3, 0.3, 0.78), m["roof_tile"], overhang=0.1)
+    box((0.26, 0.05, 0.45), (-0.3, -0.11, 0.3), m["door"])
+    for x in (-0.65, 0.05):
+        box((0.06, 0.04, 0.16), (x, -0.11, 0.6), m["window"])
+    # Round silo with a dome.
+    cylinder(0.32, 0.75, (0.5, 0.45, 0.45), m["plaster"], verts=20)
+    sphere(0.33, (0.5, 0.45, 0.83), m["roof_tile"], scale=(1, 1, 0.55))
+    # Amphorae and sacks.
+    for k in range(3):
+        cylinder(0.08, 0.26, (0.3 + k * 0.2, -0.55, 0.15), m["roof_tile"], verts=12, radius_top=0.04)
+    _grain_sacks(m, -0.7, -0.6)
+    _pennant(m, 0.85, -0.2)
+
+
+def granary_asian():
+    """A raised log storehouse on posts under a curved roof, with rice bales."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=53)
+    for x in (-0.45, 0.45):
+        for y in (-0.05, 0.65):
+            cylinder(0.05, 0.42, (x, y, 0.21), m["wood"], verts=8)
+            cylinder(0.08, 0.03, (x, y, 0.4), m["wood"], verts=8)  # rat guard
+    box((1.05, 0.85, 0.06), (0, 0.3, 0.45), m["wood"])
+    for k in range(6):  # log walls
+        box((1.0, 0.8, 0.08), (0, 0.3, 0.52 + k * 0.08), m["timber"])
+    roof_pagoda(1.0, 0.8, 0.38, (0, 0.3, 0.98), m["thatch"], overhang=0.2, flare=0.1, ridge=0.3)
+    box((0.08, 0.35, 0.06), (0, -0.25, 0.25), m["bamboo"], rot=(math.radians(45), 0, 0))  # ladder
+    for (x, y, z) in ((-0.6, -0.55, 0.1), (-0.35, -0.6, 0.1), (-0.48, -0.57, 0.27), (0.45, -0.6, 0.1)):
+        cylinder(0.11, 0.26, (x, y, z), m["straw"], verts=12, rot=(0, math.radians(90), 0))
+    _nobori(m, 0.85, 0.85, 1.1)
+
+
+def lumber_mill():
+    """A timber sawmill driven by a water wheel, with planks stacked out front."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=54)
+    # Mill race along the left-hand side, where the camera sees the wheel.
+    box((0.3, 1.9, 0.04), (-0.78, 0, 0.02), m["water"])
+    box((1.05, 0.9, 0.62), (0.15, 0.35, 0.31), m["plaster"])
+    for x in (-0.37, 0.15, 0.67):
+        box((0.06, 0.92, 0.64), (x, 0.35, 0.32), m["timber"])
+    box((1.07, 0.92, 0.06), (0.15, 0.35, 0.62), m["timber"])
+    roof_gable(1.05, 0.9, 0.42, (0.15, 0.35, 0.65), m["roof_tile"], overhang=0.12)
+    box((0.3, 0.05, 0.42), (0.15, -0.11, 0.21), m["door"])
+    _water_wheel(m, -0.6, 0.35, 0.42)
+    _planks(m, 0.35, -0.6)
+    cylinder(0.09, 0.8, (-0.3, -0.55, 0.09), m["bark"], verts=10, rot=(0, math.radians(90), 0))
+    _pennant(m, 0.85, 0.85)
+
+
+def lumber_mill_mediterranean():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=55)
+    box((0.3, 1.9, 0.04), (-0.78, 0, 0.02), m["water"])
+    box((1.05, 0.9, 0.62), (0.15, 0.35, 0.31), m["marble"])
+    roof_hip(1.05, 0.9, 0.3, (0.15, 0.35, 0.62), m["roof_tile"], overhang=0.1, ridge=0.3)
+    box((0.3, 0.05, 0.45), (0.15, -0.11, 0.23), m["door"])
+    box((0.42, 0.07, 0.07), (0.15, -0.12, 0.49), m["stone"])
+    _water_wheel(m, -0.6, 0.35, 0.42)
+    _planks(m, 0.35, -0.6)
+    cylinder(0.08, 0.26, (-0.35, -0.6, 0.13), m["roof_tile"], verts=12, radius_top=0.04)
+    _pennant(m, 0.85, 0.85)
+
+
+def lumber_mill_asian():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=56)
+    box((0.3, 1.9, 0.04), (-0.78, 0, 0.02), m["water"])
+    box((1.0, 0.85, 0.14), (0.15, 0.35, 0.07), m["stone"])
+    box((0.9, 0.75, 0.5), (0.15, 0.35, 0.39), m["paper"])
+    for x in (-0.3, 0.6):
+        for y in (-0.03, 0.73):
+            cylinder(0.04, 0.55, (x, y, 0.42), m["lacquer"], verts=8)
+    roof_pagoda(0.95, 0.8, 0.38, (0.15, 0.35, 0.68), m["tile_dark"], overhang=0.22, flare=0.14, ridge=0.3)
+    _water_wheel(m, -0.6, 0.35, 0.42, mat="bamboo")
+    _planks(m, 0.35, -0.6)
+    for k in range(4):
+        cylinder(0.025, 0.85, (-0.45 + k * 0.06, -0.55, 0.04), m["bamboo"], verts=6, rot=(0, math.radians(90), 0))
+    _nobori(m, 0.85, 0.85, 1.1)

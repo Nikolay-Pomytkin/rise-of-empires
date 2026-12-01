@@ -72,6 +72,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                 z: e.position[2],
                 size,
                 kind,
+                owner: e.owner,
             })
         })
         .collect()
@@ -470,4 +471,113 @@ fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32))
     assert!(world.get::<CitizenTask>(entity).is_some());
     assert!(world.get::<Health>(entity).is_some());
     id
+}
+
+/// Finish `building_type` on the nearest valid site and refresh the snapshot.
+fn finish_at_nearest_site(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    building_type: BuildingType,
+) -> ((i32, i32), EntityId) {
+    let site = find_site(runtime, layout, building_type, |_, _| true);
+    let def = runtime.building_def(building_type).unwrap().clone();
+    let id = spawn_finished(runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    runtime.capture_snapshot();
+    (site, id)
+}
+
+#[test]
+fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    for _ in 0..6 {
+        finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    }
+    // A free spot in the city: the farm is refused there, a granary isn't.
+    let free = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    assert_eq!(
+        check_site(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            &farm,
+            free.0,
+            free.1,
+            &occupants(&runtime),
+        ),
+        Err(SiteProblem::CityLimit {
+            building: BuildingType::Farm,
+            limit: 6
+        })
+    );
+    // A barracks inside the borders but outside the city is refused too.
+    let (sx, sz) = (layout.start.0, layout.start.1);
+    let far = |x: i32, z: i32| {
+        runtime
+            .territory()
+            .city_at(ME, x as f32, z as f32)
+            .is_none()
+            && runtime.territory().owner(x, z) == Some(ME)
+    };
+    let before = resources(&runtime);
+    let wilds = (sx as i32, sz as i32 + 11);
+    assert!(far(wilds.0, wilds.1), "test site is outside the city");
+    let barracks = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        check_site(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            &barracks,
+            wilds.0,
+            wilds.1,
+            &occupants(&runtime),
+        ),
+        Err(SiteProblem::OutsideCity)
+    );
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Farm, free)),
+        command(1, 1, build(&layout.citizens, BuildingType::Barracks, wilds)),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, free).is_none());
+    assert!(building_at(&runtime, wilds).is_none());
+    assert_eq!(resources(&runtime), before);
+}
+
+#[test]
+fn a_granary_boosts_the_farms_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (site, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 200); // walk there
+
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200);
+    let plain = resources(&runtime).food - before;
+
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
+    step(&mut runtime, 1);
+    let workplace = building_at(&runtime, site)
+        .unwrap()
+        .workplace
+        .clone()
+        .unwrap();
+    assert_eq!(workplace.city_boost, 25);
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200);
+    let boosted = resources(&runtime).food - before;
+    // 60 food a minute becomes 75.
+    assert!((55..=60).contains(&plain), "plain {plain}");
+    assert!((70..=75).contains(&boosted), "boosted {boosted}");
 }

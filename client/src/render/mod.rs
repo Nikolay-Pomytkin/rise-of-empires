@@ -25,6 +25,7 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DrawnBorders>()
+            .init_resource::<DrawnCities>()
             .add_systems(Startup, load_art_assets)
             .add_systems(
                 Update,
@@ -32,7 +33,8 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(
                 Update,
-                update_borders.run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                (update_borders, update_city_borders)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
             .add_systems(OnEnter(GameState::MainMenu), teardown_borders)
             .add_systems(OnEnter(GameState::PlayMenu), teardown_borders)
