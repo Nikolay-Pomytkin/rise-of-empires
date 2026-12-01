@@ -17,7 +17,7 @@ use bevy::ecs::system::NonSend;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::sprite_render::AlphaMode2d;
-use shared::{Claim, EntityType, PlayerId, Territory, BORDER_RADIUS, CITY_RADIUS};
+use shared::{Claim, PlayerId, Territory, BORDER_RADIUS, CITY_RADIUS};
 
 use super::layers;
 use crate::input::{BuildingPlacementState, SelectionState};
@@ -174,8 +174,7 @@ fn shown_cities(
     selection: &SelectionState,
     placement: &BuildingPlacementState,
 ) -> Vec<Claim> {
-    let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
-    else {
+    let Some(runtime) = session.runtime.as_ref() else {
         return Vec::new();
     };
     let claims = runtime.territory().claims();
@@ -190,17 +189,11 @@ fn shown_cities(
             .copied()
             .collect();
     }
+    // Claims are finished town centers, so a selected id that matches one is
+    // a selected town center.
     claims
         .iter()
-        .filter(|claim| {
-            selection.selected.iter().any(|id| {
-                id.0 == claim.id
-                    && snapshot
-                        .entities
-                        .iter()
-                        .any(|e| e.id == *id && matches!(e.entity_type, EntityType::Building(_)))
-            })
-        })
+        .filter(|claim| selection.selected.iter().any(|id| id.0 == claim.id))
         .copied()
         .collect()
 }

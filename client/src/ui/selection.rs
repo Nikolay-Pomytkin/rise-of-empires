@@ -211,11 +211,14 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
     let (runtime, snapshot) = (session.runtime.as_ref()?, session.current.as_ref()?);
     let owner = entity.owner?;
     let territory = runtime.territory();
-    let in_city = |kind: BuildingType| {
+    // Foundations count toward the farm limit (the sim counts them too), but
+    // a granary or lumber mill only helps once it's finished.
+    let in_city = |kind: BuildingType, finished_only: bool| {
         snapshot
             .entities
             .iter()
             .filter(|e| e.entity_type == EntityType::Building(kind) && e.owner == Some(owner))
+            .filter(|e| !finished_only || e.construction.is_none())
             .filter(|e| {
                 territory
                     .city_at(owner, e.position[0], e.position[2])
@@ -224,14 +227,14 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
             .count()
     };
     let mut parts = vec![match runtime.building_def(BuildingType::Farm)?.per_city {
-        Some(limit) => format!("Farms {} / {limit}", in_city(BuildingType::Farm)),
-        None => format!("Farms {}", in_city(BuildingType::Farm)),
+        Some(limit) => format!("Farms {} / {limit}", in_city(BuildingType::Farm, false)),
+        None => format!("Farms {}", in_city(BuildingType::Farm, false)),
     }];
     for (kind, name) in [
         (BuildingType::Granary, "granary"),
         (BuildingType::LumberMill, "lumber mill"),
     ] {
-        if in_city(kind) > 0 {
+        if in_city(kind, true) > 0 {
             parts.push(name.to_owned());
         }
     }

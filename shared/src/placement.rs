@@ -23,6 +23,20 @@ impl BuildingType {
         BuildingType::Library,
     ];
 
+    /// Lower-case plural for messages ("farms", "libraries").
+    pub fn plural(self) -> &'static str {
+        match self {
+            BuildingType::TownCenter => "town centers",
+            BuildingType::Barracks => "barracks",
+            BuildingType::Farm => "farms",
+            BuildingType::LumberCamp => "lumber camps",
+            BuildingType::Mine => "mines",
+            BuildingType::Library => "libraries",
+            BuildingType::Granary => "granaries",
+            BuildingType::LumberMill => "lumber mills",
+        }
+    }
+
     /// Lower-case name for messages ("farm", "lumber mill").
     pub fn noun(self) -> &'static str {
         match self {
@@ -98,7 +112,7 @@ impl SiteProblem {
                 return format!("This city already has a {}", building.noun());
             }
             SiteProblem::CityLimit { building, limit } => {
-                return format!("This city already has {limit} {}s", building.noun());
+                return format!("This city already has {limit} {}", building.plural());
             }
         };
         text.to_owned()
@@ -507,6 +521,14 @@ mod tests {
             }
             .describe(),
             "This city already has 6 farms"
+        );
+        assert_eq!(
+            SiteProblem::CityLimit {
+                building: BuildingType::Library,
+                limit: 2
+            }
+            .describe(),
+            "This city already has 2 libraries"
         );
     }
 }

@@ -250,11 +250,16 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
             title: def.name.clone(),
             lines: vec![
                 format!(
-                    "{} of {} workers · {} {} per worker each minute.",
+                    "{} of {} workers · {} {} per worker each minute{}.",
                     place.workers,
                     place.slots,
-                    work.per_minute,
-                    resource_word(work.resource)
+                    work.per_minute * (100 + place.city_boost) / 100,
+                    resource_word(work.resource),
+                    if place.city_boost > 0 {
+                        format!(" (+{}% from this city)", place.city_boost)
+                    } else {
+                        String::new()
+                    }
                 ),
                 "Right click it with citizens to put them to work.".to_owned(),
             ],

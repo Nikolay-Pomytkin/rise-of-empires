@@ -93,7 +93,6 @@ fn hidden_state_digest(
         h.option(workplace, |h, workplace| {
             h.u32(workplace.milli_per_tick);
             h.u32(workplace.accumulator);
-            h.u32(workplace.city_boost);
         });
         h.option(queue, |h, queue| {
             h.len(queue.max_size);

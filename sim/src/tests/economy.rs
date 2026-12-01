@@ -581,3 +581,57 @@ fn a_granary_boosts_the_farms_in_its_city() {
     assert!((55..=60).contains(&plain), "plain {plain}");
     assert!((70..=75).contains(&boosted), "boosted {boosted}");
 }
+
+fn city_boost_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> u32 {
+    building_at(runtime, (x, z))
+        .and_then(|b| b.workplace.as_ref())
+        .map(|w| w.city_boost)
+        .expect("a workplace there")
+}
+
+#[test]
+fn a_lumber_mill_boosts_only_the_camps_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
+    let camp = runtime
+        .building_def(BuildingType::LumberCamp)
+        .unwrap()
+        .clone();
+    // One camp inside the city, one in the borders but outside the city.
+    let (inside, outside) = ((sx - 5, sz + 3), (sx, sz + 11));
+    assert!(runtime
+        .territory()
+        .city_at(ME, outside.0 as f32, outside.1 as f32)
+        .is_none());
+    for (x, z) in [inside, outside] {
+        spawn_finished(&mut runtime, &camp, ME, (x as f32, z as f32));
+    }
+    runtime.capture_snapshot();
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::LumberMill);
+    step(&mut runtime, 1);
+    assert_eq!(city_boost_at(&runtime, inside), 25);
+    assert_eq!(city_boost_at(&runtime, outside), 0);
+}
+
+#[test]
+fn a_granary_boosts_only_once_finished_and_one_per_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (farm_site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let site = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let other = find_site(&runtime, &layout, BuildingType::Granary, |x, z| {
+        (x - site.0).abs() > 3 || (z - site.1).abs() > 3
+    });
+    // Two granaries for the same city in one tick: only the first is laid.
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Granary, site)),
+        command(1, 1, build(&layout.citizens, BuildingType::Granary, other)),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, site).is_some());
+    assert!(building_at(&runtime, other).is_none());
+    // A foundation boosts nothing.
+    assert_eq!(city_boost_at(&runtime, farm_site), 0);
+    step(&mut runtime, 600);
+    assert_eq!(building_at(&runtime, site).unwrap().construction, None);
+    assert_eq!(city_boost_at(&runtime, farm_site), 25);
+}
