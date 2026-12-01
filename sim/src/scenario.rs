@@ -11,10 +11,11 @@ use crate::systems::{spawn_building, spawn_unit};
 use crate::world::{EntityIdGenerator, SimWorld, WorldMap};
 use crate::TickConfig;
 
-/// Entity ids created by [`spawn_skirmish`].
+/// One player's starting base: the entity ids created for it.
 #[derive(Clone, Debug)]
 pub struct SkirmishLayout {
-    /// Player 1's start position (grid x, z): the town center's tile.
+    pub player: PlayerId,
+    /// The player's start position (grid x, z): the town center's tile.
     pub start: (f32, f32),
     pub town_center: EntityId,
     pub citizens: Vec<EntityId>,
@@ -46,39 +47,67 @@ const SCATTER_STEP: i32 = 24;
 /// No wild resources this close to a start: each start has its own.
 const START_CLEARING: f32 = 22.0;
 
-/// Spawn the standard two-player skirmish around player 1's start position:
-/// a finished town center, three citizens, a forest and two stone deposits
-/// inside the starting borders, and more forests and deposits scattered over
-/// the continents.
+/// Spawn the standard skirmish: a base for player 1 at the map's first
+/// start, and forests and stone deposits scattered over the continents.
 ///
 /// Players must already exist on [`SimWorld`]. The map keeps dry land around
 /// every start, so the whole layout lands on the same continent.
 pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
+    spawn_bases(world, &[PlayerId::PLAYER_1])
+        .pop()
+        .expect("one base per player")
+}
+
+/// Spawn a base for each of `players`, in order: the first at the map's
+/// first start position, the second at its second, and so on. Then scatter
+/// more forests and deposits over the continents.
+///
+/// Every base is the same: a finished town center, three citizens, and a
+/// forest and two stone deposits inside the starting borders. Players must
+/// already exist on [`SimWorld`], and the map should have a start for each
+/// of them ([`shared::GameMap::generate_for_players`]).
+pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayout> {
     let map = world.resource::<WorldMap>().0.clone();
-    let start = map.starts().first().copied().unwrap_or((0.0, 0.0));
+    let bases = players
+        .iter()
+        .enumerate()
+        .map(|(seat, player)| {
+            let start = map.starts().get(seat).copied().unwrap_or((0.0, 0.0));
+            spawn_base(world, &map, *player, start)
+        })
+        .collect();
+    scatter_wilds(world, &map);
+    bases
+}
+
+fn spawn_base(
+    world: &mut World,
+    map: &GameMap,
+    player: PlayerId,
+    start: (f32, f32),
+) -> SkirmishLayout {
     let (sx, sz) = start;
-    let town_center = spawn_town_center(world, PlayerId::PLAYER_1, sx, sz);
+    let town_center = spawn_town_center(world, player, sx, sz);
 
     let mut citizens = Vec::with_capacity(3);
     for i in 0..3 {
         citizens.push(spawn_citizen(
             world,
-            PlayerId::PLAYER_1,
+            player,
             sx - 3.0 + i as f32 * 2.0,
             sz + 4.0,
         ));
     }
 
-    let forest = spawn_forest(world, &map, (sx - 9.0, sz - 8.0), FOREST.len());
+    let forest = spawn_forest(world, map, (sx - 9.0, sz - 8.0), FOREST.len());
     let stone = [(sx + 10.0, sz + 7.0), (sx - 11.0, sz + 5.0)]
         .into_iter()
         .filter(|&(x, z)| map.is_land(x, z))
         .map(|(x, z)| spawn_resource(world, ResourceType::Stone, x, z))
         .collect();
 
-    scatter_wilds(world, &map);
-
     SkirmishLayout {
+        player,
         start,
         town_center,
         citizens,

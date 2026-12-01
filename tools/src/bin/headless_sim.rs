@@ -1,15 +1,55 @@
 //! Headless simulation runner.
 //!
 //! Initializes `SimRuntime`, optionally loads stamped commands, and steps.
+//!
+//! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]`
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use tools::simulate;
+use shared::{AiDifficulty, EntityType, SkirmishSetup, MAX_AI_OPPONENTS};
+use tools::simulate_skirmish;
+
+/// Split `--ai` and `--difficulty` out of the arguments, leaving the
+/// positional ones in place.
+fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
+    let mut setup = SkirmishSetup::default();
+    let mut take = |flag: &str| -> Result<Option<String>, String> {
+        let Some(at) = args.iter().position(|arg| arg == flag) else {
+            return Ok(None);
+        };
+        if at + 1 >= args.len() {
+            return Err(format!("{flag} needs a value"));
+        }
+        let value = args.remove(at + 1);
+        args.remove(at);
+        Ok(Some(value))
+    };
+    if let Some(value) = take("--ai")? {
+        setup.ai_opponents = value
+            .parse()
+            .ok()
+            .filter(|count| *count <= MAX_AI_OPPONENTS)
+            .ok_or(format!("--ai takes 0 to {MAX_AI_OPPONENTS}, got {value}"))?;
+    }
+    if let Some(value) = take("--difficulty")? {
+        setup.difficulty = AiDifficulty::parse(&value).ok_or(format!(
+            "--difficulty takes easy, medium or hard, got {value}"
+        ))?;
+    }
+    Ok(setup)
+}
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    let setup = match parse_setup(&mut args) {
+        Ok(setup) => setup,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::from(2);
+        }
+    };
     let ticks = args
         .get(1)
         .and_then(|value| value.parse().ok())
@@ -24,6 +64,13 @@ fn main() -> ExitCode {
     println!("============================");
     println!("Ticks: {ticks}");
     println!("Seed: {seed}");
+    if setup.ai_count() > 0 {
+        println!(
+            "Computer opponents: {} ({})",
+            setup.ai_count(),
+            setup.difficulty.label()
+        );
+    }
 
     let commands = if let Some(path) = commands_file {
         println!("Loading commands from: {}", path.display());
@@ -47,7 +94,7 @@ fn main() -> ExitCode {
     println!("Loaded {} commands", commands.len());
 
     let checkpoints = if ticks == 0 { vec![0] } else { vec![ticks] };
-    match simulate(20, seed, commands, ticks, &checkpoints) {
+    match simulate_skirmish(20, seed, &setup, commands, ticks, &checkpoints) {
         Ok(record) => {
             let snapshot = &record.final_snapshot;
             println!();
@@ -55,6 +102,27 @@ fn main() -> ExitCode {
             println!("Final tick: {}", snapshot.tick);
             println!("Entities: {}", snapshot.entities.len());
             println!("Players: {}", snapshot.players.len());
+            for player in &snapshot.players {
+                let owned = |wanted: fn(&EntityType) -> bool| {
+                    snapshot
+                        .entities
+                        .iter()
+                        .filter(|e| e.owner == Some(player.id) && wanted(&e.entity_type))
+                        .count()
+                };
+                let resources = &player.resources;
+                println!(
+                    "  Player {}: {} units, {} buildings, pop {}/{}, food {} wood {} stone {}",
+                    player.id.0,
+                    owned(|kind| matches!(kind, EntityType::Unit(_))),
+                    owned(|kind| matches!(kind, EntityType::Building(_))),
+                    player.population,
+                    player.population_cap,
+                    resources.food,
+                    resources.wood,
+                    resources.stone,
+                );
+            }
             println!("Snapshot hash: {}", snapshot.compute_hash());
             ExitCode::SUCCESS
         }

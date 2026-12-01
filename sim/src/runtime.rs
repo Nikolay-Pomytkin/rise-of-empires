@@ -6,9 +6,10 @@ use crate::scenario::SkirmishLayout;
 use crate::{
     CommandBuffer, SimPlugin, SimWorld, SnapshotEvent, TickConfig, TickScheduler, WorldMap,
 };
-use shared::{GameMap, MapKind, UnitType};
+use shared::{AiDifficulty, GameMap, MapKind, SkirmishSetup, UnitType};
 
 use crate::data::{GameData, UnitDef};
+use crate::systems::AiPlayers;
 
 /// Thin runtime wrapper intended for web clients.
 ///
@@ -72,16 +73,67 @@ impl SimRuntime {
 
     /// Initialize the runtime on a specific kind of map.
     pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
+        Self::init_for_players(tick_rate, rng_seed, map, 2)
+    }
+
+    /// Initialize the runtime on a map with a start position for each of
+    /// `players` players.
+    fn init_for_players(tick_rate: u32, rng_seed: u64, map: MapKind, players: u8) -> Self {
         let mut app = App::new();
         app.add_plugins(SimPlugin {
             tick_rate,
             rng_seed,
             map,
+            players,
         });
 
         Self {
             app,
             latest_snapshot: None,
+        }
+    }
+
+    /// Initialize the runtime and spawn a skirmish from `setup`: the human
+    /// as player 1, then one computer opponent per extra player, each with a
+    /// base at their own start position.
+    ///
+    /// Returns the runtime and player 1's base. With no computer opponents
+    /// this is [`Self::init_with_map`] followed by
+    /// [`Self::bootstrap_skirmish`].
+    pub fn start_skirmish(
+        tick_rate: u32,
+        rng_seed: u64,
+        setup: &SkirmishSetup,
+    ) -> (Self, SkirmishLayout) {
+        let players = setup.player_count();
+        let mut runtime = Self::init_for_players(tick_rate, rng_seed, setup.map, players);
+
+        // A skirmish always seats two players, even when the second has no
+        // base, so commands stamped for player 2 have somewhere to land.
+        let seats: Vec<PlayerId> = (1..=players.max(2)).map(PlayerId).collect();
+        for seat in &seats {
+            runtime.add_player(*seat);
+        }
+        let mut bases =
+            crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
+        runtime.compute_borders();
+        {
+            let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
+            for opponent in &seats[1..usize::from(players)] {
+                ai.add(*opponent, setup.difficulty);
+            }
+        }
+        (runtime, bases.swap_remove(0))
+    }
+
+    /// Borders exist from the start, before the first tick.
+    fn compute_borders(&mut self) {
+        if let Err(err) = self
+            .app
+            .world_mut()
+            .run_system_cached(crate::systems::territory_system)
+        {
+            bevy_log::error!("could not compute starting borders: {err}");
         }
     }
 
@@ -113,21 +165,21 @@ impl SimRuntime {
         }
     }
 
-    /// Spawn the standard skirmish inside this runtime.
+    /// The computer-controlled players and their difficulty, in player order.
+    pub fn ai_players(&self) -> Vec<(PlayerId, AiDifficulty)> {
+        self.app.world().resource::<AiPlayers>().players().collect()
+    }
+
+    /// Spawn the standard skirmish inside this runtime, with no computer
+    /// opponents. See [`Self::start_skirmish`] to play against some.
     ///
-    /// Adds both players, then the town center, citizens, and resource nodes.
+    /// Adds both players, then the town center, citizens, and resource nodes
+    /// for player 1.
     pub fn bootstrap_skirmish(&mut self) -> SkirmishLayout {
         self.add_player(PlayerId::PLAYER_1);
         self.add_player(PlayerId::PLAYER_2);
         let layout = crate::scenario::spawn_skirmish(self.app.world_mut());
-        // Borders exist from the start, before the first tick.
-        if let Err(err) = self
-            .app
-            .world_mut()
-            .run_system_cached(crate::systems::territory_system)
-        {
-            bevy_log::error!("could not compute starting borders: {err}");
-        }
+        self.compute_borders();
         layout
     }
 

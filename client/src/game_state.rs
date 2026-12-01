@@ -3,7 +3,7 @@
 //! Handles main menu, game setup, in-game, and pause states.
 
 use bevy::prelude::*;
-use shared::{EmpireId, LeaderId, PlayerSetup};
+use shared::{AiDifficulty, EmpireId, LeaderId, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS};
 
 /// Main game states
 #[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
@@ -12,7 +12,7 @@ pub enum GameState {
     MainMenu,
     /// Play menu - choose new game or load game
     PlayMenu,
-    /// Game setup - empire and leader selection
+    /// Game setup - empire, leader, and opponents
     GameSetup,
     InGame,
     Paused,
@@ -25,18 +25,40 @@ pub enum SetupState {
     #[default]
     EmpireSelect,
     LeaderSelect,
-    MapSettings,
+    /// How many computer opponents, and how hard they play.
+    MatchSettings,
 }
 
 /// Resource to store the player's game setup choices
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone)]
 pub struct GameSetupData {
     pub player_setup: Option<PlayerSetup>,
     pub selected_empire: Option<EmpireId>,
     pub selected_leader: Option<LeaderId>,
+    /// Computer opponents in the next match, 0 to [`MAX_AI_OPPONENTS`].
+    pub ai_opponents: u8,
+    /// How hard every computer opponent plays.
+    pub difficulty: AiDifficulty,
+}
+
+impl Default for GameSetupData {
+    fn default() -> Self {
+        Self {
+            player_setup: None,
+            selected_empire: None,
+            selected_leader: None,
+            ai_opponents: 1,
+            difficulty: AiDifficulty::default(),
+        }
+    }
 }
 
 impl GameSetupData {
+    /// The match the sim should start: the chosen opponents on the default map.
+    pub fn skirmish_setup(&self) -> SkirmishSetup {
+        SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
+    }
+
     pub fn select_empire(&mut self, empire: EmpireId) {
         self.selected_empire = Some(empire);
         self.selected_leader = None; // Reset leader when empire changes
@@ -54,6 +76,8 @@ impl GameSetupData {
         self.player_setup.is_some()
     }
 
+    /// Clear the empire and leader for a new setup. The opponent settings
+    /// stay as the player last left them.
     pub fn reset(&mut self) {
         self.player_setup = None;
         self.selected_empire = None;
@@ -92,6 +116,60 @@ impl Plugin for GameStatePlugin {
                 Update,
                 debug_skip_setup.run_if(in_state(GameState::GameSetup)),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cultures_default_to_european_for_unknown_players() {
+        let mut cultures = PlayerCultures::default();
+        cultures.set(shared::PlayerId(3), shared::Culture::Asian);
+        // Out of range: ignored, not a panic.
+        cultures.set(shared::PlayerId(0), shared::Culture::Asian);
+        cultures.set(shared::PlayerId(200), shared::Culture::Asian);
+
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId(3))),
+            shared::Culture::Asian
+        );
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId(2))),
+            shared::Culture::European
+        );
+        assert_eq!(cultures.of(None), shared::Culture::European);
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId::NEUTRAL)),
+            shared::Culture::European
+        );
+        assert_eq!(
+            cultures.of(Some(shared::PlayerId(200))),
+            shared::Culture::European
+        );
+    }
+
+    #[test]
+    fn a_new_setup_keeps_the_opponent_settings() {
+        let mut setup = GameSetupData::default();
+        assert_eq!(setup.skirmish_setup().ai_count(), 1);
+        assert_eq!(setup.difficulty, AiDifficulty::Medium);
+
+        setup.select_empire(EmpireId::new("romans"));
+        setup.select_leader(LeaderId::new("julius_caesar"));
+        setup.ai_opponents = 5;
+        setup.difficulty = AiDifficulty::Hard;
+        setup.reset();
+
+        assert!(!setup.is_ready());
+        assert_eq!(
+            setup.skirmish_setup(),
+            SkirmishSetup::against_ai(5, AiDifficulty::Hard)
+        );
+        // A count past the limit never reaches the sim.
+        setup.ai_opponents = 99;
+        assert_eq!(setup.skirmish_setup().ai_opponents, MAX_AI_OPPONENTS);
     }
 }
 
@@ -159,34 +237,54 @@ fn debug_skip_setup(
 }
 
 /// Each player's culture, which picks the look of their buildings and
-/// citizens. Player 1's comes from the empire they chose; other players, and a
-/// quick battle without a chosen empire, look European.
+/// citizens. Player 1's comes from the empire they chose; a computer
+/// opponent's from the empire it was given for the match. Anyone else, and a
+/// quick battle without a chosen empire, looks European.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PlayerCultures {
-    pub player_one: shared::Culture,
+    /// Indexed by player id minus one.
+    by_player: [shared::Culture; shared::MAX_STARTS],
 }
 
 impl PlayerCultures {
     pub fn of(&self, owner: Option<shared::PlayerId>) -> shared::Culture {
-        match owner {
-            Some(shared::PlayerId::PLAYER_1) => self.player_one,
-            _ => shared::Culture::European,
+        owner
+            .and_then(|player| usize::from(player.0).checked_sub(1))
+            .and_then(|index| self.by_player.get(index).copied())
+            .unwrap_or_default()
+    }
+
+    fn set(&mut self, player: shared::PlayerId, culture: shared::Culture) {
+        if let Some(slot) = usize::from(player.0)
+            .checked_sub(1)
+            .and_then(|index| self.by_player.get_mut(index))
+        {
+            *slot = culture;
         }
     }
 }
 
-/// Keep [`PlayerCultures`] in step with the empire picked at setup.
+/// Keep [`PlayerCultures`] in step with the empire picked at setup and the
+/// empires the opponents were given.
 fn update_cultures(
     setup: Res<GameSetupData>,
     empires: Option<Res<sim::EmpireData>>,
+    roster: Option<Res<crate::session::MatchRoster>>,
     mut cultures: ResMut<PlayerCultures>,
 ) {
+    let mut next = PlayerCultures::default();
+    if let Some(roster) = &roster {
+        for seat in &roster.seats {
+            next.set(seat.player, seat.culture);
+        }
+    }
+    // The player's own look follows their choice even before a match starts.
     let player_one = setup
         .player_setup
         .as_ref()
         .and_then(|setup| empires.as_ref()?.get_empire(&setup.empire))
         .map_or(shared::Culture::European, |empire| empire.culture);
-    let next = PlayerCultures { player_one };
+    next.set(shared::PlayerId::PLAYER_1, player_one);
     if *cultures != next {
         *cultures = next;
     }

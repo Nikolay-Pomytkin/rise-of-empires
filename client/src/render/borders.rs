@@ -43,8 +43,19 @@ const SEGMENTS: usize = 128;
 /// reaches half a tile beyond its centre.
 const EDGE: f32 = BORDER_RADIUS + 0.5;
 
-/// Team colours for borders, matching the minimap.
+/// Team colours for the first two players' borders, a little brighter than
+/// their minimap dots.
 pub const BORDER_COLORS: [Color; 2] = [Color::srgb(0.42, 0.62, 1.0), Color::srgb(1.0, 0.42, 0.34)];
+
+/// The colour of a player's border. Players past the second use their team
+/// colour as it is.
+fn border_color(player: PlayerId) -> Color {
+    let team = super::team_index(Some(player));
+    BORDER_COLORS.get(team).copied().unwrap_or_else(|| {
+        let [r, g, b] = super::team_rgb(Some(player));
+        Color::srgb_u8(r, g, b)
+    })
+}
 
 /// Marker for border meshes, so a match teardown can remove them.
 #[derive(Component)]
@@ -144,7 +155,7 @@ pub fn update_borders(
         ..default()
     });
     for (player, segments) in border_segments(territory) {
-        let color = BORDER_COLORS[usize::from(player.0.saturating_sub(1)).min(1)];
+        let color = border_color(player);
         // A soft wide glow under a crisp line.
         for (width, alpha, z) in [(10.0, 0.18, 0.0), (3.0, 0.85, 0.01)] {
             commands.spawn((
