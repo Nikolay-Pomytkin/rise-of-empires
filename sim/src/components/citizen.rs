@@ -1,0 +1,39 @@
+//! What a citizen is doing: building a site, or working in a building.
+
+use bevy_ecs::prelude::*;
+use shared::EntityId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Task {
+    #[default]
+    Idle,
+    /// Construct this building.
+    Build(EntityId),
+    /// Work in this building, at one of its work slots.
+    Work { building: EntityId, slot: u32 },
+}
+
+/// A citizen's assignment. The citizen walks to `goal`; once it has
+/// `arrived` it builds or works, facing `facing`.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct CitizenTask {
+    pub task: Task,
+    /// Grid point to stand on.
+    pub goal: (f32, f32),
+    /// Grid point to face while building or working.
+    pub facing: (f32, f32),
+    pub arrived: bool,
+}
+
+impl CitizenTask {
+    pub fn idle() -> Self {
+        Self::default()
+    }
+
+    pub fn building(&self) -> Option<EntityId> {
+        match self.task {
+            Task::Idle => None,
+            Task::Build(building) | Task::Work { building, .. } => Some(building),
+        }
+    }
+}

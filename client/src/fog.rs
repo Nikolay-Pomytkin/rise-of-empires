@@ -75,6 +75,8 @@ pub struct FogOfWar {
     shown_reveal_all: bool,
     /// Bumped whenever the fog changes, so the minimap knows to redraw.
     pub generation: u64,
+    /// The borders last marked explored (see [`FogOfWar::explore_territory`]).
+    explored_claims: Vec<shared::Claim>,
 }
 
 impl FogOfWar {
@@ -92,6 +94,7 @@ impl FogOfWar {
             reveal_all: false,
             shown_reveal_all: false,
             generation: 0,
+            explored_claims: Vec::new(),
         }
     }
 
@@ -131,6 +134,27 @@ impl FogOfWar {
             None => self.at(x, z) != Knowledge::Unexplored,
             Some(_) => self.at(x, z) == Knowledge::InSight,
         }
+    }
+
+    /// Mark everything inside `player`'s borders explored: you know your own
+    /// land. Returns true if anything changed. Cheap when the borders haven't
+    /// changed since the last call.
+    fn explore_territory(&mut self, territory: &shared::Territory, player: PlayerId) -> bool {
+        if territory.claims() == self.explored_claims.as_slice() {
+            return false;
+        }
+        self.explored_claims = territory.claims().to_vec();
+        let mut changed = false;
+        for z in -self.half..=self.half {
+            for x in -self.half..=self.half {
+                if territory.owner(x, z) == Some(player) {
+                    let i = self.index(x, z).expect("on the map");
+                    changed |= !self.explored[i];
+                    self.explored[i] = true;
+                }
+            }
+        }
+        changed
     }
 
     /// Fog opacity of one tile, 0 (clear) ..= 1 (black).
@@ -278,7 +302,7 @@ fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> 
         .filter_map(|entity| {
             let sight = match entity.entity_type {
                 EntityType::Unit(unit) => runtime?.unit_def(unit)?.sight,
-                EntityType::Building(building) => building.sight(),
+                EntityType::Building(building) => runtime?.building_def(building)?.sight,
                 EntityType::ResourceNode(_) => return None,
             };
             Some((Vec2::new(entity.position[0], entity.position[2]), sight))
@@ -307,7 +331,11 @@ fn update_fog(
 
     let viewers = viewers(snapshot, &session, selection.active_player);
     let changed = fog.restamp(&viewers);
-    let area = if toggled {
+    let borders_explored = session
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| fog.explore_territory(runtime.territory(), selection.active_player));
+    let area = if toggled || borders_explored {
         fog.shown_reveal_all = fog.reveal_all;
         Some((0, 0, fog.side - 1, fog.side - 1))
     } else {
@@ -361,6 +389,25 @@ mod tests {
         assert_eq!(fog.tile(0, 0), Knowledge::Explored);
         assert_eq!(fog.shade(fog.index(0, 0).unwrap()), EXPLORED_SHADE);
         assert_eq!(fog.tile(12, 0), Knowledge::InSight);
+    }
+
+    #[test]
+    fn your_own_borders_count_as_explored() {
+        let mut fog = fog(20);
+        let territory = shared::Territory::compute(
+            20,
+            &[shared::Claim {
+                id: 1,
+                owner: PlayerId::PLAYER_1,
+                x: 0.0,
+                z: 0.0,
+            }],
+        );
+        assert!(fog.explore_territory(&territory, PlayerId::PLAYER_1));
+        assert_eq!(fog.tile(10, 0), Knowledge::Explored);
+        assert_eq!(fog.tile(18, 0), Knowledge::Unexplored);
+        // Unchanged borders: nothing to do.
+        assert!(!fog.explore_territory(&territory, PlayerId::PLAYER_1));
     }
 
     #[test]

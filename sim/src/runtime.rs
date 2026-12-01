@@ -119,13 +119,48 @@ impl SimRuntime {
     pub fn bootstrap_skirmish(&mut self) -> SkirmishLayout {
         self.add_player(PlayerId::PLAYER_1);
         self.add_player(PlayerId::PLAYER_2);
-        crate::scenario::spawn_skirmish(self.app.world_mut())
+        let layout = crate::scenario::spawn_skirmish(self.app.world_mut());
+        // Borders exist from the start, before the first tick.
+        if let Err(err) = self
+            .app
+            .world_mut()
+            .run_system_cached(crate::systems::territory_system)
+        {
+            bevy_log::error!("could not compute starting borders: {err}");
+        }
+        layout
     }
 
     /// The match's terrain. It is fixed for the whole match, so renderers
     /// read it once instead of receiving it in every snapshot.
     pub fn map(&self) -> &GameMap {
         &self.app.world().resource::<WorldMap>().0
+    }
+
+    /// The loaded definition for a building type (from `buildings.roe`).
+    pub fn building_def(
+        &self,
+        building_type: shared::BuildingType,
+    ) -> Option<&shared::BuildingDef> {
+        self.app
+            .world()
+            .resource::<GameData>()
+            .building_defs
+            .for_type(building_type)
+    }
+
+    /// Ages and technologies (from `techs.roe`).
+    pub fn tech_tree(&self) -> &crate::data::TechTree {
+        &self.app.world().resource::<GameData>().tech_tree
+    }
+
+    /// Every player's borders, as of the last tick.
+    pub fn territory(&self) -> &shared::Territory {
+        &self
+            .app
+            .world()
+            .resource::<crate::systems::TerritoryMap>()
+            .0
     }
 
     /// The loaded definition for a unit type (stats from `units.roe`).

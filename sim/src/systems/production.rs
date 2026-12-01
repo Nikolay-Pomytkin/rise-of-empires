@@ -3,58 +3,87 @@
 //! Handles unit production from buildings.
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, EntityId, PlayerId, UnitType};
+use shared::{AgeId, BuildingDef, BuildingType, EntityId, PlayerId, QueueKind, UnitType};
 
 use crate::{
     components::*,
-    data::{GameData, UnitDef},
+    data::{GameData, PlayerModifiers, UnitDef},
     world::{EntityIdGenerator, SimWorld, WorldMap},
 };
 
 /// How far, in tiles, a finished unit may be moved to find dry land.
 const SPAWN_SEARCH_RINGS: i32 = 8;
 
-/// Production system - ticks queues and spawns completed units
+/// Production system: advances training and research queues in finished
+/// buildings, spawns trained units and applies finished research.
+#[allow(clippy::type_complexity)]
 pub fn production_system(
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     mut id_gen: ResMut<EntityIdGenerator>,
+    mut modifiers: ResMut<PlayerModifiers>,
     game_data: Res<GameData>,
     map: Res<WorldMap>,
-    mut buildings: Query<(
-        &SimEntity,
-        &Owner,
-        &SimPosition,
-        &mut ProductionQueue,
-        Option<&SpawnPoint>,
-    )>,
+    mut buildings: Query<
+        (
+            &SimEntity,
+            &Owner,
+            &SimPosition,
+            &mut ProductionQueue,
+            Option<&SpawnPoint>,
+        ),
+        Without<UnderConstruction>,
+    >,
 ) {
     let mut spawns: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = Vec::new();
+    let mut research: Vec<(EntityId, PlayerId, String)> = Vec::new();
 
     for (sim_entity, owner, pos, mut queue, spawn_point) in buildings.iter_mut() {
-        let completed = queue.current_mut().is_some_and(|item| item.tick());
+        let player = owner.player_id;
+        let bonus = modifiers.get(player).production_speed_bonus.max(0) as u32;
+        let completed = queue.current_mut().is_some_and(|item| {
+            let bonus = if matches!(item.kind, QueueKind::Unit(_)) {
+                bonus
+            } else {
+                0
+            };
+            item.advance(bonus)
+        });
         if !completed {
             continue;
         }
 
         let item = queue.items.remove(0);
-        let (offset_x, offset_z) = spawn_point
-            .map(|sp| (sp.offset_x, sp.offset_z))
-            .unwrap_or((0.0, 2.5));
-        // A building by the shore may have its spawn point over water: step
-        // ashore. If there is no land nearby, keep the unit in the queue.
-        let Some((x, z)) =
-            map.0
-                .nearest_land(pos.x + offset_x, pos.z + offset_z, SPAWN_SEARCH_RINGS)
-        else {
-            queue.items.insert(0, item);
-            continue;
-        };
-        spawns.push((sim_entity.id, owner.player_id, item.unit_type, x, z));
+        match item.kind {
+            QueueKind::Research(id) => research.push((sim_entity.id, player, id)),
+            QueueKind::Unit(unit_type) => {
+                let (offset_x, offset_z) = spawn_point
+                    .map(|sp| (sp.offset_x, sp.offset_z))
+                    .unwrap_or((0.0, 2.5));
+                // A building by the shore may have its spawn point over
+                // water: step ashore. If there is no land nearby, keep the
+                // unit in the queue.
+                let Some((x, z)) =
+                    map.0
+                        .nearest_land(pos.x + offset_x, pos.z + offset_z, SPAWN_SEARCH_RINGS)
+                else {
+                    queue.items.insert(
+                        0,
+                        ProductionItem {
+                            kind: QueueKind::Unit(unit_type),
+                            ..item
+                        },
+                    );
+                    continue;
+                };
+                spawns.push((sim_entity.id, player, unit_type, x, z));
+            }
+        }
     }
 
     // New entity ids are handed out in building-id order, not query order.
     spawns.sort_by_key(|(building, ..)| *building);
+    research.sort_by_key(|(building, ..)| *building);
 
     for (_, player_id, unit_type, x, z) in spawns {
         let Some(def) = game_data.unit_defs.for_type(unit_type) else {
@@ -71,41 +100,79 @@ pub fn production_system(
             z,
         );
     }
+
+    for (_, player_id, id) in research {
+        let Some(state) = sim_world.get_player_mut(player_id) else {
+            continue;
+        };
+        if game_data.tech_tree.get_age(&id).is_some() {
+            state.current_age = AgeId::new(&id);
+        } else if !state.researched_techs.contains(&id) {
+            state.researched_techs.push(id);
+            modifiers.recalculate(player_id, &state.researched_techs, &game_data.tech_tree);
+        }
+    }
 }
 
-/// Spawn a finished building. A town center raises its owner's population
-/// cap, takes resource drop-offs, and trains citizens.
+/// Spawn a building from its definition. With `complete` false it is a
+/// foundation that citizens must construct; a finished town center also
+/// raises its owner's population cap.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_building(
     commands: &mut Commands,
     sim_world: &mut SimWorld,
     id_gen: &mut EntityIdGenerator,
-    building_type: BuildingType,
+    def: &BuildingDef,
+    tick_rate: u32,
     player_id: PlayerId,
-    x: f32,
-    z: f32,
+    (x, z): (f32, f32),
+    complete: bool,
 ) -> EntityId {
     let sim_id = id_gen.next();
+    let mut health = Health::new(def.hp);
+    if !complete {
+        health.current = (def.hp / 10).max(1);
+    }
     let mut entity_commands = commands.spawn((
         SimEntity::new(sim_id),
         SimPosition::new(x, z),
         Owner::new(player_id),
-        Building::new(building_type),
-        ProductionQueue::new(5),
-        SpawnPoint::default(),
+        Building::new(def),
+        health,
         Selected::default(),
     ));
-    match building_type {
+    if !complete {
+        entity_commands.insert(UnderConstruction::new(def.build_ticks));
+    }
+    if !def.trains.is_empty() || def.researches {
+        entity_commands.insert((ProductionQueue::new(5), SpawnPoint::default()));
+    }
+    if def.researches {
+        entity_commands.insert(Researcher);
+    }
+    if let Some(work) = def.work {
+        entity_commands.insert(Workplace::new(
+            work.resource,
+            work.slots,
+            work.per_minute,
+            tick_rate,
+        ));
+    }
+    match def.building_type {
         BuildingType::TownCenter => {
-            entity_commands.insert((TownCenter, DropOffPoint, Health::new(2400)));
-            if let Some(player) = sim_world.get_player_mut(player_id) {
-                player.population_cap += 5;
-            }
+            entity_commands.insert(TownCenter);
         }
         BuildingType::Barracks => {
-            entity_commands.insert((Barracks, Health::new(1500)));
+            entity_commands.insert(Barracks);
         }
+        _ => {}
     }
     sim_world.register_entity(sim_id, entity_commands.id());
+    if complete && def.population > 0 {
+        if let Some(player) = sim_world.get_player_mut(player_id) {
+            player.population_cap += def.population;
+        }
+    }
     sim_id
 }
 
@@ -134,7 +201,7 @@ pub(crate) fn spawn_unit(
 
     match def.unit_type {
         UnitType::Citizen => {
-            entity_commands.insert((Citizen, Gatherer::new()));
+            entity_commands.insert((Citizen, CitizenTask::idle()));
         }
         UnitType::Soldier => {
             entity_commands.insert(Soldier);

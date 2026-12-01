@@ -1,0 +1,68 @@
+//! Building definitions, loaded from `assets/data/buildings.roe` by the sim.
+//!
+//! The types live here so the client can read the same definitions (costs,
+//! footprints, placement rules) for its build menu and placement ghost. The
+//! sim owns loading and validation (`sim::data::BuildingDefs`).
+
+use serde::{Deserialize, Serialize};
+
+use crate::commands::{BuildingType, UnitType};
+use crate::resources::{ResourceBundle, ResourceType};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuildingDef {
+    pub building_type: BuildingType,
+    pub name: String,
+    /// One line for tooltips.
+    pub description: String,
+    pub cost: ResourceBundle,
+    /// Construction time with one builder, in sim ticks. Each extra builder
+    /// adds the same amount of progress per tick.
+    pub build_ticks: u32,
+    pub hp: u32,
+    /// Side of the square footprint, in tiles.
+    pub footprint: u32,
+    /// How far the building sees, in tiles.
+    pub sight: f32,
+    /// Population cap the building adds once finished.
+    #[serde(default)]
+    pub population: u32,
+    /// Units the building trains.
+    #[serde(default)]
+    pub trains: Vec<UnitType>,
+    /// Whether technologies and ages are researched here.
+    #[serde(default)]
+    pub researches: bool,
+    /// Citizens work here to produce a resource.
+    #[serde(default)]
+    pub work: Option<WorkDef>,
+    #[serde(default)]
+    pub placement: Placement,
+}
+
+/// A building citizens work in.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WorkDef {
+    pub resource: ResourceType,
+    /// Citizens that can work here at once.
+    pub slots: u32,
+    /// Resource each working citizen produces per minute.
+    pub per_minute: u32,
+}
+
+/// Where a building may stand, beyond being on clear dry land.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum Placement {
+    #[default]
+    Anywhere,
+    /// At least `count` nodes of `resource` within `radius` tiles of the
+    /// building's centre (a lumber camp by a forest).
+    NearResource {
+        resource: ResourceType,
+        count: u32,
+        radius: f32,
+    },
+    /// Next to a node of `resource` (within `radius` tiles) that no other
+    /// building of the same type already uses (a mine at a stone deposit).
+    NextToDeposit { resource: ResourceType, radius: f32 },
+}

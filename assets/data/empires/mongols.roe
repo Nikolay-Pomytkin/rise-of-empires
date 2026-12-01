@@ -46,7 +46,7 @@
                 range: 4.0,
                 category: Cavalry,
             ),
-            cost: (food: 60, wood: 30, gold: 40, stone: 0),
+            cost: (food: 60, wood: 30, stone: 0),
             train_time: 35,
             description: "Elite horse archer capable of firing while moving. Excels at hit-and-run tactics.",
         ),
@@ -56,7 +56,7 @@
             id: "ger",
             name: "Ger",
             replaces: Some(Barracks),
-            cost: (food: 0, wood: 100, gold: 0, stone: 0),
+            cost: (food: 0, wood: 100, stone: 0),
             build_time: 30,
             description: "A mobile military camp that can be packed up and moved. Trains cavalry faster.",
             effects: [
@@ -66,8 +66,8 @@
     ],
     resource_bonuses: (
         gather_rate: {Food: 0.05},
-        kill_bonus: {Gold: 5.0},
-        starting_resources: (food: 150, wood: 100, gold: 0, stone: 0),
+        kill_bonus: {Stone: 5.0},
+        starting_resources: (food: 150, wood: 100, stone: 0),
     ),
     tech_bonuses: (
         research_speed: 1.0,

@@ -42,7 +42,7 @@ fn run_move(seed: u64) -> (WorldSnapshot, EntityId) {
 #[test]
 fn init_steps_advance_one_tick_at_a_time() {
     let mut runtime = SimRuntime::init(20, 12345);
-    runtime.bootstrap_skirmish();
+    let layout = runtime.bootstrap_skirmish();
     assert_eq!(runtime.tick_rate(), 20);
     assert!((runtime.tick_duration() - 0.05).abs() < 1e-6);
     assert_eq!(runtime.current_tick(), 0);
@@ -50,7 +50,14 @@ fn init_steps_advance_one_tick_at_a_time() {
     runtime.capture_snapshot();
     let snapshot = runtime.get_snapshot().expect("initial snapshot");
     assert_eq!(snapshot.tick, 0);
-    assert_eq!(snapshot.entities.len(), 12);
+    // Town center, three citizens, the home forest and two stone deposits,
+    // plus the forests and deposits scattered over the map.
+    let home = 1 + 3 + layout.forest.len() + layout.stone.len();
+    assert!(
+        snapshot.entities.len() > home,
+        "{}",
+        snapshot.entities.len()
+    );
     assert_eq!(snapshot.players.len(), 2);
     let player = snapshot
         .players
@@ -131,35 +138,6 @@ fn later_sequence_wins_when_enqueued_first() {
     assert!(
         end[0] < start[0] + 1.3,
         "lower sequence target should not win, {start:?} -> {end:?}"
-    );
-}
-
-#[test]
-fn gather_command_walks_toward_the_node() {
-    let mut runtime = SimRuntime::init(20, 1);
-    let layout = runtime.bootstrap_skirmish();
-    let citizen = layout.citizens[0];
-    runtime.capture_snapshot();
-    let start = position_of(runtime.get_snapshot().unwrap(), citizen);
-
-    runtime.enqueue_commands(vec![StampedCommand::new(
-        1,
-        PlayerId::PLAYER_1,
-        0,
-        GameCommand::Gather {
-            entities: vec![citizen],
-            node: layout.food,
-        },
-    )]);
-
-    for _ in 0..30 {
-        runtime.step();
-    }
-
-    let end = position_of(runtime.get_snapshot().unwrap(), citizen);
-    assert!(
-        end[0] > start[0] + 1.0,
-        "citizen should walk toward the food node, {start:?} -> {end:?}"
     );
 }
 
@@ -322,13 +300,24 @@ fn unit_stats_come_from_the_data_file() {
         .sim_world_mut()
         .get_player_mut(PlayerId::PLAYER_1)
         .expect("player 1")
-        .resources = ResourceBundle::new(500, 500, 500, 500);
+        .resources = ResourceBundle::new(500, 500, 500);
+    // Soldiers train at a barracks.
+    let barracks_def = runtime
+        .building_def(BuildingType::Barracks)
+        .expect("barracks def")
+        .clone();
+    let barracks = super::spawn_finished(
+        &mut runtime,
+        &barracks_def,
+        PlayerId::PLAYER_1,
+        (layout.start.0 + 8.0, layout.start.1 - 2.0),
+    );
     runtime.enqueue_commands(vec![StampedCommand::new(
         1,
         PlayerId::PLAYER_1,
         0,
         GameCommand::QueueUnit {
-            building: layout.town_center,
+            building: barracks,
             unit_type: UnitType::Soldier,
         },
     )]);
@@ -338,12 +327,12 @@ fn unit_stats_come_from_the_data_file() {
     let queue = snapshot
         .entities
         .iter()
-        .find(|entity| entity.id == layout.town_center)
+        .find(|entity| entity.id == barracks)
         .and_then(|entity| entity.production_queue.as_ref())
-        .expect("town center queue");
+        .expect("barracks queue");
     assert_eq!(queue.items[0].total_ticks, militia.train_time_ticks);
     assert_eq!(player_one(snapshot).resources.food, 500 - cost.food);
-    assert_eq!(player_one(snapshot).resources.gold, 500 - cost.gold);
+    assert_eq!(player_one(snapshot).resources.wood, 500 - cost.wood);
 
     for _ in 0..militia.train_time_ticks {
         runtime.step();
@@ -447,142 +436,6 @@ fn hash_sees_state_the_snapshot_does_not_render() {
     );
     assert_ne!(near.sim_digest, far.sim_digest);
     assert_ne!(near.compute_hash(), far.compute_hash());
-}
-
-/// Citizens competing for one node settle the same way on every run.
-#[test]
-fn shared_node_gathering_is_repeatable() {
-    let run = || {
-        let mut runtime = SimRuntime::init(20, 5);
-        let layout = runtime.bootstrap_skirmish();
-        runtime.enqueue_commands(vec![StampedCommand::new(
-            1,
-            PlayerId::PLAYER_1,
-            0,
-            GameCommand::Gather {
-                entities: layout.citizens.clone(),
-                node: layout.wood[0],
-            },
-        )]);
-        let mut hashes = Vec::new();
-        for _ in 0..1200 {
-            runtime.step();
-            hashes.push(runtime.get_snapshot().unwrap().compute_hash());
-        }
-        let snapshot = runtime.get_snapshot().unwrap().clone();
-        (hashes, snapshot)
-    };
-
-    let (first, snapshot) = run();
-    let (second, _) = run();
-    assert_eq!(first, second);
-    assert!(
-        player_one(&snapshot).resources.wood > 200,
-        "the citizens should have delivered wood"
-    );
-}
-
-#[test]
-fn gatherers_work_from_range_instead_of_walking_into_targets() {
-    let mut runtime = SimRuntime::init(20, 3);
-    let layout = runtime.bootstrap_skirmish();
-    let citizen = layout.citizens[0];
-    runtime.capture_snapshot();
-    let snapshot = runtime.get_snapshot().unwrap();
-    let node = position_of(snapshot, layout.wood[0]);
-    let town_center = position_of(snapshot, layout.town_center);
-
-    runtime.enqueue_commands(vec![StampedCommand::new(
-        1,
-        PlayerId::PLAYER_1,
-        0,
-        GameCommand::Gather {
-            entities: vec![citizen],
-            node: layout.wood[0],
-        },
-    )]);
-
-    let flat = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
-    let (mut closest_node, mut closest_town_center) = (f32::MAX, f32::MAX);
-    let mut deposited = false;
-    for _ in 0..1200 {
-        runtime.step();
-        let snapshot = runtime.get_snapshot().unwrap();
-        let pos = position_of(snapshot, citizen);
-        closest_node = closest_node.min(flat(pos, node));
-        closest_town_center = closest_town_center.min(flat(pos, town_center));
-        let player = snapshot
-            .players
-            .iter()
-            .find(|p| p.id == PlayerId::PLAYER_1)
-            .unwrap();
-        deposited |= player.resources.wood > 200;
-    }
-
-    assert!(deposited, "the citizen should complete a gather cycle");
-    assert!(closest_node > 1.0, "walked into the tree: {closest_node}");
-    assert!(
-        closest_town_center > 1.4,
-        "walked into the town center: {closest_town_center}"
-    );
-}
-
-#[test]
-fn gatherers_stop_when_their_node_runs_out() {
-    let mut runtime = SimRuntime::init(20, 4);
-    let layout = runtime.bootstrap_skirmish();
-    runtime.capture_snapshot();
-    let node = position_of(runtime.get_snapshot().unwrap(), layout.wood[0]);
-
-    // Leave a single unit of wood: the first citizen to arrive takes it, and
-    // the others find the node depleted while still walking.
-    {
-        let world = runtime.world_mut();
-        let mut nodes = world.query::<(&SimEntity, &mut ResourceNode)>();
-        for (sim_entity, mut node) in nodes.iter_mut(world) {
-            if sim_entity.id == layout.wood[0] {
-                node.remaining = 1;
-            }
-        }
-    }
-
-    runtime.enqueue_commands(vec![StampedCommand::new(
-        1,
-        PlayerId::PLAYER_1,
-        0,
-        GameCommand::Gather {
-            entities: layout.citizens.clone(),
-            node: layout.wood[0],
-        },
-    )]);
-    for _ in 0..400 {
-        runtime.step();
-    }
-
-    let world = runtime.world_mut();
-    let mut units = world.query::<(&SimEntity, &SimPosition, &Velocity, Option<&MoveTarget>)>();
-    for (sim_entity, pos, velocity, move_target) in units.iter(world) {
-        if !layout.citizens.contains(&sim_entity.id) {
-            continue;
-        }
-        let distance = ((pos.x - node[0]).powi(2) + (pos.z - node[2]).powi(2)).sqrt();
-        assert!(
-            move_target.is_none(),
-            "citizen {} still has a move order",
-            sim_entity.id.0
-        );
-        assert_eq!(
-            (velocity.x, velocity.z),
-            (0.0, 0.0),
-            "citizen {} is still moving",
-            sim_entity.id.0
-        );
-        assert!(
-            distance > 1.0,
-            "citizen {} walked into the depleted tree: {distance}",
-            sim_entity.id.0
-        );
-    }
 }
 
 #[test]

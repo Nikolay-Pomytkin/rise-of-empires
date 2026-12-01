@@ -51,7 +51,7 @@
                 range: 3.0,
                 category: Infantry,
             ),
-            cost: (food: 50, wood: 30, gold: 35, stone: 0),
+            cost: (food: 50, wood: 30, stone: 0),
             train_time: 28,
             description: "Elite musketeer infantry that can fight in melee or at range. Extremely versatile and durable.",
         ),
@@ -67,7 +67,7 @@
                 range: 1.0,
                 category: Cavalry,
             ),
-            cost: (food: 70, wood: 0, gold: 45, stone: 0),
+            cost: (food: 70, wood: 0, stone: 0),
             train_time: 30,
             description: "Fearsome light cavalry raiders from the steppes. Fast, deadly, and excellent at flanking.",
         ),
@@ -77,7 +77,7 @@
             id: "kremlin",
             name: "Kremlin",
             replaces: None,
-            cost: (food: 0, wood: 200, gold: 200, stone: 400),
+            cost: (food: 0, wood: 200, stone: 400),
             build_time: 150,
             description: "Mighty fortress that serves as both defensive stronghold and administrative center. Provides massive bonuses.",
             effects: [
@@ -89,7 +89,7 @@
     ],
     resource_bonuses: (
         gather_rate: {Wood: 0.15, Food: 0.10, Stone: 0.10},
-        starting_resources: (food: 200, wood: 200, gold: 100, stone: 100),
+        starting_resources: (food: 200, wood: 200, stone: 100),
         kill_bonus: {Food: 0.10},
     ),
     tech_bonuses: (

@@ -43,9 +43,14 @@ ASSETS_CFG = {
     "tree_0": ("resources", 6, 0.55, 0.45),
     "tree_1": ("resources", 6, 0.55, 0.45),
     "tree_2": ("resources", 5, 0.45, 0.42),
-    "berry_bush": ("resources", 4, 0.45, 0.55),
-    "gold_mine": ("resources", 4, 0.0, 1.05),
     "stone_quarry": ("resources", 4, 0.0, 1.05),
+    "farm": ("buildings", 5, 0.0, 1.0),
+    "lumber_camp": ("buildings", 5, 0.0, 1.0),
+    "mine": ("buildings", 5, 0.0, 1.0),
+    "library": ("buildings", 6, 0.0, 1.5),
+    "scaffold_2": ("buildings", 3, 0.0, 1.0),
+    "scaffold_3": ("buildings", 3, 0.0, 1.5),
+    "scaffold_4": ("buildings", 3, 0.0, 2.0),
 }
 CITIZEN_KUWAHARA = 3
 CITIZEN_SHADOW = 0.26

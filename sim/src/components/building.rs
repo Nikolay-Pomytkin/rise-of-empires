@@ -1,7 +1,7 @@
 //! Building components
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, ResourceBundle, UnitType};
+use shared::{BuildingDef, BuildingType, QueueKind, ResourceBundle, ResourceType};
 
 use crate::data::UnitDef;
 
@@ -9,42 +9,79 @@ use crate::data::UnitDef;
 #[derive(Component, Clone, Debug)]
 pub struct Building {
     pub building_type: BuildingType,
-    /// Size in tiles (width, depth)
-    pub size: (u32, u32),
+    /// Side of the square footprint, in tiles.
+    pub footprint: u32,
 }
 
 impl Building {
-    /// Footprint comes from the shared placement rules.
-    pub fn new(building_type: BuildingType) -> Self {
-        let side = building_type.footprint();
+    pub fn new(def: &BuildingDef) -> Self {
         Self {
-            building_type,
-            size: (side, side),
+            building_type: def.building_type,
+            footprint: def.footprint,
         }
-    }
-
-    pub fn town_center() -> Self {
-        Self::new(BuildingType::TownCenter)
-    }
-
-    pub fn barracks() -> Self {
-        Self::new(BuildingType::Barracks)
     }
 }
 
-/// Marker for buildings that can receive resource drop-offs
-#[derive(Component, Clone, Debug, Default)]
-pub struct DropOffPoint;
+/// A building whose foundation is laid but which citizens haven't finished.
+/// While present the building does nothing (no training, research or work).
+#[derive(Component, Clone, Debug)]
+pub struct UnderConstruction {
+    /// Work done, in hundredths of a builder-tick (so speed bonuses can add
+    /// fractions of a tick without floats).
+    pub progress: u32,
+    /// Work needed: `build_ticks * 100`.
+    pub total: u32,
+}
+
+impl UnderConstruction {
+    pub fn new(build_ticks: u32) -> Self {
+        Self {
+            progress: 0,
+            total: build_ticks.max(1) * 100,
+        }
+    }
+
+    /// Progress as a fraction, 0..=1.
+    pub fn fraction(&self) -> f32 {
+        self.progress as f32 / self.total as f32
+    }
+}
+
+/// A building citizens work in to produce a resource.
+#[derive(Component, Clone, Debug)]
+pub struct Workplace {
+    pub resource: ResourceType,
+    pub slots: u32,
+    /// Production per working citizen per tick, in thousandths of a unit.
+    pub milli_per_tick: u32,
+    /// Fractional production not yet paid out, in thousandths.
+    pub accumulator: u32,
+}
+
+impl Workplace {
+    pub fn new(resource: ResourceType, slots: u32, per_minute: u32, tick_rate: u32) -> Self {
+        Self {
+            resource,
+            slots,
+            milli_per_tick: per_minute * 1000 / (60 * tick_rate.max(1)),
+            accumulator: 0,
+        }
+    }
+}
 
 /// Marker for TownCenter buildings
 #[derive(Component, Clone, Debug, Default)]
 pub struct TownCenter;
 
-/// Marker for Barracks buildings (stub)
+/// Marker for Barracks buildings
 #[derive(Component, Clone, Debug, Default)]
 pub struct Barracks;
 
-/// Production queue for buildings that can train units
+/// Marker for buildings that research technologies and ages
+#[derive(Component, Clone, Debug, Default)]
+pub struct Researcher;
+
+/// Production queue for buildings that train units or research
 #[derive(Component, Clone, Debug, Default)]
 pub struct ProductionQueue {
     pub items: Vec<ProductionItem>,
@@ -94,25 +131,39 @@ impl ProductionQueue {
     }
 }
 
-/// An item in a production queue
+/// An item in a production queue: a unit to train or a tech/age to research.
 #[derive(Clone, Debug)]
 pub struct ProductionItem {
-    pub unit_type: UnitType,
+    pub kind: QueueKind,
     pub cost: ResourceBundle,
-    /// Population the unit takes once it spawns
+    /// Population the unit takes once it spawns (0 for research)
     pub population: u32,
     pub ticks_remaining: u32,
     pub total_ticks: u32,
+    /// Speed-bonus progress carried between ticks, in hundredths of a tick.
+    pub bonus_carry: u32,
 }
 
 impl ProductionItem {
     pub fn from_def(def: &UnitDef) -> Self {
         Self {
-            unit_type: def.unit_type,
+            kind: QueueKind::Unit(def.unit_type),
             cost: def.cost.clone().into(),
             population: def.population,
             ticks_remaining: def.train_time_ticks,
             total_ticks: def.train_time_ticks,
+            bonus_carry: 0,
+        }
+    }
+
+    pub fn research(id: &str, cost: ResourceBundle, ticks: u32) -> Self {
+        Self {
+            kind: QueueKind::Research(id.to_owned()),
+            cost,
+            population: 0,
+            ticks_remaining: ticks,
+            total_ticks: ticks,
+            bonus_carry: 0,
         }
     }
 
@@ -124,10 +175,16 @@ impl ProductionItem {
         }
     }
 
-    pub fn tick(&mut self) -> bool {
-        if self.ticks_remaining > 0 {
-            self.ticks_remaining -= 1;
+    /// Advance one tick, plus `bonus_percent` of a tick from speed bonuses.
+    /// Returns true when the item is finished.
+    pub fn advance(&mut self, bonus_percent: u32) -> bool {
+        let mut steps = 1;
+        self.bonus_carry += bonus_percent;
+        while self.bonus_carry >= 100 {
+            self.bonus_carry -= 100;
+            steps += 1;
         }
+        self.ticks_remaining = self.ticks_remaining.saturating_sub(steps);
         self.ticks_remaining == 0
     }
 }

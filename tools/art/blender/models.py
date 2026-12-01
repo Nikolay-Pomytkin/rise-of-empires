@@ -50,6 +50,9 @@ def M():
         "cut_stone": paint("cut_stone", (0.74, 0.73, 0.7), (0.55, 0.54, 0.52), scale=8),
         "sack": paint("sack", (0.76, 0.66, 0.46), (0.58, 0.48, 0.3), scale=12),
         "grass": paint("grass", (0.4, 0.58, 0.24), (0.22, 0.38, 0.15), scale=2.5),
+        "soil": paint("soil", (0.42, 0.3, 0.19), (0.28, 0.19, 0.12), scale=9),
+        "wheat": paint("wheat", (0.9, 0.76, 0.38), (0.66, 0.5, 0.2), scale=16),
+        "copper": paint("copper", (0.4, 0.66, 0.56), (0.24, 0.44, 0.38), scale=6, roughness=0.5),
     }
 
 
@@ -293,42 +296,6 @@ def tree(seed):
         lumpy(blob, strength=0.14, size=0.3, seed=seed * 10 + i)
 
 
-def berry_bush():
-    m = M()
-    rng = random.Random(7)
-    for i, (x, y, r) in enumerate([(0, 0, 0.36), (0.22, 0.15, 0.26), (-0.2, 0.18, 0.24), (0.1, -0.22, 0.24)]):
-        bush = sphere(r, (x, y, r * 0.75), m["leaf"], scale=(1, 1, 0.8), subdiv=3)
-        lumpy(bush, strength=0.08, size=0.2, seed=40 + i)
-    for _ in range(22):
-        a = rng.uniform(0, 2 * math.pi)
-        z = rng.uniform(0.1, 0.55)
-        r = 0.36 * math.sqrt(max(0.0, 1 - ((z - 0.3) / 0.36) ** 2)) + 0.05
-        sphere(0.04, (math.cos(a) * r, math.sin(a) * r, z), m["berry"], subdiv=1)
-    for x, y in ((0.45, -0.25), (-0.4, -0.3)):
-        cylinder(0.12, 0.12, (x, y, 0.06), m["sack"], verts=10, radius_top=0.1)  # baskets
-        for k in range(5):
-            sphere(0.035, (x + rng.uniform(-0.06, 0.06), y + rng.uniform(-0.06, 0.06), 0.13), m["berry"], subdiv=1)
-
-
-def gold_mine():
-    m = M()
-    rng = random.Random(11)
-    dirt_patch(1.0, 0.9, seed=3)
-    for i, (x, y, r) in enumerate([(0, 0, 0.5), (0.4, 0.3, 0.34), (-0.35, 0.3, 0.32), (0.3, -0.38, 0.28)]):
-        rock = sphere(r, (x, y, r * 0.55), m["rock"], scale=(1, 1, 0.8), subdiv=2)
-        lumpy(rock, strength=0.16, size=0.35, seed=60 + i)
-    # Gold veins on the camera-facing side (the camera looks from -X, -Y).
-    for _ in range(16):
-        a = rng.uniform(math.pi * 0.95, math.pi * 1.55)
-        d = rng.uniform(0.3, 0.6)
-        z = rng.uniform(0.08, 0.45)
-        sphere(rng.uniform(0.07, 0.13), (math.cos(a) * d, math.sin(a) * d, z), m["gold"], subdiv=1, smooth=False)
-    # Mine-cart rails and a timber frame to read as a working mine
-    box((0.08, 0.6, 0.06), (-0.55, -0.45, 0.05), m["timber"])
-    for y in (-0.7, -0.45, -0.2):
-        box((0.3, 0.05, 0.03), (-0.55, y, 0.08), m["wood"])
-
-
 def stone_quarry():
     m = M()
     rng = random.Random(13)
@@ -343,3 +310,159 @@ def stone_quarry():
             m["cut_stone"],
             rot=(0, 0, rng.uniform(0, math.pi)),
         )
+
+
+# Worker buildings ------------------------------------------------------------
+#
+# The camera looks from the -X/-Y side, so fronts and details face -Y and -X.
+
+
+def _pennant(m, x, y, height=1.1):
+    """A pole with a team-coloured pennant, so ownership reads at a glance."""
+    cylinder(0.02, height, (x, y, height / 2), m["wood"], verts=8)
+    box((0.03, 0.3, 0.2), (x, y + 0.15, height - 0.12), m["team"])
+
+
+def farm():
+    """A small square field: wheat rows in tilled soil inside a rail fence."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=11)
+    box((1.9, 1.9, 0.04), (0, 0, 0.02), m["soil"])
+    # Wheat rows along X, with furrows between.
+    for i in range(6):
+        y = -0.72 + i * 0.29
+        row = box((1.55, 0.15, 0.16), (0.05, y, 0.11), m["wheat"])
+        lumpy(row, strength=0.04, size=0.12, seed=i)
+    # Rail fence on three sides, open at the front (-Y).
+    for x in (-0.95, 0.95):
+        for k in range(5):
+            y = -0.9 + k * 0.45
+            box((0.05, 0.05, 0.34), (x, y, 0.17), m["timber"])
+        box((0.03, 1.85, 0.04), (x, 0, 0.26), m["wood"])
+        box((0.03, 1.85, 0.04), (x, 0, 0.14), m["wood"])
+    for k in range(5):
+        box((0.05, 0.05, 0.34), (-0.9 + k * 0.45, 0.95, 0.17), m["timber"])
+    box((1.85, 0.03, 0.04), (0, 0.95, 0.26), m["wood"])
+    box((1.85, 0.03, 0.04), (0, 0.95, 0.14), m["wood"])
+    # Haystack in the back corner, scarecrow in the field.
+    sphere(0.26, (0.62, 0.62, 0.16), m["straw"], scale=(1, 1, 0.9), subdiv=3)
+    cylinder(0.02, 0.62, (-0.2, 0.05, 0.31), m["wood"], verts=8)
+    box((0.03, 0.4, 0.03), (-0.2, 0.05, 0.48), m["wood"])
+    box((0.09, 0.16, 0.16), (-0.2, 0.05, 0.47), m["team"])  # shirt
+    sphere(0.07, (-0.2, 0.05, 0.62), m["sack"])
+    cylinder(0.09, 0.03, (-0.2, 0.05, 0.68), m["straw"], verts=12)
+    _pennant(m, -0.92, -0.92, 0.9)
+
+
+def lumber_camp():
+    """An open timber shed, a log pile, a chopping block and a sawhorse."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=12)
+    # Shed at the back.
+    for x in (-0.25, 0.75):
+        for y in (0.05, 0.75):
+            box((0.08, 0.08, 0.7), (x, y, 0.35), m["timber"])
+    roof_gable(1.1, 0.8, 0.32, (0.25, 0.4, 0.7), m["wood"], overhang=0.1)
+    for i in range(3):  # logs stored under the shed
+        cylinder(0.08, 0.8, (0.25, 0.25 + i * 0.17, 0.08), m["bark"], verts=10, rot=(0, math.radians(90), 0))
+    # Log pile at the front left: 3, 2, 1.
+    for level, count in enumerate((3, 2, 1)):
+        for k in range(count):
+            y = -0.45 + (k - (count - 1) / 2) * 0.19
+            cylinder(0.095, 0.75, (-0.45, y, 0.1 + level * 0.16), m["bark"], verts=10, rot=(math.radians(90), 0, 0), smooth=True)
+    # Chopping block with an axe in it.
+    cylinder(0.15, 0.22, (0.4, -0.55, 0.11), m["wood"], verts=12)
+    cylinder(0.018, 0.42, (0.36, -0.52, 0.36), m["wood"], verts=6, rot=(0.0, math.radians(-25), 0))
+    box((0.12, 0.025, 0.1), (0.42, -0.55, 0.26), m["metal"])
+    # Sawhorse with a log.
+    for x in (-0.75, -0.35):
+        box((0.04, 0.04, 0.4), (x, 0.55, 0.18), m["timber"], rot=(math.radians(18), 0, 0))
+        box((0.04, 0.04, 0.4), (x, 0.55, 0.18), m["timber"], rot=(math.radians(-18), 0, 0))
+    cylinder(0.07, 0.6, (-0.55, 0.55, 0.36), m["bark"], verts=10, rot=(0, math.radians(90), 0))
+    _pennant(m, 0.85, -0.85)
+
+
+def mine():
+    """A timber-framed entrance into a rocky mound, rails and a stone cart."""
+    m = M()
+    dirt_patch(1.0, 1.0, seed=13)
+    mound = sphere(0.75, (0.25, 0.35, 0.0), m["rock"], scale=(1.0, 0.85, 0.75), subdiv=3)
+    lumpy(mound, strength=0.12, size=0.35, seed=5)
+    # Portal facing the front (-Y).
+    for x in (-0.28, 0.28):
+        box((0.1, 0.1, 0.72), (x, -0.25, 0.36), m["timber"])
+    box((0.78, 0.12, 0.12), (0, -0.25, 0.74), m["timber"])
+    box((0.46, 0.1, 0.62), (0, -0.2, 0.31), m["window"])  # the dark shaft
+    # Rails out of the shaft, with sleepers.
+    for x in (-0.12, 0.12):
+        box((0.025, 0.78, 0.025), (x, -0.62, 0.03), m["metal"])
+    for k in range(4):
+        box((0.36, 0.06, 0.02), (0, -0.3 - k * 0.2, 0.01), m["timber"])
+    # Cart of cut stone.
+    box((0.34, 0.42, 0.2), (0, -0.68, 0.2), m["wood"])
+    for x in (-0.18, 0.18):
+        for y in (-0.82, -0.54):
+            cylinder(0.06, 0.03, (x, y, 0.08), m["metal"], verts=10, rot=(0, math.radians(90), 0))
+    for (x, y, z) in ((-0.07, -0.74, 0.34), (0.08, -0.62, 0.34), (0.0, -0.68, 0.43)):
+        box((0.13, 0.12, 0.1), (x, y, z), m["cut_stone"])
+    # Lantern post.
+    cylinder(0.02, 0.7, (-0.62, -0.5, 0.35), m["wood"], verts=8)
+    box((0.08, 0.08, 0.1), (-0.62, -0.5, 0.72), m["metal"])
+    sphere(0.04, (-0.62, -0.5, 0.72), m["gold"])
+    _pennant(m, 0.55, 0.55, 1.2)
+
+
+def library():
+    """A pale stone hall with a columned portico and a cupola."""
+    m = M()
+    dirt_patch(1.5, 1.5, seed=14)
+    box((2.6, 2.3, 0.2), (0, 0, 0.1), m["stone"])
+    box((1.5, 0.5, 0.1), (0, -1.15, 0.05), m["stone"])  # steps
+    box((2.1, 1.6, 1.1), (0, 0.15, 0.75), m["cut_stone"])
+    roof_hip(2.1, 1.6, 0.55, (0, 0.15, 1.3), m["slate"], overhang=0.12, ridge=0.6)
+    # Portico: four columns under a pediment.
+    for x in (-0.6, -0.2, 0.2, 0.6):
+        cylinder(0.075, 0.95, (x, -0.95, 0.67), m["plaster"], verts=12)
+        box((0.18, 0.18, 0.06), (x, -0.95, 1.16), m["stone"])
+    box((1.55, 0.55, 0.1), (0, -0.85, 1.22), m["stone"])
+    roof_gable(1.5, 0.5, 0.3, (0, -0.85, 1.27), m["cut_stone"], overhang=0.04)
+    box((0.42, 0.06, 0.7), (0, -0.66, 0.55), m["door"])
+    # Team banners on the facade, between the columns.
+    for x in (-0.4, 0.4):
+        box((0.2, 0.04, 0.55), (x, -0.67, 0.78), m["team"])
+    # Tall windows on the side wall.
+    for y in (-0.2, 0.45):
+        box((0.06, 0.2, 0.5), (-1.06, y, 0.78), m["window"])
+        box((0.07, 0.24, 0.06), (-1.07, y, 1.06), m["stone"])
+    # Cupola.
+    cylinder(0.3, 0.26, (0, 0.15, 1.98), m["cut_stone"], verts=16)
+    sphere(0.3, (0, 0.15, 2.1), m["copper"], scale=(1, 1, 0.8), subdiv=3)
+    sphere(0.05, (0, 0.15, 2.38), m["gold"])
+
+
+def scaffold(footprint):
+    """An open wooden scaffold for a building site of `footprint` tiles."""
+    m = M()
+    dirt_patch(footprint / 2, footprint / 2, seed=20 + footprint)
+    h = footprint / 2 - 0.12
+    height = 0.6 * footprint
+    posts = [(x, y) for x in (-h, 0, h) for y in (-h, 0, h) if (x, y) != (0, 0)]
+    for x, y in posts:
+        cylinder(0.035, height, (x, y, height / 2), m["wood"], verts=6)
+    for level in (0.45, 0.9):
+        z = height * level
+        for y in (-h, h):
+            box((2 * h + 0.1, 0.05, 0.05), (0, y, z), m["timber"])
+            box((2 * h + 0.1, 0.18, 0.03), (0, y - 0.08 if y < 0 else y + 0.08, z + 0.03), m["wood"])
+        for x in (-h, h):
+            box((0.05, 2 * h + 0.1, 0.05), (x, 0, z), m["timber"])
+    # Ladder and building materials out front.
+    for dy in (-0.09, 0.09):
+        box((0.03, 0.03, height * 0.8), (-h - 0.14, -0.35 + dy, height * 0.38), m["wood"], rot=(0, math.radians(-12), 0))
+    for k in range(5):
+        box((0.03, 0.2, 0.025), (-h - 0.14 + k * 0.016, -0.35, 0.1 + k * height * 0.15), m["wood"])
+    for k in range(3):
+        box((0.7, 0.12, 0.05), (h - 0.3, -h - 0.25, 0.03 + k * 0.05), m["wood"])
+    for (dx, dy) in ((0.0, 0.0), (0.16, 0.05), (0.07, -0.13)):
+        box((0.14, 0.12, 0.11), (-h + 0.25 + dx, -h - 0.25 + dy, 0.06), m["cut_stone"])
+

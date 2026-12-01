@@ -3,23 +3,18 @@
 //! Processes incoming commands in deterministic order.
 
 use bevy_ecs::prelude::*;
-use shared::{check_site, BuildingType, EntityId, GameCommand, Obstacle, PlayerId, UnitType};
+use shared::{
+    check_site, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind, ResourceType,
+    UnitType,
+};
 
 use crate::{
     components::*,
     data::GameData,
-    systems::spawn_building,
+    systems::{assign_build, free_slot, occupied_slots, spawn_building, work_spot, TerritoryMap},
     world::{CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
-    TickScheduler,
+    TickConfig, TickScheduler,
 };
-
-/// Buildings and resource nodes, which new buildings may not overlap.
-type Obstacles<'w, 's> = Query<
-    'w,
-    's,
-    (&'static SimPosition, Option<&'static Building>),
-    Or<(With<Building>, With<ResourceNode>)>,
->;
 
 /// Clamp a commanded position into the world. `None` if it is not a number.
 ///
@@ -35,282 +30,302 @@ fn sanitize_target(x: f32, z: f32) -> Option<(f32, f32)> {
     ))
 }
 
+type Units<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SimEntity,
+        &'static Owner,
+        &'static SimPosition,
+        Option<&'static mut CitizenTask>,
+    ),
+    With<Unit>,
+>;
+
+type Buildings<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static SimEntity,
+        &'static Owner,
+        &'static Building,
+        &'static SimPosition,
+        Option<&'static mut ProductionQueue>,
+        Option<&'static UnderConstruction>,
+        Option<&'static Researcher>,
+    ),
+>;
+
 /// Process all commands for the current tick
+#[allow(clippy::too_many_arguments)]
 pub fn process_commands(
     mut commands: Commands,
     mut buffer: ResMut<CommandBuffer>,
     mut tick_scheduler: ResMut<TickScheduler>,
+    tick_config: Res<TickConfig>,
     mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
-    mut units: Query<(
-        Entity,
-        &SimEntity,
-        &Owner,
-        Option<&mut MoveTarget>,
-        Option<&mut Gatherer>,
-    )>,
-    mut buildings: Query<(Entity, &SimEntity, &Owner, &mut ProductionQueue), With<Building>>,
-    resource_nodes: Query<(Entity, &SimEntity, &ResourceNode)>,
-    obstacles: Obstacles,
     map: Res<WorldMap>,
+    territory: Res<TerritoryMap>,
     mut id_gen: ResMut<EntityIdGenerator>,
+    mut units: Units,
+    mut buildings: Buildings,
+    nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
-    // Buildings placed earlier this tick are spawned through deferred
-    // commands, so the obstacle query can't see them yet.
-    let mut placed_this_tick: Vec<Obstacle> = Vec::new();
     // Advance tick
     tick_scheduler.advance();
     let current_tick = tick_scheduler.tick();
-
-    // Drain and process commands
     let tick_commands = buffer.drain_for_tick(current_tick);
+    if tick_commands.is_empty() {
+        return;
+    }
+
+    let node_list: Vec<(f32, f32, ResourceType)> = nodes
+        .iter()
+        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
+        .collect();
+    // Buildings laid this tick are spawned through deferred commands, so the
+    // building query can't see them yet.
+    let mut laid_this_tick: Vec<Occupant> = Vec::new();
 
     for stamped in tick_commands {
+        let player = stamped.player_id;
         match stamped.command {
             GameCommand::Move {
                 entities,
                 target_x,
                 target_z,
             } => {
-                let Some((target_x, target_z)) = sanitize_target(target_x, target_z) else {
+                let Some((x, z)) = sanitize_target(target_x, target_z) else {
                     bevy_log::warn!(
                         "ignored move with a non-finite target from player {}",
-                        stamped.player_id.0
+                        player.0
                     );
                     continue;
                 };
-                handle_move_command(
-                    &mut commands,
+                for_each_unit(
                     &sim_world,
-                    &entities,
-                    stamped.player_id,
-                    target_x,
-                    target_z,
                     &mut units,
+                    &entities,
+                    player,
+                    |entity, _, task| {
+                        if let Some(mut task) = task {
+                            *task = CitizenTask::idle();
+                        }
+                        commands.entity(entity).insert(MoveTarget::new(x, z));
+                    },
                 );
             }
 
-            GameCommand::Gather { entities, node } => {
-                handle_gather_command(
-                    &mut commands,
+            GameCommand::Stop { entities } => {
+                for_each_unit(
                     &sim_world,
-                    &entities,
-                    stamped.player_id,
-                    node,
                     &mut units,
-                    &resource_nodes,
+                    &entities,
+                    player,
+                    |entity, _, task| {
+                        if let Some(mut task) = task {
+                            *task = CitizenTask::idle();
+                        }
+                        commands.entity(entity).remove::<MoveTarget>();
+                    },
                 );
+            }
+
+            GameCommand::Work { entities, building } => {
+                let Some((pos, def, under_construction)) =
+                    own_building(&sim_world, &buildings, &game_data, building, player)
+                else {
+                    continue;
+                };
+                let mut used = occupied_slots(units.iter().filter_map(|(.., task)| task));
+                let slots = def.work.map_or(0, |work| work.slots);
+                for_each_unit(&sim_world, &mut units, &entities, player, |_, at, task| {
+                    let Some(mut task) = task else {
+                        return; // only citizens build and work
+                    };
+                    if under_construction {
+                        assign_build(&mut task, building, pos, def.footprint, at);
+                        return;
+                    }
+                    if def.work.is_none() {
+                        return;
+                    }
+                    if matches!(task.task, Task::Work { building: b, .. } if b == building) {
+                        return; // already working here
+                    }
+                    let Some(slot) = free_slot(used.get(&building), slots) else {
+                        return;
+                    };
+                    used.entry(building).or_default().push(slot);
+                    let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                    *task = CitizenTask {
+                        task: Task::Work { building, slot },
+                        goal,
+                        facing,
+                        arrived: false,
+                    };
+                });
+            }
+
+            GameCommand::Build {
+                builders,
+                building_type,
+                tile_x,
+                tile_z,
+            } => {
+                let Some(def) = game_data.building_defs.for_type(building_type) else {
+                    continue;
+                };
+                let mut occupants: Vec<Occupant> = buildings
+                    .iter()
+                    .map(|(_, _, b, pos, ..)| Occupant {
+                        x: pos.x,
+                        z: pos.z,
+                        size: b.footprint,
+                        kind: OccupantKind::Building(b.building_type),
+                    })
+                    .chain(node_list.iter().map(|&(x, z, resource)| Occupant {
+                        x,
+                        z,
+                        size: 1,
+                        kind: OccupantKind::Resource(resource),
+                    }))
+                    .collect();
+                occupants.extend(laid_this_tick.iter().copied());
+                if let Err(problem) = check_site(
+                    &map.0,
+                    &territory.0,
+                    player,
+                    def,
+                    tile_x,
+                    tile_z,
+                    &occupants,
+                ) {
+                    bevy_log::debug!(
+                        "player {} can't place {building_type:?} at ({tile_x}, {tile_z}): {problem:?}",
+                        player.0
+                    );
+                    continue;
+                }
+                let paid = sim_world
+                    .get_player_mut(player)
+                    .is_some_and(|state| state.spend(&def.cost));
+                if !paid {
+                    continue;
+                }
+                let pos = (tile_x as f32, tile_z as f32);
+                let site = spawn_building(
+                    &mut commands,
+                    &mut sim_world,
+                    &mut id_gen,
+                    def,
+                    tick_config.tick_rate,
+                    player,
+                    pos,
+                    false,
+                );
+                laid_this_tick.push(Occupant {
+                    x: pos.0,
+                    z: pos.1,
+                    size: def.footprint,
+                    kind: OccupantKind::Building(building_type),
+                });
+                for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
+                    if let Some(mut task) = task {
+                        assign_build(&mut task, site, pos, def.footprint, at);
+                    }
+                });
             }
 
             GameCommand::QueueUnit {
                 building,
                 unit_type,
-            } => {
-                handle_queue_unit_command(
-                    &mut sim_world,
-                    &game_data,
-                    building,
-                    stamped.player_id,
-                    unit_type,
-                    &mut buildings,
-                );
-            }
+            } => queue_unit(
+                &mut sim_world,
+                &game_data,
+                &mut buildings,
+                building,
+                player,
+                unit_type,
+            ),
+
+            GameCommand::ResearchTech { building, tech_id } => research(
+                &mut sim_world,
+                &game_data,
+                &mut buildings,
+                building,
+                player,
+                &tech_id.0,
+            ),
 
             GameCommand::CancelProduction {
                 building,
                 queue_index,
             } => {
-                handle_cancel_production(
-                    &mut sim_world,
-                    building,
-                    stamped.player_id,
-                    queue_index,
-                    &mut buildings,
-                );
-            }
-
-            GameCommand::Stop { entities } => {
-                handle_stop_command(
-                    &mut commands,
-                    &sim_world,
-                    &entities,
-                    stamped.player_id,
-                    &mut units,
-                );
-            }
-
-            GameCommand::Build {
-                builder: _,
-                building_type,
-                tile_x,
-                tile_z,
-            } => {
-                handle_build_command(
-                    &mut commands,
-                    &mut sim_world,
-                    &mut id_gen,
-                    &map,
-                    stamped.player_id,
-                    building_type,
-                    (tile_x, tile_z),
-                    &obstacles,
-                    &mut placed_this_tick,
-                );
-            }
-
-            GameCommand::ResearchTech { .. } => {
-                // TODO: Implement tech research
-            }
-        }
-    }
-}
-
-fn handle_move_command(
-    commands: &mut Commands,
-    sim_world: &SimWorld,
-    entities: &[EntityId],
-    player_id: PlayerId,
-    target_x: f32,
-    target_z: f32,
-    units: &mut Query<(
-        Entity,
-        &SimEntity,
-        &Owner,
-        Option<&mut MoveTarget>,
-        Option<&mut Gatherer>,
-    )>,
-) {
-    for entity_id in entities {
-        if let Some(bevy_entity) = sim_world.get_bevy_entity(*entity_id) {
-            if let Ok((entity, _, owner, move_target, gatherer)) = units.get_mut(bevy_entity) {
-                // Verify ownership
-                if owner.player_id != player_id {
-                    continue;
-                }
-
-                // Clear gatherer state if any
-                if let Some(mut gatherer) = gatherer {
-                    gatherer.target_node = None;
-                    gatherer.state = GathererState::Idle;
-                }
-
-                // Set or update move target
-                if move_target.is_some() {
-                    // Update existing
-                    if let Ok((_, _, _, Some(mut mt), _)) = units.get_mut(entity) {
-                        mt.x = target_x;
-                        mt.z = target_z;
+                for (entity, owner, _, _, queue, ..) in buildings.iter_mut() {
+                    if entity.id != building || owner.player_id != player {
+                        continue;
                     }
-                } else {
-                    // Insert new
-                    commands
-                        .entity(entity)
-                        .insert(MoveTarget::new(target_x, target_z));
+                    if let Some(item) = queue.and_then(|mut queue| queue.cancel(queue_index)) {
+                        if let Some(state) = sim_world.get_player_mut(player) {
+                            state.add_resources(&item.cost);
+                        }
+                    }
+                    break;
                 }
             }
         }
     }
 }
 
-fn handle_gather_command(
-    commands: &mut Commands,
+/// Run `f` for each of `ids` that is a unit owned by `player`, with its
+/// entity, position and citizen task (if it is a citizen).
+fn for_each_unit(
     sim_world: &SimWorld,
-    entities: &[EntityId],
-    player_id: PlayerId,
-    node_id: EntityId,
-    units: &mut Query<(
-        Entity,
-        &SimEntity,
-        &Owner,
-        Option<&mut MoveTarget>,
-        Option<&mut Gatherer>,
-    )>,
-    resource_nodes: &Query<(Entity, &SimEntity, &ResourceNode)>,
+    units: &mut Units,
+    ids: &[EntityId],
+    player: PlayerId,
+    mut f: impl FnMut(Entity, (f32, f32), Option<Mut<CitizenTask>>),
 ) {
-    // Find the resource node
-    let node_info = resource_nodes
-        .iter()
-        .find(|(_, sim_entity, _)| sim_entity.id == node_id);
-
-    let Some((_, _, resource_node)) = node_info else {
-        return;
-    };
-
-    let resource_type = resource_node.resource_type;
-
-    for entity_id in entities {
-        if let Some(bevy_entity) = sim_world.get_bevy_entity(*entity_id) {
-            if let Ok((entity, _, owner, _, gatherer)) = units.get_mut(bevy_entity) {
-                // Verify ownership
-                if owner.player_id != player_id {
-                    continue;
-                }
-
-                // Only citizens can gather
-                if let Some(mut gatherer) = gatherer {
-                    gatherer.set_target(node_id, resource_type);
-                } else {
-                    // Not a gatherer, just move to the node
-                    // (Would need node position here)
-                }
+    for id in ids {
+        let Some(entity) = sim_world.get_bevy_entity(*id) else {
+            continue;
+        };
+        if let Ok((entity, _, owner, pos, task)) = units.get_mut(entity) {
+            if owner.player_id == player {
+                f(entity, (pos.x, pos.z), task);
             }
         }
     }
 }
 
-/// Place a building if the site is clear dry land and the player can pay.
-///
-/// Buildings go up instantly for now; the builder is not yet sent to the
-/// site, and construction time is still to come.
-#[allow(clippy::too_many_arguments)]
-fn handle_build_command(
-    commands: &mut Commands,
-    sim_world: &mut SimWorld,
-    id_gen: &mut EntityIdGenerator,
-    map: &WorldMap,
-    player_id: PlayerId,
-    building_type: BuildingType,
-    (tile_x, tile_z): (i32, i32),
-    obstacles: &Obstacles,
-    placed_this_tick: &mut Vec<Obstacle>,
-) {
-    let existing = obstacles.iter().map(|(pos, building)| Obstacle {
-        x: pos.x,
-        z: pos.z,
-        size: building.map_or(1, |b| b.building_type.footprint()),
-    });
-    let all = existing.chain(placed_this_tick.iter().copied());
-    if let Err(problem) = check_site(&map.0, building_type, tile_x, tile_z, all) {
-        bevy_log::debug!(
-            "player {} can't place {building_type:?} at ({tile_x}, {tile_z}): {problem:?}",
-            player_id.0
-        );
-        return;
+/// A building owned by `player`: its position, definition, and whether it is
+/// still under construction.
+fn own_building<'a>(
+    sim_world: &SimWorld,
+    buildings: &Buildings,
+    game_data: &'a GameData,
+    id: EntityId,
+    player: PlayerId,
+) -> Option<((f32, f32), &'a shared::BuildingDef, bool)> {
+    let entity = sim_world.get_bevy_entity(id)?;
+    let (_, owner, building, pos, _, site, _) = buildings.get(entity).ok()?;
+    if owner.player_id != player {
+        return None;
     }
-
-    let paid = sim_world
-        .get_player_mut(player_id)
-        .is_some_and(|player| player.spend(&building_type.cost()));
-    if !paid {
-        return;
-    }
-
-    let (x, z) = (tile_x as f32, tile_z as f32);
-    spawn_building(commands, sim_world, id_gen, building_type, player_id, x, z);
-    placed_this_tick.push(Obstacle {
-        x,
-        z,
-        size: building_type.footprint(),
-    });
+    let def = game_data.building_defs.for_type(building.building_type)?;
+    Some(((pos.x, pos.z), def, site.is_some()))
 }
 
-fn handle_queue_unit_command(
+fn queue_unit(
     sim_world: &mut SimWorld,
     game_data: &GameData,
+    buildings: &mut Buildings,
     building_id: EntityId,
-    player_id: PlayerId,
+    player: PlayerId,
     unit_type: UnitType,
-    buildings: &mut Query<(Entity, &SimEntity, &Owner, &mut ProductionQueue), With<Building>>,
 ) {
     let Some(def) = game_data.unit_defs.for_type(unit_type) else {
         return;
@@ -319,109 +334,112 @@ fn handle_queue_unit_command(
     // Population already committed to this player's production queues.
     let queued_population: u32 = buildings
         .iter()
-        .filter(|(_, _, owner, _)| owner.player_id == player_id)
-        .flat_map(|(_, _, _, queue)| queue.items.iter())
+        .filter(|(_, owner, ..)| owner.player_id == player)
+        .filter_map(|(_, _, _, _, queue, _, _)| queue)
+        .flat_map(|queue| queue.items.iter())
         .map(|item| item.population)
         .sum();
 
-    for (_, sim_entity, owner, mut queue) in buildings.iter_mut() {
-        if sim_entity.id != building_id {
+    for (entity, owner, building, _, queue, site, _) in buildings.iter_mut() {
+        if entity.id != building_id {
             continue;
         }
-
-        // Verify ownership
-        if owner.player_id != player_id {
+        let trains = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .is_some_and(|b| b.trains.contains(&unit_type));
+        let Some(mut queue) = queue else {
+            return;
+        };
+        if owner.player_id != player || site.is_some() || !trains || !queue.can_queue() {
             return;
         }
-
-        // Check population room, counting units already queued
-        match sim_world.get_player_mut(player_id) {
-            Some(player)
-                if player.population + queued_population + def.population
-                    <= player.population_cap => {}
-            _ => return,
-        }
-
-        // Check queue capacity
-        if !queue.can_queue() {
+        let room = sim_world.get_player(player).is_some_and(|state| {
+            state.population + queued_population + def.population <= state.population_cap
+        });
+        if !room {
             return;
         }
-
-        // Get production item
         let item = ProductionItem::from_def(def);
-
-        // Check if player can afford
-        if let Some(player) = sim_world.get_player_mut(player_id) {
-            if !player.spend(&item.cost) {
-                return;
-            }
-        } else {
-            return;
+        let paid = sim_world
+            .get_player_mut(player)
+            .is_some_and(|state| state.spend(&item.cost));
+        if paid {
+            queue.queue(item);
         }
-
-        // Add to queue
-        queue.queue(item);
         return;
     }
 }
 
-fn handle_cancel_production(
+/// Queue a technology, or the next age, at a finished library.
+fn research(
     sim_world: &mut SimWorld,
+    game_data: &GameData,
+    buildings: &mut Buildings,
     building_id: EntityId,
-    player_id: PlayerId,
-    queue_index: usize,
-    buildings: &mut Query<(Entity, &SimEntity, &Owner, &mut ProductionQueue), With<Building>>,
+    player: PlayerId,
+    id: &str,
 ) {
-    for (_, sim_entity, owner, mut queue) in buildings.iter_mut() {
-        if sim_entity.id != building_id {
+    let Some(state) = sim_world.get_player(player) else {
+        return;
+    };
+    // Nothing may be researched twice, including while already queued.
+    let queued = buildings
+        .iter()
+        .filter(|(_, owner, ..)| owner.player_id == player)
+        .filter_map(|(_, _, _, _, queue, _, _)| queue)
+        .flat_map(|queue| queue.items.iter())
+        .any(|item| item.kind == QueueKind::Research(id.to_owned()));
+    if queued {
+        return;
+    }
+    let tree = &game_data.tech_tree;
+    let item = if let Some(age) = tree.get_age(id) {
+        let current = tree.get_age(&state.current_age.0).map_or(0, |a| a.order);
+        if age.order != current + 1 {
+            return;
+        }
+        ProductionItem::research(id, age.cost.clone().into(), age.advance_time_ticks)
+    } else if let Some(tech) = tree.get_tech(id) {
+        if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {
+            return;
+        }
+        ProductionItem::research(id, tech.cost.clone().into(), tech.research_time_ticks)
+    } else {
+        return;
+    };
+
+    for (entity, owner, _, _, queue, site, researcher) in buildings.iter_mut() {
+        if entity.id != building_id {
             continue;
         }
-
-        // Verify ownership
-        if owner.player_id != player_id {
+        let Some(mut queue) = queue else {
+            return;
+        };
+        if owner.player_id != player || site.is_some() || researcher.is_none() || !queue.can_queue()
+        {
             return;
         }
-
-        // Cancel and refund
-        if let Some(item) = queue.cancel(queue_index) {
-            if let Some(player) = sim_world.get_player_mut(player_id) {
-                player.add_resources(&item.cost);
-            }
+        let paid = sim_world
+            .get_player_mut(player)
+            .is_some_and(|state| state.spend(&item.cost));
+        if paid {
+            queue.queue(item);
         }
         return;
     }
 }
 
-fn handle_stop_command(
-    commands: &mut Commands,
-    sim_world: &SimWorld,
-    entities: &[EntityId],
-    player_id: PlayerId,
-    units: &mut Query<(
-        Entity,
-        &SimEntity,
-        &Owner,
-        Option<&mut MoveTarget>,
-        Option<&mut Gatherer>,
-    )>,
-) {
-    for entity_id in entities {
-        if let Some(bevy_entity) = sim_world.get_bevy_entity(*entity_id) {
-            if let Ok((entity, _, owner, _, gatherer)) = units.get_mut(bevy_entity) {
-                // Verify ownership
-                if owner.player_id != player_id {
-                    continue;
-                }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-                // Clear move target
-                commands.entity(entity).remove::<MoveTarget>();
-
-                // Clear gatherer state
-                if let Some(mut gatherer) = gatherer {
-                    gatherer.target_node = None;
-                    gatherer.state = GathererState::Idle;
-                }
-            }
-        }
+    #[test]
+    fn non_finite_targets_are_rejected() {
+        assert_eq!(sanitize_target(f32::NAN, 0.0), None);
+        assert_eq!(
+            sanitize_target(1.0e9, -1.0e9),
+            Some((WORLD_HALF_EXTENT, -WORLD_HALF_EXTENT))
+        );
     }
 }

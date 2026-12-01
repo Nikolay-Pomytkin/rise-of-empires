@@ -1,0 +1,88 @@
+// Building Definitions for Rise RTS
+//
+// The sim embeds this file and treats it as the only source of building stats.
+// There must be exactly one definition per `BuildingType` variant in
+// `shared/src/commands.rs`; loading fails otherwise.
+//
+// - build_ticks: construction time with one builder, at 20 ticks per second.
+//   Each extra builder adds the same progress per tick.
+// - footprint: side of the square the building covers, in tiles.
+// - sight: how far it reveals the fog of war, in tiles.
+// - work: citizens work here; each produces `per_minute` of `resource`.
+// - placement: NearResource needs `count` nodes within `radius` tiles;
+//   NextToDeposit needs a free deposit (no other building of the same type
+//   next to it) within `radius` tiles.
+
+BuildingDefs(
+    buildings: [
+        (
+            building_type: TownCenter,
+            name: "Town Center",
+            description: "Trains citizens and raises the population cap",
+            cost: (wood: 300, stone: 150),
+            build_ticks: 900,
+            hp: 2400,
+            footprint: 4,
+            sight: 10.0,
+            population: 5,
+            trains: [Citizen],
+        ),
+        (
+            building_type: Farm,
+            name: "Farm",
+            description: "A field. Citizens working it produce food",
+            cost: (wood: 60),
+            build_ticks: 160,
+            hp: 300,
+            footprint: 2,
+            sight: 4.0,
+            work: Some((resource: Food, slots: 2, per_minute: 30)),
+        ),
+        (
+            building_type: LumberCamp,
+            name: "Lumber Camp",
+            description: "Build by a forest. Citizens working it cut wood",
+            cost: (wood: 80),
+            build_ticks: 200,
+            hp: 500,
+            footprint: 2,
+            sight: 6.0,
+            work: Some((resource: Wood, slots: 5, per_minute: 24)),
+            placement: NearResource(resource: Wood, count: 3, radius: 6.0),
+        ),
+        (
+            building_type: Mine,
+            name: "Mine",
+            description: "Build next to a stone deposit. Citizens working it quarry stone",
+            cost: (wood: 100),
+            build_ticks: 260,
+            hp: 700,
+            footprint: 2,
+            sight: 6.0,
+            work: Some((resource: Stone, slots: 5, per_minute: 18)),
+            placement: NextToDeposit(resource: Stone, radius: 2.6),
+        ),
+        (
+            building_type: Barracks,
+            name: "Barracks",
+            description: "Trains soldiers",
+            cost: (wood: 150, stone: 50),
+            build_ticks: 400,
+            hp: 1500,
+            footprint: 3,
+            sight: 7.0,
+            trains: [Soldier],
+        ),
+        (
+            building_type: Library,
+            name: "Library",
+            description: "Research technologies and advance to the next age",
+            cost: (wood: 120, stone: 80),
+            build_ticks: 400,
+            hp: 1200,
+            footprint: 3,
+            sight: 7.0,
+            researches: true,
+        ),
+    ],
+)

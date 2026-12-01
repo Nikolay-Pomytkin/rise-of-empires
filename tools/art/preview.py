@@ -62,8 +62,8 @@ def main():
         ("tree_1", None, 4.6, -0.2),
         ("tree_2", None, 5.2, -1.2),
         ("tree_0", None, 3.8, 0.8),
-        ("berry_bush", None, -3, -2),
-        ("gold_mine", None, 1, -4.5),
+        ("farm", "blue", -3, -2),
+        ("mine", "blue", 1, -4.5),
         ("stone_quarry", None, -4, 1),
     ]
     citizens = [

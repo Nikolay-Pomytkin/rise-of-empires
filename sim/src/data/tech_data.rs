@@ -1,8 +1,7 @@
 //! Tech tree data structures and loading
 
 use serde::{Deserialize, Serialize};
-use shared::{AgeId, ResourceBundle, ResourceType, TechId};
-use std::collections::HashMap;
+use shared::{ResourceBundle, ResourceType};
 
 /// Effect that a technology can apply
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -12,8 +11,6 @@ pub enum TechEffect {
         resource: ResourceType,
         percent: i32,
     },
-    /// Bonus to carry capacity (flat amount)
-    CarryCapacityBonus { amount: i32 },
     /// Bonus to build speed (percentage)
     BuildSpeedBonus { percent: i32 },
     /// Bonus to unit production speed (percentage)
@@ -51,14 +48,12 @@ pub struct TechCost {
     #[serde(default)]
     pub wood: u32,
     #[serde(default)]
-    pub gold: u32,
-    #[serde(default)]
     pub stone: u32,
 }
 
 impl From<TechCost> for ResourceBundle {
     fn from(cost: TechCost) -> Self {
-        ResourceBundle::new(cost.food, cost.wood, cost.gold, cost.stone)
+        ResourceBundle::new(cost.food, cost.wood, cost.stone)
     }
 }
 
@@ -158,7 +153,6 @@ impl Default for TechTree {
                     cost: TechCost {
                         food: 500,
                         wood: 0,
-                        gold: 0,
                         stone: 0,
                     },
                     advance_time_ticks: 260, // 13 seconds at 20 Hz
@@ -173,7 +167,6 @@ impl Default for TechTree {
                     cost: TechCost {
                         food: 0,
                         wood: 0,
-                        gold: 50,
                         stone: 0,
                     },
                     research_time_ticks: 50,
@@ -184,11 +177,10 @@ impl Default for TechTree {
                 TechDef {
                     id: "wheelbarrow".to_string(),
                     name: "Wheelbarrow".to_string(),
-                    description: "+10% gather rate, +3 carry capacity".to_string(),
+                    description: "+10% gather rate".to_string(),
                     cost: TechCost {
                         food: 175,
                         wood: 50,
-                        gold: 0,
                         stone: 0,
                     },
                     research_time_ticks: 150,
@@ -202,14 +194,9 @@ impl Default for TechTree {
                             percent: 10,
                         },
                         TechEffect::GatherRateBonus {
-                            resource: ResourceType::Gold,
-                            percent: 10,
-                        },
-                        TechEffect::GatherRateBonus {
                             resource: ResourceType::Stone,
                             percent: 10,
                         },
-                        TechEffect::CarryCapacityBonus { amount: 3 },
                     ],
                     requires: vec![],
                     required_age: Some("feudal_age".to_string()),
@@ -221,7 +208,6 @@ impl Default for TechTree {
                     cost: TechCost {
                         food: 100,
                         wood: 50,
-                        gold: 0,
                         stone: 0,
                     },
                     research_time_ticks: 50,

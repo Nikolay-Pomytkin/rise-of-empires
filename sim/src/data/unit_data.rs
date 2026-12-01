@@ -31,14 +31,12 @@ pub struct UnitCost {
     #[serde(default)]
     pub wood: u32,
     #[serde(default)]
-    pub gold: u32,
-    #[serde(default)]
     pub stone: u32,
 }
 
 impl From<UnitCost> for ResourceBundle {
     fn from(cost: UnitCost) -> Self {
-        ResourceBundle::new(cost.food, cost.wood, cost.gold, cost.stone)
+        ResourceBundle::new(cost.food, cost.wood, cost.stone)
     }
 }
 
@@ -109,7 +107,7 @@ mod tests {
         cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, sight: 7.0, attack: 3,
         attack_range: 0.5, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
     const MILITIA: &str = r#"(id: "militia", name: "Militia", unit_type: Soldier,
-        cost: (food: 60, gold: 20), train_time_ticks: 42, hp: 40, speed: 2.0, sight: 8.0, attack: 4,
+        cost: (food: 60, wood: 20), train_time_ticks: 42, hp: 40, speed: 2.0, sight: 8.0, attack: 4,
         attack_range: 0.5, attack_cooldown_ticks: 20, armor: 0, population: 1)"#;
 
     #[test]

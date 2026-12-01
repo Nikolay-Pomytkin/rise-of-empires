@@ -1,0 +1,473 @@
+//! The citizen economy: construction, workplaces, research at the library,
+//! borders and attrition.
+
+use super::spawn_finished;
+use crate::components::{CitizenTask, Health};
+use crate::*;
+use shared::*;
+
+const ME: PlayerId = PlayerId::PLAYER_1;
+
+fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
+    let mut runtime = SimRuntime::init(20, seed);
+    let layout = runtime.bootstrap_skirmish();
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::new(5000, 5000, 5000);
+    runtime.capture_snapshot();
+    (runtime, layout)
+}
+
+fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
+    StampedCommand::new(tick, ME, sequence, command)
+}
+
+fn build(builders: &[EntityId], building_type: BuildingType, (x, z): (i32, i32)) -> GameCommand {
+    GameCommand::Build {
+        builders: builders.to_vec(),
+        building_type,
+        tile_x: x,
+        tile_z: z,
+    }
+}
+
+fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
+    runtime.get_snapshot().expect("snapshot")
+}
+
+fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapshot> {
+    snapshot(runtime).entities.iter().find(|e| {
+        matches!(e.entity_type, EntityType::Building(_))
+            && e.position[0] == x as f32
+            && e.position[2] == z as f32
+    })
+}
+
+fn resources(runtime: &SimRuntime) -> ResourceBundle {
+    snapshot(runtime)
+        .players
+        .iter()
+        .find(|p| p.id == ME)
+        .expect("player 1")
+        .resources
+}
+
+fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .filter_map(|e| {
+            let (size, kind) = match e.entity_type {
+                EntityType::Building(b) => (
+                    runtime.building_def(b).unwrap().footprint,
+                    OccupantKind::Building(b),
+                ),
+                EntityType::ResourceNode(r) => (1, OccupantKind::Resource(r)),
+                EntityType::Unit(_) => return None,
+            };
+            Some(Occupant {
+                x: e.position[0],
+                z: e.position[2],
+                size,
+                kind,
+            })
+        })
+        .collect()
+}
+
+/// The valid site for `building_type` nearest the start that `accept` likes.
+fn find_site(
+    runtime: &SimRuntime,
+    layout: &SkirmishLayout,
+    building_type: BuildingType,
+    accept: impl Fn(i32, i32) -> bool,
+) -> (i32, i32) {
+    let def = runtime.building_def(building_type).unwrap();
+    let occupants = occupants(runtime);
+    let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
+    let mut sites: Vec<(i32, i32)> = (-14..=14)
+        .flat_map(|dz| (-14..=14).map(move |dx| (sx + dx, sz + dz)))
+        .collect();
+    sites.sort_by_key(|&(x, z)| (x - sx).pow(2) + (z - sz).pow(2));
+    sites
+        .into_iter()
+        .find(|&(x, z)| {
+            accept(x, z)
+                && check_site(
+                    runtime.map(),
+                    runtime.territory(),
+                    ME,
+                    def,
+                    x,
+                    z,
+                    &occupants,
+                )
+                .is_ok()
+        })
+        .unwrap_or_else(|| panic!("no site for {building_type:?}"))
+}
+
+fn step(runtime: &mut SimRuntime, ticks: u32) {
+    for _ in 0..ticks {
+        runtime.step();
+    }
+}
+
+#[test]
+fn citizens_construct_a_farm_then_farm_it() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    let builders = &layout.citizens[..2];
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(builders, BuildingType::Farm, site),
+    )]);
+    step(&mut runtime, 2);
+
+    let farm = building_at(&runtime, site).expect("foundation laid");
+    assert_eq!(farm.construction, Some(0.0));
+    let cost = runtime.building_def(BuildingType::Farm).unwrap().cost;
+    assert_eq!(resources(&runtime).wood, 5000 - cost.wood);
+
+    // Two builders: about half the single-builder time, plus the walk.
+    step(&mut runtime, 200);
+    let farm = building_at(&runtime, site).unwrap();
+    assert_eq!(farm.construction, None, "farm finished");
+    assert_eq!(farm.health.map(|(hp, max)| hp == max), Some(true));
+    // The builders stay on as its two farmers.
+    let workplace = farm.workplace.as_ref().unwrap();
+    assert_eq!((workplace.workers, workplace.slots), (2, 2));
+
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200); // a minute
+    let gained = resources(&runtime).food - before;
+    // 30 food per worker per minute, two workers.
+    assert!((55..=60).contains(&gained), "gained {gained} food");
+}
+
+#[test]
+fn work_slots_are_limited() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(&layout.citizens, BuildingType::Farm, site),
+    )]);
+    step(&mut runtime, 300);
+    let farm = building_at(&runtime, site).unwrap();
+    assert_eq!(farm.construction, None);
+    // Three builders, two slots: the third goes idle.
+    assert_eq!(farm.workplace.as_ref().unwrap().workers, 2);
+    let idle = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| layout.citizens.contains(&e.id))
+        .filter(|e| e.citizen.as_ref().unwrap().activity == CitizenActivity::Idle)
+        .count();
+    assert_eq!(idle, 1);
+}
+
+#[test]
+fn lumber_camps_need_a_forest_and_cut_wood() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let forest: Vec<(f32, f32)> = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| layout.forest.contains(&e.id))
+        .map(|e| (e.position[0], e.position[2]))
+        .collect();
+    let near_forest = |x: i32, z: i32| {
+        forest
+            .iter()
+            .filter(|&&(fx, fz)| distance(fx, fz, x as f32, z as f32) <= 6.0)
+            .count()
+            >= 3
+    };
+    let site = find_site(&runtime, &layout, BuildingType::LumberCamp, near_forest);
+    let far = find_site(&runtime, &layout, BuildingType::Farm, |x, z| {
+        !near_forest(x, z)
+    });
+    runtime.enqueue_commands(vec![
+        command(
+            1,
+            0,
+            build(&layout.citizens[..1], BuildingType::LumberCamp, far),
+        ),
+        command(
+            1,
+            1,
+            build(&layout.citizens, BuildingType::LumberCamp, site),
+        ),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, far).is_none(), "camp away from trees");
+
+    step(&mut runtime, 400);
+    let camp = building_at(&runtime, site).unwrap();
+    assert_eq!(camp.construction, None);
+    assert_eq!(camp.workplace.as_ref().unwrap().workers, 3);
+    let before = resources(&runtime).wood;
+    step(&mut runtime, 1200);
+    let gained = resources(&runtime).wood - before;
+    assert!((66..=72).contains(&gained), "gained {gained} wood");
+}
+
+#[test]
+fn one_mine_per_stone_deposit() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let deposit = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == layout.stone[0])
+        .map(|e| (e.position[0], e.position[2]))
+        .unwrap();
+    let next_to = |x: i32, z: i32| distance(deposit.0, deposit.1, x as f32, z as f32) <= 2.6;
+    let site = find_site(&runtime, &layout, BuildingType::Mine, next_to);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(&layout.citizens, BuildingType::Mine, site),
+    )]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, site).is_some());
+
+    // A second mine at the same deposit is refused.
+    let def = runtime.building_def(BuildingType::Mine).unwrap();
+    let occupants = occupants(&runtime);
+    let (dx, dz) = (deposit.0 as i32, deposit.1 as i32);
+    let second = [(-2, 0), (2, 0), (0, -2), (0, 2)]
+        .iter()
+        .map(|(ox, oz)| (dx + ox, dz + oz))
+        .filter(|&(x, z)| x != site.0 || z != site.1)
+        .map(|(x, z)| {
+            check_site(
+                runtime.map(),
+                runtime.territory(),
+                ME,
+                def,
+                x,
+                z,
+                &occupants,
+            )
+        })
+        // Skip spots refused for other reasons (overlap, borders).
+        .find(|result| {
+            !matches!(
+                result,
+                Err(SiteProblem::Occupied) | Err(SiteProblem::OutsideBorders)
+            )
+        });
+    assert_eq!(second, Some(Err(SiteProblem::DepositTaken)));
+}
+
+#[test]
+fn building_outside_borders_or_without_resources_is_refused() {
+    let mut runtime = SimRuntime::init(20, 12345);
+    let layout = runtime.bootstrap_skirmish();
+    runtime.capture_snapshot();
+    let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
+    let outside = (sx + 20, sz); // beyond the 14-tile border, still on the continent
+    let inside = find_site(&runtime, &layout, BuildingType::Barracks, |_, _| true);
+    runtime.enqueue_commands(vec![
+        // Outside the borders, even with resources to spare.
+        command(1, 0, build(&layout.citizens, BuildingType::Farm, outside)),
+        // The skirmish starts without the stone a barracks needs.
+        command(
+            1,
+            1,
+            build(&layout.citizens, BuildingType::Barracks, inside),
+        ),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, outside).is_none());
+    assert!(building_at(&runtime, inside).is_none());
+    assert_eq!(resources(&runtime), ResourceBundle::new(200, 300, 0));
+}
+
+#[test]
+fn overlapping_foundations_are_refused() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Farm, site)),
+        command(
+            1,
+            1,
+            build(&layout.citizens, BuildingType::Farm, (site.0 + 1, site.1)),
+        ),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, site).is_some());
+    assert!(building_at(&runtime, (site.0 + 1, site.1)).is_none());
+}
+
+#[test]
+fn libraries_research_techs_and_ages() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Library, |_, _| true);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(&layout.citizens, BuildingType::Library, site),
+    )]);
+    step(&mut runtime, 400);
+    let library = building_at(&runtime, site).unwrap();
+    assert_eq!(library.construction, None, "library finished");
+    let library = library.id;
+
+    let research = |tick, sequence, id: &str| {
+        command(
+            tick,
+            sequence,
+            GameCommand::ResearchTech {
+                building: library,
+                tech_id: TechId::new(id),
+            },
+        )
+    };
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        research(tick + 1, 0, "irrigation"),
+        // Not yet: it needs the Feudal Age.
+        research(tick + 1, 1, "masonry"),
+        // Ages advance one at a time.
+        research(tick + 1, 2, "castle_age"),
+        research(tick + 1, 3, "feudal_age"),
+    ]);
+    step(&mut runtime, 2);
+    let queue = building_at(&runtime, site)
+        .unwrap()
+        .production_queue
+        .clone()
+        .unwrap();
+    let queued: Vec<QueueKind> = queue.items.into_iter().map(|item| item.kind).collect();
+    assert_eq!(
+        queued,
+        vec![
+            QueueKind::Research("irrigation".into()),
+            QueueKind::Research("feudal_age".into())
+        ]
+    );
+
+    step(&mut runtime, 300 + 600);
+    let me = snapshot(&runtime)
+        .players
+        .iter()
+        .find(|p| p.id == ME)
+        .unwrap()
+        .clone();
+    assert_eq!(me.researched_techs, vec!["irrigation".to_string()]);
+    assert_eq!(me.current_age, AgeId::new("feudal_age"));
+}
+
+#[test]
+fn enemies_inside_borders_wear_down_and_die() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    // A player 2 citizen inside player 1's borders, and one outside them.
+    let inside = spawn_citizen(&mut runtime, PlayerId::PLAYER_2, (sx + 5.0, sz + 5.0));
+    let outside = spawn_citizen(&mut runtime, PlayerId::PLAYER_2, (sx + 20.0, sz));
+    runtime.capture_snapshot();
+    let hp = |runtime: &SimRuntime, id: EntityId| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.health)
+            .map(|(hp, _)| hp)
+    };
+    let full = hp(&runtime, inside).unwrap();
+
+    step(&mut runtime, 20 * 10);
+    assert_eq!(hp(&runtime, inside), Some(full - 10), "1 HP a second");
+    assert_eq!(hp(&runtime, outside), Some(full));
+    // Player 1's own citizens are untouched.
+    assert_eq!(hp(&runtime, layout.citizens[0]), Some(full));
+
+    step(&mut runtime, 20 * full);
+    assert_eq!(hp(&runtime, inside), None, "worn down and removed");
+    let p2 = snapshot(&runtime)
+        .players
+        .iter()
+        .find(|p| p.id == PlayerId::PLAYER_2)
+        .unwrap()
+        .population;
+    assert_eq!(p2, 1);
+}
+
+#[test]
+fn units_trained_by_the_shore_spawn_on_land() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let def = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let map = runtime.map().clone();
+    let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
+    // A town center on land whose spawn point (2.5 tiles towards +z) is water.
+    let site = (-60..=60)
+        .flat_map(|dx| (-80..=80).map(move |dz| (sx + dx, sz + dz)))
+        .find(|&(x, z)| {
+            footprint_tiles(def.footprint, x, z)
+                .all(|(tx, tz)| map.terrain(tx, tz) == Terrain::Land)
+                && !map.is_land(x as f32, z as f32 + 2.5)
+        })
+        .expect("a coastal site");
+    let town = spawn_finished(&mut runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::QueueUnit {
+            building: town,
+            unit_type: UnitType::Citizen,
+        },
+    )]);
+    step(&mut runtime, 200);
+
+    let trained: Vec<&EntitySnapshot> = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::Unit(UnitType::Citizen))
+        .filter(|e| !layout.citizens.contains(&e.id))
+        .collect();
+    let [citizen] = trained[..] else {
+        panic!("expected one trained citizen, got {trained:?}");
+    };
+    let [x, _, z] = citizen.position;
+    assert!(
+        runtime.map().is_land(x, z),
+        "spawned in the water at ({x}, {z})"
+    );
+}
+
+/// Spawn a citizen for `player` directly, outside the command flow.
+fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32)) -> EntityId {
+    if runtime.sim_world_mut().get_player(player).is_none() {
+        runtime.add_player(player);
+    }
+    let def = runtime.unit_def(UnitType::Citizen).unwrap().clone();
+    let world = runtime.world_mut();
+    let id = world.resource_scope(|world, mut sim_world: Mut<SimWorld>| {
+        world.resource_scope(|world, mut id_gen: Mut<EntityIdGenerator>| {
+            crate::systems::spawn_unit(
+                &mut world.commands(),
+                &mut sim_world,
+                &mut id_gen,
+                &def,
+                player,
+                x,
+                z,
+            )
+        })
+    });
+    world.flush();
+    // Sanity: the new unit is a citizen with no task.
+    let entity = world.resource::<SimWorld>().get_bevy_entity(id).unwrap();
+    assert!(world.get::<CitizenTask>(entity).is_some());
+    assert!(world.get::<Health>(entity).is_some());
+    id
+}
