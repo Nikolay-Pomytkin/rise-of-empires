@@ -398,28 +398,28 @@ mod tests {
     fn manifest_parses_and_lists_every_animation() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         validate(&manifest).expect("art.roe is usable");
+        // Every building type has a sprite and a portrait.
+        for building in BuildingType::ALL {
+            let name = building_art(building);
+            assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
+            assert!(
+                manifest.portraits.contains_key(name),
+                "missing portrait {name}"
+            );
+        }
         for name in [
-            "town_center",
-            "barracks",
             "tree_0",
             "tree_1",
             "tree_2",
-            "berry_bush",
-            "gold_mine",
             "stone_quarry",
             "selection_ring",
+            "scaffold_2",
+            "scaffold_3",
+            "scaffold_4",
         ] {
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
         }
-        for name in [
-            "citizen",
-            "town_center",
-            "barracks",
-            "tree",
-            "berry_bush",
-            "gold_mine",
-            "stone_quarry",
-        ] {
+        for name in ["citizen", "tree", "stone_quarry"] {
             assert!(
                 manifest.portraits.contains_key(name),
                 "missing portrait {name}"
