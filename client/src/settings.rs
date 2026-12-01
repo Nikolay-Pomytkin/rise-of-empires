@@ -21,11 +21,11 @@ const STORAGE_KEY: &str = "rise-rts.settings";
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum HealthBars {
     /// Every unit and building.
-    #[default]
     Always,
-    /// Only when hurt or selected.
+    /// When hurt, selected or under the cursor.
+    #[default]
     Damaged,
-    /// Only for the selection.
+    /// When selected or under the cursor.
     Selected,
 }
 
@@ -44,12 +44,13 @@ impl HealthBars {
         }
     }
 
-    /// Whether to draw a bar for something at `ratio` health.
-    pub fn shows(self, ratio: f32, selected: bool) -> bool {
+    /// Whether to draw a bar for something at `ratio` health that is
+    /// `selected` or `hovered` (under the cursor).
+    pub fn shows(self, ratio: f32, selected: bool, hovered: bool) -> bool {
         match self {
             HealthBars::Always => true,
-            HealthBars::Damaged => selected || ratio < 0.999,
-            HealthBars::Selected => selected,
+            HealthBars::Damaged => selected || hovered || ratio < 1.0,
+            HealthBars::Selected => selected || hovered,
         }
     }
 }
@@ -75,7 +76,7 @@ impl Default for Settings {
         Self {
             edge_pan: true,
             pan_speed: 1.0,
-            health_bars: HealthBars::Always,
+            health_bars: HealthBars::Damaged,
             ui_scale: 1.0,
             fullscreen: false,
             show_debug: false,
@@ -263,11 +264,17 @@ mod tests {
 
     #[test]
     fn health_bar_modes() {
-        assert!(HealthBars::Always.shows(1.0, false));
-        assert!(!HealthBars::Damaged.shows(1.0, false));
-        assert!(HealthBars::Damaged.shows(0.5, false));
-        assert!(HealthBars::Damaged.shows(1.0, true));
-        assert!(!HealthBars::Selected.shows(0.2, false));
-        assert!(HealthBars::Selected.shows(1.0, true));
+        // The default: hidden at full health unless selected or hovered.
+        let default = Settings::default().health_bars;
+        assert_eq!(default, HealthBars::Damaged);
+        assert!(!default.shows(1.0, false, false));
+        assert!(default.shows(0.99, false, false));
+        assert!(default.shows(1.0, true, false));
+        assert!(default.shows(1.0, false, true));
+
+        assert!(HealthBars::Always.shows(1.0, false, false));
+        assert!(!HealthBars::Selected.shows(0.2, false, false));
+        assert!(HealthBars::Selected.shows(1.0, true, false));
+        assert!(HealthBars::Selected.shows(1.0, false, true));
     }
 }
