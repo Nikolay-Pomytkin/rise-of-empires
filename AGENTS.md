@@ -26,7 +26,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - Production WASM: `cd client && trunk build --release` → `client/dist/`
 - Website (landing page at `/`, game at `/play/`): `bash scripts/build-site.sh` → `client/dist/`. This is what Cloudflare Pages deploys.
 - Desktop release build: `cargo build -p client --profile native-release`; packaging and publishing run in `.github/workflows/release.yml` on a `v*` tag (`scripts/release.sh`).
-- Headless: `cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron]`
+- Headless: `cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>]`
 - Replay: `cargo run -p tools --bin replay_runner -- <replay.ron>`
 
 ## Testing
@@ -42,6 +42,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - **Data-driven content.** Prefer `.roe` files. Keep `shared` enums in sync.
 - **Browser assets** load through Bevy's asset server (HTTP). Do not read the filesystem from WASM code.
 - **Fog of war is presentation.** `client/src/fog.rs` decides what the local player is shown, from snapshots. It never feeds into the sim or the state hash. If a rule ever needs fog (for example "no building in unexplored land"), compute it in the sim instead.
+- **Computer opponents act through commands.** `sim/src/systems/ai.rs` reads the world and queues stamped commands for the next tick, like a player would. It must not write to components or player state directly, and it must not use randomness or wall-clock time. Any state it keeps goes in `AiPlayers::fingerprint`, which the state hash includes.
 - **One fixed-tick driver.** The client calls `SimRuntime::step`. Do not also run `SimPlugin` inside the Bevy app.
 
 ## Common updates
@@ -55,4 +56,6 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - **New techs**: `assets/data/techs.roe`.
 - **New leaders**: a `LeaderDef` in `assets/data/empires/*.roe` and a look in `tools/art/blender/leaders.py`, then re-run the art pipeline. A client test checks that every leader has a portrait.
 - **Maps**: generation lives in `shared/src/map.rs` (`MapKind`, `GameMap::generate`) and must stay deterministic: integer hashing and basic float arithmetic only, no `sin`/`exp`/`powf`. The sim owns the map as the `WorldMap` resource and includes its digest in the state hash. The client reads it once per match through `SimRuntime::map()` and builds terrain meshes from it (`client/src/render/terrain.rs`); it is not sent in snapshots.
+- **Match setup**: `SkirmishSetup` in `shared/src/skirmish.rs` (map, number of computer opponents, difficulty). `SimRuntime::start_skirmish` turns it into players, bases (`sim/src/scenario.rs`) and AI controllers. Replay files carry it. The client fills it in on the match settings screen (`client/src/ui/match_settings.rs`).
+- **AI behaviour**: difficulty levels are `AiProfile`s in `sim/src/systems/ai.rs`. `decide` is a pure function over a sorted view of the world, with unit tests beside it; `sim/src/tests/ai.rs` runs whole matches.
 - **New sim state**: add it to `WorldSnapshot::compute_hash` (rendered state) or `hidden_state_digest` in `sim/src/systems/snapshot.rs` (everything else), then regenerate the checkpoint hashes in `assets/replays/`.

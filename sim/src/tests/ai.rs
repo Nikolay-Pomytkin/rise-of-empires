@@ -1,0 +1,279 @@
+//! Skirmishes against computer opponents, run through the real runtime.
+
+use crate::systems::AiProfile;
+use crate::*;
+use shared::*;
+
+fn start(opponents: u8, difficulty: AiDifficulty) -> SimRuntime {
+    let setup = SkirmishSetup::against_ai(opponents, difficulty);
+    SimRuntime::start_skirmish(20, 12345, &setup).0
+}
+
+fn run(runtime: &mut SimRuntime, ticks: u64) -> WorldSnapshot {
+    for _ in 0..ticks {
+        runtime.step();
+    }
+    runtime.get_snapshot().expect("snapshot").clone()
+}
+
+fn count(snapshot: &WorldSnapshot, player: PlayerId, kind: EntityType) -> usize {
+    snapshot
+        .entities
+        .iter()
+        .filter(|entity| entity.owner == Some(player) && entity.entity_type == kind)
+        .count()
+}
+
+fn player(snapshot: &WorldSnapshot, id: PlayerId) -> &PlayerSnapshot {
+    snapshot
+        .players
+        .iter()
+        .find(|player| player.id == id)
+        .unwrap_or_else(|| panic!("missing player {}", id.0))
+}
+
+const TOWN_CENTER: EntityType = EntityType::Building(BuildingType::TownCenter);
+const BARRACKS: EntityType = EntityType::Building(BuildingType::Barracks);
+const CITIZEN: EntityType = EntityType::Unit(UnitType::Citizen);
+const SOLDIER: EntityType = EntityType::Unit(UnitType::Soldier);
+
+#[test]
+fn every_player_starts_with_the_same_base_at_their_own_start() {
+    let mut runtime = start(MAX_AI_OPPONENTS, AiDifficulty::Medium);
+    runtime.capture_snapshot();
+    let snapshot = runtime.get_snapshot().unwrap().clone();
+    let starts = runtime.map().starts().to_vec();
+
+    assert_eq!(snapshot.players.len(), 8);
+    assert_eq!(starts.len(), 8);
+    for (seat, start) in starts.iter().enumerate() {
+        let id = PlayerId(seat as u8 + 1);
+        assert_eq!(count(&snapshot, id, TOWN_CENTER), 1, "player {}", id.0);
+        assert_eq!(count(&snapshot, id, CITIZEN), 3, "player {}", id.0);
+        let town_center = snapshot
+            .entities
+            .iter()
+            .find(|e| e.owner == Some(id) && e.entity_type == TOWN_CENTER)
+            .unwrap();
+        assert_eq!(
+            (town_center.position[0], town_center.position[2]),
+            *start,
+            "player {}",
+            id.0
+        );
+        let state = player(&snapshot, id);
+        assert_eq!(state.population, 3);
+        assert_eq!(state.population_cap, 10);
+    }
+    // Four resource kinds per base: one food, five wood, one gold, one stone.
+    let nodes = snapshot
+        .entities
+        .iter()
+        .filter(|e| matches!(e.entity_type, EntityType::ResourceNode(_)))
+        .count();
+    assert_eq!(nodes, 8 * 8);
+
+    let opponents: Vec<u8> = runtime.ai_players().iter().map(|(id, _)| id.0).collect();
+    assert_eq!(opponents, vec![2, 3, 4, 5, 6, 7, 8]);
+    assert!(runtime
+        .ai_players()
+        .iter()
+        .all(|(_, difficulty)| *difficulty == AiDifficulty::Medium));
+}
+
+#[test]
+fn no_opponents_is_the_original_skirmish() {
+    let (mut with_setup, layout) = SimRuntime::start_skirmish(20, 99, &SkirmishSetup::default());
+    let mut original = SimRuntime::init(20, 99);
+    let original_layout = original.bootstrap_skirmish();
+
+    assert_eq!(layout.town_center, original_layout.town_center);
+    assert_eq!(layout.citizens, original_layout.citizens);
+    assert!(with_setup.ai_players().is_empty());
+    assert_eq!(
+        run(&mut with_setup, 50).compute_hash(),
+        run(&mut original, 50).compute_hash()
+    );
+}
+
+#[test]
+fn opponents_build_an_economy_and_an_army() {
+    let mut runtime = start(2, AiDifficulty::Medium);
+    let snapshot = run(&mut runtime, 3000);
+    let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
+
+    for id in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            count(&snapshot, id, CITIZEN),
+            profile.citizens as usize,
+            "player {}",
+            id.0
+        );
+        assert_eq!(count(&snapshot, id, BARRACKS), 1, "player {}", id.0);
+        assert_eq!(
+            count(&snapshot, id, SOLDIER),
+            profile.soldiers as usize,
+            "player {}",
+            id.0
+        );
+        // Every citizen has been put to work.
+        let idle = snapshot
+            .entities
+            .iter()
+            .filter(|e| e.owner == Some(id) && e.entity_type == CITIZEN)
+            .filter(|e| {
+                e.gatherer_state
+                    .as_ref()
+                    .is_some_and(|g| g.target_node.is_none() && g.carry_amount == 0)
+            })
+            .count();
+        assert_eq!(idle, 0, "player {}", id.0);
+        let state = player(&snapshot, id);
+        assert_eq!(state.population, profile.citizens + profile.soldiers);
+    }
+}
+
+#[test]
+fn opponents_leave_the_human_player_alone() {
+    let mut runtime = start(3, AiDifficulty::Hard);
+    runtime.capture_snapshot();
+    let before = runtime.get_snapshot().unwrap().clone();
+    let after = run(&mut runtime, 1500);
+
+    let me = PlayerId::PLAYER_1;
+    assert_eq!(player(&after, me).resources, player(&before, me).resources);
+    for entity in before.entities.iter().filter(|e| e.owner == Some(me)) {
+        let now = after
+            .entities
+            .iter()
+            .find(|e| e.id == entity.id)
+            .expect("the human's entities are still there");
+        assert_eq!(now.position, entity.position);
+    }
+    assert_eq!(count(&after, me, CITIZEN), 3);
+    assert_eq!(count(&after, me, BARRACKS), 0);
+}
+
+#[test]
+fn harder_opponents_get_further() {
+    // A minute in: each level has trained up to its own pace.
+    let strength = |difficulty| {
+        let mut runtime = start(1, difficulty);
+        let snapshot = run(&mut runtime, 1200);
+        player(&snapshot, PlayerId(2)).population
+    };
+    let (easy, medium, hard) = (
+        strength(AiDifficulty::Easy),
+        strength(AiDifficulty::Medium),
+        strength(AiDifficulty::Hard),
+    );
+    assert!(easy < medium, "easy {easy}, medium {medium}");
+    assert!(medium < hard, "medium {medium}, hard {hard}");
+}
+
+#[test]
+fn hard_opponents_expand_past_the_first_town_center() {
+    let mut runtime = start(1, AiDifficulty::Hard);
+    let snapshot = run(&mut runtime, 3000);
+    assert_eq!(count(&snapshot, PlayerId(2), TOWN_CENTER), 2);
+    assert_eq!(player(&snapshot, PlayerId(2)).population_cap, 15);
+}
+
+#[test]
+fn matches_against_opponents_replay_exactly() {
+    let hashes = |difficulty| {
+        let mut runtime = start(MAX_AI_OPPONENTS, difficulty);
+        let mut hashes = Vec::new();
+        for _ in 0..6 {
+            hashes.push(run(&mut runtime, 200).compute_hash());
+        }
+        hashes
+    };
+    let first = hashes(AiDifficulty::Hard);
+    assert_eq!(first, hashes(AiDifficulty::Hard));
+    assert_ne!(first, hashes(AiDifficulty::Easy));
+}
+
+#[test]
+fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
+    let mut runtime = start(MAX_AI_OPPONENTS, AiDifficulty::Hard);
+    let snapshot = run(&mut runtime, 2000);
+
+    // A command stamped for a tick that has already run is dropped.
+    assert_eq!(
+        runtime
+            .world_mut()
+            .resource::<CommandBuffer>()
+            .dropped_late(),
+        0
+    );
+
+    // Nobody outgrows their population cap, and buildings stand on land
+    // without overlapping anything.
+    for state in &snapshot.players {
+        assert!(state.population <= state.population_cap);
+    }
+    let map = runtime.map().clone();
+    let obstacles: Vec<(EntityId, Obstacle)> = snapshot
+        .entities
+        .iter()
+        .filter_map(|e| {
+            let size = match e.entity_type {
+                EntityType::Building(kind) => kind.footprint(),
+                EntityType::ResourceNode(_) => 1,
+                EntityType::Unit(_) => return None,
+            };
+            Some((
+                e.id,
+                Obstacle {
+                    x: e.position[0],
+                    z: e.position[2],
+                    size,
+                },
+            ))
+        })
+        .collect();
+    for entity in &snapshot.entities {
+        let EntityType::Building(kind) = entity.entity_type else {
+            continue;
+        };
+        let others = obstacles
+            .iter()
+            .filter(|(id, _)| *id != entity.id)
+            .map(|(_, obstacle)| *obstacle);
+        assert_eq!(
+            check_site(
+                &map,
+                kind,
+                entity.position[0] as i32,
+                entity.position[2] as i32,
+                others
+            ),
+            Ok(()),
+            "{kind:?} {} of player {:?}",
+            entity.id.0,
+            entity.owner
+        );
+    }
+    // Units stay on land.
+    for entity in &snapshot.entities {
+        assert!(
+            map.is_land(entity.position[0], entity.position[2]),
+            "entity {} is in the water",
+            entity.id.0
+        );
+    }
+}
+
+#[test]
+fn opponent_state_is_part_of_the_hash() {
+    let mut easy = start(1, AiDifficulty::Easy);
+    let mut hard = start(1, AiDifficulty::Hard);
+    easy.capture_snapshot();
+    hard.capture_snapshot();
+    // Nothing has happened yet; only the opponent's difficulty differs.
+    assert_ne!(
+        easy.get_snapshot().unwrap().compute_hash(),
+        hard.get_snapshot().unwrap().compute_hash()
+    );
+}

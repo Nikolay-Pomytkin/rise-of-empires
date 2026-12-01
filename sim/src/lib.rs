@@ -8,6 +8,7 @@
 //! - Fixed tick rate (configurable, default 20 Hz)
 //! - Commands are processed in deterministic order (tick -> player_id -> sequence)
 //! - All random operations use a seeded deterministic RNG
+//! - Computer opponents (`systems::ai`) play through the same stamped commands
 //! - No I/O or windowing - pure simulation
 //!
 //! # Usage
@@ -58,6 +59,8 @@ pub struct SimPlugin {
     pub rng_seed: u64,
     /// Map layout to generate.
     pub map: shared::MapKind,
+    /// Start positions the map is generated with (at least two).
+    pub players: u8,
 }
 
 impl Default for SimPlugin {
@@ -66,6 +69,7 @@ impl Default for SimPlugin {
             tick_rate: 20,
             rng_seed: 12345,
             map: shared::MapKind::default(),
+            players: 2,
         }
     }
 }
@@ -84,14 +88,16 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(SimRng::new(self.rng_seed))
             .insert_resource(CommandBuffer::default())
             .insert_resource(SimWorld::default())
-            .insert_resource(WorldMap(shared::GameMap::generate(
+            .insert_resource(WorldMap(shared::GameMap::generate_for_players(
                 self.map,
                 self.rng_seed,
                 WORLD_HALF_EXTENT as i32,
+                usize::from(self.players),
             )))
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(GameData::default())
             .insert_resource(PlayerModifiers::default())
+            .insert_resource(systems::AiPlayers::default())
             .add_message::<SnapshotEvent>()
             .add_systems(FixedUpdate, systems::process_commands)
             .add_systems(
@@ -110,9 +116,15 @@ impl bevy_app::Plugin for SimPlugin {
                 FixedUpdate,
                 systems::combat_system.after(systems::production_system),
             )
+            // Computer players decide on the settled world and queue their
+            // commands for the next tick.
             .add_systems(
                 FixedUpdate,
-                systems::generate_snapshot.after(systems::combat_system),
+                systems::ai_system.after(systems::combat_system),
+            )
+            .add_systems(
+                FixedUpdate,
+                systems::generate_snapshot.after(systems::ai_system),
             );
     }
 }

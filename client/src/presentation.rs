@@ -19,7 +19,8 @@ use crate::game_state::GameState;
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::{self, grid_to_screen};
 use crate::render::{
-    layers, spawn_terrain_chunks, team_index, ArtAssets, CitizenAnim, PlacementGhost, TerrainChunk,
+    layers, spawn_terrain_chunks, team_index, team_rgb, ArtAssets, CitizenAnim, PlacementGhost,
+    TerrainChunk,
 };
 use crate::session::SimSession;
 
@@ -579,8 +580,10 @@ fn footprint_px(kind: EntityType) -> f32 {
 
 fn placeholder_color(owner: Option<PlayerId>) -> Color {
     match owner {
-        Some(PlayerId::PLAYER_1) => Color::srgb(0.3, 0.46, 0.78),
-        Some(PlayerId::PLAYER_2) => Color::srgb(0.78, 0.3, 0.24),
+        Some(player) if !player.is_neutral() => {
+            let [r, g, b] = team_rgb(owner);
+            Color::srgb_u8(r, g, b)
+        }
         _ => Color::srgb(0.6, 0.6, 0.62),
     }
 }

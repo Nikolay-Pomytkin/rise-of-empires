@@ -3,10 +3,12 @@
 mod building_panel;
 mod debug_overlay;
 mod empire_select;
+mod empires_panel;
 mod hud_bar;
 mod leader_medallion;
 mod leader_select;
 mod main_menu;
+mod match_settings;
 mod minimap;
 mod pause_menu;
 mod play_menu;
@@ -18,10 +20,12 @@ pub mod theme;
 pub use building_panel::*;
 pub use debug_overlay::*;
 pub use empire_select::*;
+pub use empires_panel::*;
 pub use hud_bar::*;
 pub use leader_medallion::*;
 pub use leader_select::*;
 pub use main_menu::*;
+pub use match_settings::*;
 pub use minimap::*;
 pub use pause_menu::*;
 pub use play_menu::*;
@@ -62,6 +66,11 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 ui_leader_select.run_if(in_state(GameState::GameSetup)),
             )
+            // Opponents and difficulty (in GameSetup state)
+            .add_systems(
+                EguiPrimaryContextPass,
+                ui_match_settings.run_if(in_state(GameState::GameSetup)),
+            )
             // Pause menu (only in Paused state)
             .add_systems(
                 EguiPrimaryContextPass,
@@ -74,6 +83,7 @@ impl Plugin for UiPlugin {
                     ui_hud_bar,
                     ui_resources_panel,
                     ui_leader_medallion,
+                    ui_empires_panel,
                     ui_selection_panel,
                     ui_tech_panel,
                     ui_building_panel,

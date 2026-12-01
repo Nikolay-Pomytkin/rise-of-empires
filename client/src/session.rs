@@ -2,9 +2,10 @@
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use shared::{GameCommand, PlayerId, StampedCommand};
+use shared::{AiDifficulty, GameCommand, PlayerId, SkirmishSetup, StampedCommand};
+use sim::EmpireData;
 
-use crate::game_state::GameState;
+use crate::game_state::{GameSetupData, GameState};
 
 pub const DEFAULT_TICK_RATE: u32 = 20;
 pub const DEFAULT_SEED: u64 = 12345;
@@ -43,10 +44,11 @@ impl Default for SimSession {
 }
 
 impl SimSession {
-    pub fn start_skirmish(&mut self, tick_rate: u32, seed: u64) {
+    /// Start a match from `setup`. The local player is player 1; computer
+    /// opponents take the ids after it and play inside the sim.
+    pub fn start_skirmish(&mut self, tick_rate: u32, seed: u64, setup: &SkirmishSetup) {
         let tick_rate = tick_rate.max(1);
-        let mut runtime = sim::SimRuntime::init(tick_rate, seed);
-        runtime.bootstrap_skirmish();
+        let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
         self.tick_rate = tick_rate;
@@ -84,11 +86,88 @@ impl SimSession {
     }
 }
 
+/// Who sits in one seat of the match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeatKind {
+    /// The local player.
+    Human,
+    Computer(AiDifficulty),
+}
+
+/// One empire in the match, for the HUD.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub player: PlayerId,
+    pub kind: SeatKind,
+    /// Empire name, or a plain label when the player picked none.
+    pub empire: String,
+    /// Leader name; empty when there is none.
+    pub leader: String,
+}
+
+/// The empires in the current match, in player order. Presentation only:
+/// the sim does not know which empire a player leads.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct MatchRoster {
+    pub seats: Vec<Seat>,
+}
+
+impl MatchRoster {
+    /// Seat the local player, then give each computer opponent an empire of
+    /// its own, taken in name order starting after the player's.
+    pub fn build(
+        player: Option<&shared::PlayerSetup>,
+        opponents: &[(PlayerId, AiDifficulty)],
+        empires: &EmpireData,
+    ) -> Self {
+        let all = empires.all_empires();
+        let chosen = player.and_then(|setup| empires.get_empire(&setup.empire));
+        let leader = player
+            .and_then(|setup| empires.get_leader(&setup.leader))
+            .map(|(_, leader)| leader.name.clone());
+
+        let mut seats = vec![Seat {
+            player: PlayerId::PLAYER_1,
+            kind: SeatKind::Human,
+            empire: chosen.map_or_else(|| "Your Empire".to_owned(), |empire| empire.name.clone()),
+            leader: leader.unwrap_or_default(),
+        }];
+
+        let first = chosen
+            .and_then(|mine| all.iter().position(|empire| empire.id == mine.id))
+            .map_or(0, |index| index + 1);
+        // Everyone but the player's own empire, starting after it.
+        let others: Vec<_> = (0..all.len())
+            .map(|offset| all[(first + offset) % all.len()])
+            .filter(|empire| chosen.is_none_or(|mine| mine.id != empire.id))
+            .collect();
+        for (index, (id, difficulty)) in opponents.iter().enumerate() {
+            let empire = (!others.is_empty()).then(|| others[index % others.len()]);
+            seats.push(Seat {
+                player: *id,
+                kind: SeatKind::Computer(*difficulty),
+                empire: empire
+                    .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
+                leader: empire
+                    .and_then(|empire| empire.leaders.first())
+                    .map(|leader| leader.name.clone())
+                    .unwrap_or_default(),
+            });
+        }
+        Self { seats }
+    }
+
+    pub fn seat(&self, player: PlayerId) -> Option<&Seat> {
+        self.seats.iter().find(|seat| seat.player == player)
+    }
+}
+
 pub struct SessionPlugin;
 
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
         app.insert_non_send_resource(SimSession::default())
+            .init_resource::<MatchRoster>()
             .add_systems(OnEnter(GameState::InGame), begin_match)
             .add_systems(
                 Update,
@@ -99,14 +178,35 @@ impl Plugin for SessionPlugin {
     }
 }
 
-pub fn begin_match(mut session: NonSendMut<SimSession>) {
+pub fn begin_match(
+    mut session: NonSendMut<SimSession>,
+    setup: Res<GameSetupData>,
+    empires: Option<Res<EmpireData>>,
+    mut roster: ResMut<MatchRoster>,
+) {
     if session.started {
         return;
     }
-    session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED);
+    let skirmish = setup.skirmish_setup();
+    session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &skirmish);
+
+    let opponents = session
+        .runtime
+        .as_ref()
+        .map(|runtime| runtime.ai_players())
+        .unwrap_or_default();
+    let no_empires = EmpireData::default();
+    *roster = MatchRoster::build(
+        setup.player_setup.as_ref(),
+        &opponents,
+        empires.as_deref().unwrap_or(&no_empires),
+    );
     info!(
-        "Skirmish ready at {} Hz (seed {})",
-        DEFAULT_TICK_RATE, DEFAULT_SEED
+        "Skirmish ready at {} Hz (seed {}) against {} {} computer opponent(s)",
+        DEFAULT_TICK_RATE,
+        DEFAULT_SEED,
+        skirmish.ai_count(),
+        skirmish.difficulty.label()
     );
 }
 
@@ -145,4 +245,66 @@ pub fn drive_sim(time: Res<Time>, mut session: NonSendMut<SimSession>) {
     }
 
     session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::{PlayerSetup, MAX_AI_OPPONENTS};
+
+    fn opponents(count: u8) -> Vec<(PlayerId, AiDifficulty)> {
+        (2..2 + count)
+            .map(|id| (PlayerId(id), AiDifficulty::Hard))
+            .collect()
+    }
+
+    #[test]
+    fn a_match_against_opponents_seats_and_steps_them() {
+        let mut session = SimSession::default();
+        let setup = SkirmishSetup::against_ai(3, AiDifficulty::Easy);
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup);
+
+        let runtime = session.runtime.as_ref().unwrap();
+        assert_eq!(runtime.ai_players().len(), 3);
+        assert_eq!(runtime.map().starts().len(), 4);
+        assert_eq!(session.current.as_ref().unwrap().players.len(), 4);
+        assert_eq!(session.player, PlayerId::PLAYER_1);
+    }
+
+    #[test]
+    fn every_opponent_gets_an_empire_other_than_the_players() {
+        let empires = sim::load_empire_data();
+        let mine = PlayerSetup::new("romans", "julius_caesar");
+        let roster = MatchRoster::build(Some(&mine), &opponents(MAX_AI_OPPONENTS), &empires);
+
+        assert_eq!(roster.seats.len(), 8);
+        let me = roster.seat(PlayerId::PLAYER_1).unwrap();
+        assert_eq!(me.kind, SeatKind::Human);
+        assert_eq!(me.empire, empires.get_empire(&mine.empire).unwrap().name);
+        assert_eq!(me.leader, "Julius Caesar");
+
+        let mut names: Vec<&str> = roster.seats.iter().map(|s| s.empire.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 8, "empires repeat: {:?}", roster.seats);
+        for seat in &roster.seats[1..] {
+            assert_eq!(seat.kind, SeatKind::Computer(AiDifficulty::Hard));
+            assert!(!seat.leader.is_empty());
+        }
+        // The same choices seat the same empires.
+        let again = MatchRoster::build(Some(&mine), &opponents(MAX_AI_OPPONENTS), &empires);
+        assert_eq!(roster.seats, again.seats);
+    }
+
+    #[test]
+    fn a_quick_battle_and_missing_empire_data_still_seat_everyone() {
+        let empires = sim::load_empire_data();
+        let quick = MatchRoster::build(None, &opponents(2), &empires);
+        assert_eq!(quick.seats.len(), 3);
+        assert_eq!(quick.seats[0].empire, "Your Empire");
+
+        let bare = MatchRoster::build(None, &opponents(2), &EmpireData::default());
+        assert_eq!(bare.seats[2].empire, "Empire 3");
+        assert_eq!(MatchRoster::build(None, &[], &empires).seats.len(), 1);
+    }
 }

@@ -21,7 +21,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
-use crate::render::{layer_of, team_index, value_noise, DepthField, TerrainLayer};
+use crate::render::{layer_of, value_noise, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
 /// Width and height of the minimap diamond, in logical pixels.
@@ -43,12 +43,6 @@ pub const MINIMAP_FOOTPRINT: f32 = BOTTOM_GAP + MINIMAP_SIZE * 0.5 + MINIMAP_OUT
 /// Seconds between minimap fog redraws.
 const FOG_REFRESH_SECS: f32 = 0.25;
 
-/// Team colours for dots: brighter versions of the sprite team colours, so
-/// they read on grass.
-const TEAM_COLORS: [Color32; 2] = [
-    Color32::from_rgb(92, 146, 240),
-    Color32::from_rgb(232, 88, 70),
-];
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
 
 /// Half the map's side in grid units, including the outer half tile.
@@ -327,7 +321,7 @@ fn paint_entities(
 
     for entity in ordered {
         let at = grid_to_minimap(center, Vec2::new(entity.position[0], entity.position[2]));
-        let team = TEAM_COLORS[team_index(entity.owner).min(TEAM_COLORS.len() - 1)];
+        let team = theme::team_color(entity.owner);
         let selected = selection.selected.contains(&entity.id);
         match entity.entity_type {
             EntityType::ResourceNode(kind) => {

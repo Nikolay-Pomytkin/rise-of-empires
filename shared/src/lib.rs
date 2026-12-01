@@ -7,6 +7,7 @@
 //! - World snapshots for rendering
 //! - Empire and leader definitions
 //! - Generated maps (land and water)
+//! - Skirmish setup (computer opponents and their difficulty)
 
 pub mod commands;
 pub mod empires;
@@ -15,6 +16,7 @@ pub mod ids;
 pub mod map;
 pub mod placement;
 pub mod resources;
+pub mod skirmish;
 pub mod snapshot;
 
 pub use commands::*;
@@ -24,4 +26,5 @@ pub use ids::*;
 pub use map::*;
 pub use placement::*;
 pub use resources::*;
+pub use skirmish::*;
 pub use snapshot::*;

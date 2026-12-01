@@ -3,7 +3,7 @@
 //! Handles main menu, game setup, in-game, and pause states.
 
 use bevy::prelude::*;
-use shared::{EmpireId, LeaderId, PlayerSetup};
+use shared::{AiDifficulty, EmpireId, LeaderId, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS};
 
 /// Main game states
 #[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
@@ -12,7 +12,7 @@ pub enum GameState {
     MainMenu,
     /// Play menu - choose new game or load game
     PlayMenu,
-    /// Game setup - empire and leader selection
+    /// Game setup - empire, leader, and opponents
     GameSetup,
     InGame,
     Paused,
@@ -25,18 +25,40 @@ pub enum SetupState {
     #[default]
     EmpireSelect,
     LeaderSelect,
-    MapSettings,
+    /// How many computer opponents, and how hard they play.
+    MatchSettings,
 }
 
 /// Resource to store the player's game setup choices
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone)]
 pub struct GameSetupData {
     pub player_setup: Option<PlayerSetup>,
     pub selected_empire: Option<EmpireId>,
     pub selected_leader: Option<LeaderId>,
+    /// Computer opponents in the next match, 0 to [`MAX_AI_OPPONENTS`].
+    pub ai_opponents: u8,
+    /// How hard every computer opponent plays.
+    pub difficulty: AiDifficulty,
+}
+
+impl Default for GameSetupData {
+    fn default() -> Self {
+        Self {
+            player_setup: None,
+            selected_empire: None,
+            selected_leader: None,
+            ai_opponents: 1,
+            difficulty: AiDifficulty::default(),
+        }
+    }
 }
 
 impl GameSetupData {
+    /// The match the sim should start: the chosen opponents on the default map.
+    pub fn skirmish_setup(&self) -> SkirmishSetup {
+        SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
+    }
+
     pub fn select_empire(&mut self, empire: EmpireId) {
         self.selected_empire = Some(empire);
         self.selected_leader = None; // Reset leader when empire changes
@@ -54,6 +76,8 @@ impl GameSetupData {
         self.player_setup.is_some()
     }
 
+    /// Clear the empire and leader for a new setup. The opponent settings
+    /// stay as the player last left them.
     pub fn reset(&mut self) {
         self.player_setup = None;
         self.selected_empire = None;
@@ -90,6 +114,33 @@ impl Plugin for GameStatePlugin {
                 Update,
                 debug_skip_setup.run_if(in_state(GameState::GameSetup)),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_setup_keeps_the_opponent_settings() {
+        let mut setup = GameSetupData::default();
+        assert_eq!(setup.skirmish_setup().ai_count(), 1);
+        assert_eq!(setup.difficulty, AiDifficulty::Medium);
+
+        setup.select_empire(EmpireId::new("romans"));
+        setup.select_leader(LeaderId::new("julius_caesar"));
+        setup.ai_opponents = 5;
+        setup.difficulty = AiDifficulty::Hard;
+        setup.reset();
+
+        assert!(!setup.is_ready());
+        assert_eq!(
+            setup.skirmish_setup(),
+            SkirmishSetup::against_ai(5, AiDifficulty::Hard)
+        );
+        // A count past the limit never reaches the sim.
+        setup.ai_opponents = 99;
+        assert_eq!(setup.skirmish_setup().ai_opponents, MAX_AI_OPPONENTS);
     }
 }
 
