@@ -13,7 +13,7 @@ use shared::{CitizenActivity, EntitySnapshot, EntityType, QueueKind, ResourceTyp
 
 use super::theme::{self, palette};
 use crate::input::SelectionState;
-use crate::render::{team_index, ArtAssets};
+use crate::render::ArtAssets;
 use crate::session::SimSession;
 
 /// Inset of the section's contents from its well.
@@ -25,12 +25,6 @@ const SMALL: f32 = 52.0;
 const GAP: f32 = 6.0;
 /// Grid rows that fit in the well under the title.
 const GRID_ROWS: usize = 2;
-
-/// Team colours for portrait fallbacks, matching the minimap.
-const TEAM_COLORS: [Color32; 2] = [
-    Color32::from_rgb(92, 146, 240),
-    Color32::from_rgb(232, 88, 70),
-];
 
 pub fn ui_selection_panel(
     mut contexts: EguiContexts,
@@ -346,7 +340,7 @@ fn paint_portrait(
         }
         None => {
             painter.rect_filled(rect, 2.0, palette::INK);
-            let team = TEAM_COLORS[team_index(entity.owner).min(TEAM_COLORS.len() - 1)];
+            let team = theme::team_color(entity.owner);
             theme::paint_diamond(painter, rect.center(), rect.width() * 0.3, team);
             painter.text(
                 rect.center(),

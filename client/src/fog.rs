@@ -136,6 +136,13 @@ impl FogOfWar {
         }
     }
 
+    /// Whether the player may see `owner`'s border at grid position (x, z):
+    /// all of their own, and anyone else's where they have explored. A rival
+    /// across the sea is not given away before it is found.
+    pub fn shows_border(&self, viewer: PlayerId, owner: PlayerId, x: f32, z: f32) -> bool {
+        owner == viewer || self.at(x, z) != Knowledge::Unexplored
+    }
+
     /// Mark everything inside `player`'s borders explored: you know your own
     /// land. Returns true if anything changed. Cheap when the borders haven't
     /// changed since the last call.
@@ -426,6 +433,22 @@ mod tests {
 
         fog.reveal_all = true;
         assert!(fog.shows(me, enemy, -14.0, -14.0));
+    }
+
+    #[test]
+    fn rival_borders_stay_hidden_until_explored() {
+        let mut fog = fog(16);
+        fog.restamp(&[(Vec2::new(0.0, 0.0), 4.0)]);
+        fog.restamp(&[(Vec2::new(12.0, 0.0), 4.0)]);
+        let (me, rival) = (PlayerId::PLAYER_1, PlayerId::PLAYER_2);
+        // Unexplored: only my own border. Explored or in sight: anyone's.
+        assert!(fog.shows_border(me, me, -14.0, -14.0));
+        assert!(!fog.shows_border(me, rival, -14.0, -14.0));
+        assert!(fog.shows_border(me, rival, 0.0, 0.0));
+        assert!(fog.shows_border(me, rival, 12.0, 0.0));
+
+        fog.reveal_all = true;
+        assert!(fog.shows_border(me, rival, -14.0, -14.0));
     }
 
     #[test]

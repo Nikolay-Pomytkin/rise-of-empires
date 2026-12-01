@@ -7,6 +7,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Deterministic simulation**: fixed tick (default 20 Hz), seeded RNG, stamped commands
 - **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
 - **Economy**: food, wood, gold, stone, citizens, production queues
+- **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
 ## Project structure
@@ -108,10 +109,10 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 ### Headless simulation
 
 ```bash
-cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron]
+cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>]
 ```
 
-The runner boots `SimRuntime`, spawns the skirmish, steps the requested ticks, and prints the snapshot hash.
+The runner boots `SimRuntime`, spawns the skirmish, steps the requested ticks, and prints each player's totals and the snapshot hash. `--ai` adds computer opponents, which play as the run goes.
 
 ### Replay check
 
@@ -145,6 +146,12 @@ Stamped commands keep their tick, player, sequence, and payload. `wasm_api` (fea
 
 Grid coordinates stay in sim space (`x`, `z`). The client projects them to an isometric camera plane for drawing and unprojects pointer positions before it builds a command.
 
+### Computer opponents
+
+A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. It uses no randomness.
+
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary and a lumber mill, starting with the one for the resource they are short of; a hard opponent builds more town centers to raise its population cap. No level gets free resources.
+
 ## Adding content
 
 ### Units
@@ -170,6 +177,8 @@ Edit `assets/data/techs.roe`. Effects go through the modifier system.
 - Empire bonuses chosen in the menu are not yet applied to the sim skirmish
 - Save writes a snapshot file. Loading that file does not restore `SimRuntime`
 - Pathfinding is direct steering
+- Combat is not implemented, so computer opponents grow their empires and muster soldiers and do not attack
+- Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
 
 ## License
 

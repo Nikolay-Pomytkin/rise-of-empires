@@ -12,6 +12,7 @@ use crate::{
     components::*,
     data::PlayerModifiers,
     rng::SimRng,
+    systems::AiPlayers,
     world::{EntityIdGenerator, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
@@ -40,6 +41,7 @@ fn hidden_state_digest(
     id_gen: &EntityIdGenerator,
     modifiers: &PlayerModifiers,
     map: &WorldMap,
+    ai: &AiPlayers,
 ) -> u64 {
     let mut h = StateHasher::new();
     h.u64(map.0.digest());
@@ -124,6 +126,14 @@ fn hidden_state_digest(
         h.i32(mods.unit_attack_bonus);
     }
 
+    // Which players the computer controls, and how far each has got through
+    // its command sequence.
+    for (player, difficulty, next_sequence) in ai.fingerprint() {
+        h.u8(player);
+        h.u8(difficulty);
+        h.u64(next_sequence);
+    }
+
     h.finish()
 }
 
@@ -151,6 +161,7 @@ pub fn generate_snapshot(
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
+    ai: Res<AiPlayers>,
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
@@ -253,7 +264,8 @@ pub fn generate_snapshot(
     snapshot.entities.sort_by_key(|e| e.id.0);
     snapshot.players.sort_by_key(|p| p.id.0);
 
-    snapshot.sim_digest = hidden_state_digest(&hidden, &sim_world, &rng, &id_gen, &modifiers, &map);
+    snapshot.sim_digest =
+        hidden_state_digest(&hidden, &sim_world, &rng, &id_gen, &modifiers, &map, &ai);
 
     snapshot_events.write(SnapshotEvent { snapshot });
 }

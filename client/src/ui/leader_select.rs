@@ -8,7 +8,7 @@ use egui::{pos2, vec2, FontId};
 use shared::{LeaderDef, LeaderId, UnitCategory};
 
 use super::theme::{self, palette};
-use crate::game_state::{GameSetupData, GameState, SetupState};
+use crate::game_state::{GameSetupData, SetupState};
 use crate::render::ArtAssets;
 use sim::EmpireData;
 
@@ -19,7 +19,6 @@ const CARD_SPACING: f32 = 40.0;
 
 pub fn ui_leader_select(
     mut contexts: EguiContexts,
-    mut next_game_state: ResMut<NextState<GameState>>,
     mut next_setup_state: ResMut<NextState<SetupState>>,
     mut setup_data: ResMut<GameSetupData>,
     empire_data: Res<EmpireData>,
@@ -125,11 +124,11 @@ pub fn ui_leader_select(
                     next_setup_state.set(SetupState::EmpireSelect);
                 }
                 let ready = setup_data.is_ready();
-                let start = theme::atlas_button_primary(ui, "Start Game", vec2(200.0, 46.0), ready);
-                if start.clicked() {
-                    next_game_state.set(GameState::InGame);
+                let next = theme::atlas_button_primary(ui, "Continue", vec2(200.0, 46.0), ready);
+                if next.clicked() {
+                    next_setup_state.set(SetupState::MatchSettings);
                 } else if !ready {
-                    start.on_hover_text("Select a leader first");
+                    next.on_hover_text("Select a leader first");
                 }
             });
         });

@@ -21,7 +21,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
-use crate::render::{border_segments, layer_of, team_index, value_noise, DepthField, TerrainLayer};
+use crate::render::{border_segments, layer_of, value_noise, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
 /// Width and height of the minimap diamond, in logical pixels.
@@ -43,12 +43,6 @@ pub const MINIMAP_FOOTPRINT: f32 = BOTTOM_GAP + MINIMAP_SIZE * 0.5 + MINIMAP_OUT
 /// Seconds between minimap fog redraws.
 const FOG_REFRESH_SECS: f32 = 0.25;
 
-/// Team colours for dots: brighter versions of the sprite team colours, so
-/// they read on grass.
-const TEAM_COLORS: [Color32; 2] = [
-    Color32::from_rgb(92, 146, 240),
-    Color32::from_rgb(232, 88, 70),
-];
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
 
 /// Half the map's side in grid units, including the outer half tile.
@@ -163,7 +157,13 @@ pub fn ui_minimap(
                 paint_map_layer(&painter, center, overlay);
             }
             if let Some(runtime) = session.runtime.as_ref() {
-                paint_borders(&painter, center, runtime.territory());
+                paint_borders(
+                    &painter,
+                    center,
+                    runtime.territory(),
+                    selection.active_player,
+                    fog.as_deref(),
+                );
             }
             if let Some(snapshot) = session.current.as_ref() {
                 paint_entities(&painter, center, snapshot, &selection, fog.as_deref());
@@ -330,7 +330,7 @@ fn paint_entities(
 
     for entity in ordered {
         let at = grid_to_minimap(center, Vec2::new(entity.position[0], entity.position[2]));
-        let team = TEAM_COLORS[team_index(entity.owner).min(TEAM_COLORS.len() - 1)];
+        let team = theme::team_color(entity.owner);
         let selected = selection.selected.contains(&entity.id);
         match entity.entity_type {
             EntityType::ResourceNode(kind) => {
@@ -366,12 +366,24 @@ fn paint_entities(
     }
 }
 
-/// Every player's borders, as thin team-coloured lines.
-fn paint_borders(painter: &egui::Painter, center: Pos2, territory: &shared::Territory) {
+/// Borders as thin team-coloured lines. They are drawn over the fog, so
+/// other players' borders are left out where the map is still unexplored:
+/// a rival across the sea is not given away before it is found.
+fn paint_borders(
+    painter: &egui::Painter,
+    center: Pos2,
+    territory: &shared::Territory,
+    viewer: shared::PlayerId,
+    fog: Option<&FogOfWar>,
+) {
     for (player, segments) in border_segments(territory) {
-        let color = TEAM_COLORS[usize::from(player.0.saturating_sub(1)).min(TEAM_COLORS.len() - 1)];
+        let color = theme::team_color(Some(player));
         let stroke = Stroke::new(1.25, color);
         for [a, b] in segments {
+            let mid = (a + b) * 0.5;
+            if fog.is_some_and(|fog| !fog.shows_border(viewer, player, mid.x, mid.y)) {
+                continue;
+            }
             painter.line_segment(
                 [grid_to_minimap(center, a), grid_to_minimap(center, b)],
                 stroke,

@@ -1,6 +1,6 @@
 //! Headless runs of `SimRuntime` for the CLI tools and their tests.
 
-use shared::{StampedCommand, WorldSnapshot};
+use shared::{SkirmishSetup, StampedCommand, WorldSnapshot};
 use sim::SimRuntime;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -13,6 +13,10 @@ pub struct ReplayCheckpoint {
 pub struct ReplayFile {
     pub seed: u64,
     pub tick_rate: u32,
+    /// Map and computer opponents. Replays recorded before opponents existed
+    /// leave it out and get the original skirmish.
+    #[serde(default)]
+    pub setup: SkirmishSetup,
     pub commands: Vec<StampedCommand>,
     pub checkpoints: Vec<ReplayCheckpoint>,
 }
@@ -22,10 +26,7 @@ pub struct SimulationRecord {
     pub checkpoints: Vec<ReplayCheckpoint>,
 }
 
-/// Bootstrap a skirmish, enqueue every command, and step through `final_tick`.
-///
-/// `checkpoint_ticks` are recorded after the step that lands on that tick.
-/// A tick of 0 captures the world before any step.
+/// [`simulate_skirmish`] for the original skirmish, with no computer opponents.
 pub fn simulate(
     tick_rate: u32,
     seed: u64,
@@ -33,8 +34,30 @@ pub fn simulate(
     final_tick: u64,
     checkpoint_ticks: &[u64],
 ) -> Result<SimulationRecord, String> {
-    let mut runtime = SimRuntime::init(tick_rate, seed);
-    runtime.bootstrap_skirmish();
+    simulate_skirmish(
+        tick_rate,
+        seed,
+        &SkirmishSetup::default(),
+        commands,
+        final_tick,
+        checkpoint_ticks,
+    )
+}
+
+/// Start a skirmish from `setup`, enqueue every command, and step through
+/// `final_tick`. Computer opponents play as the run goes.
+///
+/// `checkpoint_ticks` are recorded after the step that lands on that tick.
+/// A tick of 0 captures the world before any step.
+pub fn simulate_skirmish(
+    tick_rate: u32,
+    seed: u64,
+    setup: &SkirmishSetup,
+    commands: Vec<StampedCommand>,
+    final_tick: u64,
+    checkpoint_ticks: &[u64],
+) -> Result<SimulationRecord, String> {
+    let (mut runtime, _) = SimRuntime::start_skirmish(tick_rate, seed, setup);
     runtime.enqueue_commands(commands);
 
     let mut checkpoints = Vec::new();
@@ -99,9 +122,10 @@ pub fn validate_replay(replay: &ReplayFile) -> Result<(), String> {
         .iter()
         .map(|checkpoint| checkpoint.tick)
         .collect();
-    let record = simulate(
+    let record = simulate_skirmish(
         replay.tick_rate,
         replay.seed,
+        &replay.setup,
         replay.commands.clone(),
         final_tick,
         &ticks,
@@ -136,7 +160,7 @@ pub fn validate_replay(replay: &ReplayFile) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{EntityId, GameCommand, PlayerId, StampedCommand};
+    use shared::{AiDifficulty, EntityId, GameCommand, PlayerId, StampedCommand};
 
     fn sample_commands() -> Vec<StampedCommand> {
         vec![StampedCommand::new(
@@ -165,6 +189,7 @@ mod tests {
         let replay = ReplayFile {
             seed: 12345,
             tick_rate: 20,
+            setup: SkirmishSetup::default(),
             commands,
             checkpoints: first.checkpoints.clone(),
         };
@@ -181,6 +206,7 @@ mod tests {
         let replay = ReplayFile {
             seed: 1,
             tick_rate: 20,
+            setup: SkirmishSetup::default(),
             commands: Vec::new(),
             checkpoints: Vec::new(),
         };
@@ -194,12 +220,36 @@ mod tests {
         let replay = ReplayFile {
             seed: 99,
             tick_rate: 20,
+            setup: SkirmishSetup::default(),
             commands,
             checkpoints: record.checkpoints,
         };
         let text = ron::ser::to_string_pretty(&replay, ron::ser::PrettyConfig::default()).unwrap();
         let parsed: ReplayFile = ron::from_str(&text).unwrap();
         validate_replay(&parsed).unwrap();
+    }
+
+    #[test]
+    fn replay_against_computer_opponents_roundtrips() {
+        let setup = SkirmishSetup::against_ai(3, AiDifficulty::Hard);
+        let commands = sample_commands();
+        let record = simulate_skirmish(20, 99, &setup, commands.clone(), 400, &[200, 400]).unwrap();
+        let replay = ReplayFile {
+            seed: 99,
+            tick_rate: 20,
+            setup,
+            commands,
+            checkpoints: record.checkpoints,
+        };
+        let text = ron::ser::to_string_pretty(&replay, ron::ser::PrettyConfig::default()).unwrap();
+        let parsed: ReplayFile = ron::from_str(&text).unwrap();
+        assert_eq!(parsed.setup, setup);
+        validate_replay(&parsed).unwrap();
+
+        // The opponents are part of the match: without them the hashes differ.
+        let mut alone = parsed.clone();
+        alone.setup = SkirmishSetup::default();
+        assert!(validate_replay(&alone).is_err());
     }
 
     #[test]

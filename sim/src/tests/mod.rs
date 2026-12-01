@@ -1,5 +1,6 @@
 //! Tests module
 
+mod ai;
 mod command_ordering;
 mod determinism;
 mod economy;

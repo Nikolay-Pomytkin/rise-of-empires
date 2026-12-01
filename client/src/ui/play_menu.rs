@@ -41,7 +41,10 @@ pub fn ui_play_menu(mut contexts: EguiContexts, mut next_state: ResMut<NextState
                             next_state.set(GameState::GameSetup);
                         }
                         ui.add_space(6.0);
-                        caption(ui, "Select an empire and leader to forge your destiny");
+                        caption(
+                            ui,
+                            "Choose an empire, a leader, and the rivals you will face",
+                        );
                         ui.add_space(22.0);
 
                         // TODO: load game screen.

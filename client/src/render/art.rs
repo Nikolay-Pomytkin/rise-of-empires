@@ -277,8 +277,30 @@ pub fn building_art(building: BuildingType) -> &'static str {
 }
 
 /// Team colour index for an owner: player 1 is team 0, player 2 is team 1.
+///
+/// Sprites exist for as many teams as the art manifest lists; a player past
+/// the last one is drawn in the last team's sprites.
 pub fn team_index(owner: Option<PlayerId>) -> usize {
     owner.map_or(0, |player| usize::from(player.0.saturating_sub(1)))
+}
+
+/// A colour for each of the eight players in a full match, for minimap dots,
+/// HUD swatches, and units that have no sprite yet. The first two are
+/// brighter versions of the sprite team colours, so they read on grass.
+pub const TEAM_RGB: [[u8; 3]; 8] = [
+    [92, 146, 240],  // blue
+    [232, 88, 70],   // red
+    [240, 204, 84],  // yellow
+    [176, 118, 236], // purple
+    [72, 204, 206],  // teal
+    [244, 152, 62],  // orange
+    [242, 136, 190], // pink
+    [226, 226, 214], // white
+];
+
+/// The team colour of an owner, as sRGB bytes.
+pub fn team_rgb(owner: Option<PlayerId>) -> [u8; 3] {
+    TEAM_RGB[team_index(owner).min(TEAM_RGB.len() - 1)]
 }
 
 fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {

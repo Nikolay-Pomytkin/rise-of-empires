@@ -42,6 +42,12 @@ pub mod palette {
 
 use palette::*;
 
+/// The team colour of an owner, for dots and swatches.
+pub fn team_color(owner: Option<shared::PlayerId>) -> Color32 {
+    let [r, g, b] = crate::render::team_rgb(owner);
+    Color32::from_rgb(r, g, b)
+}
+
 const DISPLAY_FONT: &str = "display";
 
 fn display_family() -> FontFamily {
