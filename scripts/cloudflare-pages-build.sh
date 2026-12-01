@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Cloudflare Pages git build. The dashboard build command cannot be set from
-# the repo; point it at this script. Output is client/dist.
+# the repo; point it at this script. Output is client/dist: the landing page
+# at /, the web game at /play/ (see scripts/build-site.sh).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,5 +19,4 @@ if ! command -v trunk >/dev/null 2>&1; then
   cargo install trunk --locked
 fi
 
-cd client
-trunk build --release
+bash scripts/build-site.sh

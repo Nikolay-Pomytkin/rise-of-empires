@@ -80,22 +80,27 @@ jobs:
           restore-keys: |
             wasm-cargo-
 
-      - name: Build Bevy WASM client
-        working-directory: client
-        run: trunk build --release
+      - name: Build the website (landing page and WASM game)
+        run: bash scripts/build-site.sh
 
       - name: Build sim wasm-bindgen exports
         run: cargo rustc -p sim --target wasm32-unknown-unknown --release --features wasm_api --crate-type cdylib
 
-      - name: Validate browser bundle
+      - name: Validate the website
         run: |
           test -s client/dist/index.html
           grep -q "Rise RTS" client/dist/index.html
-          if grep -qi pixi client/dist/index.html; then
+          grep -q 'href="play/"' client/dist/index.html
+          test -s client/dist/play/index.html
+          grep -q "/play/client-" client/dist/play/index.html
+          if grep -qi pixi client/dist/play/index.html; then
             echo "Pixi markup is still in the browser bundle"
             exit 1
           fi
-          wasm=$(find client/dist -name '*.wasm' -print -quit)
+          # Images the landing page borrows from the game build.
+          test -s client/dist/play/assets/fonts/Cinzel.ttf
+          test -s client/dist/play/assets/sprites/portraits/citizen_blue.png
+          wasm=$(find client/dist/play -name '*.wasm' -print -quit)
           test -n "$wasm"
           size=$(stat -c%s "$wasm")
           echo "Bevy wasm artifact: $wasm ($size bytes)"

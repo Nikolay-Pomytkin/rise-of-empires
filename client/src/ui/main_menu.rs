@@ -76,6 +76,19 @@ pub fn ui_main_menu(
                         .on_hover_text("Coming soon");
                     theme::atlas_button(ui, "Options", BUTTON_SIZE, false)
                         .on_hover_text("Coming soon");
+                    // In the browser there is nothing to exit to; offer the
+                    // desktop app instead.
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        let _ = &exit;
+                        if theme::atlas_button(ui, "Desktop App", BUTTON_SIZE, true)
+                            .on_hover_text("Download Rise of Empires for Windows or macOS")
+                            .clicked()
+                        {
+                            open_downloads();
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
                     if theme::atlas_button(ui, "Exit", BUTTON_SIZE, true).clicked() {
                         exit.write(AppExit::Success);
                     }
@@ -93,6 +106,15 @@ pub fn ui_main_menu(
         egui::FontId::proportional(11.0),
         palette::PARCHMENT_DIM.gamma_multiply(0.7),
     );
+}
+
+/// Open the website's download section in a new tab. The web game is served
+/// from `/play/`, so the landing page is one level up.
+#[cfg(target_arch = "wasm32")]
+fn open_downloads() {
+    if let Some(window) = web_sys::window() {
+        let _ = window.open_with_url_and_target("../#download", "_blank");
+    }
 }
 
 /// "RISE of EMPIRES" with a soft drop shadow.

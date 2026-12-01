@@ -24,13 +24,15 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - Faster native iteration: `cargo run -p client --features dev` (never for release or WASM)
 - Browser: `cd client && trunk serve`
 - Production WASM: `cd client && trunk build --release` → `client/dist/`
+- Website (landing page at `/`, game at `/play/`): `bash scripts/build-site.sh` → `client/dist/`. This is what Cloudflare Pages deploys.
+- Desktop release build: `cargo build -p client --profile native-release`; packaging and publishing run in `.github/workflows/release.yml` on a `v*` tag (`scripts/release.sh`).
 - Headless: `cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron]`
 - Replay: `cargo run -p tools --bin replay_runner -- <replay.ron>`
 
 ## Testing
 
 - `cargo test --workspace`
-- CI also runs `cargo fmt --all -- --check`, `cargo build -p client`, `trunk build --release`, and checks that `client/dist` contains the Bevy wasm artifact.
+- CI also runs `cargo fmt --all -- --check`, `cargo build -p client`, and `scripts/build-site.sh`, and checks the landing page and that `client/dist/play` contains the Bevy wasm artifact.
 
 ## Best practices
 
@@ -51,5 +53,6 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
   - Its components in `spawn_building` (`sim/src/systems/production.rs`).
   - A model in `tools/art/blender/models.py`. Then re-run the art pipeline and map the sprite in `client/src/render/art.rs` (`ArtAssets::for_entity`).
 - **New techs**: `assets/data/techs.roe`.
+- **New leaders**: a `LeaderDef` in `assets/data/empires/*.roe` and a look in `tools/art/blender/leaders.py`, then re-run the art pipeline. A client test checks that every leader has a portrait.
 - **Maps**: generation lives in `shared/src/map.rs` (`MapKind`, `GameMap::generate`) and must stay deterministic: integer hashing and basic float arithmetic only, no `sin`/`exp`/`powf`. The sim owns the map as the `WorldMap` resource and includes its digest in the state hash. The client reads it once per match through `SimRuntime::map()` and builds terrain meshes from it (`client/src/render/terrain.rs`); it is not sent in snapshots.
 - **New sim state**: add it to `WorldSnapshot::compute_hash` (rendered state) or `hidden_state_digest` in `sim/src/systems/snapshot.rs` (everything else), then regenerate the checkpoint hashes in `assets/replays/`.
