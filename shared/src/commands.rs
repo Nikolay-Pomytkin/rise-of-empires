@@ -31,6 +31,16 @@ pub enum BuildingType {
     Library,
 }
 
+/// Where a building sends the units it trains.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum RallyPoint {
+    /// Walk to this spot on the map.
+    Ground { x: f32, z: f32 },
+    /// One of the player's buildings: citizens work in it (or help build it)
+    /// if they can; other units walk to it.
+    Building(EntityId),
+}
+
 /// A game command representing a player action
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GameCommand {
@@ -71,6 +81,13 @@ pub enum GameCommand {
     CancelProduction {
         building: EntityId,
         queue_index: usize,
+    },
+
+    /// Set (or, with `None`, clear) where a building sends the units it
+    /// trains.
+    SetRally {
+        building: EntityId,
+        rally: Option<RallyPoint>,
     },
 
     /// Stop current action for entities

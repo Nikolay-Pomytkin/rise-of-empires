@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, Claim, EntityId, PlayerId, ResourceType, Territory, UnitType,
+    BuildingDef, BuildingType, Claim, EntityId, PlayerId, RallyPoint, ResourceType, Territory,
+    UnitType,
 };
 
 use crate::components::*;
@@ -441,5 +442,96 @@ mod tests {
         assert_eq!(free_slot(used.get(&EntityId::new(7)), 3), Some(1));
         assert_eq!(free_slot(used.get(&EntityId::new(8)), 3), Some(0));
         assert_eq!(free_slot(Some(&vec![0, 1]), 2), None);
+    }
+}
+
+/// Send units trained at a building with a rally point on their way: to the
+/// ground spot, or to the rally building, where citizens take a free work
+/// slot (or help build it) and anyone else waits in front of it.
+#[allow(clippy::type_complexity)]
+pub fn rally_system(
+    mut commands: Commands,
+    sim_world: Res<SimWorld>,
+    game_data: Res<GameData>,
+    map: Res<WorldMap>,
+    mut rallying: Query<(
+        Entity,
+        &SimEntity,
+        &Owner,
+        &SimPosition,
+        &Rallying,
+        Option<&mut CitizenTask>,
+    )>,
+    others: Query<&CitizenTask, Without<Rallying>>,
+    buildings: Query<(&Owner, &SimPosition, &Building, Has<UnderConstruction>)>,
+    nodes: Query<(&SimPosition, &ResourceNode)>,
+) {
+    if rallying.is_empty() {
+        return;
+    }
+    let node_list: Vec<(f32, f32, ResourceType)> = nodes
+        .iter()
+        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
+        .collect();
+    let mut used = occupied_slots(others.iter());
+    // Oldest first, so slots go the same way every run.
+    let mut order: Vec<(EntityId, Entity)> = rallying
+        .iter()
+        .map(|(entity, sim_entity, ..)| (sim_entity.id, entity))
+        .collect();
+    order.sort_by_key(|(id, _)| *id);
+
+    for (_, entity) in order {
+        let Ok((_, _, owner, at, rallying, task)) = rallying.get_mut(entity) else {
+            continue;
+        };
+        let rally = rallying.0;
+        let at = (at.x, at.z);
+        commands.entity(entity).remove::<Rallying>();
+        let target = match rally {
+            RallyPoint::Ground { x, z } => {
+                commands.entity(entity).insert(MoveTarget::new(x, z));
+                continue;
+            }
+            RallyPoint::Building(id) => id,
+        };
+        let Some((pos, building, site)) = sim_world
+            .get_bevy_entity(target)
+            .and_then(|e| buildings.get(e).ok())
+            .filter(|(o, ..)| o.player_id == owner.player_id)
+            .map(|(_, pos, building, site)| ((pos.x, pos.z), building, site))
+        else {
+            continue; // the rally building is gone: stay put
+        };
+        let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+            continue;
+        };
+        if let Some(mut task) = task {
+            if site {
+                assign_build(&mut task, target, pos, def.footprint, at);
+                continue;
+            }
+            if let Some(work) = def.work {
+                if let Some(slot) = free_slot(used.get(&target), work.slots) {
+                    used.entry(target).or_default().push(slot);
+                    let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                    *task = CitizenTask {
+                        task: Task::Work {
+                            building: target,
+                            slot,
+                        },
+                        goal,
+                        facing,
+                        arrived: false,
+                    };
+                    continue;
+                }
+            }
+        }
+        // No job there: wait just in front of it.
+        let reach = def.footprint as f32 / 2.0 + 0.8;
+        commands
+            .entity(entity)
+            .insert(MoveTarget::new(pos.0 - reach, pos.1 - reach));
     }
 }
