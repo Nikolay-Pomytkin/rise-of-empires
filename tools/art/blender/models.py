@@ -14,8 +14,10 @@ from kit import (
     empty,
     lumpy,
     paint,
+    ring,
     roof_gable,
     roof_hip,
+    roof_pagoda,
     sphere,
 )
 
@@ -53,6 +55,16 @@ def M():
         "soil": paint("soil", (0.42, 0.3, 0.19), (0.28, 0.19, 0.12), scale=9),
         "wheat": paint("wheat", (0.9, 0.76, 0.38), (0.66, 0.5, 0.2), scale=16),
         "copper": paint("copper", (0.4, 0.66, 0.56), (0.24, 0.44, 0.38), scale=6, roughness=0.5),
+        "indigo": paint("indigo", (0.22, 0.25, 0.4), (0.13, 0.15, 0.26)),
+        "marble": paint("marble", (0.93, 0.91, 0.86), (0.76, 0.74, 0.7), scale=5),
+        "lacquer": paint("lacquer", (0.66, 0.15, 0.1), (0.44, 0.08, 0.06), scale=5, roughness=0.45),
+        "tile_dark": paint("tile_dark", (0.3, 0.33, 0.38), (0.19, 0.21, 0.25), scale=6),
+        "bamboo": paint("bamboo", (0.72, 0.66, 0.38), (0.52, 0.46, 0.24), scale=14),
+        "paper": paint("paper", (0.94, 0.91, 0.82), (0.8, 0.76, 0.66), scale=8),
+        "olive": paint("olive", (0.48, 0.56, 0.36), (0.3, 0.38, 0.22), scale=5),
+        "water": paint("water", (0.36, 0.56, 0.58), (0.22, 0.38, 0.42), scale=4, roughness=0.2),
+        "rice": paint("rice", (0.5, 0.72, 0.3), (0.3, 0.5, 0.18), scale=10),
+        "thatch": paint("thatch", (0.72, 0.6, 0.34), (0.5, 0.4, 0.2), scale=16),
     }
 
 
@@ -79,8 +91,9 @@ class Citizen:
     HIP_Z = 0.5
     SHOULDER_Z = 0.93
 
-    def __init__(self):
+    def __init__(self, culture="european"):
         m = M()
+        self.culture = culture
         self.root = empty("citizen")
         self.body = empty("body", parent=self.root)
         b = self.body
@@ -97,16 +110,28 @@ class Citizen:
         sphere(0.115, (0.0, 0, 1.13), m["skin"], scale=(1.0, 0.95, 1.05), parent=b)
         sphere(0.12, (-0.02, 0, 1.165), m["hair"], scale=(1.0, 1.02, 0.72), parent=b)
         sphere(0.025, (0.115, 0, 1.12), m["skin"], parent=b)  # nose
-        # Straw hat: wide brim plus crown, an easy-to-read silhouette.
-        cylinder(0.2, 0.025, (0, 0, 1.215), m["straw"], verts=16, parent=b)
-        cylinder(0.11, 0.09, (0, 0, 1.27), m["straw"], verts=16, radius_top=0.07, parent=b)
-        cylinder(0.112, 0.025, (0, 0, 1.24), m["team"], verts=16, parent=b)  # hat band
+        if culture == "mediterranean":
+            # Bare head with a team headband, a longer tunic and a short cloak.
+            ring(0.118, 0.014, (0, 0, 1.18), m["team"], parent=b)
+            cylinder(0.24, 0.16, (0, 0, 0.43), m["team"], radius_top=0.2, parent=b)
+            sphere(0.17, (-0.08, 0, 0.88), m["sack"], scale=(0.55, 1.25, 0.9), parent=b)
+            sphere(0.025, (0.1, 0.13, 0.98), m["gold"], parent=b)  # brooch
+        elif culture == "asian":
+            # Wide conical straw hat with a team band, an easy silhouette.
+            cylinder(0.27, 0.13, (0, 0, 1.27), m["straw"], verts=20, radius_top=0.02, parent=b)
+            cylinder(0.2, 0.02, (0, 0, 1.245), m["team"], verts=20, radius_top=0.19, parent=b)
+        else:
+            # Straw hat: wide brim plus crown, an easy-to-read silhouette.
+            cylinder(0.2, 0.025, (0, 0, 1.215), m["straw"], verts=16, parent=b)
+            cylinder(0.11, 0.09, (0, 0, 1.27), m["straw"], verts=16, radius_top=0.07, parent=b)
+            cylinder(0.112, 0.025, (0, 0, 1.24), m["team"], verts=16, parent=b)  # hat band
 
         # Legs (pivot at the hip)
         self.legs = []
         for side in (-1, 1):
             pivot = empty(f"hip{side}", (0, 0.085 * side, self.HIP_Z), parent=self.root)
-            cylinder(0.06, 0.44, (0, 0, -0.22), m["trousers"], parent=pivot)
+            trousers = m["indigo"] if culture == "asian" else m["trousers"]
+            cylinder(0.06, 0.44, (0, 0, -0.22), trousers, parent=pivot)
             box((0.17, 0.085, 0.075), (0.03, 0, -0.45), m["leather"], parent=pivot)
             self.legs.append(pivot)
 
@@ -465,4 +490,261 @@ def scaffold(footprint):
         box((0.7, 0.12, 0.05), (h - 0.3, -h - 0.25, 0.03 + k * 0.05), m["wood"])
     for (dx, dy) in ((0.0, 0.0), (0.16, 0.05), (0.07, -0.13)):
         box((0.14, 0.12, 0.11), (-h + 0.25 + dx, -h - 0.25 + dy, 0.06), m["cut_stone"])
+
+
+# Cultures --------------------------------------------------------------------
+#
+# Each building comes in three looks. The functions above are European
+# (timber framing, tiled roofs). Mediterranean is pale stone, columns and low
+# terracotta roofs; Asian is lacquered timber on stone platforms under curved
+# roofs with upturned eaves.
+
+
+def _columns(m, xs, y, height, z0=0.2, radius=0.07, mat="marble"):
+    for x in xs:
+        cylinder(radius, height, (x, y, z0 + height / 2), m[mat], verts=12)
+        box((radius * 2.6, radius * 2.6, 0.06), (x, y, z0 + height + 0.03), m["stone"])
+
+
+def _nobori(m, x, y, height=1.4):
+    """A tall, narrow vertical banner on a pole."""
+    cylinder(0.02, height, (x, y, height / 2), m["bamboo"], verts=8)
+    box((0.03, 0.16, height * 0.55), (x, y + 0.09, height * 0.62), m["team"])
+    box((0.02, 0.2, 0.02), (x, y + 0.09, height * 0.9), m["bamboo"])
+
+
+def town_center_mediterranean():
+    m = M()
+    dirt_patch(2.0, 2.0, seed=31)
+    box((3.0, 3.0, 0.24), (0, 0, 0.12), m["stone"])
+    box((1.2, 0.36, 0.12), (0, -1.6, 0.06), m["stone"])
+    box((2.5, 2.0, 1.1), (0, 0.25, 0.79), m["marble"])
+    roof_hip(2.5, 2.0, 0.38, (0, 0.25, 1.34), m["roof_tile"], overhang=0.16, ridge=0.6)
+    box((1.5, 1.2, 0.55), (0.1, 0.4, 1.7), m["marble"])
+    roof_hip(1.5, 1.2, 0.3, (0.1, 0.4, 1.98), m["roof_tile"], overhang=0.12, ridge=0.4)
+    # Colonnade along the front.
+    _columns(m, [-1.05, -0.63, -0.21, 0.21, 0.63, 1.05], -1.0, 1.0)
+    box((2.5, 0.34, 0.14), (0, -0.95, 1.31), m["marble"])
+    box((2.6, 0.5, 0.08), (0, -0.88, 1.42), m["roof_tile"])
+    box((0.5, 0.06, 0.75), (0, -0.76, 0.6), m["door"])
+    for x in (-0.6, 0.6):
+        box((0.22, 0.04, 0.6), (x, -0.77, 0.78), m["team"])
+    for y in (-0.2, 0.6):
+        box((0.06, 0.22, 0.42), (-1.26, y, 0.86), m["window"])
+    cylinder(0.02, 0.8, (0.1, 0.4, 2.55), m["wood"], verts=8)
+    box((0.04, 0.42, 0.26), (0.1, 0.62, 2.8), m["team"])
+
+
+def town_center_asian():
+    m = M()
+    dirt_patch(2.0, 2.0, seed=32)
+    box((3.1, 3.1, 0.3), (0, 0, 0.15), m["stone"])
+    box((1.0, 0.4, 0.15), (0, -1.7, 0.08), m["stone"])
+    box((2.2, 1.8, 0.9), (0, 0.1, 0.75), m["paper"])
+    for x in (-1.1, -0.37, 0.37, 1.1):
+        for y in (-0.8, 1.0):
+            cylinder(0.065, 0.95, (x, y, 0.77), m["lacquer"], verts=10)
+    for y in (-0.35, 0.4):
+        cylinder(0.065, 0.95, (-1.1, y, 0.77), m["lacquer"], verts=10)
+    box((0.6, 0.05, 0.7), (0, -0.82, 0.65), m["door"])
+    roof_pagoda(2.4, 2.0, 0.55, (0, 0.1, 1.2), m["tile_dark"], overhang=0.35, flare=0.24, ridge=0.5)
+    box((1.4, 1.1, 0.55), (0, 0.1, 1.75), m["wood"])
+    for x in (-0.7, 0.7):
+        cylinder(0.05, 0.6, (x, -0.45, 1.75), m["lacquer"], verts=8)
+    roof_pagoda(1.5, 1.2, 0.5, (0, 0.1, 2.02), m["tile_dark"], overhang=0.3, flare=0.2, ridge=0.35)
+    for x in (-0.35, 0.35):
+        sphere(0.05, (x, 0.1, 2.52), m["gold"])
+    _nobori(m, -1.4, -1.4, 1.7)
+    _nobori(m, 1.4, -1.4, 1.7)
+
+
+def barracks_mediterranean():
+    m = M()
+    dirt_patch(1.5, 1.4, seed=33)
+    box((2.6, 1.9, 0.18), (0, 0, 0.09), m["stone"])
+    box((2.3, 1.5, 0.95), (0, 0.05, 0.65), m["dark_stone"])
+    roof_gable(2.3, 1.5, 0.42, (0, 0.05, 1.12), m["roof_tile"], overhang=0.14)
+    box((0.55, 0.07, 0.75), (0, -0.72, 0.55), m["door"])
+    box((0.75, 0.1, 0.14), (0, -0.74, 0.96), m["marble"])
+    # A row of team-coloured shields on the front wall.
+    for x in (-0.85, -0.55, 0.55, 0.85):
+        box((0.2, 0.05, 0.3), (x, -0.73, 0.72), m["team"])
+        sphere(0.035, (x, -0.77, 0.72), m["gold"])
+    # The standard.
+    cylinder(0.025, 1.6, (1.25, -1.0, 0.8), m["wood"], verts=8)
+    box((0.04, 0.34, 0.3), (1.25, -1.0, 1.3), m["team"])
+    sphere(0.06, (1.25, -1.0, 1.65), m["gold"])
+    for k in range(4):
+        cylinder(0.014, 1.0, (-1.3, -0.5 + k * 0.15, 0.55), m["wood"], verts=6)
+        cylinder(0.03, 0.09, (-1.3, -0.5 + k * 0.15, 1.08), m["metal"], verts=6, radius_top=0.0)
+
+
+def barracks_asian():
+    m = M()
+    dirt_patch(1.5, 1.4, seed=34)
+    box((2.6, 1.9, 0.24), (0, 0, 0.12), m["stone"])
+    box((2.2, 1.4, 0.7), (0, 0.05, 0.59), m["wood"])
+    for x in (-1.1, -0.37, 0.37, 1.1):
+        cylinder(0.055, 0.74, (x, -0.66, 0.6), m["lacquer"], verts=10)
+    box((0.7, 0.05, 0.55), (0, -0.67, 0.52), m["paper"])
+    roof_pagoda(2.2, 1.4, 0.45, (0, 0.05, 0.95), m["tile_dark"], overhang=0.3, flare=0.2, ridge=0.6)
+    for k in range(4):
+        cylinder(0.014, 1.1, (-1.32, -0.45 + k * 0.15, 0.55), m["bamboo"], verts=6)
+        box((0.02, 0.03, 0.14), (-1.32, -0.45 + k * 0.15, 1.13), m["metal"])
+    _nobori(m, 1.25, -1.0)
+    _nobori(m, -0.9, -1.05)
+
+
+def farm_mediterranean():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=35)
+    box((1.9, 1.9, 0.04), (0, 0, 0.02), m["soil"])
+    for i in range(6):
+        row = box((1.5, 0.15, 0.16), (0.05, -0.72 + i * 0.29, 0.11), m["wheat"])
+        lumpy(row, strength=0.04, size=0.12, seed=40 + i)
+    # Low dry-stone walls on three sides.
+    for x in (-0.95, 0.95):
+        wall = box((0.12, 1.9, 0.22), (x, 0, 0.11), m["rock"])
+        lumpy(wall, strength=0.03, size=0.1, seed=7)
+    wall = box((1.9, 0.12, 0.22), (0, 0.95, 0.11), m["rock"])
+    lumpy(wall, strength=0.03, size=0.1, seed=8)
+    # An olive tree and an amphora.
+    cylinder(0.05, 0.5, (0.65, 0.65, 0.25), m["bark"], verts=8)
+    canopy = sphere(0.3, (0.65, 0.65, 0.62), m["olive"], scale=(1.1, 1.1, 0.7), subdiv=3)
+    lumpy(canopy, strength=0.08, size=0.2, seed=3)
+    cylinder(0.08, 0.26, (-0.7, 0.7, 0.13), m["roof_tile"], verts=12, radius_top=0.04)
+    _pennant(m, -0.92, -0.92, 0.9)
+
+
+def farm_asian():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=36)
+    box((1.9, 1.9, 0.06), (0, 0, 0.03), m["soil"])
+    box((1.6, 1.6, 0.02), (0, 0, 0.07), m["water"])
+    # Rice in tidy rows, standing in the flooded paddy.
+    for i in range(6):
+        for j in range(6):
+            sphere(0.06, (-0.62 + i * 0.25, -0.62 + j * 0.25, 0.12), m["rice"], scale=(1, 1, 1.6))
+    # A small thatched shelter in the back corner.
+    for x in (0.55, 0.9):
+        for y in (0.55, 0.9):
+            cylinder(0.02, 0.4, (x, y, 0.2), m["bamboo"], verts=6)
+    roof_pagoda(0.4, 0.4, 0.18, (0.72, 0.72, 0.4), m["thatch"], overhang=0.08, flare=0.04, ridge=0.1)
+    _nobori(m, -0.92, -0.92, 1.0)
+
+
+def lumber_camp_mediterranean():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=37)
+    for x in (-0.25, 0.75):
+        for y in (0.05, 0.75):
+            box((0.12, 0.12, 0.66), (x, y, 0.33), m["stone"])
+    roof_gable(1.1, 0.8, 0.22, (0.25, 0.4, 0.66), m["roof_tile"], overhang=0.1)
+    for i in range(3):
+        cylinder(0.08, 0.8, (0.25, 0.25 + i * 0.17, 0.08), m["bark"], verts=10, rot=(0, math.radians(90), 0))
+    for level, count in enumerate((3, 2, 1)):
+        for k in range(count):
+            y = -0.45 + (k - (count - 1) / 2) * 0.19
+            cylinder(0.095, 0.75, (-0.45, y, 0.1 + level * 0.16), m["bark"], verts=10, rot=(math.radians(90), 0, 0))
+    cylinder(0.15, 0.22, (0.4, -0.55, 0.11), m["wood"], verts=12)
+    box((0.12, 0.025, 0.1), (0.42, -0.55, 0.26), m["metal"])
+    cylinder(0.08, 0.26, (-0.75, 0.55, 0.13), m["roof_tile"], verts=12, radius_top=0.04)
+    _pennant(m, 0.85, -0.85)
+
+
+def lumber_camp_asian():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=38)
+    for x in (-0.25, 0.75):
+        for y in (0.05, 0.75):
+            cylinder(0.04, 0.66, (x, y, 0.33), m["bamboo"], verts=8)
+    roof_pagoda(1.0, 0.7, 0.24, (0.25, 0.4, 0.66), m["tile_dark"], overhang=0.14, flare=0.1, ridge=0.25)
+    for level, count in enumerate((3, 2, 1)):
+        for k in range(count):
+            y = -0.45 + (k - (count - 1) / 2) * 0.19
+            cylinder(0.095, 0.75, (-0.45, y, 0.1 + level * 0.16), m["bark"], verts=10, rot=(math.radians(90), 0, 0))
+    # A bundle of bamboo poles leaning on the shed.
+    for k in range(5):
+        cylinder(0.025, 0.9, (0.55 + k * 0.05, -0.1, 0.42), m["bamboo"], verts=6, rot=(math.radians(-15), 0, 0))
+    cylinder(0.15, 0.22, (0.4, -0.6, 0.11), m["wood"], verts=12)
+    _nobori(m, 0.85, -0.85, 1.1)
+
+
+def mine_mediterranean():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=39)
+    mound = sphere(0.75, (0.25, 0.35, 0.0), m["rock"], scale=(1.0, 0.85, 0.75), subdiv=3)
+    lumpy(mound, strength=0.12, size=0.35, seed=6)
+    # A dressed-stone portal with a keystone.
+    for x in (-0.3, 0.3):
+        box((0.14, 0.14, 0.7), (x, -0.25, 0.35), m["marble"])
+    box((0.8, 0.16, 0.14), (0, -0.25, 0.75), m["marble"])
+    box((0.12, 0.17, 0.12), (0, -0.25, 0.86), m["stone"])
+    box((0.46, 0.1, 0.62), (0, -0.2, 0.31), m["window"])
+    for x in (-0.12, 0.12):
+        box((0.025, 0.78, 0.025), (x, -0.62, 0.03), m["metal"])
+    box((0.34, 0.42, 0.2), (0, -0.68, 0.2), m["wood"])
+    for (x, y, z) in ((-0.07, -0.74, 0.34), (0.08, -0.62, 0.34), (0.0, -0.68, 0.43)):
+        box((0.13, 0.12, 0.1), (x, y, z), m["cut_stone"])
+    _pennant(m, 0.55, 0.55, 1.2)
+
+
+def mine_asian():
+    m = M()
+    dirt_patch(1.0, 1.0, seed=40)
+    mound = sphere(0.75, (0.25, 0.35, 0.0), m["rock"], scale=(1.0, 0.85, 0.75), subdiv=3)
+    lumpy(mound, strength=0.12, size=0.35, seed=9)
+    # A lacquered gate frame over the shaft.
+    for x in (-0.32, 0.32):
+        cylinder(0.05, 0.8, (x, -0.28, 0.4), m["lacquer"], verts=10)
+    box((0.95, 0.1, 0.08), (0, -0.28, 0.82), m["lacquer"])
+    box((0.8, 0.08, 0.06), (0, -0.28, 0.68), m["lacquer"])
+    box((0.46, 0.1, 0.62), (0, -0.2, 0.31), m["window"])
+    # Stone lantern.
+    box((0.1, 0.1, 0.3), (-0.65, -0.5, 0.15), m["stone"])
+    box((0.2, 0.2, 0.12), (-0.65, -0.5, 0.36), m["stone"])
+    roof_pagoda(0.16, 0.16, 0.1, (-0.65, -0.5, 0.42), m["stone"], overhang=0.06, flare=0.03, ridge=0.02)
+    box((0.34, 0.42, 0.2), (0, -0.72, 0.2), m["wood"])
+    for (x, y, z) in ((-0.07, -0.78, 0.34), (0.08, -0.66, 0.34)):
+        box((0.13, 0.12, 0.1), (x, y, z), m["cut_stone"])
+    _nobori(m, 0.6, 0.55, 1.3)
+
+
+def library_mediterranean():
+    """A small temple: a stepped base, columns all round, a pedimented roof."""
+    m = M()
+    dirt_patch(1.5, 1.5, seed=41)
+    box((2.6, 2.4, 0.12), (0, 0, 0.06), m["stone"])
+    box((2.4, 2.2, 0.12), (0, 0, 0.18), m["marble"])
+    box((1.5, 1.4, 1.0), (0, 0.1, 0.74), m["marble"])
+    _columns(m, [-0.95, -0.48, 0.0, 0.48, 0.95], -0.95, 1.05, z0=0.24)
+    _columns(m, [-0.95, -0.48, 0.0, 0.48, 0.95], 0.95, 1.05, z0=0.24)
+    _columns(m, [-0.95, 0.95], 0.0, 1.05, z0=0.24)
+    box((2.2, 2.1, 0.16), (0, 0, 1.4), m["marble"])
+    roof_gable(2.2, 2.1, 0.4, (0, 0, 1.48), m["roof_tile"], overhang=0.08)
+    box((0.42, 0.06, 0.66), (0, -0.62, 0.57), m["door"])
+    for x in (-0.48, 0.48):
+        box((0.2, 0.04, 0.55), (x, -0.64, 0.8), m["team"])
+    sphere(0.06, (0, -1.05, 1.82), m["gold"])
+
+
+def library_asian():
+    """A three-tier pagoda on a stone platform."""
+    m = M()
+    dirt_patch(1.5, 1.5, seed=42)
+    box((2.4, 2.4, 0.28), (0, 0, 0.14), m["stone"])
+    box((1.5, 1.5, 0.7), (0, 0, 0.63), m["paper"])
+    for x in (-0.75, 0.75):
+        for y in (-0.75, 0.75):
+            cylinder(0.06, 0.72, (x, y, 0.64), m["lacquer"], verts=10)
+    box((0.42, 0.05, 0.55), (0, -0.77, 0.55), m["door"])
+    roof_pagoda(1.6, 1.6, 0.4, (0, 0, 1.0), m["tile_dark"], overhang=0.32, flare=0.22, ridge=0.05)
+    box((1.1, 1.1, 0.42), (0, 0, 1.3), m["wood"])
+    roof_pagoda(1.2, 1.2, 0.34, (0, 0, 1.52), m["tile_dark"], overhang=0.28, flare=0.18, ridge=0.05)
+    box((0.75, 0.75, 0.36), (0, 0, 1.78), m["wood"])
+    roof_pagoda(0.85, 0.85, 0.3, (0, 0, 1.96), m["tile_dark"], overhang=0.24, flare=0.15, ridge=0.04)
+    cylinder(0.035, 0.5, (0, 0, 2.45), m["gold"], verts=8)
+    for k in range(3):
+        cylinder(0.07 - k * 0.015, 0.03, (0, 0, 2.34 + k * 0.1), m["gold"], verts=10)
+    _nobori(m, -1.0, -1.05, 1.5)
 

@@ -37,6 +37,7 @@ pub fn ui_selection_panel(
     mut selection: ResMut<SelectionState>,
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
+    cultures: Res<crate::game_state::PlayerCultures>,
 ) {
     let selected: Vec<EntitySnapshot> = session
         .current
@@ -54,7 +55,10 @@ pub fn ui_selection_panel(
     let portraits: Vec<Option<egui::TextureId>> = selected
         .iter()
         .map(|entity| {
-            let image = art.as_ref()?.portrait(entity.entity_type, entity.owner)?;
+            let culture = cultures.of(entity.owner);
+            let image = art
+                .as_ref()?
+                .portrait(entity.entity_type, entity.owner, culture)?;
             Some(contexts.add_image(EguiTextureHandle::Strong(image)))
         })
         .collect();

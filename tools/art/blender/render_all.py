@@ -42,6 +42,26 @@ STATIC = {
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
 }
 
+# Cultures. European art uses the plain names above; the others add a suffix:
+# town_center_mediterranean, citizen_asian, ...
+CULTURES = ("mediterranean", "asian")
+for _culture in CULTURES:
+    for _building, _top in (
+        ("town_center", 3.6),
+        ("barracks", 2.2),
+        ("farm", 1.1),
+        ("lumber_camp", 1.2),
+        ("mine", 1.6),
+        ("library", 2.9),
+    ):
+        _, _lo, _hi, _team = STATIC[_building]
+        STATIC[f"{_building}_{_culture}"] = (
+            getattr(models, f"{_building}_{_culture}"),
+            _lo,
+            (_hi[0], _hi[1], _top),
+            _team,
+        )
+
 # Citizen animations: name -> frame count
 CITIZEN_ANIMS = {"idle": 6, "walk": 8, "gather": 8}
 CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
@@ -51,12 +71,12 @@ PORTRAIT_PX = 128
 PORTRAIT_AZIMUTH = 225.0  # the game camera's side, so lighting matches the map
 
 
-def _citizen_bust():
+def _citizen_bust(culture="european"):
     """The map citizen, with a face added. At sprite size the hair cap reads
     fine, but up close it hides the face, so the bust pulls it back and adds
     eyes, brows and a mouth."""
     m = models.M()
-    rig = models.Citizen()
+    rig = models.Citizen(culture)
     for obj in rig.body.children:
         if obj.active_material is m["hair"]:
             obj.location.x -= 0.045
@@ -81,6 +101,25 @@ PORTRAITS = {
     "library": (models.library, (0, 0, 1.05), 3.6, 20, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
 }
+# Culture variants of the building and citizen portraits.
+for _culture in CULTURES:
+    PORTRAITS[f"citizen_{_culture}"] = (
+        lambda c=_culture: _citizen_bust(c),
+        *PORTRAITS["citizen"][1:],
+    )
+    for _building in ("town_center", "barracks", "farm", "lumber_camp", "mine", "library"):
+        _, _target, _size, _elevation, _team = PORTRAITS[_building]
+        _builder = getattr(models, f"{_building}_{_culture}")
+        # Asian roofs stand taller: frame a little more.
+        _grow = 1.15 if _culture == "asian" and _building in ("town_center", "library") else 1.0
+        PORTRAITS[f"{_building}_{_culture}"] = (
+            _builder,
+            (_target[0], _target[1], _target[2] * _grow),
+            _size * _grow,
+            _elevation,
+            _team,
+        )
+
 # One bust per leader in assets/data/empires/*.roe (see leaders.py).
 for _leader in leaders.LEADERS:
     _z, _size = leaders.framing(_leader)
@@ -98,12 +137,13 @@ def render_static(out, name, meta):
     meta[name] = {"anchor": anchor, "size": size, "team": team}
 
 
-def render_citizen(out, meta):
+def render_citizen(out, meta, culture="european"):
+    key = "citizen" if culture == "european" else f"citizen_{culture}"
     scene = kit.reset_scene()
-    rig = models.Citizen()
+    rig = models.Citizen(culture)
     anchor, size = kit.frame_bounds(scene, *CITIZEN_BOUNDS, SUPERSAMPLE, DENSITY)
     scene.eevee.taa_render_samples = 16
-    frames_dir = os.path.join(out, "citizen")
+    frames_dir = os.path.join(out, key)
     os.makedirs(frames_dir, exist_ok=True)
     for anim, count in CITIZEN_ANIMS.items():
         for direction in range(8):
@@ -113,7 +153,7 @@ def render_citizen(out, meta):
                 stem = os.path.join(frames_dir, f"{anim}_{direction}_{frame}")
                 kit.render_to(stem + ".png")
                 kit.render_mask_to(stem + "_mask.png")
-    meta["citizen"] = {
+    meta[key] = {
         "anchor": anchor,
         "size": size,
         "team": True,
@@ -126,7 +166,8 @@ def render_portraits(out, meta, names=None):
     folder = os.path.join(out, "portrait")
     os.makedirs(folder, exist_ok=True)
     # Merge with portraits rendered earlier, so a partial run keeps the rest.
-    info = meta.get("portraits", {}).get("subjects", {})
+    # Drop portraits whose subject no longer exists (removed leaders).
+    info = {k: v for k, v in meta.get("portraits", {}).get("subjects", {}).items() if k in PORTRAITS}
     for name, (builder, target, size, elevation, team) in PORTRAITS.items():
         if names is not None and name not in names:
             continue
@@ -160,10 +201,12 @@ def main():
             started = time.time()
             render_static(out, name, meta)
             print(f"[art] {name}: {time.time() - started:.1f}s", flush=True)
-    if not only or "citizen" in only:
-        started = time.time()
-        render_citizen(out, meta)
-        print(f"[art] citizen: {time.time() - started:.1f}s", flush=True)
+    for culture in ("european", *CULTURES):
+        key = "citizen" if culture == "european" else f"citizen_{culture}"
+        if not only or key in only or "citizens" in only:
+            started = time.time()
+            render_citizen(out, meta, culture)
+            print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
     if not only or "portraits" in only or "leaders" in only:
         started = time.time()
         names = [n for n in PORTRAITS if n.startswith("leader_")] if only == {"leaders"} else None
