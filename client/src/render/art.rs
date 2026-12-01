@@ -211,6 +211,14 @@ impl ArtAssets {
         let team = team_index(owner).min(images.len().checked_sub(1)?);
         Some(images[team].clone())
     }
+
+    /// A leader's portrait (`leader_<id>` in the manifest), if one exists.
+    pub fn leader_portrait(&self, leader: &shared::LeaderId) -> Option<Handle<Image>> {
+        self.portraits
+            .get(&format!("leader_{}", leader.0))?
+            .first()
+            .cloned()
+    }
 }
 
 /// Team colour index for an owner: player 1 is team 0, player 2 is team 1.
@@ -426,6 +434,22 @@ mod tests {
                 std::path::Path::new(&format!("{root}{path}")).exists(),
                 "missing {path}"
             );
+        }
+    }
+
+    #[test]
+    fn every_leader_has_a_portrait() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let empires = sim::load_empire_data();
+        for empire in empires.empires.values() {
+            for leader in &empire.leaders {
+                let name = format!("leader_{}", leader.id.0);
+                assert!(
+                    manifest.portraits.contains_key(&name),
+                    "{} has no portrait; add them to tools/art/blender/leaders.py",
+                    leader.id.0
+                );
+            }
         }
     }
 

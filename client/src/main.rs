@@ -93,20 +93,60 @@ fn configured_plugins() -> bevy::app::PluginGroupBuilder {
     }
 }
 
-/// Where the native game finds its assets.
+/// Where the native game finds its assets, as an absolute path when packaged.
 ///
-/// Bevy looks in `assets/` next to the executable (or in the crate, under
-/// `cargo run`). A macOS app bundle keeps them in `Contents/Resources/assets`
-/// instead, next to `Contents/MacOS/<binary>`.
+/// - A macOS app bundle keeps them in `Contents/Resources/assets`, beside
+///   `Contents/MacOS/<binary>`.
+/// - The Windows zip puts `assets/` next to the executable.
+///
+/// Both resolve from the executable's location, so the game finds its assets
+/// whatever the working directory or environment (Bevy's own fallback for a
+/// relative path changes if `BEVY_ASSET_ROOT` or `CARGO_MANIFEST_DIR` is set).
+/// Under `cargo run` neither exists, and the relative `assets` resolves to the
+/// crate's folder as usual.
 #[cfg(not(target_arch = "wasm32"))]
 fn native_asset_path() -> String {
-    let bundled = std::env::current_exe().ok().and_then(|exe| {
-        let resources = exe.parent()?.parent()?.join("Resources").join("assets");
-        resources.is_dir().then_some(resources)
-    });
-    match bundled {
-        Some(path) => path.to_string_lossy().into_owned(),
-        None => "assets".to_owned(),
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| packaged_asset_dir(&exe))
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "assets".to_owned())
+}
+
+/// The packaged asset folder for an executable at `exe`, if there is one.
+#[cfg(not(target_arch = "wasm32"))]
+fn packaged_asset_dir(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let exe_dir = exe.parent()?;
+    let bundled = exe_dir.parent()?.join("Resources").join("assets");
+    let beside = exe_dir.join("assets");
+    [bundled, beside].into_iter().find(|dir| dir.is_dir())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::packaged_asset_dir;
+
+    #[test]
+    fn finds_assets_beside_the_executable_or_in_the_app_bundle() {
+        let root = std::env::temp_dir().join(format!("roe-assets-{}", std::process::id()));
+        let windows = root.join("Rise of Empires");
+        std::fs::create_dir_all(windows.join("assets")).unwrap();
+        let mac = root.join("Rise of Empires.app").join("Contents");
+        std::fs::create_dir_all(mac.join("MacOS")).unwrap();
+        std::fs::create_dir_all(mac.join("Resources").join("assets")).unwrap();
+
+        let found = packaged_asset_dir(&windows.join("Rise of Empires.exe")).unwrap();
+        assert_eq!(found, windows.join("assets"));
+        assert!(found.is_absolute());
+        let found = packaged_asset_dir(&mac.join("MacOS").join("rise-of-empires")).unwrap();
+        assert_eq!(found, mac.join("Resources").join("assets"));
+        // A development build in target/ has neither: fall back to Bevy's default.
+        assert_eq!(
+            packaged_asset_dir(&root.join("target").join("client")),
+            None
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 

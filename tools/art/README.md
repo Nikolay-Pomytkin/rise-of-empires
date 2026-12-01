@@ -58,6 +58,7 @@ Anchors in `art.roe` give the pixel where the model's ground origin lands, so th
   - soft fades where sand meets grass and water;
   - water depth, as a colour from turquoise shallows to deep blue. The water texture is nearly white so this tint sets its colour.
 - **Portraits**: rendered with a perspective camera, composited over a painted sky, Kuwahara-filtered and vignetted. The citizen bust adds a face the map sprite doesn't need.
+- **Leader portraits** (`blender/leaders.py`): one bust per leader in `assets/data/empires/*.roe`, dressed from a table of skin, hair, beard, clothing and period headwear. They are stylized game portraits, not likenesses. The HUD shows them clipped to a circle, so they're framed tight on the face.
 
 ## Team colours
 
@@ -71,6 +72,8 @@ The models in `blender/models.py` are procedural placeholders built from primiti
 2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder, paint-filter radius, shadow size, ground radius).
 3. Map the entity type to its sprite name in `client/src/render/art.rs` (`ArtAssets::for_entity`).
 4. For a HUD portrait, add it to `PORTRAITS` in `render_all.py` (look-at target, framed size, camera elevation) and map it in `ArtAssets::portrait`.
+
+New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
 
 To use a hand-made or AI-generated model instead (e.g. a GLB from Tripo or Meshy), import it inside its builder with `bpy.ops.import_scene.gltf(filepath=...)`, scale it to tile units, and assign the `team` material to the cloth parts. Animated units need their animation driven per frame, as `Citizen.pose` does now.
 
