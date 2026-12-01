@@ -113,7 +113,7 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
     for hint in [
         "Click a unit or building to select it",
         "Drag to box select · Shift adds to the selection",
-        "Right click to move or gather",
+        "Right click to move, build or work",
     ] {
         ui.label(
             egui::RichText::new(hint)

@@ -21,7 +21,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
-use crate::render::{layer_of, team_index, value_noise, DepthField, TerrainLayer};
+use crate::render::{border_segments, layer_of, team_index, value_noise, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
 /// Width and height of the minimap diamond, in logical pixels.
@@ -161,6 +161,9 @@ pub fn ui_minimap(
             paint_map_layer(&painter, center, texture);
             if let Some(overlay) = fog_overlay {
                 paint_map_layer(&painter, center, overlay);
+            }
+            if let Some(runtime) = session.runtime.as_ref() {
+                paint_borders(&painter, center, runtime.territory());
             }
             if let Some(snapshot) = session.current.as_ref() {
                 paint_entities(&painter, center, snapshot, &selection, fog.as_deref());
@@ -359,6 +362,20 @@ fn paint_entities(
                     );
                 }
             }
+        }
+    }
+}
+
+/// Every player's borders, as thin team-coloured lines.
+fn paint_borders(painter: &egui::Painter, center: Pos2, territory: &shared::Territory) {
+    for (player, segments) in border_segments(territory) {
+        let color = TEAM_COLORS[usize::from(player.0.saturating_sub(1)).min(TEAM_COLORS.len() - 1)];
+        let stroke = Stroke::new(1.25, color);
+        for [a, b] in segments {
+            painter.line_segment(
+                [grid_to_minimap(center, a), grid_to_minimap(center, b)],
+                stroke,
+            );
         }
     }
 }

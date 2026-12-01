@@ -19,9 +19,9 @@ use super::theme::{self, palette};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::session::SimSession;
 
-const TILE: egui::Vec2 = egui::vec2(96.0, 44.0);
+const TILE: egui::Vec2 = egui::vec2(130.0, 44.0);
 const GAP: f32 = 6.0;
-const COLUMNS: usize = 4;
+const COLUMNS: usize = 3;
 /// Inset of the section's contents from its well.
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
