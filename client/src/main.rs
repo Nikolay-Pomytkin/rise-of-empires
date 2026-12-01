@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
 mod camera;
+mod fog;
 mod game_state;
 mod input;
 mod iso;
@@ -40,6 +41,7 @@ fn main() {
             InputPlugin,
             SessionPlugin,
             PresentationPlugin,
+            fog::FogPlugin,
             RenderPlugin,
             UiPlugin,
             SaveLoadPlugin,

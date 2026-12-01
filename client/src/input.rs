@@ -78,7 +78,9 @@ impl SelectionState {
 #[derive(Resource, Default)]
 pub struct BuildingPlacementState {
     pub placing: Option<BuildingType>,
-    pub valid: bool,
+    /// Why the building can't go under the cursor, if it can't (water,
+    /// overlap, cost). Updated every frame by the placement ghost.
+    pub blocked: Option<&'static str>,
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -125,7 +127,8 @@ pub fn handle_pointer(
         });
     }
 
-    if pointer_blocked {
+    // A box drag that started on the map may end over the command bar.
+    if pointer_blocked && !input_state.left_held {
         input_state.left_held = false;
         input_state.dragging = false;
         input_state.drag_start = None;
@@ -135,6 +138,19 @@ pub fn handle_pointer(
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(building) = placement.placing {
             if let Some(grid) = input_state.mouse_grid {
+                // Same rules the sim enforces; a refused site keeps placement
+                // open so the player can pick another spot.
+                let tile = IVec2::new(grid.x.round() as i32, grid.y.round() as i32);
+                if crate::render::placement_problem(
+                    &session,
+                    selection.active_player,
+                    building,
+                    tile,
+                )
+                .is_some()
+                {
+                    return;
+                }
                 session.enqueue(GameCommand::Build {
                     builder: selection
                         .selected
@@ -173,7 +189,9 @@ pub fn handle_pointer(
                     Vec::new()
                 };
                 for (visual, transform) in visuals.iter() {
-                    if !owned(snapshot.as_ref(), visual.sim_id, selection.active_player) {
+                    if !visual.revealed
+                        || !owned(snapshot.as_ref(), visual.sim_id, selection.active_player)
+                    {
                         continue;
                     }
                     if !selectable_kind(snapshot.as_ref(), visual.sim_id) {
@@ -294,7 +312,10 @@ fn pick_closest(
 ) -> Option<EntityId> {
     let mut best: Option<(EntityId, f32)> = None;
     for (visual, transform) in visuals.iter() {
-        if !owned(snapshot, visual.sim_id, player) || !selectable_kind(snapshot, visual.sim_id) {
+        if !visual.revealed
+            || !owned(snapshot, visual.sim_id, player)
+            || !selectable_kind(snapshot, visual.sim_id)
+        {
             continue;
         }
         let Some(distance) = visual.pick_distance(transform.translation.truncate(), world) else {
@@ -315,6 +336,10 @@ fn pick_kind(
 ) -> Option<EntityId> {
     let mut best: Option<(EntityId, f32)> = None;
     for (visual, transform) in visuals.iter() {
+        // Things hidden in the fog can't be targeted.
+        if !visual.revealed {
+            continue;
+        }
         let kind = snapshot
             .and_then(|snapshot| {
                 snapshot

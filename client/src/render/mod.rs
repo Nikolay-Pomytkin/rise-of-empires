@@ -1,15 +1,18 @@
 //! Rendering helpers that do not own simulation state.
 //!
 //! Snapshot sprites live in `presentation`. This module loads the generated
-//! art (see `tools/art/`) and draws the placement ghost.
+//! art (see `tools/art/`), builds the terrain meshes, and draws the
+//! placement ghost.
 
 mod art;
 mod building;
 mod grid;
+mod terrain;
 
 pub use art::*;
 pub use building::*;
 pub use grid::*;
+pub use terrain::*;
 
 use bevy::prelude::*;
 

@@ -54,8 +54,10 @@ pub use world::*;
 pub struct SimPlugin {
     /// Ticks per second (default: 20)
     pub tick_rate: u32,
-    /// RNG seed for determinism (default: 12345)
+    /// RNG seed for determinism (default: 12345). Also seeds the map.
     pub rng_seed: u64,
+    /// Map layout to generate.
+    pub map: shared::MapKind,
 }
 
 impl Default for SimPlugin {
@@ -63,6 +65,7 @@ impl Default for SimPlugin {
         Self {
             tick_rate: 20,
             rng_seed: 12345,
+            map: shared::MapKind::default(),
         }
     }
 }
@@ -81,6 +84,11 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(SimRng::new(self.rng_seed))
             .insert_resource(CommandBuffer::default())
             .insert_resource(SimWorld::default())
+            .insert_resource(WorldMap(shared::GameMap::generate(
+                self.map,
+                self.rng_seed,
+                WORLD_HALF_EXTENT as i32,
+            )))
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(GameData::default())
             .insert_resource(PlayerModifiers::default())

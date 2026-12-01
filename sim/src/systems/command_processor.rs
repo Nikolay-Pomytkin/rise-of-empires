@@ -3,14 +3,23 @@
 //! Processes incoming commands in deterministic order.
 
 use bevy_ecs::prelude::*;
-use shared::{EntityId, GameCommand, PlayerId, UnitType};
+use shared::{check_site, BuildingType, EntityId, GameCommand, Obstacle, PlayerId, UnitType};
 
 use crate::{
     components::*,
     data::GameData,
-    world::{CommandBuffer, SimWorld, WORLD_HALF_EXTENT},
+    systems::spawn_building,
+    world::{CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickScheduler,
 };
+
+/// Buildings and resource nodes, which new buildings may not overlap.
+type Obstacles<'w, 's> = Query<
+    'w,
+    's,
+    (&'static SimPosition, Option<&'static Building>),
+    Or<(With<Building>, With<ResourceNode>)>,
+>;
 
 /// Clamp a commanded position into the world. `None` if it is not a number.
 ///
@@ -42,7 +51,13 @@ pub fn process_commands(
     )>,
     mut buildings: Query<(Entity, &SimEntity, &Owner, &mut ProductionQueue), With<Building>>,
     resource_nodes: Query<(Entity, &SimEntity, &ResourceNode)>,
+    obstacles: Obstacles,
+    map: Res<WorldMap>,
+    mut id_gen: ResMut<EntityIdGenerator>,
 ) {
+    // Buildings placed earlier this tick are spawned through deferred
+    // commands, so the obstacle query can't see them yet.
+    let mut placed_this_tick: Vec<Obstacle> = Vec::new();
     // Advance tick
     tick_scheduler.advance();
     let current_tick = tick_scheduler.tick();
@@ -124,8 +139,23 @@ pub fn process_commands(
                 );
             }
 
-            GameCommand::Build { .. } => {
-                // TODO: Implement building construction
+            GameCommand::Build {
+                builder: _,
+                building_type,
+                tile_x,
+                tile_z,
+            } => {
+                handle_build_command(
+                    &mut commands,
+                    &mut sim_world,
+                    &mut id_gen,
+                    &map,
+                    stamped.player_id,
+                    building_type,
+                    (tile_x, tile_z),
+                    &obstacles,
+                    &mut placed_this_tick,
+                );
             }
 
             GameCommand::ResearchTech { .. } => {
@@ -226,6 +256,52 @@ fn handle_gather_command(
             }
         }
     }
+}
+
+/// Place a building if the site is clear dry land and the player can pay.
+///
+/// Buildings go up instantly for now; the builder is not yet sent to the
+/// site, and construction time is still to come.
+#[allow(clippy::too_many_arguments)]
+fn handle_build_command(
+    commands: &mut Commands,
+    sim_world: &mut SimWorld,
+    id_gen: &mut EntityIdGenerator,
+    map: &WorldMap,
+    player_id: PlayerId,
+    building_type: BuildingType,
+    (tile_x, tile_z): (i32, i32),
+    obstacles: &Obstacles,
+    placed_this_tick: &mut Vec<Obstacle>,
+) {
+    let existing = obstacles.iter().map(|(pos, building)| Obstacle {
+        x: pos.x,
+        z: pos.z,
+        size: building.map_or(1, |b| b.building_type.footprint()),
+    });
+    let all = existing.chain(placed_this_tick.iter().copied());
+    if let Err(problem) = check_site(&map.0, building_type, tile_x, tile_z, all) {
+        bevy_log::debug!(
+            "player {} can't place {building_type:?} at ({tile_x}, {tile_z}): {problem:?}",
+            player_id.0
+        );
+        return;
+    }
+
+    let paid = sim_world
+        .get_player_mut(player_id)
+        .is_some_and(|player| player.spend(&building_type.cost()));
+    if !paid {
+        return;
+    }
+
+    let (x, z) = (tile_x as f32, tile_z as f32);
+    spawn_building(commands, sim_world, id_gen, building_type, player_id, x, z);
+    placed_this_tick.push(Obstacle {
+        x,
+        z,
+        size: building_type.footprint(),
+    });
 }
 
 fn handle_queue_unit_command(

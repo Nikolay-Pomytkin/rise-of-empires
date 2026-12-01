@@ -42,7 +42,7 @@
                 health: 75,
                 attack: 10,
                 defense: 7,
-                speed: 3.2,
+                speed: 5.6,
                 range: 1.0,
                 category: Infantry,
             ),

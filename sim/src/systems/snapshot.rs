@@ -10,7 +10,7 @@ use crate::{
     components::*,
     data::PlayerModifiers,
     rng::SimRng,
-    world::{EntityIdGenerator, SimWorld},
+    world::{EntityIdGenerator, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
 
@@ -36,8 +36,10 @@ fn hidden_state_digest(
     rng: &SimRng,
     id_gen: &EntityIdGenerator,
     modifiers: &PlayerModifiers,
+    map: &WorldMap,
 ) -> u64 {
     let mut h = StateHasher::new();
+    h.u64(map.0.digest());
 
     let mut rows: Vec<_> = hidden.iter().collect();
     rows.sort_by_key(|row| row.0.id);
@@ -128,6 +130,7 @@ pub fn generate_snapshot(
     rng: Res<SimRng>,
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
+    map: Res<WorldMap>,
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
@@ -210,7 +213,7 @@ pub fn generate_snapshot(
     snapshot.entities.sort_by_key(|e| e.id.0);
     snapshot.players.sort_by_key(|p| p.id.0);
 
-    snapshot.sim_digest = hidden_state_digest(&hidden, &sim_world, &rng, &id_gen, &modifiers);
+    snapshot.sim_digest = hidden_state_digest(&hidden, &sim_world, &rng, &id_gen, &modifiers, &map);
 
     snapshot_events.write(SnapshotEvent { snapshot });
 }

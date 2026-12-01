@@ -40,7 +40,7 @@
                 health: 200,
                 attack: 18,
                 defense: 6,
-                speed: 2.0,
+                speed: 3.5,
                 range: 1.0,
                 category: Cavalry,
             ),

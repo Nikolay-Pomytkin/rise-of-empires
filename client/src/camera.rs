@@ -8,6 +8,9 @@ use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
+use bevy::ecs::system::NonSend;
+use bevy_egui::EguiContexts;
+
 use crate::game_state::GameState;
 use crate::presentation::MapExtents;
 
@@ -16,7 +19,16 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(CameraSettings::default())
+            .init_resource::<CameraHome>()
             .add_systems(Startup, setup_camera)
+            // A new match starts with the camera over the home town centre.
+            .add_systems(OnEnter(GameState::MainMenu), reset_camera)
+            .add_systems(OnEnter(GameState::PlayMenu), reset_camera)
+            .add_systems(OnEnter(GameState::GameSetup), reset_camera)
+            .add_systems(
+                OnEnter(GameState::InGame),
+                go_home.after(crate::session::begin_match),
+            )
             .add_systems(
                 Update,
                 (
@@ -41,8 +53,12 @@ pub struct CameraSettings {
     pub min_zoom: f32,
     /// Maximum zoom (furthest - smaller scale)
     pub max_zoom: f32,
-    /// Edge pan margin in pixels
+    /// Width of the screen-edge band that pans the camera, in pixels.
+    /// Panning is slow at the band's inner edge and full speed at the screen edge.
     pub edge_pan_margin: f32,
+    /// Band used while the cursor is over a HUD panel, so panels near the
+    /// screen edge stay clickable.
+    pub edge_pan_margin_over_ui: f32,
     /// Enable edge panning
     pub edge_pan_enabled: bool,
 }
@@ -50,11 +66,12 @@ pub struct CameraSettings {
 impl Default for CameraSettings {
     fn default() -> Self {
         Self {
-            pan_speed: 500.0,
+            pan_speed: 900.0,
             zoom_speed: 0.1,
             min_zoom: 0.5, // Zoomed in
             max_zoom: 3.0, // Zoomed out
-            edge_pan_margin: 20.0,
+            edge_pan_margin: 72.0,
+            edge_pan_margin_over_ui: 6.0,
             edge_pan_enabled: true,
         }
     }
@@ -163,6 +180,7 @@ fn camera_edge_pan(
     windows: Query<&Window>,
     settings: Res<CameraSettings>,
     time: Res<Time>,
+    mut contexts: EguiContexts,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
 ) {
     if !settings.edge_pan_enabled {
@@ -181,31 +199,101 @@ fn camera_edge_pan(
         return;
     };
 
-    let margin = settings.edge_pan_margin;
-    let width = window.width();
-    let height = window.height();
+    let over_ui = contexts
+        .ctx_mut()
+        .is_ok_and(|ctx| ctx.is_pointer_over_area() || ctx.is_using_pointer());
+    let margin = if over_ui {
+        settings.edge_pan_margin_over_ui
+    } else {
+        settings.edge_pan_margin
+    };
 
-    let mut direction = Vec2::ZERO;
-
-    // Check edges
-    if cursor_pos.x < margin {
-        direction.x -= 1.0;
-    } else if cursor_pos.x > width - margin {
-        direction.x += 1.0;
+    let pan = edge_pan_vector(
+        cursor_pos,
+        Vec2::new(window.width(), window.height()),
+        margin,
+    );
+    if pan != Vec2::ZERO {
+        let adjusted_speed = settings.pan_speed * state.zoom;
+        transform.translation.x += pan.x * adjusted_speed * time.delta_secs();
+        transform.translation.y += pan.y * adjusted_speed * time.delta_secs();
     }
+}
 
-    // Note: screen Y is inverted (0 at top)
-    if cursor_pos.y < margin {
-        direction.y += 1.0;
-    } else if cursor_pos.y > height - margin {
-        direction.y -= 1.0;
+/// Pan direction and strength (length 0..=1) for a cursor in the edge band.
+///
+/// Strength ramps from 30% at the band's inner edge to 100% at the screen
+/// edge, so a wide band does not lurch the moment the cursor enters it.
+fn edge_pan_vector(cursor: Vec2, window: Vec2, margin: f32) -> Vec2 {
+    if margin <= 0.0 {
+        return Vec2::ZERO;
     }
+    // Depth into the band: 0 at the inner edge, 1 at the screen edge.
+    let depth = |distance: f32| ((margin - distance) / margin).clamp(0.0, 1.0);
+    let left = depth(cursor.x);
+    let right = depth(window.x - cursor.x);
+    let top = depth(cursor.y);
+    let bottom = depth(window.y - cursor.y);
 
-    if direction != Vec2::ZERO {
-        direction = direction.normalize();
-        let adjusted_speed = settings.pan_speed * 0.5 * state.zoom;
-        transform.translation.x += direction.x * adjusted_speed * time.delta_secs();
-        transform.translation.y += direction.y * adjusted_speed * time.delta_secs();
+    // Screen Y grows downwards; world Y grows upwards.
+    let raw = Vec2::new(right - left, top - bottom);
+    let strength = raw.x.abs().max(raw.y.abs());
+    if strength <= 0.0 {
+        return Vec2::ZERO;
+    }
+    raw.normalize() * (0.3 + 0.7 * strength)
+}
+
+/// Set when a match is torn down: the next match starts with the camera over
+/// the player's home.
+#[derive(Resource, Default)]
+struct CameraHome {
+    pending: bool,
+}
+
+/// Centre the camera on the player's start when a new match begins (not when
+/// resuming from pause, which also enters `InGame`).
+fn go_home(
+    mut home: ResMut<CameraHome>,
+    session: NonSend<crate::session::SimSession>,
+    mut camera: Query<&mut Transform, With<MainCamera>>,
+) {
+    if !home.pending {
+        return;
+    }
+    let Some(runtime) = session.runtime.as_ref() else {
+        return;
+    };
+    let Ok(mut transform) = camera.single_mut() else {
+        return;
+    };
+    // Player 1 starts at the map's first start position.
+    let (x, z) = runtime
+        .map()
+        .starts()
+        .first()
+        .copied()
+        .unwrap_or((0.0, 0.0));
+    let world = crate::iso::grid_to_screen(x, z);
+    transform.translation.x = world.x;
+    transform.translation.y = world.y;
+    home.pending = false;
+}
+
+/// Put the camera back over the map centre at the default zoom.
+fn reset_camera(
+    mut home: ResMut<CameraHome>,
+    mut camera: Query<(&mut Transform, &mut Projection, &mut CameraState), With<MainCamera>>,
+) {
+    home.pending = true;
+    let Ok((mut transform, mut projection, mut state)) = camera.single_mut() else {
+        return;
+    };
+    transform.translation.x = 0.0;
+    transform.translation.y = 0.0;
+    state.zoom = 1.0;
+    if let Projection::Orthographic(ref mut ortho) = *projection {
+        ortho.scale = 1.0;
     }
 }
 
@@ -232,7 +320,9 @@ fn clamp_camera_to_bounds(
 
     let min_x = -extents.half_x + visible_width;
     let max_x = extents.half_x - visible_width;
-    let min_y = -extents.half_y + visible_height;
+    // The command bar covers the bottom of the screen; let the camera go far
+    // enough down that the map's bottom edge clears it.
+    let min_y = -extents.half_y + visible_height - crate::ui::BAR_HEIGHT * state.zoom;
     let max_y = extents.half_y - visible_height;
 
     // Only clamp if the map is larger than the visible area
@@ -241,5 +331,43 @@ fn clamp_camera_to_bounds(
     }
     if max_y > min_y {
         transform.translation.y = transform.translation.y.clamp(min_y, max_y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WINDOW: Vec2 = Vec2::new(1000.0, 800.0);
+
+    #[test]
+    fn edge_pan_is_zero_away_from_edges() {
+        assert_eq!(
+            edge_pan_vector(Vec2::new(500.0, 400.0), WINDOW, 72.0),
+            Vec2::ZERO
+        );
+        assert_eq!(
+            edge_pan_vector(Vec2::new(73.0, 400.0), WINDOW, 72.0),
+            Vec2::ZERO
+        );
+    }
+
+    #[test]
+    fn edge_pan_ramps_towards_the_edge() {
+        let inner = edge_pan_vector(Vec2::new(70.0, 400.0), WINDOW, 72.0);
+        let outer = edge_pan_vector(Vec2::new(0.0, 400.0), WINDOW, 72.0);
+        assert!(inner.x < 0.0 && outer.x < 0.0);
+        assert!(outer.length() > inner.length());
+        assert!((outer.length() - 1.0).abs() < 1e-5);
+        assert!(inner.length() >= 0.3);
+    }
+
+    #[test]
+    fn edge_pan_directions_match_the_world() {
+        // Top of the screen pans up the map (world +Y); right pans +X.
+        let top_right = edge_pan_vector(Vec2::new(999.0, 1.0), WINDOW, 72.0);
+        assert!(top_right.x > 0.0 && top_right.y > 0.0);
+        let bottom = edge_pan_vector(Vec2::new(500.0, 799.0), WINDOW, 72.0);
+        assert!(bottom.y < 0.0 && bottom.x == 0.0);
     }
 }

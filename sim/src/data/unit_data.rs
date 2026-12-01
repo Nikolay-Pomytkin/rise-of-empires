@@ -13,6 +13,8 @@ pub struct UnitDef {
     pub train_time_ticks: u32,
     pub hp: u32,
     pub speed: f32,
+    /// How far the unit sees, in tiles. Drives the owner's fog of war.
+    pub sight: f32,
     pub attack: u32,
     pub attack_range: f32,
     /// Ticks between attacks
@@ -85,6 +87,9 @@ impl UnitDefs {
             if !unit.speed.is_finite() || unit.speed < 0.0 {
                 return Err(format!("unit '{}' has invalid speed", unit.id));
             }
+            if !unit.sight.is_finite() || unit.sight <= 0.0 {
+                return Err(format!("unit '{}' has invalid sight", unit.id));
+            }
             if !unit.attack_range.is_finite() || unit.attack_range < 0.0 {
                 return Err(format!("unit '{}' has invalid attack_range", unit.id));
             }
@@ -101,10 +106,10 @@ mod tests {
     use super::*;
 
     const CITIZEN: &str = r#"(id: "citizen", name: "Citizen", unit_type: Citizen,
-        cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, attack: 3,
+        cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, sight: 7.0, attack: 3,
         attack_range: 0.5, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
     const MILITIA: &str = r#"(id: "militia", name: "Militia", unit_type: Soldier,
-        cost: (food: 60, gold: 20), train_time_ticks: 42, hp: 40, speed: 2.0, attack: 4,
+        cost: (food: 60, gold: 20), train_time_ticks: 42, hp: 40, speed: 2.0, sight: 8.0, attack: 4,
         attack_range: 0.5, attack_cooldown_ticks: 20, armor: 0, population: 1)"#;
 
     #[test]

@@ -75,14 +75,16 @@ fn init_steps_advance_one_tick_at_a_time() {
 fn move_command_changes_position() {
     let (snapshot, citizen) = run_move(7);
     let pos = position_of(&snapshot, citizen);
-    // Citizen starts at x = -3. 40 ticks at 2 tiles/sec and 20 Hz is about 4 tiles,
-    // minus the tick that only installs the move target.
+    let (sx, sz) = SimRuntime::init(20, 7).bootstrap_skirmish().start;
+    // Citizen starts 3 tiles west of the start. 40 ticks at 3.5 tiles/sec and
+    // 20 Hz is about 7 tiles, minus the tick that only installs the move target.
+    let start_x = sx - 3.0;
     assert!(
-        pos[0] > -3.0 + 3.0,
+        pos[0] > start_x + 6.0,
         "expected the citizen to walk east, position {pos:?}"
     );
-    assert!(pos[0] < -3.0 + 5.0, "walked too far: {pos:?}");
-    assert!((pos[2] - 4.0).abs() < 0.01, "z drifted: {pos:?}");
+    assert!(pos[0] < start_x + 7.5, "walked too far: {pos:?}");
+    assert!((pos[2] - (sz + 4.0)).abs() < 0.01, "z drifted: {pos:?}");
 }
 
 #[test]
@@ -377,12 +379,14 @@ fn non_finite_move_target_is_ignored() {
 
 #[test]
 fn move_target_is_clamped_to_the_world() {
-    let mut runtime = SimRuntime::init(20, 1);
+    // An all-land map, so nothing but the world edge stops the walk.
+    let mut runtime = SimRuntime::init_with_map(20, 1, MapKind::Open);
     let layout = runtime.bootstrap_skirmish();
     let citizen = layout.citizens[0];
 
     runtime.enqueue_commands(vec![move_to(1, citizen, 1.0e9, -1.0e9)]);
-    for _ in 0..600 {
+    // Long enough to cross the whole map diagonally at citizen speed.
+    for _ in 0..(WORLD_HALF_EXTENT as usize * 12) {
         runtime.step();
     }
 
@@ -578,5 +582,54 @@ fn gatherers_stop_when_their_node_runs_out() {
             "citizen {} walked into the depleted tree: {distance}",
             sim_entity.id.0
         );
+    }
+}
+
+#[test]
+fn units_stop_at_the_shore() {
+    let mut runtime = SimRuntime::init(20, 12345);
+    let layout = runtime.bootstrap_skirmish();
+    let citizen = layout.citizens[0];
+    // The other start is on another continent, across water.
+    let (tx, tz) = runtime.map().starts()[1];
+
+    runtime.enqueue_commands(vec![move_to(1, citizen, tx, tz)]);
+    for _ in 0..(WORLD_HALF_EXTENT as usize * 12) {
+        runtime.step();
+    }
+
+    let end = position_of(runtime.get_snapshot().unwrap(), citizen);
+    assert!(
+        runtime.map().is_land(end[0], end[2]),
+        "walked into water: {end:?}"
+    );
+    let (dx, dz) = (tx - end[0], tz - end[2]);
+    assert!(
+        (dx * dx + dz * dz).sqrt() > 20.0,
+        "crossed the sea to {end:?}"
+    );
+    let (sx, sz) = (end[0] - layout.start.0, end[2] - layout.start.1);
+    assert!(
+        (sx * sx + sz * sz).sqrt() > 10.0,
+        "never left home: {end:?}"
+    );
+}
+
+#[test]
+fn every_seed_starts_on_land() {
+    for seed in [1, 7, 99, 12345, 4242] {
+        let mut runtime = SimRuntime::init(20, seed);
+        let layout = runtime.bootstrap_skirmish();
+        runtime.capture_snapshot();
+        let snapshot = runtime.get_snapshot().unwrap();
+        for entity in &snapshot.entities {
+            let [x, _, z] = entity.position;
+            assert!(
+                runtime.map().is_land(x, z),
+                "seed {seed}: entity {} at ({x}, {z}) is in water (start {:?})",
+                entity.id.0,
+                layout.start
+            );
+        }
     }
 }
