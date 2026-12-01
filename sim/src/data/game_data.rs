@@ -145,8 +145,8 @@ mod tests {
 
     #[test]
     fn embedded_data_loads() {
-        let data = GameData::load(TECHS_ROE, UNITS_ROE, BUILDINGS_ROE)
-            .expect("embedded .roe files parse");
+        let data =
+            GameData::load(TECHS_ROE, UNITS_ROE, BUILDINGS_ROE).expect("embedded .roe files parse");
         for unit_type in UnitType::ALL {
             assert!(data.unit_defs.for_type(unit_type).is_some());
         }

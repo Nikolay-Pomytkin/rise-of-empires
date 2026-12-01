@@ -42,7 +42,9 @@ impl BuildingDefs {
         for b in &self.buildings {
             let name = &b.name;
             if b.footprint == 0 || b.build_ticks == 0 || b.hp == 0 {
-                return Err(format!("building '{name}' needs a footprint, build time and hp"));
+                return Err(format!(
+                    "building '{name}' needs a footprint, build time and hp"
+                ));
             }
             if !b.sight.is_finite() || b.sight <= 0.0 {
                 return Err(format!("building '{name}' has invalid sight"));
@@ -74,7 +76,8 @@ mod tests {
     fn missing_or_duplicate_types_are_rejected() {
         let farm = r#"(building_type: Farm, name: "Farm", description: "", cost: (wood: 60),
             build_ticks: 10, hp: 10, footprint: 2, sight: 4.0)"#;
-        let err = BuildingDefs::from_ron(&format!("BuildingDefs(buildings: [{farm}])")).unwrap_err();
+        let err =
+            BuildingDefs::from_ron(&format!("BuildingDefs(buildings: [{farm}])")).unwrap_err();
         assert!(err.contains("TownCenter"), "{err}");
     }
 }

@@ -1,8 +1,7 @@
 //! Tech tree data structures and loading
 
 use serde::{Deserialize, Serialize};
-use shared::{AgeId, ResourceBundle, ResourceType, TechId};
-use std::collections::HashMap;
+use shared::{ResourceBundle, ResourceType};
 
 /// Effect that a technology can apply
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,7 +177,7 @@ impl Default for TechTree {
                 TechDef {
                     id: "wheelbarrow".to_string(),
                     name: "Wheelbarrow".to_string(),
-                    description: "+10% gather rate, +3 carry capacity".to_string(),
+                    description: "+10% gather rate".to_string(),
                     cost: TechCost {
                         food: 175,
                         wood: 50,
@@ -195,14 +194,9 @@ impl Default for TechTree {
                             percent: 10,
                         },
                         TechEffect::GatherRateBonus {
-                            resource: ResourceType::Gold,
-                            percent: 10,
-                        },
-                        TechEffect::GatherRateBonus {
                             resource: ResourceType::Stone,
                             percent: 10,
                         },
-                        TechEffect::CarryCapacityBonus { amount: 3 },
                     ],
                     requires: vec![],
                     required_age: Some("feudal_age".to_string()),

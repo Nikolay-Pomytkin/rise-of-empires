@@ -17,6 +17,7 @@ pub mod map;
 pub mod placement;
 pub mod resources;
 pub mod snapshot;
+pub mod territory;
 
 pub use buildings::*;
 pub use commands::*;
@@ -27,3 +28,4 @@ pub use map::*;
 pub use placement::*;
 pub use resources::*;
 pub use snapshot::*;
+pub use territory::*;

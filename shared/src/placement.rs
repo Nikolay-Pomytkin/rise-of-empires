@@ -6,8 +6,10 @@
 
 use crate::buildings::{BuildingDef, Placement};
 use crate::commands::BuildingType;
+use crate::ids::PlayerId;
 use crate::map::{GameMap, Terrain};
 use crate::resources::ResourceType;
+use crate::territory::Territory;
 
 impl BuildingType {
     pub const ALL: [BuildingType; 6] = [
@@ -53,6 +55,8 @@ pub enum SiteProblem {
     NeedsDeposit(ResourceType),
     /// The nearby deposit already has one.
     DepositTaken,
+    /// Part of the footprint is outside the player's borders.
+    OutsideBorders,
 }
 
 impl SiteProblem {
@@ -66,6 +70,7 @@ impl SiteProblem {
             SiteProblem::NeedsDeposit(ResourceType::Stone) => "Build it next to a stone deposit",
             SiteProblem::NeedsDeposit(_) => "Build it next to a deposit",
             SiteProblem::DepositTaken => "That deposit already has one",
+            SiteProblem::OutsideBorders => "Build inside your borders",
         }
     }
 }
@@ -85,9 +90,13 @@ pub fn footprint_tiles(size: u32, x: i32, z: i32) -> impl Iterator<Item = (i32, 
     (z - reach..=z + reach).flat_map(move |tz| (x - reach..=x + reach).map(move |tx| (tx, tz)))
 }
 
-/// Check whether the building `def` may be placed centred on tile (x, z).
+/// Check whether `player` may place the building `def` centred on tile
+/// (x, z): on dry land, inside their borders, clear of everything, and
+/// meeting the building's own placement rule.
 pub fn check_site(
     map: &GameMap,
+    territory: &Territory,
+    player: PlayerId,
     def: &BuildingDef,
     x: i32,
     z: i32,
@@ -108,6 +117,9 @@ pub fn check_site(
     }
     if on_water {
         return Err(SiteProblem::Water);
+    }
+    if !territory.covers(player, footprint_tiles(def.footprint, x, z)) {
+        return Err(SiteProblem::OutsideBorders);
     }
 
     let (cx, cz) = (x as f32, z as f32);
@@ -171,6 +183,7 @@ mod tests {
     use crate::buildings::WorkDef;
     use crate::map::MapKind;
     use crate::resources::ResourceBundle;
+    use crate::territory::Claim;
 
     fn def(building_type: BuildingType, footprint: u32, placement: Placement) -> BuildingDef {
         BuildingDef {
@@ -192,6 +205,21 @@ mod tests {
             }),
             placement,
         }
+    }
+
+    const ME: PlayerId = PlayerId(1);
+
+    /// Borders around (x, z) for player 1.
+    fn borders(map: &GameMap, x: f32, z: f32) -> Territory {
+        Territory::compute(
+            map.half(),
+            &[Claim {
+                id: 1,
+                owner: ME,
+                x,
+                z,
+            }],
+        )
     }
 
     fn resource(x: f32, z: f32, resource: ResourceType) -> Occupant {
@@ -219,36 +247,76 @@ mod tests {
         let (sx, sz) = map.starts()[0];
         let (sx, sz) = (sx as i32, sz as i32);
         let barracks = def(BuildingType::Barracks, 3, Placement::Anywhere);
-        assert_eq!(check_site(&map, &barracks, sx, sz, &[]), Ok(()));
+        // Borders everywhere near the start, so only the land rules matter.
+        let land = Territory::compute(
+            map.half(),
+            &[sx, sx + 14, sx + 28, sx - 14]
+                .iter()
+                .enumerate()
+                .map(|(i, &cx)| Claim {
+                    id: i as u64,
+                    owner: ME,
+                    x: cx as f32,
+                    z: sz as f32,
+                })
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(check_site(&map, &land, ME, &barracks, sx, sz, &[]), Ok(()));
 
         let mut x = sx;
         while map.terrain(x + 1, sz) == Terrain::Land {
             x += 1;
         }
         assert_eq!(
-            check_site(&map, &barracks, x, sz, &[]),
+            check_site(&map, &land, ME, &barracks, x, sz, &[]),
             Err(SiteProblem::Water)
         );
         assert_eq!(
-            check_site(&map, &barracks, 64, 0, &[]),
+            check_site(&map, &land, ME, &barracks, 64, 0, &[]),
             Err(SiteProblem::OffMap)
         );
         assert_eq!(
-            check_site(&map, &barracks, i32::MIN, i32::MAX, &[]),
+            check_site(&map, &land, ME, &barracks, i32::MIN, i32::MAX, &[]),
             Err(SiteProblem::OffMap)
         );
 
         let tree = resource(sx as f32 + 1.5, sz as f32, ResourceType::Wood);
         assert_eq!(
-            check_site(&map, &barracks, sx, sz, &[tree]),
+            check_site(&map, &land, ME, &barracks, sx, sz, &[tree]),
             Err(SiteProblem::Occupied)
         );
-        assert_eq!(check_site(&map, &barracks, sx - 2, sz, &[tree]), Ok(()));
+        assert_eq!(
+            check_site(&map, &land, ME, &barracks, sx - 2, sz, &[tree]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn only_inside_your_borders() {
+        let map = GameMap::generate(MapKind::Open, 1, 40);
+        let land = borders(&map, 0.0, 0.0);
+        let farm = def(BuildingType::Farm, 2, Placement::Anywhere);
+        assert_eq!(check_site(&map, &land, ME, &farm, 5, 5, &[]), Ok(()));
+        // Straddling the border, and well outside it.
+        assert_eq!(
+            check_site(&map, &land, ME, &farm, 14, 0, &[]),
+            Err(SiteProblem::OutsideBorders)
+        );
+        assert_eq!(
+            check_site(&map, &land, ME, &farm, 30, 0, &[]),
+            Err(SiteProblem::OutsideBorders)
+        );
+        // Someone else's land.
+        assert_eq!(
+            check_site(&map, &land, PlayerId(2), &farm, 5, 5, &[]),
+            Err(SiteProblem::OutsideBorders)
+        );
     }
 
     #[test]
     fn lumber_camps_need_a_forest() {
         let map = GameMap::generate(MapKind::Open, 1, 32);
+        let land = borders(&map, 0.0, 0.0);
         let camp = def(
             BuildingType::LumberCamp,
             2,
@@ -261,13 +329,13 @@ mod tests {
         let forest: Vec<Occupant> = (0..3)
             .map(|i| resource(4.0 + i as f32, 0.0, ResourceType::Wood))
             .collect();
-        assert_eq!(check_site(&map, &camp, 0, 0, &forest), Ok(()));
+        assert_eq!(check_site(&map, &land, ME, &camp, 0, 0, &forest), Ok(()));
         assert_eq!(
-            check_site(&map, &camp, 0, 0, &forest[..2]),
+            check_site(&map, &land, ME, &camp, 0, 0, &forest[..2]),
             Err(SiteProblem::NeedsResource(ResourceType::Wood))
         );
         assert_eq!(
-            check_site(&map, &camp, -10, 0, &forest),
+            check_site(&map, &land, ME, &camp, -10, 0, &forest),
             Err(SiteProblem::NeedsResource(ResourceType::Wood))
         );
     }
@@ -275,6 +343,7 @@ mod tests {
     #[test]
     fn one_mine_per_deposit() {
         let map = GameMap::generate(MapKind::Open, 1, 32);
+        let land = borders(&map, 0.0, 0.0);
         let mine = def(
             BuildingType::Mine,
             2,
@@ -285,13 +354,13 @@ mod tests {
         );
         let deposit = resource(0.0, 0.0, ResourceType::Stone);
         // Beside the deposit, not on top of it.
-        assert_eq!(check_site(&map, &mine, 2, 0, &[deposit]), Ok(()));
+        assert_eq!(check_site(&map, &land, ME, &mine, 2, 0, &[deposit]), Ok(()));
         assert_eq!(
-            check_site(&map, &mine, 0, 0, &[deposit]),
+            check_site(&map, &land, ME, &mine, 0, 0, &[deposit]),
             Err(SiteProblem::Occupied)
         );
         assert_eq!(
-            check_site(&map, &mine, 6, 0, &[deposit]),
+            check_site(&map, &land, ME, &mine, 6, 0, &[deposit]),
             Err(SiteProblem::NeedsDeposit(ResourceType::Stone))
         );
         let existing = Occupant {
@@ -301,7 +370,7 @@ mod tests {
             kind: OccupantKind::Building(BuildingType::Mine),
         };
         assert_eq!(
-            check_site(&map, &mine, 2, 0, &[deposit, existing]),
+            check_site(&map, &land, ME, &mine, 2, 0, &[deposit, existing]),
             Err(SiteProblem::DepositTaken)
         );
     }

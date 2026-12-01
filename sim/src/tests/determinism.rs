@@ -159,13 +159,14 @@ fn test_snapshot_hash_consistency() {
             owner: Some(PlayerId::PLAYER_1),
             health: Some((25, 25)),
             selected_by: vec![],
-            gatherer_state: None,
+            citizen: None,
             production_queue: None,
-            resource_remaining: None,
+            construction: None,
+            workplace: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
-            resources: ResourceBundle::new(200, 200, 0, 0),
+            resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
             current_age: AgeId::new("dark_age"),
@@ -193,7 +194,7 @@ fn test_snapshot_hash_different() {
         entities: vec![],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
-            resources: ResourceBundle::new(200, 200, 0, 0),
+            resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
             current_age: AgeId::new("dark_age"),
@@ -217,22 +218,21 @@ fn test_snapshot_hash_different() {
 /// Test resource bundle operations
 #[test]
 fn test_resource_bundle() {
-    let mut resources = ResourceBundle::new(100, 100, 50, 25);
+    let mut resources = ResourceBundle::new(100, 100, 25);
 
     // Test can_afford
-    assert!(resources.can_afford(&ResourceBundle::new(50, 50, 25, 0)));
-    assert!(!resources.can_afford(&ResourceBundle::new(150, 0, 0, 0)));
+    assert!(resources.can_afford(&ResourceBundle::new(50, 50, 25)));
+    assert!(!resources.can_afford(&ResourceBundle::new(150, 0, 0)));
 
     // Test subtract
-    assert!(resources.subtract(&ResourceBundle::new(50, 50, 0, 0)));
+    assert!(resources.subtract(&ResourceBundle::new(50, 50, 0)));
     assert_eq!(resources.food, 50);
     assert_eq!(resources.wood, 50);
 
     // Test add
-    resources.add(&ResourceBundle::new(10, 20, 30, 40));
+    resources.add(&ResourceBundle::new(10, 20, 40));
     assert_eq!(resources.food, 60);
     assert_eq!(resources.wood, 70);
-    assert_eq!(resources.gold, 80);
     assert_eq!(resources.stone, 65);
 }
 
@@ -268,15 +268,14 @@ fn full_snapshot() -> WorldSnapshot {
                 owner: Some(PlayerId::PLAYER_1),
                 health: Some((25, 25)),
                 selected_by: vec![],
-                gatherer_state: Some(shared::GathererState {
-                    target_node: Some(EntityId::new(3)),
-                    carrying: ResourceType::Food,
-                    carry_amount: 4,
-                    carry_capacity: 10,
-                    activity: GatherActivity::Idle,
+                citizen: Some(CitizenState {
+                    activity: CitizenActivity::Working,
+                    building: Some(EntityId::new(2)),
+                    facing: Some([3.0, 4.0]),
                 }),
                 production_queue: None,
-                resource_remaining: None,
+                construction: None,
+                workplace: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -285,24 +284,29 @@ fn full_snapshot() -> WorldSnapshot {
                 owner: Some(PlayerId::PLAYER_1),
                 health: Some((2400, 2400)),
                 selected_by: vec![],
-                gatherer_state: None,
+                citizen: None,
                 production_queue: Some(ProductionQueueState {
                     items: vec![QueueItem {
-                        unit_type: UnitType::Citizen,
+                        kind: QueueKind::Unit(UnitType::Citizen),
                         ticks_remaining: 10,
                         total_ticks: 50,
                     }],
                 }),
-                resource_remaining: None,
+                construction: Some(0.5),
+                workplace: Some(WorkplaceState {
+                    resource: ResourceType::Food,
+                    workers: 1,
+                    slots: 2,
+                }),
             },
         ],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
-            resources: ResourceBundle::new(200, 200, 0, 0),
+            resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
             current_age: AgeId::new("dark_age"),
-            researched_techs: vec!["loom".to_string()],
+            researched_techs: vec!["irrigation".to_string()],
         }],
         sim_digest: 0,
     }
@@ -312,7 +316,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 17] = [
+    let edits: [(&str, Edit); 20] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Soldier)
@@ -325,23 +329,34 @@ fn hash_covers_every_snapshot_field() {
         ("selection", |s| {
             s.entities[0].selected_by.push(PlayerId::PLAYER_1)
         }),
-        ("gather target", |s| {
-            s.entities[0].gatherer_state.as_mut().unwrap().target_node = Some(EntityId::new(4))
+        ("citizen activity", |s| {
+            s.entities[0].citizen.as_mut().unwrap().activity = CitizenActivity::Building
         }),
-        ("carried resource", |s| {
-            s.entities[0].gatherer_state.as_mut().unwrap().carrying = ResourceType::Wood
+        ("citizen building", |s| {
+            s.entities[0].citizen.as_mut().unwrap().building = Some(EntityId::new(9))
         }),
-        ("carry amount", |s| {
-            s.entities[0].gatherer_state.as_mut().unwrap().carry_amount += 1
+        ("citizen facing", |s| {
+            s.entities[0].citizen.as_mut().unwrap().facing = Some([3.0, 4.5])
         }),
-        ("gather activity", |s| {
-            s.entities[0].gatherer_state.as_mut().unwrap().activity = GatherActivity::Gathering
+        ("construction progress", |s| {
+            s.entities[1].construction = Some(0.6)
+        }),
+        ("workplace workers", |s| {
+            s.entities[1].workplace.as_mut().unwrap().workers = 2
+        }),
+        ("workplace resource", |s| {
+            s.entities[1].workplace.as_mut().unwrap().resource = ResourceType::Wood
+        }),
+        ("research queued", |s| {
+            s.entities[1].production_queue.as_mut().unwrap().items[0].kind =
+                QueueKind::Research("irrigation".into())
         }),
         ("queue progress", |s| {
             s.entities[1].production_queue.as_mut().unwrap().items[0].ticks_remaining -= 1
         }),
         ("queued unit type", |s| {
-            s.entities[1].production_queue.as_mut().unwrap().items[0].unit_type = UnitType::Soldier
+            s.entities[1].production_queue.as_mut().unwrap().items[0].kind =
+                QueueKind::Unit(UnitType::Soldier)
         }),
         ("queue length", |s| {
             s.entities[1]

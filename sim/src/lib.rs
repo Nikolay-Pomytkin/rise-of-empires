@@ -92,27 +92,27 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(GameData::default())
             .insert_resource(PlayerModifiers::default())
+            .insert_resource(systems::TerritoryMap::default())
             .add_message::<SnapshotEvent>()
-            .add_systems(FixedUpdate, systems::process_commands)
+            // One fixed order per tick. Deferred commands apply between
+            // steps, so each system sees what the previous one spawned.
             .add_systems(
                 FixedUpdate,
-                systems::movement_system.after(systems::process_commands),
-            )
-            .add_systems(
-                FixedUpdate,
-                systems::gather_system.after(systems::movement_system),
-            )
-            .add_systems(
-                FixedUpdate,
-                systems::production_system.after(systems::gather_system),
-            )
-            .add_systems(
-                FixedUpdate,
-                systems::combat_system.after(systems::production_system),
-            )
-            .add_systems(
-                FixedUpdate,
-                systems::generate_snapshot.after(systems::combat_system),
+                (
+                    systems::territory_system,
+                    systems::process_commands,
+                    systems::dispatch_citizens,
+                    systems::movement_system,
+                    systems::citizen_system,
+                    systems::construction_system,
+                    systems::work_system,
+                    systems::production_system,
+                    systems::attrition_system,
+                    systems::death_system,
+                    systems::combat_system,
+                    systems::generate_snapshot,
+                )
+                    .chain(),
             );
     }
 }

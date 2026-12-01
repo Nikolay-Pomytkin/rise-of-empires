@@ -15,7 +15,8 @@ pub enum ResourceType {
 
 impl ResourceType {
     /// All resource types for iteration
-    pub const ALL: [ResourceType; 3] = [ResourceType::Food, ResourceType::Wood, ResourceType::Stone];
+    pub const ALL: [ResourceType; 3] =
+        [ResourceType::Food, ResourceType::Wood, ResourceType::Stone];
 }
 
 /// A bundle of resources (used for costs, storage, etc.)
@@ -79,9 +80,7 @@ impl ResourceBundle {
 
     /// Check if we have at least as much as the other bundle
     pub fn can_afford(&self, cost: &ResourceBundle) -> bool {
-        self.food >= cost.food
-            && self.wood >= cost.wood
-            && self.stone >= cost.stone
+        self.food >= cost.food && self.wood >= cost.wood && self.stone >= cost.stone
     }
 
     /// Get total resources
