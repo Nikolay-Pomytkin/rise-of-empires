@@ -4,6 +4,7 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::vec2;
+use shared::ResourceType;
 use sim::EmpireData;
 
 use super::theme::{self, palette};
@@ -39,62 +40,77 @@ pub fn ui_resources_panel(
         .map_or("Skirmish", |empire| empire.name.as_str());
     let resources = &player.resources;
 
+    let at_cap = player.population >= player.population_cap;
     egui::Area::new(egui::Id::new("resources_area"))
         .fixed_pos(egui::pos2(10.0, 10.0))
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (name, amount, color) in [
-                        ("Food", resources.food, palette::FOOD),
-                        ("Wood", resources.wood, palette::WOOD),
-                        ("Gold", resources.gold, palette::GOLD_ORE),
-                        ("Stone", resources.stone, palette::STONE),
-                    ] {
-                        resource_chip(ui, name, amount, color);
-                        ui.add_space(10.0);
-                    }
-                });
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let label = theme::display_galley(ui, empire, 13.0, 1.0, palette::GOLD);
-                    let (rect, _) = ui.allocate_exact_size(label.size(), egui::Sense::hover());
-                    ui.painter().galley(rect.min, label, palette::GOLD);
+                ui.set_width(PANEL_WIDTH);
+                let label = theme::display_galley(ui, empire, 13.0, 1.0, palette::GOLD);
+                let (rect, _) = ui.allocate_exact_size(label.size(), egui::Sense::hover());
+                ui.painter().galley(rect.min, label, palette::GOLD);
+                ui.add_space(4.0);
 
-                    let (dot, _) = ui.allocate_exact_size(vec2(6.0, 14.0), egui::Sense::hover());
-                    theme::paint_diamond(ui.painter(), dot.center(), 2.5, palette::GOLD_DIM);
-
-                    let at_cap = player.population >= player.population_cap;
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Population {}/{}",
-                            player.population, player.population_cap
-                        ))
-                        .size(12.5)
-                        .color(if at_cap {
-                            palette::DANGER
-                        } else {
-                            palette::PARCHMENT
-                        }),
+                for (resource, name, amount) in [
+                    (ResourceType::Food, "Food", resources.food),
+                    (ResourceType::Wood, "Wood", resources.wood),
+                    (ResourceType::Stone, "Stone", resources.stone),
+                ] {
+                    row(
+                        ui,
+                        |painter, at| theme::paint_resource_glyph(painter, at, resource),
+                        &amount.to_string(),
+                        name,
+                        palette::PARCHMENT,
                     )
-                    .on_hover_text(if at_cap {
-                        "Population cap reached. Build a Town Center to raise it."
+                    .on_hover_text(name);
+                }
+                row(
+                    ui,
+                    |painter, at| theme::paint_population_glyph(painter, at, palette::PARCHMENT),
+                    &format!("{}/{}", player.population, player.population_cap),
+                    "Pop",
+                    if at_cap {
+                        palette::DANGER
                     } else {
-                        "Current population / population cap"
-                    });
+                        palette::PARCHMENT
+                    },
+                )
+                .on_hover_text(if at_cap {
+                    "Population cap reached. Build a Town Center to raise it."
+                } else {
+                    "Population / population cap"
                 });
             });
             theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
         });
 }
 
-/// Coin icon plus amount, with the resource name as a tooltip.
-fn resource_chip(ui: &mut egui::Ui, name: &str, amount: u32, color: egui::Color32) {
-    let (icon, icon_response) = ui.allocate_exact_size(vec2(16.0, 20.0), egui::Sense::hover());
-    theme::paint_resource_icon(ui.painter(), icon.center(), color);
-    let value = theme::display_galley(ui, &amount.to_string(), 17.0, 0.5, palette::PARCHMENT);
-    let (rect, value_response) = ui.allocate_exact_size(value.size(), egui::Sense::hover());
-    ui.painter().galley(rect.min, value, palette::PARCHMENT);
-    icon_response.union(value_response).on_hover_text(name);
+const PANEL_WIDTH: f32 = 132.0;
+
+/// One line: an icon, the amount, and a quiet label on the right.
+fn row(
+    ui: &mut egui::Ui,
+    icon: impl FnOnce(&egui::Painter, egui::Pos2),
+    value: &str,
+    label: &str,
+    color: egui::Color32,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(PANEL_WIDTH, 24.0), egui::Sense::hover());
+    let painter = ui.painter();
+    icon(painter, rect.left_center() + vec2(10.0, 0.0));
+    let galley = theme::display_galley(ui, value, 16.0, 0.5, color);
+    painter.galley(
+        rect.left_center() + vec2(28.0, -galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    painter.text(
+        rect.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        label,
+        egui::FontId::proportional(11.0),
+        palette::PARCHMENT_DIM,
+    );
+    response
 }

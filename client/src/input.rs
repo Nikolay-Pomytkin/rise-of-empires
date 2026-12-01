@@ -152,11 +152,8 @@ pub fn handle_pointer(
                     return;
                 }
                 session.enqueue(GameCommand::Build {
-                    builder: selection
-                        .selected
-                        .first()
-                        .copied()
-                        .unwrap_or(shared::EntityId::INVALID),
+                    // Every selected citizen helps; the sim ignores the rest.
+                    builders: selection.selected.clone(),
                     building_type: building,
                     tile_x: grid.x.round() as i32,
                     tile_z: grid.y.round() as i32,
@@ -231,12 +228,16 @@ pub fn handle_pointer(
     if mouse.just_pressed(MouseButton::Right) && !selection.is_empty() {
         let snapshot = session.current.clone();
         if let Some(world) = input_state.mouse_world {
-            if let Some(node) = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
-                matches!(kind, EntityType::ResourceNode(_))
-            }) {
-                session.enqueue(GameCommand::Gather {
+            // Right click on one of your buildings: build it if unfinished,
+            // otherwise work in it. Anywhere else: move there.
+            let own_building = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                matches!(kind, EntityType::Building(_))
+            })
+            .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
+            if let Some(building) = own_building {
+                session.enqueue(GameCommand::Work {
                     entities: selection.selected.clone(),
-                    node,
+                    building,
                 });
             } else if let Some(grid) = input_state.mouse_grid {
                 session.enqueue(GameCommand::Move {

@@ -184,15 +184,20 @@ impl ArtAssets {
     pub fn for_entity(&self, kind: EntityType, id: EntityId) -> Option<&ArtSprite> {
         const TREES: [&str; 3] = ["tree_0", "tree_1", "tree_2"];
         let name = match kind {
-            EntityType::Building(BuildingType::TownCenter) => "town_center",
-            EntityType::Building(BuildingType::Barracks) => "barracks",
+            EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => TREES[(id.0 % 3) as usize],
-            EntityType::ResourceNode(ResourceType::Food) => "berry_bush",
-            EntityType::ResourceNode(ResourceType::Gold) => "gold_mine",
             EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
+            // Food comes from farms; there are no food nodes on the map.
+            EntityType::ResourceNode(ResourceType::Food) => return None,
             EntityType::Unit(_) => return None,
         };
         self.sprites.get(name)
+    }
+
+    /// Construction scaffolding for a building of `footprint` tiles.
+    pub fn scaffold(&self, footprint: u32) -> Option<&ArtSprite> {
+        self.sprites
+            .get(&format!("scaffold_{}", footprint.clamp(2, 4)))
     }
 
     /// HUD portrait for an entity, in its owner's team colour, if one exists.
@@ -200,12 +205,10 @@ impl ArtAssets {
         let name = match kind {
             EntityType::Unit(shared::UnitType::Citizen) => "citizen",
             EntityType::Unit(_) => return None,
-            EntityType::Building(BuildingType::TownCenter) => "town_center",
-            EntityType::Building(BuildingType::Barracks) => "barracks",
+            EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => "tree",
-            EntityType::ResourceNode(ResourceType::Food) => "berry_bush",
-            EntityType::ResourceNode(ResourceType::Gold) => "gold_mine",
             EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
+            EntityType::ResourceNode(ResourceType::Food) => return None,
         };
         let images = self.portraits.get(name)?;
         let team = team_index(owner).min(images.len().checked_sub(1)?);
@@ -218,6 +221,18 @@ impl ArtAssets {
             .get(&format!("leader_{}", leader.0))?
             .first()
             .cloned()
+    }
+}
+
+/// Sprite and portrait name for a building type.
+pub fn building_art(building: BuildingType) -> &'static str {
+    match building {
+        BuildingType::TownCenter => "town_center",
+        BuildingType::Barracks => "barracks",
+        BuildingType::Farm => "farm",
+        BuildingType::LumberCamp => "lumber_camp",
+        BuildingType::Mine => "mine",
+        BuildingType::Library => "library",
     }
 }
 

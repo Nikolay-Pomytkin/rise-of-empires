@@ -278,7 +278,7 @@ fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> 
         .filter_map(|entity| {
             let sight = match entity.entity_type {
                 EntityType::Unit(unit) => runtime?.unit_def(unit)?.sight,
-                EntityType::Building(building) => building.sight(),
+                EntityType::Building(building) => runtime?.building_def(building)?.sight,
                 EntityType::ResourceNode(_) => return None,
             };
             Some((Vec2::new(entity.position[0], entity.position[2]), sight))

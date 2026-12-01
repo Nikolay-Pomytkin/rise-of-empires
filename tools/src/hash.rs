@@ -42,7 +42,7 @@ pub fn snapshots_equal(a: &WorldSnapshot, b: &WorldSnapshot) -> bool {
             return false;
         }
 
-        if ea.resource_remaining != eb.resource_remaining {
+        if ea.construction != eb.construction {
             return false;
         }
     }

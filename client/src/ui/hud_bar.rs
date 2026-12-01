@@ -3,7 +3,7 @@
 //! The bar holds three sections: build commands on the left, the minimap in a
 //! raised crest at the centre, and the selection on the right. This module
 //! paints the bar and its two inset wells. The sections draw their own
-//! contents into the wells (`building_panel`, `minimap`, `selection`).
+//! contents into the wells (`command_card`, `minimap`, `selection`).
 
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Color32, Mesh, Painter, Rect, Shape, Stroke};

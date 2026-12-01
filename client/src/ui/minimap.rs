@@ -334,7 +334,6 @@ fn paint_entities(
                 let color = match kind {
                     ResourceType::Food => palette::FOOD,
                     ResourceType::Wood => TREE,
-                    ResourceType::Gold => palette::GOLD_ORE,
                     ResourceType::Stone => palette::STONE,
                 };
                 let radius = if kind == ResourceType::Wood { 1.6 } else { 2.4 };

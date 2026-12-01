@@ -4,7 +4,7 @@
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{check_site, BuildingType, EntityType, Obstacle, PlayerId};
+use shared::{check_site, BuildingType, EntityType, Occupant, OccupantKind, PlayerId};
 
 use super::{layers, team_index, ArtAssets};
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
@@ -13,6 +13,35 @@ use crate::session::SimSession;
 
 const GHOST_OK: Color = Color::srgba(0.75, 1.0, 0.75, 0.6);
 const GHOST_BLOCKED: Color = Color::srgba(1.0, 0.4, 0.35, 0.6);
+
+/// Everything on the map a new building must keep clear of, or (forests,
+/// deposits, mines) may need nearby, from the latest snapshot.
+pub fn occupants(session: &SimSession) -> Vec<Occupant> {
+    let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
+    else {
+        return Vec::new();
+    };
+    snapshot
+        .entities
+        .iter()
+        .filter_map(|entity| {
+            let (size, kind) = match entity.entity_type {
+                EntityType::Building(b) => (
+                    runtime.building_def(b)?.footprint,
+                    OccupantKind::Building(b),
+                ),
+                EntityType::ResourceNode(r) => (1, OccupantKind::Resource(r)),
+                EntityType::Unit(_) => return None,
+            };
+            Some(Occupant {
+                x: entity.position[0],
+                z: entity.position[2],
+                size,
+                kind,
+            })
+        })
+        .collect()
+}
 
 /// Why `building` can't go centred on `tile`, judged with the same rules the
 /// sim applies to the Build command. `None` means it can.
@@ -24,26 +53,23 @@ pub fn placement_problem(
 ) -> Option<&'static str> {
     let runtime = session.runtime.as_ref()?;
     let snapshot = session.current.as_ref()?;
-    let obstacles = snapshot.entities.iter().filter_map(|entity| {
-        let size = match entity.entity_type {
-            EntityType::Building(b) => b.footprint(),
-            EntityType::ResourceNode(_) => 1,
-            EntityType::Unit(_) => return None,
-        };
-        Some(Obstacle {
-            x: entity.position[0],
-            z: entity.position[2],
-            size,
-        })
-    });
-    if let Err(problem) = check_site(runtime.map(), building, tile.x, tile.y, obstacles) {
+    let def = runtime.building_def(building)?;
+    if let Err(problem) = check_site(
+        runtime.map(),
+        runtime.territory(),
+        player,
+        def,
+        tile.x,
+        tile.y,
+        &occupants(session),
+    ) {
         return Some(problem.describe());
     }
     let affordable = snapshot
         .players
         .iter()
         .find(|p| p.id == player)
-        .is_some_and(|p| p.resources.can_afford(&building.cost()));
+        .is_some_and(|p| p.resources.can_afford(&def.cost));
     (!affordable).then_some("Not enough resources")
 }
 
