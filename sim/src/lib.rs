@@ -113,6 +113,7 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::construction_system,
                     systems::work_system,
                     systems::production_system,
+                    systems::rally_system,
                     systems::attrition_system,
                     systems::death_system,
                     systems::combat_system,

@@ -7,7 +7,8 @@
 //! - State synchronization in netcode
 
 use crate::{
-    AgeId, BuildingType, EntityId, PlayerId, ResourceBundle, ResourceType, StateHasher, UnitType,
+    AgeId, BuildingType, EntityId, PlayerId, RallyPoint, ResourceBundle, ResourceType, StateHasher,
+    UnitType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +53,9 @@ pub struct WorkplaceState {
     /// Citizens assigned here, working or on their way.
     pub workers: u32,
     pub slots: u32,
+    /// Extra output from the city's granary or lumber mill, in percent.
+    #[serde(default)]
+    pub city_boost: u32,
 }
 
 /// What a queue entry makes.
@@ -71,10 +75,16 @@ pub struct QueueItem {
 }
 
 /// State of a production queue
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProductionQueueState {
     pub items: Vec<QueueItem>,
+    /// Where trained units go.
+    #[serde(default)]
+    pub rally: Option<RallyPoint>,
 }
+
+/// Most items a building's production queue holds.
+pub const PRODUCTION_QUEUE_SIZE: usize = 5;
 
 /// Snapshot of a single entity
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,12 +201,24 @@ impl WorldSnapshot {
                     h.u32(item.ticks_remaining);
                     h.u32(item.total_ticks);
                 }
+                h.option(queue.rally, |h, rally| match rally {
+                    RallyPoint::Ground { x, z } => {
+                        h.u8(0);
+                        h.f32(x);
+                        h.f32(z);
+                    }
+                    RallyPoint::Building(id) => {
+                        h.u8(1);
+                        h.u64(id.0);
+                    }
+                });
             });
             h.option(entity.construction, |h, progress| h.f32(progress));
             h.option(entity.workplace.as_ref(), |h, workplace| {
                 h.u8(workplace.resource as u8);
                 h.u32(workplace.workers);
                 h.u32(workplace.slots);
+                h.u32(workplace.city_boost);
             });
         }
 

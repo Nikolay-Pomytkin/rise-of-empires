@@ -56,6 +56,9 @@ pub struct Workplace {
     pub milli_per_tick: u32,
     /// Fractional production not yet paid out, in thousandths.
     pub accumulator: u32,
+    /// Extra output from its city's granary or lumber mill, in percent.
+    /// Refreshed every tick by `work_system`.
+    pub city_boost: u32,
 }
 
 impl Workplace {
@@ -65,6 +68,7 @@ impl Workplace {
             slots,
             milli_per_tick: per_minute * 1000 / (60 * tick_rate.max(1)),
             accumulator: 0,
+            city_boost: 0,
         }
     }
 }
@@ -87,6 +91,8 @@ pub struct ProductionQueue {
     pub items: Vec<ProductionItem>,
     /// Maximum queue size
     pub max_size: usize,
+    /// Where trained units go.
+    pub rally: Option<shared::RallyPoint>,
 }
 
 impl ProductionQueue {
@@ -94,6 +100,7 @@ impl ProductionQueue {
         Self {
             items: Vec::new(),
             max_size,
+            rally: None,
         }
     }
 
@@ -195,6 +202,18 @@ pub struct SpawnPoint {
     /// Offset from building center where units spawn
     pub offset_x: f32,
     pub offset_z: f32,
+}
+
+impl SpawnPoint {
+    /// Just off the building's front corner, the one nearest the camera (grid
+    /// -x, -z), so new units appear in view rather than behind the building.
+    pub fn in_front(footprint: u32) -> Self {
+        let reach = footprint as f32 / 2.0 + 0.6;
+        Self {
+            offset_x: -reach,
+            offset_z: -reach,
+        }
+    }
 }
 
 impl Default for SpawnPoint {

@@ -11,13 +11,34 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
-    BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerSnapshot,
-    QueueKind, ResourceBundle, TechId, UnitType, WorldSnapshot,
+    BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId,
+    PlayerSnapshot, QueueKind, ResourceBundle, TechId, UnitType, WorldSnapshot,
 };
 
 use super::theme::{self, palette};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::session::SimSession;
+
+use shared::PRODUCTION_QUEUE_SIZE as QUEUE_SIZE;
+
+/// Population of every unit queued in `player`'s buildings: the sim counts
+/// it against the cap when queueing.
+fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> u32 {
+    let Some(runtime) = session.runtime.as_ref() else {
+        return 0;
+    };
+    snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(player))
+        .filter_map(|e| e.production_queue.as_ref())
+        .flat_map(|queue| &queue.items)
+        .filter_map(|item| match item.kind {
+            QueueKind::Unit(unit) => runtime.unit_def(unit).map(|def| def.population),
+            QueueKind::Research(_) => None,
+        })
+        .sum()
+}
 
 const TILE: egui::Vec2 = egui::vec2(126.0, 50.0);
 const GAP: f32 = 6.0;
@@ -26,10 +47,12 @@ const COLUMNS: usize = 4;
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 6] = [
+const BUILD_MENU: [BuildingType; 8] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
+    BuildingType::Granary,
+    BuildingType::LumberMill,
     BuildingType::Library,
     BuildingType::Barracks,
     BuildingType::TownCenter,
@@ -70,16 +93,62 @@ enum Card {
 }
 
 /// A clickable entry on the card.
+#[derive(Default)]
 struct Tile {
     title: String,
     subtitle: String,
     tooltip: String,
     enabled: bool,
     selected: bool,
+    /// How many are queued, drawn as a count in the corner.
+    badge: Option<usize>,
+    /// Keyboard shortcut, drawn in the other corner.
+    hotkey: Option<&'static str>,
+}
+
+/// A click on a tile: left to use it, right to undo one (cancel training).
+enum TileClick {
+    Primary(usize),
+    Secondary(usize),
+}
+
+/// Keyboard shortcut for training a unit.
+fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
+    match unit {
+        UnitType::Citizen => Some((KeyCode::KeyC, "C")),
+        UnitType::Soldier => None,
+    }
+}
+
+/// Why a unit can't be trained right now, if it can't.
+fn train_blocker(
+    queued: usize,
+    room: bool,
+    cost: &ResourceBundle,
+    have: &ResourceBundle,
+) -> Option<String> {
+    if queued >= QUEUE_SIZE {
+        return Some("Queue full".to_owned());
+    }
+    if !room {
+        return Some("Population cap reached".to_owned());
+    }
+    let missing: Vec<String> = [
+        (cost.food, have.food, "food"),
+        (cost.wood, have.wood, "wood"),
+        (cost.stone, have.stone, "stone"),
+    ]
+    .into_iter()
+    .filter(|(need, have, _)| need > have)
+    .map(|(need, have, name)| format!("{} {name}", need - have))
+    .collect();
+    (!missing.is_empty()).then(|| format!("Need {}", missing.join(" · ")))
 }
 
 pub fn ui_command_card(
     mut contexts: EguiContexts,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    state: Res<State<crate::game_state::GameState>>,
     mut placement: ResMut<BuildingPlacementState>,
     selection: Res<SelectionState>,
     mut session: NonSendMut<SimSession>,
@@ -130,34 +199,91 @@ pub fn ui_command_card(
                 }
                 Card::Train { building, units } => {
                     heading(ui, "Train", width);
+                    let queue = snapshot
+                        .entities
+                        .iter()
+                        .find(|e| e.id == *building)
+                        .and_then(|e| e.production_queue.clone())
+                        .unwrap_or_default();
+                    let queued_population = queued_population(&snapshot, &session, me);
                     let tiles: Vec<(UnitType, Tile)> = units
                         .iter()
                         .filter_map(|&unit| {
                             let def = session.runtime.as_ref()?.unit_def(unit)?;
                             let cost: ResourceBundle = def.cost.clone().into();
-                            let room = player.population + def.population <= player.population_cap;
+                            let room = player.population + queued_population + def.population
+                                <= player.population_cap;
+                            let here = queue
+                                .items
+                                .iter()
+                                .filter(|item| item.kind == QueueKind::Unit(unit))
+                                .count();
+                            let blocker =
+                                train_blocker(queue.items.len(), room, &cost, &player.resources);
+                            let mut tooltip =
+                                format!("Train a {} ({})", def.name, cost_label(&cost));
+                            if let Some(reason) = &blocker {
+                                tooltip = format!("{reason}\n{tooltip}");
+                            }
+                            if here > 0 {
+                                tooltip.push_str("\nRight click to cancel one (refunded)");
+                            }
                             Some((
                                 unit,
                                 Tile {
                                     title: def.name.clone(),
-                                    subtitle: cost_label(&cost),
-                                    tooltip: if room {
-                                        format!("Train a {} ({})", def.name, cost_label(&cost))
-                                    } else {
-                                        "Population cap reached: build a Town Center".to_owned()
-                                    },
-                                    enabled: room && player.resources.can_afford(&cost),
-                                    selected: false,
+                                    subtitle: blocker.clone().unwrap_or_else(|| cost_label(&cost)),
+                                    tooltip,
+                                    enabled: blocker.is_none(),
+                                    badge: Some(here),
+                                    hotkey: train_hotkey(unit).map(|(_, label)| label),
+                                    ..Default::default()
                                 },
                             ))
                         })
                         .collect();
-                    if let Some(index) = tile_grid(ui, tiles.iter().map(|(_, t)| t)) {
-                        order = Some(GameCommand::QueueUnit {
-                            building: *building,
-                            unit_type: tiles[index].0,
-                        });
+                    match tile_grid_clicks(ui, tiles.iter().map(|(_, t)| t)) {
+                        Some(TileClick::Primary(index)) => {
+                            order = Some(GameCommand::QueueUnit {
+                                building: *building,
+                                unit_type: tiles[index].0,
+                            });
+                        }
+                        Some(TileClick::Secondary(index)) => {
+                            // Cancel the most recently queued one of this unit.
+                            let unit = tiles[index].0;
+                            if let Some(queue_index) = queue
+                                .items
+                                .iter()
+                                .rposition(|item| item.kind == QueueKind::Unit(unit))
+                            {
+                                order = Some(GameCommand::CancelProduction {
+                                    building: *building,
+                                    queue_index,
+                                });
+                            }
+                        }
+                        None => {}
                     }
+                    // Keyboard shortcuts, unless a text field has the keyboard.
+                    // (Orders are dropped while paused; see below.)
+                    if !ctx.wants_keyboard_input() {
+                        for (unit, tile) in &tiles {
+                            let pressed = train_hotkey(*unit)
+                                .is_some_and(|(key, _)| keyboard.just_pressed(key));
+                            if pressed && tile.enabled && order.is_none() {
+                                order = Some(GameCommand::QueueUnit {
+                                    building: *building,
+                                    unit_type: *unit,
+                                });
+                            }
+                        }
+                    }
+                    ui.add_space(6.0);
+                    note_line(
+                        ui,
+                        "Right click the map or a farm, camp or mine to set a rally point.",
+                    );
                 }
                 Card::Research { library } => {
                     heading(ui, "Research", width);
@@ -180,7 +306,11 @@ pub fn ui_command_card(
                 }
             }
         });
-    if let Some(order) = order {
+    // The card stays visible behind the pause menu, but takes no orders
+    // there: the snapshot doesn't move while paused, so repeated presses
+    // would all look affordable and pile up for when the game resumes.
+    let running = *state.get() == crate::game_state::GameState::InGame;
+    if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
 
@@ -248,11 +378,16 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
             title: def.name.clone(),
             lines: vec![
                 format!(
-                    "{} of {} workers · {} {} per worker each minute.",
+                    "{} of {} workers · {} {} per worker each minute{}.",
                     place.workers,
                     place.slots,
-                    work.per_minute,
-                    resource_word(work.resource)
+                    work.per_minute * (100 + place.city_boost) / 100,
+                    resource_word(work.resource),
+                    if place.city_boost > 0 {
+                        format!(" (+{}% from this city)", place.city_boost)
+                    } else {
+                        String::new()
+                    }
                 ),
                 "Right click it with citizens to put them to work.".to_owned(),
             ],
@@ -288,6 +423,7 @@ fn build_tile(
         ),
         enabled: player.resources.can_afford(&def.cost),
         selected: placement.placing == Some(def.building_type),
+        ..Default::default()
     }
 }
 
@@ -335,6 +471,7 @@ fn research_tiles(
                 ),
                 enabled: !waiting && player.resources.can_afford(&cost),
                 selected: waiting,
+                ..Default::default()
             },
         ));
     }
@@ -356,6 +493,7 @@ fn research_tiles(
                 tooltip: format!("{}\n{}\n{}", tech.name, cost_label(&cost), tech.description),
                 enabled: !waiting && player.resources.can_afford(&cost),
                 selected: waiting,
+                ..Default::default()
             },
         ));
     }
@@ -384,6 +522,17 @@ fn note_line(ui: &mut egui::Ui, text: &str) {
 
 /// Tiles in rows of [`COLUMNS`]. Returns the index of the one clicked.
 fn tile_grid<'a>(ui: &mut egui::Ui, tiles: impl Iterator<Item = &'a Tile>) -> Option<usize> {
+    match tile_grid_clicks(ui, tiles) {
+        Some(TileClick::Primary(index)) => Some(index),
+        _ => None,
+    }
+}
+
+/// Tiles in rows of [`COLUMNS`], reporting left and right clicks.
+fn tile_grid_clicks<'a>(
+    ui: &mut egui::Ui,
+    tiles: impl Iterator<Item = &'a Tile>,
+) -> Option<TileClick> {
     let mut clicked = None;
     let tiles: Vec<&Tile> = tiles.collect();
     for (row, chunk) in tiles.chunks(COLUMNS).enumerate() {
@@ -393,8 +542,12 @@ fn tile_grid<'a>(ui: &mut egui::Ui, tiles: impl Iterator<Item = &'a Tile>) -> Op
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for (col, tile) in chunk.iter().enumerate() {
-                if paint_tile(ui, tile).clicked() && tile.enabled {
-                    clicked = Some(row * COLUMNS + col);
+                let response = paint_tile(ui, tile);
+                let index = row * COLUMNS + col;
+                if response.clicked() && tile.enabled {
+                    clicked = Some(TileClick::Primary(index));
+                } else if response.secondary_clicked() {
+                    clicked = Some(TileClick::Secondary(index));
                 }
             }
         });
@@ -457,6 +610,32 @@ fn paint_tile(ui: &mut egui::Ui, tile: &Tile) -> egui::Response {
         },
     );
 
+    if let Some(count) = tile.badge.filter(|&n| n > 0) {
+        let center = rect.right_top() + vec2(-11.0, 11.0);
+        painter.circle(
+            center,
+            8.5,
+            palette::GOLD_DIM,
+            Stroke::new(1.0, palette::GOLD),
+        );
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            count.to_string(),
+            FontId::proportional(10.5),
+            palette::INK_DEEP,
+        );
+    }
+    if let Some(key) = tile.hotkey {
+        painter.text(
+            rect.left_top() + vec2(6.0, 4.0),
+            Align2::LEFT_TOP,
+            key,
+            FontId::monospace(9.5),
+            palette::PARCHMENT_DIM,
+        );
+    }
+
     let response = response.on_hover_text(&tile.tooltip);
     if tile.enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -492,7 +671,7 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                     );
                     let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
                     ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
-                    let (hint, color) = match placement.blocked {
+                    let (hint, color) = match placement.blocked.as_deref() {
                         Some(reason) => (reason, palette::DANGER),
                         None => (
                             "Click to place · the selected citizens build it · Esc to cancel",
@@ -508,6 +687,32 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn train_buttons_say_why_they_are_disabled() {
+        let cost = ResourceBundle::new(50, 0, 0);
+        let rich = ResourceBundle::new(500, 500, 500);
+        assert_eq!(train_blocker(0, true, &cost, &rich), None);
+        assert_eq!(
+            train_blocker(
+                0,
+                true,
+                &ResourceBundle::new(60, 20, 0),
+                &ResourceBundle::new(10, 5, 0)
+            )
+            .as_deref(),
+            Some("Need 50 food · 15 wood")
+        );
+        assert_eq!(
+            train_blocker(0, false, &cost, &rich).as_deref(),
+            Some("Population cap reached")
+        );
+        assert_eq!(
+            train_blocker(QUEUE_SIZE, true, &cost, &rich).as_deref(),
+            Some("Queue full")
+        );
+    }
+
     use super::*;
 
     #[test]

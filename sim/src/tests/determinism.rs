@@ -286,6 +286,7 @@ fn full_snapshot() -> WorldSnapshot {
                 selected_by: vec![],
                 citizen: None,
                 production_queue: Some(ProductionQueueState {
+                    rally: None,
                     items: vec![QueueItem {
                         kind: QueueKind::Unit(UnitType::Citizen),
                         ticks_remaining: 10,
@@ -297,6 +298,7 @@ fn full_snapshot() -> WorldSnapshot {
                     resource: ResourceType::Food,
                     workers: 1,
                     slots: 2,
+                    city_boost: 0,
                 }),
             },
         ],

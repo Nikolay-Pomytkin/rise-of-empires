@@ -8,12 +8,14 @@ mod art;
 mod borders;
 mod building;
 mod grid;
+mod rally;
 mod terrain;
 
 pub use art::*;
 pub use borders::*;
 pub use building::*;
 pub use grid::*;
+pub use rally::*;
 pub use terrain::*;
 
 use bevy::prelude::*;
@@ -25,6 +27,8 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DrawnBorders>()
+            .init_resource::<DrawnCities>()
+            .init_resource::<DrawnRally>()
             .add_systems(Startup, load_art_assets)
             .add_systems(
                 Update,
@@ -32,10 +36,20 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(
                 Update,
-                update_borders.run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                (update_borders, update_city_borders, update_rally_markers)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
-            .add_systems(OnEnter(GameState::MainMenu), teardown_borders)
-            .add_systems(OnEnter(GameState::PlayMenu), teardown_borders)
-            .add_systems(OnEnter(GameState::GameSetup), teardown_borders);
+            .add_systems(
+                OnEnter(GameState::MainMenu),
+                (teardown_borders, teardown_rally_markers),
+            )
+            .add_systems(
+                OnEnter(GameState::PlayMenu),
+                (teardown_borders, teardown_rally_markers),
+            )
+            .add_systems(
+                OnEnter(GameState::GameSetup),
+                (teardown_borders, teardown_rally_markers),
+            );
     }
 }

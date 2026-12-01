@@ -80,14 +80,16 @@ Matches are played on a generated 513 × 513 tile "Continents" map: five or six 
 Citizens build everything and work in what they build:
 
 - **Building:** select citizens, pick a building from the command bar, and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
-- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. The placement ghost turns red and says why when a spot is refused.
+- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also stand inside a city's borders. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
-  - **Farm** (anywhere): food, 2 workers.
+  - **Farm** (in a city, at most 6 per city): food, 2 workers.
   - **Lumber Camp** (next to a forest): wood, 5 workers.
   - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers.
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
+- **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
+- **Granary and Lumber Mill** (one each per city): farms or lumber camps inside the same city produce 25% more.
 - **Stats** live in `assets/data/buildings.roe`.
 
 Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
@@ -98,6 +100,8 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Right click**: move; on one of your buildings, build it or work in it
 - **S**: stop
 - **Esc**: pause
+- **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
+- **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
 - **F3**: show or hide the debug readout
 
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
@@ -146,7 +150,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. It uses no randomness.
 
-Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for; a hard opponent also builds more town centers to raise its population cap. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary and a lumber mill, starting with the one for the resource they are short of; a hard opponent builds more town centers to raise its population cap. No level gets free resources.
 
 ## Adding content
 

@@ -37,6 +37,9 @@ pub struct AiProfile {
     pub soldiers: u32,
     /// Whether it builds another town center when it runs out of population.
     pub expands: bool,
+    /// Whether it builds what raises a city's output: a granary for its
+    /// farms, a lumber mill for its lumber camps.
+    pub improves: bool,
 }
 
 impl AiProfile {
@@ -47,18 +50,21 @@ impl AiProfile {
                 citizens: 4,
                 soldiers: 2,
                 expands: false,
+                improves: false,
             },
             AiDifficulty::Medium => Self {
                 think_interval: 40,
                 citizens: 6,
                 soldiers: 4,
                 expands: false,
+                improves: true,
             },
             AiDifficulty::Hard => Self {
                 think_interval: 10,
                 citizens: 8,
                 soldiers: 12,
                 expands: true,
+                improves: true,
             },
         }
     }
@@ -343,6 +349,14 @@ struct Turn<'a> {
 }
 
 /// A foundation ordered this turn.
+/// Which city improvements to consider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Improve {
+    /// Only the one for the resource there is least of in store.
+    WhatIsShort,
+    Everything,
+}
+
 struct Foundation {
     /// Index of its `Build` order in the turn's commands.
     command: usize,
@@ -609,6 +623,7 @@ impl<'a> Turn<'a> {
                 z: tile_z as f32,
                 size: def.footprint,
                 kind: OccupantKind::Building(def.building_type),
+                owner: Some(self.player),
             },
         });
         self.commands.push(GameCommand::Build {
@@ -712,6 +727,11 @@ impl<'a> Turn<'a> {
 
     /// Lay a building that is not a workplace, taking a citizen to build it.
     fn construct(&mut self, building_type: BuildingType) -> bool {
+        self.construct_in(building_type, None)
+    }
+
+    /// [`Self::construct`], in the city of `town` if one is given.
+    fn construct_in(&mut self, building_type: BuildingType, town: Option<&BuildingView>) -> bool {
         let Some(def) = self.def(building_type) else {
             return false;
         };
@@ -720,7 +740,7 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return false;
         }
-        let Some(site) = self.find_site(def) else {
+        let Some(site) = self.find_site_in(def, town) else {
             return false;
         };
         let Some(builder) = self.take_builder() else {
@@ -730,9 +750,13 @@ impl<'a> Turn<'a> {
         true
     }
 
-    /// Spend on at most one more thing: citizens first, then a
-    /// barracks once the economy is staffed, then soldiers, then (for
-    /// profiles that expand) another town center when population runs out.
+    /// Spend on at most one more thing: citizens first, then a barracks once
+    /// the economy is staffed, then soldiers, then (for profiles that expand)
+    /// another town center when population runs out.
+    ///
+    /// Profiles that improve their cities fit a granary and a lumber mill
+    /// around that: the one for the resource they are short of before the
+    /// soldiers, the other once nothing else is wanted.
     fn spend(&mut self) {
         let citizens = self.profile.citizens;
         if self.train(UnitType::Citizen, citizens) {
@@ -750,6 +774,9 @@ impl<'a> Turn<'a> {
             self.construct(BuildingType::Barracks);
             return;
         }
+        if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
+            return;
+        }
         let soldiers = self.profile.soldiers;
         if self.train(UnitType::Soldier, soldiers) {
             return;
@@ -763,13 +790,107 @@ impl<'a> Turn<'a> {
             && !growing
             && self.committed_population() >= self.state.population_cap
         {
+            // Whether or not it can be paid for yet, the wood is spoken for.
             self.construct(BuildingType::TownCenter);
+            return;
         }
+        if self.profile.improves {
+            self.improve_a_city(Improve::Everything);
+        }
+    }
+
+    /// The town center whose city contains grid position (x, z), if it is in
+    /// one of this player's cities.
+    fn city_of(&self, x: f32, z: f32) -> Option<EntityId> {
+        self.rules
+            .territory
+            .city_at(self.player, x, z)
+            .map(|city| EntityId(city.id))
+    }
+
+    /// Lay one building that raises a city's output, in the oldest city that
+    /// lacks it and has citizens it would help. The resource with the most
+    /// workers in the city comes first. One at a time.
+    fn improve_a_city(&mut self, which: Improve) -> bool {
+        let boosts = |b: &BuildingView| self.def(b.building_type).and_then(|def| def.boost);
+        if self
+            .own_buildings()
+            .any(|b| b.under_construction && boosts(b).is_some())
+        {
+            return false;
+        }
+        let improvements: Vec<&'a BuildingDef> = self
+            .rules
+            .data
+            .building_defs
+            .buildings
+            .iter()
+            .filter(|def| def.boost.is_some())
+            .collect();
+        // The boosted resource there is least of in store; on a tie, the
+        // first in the data file.
+        let mut short: Option<ResourceType> = None;
+        for resource in improvements
+            .iter()
+            .filter_map(|def| Some(def.boost?.resource))
+        {
+            if short.is_none_or(|least| self.budget.get(resource) < self.budget.get(least)) {
+                short = Some(resource);
+            }
+        }
+
+        let towns: Vec<&'a BuildingView> = self.towns().collect();
+        for town in towns {
+            let here = |b: &BuildingView| self.city_of(b.x, b.z) == Some(town.id);
+            // (workers it would help, building), most workers first. The
+            // sort is stable, so ties keep the order of the data file.
+            let mut wanted: Vec<(u32, BuildingType)> = improvements
+                .iter()
+                .filter(|def| {
+                    !self
+                        .own_buildings()
+                        .any(|b| b.building_type == def.building_type && here(b))
+                })
+                .filter_map(|def| {
+                    let resource = def.boost?.resource;
+                    if which == Improve::WhatIsShort && short != Some(resource) {
+                        return None;
+                    }
+                    let workers: u32 = self
+                        .own_buildings()
+                        .filter(|b| {
+                            here(b)
+                                && self
+                                    .def(b.building_type)
+                                    .and_then(|def| def.work)
+                                    .is_some_and(|work| work.resource == resource)
+                        })
+                        .map(|b| self.crew_of(b.id))
+                        .sum();
+                    (workers > 0).then_some((workers, def.building_type))
+                })
+                .collect();
+            wanted.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, building_type) in wanted {
+                if self.construct_in(building_type, Some(town)) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The clear site for `def` nearest a town center, oldest town first.
     fn find_site(&self, def: &BuildingDef) -> Option<(i32, i32)> {
-        let towns: Vec<&BuildingView> = self.towns().collect();
+        self.find_site_in(def, None)
+    }
+
+    /// [`Self::find_site`], limited to the city of `town` if one is given.
+    fn find_site_in(&self, def: &BuildingDef, city: Option<&BuildingView>) -> Option<(i32, i32)> {
+        let towns: Vec<&BuildingView> = match city {
+            Some(town) => vec![town],
+            None => self.towns().collect(),
+        };
         // Everything that could be in the way or count for a placement rule.
         let near_a_town = |x: f32, z: f32| {
             towns
@@ -786,6 +907,7 @@ impl<'a> Turn<'a> {
                 z: b.z,
                 size: b.footprint,
                 kind: OccupantKind::Building(b.building_type),
+                owner: Some(b.owner),
             })
             .chain(
                 self.view
@@ -797,6 +919,7 @@ impl<'a> Turn<'a> {
                         z: node.z,
                         size: 1,
                         kind: OccupantKind::Resource(node.resource_type),
+                        owner: None,
                     }),
             )
             .chain(self.laid.iter().map(|laid| laid.ground))
@@ -809,14 +932,16 @@ impl<'a> Turn<'a> {
             for &(dx, dz) in &offsets {
                 if free_standing {
                     // On the grid, off the lane below the town center where
-                    // units appear and soldiers muster, and clear of the
-                    // resources.
+                    // soldiers muster, and clear of the resources.
                     let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
                     if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
                         continue;
                     }
                 }
                 let (x, z) = (home_x + dx, home_z + dz);
+                if city.is_some_and(|city| self.city_of(x as f32, z as f32) != Some(city.id)) {
+                    continue;
+                }
                 if free_standing
                     && occupants.iter().any(|o| {
                         matches!(o.kind, OccupantKind::Resource(_))
@@ -995,12 +1120,14 @@ mod tests {
                 z: b.z,
                 size: b.footprint,
                 kind: OccupantKind::Building(b.building_type),
+                owner: Some(b.owner),
             });
             let nodes = self.view.nodes.iter().map(|n| Occupant {
                 x: n.x,
                 z: n.z,
                 size: 1,
                 kind: OccupantKind::Resource(n.resource_type),
+                owner: None,
             });
             buildings.chain(nodes).collect()
         }
@@ -1063,6 +1190,7 @@ mod tests {
         assert!(easy.citizens < medium.citizens && medium.citizens < hard.citizens);
         assert!(easy.soldiers < medium.soldiers && medium.soldiers < hard.soldiers);
         assert!(hard.expands && !easy.expands);
+        assert!(hard.improves && medium.improves && !easy.improves);
     }
 
     #[test]
@@ -1305,27 +1433,129 @@ mod tests {
         assert!(table.foundations(&commands).is_empty());
     }
 
+    /// A staffed economy with as many citizens as `difficulty` asks for, and
+    /// a finished barracks. Returns the table, the farm and the lumber camp.
+    fn garrisoned(difficulty: AiDifficulty) -> (Table, EntityId, EntityId) {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        table.worker(farm, 0);
+        table.worker(farm, 1);
+        let profile = AiProfile::for_difficulty(difficulty);
+        let mine = table.building(BuildingType::Mine, (8.0, 6.0), false);
+        for extra in 0..profile.citizens.saturating_sub(2) {
+            // Three to the camp, anyone after that to the mine.
+            match extra {
+                0..3 => table.worker(camp, extra),
+                _ => table.worker(mine, extra - 3),
+            };
+        }
+        table.building(BuildingType::Barracks, (6.0, -6.0), false);
+        (table, farm, camp)
+    }
+
+    fn laid(table: &Table, commands: &[GameCommand]) -> Vec<BuildingType> {
+        table
+            .foundations(commands)
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect()
+    }
+
     #[test]
     fn only_hard_expands_when_out_of_population() {
         let expands = |difficulty: AiDifficulty| {
-            let (mut table, camp, _) = settled();
-            let profile = AiProfile::for_difficulty(difficulty);
-            for slot in 2..profile.citizens.saturating_sub(2) {
-                table.worker(camp, slot);
-            }
-            table.building(BuildingType::Barracks, (6.0, -6.0), false);
+            let (mut table, ..) = garrisoned(difficulty);
+            // The city already has its improvements.
+            table.building(BuildingType::Granary, (3.0, -6.0), false);
+            table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
             while table.state.population < 10 {
                 table.unit(UnitType::Soldier, None);
             }
             table.resources(1000, 1000, 1000);
             let commands = table.decide(difficulty);
-            table
-                .foundations(&commands)
-                .iter()
-                .any(|(kind, _)| *kind == BuildingType::TownCenter)
+            laid(&table, &commands).contains(&BuildingType::TownCenter)
         };
         assert!(expands(AiDifficulty::Hard));
         assert!(!expands(AiDifficulty::Medium));
+    }
+
+    #[test]
+    fn the_improvement_for_the_short_resource_comes_before_soldiers() {
+        let (mut table, ..) = garrisoned(AiDifficulty::Medium);
+        // Plenty of food, little wood: a lumber mill, inside the city.
+        table.resources(500, 150, 50);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::LumberMill]);
+        assert!(!trains(&commands, UnitType::Soldier));
+
+        // Short of food instead: a granary.
+        table.resources(100, 500, 50);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
+    }
+
+    #[test]
+    fn the_other_improvement_waits_until_the_army_is_trained() {
+        let (mut table, ..) = garrisoned(AiDifficulty::Medium);
+        table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
+        table.resources(500, 150, 50);
+
+        // Wood is still the short one and has its mill: soldiers come next.
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(laid(&table, &commands).is_empty());
+        assert!(trains(&commands, UnitType::Soldier));
+
+        // With the army at strength there is nothing else to buy.
+        for _ in 0..AiProfile::for_difficulty(AiDifficulty::Medium).soldiers {
+            table.unit(UnitType::Soldier, None);
+        }
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
+
+        // One of each per city, and none after that.
+        table.building(BuildingType::Granary, (3.0, -6.0), false);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(laid(&table, &commands).is_empty());
+    }
+
+    #[test]
+    fn improvements_go_up_one_at_a_time_and_only_where_they_help() {
+        let (mut table, farm, _) = garrisoned(AiDifficulty::Medium);
+        for _ in 0..AiProfile::for_difficulty(AiDifficulty::Medium).soldiers {
+            table.unit(UnitType::Soldier, None);
+        }
+        table.resources(500, 500, 500);
+
+        // A lumber mill is going up: the granary waits for it.
+        let mill = table.building(BuildingType::LumberMill, (-6.0, 0.0), true);
+        table.citizen(Task::Build(mill));
+        assert!(laid(&table, &table.decide(AiDifficulty::Medium)).is_empty());
+        table.view.buildings.last_mut().unwrap().under_construction = false;
+        assert_eq!(
+            laid(&table, &table.decide(AiDifficulty::Medium)),
+            vec![BuildingType::Granary]
+        );
+
+        // A farm nobody works gains nothing from a granary.
+        for unit in &mut table.view.units {
+            if matches!(unit.task, Some(Task::Work { building, .. }) if building == farm) {
+                unit.task = None;
+                unit.unit_type = UnitType::Soldier;
+            }
+        }
+        assert!(!laid(&table, &table.decide(AiDifficulty::Medium)).contains(&BuildingType::Granary));
+    }
+
+    #[test]
+    fn easy_leaves_its_city_unimproved() {
+        let (mut table, ..) = garrisoned(AiDifficulty::Easy);
+        for _ in 0..AiProfile::for_difficulty(AiDifficulty::Easy).soldiers {
+            table.unit(UnitType::Soldier, None);
+        }
+        table.resources(1000, 1000, 1000);
+        let commands = table.decide(AiDifficulty::Easy);
+        assert!(laid(&table, &commands).is_empty());
     }
 
     #[test]

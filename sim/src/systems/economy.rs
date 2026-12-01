@@ -7,13 +7,15 @@
 //!   working there produces a steady share of the resource.
 //! - Every finished town center claims the land around it ([`TerritoryMap`]);
 //!   players build only inside their borders, and enemy units inside them
-//!   suffer attrition.
+//!   suffer attrition. Each town center is also a city with a smaller border;
+//!   a city's granary or lumber mill boosts the farms or lumber camps in it.
 
 use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, Claim, EntityId, PlayerId, ResourceType, Territory, UnitType,
+    BuildingDef, BuildingType, Claim, EntityId, PlayerId, RallyPoint, ResourceType, Territory,
+    UnitType,
 };
 
 use crate::components::*;
@@ -337,10 +339,17 @@ pub fn dispatch_citizens(
 }
 
 /// Working citizens produce their workplace's resource.
+#[allow(clippy::type_complexity)]
 pub fn work_system(
     mut sim_world: ResMut<SimWorld>,
     modifiers: Res<PlayerModifiers>,
-    mut workplaces: Query<(&SimEntity, &Owner, &mut Workplace), Without<UnderConstruction>>,
+    game_data: Res<GameData>,
+    territory: Res<TerritoryMap>,
+    mut workplaces: Query<
+        (&SimEntity, &Owner, &SimPosition, &mut Workplace),
+        Without<UnderConstruction>,
+    >,
+    buildings: Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
     citizens: Query<&CitizenTask>,
 ) {
     let mut working: BTreeMap<EntityId, u32> = BTreeMap::new();
@@ -349,7 +358,17 @@ pub fn work_system(
             *working.entry(building).or_default() += 1;
         }
     }
-    for (entity, owner, mut workplace) in workplaces.iter_mut() {
+    let boosts = city_boosts(&territory.0, &game_data, &buildings);
+    for (entity, owner, pos, mut workplace) in workplaces.iter_mut() {
+        let city_boost = territory
+            .0
+            .city_at(owner.player_id, pos.x, pos.z)
+            .and_then(|city| boosts.get(&(city.id, workplace.resource as u8)))
+            .copied()
+            .unwrap_or(0);
+        if workplace.city_boost != city_boost {
+            workplace.city_boost = city_boost;
+        }
         let workers = working.get(&entity.id).copied().unwrap_or(0);
         if workers == 0 {
             continue;
@@ -361,7 +380,8 @@ pub fn work_system(
             .copied()
             .unwrap_or(0)
             .max(-100);
-        let gained = workplace.milli_per_tick * workers * (100 + bonus) as u32 / 100;
+        let percent = (100 + bonus) as u32 + city_boost;
+        let gained = workplace.milli_per_tick * workers * percent / 100;
         workplace.accumulator += gained;
         let whole = workplace.accumulator / 1000;
         workplace.accumulator %= 1000;
@@ -373,6 +393,30 @@ pub fn work_system(
             }
         }
     }
+}
+
+/// The boost each city gives each resource, keyed by (town center id,
+/// resource): the largest boost among its finished buildings.
+fn city_boosts(
+    territory: &Territory,
+    game_data: &GameData,
+    buildings: &Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
+) -> BTreeMap<(u64, u8), u32> {
+    let mut boosts = BTreeMap::new();
+    for (owner, pos, building) in buildings.iter() {
+        let Some(boost) = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .and_then(|def| def.boost)
+        else {
+            continue;
+        };
+        if let Some(city) = territory.city_at(owner.player_id, pos.x, pos.z) {
+            let entry = boosts.entry((city.id, boost.resource as u8)).or_insert(0);
+            *entry = (*entry).max(boost.percent);
+        }
+    }
+    boosts
 }
 
 /// Enemy units inside a player's borders lose health over time.
@@ -441,5 +485,98 @@ mod tests {
         assert_eq!(free_slot(used.get(&EntityId::new(7)), 3), Some(1));
         assert_eq!(free_slot(used.get(&EntityId::new(8)), 3), Some(0));
         assert_eq!(free_slot(Some(&vec![0, 1]), 2), None);
+    }
+}
+
+/// Send units trained at a building with a rally point on their way: to the
+/// ground spot, or to the rally building, where citizens take a free work
+/// slot (or help build it) and anyone else waits in front of it.
+#[allow(clippy::type_complexity)]
+pub fn rally_system(
+    mut commands: Commands,
+    sim_world: Res<SimWorld>,
+    game_data: Res<GameData>,
+    map: Res<WorldMap>,
+    mut rallying: Query<(
+        Entity,
+        &SimEntity,
+        &Owner,
+        &SimPosition,
+        &Rallying,
+        Option<&mut CitizenTask>,
+    )>,
+    others: Query<&CitizenTask, Without<Rallying>>,
+    buildings: Query<(&Owner, &SimPosition, &Building, Has<UnderConstruction>)>,
+    nodes: Query<(&SimPosition, &ResourceNode)>,
+) {
+    if rallying.is_empty() {
+        return;
+    }
+    let node_list: Vec<(f32, f32, ResourceType)> = nodes
+        .iter()
+        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
+        .collect();
+    let mut used = occupied_slots(others.iter());
+    // Oldest first, so slots go the same way every run.
+    let mut order: Vec<(EntityId, Entity)> = rallying
+        .iter()
+        .map(|(entity, sim_entity, ..)| (sim_entity.id, entity))
+        .collect();
+    order.sort_by_key(|(id, _)| *id);
+
+    for (_, entity) in order {
+        let Ok((_, _, owner, at, rallying, task)) = rallying.get_mut(entity) else {
+            continue;
+        };
+        let rally = rallying.0;
+        let at = (at.x, at.z);
+        commands.entity(entity).remove::<Rallying>();
+        let target = match rally {
+            RallyPoint::Ground { x, z } => {
+                commands.entity(entity).insert(MoveTarget::new(x, z));
+                continue;
+            }
+            RallyPoint::Building(id) => id,
+        };
+        let Some((pos, building, site)) = sim_world
+            .get_bevy_entity(target)
+            .and_then(|e| buildings.get(e).ok())
+            .filter(|(o, ..)| o.player_id == owner.player_id)
+            .map(|(_, pos, building, site)| ((pos.x, pos.z), building, site))
+        else {
+            continue; // the rally building is gone: stay put
+        };
+        let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+            continue;
+        };
+        if let Some(mut task) = task {
+            if site {
+                assign_build(&mut task, target, pos, def.footprint, at);
+                continue;
+            }
+            if let Some(work) = def.work {
+                if let Some(slot) = free_slot(used.get(&target), work.slots) {
+                    used.entry(target).or_default().push(slot);
+                    let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                    *task = CitizenTask {
+                        task: Task::Work {
+                            building: target,
+                            slot,
+                        },
+                        goal,
+                        facing,
+                        arrived: false,
+                    };
+                    continue;
+                }
+            }
+        }
+        // No job there: wait just in front of it, on dry land.
+        let reach = def.footprint as f32 / 2.0 + 0.8;
+        let (x, z) = map
+            .0
+            .nearest_land(pos.0 - reach, pos.1 - reach, 4)
+            .unwrap_or(at);
+        commands.entity(entity).insert(MoveTarget::new(x, z));
     }
 }

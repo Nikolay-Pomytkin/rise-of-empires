@@ -4,8 +4,8 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind, ResourceType,
-    UnitType,
+    check_site, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind, RallyPoint,
+    ResourceType, UnitType,
 };
 
 use crate::{
@@ -180,17 +180,19 @@ pub fn process_commands(
                 };
                 let mut occupants: Vec<Occupant> = buildings
                     .iter()
-                    .map(|(_, _, b, pos, ..)| Occupant {
+                    .map(|(_, owner, b, pos, ..)| Occupant {
                         x: pos.x,
                         z: pos.z,
                         size: b.footprint,
                         kind: OccupantKind::Building(b.building_type),
+                        owner: Some(owner.player_id),
                     })
                     .chain(node_list.iter().map(|&(x, z, resource)| Occupant {
                         x,
                         z,
                         size: 1,
                         kind: OccupantKind::Resource(resource),
+                        owner: None,
                     }))
                     .collect();
                 occupants.extend(laid_this_tick.iter().copied());
@@ -231,6 +233,7 @@ pub fn process_commands(
                     z: pos.1,
                     size: def.footprint,
                     kind: OccupantKind::Building(building_type),
+                    owner: Some(player),
                 });
                 for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
                     if let Some(mut task) = task {
@@ -259,6 +262,34 @@ pub fn process_commands(
                 player,
                 &tech_id.0,
             ),
+
+            GameCommand::SetRally { building, rally } => {
+                let rally = match rally {
+                    Some(RallyPoint::Ground { x, z }) => match sanitize_target(x, z) {
+                        Some((x, z)) => Some(RallyPoint::Ground { x, z }),
+                        None => continue,
+                    },
+                    // Only to the player's own buildings.
+                    Some(RallyPoint::Building(target)) => {
+                        if own_building(&sim_world, &buildings, &game_data, target, player)
+                            .is_none()
+                        {
+                            continue;
+                        }
+                        Some(RallyPoint::Building(target))
+                    }
+                    None => None,
+                };
+                // Only buildings that train units have somewhere to send them.
+                let trains = own_building(&sim_world, &buildings, &game_data, building, player)
+                    .is_some_and(|(_, def, _)| !def.trains.is_empty());
+                let Some(entity) = sim_world.get_bevy_entity(building).filter(|_| trains) else {
+                    continue;
+                };
+                if let Ok((.., Some(mut queue), _, _)) = buildings.get_mut(entity) {
+                    queue.rally = rally;
+                }
+            }
 
             GameCommand::CancelProduction {
                 building,

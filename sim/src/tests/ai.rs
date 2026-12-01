@@ -105,7 +105,8 @@ fn no_opponents_is_the_original_skirmish() {
 #[test]
 fn opponents_build_an_economy_and_an_army() {
     let mut runtime = start(2, AiDifficulty::Medium);
-    let snapshot = run(&mut runtime, 7200);
+    // Ten minutes: long enough to finish everything a medium opponent builds.
+    let snapshot = run(&mut runtime, 12000);
     let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
 
     for id in [PlayerId(2), PlayerId(3)] {
@@ -142,6 +143,47 @@ fn opponents_build_an_economy_and_an_army() {
         let state = player(&snapshot, id);
         assert_eq!(state.population, profile.citizens + profile.soldiers);
     }
+}
+
+#[test]
+fn opponents_improve_their_city_and_easy_ones_do_not() {
+    let boosted = |difficulty, ticks| {
+        let mut runtime = start(1, difficulty);
+        let snapshot = run(&mut runtime, ticks);
+        let me = PlayerId(2);
+        let has = |kind| count(&snapshot, me, EntityType::Building(kind));
+        // (granaries, lumber mills, boost on each farm and lumber camp)
+        let boosts: Vec<(BuildingType, u32)> = snapshot
+            .entities
+            .iter()
+            .filter(|e| e.owner == Some(me))
+            .filter_map(|e| match (e.entity_type, &e.workplace) {
+                (
+                    EntityType::Building(kind @ (BuildingType::Farm | BuildingType::LumberCamp)),
+                    Some(workplace),
+                ) => Some((kind, workplace.city_boost)),
+                _ => None,
+            })
+            .collect();
+        (
+            has(BuildingType::Granary),
+            has(BuildingType::LumberMill),
+            boosts,
+        )
+    };
+
+    // A medium opponent ends with one of each, and every farm and lumber
+    // camp stands inside the city, so all of them get the extra quarter.
+    let (granaries, mills, boosts) = boosted(AiDifficulty::Medium, 12000);
+    assert_eq!((granaries, mills), (1, 1));
+    assert!(!boosts.is_empty());
+    for (kind, boost) in boosts {
+        assert_eq!(boost, 25, "{kind:?}");
+    }
+
+    let (granaries, mills, boosts) = boosted(AiDifficulty::Easy, 12000);
+    assert_eq!((granaries, mills), (0, 0));
+    assert!(boosts.iter().all(|(_, boost)| *boost == 0));
 }
 
 #[test]
@@ -254,6 +296,9 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
                     z: e.position[2],
                     size,
                     kind,
+                    owner: e
+                        .owner
+                        .filter(|_| matches!(kind, OccupantKind::Building(_))),
                 },
             ))
         })

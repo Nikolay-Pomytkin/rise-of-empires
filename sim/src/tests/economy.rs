@@ -72,6 +72,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                 z: e.position[2],
                 size,
                 kind,
+                owner: e.owner,
             })
         })
         .collect()
@@ -470,4 +471,337 @@ fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32))
     assert!(world.get::<CitizenTask>(entity).is_some());
     assert!(world.get::<Health>(entity).is_some());
     id
+}
+
+/// Finish `building_type` on the nearest valid site and refresh the snapshot.
+fn finish_at_nearest_site(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    building_type: BuildingType,
+) -> ((i32, i32), EntityId) {
+    let site = find_site(runtime, layout, building_type, |_, _| true);
+    let def = runtime.building_def(building_type).unwrap().clone();
+    let id = spawn_finished(runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    runtime.capture_snapshot();
+    (site, id)
+}
+
+#[test]
+fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    for _ in 0..6 {
+        finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    }
+    // A free spot in the city: the farm is refused there, a granary isn't.
+    let free = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    assert_eq!(
+        check_site(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            &farm,
+            free.0,
+            free.1,
+            &occupants(&runtime),
+        ),
+        Err(SiteProblem::CityLimit {
+            building: BuildingType::Farm,
+            limit: 6
+        })
+    );
+    // A barracks inside the borders but outside the city is refused too.
+    let (sx, sz) = (layout.start.0, layout.start.1);
+    let far = |x: i32, z: i32| {
+        runtime
+            .territory()
+            .city_at(ME, x as f32, z as f32)
+            .is_none()
+            && runtime.territory().owner(x, z) == Some(ME)
+    };
+    let before = resources(&runtime);
+    let wilds = (sx as i32, sz as i32 + 11);
+    assert!(far(wilds.0, wilds.1), "test site is outside the city");
+    let barracks = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        check_site(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            &barracks,
+            wilds.0,
+            wilds.1,
+            &occupants(&runtime),
+        ),
+        Err(SiteProblem::OutsideCity)
+    );
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Farm, free)),
+        command(1, 1, build(&layout.citizens, BuildingType::Barracks, wilds)),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, free).is_none());
+    assert!(building_at(&runtime, wilds).is_none());
+    assert_eq!(resources(&runtime), before);
+}
+
+#[test]
+fn a_granary_boosts_the_farms_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (site, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 200); // walk there
+
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200);
+    let plain = resources(&runtime).food - before;
+
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
+    step(&mut runtime, 1);
+    let workplace = building_at(&runtime, site)
+        .unwrap()
+        .workplace
+        .clone()
+        .unwrap();
+    assert_eq!(workplace.city_boost, 25);
+    let before = resources(&runtime).food;
+    step(&mut runtime, 1200);
+    let boosted = resources(&runtime).food - before;
+    // 60 food a minute becomes 75.
+    assert!((55..=60).contains(&plain), "plain {plain}");
+    assert!((70..=75).contains(&boosted), "boosted {boosted}");
+}
+
+fn city_boost_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> u32 {
+    building_at(runtime, (x, z))
+        .and_then(|b| b.workplace.as_ref())
+        .map(|w| w.city_boost)
+        .expect("a workplace there")
+}
+
+#[test]
+fn a_lumber_mill_boosts_only_the_camps_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
+    let camp = runtime
+        .building_def(BuildingType::LumberCamp)
+        .unwrap()
+        .clone();
+    // One camp inside the city, one in the borders but outside the city.
+    let (inside, outside) = ((sx - 5, sz + 3), (sx, sz + 11));
+    assert!(runtime
+        .territory()
+        .city_at(ME, outside.0 as f32, outside.1 as f32)
+        .is_none());
+    for (x, z) in [inside, outside] {
+        spawn_finished(&mut runtime, &camp, ME, (x as f32, z as f32));
+    }
+    runtime.capture_snapshot();
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::LumberMill);
+    step(&mut runtime, 1);
+    assert_eq!(city_boost_at(&runtime, inside), 25);
+    assert_eq!(city_boost_at(&runtime, outside), 0);
+}
+
+#[test]
+fn a_granary_boosts_only_once_finished_and_one_per_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (farm_site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let site = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let other = find_site(&runtime, &layout, BuildingType::Granary, |x, z| {
+        (x - site.0).abs() > 3 || (z - site.1).abs() > 3
+    });
+    // Two granaries for the same city in one tick: only the first is laid.
+    runtime.enqueue_commands(vec![
+        command(1, 0, build(&layout.citizens, BuildingType::Granary, site)),
+        command(1, 1, build(&layout.citizens, BuildingType::Granary, other)),
+    ]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, site).is_some());
+    assert!(building_at(&runtime, other).is_none());
+    // A foundation boosts nothing.
+    assert_eq!(city_boost_at(&runtime, farm_site), 0);
+    step(&mut runtime, 600);
+    assert_eq!(building_at(&runtime, site).unwrap().construction, None);
+    assert_eq!(city_boost_at(&runtime, farm_site), 25);
+}
+
+fn queue_citizen(runtime: &mut SimRuntime, tick: u64, sequence: u64, building: EntityId) {
+    runtime.enqueue_commands(vec![command(
+        tick,
+        sequence,
+        GameCommand::QueueUnit {
+            building,
+            unit_type: UnitType::Citizen,
+        },
+    )]);
+}
+
+fn new_citizens<'a>(runtime: &'a SimRuntime, layout: &SkirmishLayout) -> Vec<&'a EntitySnapshot> {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::Unit(UnitType::Citizen))
+        .filter(|e| !layout.citizens.contains(&e.id))
+        .collect()
+}
+
+#[test]
+fn trained_citizens_appear_in_front_of_the_town_center() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    queue_citizen(&mut runtime, 1, 0, layout.town_center);
+    let mut spawned = None;
+    for _ in 0..2000 {
+        runtime.step();
+        if let Some(citizen) = new_citizens(&runtime, &layout).first() {
+            spawned = Some(citizen.position);
+            break;
+        }
+    }
+    let [x, _, z] = spawned.expect("a citizen was trained");
+    let (tx, tz) = layout.start;
+    // In front: toward the camera (lower x and z), clear of the footprint.
+    assert!(x < tx - 2.0 && z < tz - 2.0, "spawned at ({x}, {z})");
+}
+
+#[test]
+fn trained_citizens_follow_the_rally_point_to_work() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    let farm_def = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let farm = spawn_finished(&mut runtime, &farm_def, ME, (site.0 as f32, site.1 as f32));
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::SetRally {
+            building: layout.town_center,
+            rally: Some(RallyPoint::Building(farm)),
+        },
+    )]);
+    for sequence in 1..=3 {
+        queue_citizen(&mut runtime, 1, sequence, layout.town_center);
+    }
+    step(&mut runtime, 2);
+    let queue = building_at(&runtime, (layout.start.0 as i32, layout.start.1 as i32))
+        .and_then(|tc| tc.production_queue.clone())
+        .expect("town center queue");
+    assert_eq!(queue.rally, Some(RallyPoint::Building(farm)));
+    assert_eq!(queue.items.len(), 3);
+
+    step(&mut runtime, 3000);
+    let citizens = new_citizens(&runtime, &layout);
+    assert_eq!(citizens.len(), 3);
+    // Two farm slots: two farm, and the third waits by the farm.
+    let farming = citizens
+        .iter()
+        .filter(|c| {
+            let state = c.citizen.as_ref().unwrap();
+            state.building == Some(farm) && state.activity == CitizenActivity::Working
+        })
+        .count();
+    assert_eq!(farming, 2);
+    let waiting = citizens
+        .iter()
+        .find(|c| c.citizen.as_ref().unwrap().building.is_none())
+        .expect("one without a slot");
+    let gap = distance(
+        waiting.position[0],
+        waiting.position[2],
+        site.0 as f32,
+        site.1 as f32,
+    );
+    assert!(gap < 3.5, "waits by the farm, {gap} tiles away");
+}
+
+#[test]
+fn rally_points_on_the_ground_and_refused_ones() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    let spot = (sx - 6.0, sz - 3.0);
+    // An enemy building, and a library of ours (which trains nothing).
+    let barracks = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    let enemy = spawn_finished(&mut runtime, &barracks, PlayerId(2), (sx + 30.0, sz));
+    let library_def = runtime.building_def(BuildingType::Library).unwrap().clone();
+    let library = spawn_finished(&mut runtime, &library_def, ME, (sx + 6.0, sz + 6.0));
+    let ground = RallyPoint::Ground {
+        x: spot.0,
+        z: spot.1,
+    };
+    let orders = vec![
+        command(
+            1,
+            0,
+            GameCommand::SetRally {
+                building: layout.town_center,
+                rally: Some(ground),
+            },
+        ),
+        // Rallying to someone else's building is refused: the old point stays.
+        command(
+            1,
+            1,
+            GameCommand::SetRally {
+                building: layout.town_center,
+                rally: Some(RallyPoint::Building(enemy)),
+            },
+        ),
+        // A building that trains nothing takes no rally point.
+        command(
+            1,
+            3,
+            GameCommand::SetRally {
+                building: library,
+                rally: Some(ground),
+            },
+        ),
+    ];
+    runtime.enqueue_commands(orders);
+    queue_citizen(&mut runtime, 1, 2, layout.town_center);
+    step(&mut runtime, 2);
+    let rally_of = |runtime: &SimRuntime, id: EntityId| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.production_queue.as_ref())
+            .and_then(|queue| queue.rally)
+    };
+    assert_eq!(rally_of(&runtime, layout.town_center), Some(ground));
+    assert_eq!(rally_of(&runtime, library), None);
+
+    step(&mut runtime, 2000);
+    let citizen = new_citizens(&runtime, &layout)[0].clone();
+    let gap = distance(citizen.position[0], citizen.position[2], spot.0, spot.1);
+    assert!(gap < 0.5, "{gap} tiles from the rally point");
+
+    // Clearing it: the next citizen stays where it appears.
+    let next = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        next,
+        0,
+        GameCommand::SetRally {
+            building: layout.town_center,
+            rally: None,
+        },
+    )]);
+    queue_citizen(&mut runtime, next, 1, layout.town_center);
+    step(&mut runtime, 2000);
+    let second = new_citizens(&runtime, &layout)
+        .into_iter()
+        .find(|c| c.id != citizen.id)
+        .expect("second citizen");
+    assert!(second.position[0] < sx - 2.0 && second.position[2] < sz - 2.0);
 }
