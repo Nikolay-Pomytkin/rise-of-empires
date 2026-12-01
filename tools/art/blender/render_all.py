@@ -37,6 +37,8 @@ STATIC = {
     "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
     "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
     "library": (models.library, (-1.6, -1.6, 0), (1.6, 1.6, 2.5), True),
+    "granary": (models.granary, (-1.1, -1.1, 0), (1.1, 1.1, 1.45), True),
+    "lumber_mill": (models.lumber_mill, (-1.1, -1.1, 0), (1.1, 1.1, 1.3), True),
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
@@ -45,6 +47,16 @@ STATIC = {
 # Cultures. European art uses the plain names above; the others add a suffix:
 # town_center_mediterranean, citizen_asian, ...
 CULTURES = ("mediterranean", "asian")
+CULTURE_BUILDINGS = (
+    "town_center",
+    "barracks",
+    "farm",
+    "lumber_camp",
+    "mine",
+    "library",
+    "granary",
+    "lumber_mill",
+)
 for _culture in CULTURES:
     for _building, _top in (
         ("town_center", 3.6),
@@ -53,6 +65,8 @@ for _culture in CULTURES:
         ("lumber_camp", 1.2),
         ("mine", 1.6),
         ("library", 2.9),
+        ("granary", 1.45),
+        ("lumber_mill", 1.3),
     ):
         _, _lo, _hi, _team = STATIC[_building]
         STATIC[f"{_building}_{_culture}"] = (
@@ -99,6 +113,8 @@ PORTRAITS = {
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
     "mine": (models.mine, (0, 0, 0.45), 2.4, 22, True),
     "library": (models.library, (0, 0, 1.05), 3.6, 20, True),
+    "granary": (models.granary, (0, 0, 0.55), 2.4, 22, True),
+    "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
 }
 # Culture variants of the building and citizen portraits.
@@ -107,7 +123,7 @@ for _culture in CULTURES:
         lambda c=_culture: _citizen_bust(c),
         *PORTRAITS["citizen"][1:],
     )
-    for _building in ("town_center", "barracks", "farm", "lumber_camp", "mine", "library"):
+    for _building in CULTURE_BUILDINGS:
         _, _target, _size, _elevation, _team = PORTRAITS[_building]
         _builder = getattr(models, f"{_building}_{_culture}")
         # Asian roofs stand taller: frame a little more.

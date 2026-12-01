@@ -79,14 +79,16 @@ Matches are played on a generated 513 × 513 tile "Continents" map: five or six 
 Citizens build everything and work in what they build:
 
 - **Building:** select citizens, pick a building from the command bar, and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
-- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. The placement ghost turns red and says why when a spot is refused.
+- **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also stand inside a city's borders. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
-  - **Farm** (anywhere): food, 2 workers.
+  - **Farm** (in a city, at most 6 per city): food, 2 workers.
   - **Lumber Camp** (next to a forest): wood, 5 workers.
   - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers.
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
+- **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
+- **Granary and Lumber Mill** (one each per city): farms or lumber camps inside the same city produce 25% more.
 - **Stats** live in `assets/data/buildings.roe`.
 
 Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The debug readout (F3, or **Settings**) has a "Reveal map" switch.

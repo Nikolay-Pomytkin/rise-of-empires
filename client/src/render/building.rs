@@ -38,6 +38,7 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
                 z: entity.position[2],
                 size,
                 kind,
+                owner: entity.owner,
             })
         })
         .collect()
@@ -50,7 +51,7 @@ pub fn placement_problem(
     player: PlayerId,
     building: BuildingType,
     tile: IVec2,
-) -> Option<&'static str> {
+) -> Option<String> {
     let runtime = session.runtime.as_ref()?;
     let snapshot = session.current.as_ref()?;
     let def = runtime.building_def(building)?;
@@ -70,7 +71,7 @@ pub fn placement_problem(
         .iter()
         .find(|p| p.id == player)
         .is_some_and(|p| p.resources.can_afford(&def.cost));
-    (!affordable).then_some("Not enough resources")
+    (!affordable).then(|| "Not enough resources".to_owned())
 }
 
 /// Marker component for placement ghost.

@@ -56,6 +56,9 @@ pub struct Workplace {
     pub milli_per_tick: u32,
     /// Fractional production not yet paid out, in thousandths.
     pub accumulator: u32,
+    /// Extra output from its city's granary or lumber mill, in percent.
+    /// Refreshed every tick by `work_system`.
+    pub city_boost: u32,
 }
 
 impl Workplace {
@@ -65,6 +68,7 @@ impl Workplace {
             slots,
             milli_per_tick: per_minute * 1000 / (60 * tick_rate.max(1)),
             accumulator: 0,
+            city_boost: 0,
         }
     }
 }

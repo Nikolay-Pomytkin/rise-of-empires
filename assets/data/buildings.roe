@@ -12,6 +12,11 @@
 // - placement: NearResource needs `count` nodes within `radius` tiles;
 //   NextToDeposit needs a free deposit (no other building of the same type
 //   next to it) within `radius` tiles.
+// - city_only: must stand inside one of the player's city borders (a smaller
+//   disc around each town center). Others go anywhere in the national borders.
+// - per_city: at most this many in each city.
+// - boost: raises the output of every workplace of `resource` in the same
+//   city by `percent`.
 
 BuildingDefs(
     buildings: [
@@ -37,6 +42,8 @@ BuildingDefs(
             footprint: 2,
             sight: 4.0,
             work: Some((resource: Food, slots: 2, per_minute: 30)),
+            city_only: true,
+            per_city: Some(6),
         ),
         (
             building_type: LumberCamp,
@@ -72,6 +79,7 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Soldier],
+            city_only: true,
         ),
         (
             building_type: Library,
@@ -83,6 +91,33 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             researches: true,
+            city_only: true,
+        ),
+        (
+            building_type: Granary,
+            name: "Granary",
+            description: "Farms in this city produce 25% more food. One per city",
+            cost: (wood: 120),
+            build_ticks: 300,
+            hp: 800,
+            footprint: 2,
+            sight: 5.0,
+            city_only: true,
+            per_city: Some(1),
+            boost: Some((resource: Food, percent: 25)),
+        ),
+        (
+            building_type: LumberMill,
+            name: "Lumber Mill",
+            description: "Lumber camps in this city cut 25% more wood. One per city",
+            cost: (wood: 100, stone: 20),
+            build_ticks: 300,
+            hp: 800,
+            footprint: 2,
+            sight: 5.0,
+            city_only: true,
+            per_city: Some(1),
+            boost: Some((resource: Wood, percent: 25)),
         ),
     ],
 )

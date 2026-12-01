@@ -83,7 +83,7 @@ pub struct BuildingPlacementState {
     pub placing: Option<BuildingType>,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
