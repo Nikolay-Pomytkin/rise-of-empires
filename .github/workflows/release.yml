@@ -1,0 +1,134 @@
+name: Release
+
+# Push a tag like v0.2.0 (see scripts/release.sh) to build the desktop apps
+# and publish them as a GitHub Release. The website's download buttons point
+# at the latest release's files, so their names must stay stable.
+#
+# Run it by hand (Actions → Release → Run workflow) to build the packages
+# without publishing; they are attached to the run as artifacts.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the workspace version
+        id: read
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Workspace version: $version"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the Cargo.toml version ($version). Run scripts/release.sh bump first."
+            exit 1
+          fi
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-windows-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-windows-
+
+      - name: Build
+        run: cargo build -p client --profile native-release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $dir = "dist/Rise of Empires"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item target/native-release/client.exe "$dir/Rise of Empires.exe"
+          Copy-Item client/assets -Destination "$dir/assets" -Recurse
+          Compress-Archive -Path $dir -DestinationPath dist/RiseOfEmpires-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/RiseOfEmpires-windows-x64.zip
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-14
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-macos-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-macos-
+
+      - name: Build (Apple silicon and Intel)
+        run: |
+          cargo build -p client --profile native-release --target aarch64-apple-darwin
+          cargo build -p client --profile native-release --target x86_64-apple-darwin
+          lipo -create -output target/client-universal \
+            target/aarch64-apple-darwin/native-release/client \
+            target/x86_64-apple-darwin/native-release/client
+
+      - name: Package
+        run: bash scripts/package-macos.sh target/client-universal "${{ needs.version.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/RiseOfEmpires-macos-universal.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Rise of Empires $GITHUB_REF_NAME" \
+            --generate-notes

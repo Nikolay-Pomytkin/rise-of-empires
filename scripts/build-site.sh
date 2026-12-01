@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Build the website into client/dist:
+#   /       landing page (site/), with links to the desktop downloads
+#   /play/  the web game (Trunk + Bevy WASM)
+#
+# Used by Cloudflare Pages (scripts/cloudflare-pages-build.sh) and CI.
+# Needs cargo, the wasm32-unknown-unknown target, and trunk.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+rm -rf client/dist
+(
+  cd client
+  trunk build --release --public-url /play/ --dist dist/play
+)
+cp -R site/. client/dist/
+
+echo "Site built: client/dist (landing at /, game at /play/)"

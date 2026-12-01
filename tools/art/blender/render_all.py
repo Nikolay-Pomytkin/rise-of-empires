@@ -6,7 +6,7 @@ Usage (from the repo root):
 Writes <out_dir>/<name>.png (+ _mask.png for team-coloured assets), citizen
 animation frames under <out_dir>/citizen/, HUD portraits under
 <out_dir>/portrait/, and <out_dir>/meta.json. Pass `portraits` as a name to
-render only the portraits. Then run
+render only the portraits, or `leaders` for only the leader portraits. Then run
 tools/art/post.py to filter, tint, and pack them into client/assets.
 """
 
@@ -19,6 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import kit  # noqa: E402
+import leaders  # noqa: E402
 import models  # noqa: E402
 
 SUPERSAMPLE = 2  # rendered at 2x the final size; post.py filters and downsamples
@@ -73,6 +74,10 @@ PORTRAITS = {
     "gold_mine": (models.gold_mine, (0, 0, 0.42), 2.4, 22, False),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
 }
+# One bust per leader in assets/data/empires/*.roe (see leaders.py).
+for _leader in leaders.LEADERS:
+    _z, _size = leaders.framing(_leader)
+    PORTRAITS[f"leader_{_leader}"] = (lambda lid=_leader: leaders.bust(lid), (0, 0, _z), _size, 6, False)
 
 
 def render_static(out, name, meta):
@@ -110,11 +115,14 @@ def render_citizen(out, meta):
     }
 
 
-def render_portraits(out, meta):
+def render_portraits(out, meta, names=None):
     folder = os.path.join(out, "portrait")
     os.makedirs(folder, exist_ok=True)
-    info = {}
+    # Merge with portraits rendered earlier, so a partial run keeps the rest.
+    info = meta.get("portraits", {}).get("subjects", {})
     for name, (builder, target, size, elevation, team) in PORTRAITS.items():
+        if names is not None and name not in names:
+            continue
         scene = kit.reset_scene()
         builder()
         models.portrait_ground()
@@ -149,9 +157,10 @@ def main():
         started = time.time()
         render_citizen(out, meta)
         print(f"[art] citizen: {time.time() - started:.1f}s", flush=True)
-    if not only or "portraits" in only:
+    if not only or "portraits" in only or "leaders" in only:
         started = time.time()
-        render_portraits(out, meta)
+        names = [n for n in PORTRAITS if n.startswith("leader_")] if only == {"leaders"} else None
+        render_portraits(out, meta, names)
         print(f"[art] portraits: {time.time() - started:.1f}s", flush=True)
 
     with open(meta_path, "w") as f:

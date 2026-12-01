@@ -236,6 +236,19 @@ def cylinder(radius, depth, loc, mat, verts=12, radius_top=None, rot=(0, 0, 0), 
     return _finish(bpy.context.active_object, mat, parent, smooth)
 
 
+def ring(major, minor, loc, mat, rot=(0, 0, 0), parent=None, segments=24):
+    """Torus lying flat (axis along Z) unless rotated: crowns, bands, collars."""
+    bpy.ops.mesh.primitive_torus_add(
+        major_radius=major,
+        minor_radius=minor,
+        major_segments=segments,
+        minor_segments=8,
+        location=loc,
+        rotation=rot,
+    )
+    return _finish(bpy.context.active_object, mat, parent, smooth=True)
+
+
 def sphere(radius, loc, mat, scale=(1, 1, 1), subdiv=2, parent=None, smooth=True):
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdiv, radius=radius, location=loc)
     obj = bpy.context.active_object

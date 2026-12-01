@@ -3,15 +3,18 @@
 //! Shows available leaders for the selected empire.
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, FontId};
-use shared::{LeaderDef, UnitCategory};
+use shared::{LeaderDef, LeaderId, UnitCategory};
 
 use super::theme::{self, palette};
 use crate::game_state::{GameSetupData, GameState, SetupState};
+use crate::render::ArtAssets;
 use sim::EmpireData;
 
-const CARD_SIZE: egui::Vec2 = egui::vec2(350.0, 320.0);
+const CARD_SIZE: egui::Vec2 = egui::vec2(350.0, 340.0);
+/// Leader portrait radius on a card.
+const PORTRAIT_RADIUS: f32 = 30.0;
 const CARD_SPACING: f32 = 40.0;
 
 pub fn ui_leader_select(
@@ -20,6 +23,7 @@ pub fn ui_leader_select(
     mut next_setup_state: ResMut<NextState<SetupState>>,
     mut setup_data: ResMut<GameSetupData>,
     empire_data: Res<EmpireData>,
+    art: Option<Res<ArtAssets>>,
     current_setup_state: Option<Res<State<SetupState>>>,
 ) {
     // Only show in the LeaderSelect sub-state.
@@ -27,6 +31,23 @@ pub fn ui_leader_select(
         Some(state) if *state.get() == SetupState::LeaderSelect => {}
         _ => return,
     }
+
+    // Portrait textures for this empire's leaders, registered before the
+    // egui context is borrowed.
+    let portraits: Vec<(LeaderId, egui::TextureId)> = setup_data
+        .selected_empire
+        .as_ref()
+        .map(|id| empire_data.get_leaders_for_empire(id))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|leader| {
+            let image = art.as_ref()?.leader_portrait(&leader.id)?;
+            Some((
+                leader.id.clone(),
+                contexts.add_image(EguiTextureHandle::Strong(image)),
+            ))
+        })
+        .collect();
 
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -74,7 +95,11 @@ pub fn ui_leader_select(
                     ui.add_space(((ui.available_width() - total_width) / 2.0).max(0.0));
                     for leader in leaders {
                         let is_selected = setup_data.selected_leader.as_ref() == Some(&leader.id);
-                        if leader_card(ui, leader, is_selected).clicked() {
+                        let portrait = portraits
+                            .iter()
+                            .find(|(id, _)| *id == leader.id)
+                            .map(|(_, texture)| *texture);
+                        if leader_card(ui, leader, portrait, is_selected).clicked() {
                             setup_data.select_leader(leader.id.clone());
                         }
                     }
@@ -115,7 +140,7 @@ fn notice(ui: &mut egui::Ui, text: &str) {
 }
 
 /// One line per bonus or trait, for the card's lists.
-fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
+pub(super) fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
     let bonuses = &leader.military_bonuses;
     let mut lines = Vec::new();
     for (category, bonus) in &bonuses.attack_bonus {
@@ -140,7 +165,12 @@ fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
     lines
 }
 
-fn leader_card(ui: &mut egui::Ui, leader: &LeaderDef, is_selected: bool) -> egui::Response {
+fn leader_card(
+    ui: &mut egui::Ui,
+    leader: &LeaderDef,
+    portrait: Option<egui::TextureId>,
+    is_selected: bool,
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(CARD_SIZE, egui::Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
@@ -149,23 +179,37 @@ fn leader_card(ui: &mut egui::Ui, leader: &LeaderDef, is_selected: bool) -> egui
     let painter = ui.painter();
     theme::paint_card(painter, rect, response.hovered(), is_selected);
     let inner = rect.shrink(20.0);
-    let mut y = inner.top();
 
-    let name = theme::display_galley(ui, &leader.name, 26.0, 1.5, palette::GOLD_BRIGHT);
+    // Portrait medallion on the left, name and title beside it.
+    let medallion = pos2(
+        inner.left() + PORTRAIT_RADIUS + 6.0,
+        inner.top() + PORTRAIT_RADIUS + 6.0,
+    );
+    theme::paint_medallion(
+        painter,
+        medallion,
+        PORTRAIT_RADIUS,
+        portrait,
+        response.hovered(),
+    );
+    let text_left = medallion.x + PORTRAIT_RADIUS + 18.0;
+    let mut y = inner.top() + 8.0;
+
+    let name = theme::display_galley(ui, &leader.name, 24.0, 1.5, palette::GOLD_BRIGHT);
     let height = name.size().y;
-    painter.galley(inner.left_top(), name, palette::GOLD_BRIGHT);
+    painter.galley(pos2(text_left, y), name, palette::GOLD_BRIGHT);
     y += height;
 
     if !leader.title.is_empty() {
         painter.text(
-            pos2(inner.left(), y),
+            pos2(text_left, y),
             egui::Align2::LEFT_TOP,
             &leader.title,
             FontId::proportional(14.0),
             palette::GOLD,
         );
-        y += 22.0;
     }
+    y = y.max(medallion.y + PORTRAIT_RADIUS + 10.0);
 
     y += 6.0;
     painter.line_segment(

@@ -5,7 +5,7 @@
 //! crisp at any resolution and needs no image assets. A painted map texture
 //! can replace `paint_atlas_backdrop` later without touching the menus.
 
-use std::f32::consts::{FRAC_PI_4, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -576,4 +576,58 @@ pub fn paint_meter(painter: &Painter, rect: Rect, fraction: f32) {
         Stroke::new(1.0, GOLD_DIM),
         egui::StrokeKind::Outside,
     );
+}
+
+/// A portrait clipped to a circle, in a gold-rimmed medallion. Without a
+/// texture the medallion shows the compass rose instead.
+pub fn paint_medallion(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    texture: Option<egui::TextureId>,
+    lit: bool,
+) {
+    let rim = radius + 6.0;
+    painter.circle_filled(center, rim, INK_DEEP);
+    painter.circle_stroke(
+        center,
+        rim,
+        Stroke::new(1.5, if lit { GOLD_BRIGHT } else { GOLD }),
+    );
+    painter.circle_stroke(center, rim - 3.0, Stroke::new(1.0, GOLD_DIM));
+    for angle in [0.0, FRAC_PI_2, PI, PI + FRAC_PI_2] {
+        paint_diamond(
+            painter,
+            center + rim * vec2(angle.cos(), angle.sin()),
+            3.5,
+            GOLD,
+        );
+    }
+
+    match texture {
+        Some(texture) => {
+            // A fan of triangles: the circle's points map onto the square
+            // texture's inscribed circle.
+            const SEGMENTS: u32 = 48;
+            let mut mesh = egui::Mesh::with_texture(texture);
+            let vertex = |pos: Pos2, uv: Pos2| egui::epaint::Vertex {
+                pos,
+                uv,
+                color: Color32::WHITE,
+            };
+            mesh.vertices.push(vertex(center, pos2(0.5, 0.5)));
+            for i in 0..=SEGMENTS {
+                let angle = TAU * i as f32 / SEGMENTS as f32;
+                let dir = vec2(angle.cos(), angle.sin());
+                mesh.vertices
+                    .push(vertex(center + dir * radius, pos2(0.5, 0.5) + dir * 0.5));
+            }
+            for i in 1..=SEGMENTS {
+                mesh.add_triangle(0, i, i + 1);
+            }
+            painter.add(Shape::mesh(mesh));
+        }
+        None => paint_compass_rose(painter, center, radius, 0.0),
+    }
+    painter.circle_stroke(center, radius, Stroke::new(1.25, GOLD));
 }

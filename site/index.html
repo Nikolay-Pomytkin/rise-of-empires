@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rise of Empires: a real-time strategy game</title>
+    <meta name="description" content="Rise of Empires (Rise RTS) is a real-time strategy game. Play in your browser, or download it for Windows and macOS.">
+    <meta property="og:title" content="Rise of Empires">
+    <meta property="og:description" content="Forge an empire across the ages. A real-time strategy game for the browser, Windows and macOS.">
+    <meta property="og:image" content="img/hero.webp">
+    <link rel="icon" href="play/assets/favicon.ico">
+    <link rel="preload" href="play/assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="#top" aria-label="Rise of Empires, top of page">
+            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <span>Rise <small>of</small> Empires</span>
+        </a>
+        <nav aria-label="Sections">
+            <a href="#features">The game</a>
+            <a href="#download">Download</a>
+            <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">GitHub</a>
+            <a class="nav-play" href="play/">Play</a>
+        </nav>
+    </header>
+
+    <main id="top">
+        <section class="hero">
+            <div class="hero-art" aria-hidden="true"></div>
+            <div class="hero-content">
+                <svg class="rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+                <h1>Rise <small>of</small> Empires</h1>
+                <div class="divider" aria-hidden="true"><span></span></div>
+                <p class="tagline">Forge an empire across the ages</p>
+                <p class="lede">A real-time strategy game of continents, fog and hard-won ground. Gather, build and push into the unknown.</p>
+                <div class="actions">
+                    <a class="button primary" href="play/">Play in your browser</a>
+                    <a class="button" id="hero-download" href="#download">Download for desktop</a>
+                </div>
+                <p class="release-line" id="release-line">Windows &middot; macOS &middot; Browser</p>
+            </div>
+        </section>
+
+        <section class="features" id="features">
+            <h2>A world worth charting</h2>
+            <div class="divider" aria-hidden="true"><span></span></div>
+            <div class="feature-grid">
+                <article class="feature">
+                    <img src="play/assets/sprites/portraits/tree.png" alt="" width="72" height="72">
+                    <h3>Continents</h3>
+                    <p>Every match is a new map of great islands split by straits and open sea, generated from its seed.</p>
+                </article>
+                <article class="feature">
+                    <img src="play/assets/sprites/portraits/citizen_blue.png" alt="" width="72" height="72">
+                    <h3>Fog of war</h3>
+                    <p>The map starts dark. Your citizens chart it as they go, and what lies beyond their sight stays hidden.</p>
+                </article>
+                <article class="feature">
+                    <img src="play/assets/sprites/portraits/gold_mine.png" alt="" width="72" height="72">
+                    <h3>An economy to build</h3>
+                    <p>Gather food, wood, gold and stone, then raise town centers and barracks on dry, open ground.</p>
+                </article>
+                <article class="feature">
+                    <img src="play/assets/sprites/portraits/town_center_blue.png" alt="" width="72" height="72">
+                    <h3>Painted by hand, rendered by code</h3>
+                    <p>Every building, citizen and coastline comes from our own pipeline, finished with a painterly touch.</p>
+                </article>
+            </div>
+        </section>
+
+        <section class="gallery" aria-label="Screenshots">
+            <figure>
+                <img src="img/base.webp" alt="A town center on open grass, selected, with the command bar, minimap and its portrait along the bottom of the screen." loading="lazy" width="1440" height="900">
+                <figcaption>Build, gather and train from the command bar.</figcaption>
+            </figure>
+            <figure>
+                <img src="img/coast.webp" alt="Three citizens on a beach where the land meets turquoise shallows; the ground behind them is charted, everything else is dark fog." loading="lazy" width="1440" height="900">
+                <figcaption>Citizens reach the coast. The land behind them stays charted; the rest waits in the fog.</figcaption>
+            </figure>
+        </section>
+
+        <section class="download" id="download">
+            <h2>Download</h2>
+            <div class="divider" aria-hidden="true"><span></span></div>
+            <p class="section-note" id="download-status">Free, with no installer and no account. Unzip and play.</p>
+            <div class="download-grid">
+                <article class="download-card" data-platform="windows">
+                    <h3>Windows</h3>
+                    <p class="platform-detail">Windows 10 or 11 &middot; 64-bit</p>
+                    <a class="button primary" data-download="windows"
+                       href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-windows-x64.zip">Download for Windows</a>
+                    <p class="file-meta" data-meta="windows">.zip</p>
+                    <p class="hint">Unzip, then run <em>Rise of Empires.exe</em>. Windows may say it doesn&rsquo;t recognize the app: choose <em>More info</em>, then <em>Run anyway</em>.</p>
+                </article>
+                <article class="download-card" data-platform="macos">
+                    <h3>macOS</h3>
+                    <p class="platform-detail">macOS 11 or later &middot; Apple silicon and Intel</p>
+                    <a class="button primary" data-download="macos"
+                       href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-macos-universal.zip">Download for macOS</a>
+                    <p class="file-meta" data-meta="macos">.zip</p>
+                    <p class="hint">Unzip and move <em>Rise of Empires</em> to Applications. The app isn&rsquo;t notarized yet, so macOS blocks the first launch: open <em>System Settings &rarr; Privacy &amp; Security</em> and choose <em>Open Anyway</em>.</p>
+                </article>
+            </div>
+            <p class="section-note"><a href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases">All releases and what changed</a> &middot; or <a href="play/">play in the browser</a>, nothing to install.</p>
+        </section>
+    </main>
+
+    <footer>
+        <p>Rise of Empires is in early development: expect rough edges, and new features every release.</p>
+        <p><a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Open source on GitHub</a> &middot; MIT licensed</p>
+    </footer>
+
+    <!-- Compass rose, shared by the header and the hero. Matches the game's loading screen. -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <g id="rose-minor">
+                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
+                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
+            </g>
+            <g id="rose-major">
+                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
+                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
+            </g>
+            <symbol id="rose" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
+                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
+                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
+                <use href="#rose-minor" transform="rotate(45 60 60)"/>
+                <use href="#rose-minor" transform="rotate(135 60 60)"/>
+                <use href="#rose-minor" transform="rotate(225 60 60)"/>
+                <use href="#rose-minor" transform="rotate(315 60 60)"/>
+                <use href="#rose-major"/>
+                <use href="#rose-major" transform="rotate(90 60 60)"/>
+                <use href="#rose-major" transform="rotate(180 60 60)"/>
+                <use href="#rose-major" transform="rotate(270 60 60)"/>
+                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
+            </symbol>
+        </defs>
+    </svg>
+
+    <script src="downloads.js" defer></script>
+</body>
+</html>

@@ -4,6 +4,7 @@ mod building_panel;
 mod debug_overlay;
 mod empire_select;
 mod hud_bar;
+mod leader_medallion;
 mod leader_select;
 mod main_menu;
 mod minimap;
@@ -18,6 +19,7 @@ pub use building_panel::*;
 pub use debug_overlay::*;
 pub use empire_select::*;
 pub use hud_bar::*;
+pub use leader_medallion::*;
 pub use leader_select::*;
 pub use main_menu::*;
 pub use minimap::*;
@@ -71,6 +73,7 @@ impl Plugin for UiPlugin {
                 (
                     ui_hud_bar,
                     ui_resources_panel,
+                    ui_leader_medallion,
                     ui_selection_panel,
                     ui_tech_panel,
                     ui_building_panel,
