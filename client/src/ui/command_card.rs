@@ -146,6 +146,7 @@ fn train_blocker(
 pub fn ui_command_card(
     mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
+    state: Res<State<crate::game_state::GameState>>,
     mut placement: ResMut<BuildingPlacementState>,
     selection: Res<SelectionState>,
     mut session: NonSendMut<SimSession>,
@@ -263,6 +264,7 @@ pub fn ui_command_card(
                         None => {}
                     }
                     // Keyboard shortcuts, unless a text field has the keyboard.
+                    // (Orders are dropped while paused; see below.)
                     if !ctx.wants_keyboard_input() {
                         for (unit, tile) in &tiles {
                             let pressed = train_hotkey(*unit)
@@ -302,7 +304,11 @@ pub fn ui_command_card(
                 }
             }
         });
-    if let Some(order) = order {
+    // The card stays visible behind the pause menu, but takes no orders
+    // there: the snapshot doesn't move while paused, so repeated presses
+    // would all look affordable and pile up for when the game resumes.
+    let running = *state.get() == crate::game_state::GameState::InGame;
+    if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
 

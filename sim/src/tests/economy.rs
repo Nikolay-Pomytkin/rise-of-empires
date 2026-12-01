@@ -564,53 +564,76 @@ fn rally_points_on_the_ground_and_refused_ones() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (sx, sz) = layout.start;
     let spot = (sx - 6.0, sz - 3.0);
-    let enemy_tc = snapshot(&runtime)
-        .entities
-        .iter()
-        .find(|e| {
-            e.owner == Some(PlayerId(2))
-                && e.entity_type == EntityType::Building(BuildingType::TownCenter)
-        })
-        .map(|e| e.id);
-    let mut orders = vec![command(
-        1,
-        0,
-        GameCommand::SetRally {
-            building: layout.town_center,
-            rally: Some(RallyPoint::Ground {
-                x: spot.0,
-                z: spot.1,
-            }),
-        },
-    )];
-    // Rallying to someone else's building is refused and keeps the old point.
-    if let Some(enemy) = enemy_tc {
-        orders.push(command(
+    // An enemy building, and a library of ours (which trains nothing).
+    let barracks = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    let enemy = spawn_finished(&mut runtime, &barracks, PlayerId(2), (sx + 30.0, sz));
+    let library_def = runtime.building_def(BuildingType::Library).unwrap().clone();
+    let library = spawn_finished(&mut runtime, &library_def, ME, (sx + 6.0, sz + 6.0));
+    let ground = RallyPoint::Ground {
+        x: spot.0,
+        z: spot.1,
+    };
+    let orders = vec![
+        command(
+            1,
+            0,
+            GameCommand::SetRally {
+                building: layout.town_center,
+                rally: Some(ground),
+            },
+        ),
+        // Rallying to someone else's building is refused: the old point stays.
+        command(
             1,
             1,
             GameCommand::SetRally {
                 building: layout.town_center,
                 rally: Some(RallyPoint::Building(enemy)),
             },
-        ));
-    }
+        ),
+        // A building that trains nothing takes no rally point.
+        command(
+            1,
+            3,
+            GameCommand::SetRally {
+                building: library,
+                rally: Some(ground),
+            },
+        ),
+    ];
     runtime.enqueue_commands(orders);
     queue_citizen(&mut runtime, 1, 2, layout.town_center);
+    step(&mut runtime, 2);
+    let rally_of = |runtime: &SimRuntime, id: EntityId| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.production_queue.as_ref())
+            .and_then(|queue| queue.rally)
+    };
+    assert_eq!(rally_of(&runtime, layout.town_center), Some(ground));
+    assert_eq!(rally_of(&runtime, library), None);
+
     step(&mut runtime, 2000);
     let citizen = new_citizens(&runtime, &layout)[0].clone();
     let gap = distance(citizen.position[0], citizen.position[2], spot.0, spot.1);
     assert!(gap < 0.5, "{gap} tiles from the rally point");
 
     // Clearing it: the next citizen stays where it appears.
+    let next = snapshot(&runtime).tick + 1;
     runtime.enqueue_commands(vec![command(
-        2001,
+        next,
         0,
         GameCommand::SetRally {
             building: layout.town_center,
             rally: None,
         },
     )]);
-    queue_citizen(&mut runtime, 2001, 1, layout.town_center);
+    queue_citizen(&mut runtime, next, 1, layout.town_center);
     step(&mut runtime, 2000);
     let second = new_citizens(&runtime, &layout)
         .into_iter()

@@ -528,10 +528,12 @@ pub fn rally_system(
                 }
             }
         }
-        // No job there: wait just in front of it.
+        // No job there: wait just in front of it, on dry land.
         let reach = def.footprint as f32 / 2.0 + 0.8;
-        commands
-            .entity(entity)
-            .insert(MoveTarget::new(pos.0 - reach, pos.1 - reach));
+        let (x, z) = map
+            .0
+            .nearest_land(pos.0 - reach, pos.1 - reach, 4)
+            .unwrap_or(at);
+        commands.entity(entity).insert(MoveTarget::new(x, z));
     }
 }

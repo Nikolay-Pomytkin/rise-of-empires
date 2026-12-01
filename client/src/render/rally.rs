@@ -107,7 +107,7 @@ fn flag(base: Vec2, color: Color) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; count])
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; count])
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3, 4, 5, 6]))
+    .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3, 4, 6, 5]))
 }
 
 /// Rebuild the rally markers whenever the selection or its rally points change.
@@ -141,16 +141,15 @@ pub fn update_rally_markers(
     });
     for line in &drawn.0 {
         let color = BORDER_COLORS[line.team].mix(&Color::WHITE, 0.3);
-        commands.spawn((
-            RallyMarker,
-            Mesh2d(meshes.add(ribbon(
-                &dashes(line.from, line.to),
-                2.5,
-                color.with_alpha(0.85),
-            ))),
-            MeshMaterial2d(material.clone()),
-            Transform::from_xyz(0.0, 0.0, layers::GROUND_DECAL + 0.05),
-        ));
+        let dashes = dashes(line.from, line.to);
+        if !dashes.is_empty() {
+            commands.spawn((
+                RallyMarker,
+                Mesh2d(meshes.add(ribbon(&dashes, 2.5, color.with_alpha(0.85)))),
+                MeshMaterial2d(material.clone()),
+                Transform::from_xyz(0.0, 0.0, layers::GROUND_DECAL + 0.05),
+            ));
+        }
         let base = grid_to_screen(line.to.x, line.to.y);
         commands.spawn((
             RallyMarker,
