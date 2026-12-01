@@ -73,7 +73,13 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 - **Mouse near a screen edge**: pan (faster the closer to the edge)
 - **Minimap** (bottom centre): click or drag to move the camera, right click to move the selection
 
-Matches are played on a generated 513 × 513 tile "Continents" map: five or six large islands with sea between them. Units walk on land only; with no pathfinding yet, a unit ordered across water stops at the shore. 
+Matches are played on a generated 513 × 513 tile map, chosen on the match settings screen (each card previews the real map, with every start marked):
+
+- **Islands** (the default): one large island for each empire, with sea between them.
+- **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
+- **North–South**: the same, split by a channel running across the screen.
+
+Units walk on land only and find their way around buildings and lakes, but there are no boats yet: a unit ordered across the sea stops at the shore.
 
 ### Economy
 

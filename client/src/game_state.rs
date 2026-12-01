@@ -3,7 +3,9 @@
 //! Handles main menu, game setup, in-game, and pause states.
 
 use bevy::prelude::*;
-use shared::{AiDifficulty, EmpireId, LeaderId, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, EmpireId, LeaderId, MapKind, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS,
+};
 
 /// Main game states
 #[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
@@ -39,6 +41,8 @@ pub struct GameSetupData {
     pub ai_opponents: u8,
     /// How hard every computer opponent plays.
     pub difficulty: AiDifficulty,
+    /// The kind of map to generate.
+    pub map: MapKind,
 }
 
 impl Default for GameSetupData {
@@ -49,14 +53,18 @@ impl Default for GameSetupData {
             selected_leader: None,
             ai_opponents: 1,
             difficulty: AiDifficulty::default(),
+            map: MapKind::default(),
         }
     }
 }
 
 impl GameSetupData {
-    /// The match the sim should start: the chosen opponents on the default map.
+    /// The match the sim should start: the chosen opponents on the chosen map.
     pub fn skirmish_setup(&self) -> SkirmishSetup {
-        SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
+        SkirmishSetup {
+            map: self.map,
+            ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
+        }
     }
 
     pub fn select_empire(&mut self, empire: EmpireId) {

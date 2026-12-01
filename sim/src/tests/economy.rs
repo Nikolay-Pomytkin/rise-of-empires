@@ -452,8 +452,9 @@ fn units_trained_by_the_shore_spawn_on_land() {
     let map = runtime.map().clone();
     let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
     // A town center on land whose spawn point (2.5 tiles towards +z) is water.
-    let site = (-60..=60)
-        .flat_map(|dx| (-80..=80).map(move |dz| (sx + dx, sz + dz)))
+    // The island is large, so search well out from the start.
+    let site = (-160..=160)
+        .flat_map(|dx| (-160..=160).map(move |dz| (sx + dx, sz + dz)))
         .find(|&(x, z)| {
             footprint_tiles(def.footprint, x as f32, z as f32)
                 .all(|(tx, tz)| map.terrain(tx, tz) == Terrain::Land)
