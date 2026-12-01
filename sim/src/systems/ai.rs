@@ -165,6 +165,9 @@ struct BuildingView {
     /// Empty for buildings without a queue.
     queue: Vec<(QueueKind, u32)>,
     queue_full: bool,
+    /// Work slots, for workplaces: fewer than the data's for a lumber camp
+    /// by a small forest.
+    slots: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +176,8 @@ struct NodeView {
     x: f32,
     z: f32,
     resource_type: ResourceType,
+    /// Already worked by a workplace that claims its nodes.
+    claimed: bool,
 }
 
 /// The world for one decision, with every list in sim-id order.
@@ -213,6 +218,7 @@ type AiBuildings<'w, 's> = Query<
         &'static Building,
         Option<&'static ProductionQueue>,
         Option<&'static UnderConstruction>,
+        Option<&'static Workplace>,
     ),
 >;
 
@@ -292,7 +298,12 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             moving: target.is_some(),
         });
     }
-    for (sim, owner, pos, building, queue, site) in buildings.iter() {
+    let claimed: std::collections::BTreeSet<EntityId> = buildings
+        .iter()
+        .filter_map(|(.., workplace)| workplace)
+        .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
+        .collect();
+    for (sim, owner, pos, building, queue, site, workplace) in buildings.iter() {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -309,6 +320,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
                     .collect()
             }),
             queue_full: queue.is_some_and(|queue| !queue.can_queue()),
+            slots: workplace.map(|workplace| workplace.slots),
         });
     }
     for (sim, pos, node) in nodes.iter() {
@@ -317,6 +329,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             x: pos.x,
             z: pos.z,
             resource_type: node.resource_type,
+            claimed: claimed.contains(&sim.id),
         });
     }
     // Query order follows ECS storage; decisions must not.
@@ -563,7 +576,10 @@ impl<'a> Turn<'a> {
             // construction whose builders will not fill it.
             let open = self
                 .own_buildings()
-                .find(|b| b.building_type == def.building_type && self.crew_of(b.id) < slots)
+                .find(|b| {
+                    b.building_type == def.building_type
+                        && self.crew_of(b.id) < b.slots.unwrap_or(slots)
+                })
                 .map(|b| b.id);
             if let Some(building) = open {
                 *self.crew.entry(building).or_default() += 1;
@@ -613,7 +629,7 @@ impl<'a> Turn<'a> {
     fn lay_at(&mut self, def: &'a BuildingDef, builders: Vec<EntityId>, site: (i32, i32)) {
         let (tile_x, tile_z) = site;
         self.budget.subtract(&def.cost);
-        let slots = def.work.map_or(0, |work| work.slots);
+        let slots = self.claimable(def, site);
         self.laid.push(Foundation {
             command: self.commands.len(),
             resource: def.work.map(|work| work.resource),
@@ -624,6 +640,7 @@ impl<'a> Turn<'a> {
                 size: def.footprint,
                 kind: OccupantKind::Building(def.building_type),
                 owner: Some(self.player),
+                claimed: false,
             },
         });
         // The AI lays buildings on whole tiles.
@@ -911,6 +928,7 @@ impl<'a> Turn<'a> {
                 size: b.footprint,
                 kind: OccupantKind::Building(b.building_type),
                 owner: Some(b.owner),
+                claimed: false,
             })
             .chain(
                 self.view
@@ -923,6 +941,7 @@ impl<'a> Turn<'a> {
                         size: 1,
                         kind: OccupantKind::Resource(node.resource_type),
                         owner: None,
+                        claimed: node.claimed,
                     }),
             )
             .chain(self.laid.iter().map(|laid| laid.ground))
@@ -930,7 +949,9 @@ impl<'a> Turn<'a> {
         let free_standing = def.placement == Placement::Anywhere;
 
         let offsets = site_offsets();
-        for town in towns {
+        // (nodes it would claim, site), for workplaces that claim nodes.
+        let mut best: Option<(u32, (i32, i32))> = None;
+        'towns: for town in towns {
             let (home_x, home_z) = ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
             for &(dx, dz) in &offsets {
                 if free_standing {
@@ -962,12 +983,48 @@ impl<'a> Turn<'a> {
                     tile_grid_step(z),
                     &occupants,
                 );
-                if clear.is_ok() {
+                if clear.is_err() {
+                    continue;
+                }
+                // A workplace that claims its nodes goes where it gets the
+                // most; the nearest such site wins a tie.
+                let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
                     return Some((x, z));
+                };
+                let claims = self.claimable(def, (x, z));
+                if best.is_none_or(|(most, _)| claims > most) {
+                    best = Some((claims, (x, z)));
+                }
+                if claims >= max {
+                    break 'towns;
                 }
             }
         }
-        None
+        best.map(|(_, site)| site)
+    }
+
+    /// How many nodes a workplace laid at `site` would claim (see
+    /// `claim_nodes_system`), or its data's slots if it doesn't claim nodes.
+    fn claimable(&self, def: &BuildingDef, site: (i32, i32)) -> u32 {
+        let Some(work) = def.work else {
+            return 0;
+        };
+        if !work.per_node {
+            return work.slots;
+        }
+        let radius = match def.placement {
+            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
+                radius
+            }
+            Placement::Anywhere => 0.0,
+        };
+        let free = self
+            .view
+            .nodes
+            .iter()
+            .filter(|n| n.resource_type == work.resource && !n.claimed)
+            .map(|n| (n.id, n.x, n.z));
+        shared::claim_nodes(site.0 as f32, site.1 as f32, radius, work.slots, free).len() as u32
     }
 }
 
@@ -1056,6 +1113,7 @@ mod tests {
                 x,
                 z,
                 resource_type,
+                claimed: false,
             });
         }
 
@@ -1072,6 +1130,7 @@ mod tests {
                 under_construction: site,
                 queue: Vec::new(),
                 queue_full: false,
+                slots: None,
             });
             id
         }
@@ -1124,6 +1183,7 @@ mod tests {
                 size: b.footprint,
                 kind: OccupantKind::Building(b.building_type),
                 owner: Some(b.owner),
+                claimed: false,
             });
             let nodes = self.view.nodes.iter().map(|n| Occupant {
                 x: n.x,
@@ -1131,6 +1191,7 @@ mod tests {
                 size: 1,
                 kind: OccupantKind::Resource(n.resource_type),
                 owner: None,
+                claimed: n.claimed,
             });
             buildings.chain(nodes).collect()
         }

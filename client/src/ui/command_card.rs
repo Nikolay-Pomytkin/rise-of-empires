@@ -816,6 +816,35 @@ fn paint_tile(ui: &mut egui::Ui, tile: &Tile, size: egui::Vec2) -> egui::Respons
     }
 }
 
+/// For a building that claims nodes (a lumber camp): how many it would
+/// claim under the cursor and what that's worth, e.g. "4 trees (max 6) ·
+/// 4 woodcutters · 96 wood/min".
+fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Option<String> {
+    let def = session.runtime.as_ref()?.building_def(placement.placing?)?;
+    let work = def.work.filter(|work| work.per_node)?;
+    let trees = placement.claims.len() as u32;
+    let (node, worker) = match work.resource {
+        shared::ResourceType::Wood => ("tree", "woodcutter"),
+        shared::ResourceType::Stone => ("deposit", "quarryman"),
+        shared::ResourceType::Food => ("field", "farmer"),
+    };
+    let plural = |n: u32, word: &str| {
+        if n == 1 {
+            format!("{n} {word}")
+        } else {
+            format!("{n} {word}s")
+        }
+    };
+    let resource = format!("{:?}", work.resource).to_lowercase();
+    Some(format!(
+        "{} (max {}) · {} · {} {resource}/min",
+        plural(trees, node),
+        work.slots,
+        plural(trees, worker),
+        trees * work.per_minute
+    ))
+}
+
 /// "Placing Farm", with why the spot under the cursor is refused, if it is.
 fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, session: &SimSession) {
     let Some(building) = placement.placing else {
@@ -843,6 +872,16 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                     );
                     let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
                     ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
+                    if let Some(line) = claims_line(placement, session) {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(line)
+                                    .size(12.5)
+                                    .color(palette::PARCHMENT),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    }
                     let (hint, color) = match placement.blocked.as_deref() {
                         Some(reason) => (reason, palette::DANGER),
                         None => (

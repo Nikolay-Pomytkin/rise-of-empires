@@ -78,6 +78,9 @@ pub(crate) struct CitizenVisual {
     culture: Culture,
 }
 
+/// Tint of trees a lumber camp works (or would, while placing one).
+const WORKED_NODE_TINT: Color = Color::srgb(1.0, 0.45, 0.4);
+
 /// Ground speed, in tiles per second, that the walk cycle's stride was
 /// rendered for. Faster units play it faster so their feet don't slide.
 const WALK_CYCLE_SPEED: f32 = 2.0;
@@ -103,6 +106,17 @@ pub(crate) struct Scaffold;
 #[derive(Resource, Default)]
 pub struct VisualMap {
     entities: HashMap<EntityId, VisualLink>,
+}
+
+impl VisualMap {
+    /// How far above an entity's ground point its health bar floats, in
+    /// world px, if it is on screen and has one.
+    pub fn bar_height(&self, id: EntityId) -> Option<f32> {
+        self.entities
+            .get(&id)
+            .filter(|link| link.bar.is_some())
+            .map(|link| link.bar_height)
+    }
 }
 
 pub struct PresentationPlugin;
@@ -242,6 +256,7 @@ pub fn sync_presentation(
     cultures: Res<PlayerCultures>,
     settings: Res<crate::settings::Settings>,
     input: Res<crate::input::InputState>,
+    placement: Res<BuildingPlacementState>,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -274,6 +289,18 @@ pub fn sync_presentation(
         time.delta_secs()
     };
     let mut alive = HashSet::new();
+    // Trees a lumber camp works: the ones the camp being placed would claim,
+    // and those of a selected camp.
+    let mut worked: HashSet<EntityId> = placement.claims.iter().copied().collect();
+    for entity in current
+        .entities
+        .iter()
+        .filter(|e| selection.selected.contains(&e.id))
+    {
+        if let Some(workplace) = &entity.workplace {
+            worked.extend(workplace.nodes.iter().copied());
+        }
+    }
 
     for entity in &current.entities {
         alive.insert(entity.id);
@@ -337,6 +364,16 @@ pub fn sync_presentation(
             visibility.set_if_neq(shown_if(revealed));
             if let (Some(mut citizen), Some(art)) = (citizen, art.as_deref()) {
                 animate_citizen(&mut citizen, &mut sprite, art, entity, shown, dt);
+            }
+            if matches!(entity.entity_type, EntityType::ResourceNode(_)) {
+                let tint = if worked.contains(&entity.id) {
+                    WORKED_NODE_TINT
+                } else {
+                    Color::WHITE
+                };
+                if sprite.color != tint {
+                    sprite.color = tint;
+                }
             }
             // Unfinished buildings are faded, filling in as they go up.
             if matches!(entity.entity_type, EntityType::Building(_)) {

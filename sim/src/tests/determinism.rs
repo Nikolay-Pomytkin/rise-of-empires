@@ -303,6 +303,7 @@ fn full_snapshot() -> WorldSnapshot {
                     workers: 1,
                     slots: 2,
                     city_boost: 0,
+                    nodes: vec![],
                 }),
             },
         ],

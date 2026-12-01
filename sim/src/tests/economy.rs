@@ -88,6 +88,12 @@ fn resources(runtime: &SimRuntime) -> ResourceBundle {
 }
 
 fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
+    let claimed: Vec<EntityId> = snapshot(runtime)
+        .entities
+        .iter()
+        .filter_map(|e| e.workplace.as_ref())
+        .flat_map(|w| w.nodes.iter().copied())
+        .collect();
     snapshot(runtime)
         .entities
         .iter()
@@ -106,6 +112,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                 size,
                 kind,
                 owner: e.owner,
+                claimed: claimed.contains(&e.id),
             })
         })
         .collect()
@@ -1084,4 +1091,108 @@ fn units_walk_around_buildings_but_across_farms() {
         track.iter().any(|&(x, z)| distance(x, z, fx, fz) < 0.5),
         "crossed the farm"
     );
+}
+
+fn workplace_of(runtime: &SimRuntime, id: EntityId) -> WorkplaceState {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == id)
+        .and_then(|e| e.workplace.clone())
+        .expect("a workplace")
+}
+
+#[test]
+fn lumber_camps_claim_their_own_trees() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let trees: Vec<(EntityId, f32, f32)> = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| layout.forest.contains(&e.id))
+        .map(|e| (e.id, e.position[0], e.position[2]))
+        .collect();
+    let in_reach = |x: i32, z: i32| {
+        trees
+            .iter()
+            .filter(|t| distance(t.1, t.2, x as f32, z as f32) <= 6.0)
+            .count()
+    };
+    // In the middle of the forest: six trees, the most a camp takes.
+    let site = find_site(&runtime, &layout, BuildingType::LumberCamp, |x, z| {
+        in_reach(x, z) >= 8
+    });
+    let def = runtime
+        .building_def(BuildingType::LumberCamp)
+        .unwrap()
+        .clone();
+    let first = spawn_finished(&mut runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    step(&mut runtime, 1);
+    let camp = workplace_of(&runtime, first);
+    assert_eq!((camp.slots, camp.nodes.len()), (6, 6));
+    // The nearest trees, all in reach.
+    for node in &camp.nodes {
+        let tree = trees
+            .iter()
+            .find(|t| t.0 == *node)
+            .expect("one of the forest's trees");
+        assert!(distance(tree.1, tree.2, site.0 as f32, site.1 as f32) <= 6.0);
+    }
+
+    // A second camp by the same forest only gets the trees left over.
+    let second_site = find_site(&runtime, &layout, BuildingType::LumberCamp, |x, z| {
+        in_reach(x, z) >= 3
+    });
+    let second = spawn_finished(
+        &mut runtime,
+        &def,
+        ME,
+        (second_site.0 as f32, second_site.1 as f32),
+    );
+    step(&mut runtime, 1);
+    let other = workplace_of(&runtime, second);
+    assert!(other.slots >= 1 && other.slots <= 6, "{other:?}");
+    assert_eq!(other.slots as usize, other.nodes.len());
+    assert!(other.nodes.iter().all(|node| !camp.nodes.contains(node)));
+
+    // Every woodcutter adds the same: 24 wood a minute each.
+    let work = |runtime: &mut SimRuntime, sequence: u64, citizens: &[EntityId]| {
+        let tick = snapshot(runtime).tick + 1;
+        runtime.enqueue_commands(vec![command(
+            tick,
+            sequence,
+            GameCommand::Work {
+                entities: citizens.to_vec(),
+                building: first,
+            },
+        )]);
+        step(runtime, 300);
+        let player = snapshot(runtime)
+            .players
+            .iter()
+            .find(|p| p.id == ME)
+            .unwrap()
+            .clone();
+        player.income.wood
+    };
+    assert_eq!(work(&mut runtime, 0, &layout.citizens[..1]), 24);
+    assert_eq!(work(&mut runtime, 1, &layout.citizens[1..2]), 48);
+    assert_eq!(work(&mut runtime, 2, &layout.citizens[2..]), 72);
+    // Each stands by a tree of their own.
+    let spots: Vec<[f32; 3]> = layout
+        .citizens
+        .iter()
+        .map(|id| {
+            snapshot(&runtime)
+                .entities
+                .iter()
+                .find(|e| e.id == *id)
+                .unwrap()
+                .position
+        })
+        .collect();
+    for (i, a) in spots.iter().enumerate() {
+        for b in &spots[..i] {
+            assert!(distance(a[0], a[2], b[0], b[2]) > 0.5, "{a:?} {b:?}");
+        }
+    }
 }

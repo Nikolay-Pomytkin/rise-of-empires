@@ -161,12 +161,9 @@ pub(crate) fn spawn_building(
         entity_commands.insert(Researcher);
     }
     if let Some(work) = def.work {
-        entity_commands.insert(Workplace::new(
-            work.resource,
-            work.slots,
-            work.per_minute,
-            tick_rate,
-        ));
+        let mut workplace = Workplace::new(work.resource, work.slots, work.per_minute, tick_rate);
+        workplace.claim_pending = work.per_node;
+        entity_commands.insert(workplace);
     }
     match def.building_type {
         BuildingType::TownCenter => {

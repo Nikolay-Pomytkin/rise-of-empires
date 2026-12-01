@@ -69,6 +69,11 @@ pub struct WorkDef {
     pub slots: u32,
     /// Resource each working citizen produces per minute.
     pub per_minute: u32,
+    /// Each worker needs a resource node of their own: the building claims
+    /// up to `slots` free nodes within its placement radius when it is laid,
+    /// and has one slot per node it claimed.
+    #[serde(default)]
+    pub per_node: bool,
 }
 
 /// Where a building may stand, beyond being on clear dry land.

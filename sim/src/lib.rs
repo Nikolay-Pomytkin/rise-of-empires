@@ -108,6 +108,7 @@ impl bevy_app::Plugin for SimPlugin {
                 (
                     systems::territory_system,
                     systems::process_commands,
+                    systems::claim_nodes_system,
                     systems::dispatch_citizens,
                     systems::obstacle_system,
                     systems::pathfinding_system,

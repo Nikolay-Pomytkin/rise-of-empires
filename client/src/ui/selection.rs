@@ -496,6 +496,7 @@ mod tests {
             workers: 1,
             slots: 2,
             city_boost: 0,
+            nodes: vec![],
         });
         assert_eq!(
             status_line(&farm, &names).as_deref(),

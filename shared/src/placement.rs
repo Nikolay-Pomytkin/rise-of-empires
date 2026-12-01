@@ -6,7 +6,7 @@
 
 use crate::buildings::{BuildingDef, Placement};
 use crate::commands::BuildingType;
-use crate::ids::PlayerId;
+use crate::ids::{EntityId, PlayerId};
 use crate::map::{GameMap, Terrain};
 use crate::resources::ResourceType;
 use crate::territory::Territory;
@@ -73,6 +73,30 @@ pub struct Occupant {
     pub kind: OccupantKind,
     /// Who owns it (`None` for a resource node).
     pub owner: Option<PlayerId>,
+    /// A resource node already worked by a building that claims its nodes
+    /// (a tree a lumber camp cuts). It doesn't count for placement rules.
+    pub claimed: bool,
+}
+
+/// The free nodes a building at (x, z) claims: up to `max` of `nodes` (id,
+/// x, z) within `radius`, nearest first (ties by id).
+pub fn claim_nodes(
+    x: f32,
+    z: f32,
+    radius: f32,
+    max: u32,
+    nodes: impl IntoIterator<Item = (EntityId, f32, f32)>,
+) -> Vec<(EntityId, f32, f32)> {
+    let mut near: Vec<(f32, EntityId, f32, f32)> = nodes
+        .into_iter()
+        .map(|(id, nx, nz)| (distance(x, z, nx, nz), id, nx, nz))
+        .filter(|(d, ..)| *d <= radius)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    near.into_iter()
+        .take(max as usize)
+        .map(|(_, id, nx, nz)| (id, nx, nz))
+        .collect()
 }
 
 /// Why a building can't go on a site.
@@ -244,6 +268,7 @@ pub fn check_site(
                 .iter()
                 .filter(|o| {
                     o.kind == OccupantKind::Resource(resource)
+                        && !o.claimed
                         && distance(o.x, o.z, cx, cz) <= radius
                 })
                 .count();
@@ -302,6 +327,7 @@ mod tests {
                 resource: ResourceType::Wood,
                 slots: 1,
                 per_minute: 1,
+                per_node: false,
             }),
             placement,
             city_only: false,
@@ -349,6 +375,7 @@ mod tests {
 
     fn resource(x: f32, z: f32, resource: ResourceType) -> Occupant {
         Occupant {
+            claimed: false,
             x,
             z,
             size: 1,
@@ -364,6 +391,7 @@ mod tests {
             size: 2,
             kind: OccupantKind::Building(building_type),
             owner: Some(owner),
+            claimed: false,
         }
     }
 
@@ -488,6 +516,50 @@ mod tests {
             check_tile(&map, &land, ME, &camp, -10, 0, &forest),
             Err(SiteProblem::NeedsResource(ResourceType::Wood))
         );
+    }
+
+    #[test]
+    fn trees_another_camp_works_dont_count() {
+        let map = GameMap::generate(MapKind::Open, 1, 32);
+        let land = borders(&map, 0.0, 0.0);
+        let camp = def(
+            BuildingType::LumberCamp,
+            2,
+            Placement::NearResource {
+                resource: ResourceType::Wood,
+                count: 1,
+                radius: 6.0,
+            },
+        );
+        let mut forest: Vec<Occupant> = (0..2)
+            .map(|i| resource(4.0 + i as f32, 0.0, ResourceType::Wood))
+            .collect();
+        assert_eq!(check_tile(&map, &land, ME, &camp, 0, 0, &forest), Ok(()));
+        for tree in &mut forest {
+            tree.claimed = true;
+        }
+        assert_eq!(
+            check_tile(&map, &land, ME, &camp, 0, 0, &forest),
+            Err(SiteProblem::NeedsResource(ResourceType::Wood))
+        );
+    }
+
+    #[test]
+    fn buildings_claim_the_nearest_free_nodes() {
+        let nodes = [
+            (EntityId(5), 3.0, 0.0),
+            (EntityId(2), 1.0, 0.0),
+            (EntityId(9), 0.0, 1.0),
+            (EntityId(4), 9.0, 0.0),
+        ];
+        let claimed = claim_nodes(0.0, 0.0, 6.0, 2, nodes);
+        // Nearest first; on a tie, the lower id.
+        assert_eq!(
+            claimed.iter().map(|n| n.0).collect::<Vec<_>>(),
+            vec![EntityId(2), EntityId(9)]
+        );
+        // Out of range never counts.
+        assert_eq!(claim_nodes(0.0, 0.0, 6.0, 9, nodes).len(), 3);
     }
 
     #[test]

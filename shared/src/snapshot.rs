@@ -56,6 +56,9 @@ pub struct WorkplaceState {
     /// Extra output from the city's granary or lumber mill, in percent.
     #[serde(default)]
     pub city_boost: u32,
+    /// The resource nodes it claimed (a lumber camp's trees), one per slot.
+    #[serde(default)]
+    pub nodes: Vec<EntityId>,
 }
 
 /// What a queue entry makes.
@@ -226,6 +229,10 @@ impl WorldSnapshot {
                 h.u32(workplace.workers);
                 h.u32(workplace.slots);
                 h.u32(workplace.city_boost);
+                h.len(workplace.nodes.len());
+                for node in &workplace.nodes {
+                    h.u64(node.0);
+                }
             });
         }
 

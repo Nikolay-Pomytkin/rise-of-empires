@@ -84,6 +84,9 @@ pub struct BuildingPlacementState {
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
+    /// For a building that claims resource nodes (a lumber camp's trees):
+    /// the ones it would claim under the cursor, highlighted on the map.
+    pub claims: Vec<shared::EntityId>,
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;

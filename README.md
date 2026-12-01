@@ -83,7 +83,7 @@ Citizens build everything and work in what they build:
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
   - **Farm** (in a city, at most 6 per city, paid in wood): food, 2 workers.
-  - **Lumber Camp** (next to a forest, paid in food): wood, 5 workers.
+  - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 6 free trees within 6 tiles, one woodcutter per tree, and each woodcutter adds 24 wood a minute. The trees it would claim turn red while you place it; select a workplace to see its workers over its capacity above it.
   - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers.

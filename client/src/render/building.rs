@@ -4,9 +4,11 @@
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
+use std::collections::BTreeSet;
+
 use shared::{
-    check_site, grid_position, nearest_grid_step, BuildingType, EntityType, Occupant, OccupantKind,
-    PlayerId,
+    check_site, claim_nodes, grid_position, nearest_grid_step, BuildingType, EntityId, EntityType,
+    Occupant, OccupantKind, Placement, PlayerId, WorldSnapshot,
 };
 
 use super::{layers, team_index, ArtAssets};
@@ -24,6 +26,7 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
     else {
         return Vec::new();
     };
+    let claimed = claimed_nodes(snapshot);
     snapshot
         .entities
         .iter()
@@ -42,8 +45,52 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
                 size,
                 kind,
                 owner: entity.owner,
+                claimed: claimed.contains(&entity.id),
             })
         })
+        .collect()
+}
+
+/// Every resource node a workplace has claimed (lumber camps' trees).
+pub fn claimed_nodes(snapshot: &WorldSnapshot) -> BTreeSet<EntityId> {
+    snapshot
+        .entities
+        .iter()
+        .filter_map(|e| e.workplace.as_ref())
+        .flat_map(|w| w.nodes.iter().copied())
+        .collect()
+}
+
+/// The nodes `building` would claim centred on grid step `step`, if it is a
+/// building whose workers each need a node of their own; empty otherwise.
+/// The same rule the sim applies when the foundation is laid.
+pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) -> Vec<EntityId> {
+    let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
+    else {
+        return Vec::new();
+    };
+    let Some(def) = runtime.building_def(building) else {
+        return Vec::new();
+    };
+    let Some(work) = def.work.filter(|work| work.per_node) else {
+        return Vec::new();
+    };
+    let radius = match def.placement {
+        Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => radius,
+        Placement::Anywhere => 0.0,
+    };
+    let claimed = claimed_nodes(snapshot);
+    let free = snapshot
+        .entities
+        .iter()
+        .filter(|e| {
+            e.entity_type == EntityType::ResourceNode(work.resource) && !claimed.contains(&e.id)
+        })
+        .map(|e| (e.id, e.position[0], e.position[2]));
+    let (x, z) = grid_position(step.x, step.y);
+    claim_nodes(x, z, radius, work.slots, free)
+        .into_iter()
+        .map(|node| node.0)
         .collect()
 }
 
@@ -110,6 +157,13 @@ pub fn update_placement_ghost(
         }
         _ => None,
     };
+    let claims = match (placement.placing, step) {
+        (Some(building), Some(step)) => claim_preview(&session, building, step),
+        _ => Vec::new(),
+    };
+    if placement.claims != claims {
+        placement.claims = claims;
+    }
     let tint = if placement.blocked.is_some() {
         GHOST_BLOCKED
     } else {
