@@ -107,6 +107,8 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
 - **F3**: show or hide the debug readout
 
+**Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders, against the opponents last chosen in match settings. **Play Game** lets you choose.
+
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
 ### Headless simulation
