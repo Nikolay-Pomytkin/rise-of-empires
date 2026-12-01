@@ -635,3 +635,173 @@ fn a_granary_boosts_only_once_finished_and_one_per_city() {
     assert_eq!(building_at(&runtime, site).unwrap().construction, None);
     assert_eq!(city_boost_at(&runtime, farm_site), 25);
 }
+
+fn queue_citizen(runtime: &mut SimRuntime, tick: u64, sequence: u64, building: EntityId) {
+    runtime.enqueue_commands(vec![command(
+        tick,
+        sequence,
+        GameCommand::QueueUnit {
+            building,
+            unit_type: UnitType::Citizen,
+        },
+    )]);
+}
+
+fn new_citizens<'a>(runtime: &'a SimRuntime, layout: &SkirmishLayout) -> Vec<&'a EntitySnapshot> {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::Unit(UnitType::Citizen))
+        .filter(|e| !layout.citizens.contains(&e.id))
+        .collect()
+}
+
+#[test]
+fn trained_citizens_appear_in_front_of_the_town_center() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    queue_citizen(&mut runtime, 1, 0, layout.town_center);
+    let mut spawned = None;
+    for _ in 0..2000 {
+        runtime.step();
+        if let Some(citizen) = new_citizens(&runtime, &layout).first() {
+            spawned = Some(citizen.position);
+            break;
+        }
+    }
+    let [x, _, z] = spawned.expect("a citizen was trained");
+    let (tx, tz) = layout.start;
+    // In front: toward the camera (lower x and z), clear of the footprint.
+    assert!(x < tx - 2.0 && z < tz - 2.0, "spawned at ({x}, {z})");
+}
+
+#[test]
+fn trained_citizens_follow_the_rally_point_to_work() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    let farm_def = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let farm = spawn_finished(&mut runtime, &farm_def, ME, (site.0 as f32, site.1 as f32));
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::SetRally {
+            building: layout.town_center,
+            rally: Some(RallyPoint::Building(farm)),
+        },
+    )]);
+    for sequence in 1..=3 {
+        queue_citizen(&mut runtime, 1, sequence, layout.town_center);
+    }
+    step(&mut runtime, 2);
+    let queue = building_at(&runtime, (layout.start.0 as i32, layout.start.1 as i32))
+        .and_then(|tc| tc.production_queue.clone())
+        .expect("town center queue");
+    assert_eq!(queue.rally, Some(RallyPoint::Building(farm)));
+    assert_eq!(queue.items.len(), 3);
+
+    step(&mut runtime, 3000);
+    let citizens = new_citizens(&runtime, &layout);
+    assert_eq!(citizens.len(), 3);
+    // Two farm slots: two farm, and the third waits by the farm.
+    let farming = citizens
+        .iter()
+        .filter(|c| {
+            let state = c.citizen.as_ref().unwrap();
+            state.building == Some(farm) && state.activity == CitizenActivity::Working
+        })
+        .count();
+    assert_eq!(farming, 2);
+    let waiting = citizens
+        .iter()
+        .find(|c| c.citizen.as_ref().unwrap().building.is_none())
+        .expect("one without a slot");
+    let gap = distance(
+        waiting.position[0],
+        waiting.position[2],
+        site.0 as f32,
+        site.1 as f32,
+    );
+    assert!(gap < 3.5, "waits by the farm, {gap} tiles away");
+}
+
+#[test]
+fn rally_points_on_the_ground_and_refused_ones() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    let spot = (sx - 6.0, sz - 3.0);
+    // An enemy building, and a library of ours (which trains nothing).
+    let barracks = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    let enemy = spawn_finished(&mut runtime, &barracks, PlayerId(2), (sx + 30.0, sz));
+    let library_def = runtime.building_def(BuildingType::Library).unwrap().clone();
+    let library = spawn_finished(&mut runtime, &library_def, ME, (sx + 6.0, sz + 6.0));
+    let ground = RallyPoint::Ground {
+        x: spot.0,
+        z: spot.1,
+    };
+    let orders = vec![
+        command(
+            1,
+            0,
+            GameCommand::SetRally {
+                building: layout.town_center,
+                rally: Some(ground),
+            },
+        ),
+        // Rallying to someone else's building is refused: the old point stays.
+        command(
+            1,
+            1,
+            GameCommand::SetRally {
+                building: layout.town_center,
+                rally: Some(RallyPoint::Building(enemy)),
+            },
+        ),
+        // A building that trains nothing takes no rally point.
+        command(
+            1,
+            3,
+            GameCommand::SetRally {
+                building: library,
+                rally: Some(ground),
+            },
+        ),
+    ];
+    runtime.enqueue_commands(orders);
+    queue_citizen(&mut runtime, 1, 2, layout.town_center);
+    step(&mut runtime, 2);
+    let rally_of = |runtime: &SimRuntime, id: EntityId| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.production_queue.as_ref())
+            .and_then(|queue| queue.rally)
+    };
+    assert_eq!(rally_of(&runtime, layout.town_center), Some(ground));
+    assert_eq!(rally_of(&runtime, library), None);
+
+    step(&mut runtime, 2000);
+    let citizen = new_citizens(&runtime, &layout)[0].clone();
+    let gap = distance(citizen.position[0], citizen.position[2], spot.0, spot.1);
+    assert!(gap < 0.5, "{gap} tiles from the rally point");
+
+    // Clearing it: the next citizen stays where it appears.
+    let next = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        next,
+        0,
+        GameCommand::SetRally {
+            building: layout.town_center,
+            rally: None,
+        },
+    )]);
+    queue_citizen(&mut runtime, next, 1, layout.town_center);
+    step(&mut runtime, 2000);
+    let second = new_citizens(&runtime, &layout)
+        .into_iter()
+        .find(|c| c.id != citizen.id)
+        .expect("second citizen");
+    assert!(second.position[0] < sx - 2.0 && second.position[2] < sz - 2.0);
+}

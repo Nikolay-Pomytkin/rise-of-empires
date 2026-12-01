@@ -519,6 +519,7 @@ mod tests {
 
         let mut library = entity(EntityType::Building(shared::BuildingType::Library));
         library.production_queue = Some(ProductionQueueState {
+            rally: None,
             items: vec![
                 QueueItem {
                     kind: QueueKind::Research("irrigation".into()),

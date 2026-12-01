@@ -6,7 +6,7 @@ use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
-use shared::{BuildingType, EntityId, EntityType, GameCommand, PlayerId};
+use shared::{BuildingType, EntityId, EntityType, GameCommand, PlayerId, RallyPoint};
 
 use crate::game_state::GameState;
 use crate::iso::screen_to_grid;
@@ -239,6 +239,30 @@ pub fn handle_pointer(
 
     if mouse.just_pressed(MouseButton::Right) && !selection.is_empty() {
         let snapshot = session.current.clone();
+        // Only buildings that train units selected: right click sets their
+        // rally point instead of ordering anyone.
+        let trainers = trainers_only(&session, &selection);
+        if !trainers.is_empty() {
+            if let (Some(world), Some(grid)) = (input_state.mouse_world, input_state.mouse_grid) {
+                let target = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                    matches!(kind, EntityType::Building(_))
+                })
+                .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
+                for building in trainers {
+                    let rally = match target {
+                        // Right click the building itself to clear its rally point.
+                        Some(id) if id == building => None,
+                        Some(id) => Some(RallyPoint::Building(id)),
+                        None => Some(RallyPoint::Ground {
+                            x: grid.x,
+                            z: grid.y,
+                        }),
+                    };
+                    session.enqueue(GameCommand::SetRally { building, rally });
+                }
+            }
+            return;
+        }
         if let Some(world) = input_state.mouse_world {
             // Right click on one of your buildings: build it if unfinished,
             // otherwise work in it. Anywhere else: move there.
@@ -297,6 +321,37 @@ fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
     let min_y = a.y.min(b.y);
     let max_y = a.y.max(b.y);
     point.x >= min_x && point.x <= max_x && point.y >= min_y && point.y <= max_y
+}
+
+/// The selected buildings that train units, if the selection has no units of
+/// the player's in it; empty otherwise.
+fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
+    let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
+    else {
+        return Vec::new();
+    };
+    let mine: Vec<&shared::EntitySnapshot> = selection
+        .selected
+        .iter()
+        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter(|e| e.owner == Some(selection.active_player))
+        .collect();
+    if mine
+        .iter()
+        .any(|e| matches!(e.entity_type, EntityType::Unit(_)))
+    {
+        return Vec::new();
+    }
+    mine.iter()
+        .filter(|e| e.construction.is_none())
+        .filter(|e| match e.entity_type {
+            EntityType::Building(b) => runtime
+                .building_def(b)
+                .is_some_and(|def| !def.trains.is_empty()),
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
 }
 
 fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
