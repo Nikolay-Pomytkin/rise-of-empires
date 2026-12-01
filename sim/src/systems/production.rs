@@ -3,7 +3,9 @@
 //! Handles unit production from buildings.
 
 use bevy_ecs::prelude::*;
-use shared::{AgeId, BuildingDef, BuildingType, EntityId, PlayerId, QueueKind, UnitType};
+use shared::{
+    AgeId, BuildingDef, BuildingType, EntityId, PlayerId, QueueKind, RallyPoint, UnitType,
+};
 
 use crate::{
     components::*,
@@ -35,7 +37,8 @@ pub fn production_system(
         Without<UnderConstruction>,
     >,
 ) {
-    let mut spawns: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = Vec::new();
+    type Spawn = (EntityId, PlayerId, UnitType, f32, f32, Option<RallyPoint>);
+    let mut spawns: Vec<Spawn> = Vec::new();
     let mut research: Vec<(EntityId, PlayerId, String)> = Vec::new();
 
     for (sim_entity, owner, pos, mut queue, spawn_point) in buildings.iter_mut() {
@@ -76,7 +79,7 @@ pub fn production_system(
                     );
                     continue;
                 };
-                spawns.push((sim_entity.id, player, unit_type, x, z));
+                spawns.push((sim_entity.id, player, unit_type, x, z, queue.rally));
             }
         }
     }
@@ -85,12 +88,12 @@ pub fn production_system(
     spawns.sort_by_key(|(building, ..)| *building);
     research.sort_by_key(|(building, ..)| *building);
 
-    for (_, player_id, unit_type, x, z) in spawns {
+    for (_, player_id, unit_type, x, z, rally) in spawns {
         let Some(def) = game_data.unit_defs.for_type(unit_type) else {
             bevy_log::warn!("no unit definition for {unit_type:?}; nothing spawned");
             continue;
         };
-        spawn_unit(
+        let unit = spawn_unit(
             &mut commands,
             &mut sim_world,
             &mut id_gen,
@@ -99,6 +102,10 @@ pub fn production_system(
             x,
             z,
         );
+        // `rally_system` sends it on its way once it exists.
+        if let (Some(rally), Some(entity)) = (rally, sim_world.get_bevy_entity(unit)) {
+            commands.entity(entity).insert(Rallying(rally));
+        }
     }
 
     for (_, player_id, id) in research {
@@ -145,7 +152,10 @@ pub(crate) fn spawn_building(
         entity_commands.insert(UnderConstruction::new(def.build_ticks));
     }
     if !def.trains.is_empty() || def.researches {
-        entity_commands.insert((ProductionQueue::new(5), SpawnPoint::default()));
+        entity_commands.insert((
+            ProductionQueue::new(shared::PRODUCTION_QUEUE_SIZE),
+            SpawnPoint::in_front(def.footprint),
+        ));
     }
     if def.researches {
         entity_commands.insert(Researcher);

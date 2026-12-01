@@ -99,6 +99,8 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Right click**: move; on one of your buildings, build it or work in it
 - **S**: stop
 - **Esc**: pause
+- **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
+- **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
 - **F3**: show or hide the debug readout
 
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.

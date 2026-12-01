@@ -87,7 +87,7 @@ pub fn border_segments(territory: &Territory) -> Vec<(PlayerId, Vec<[Vec2; 2]>)>
 }
 
 /// A ribbon of quads along `segments`, `width` world pixels wide.
-fn ribbon(segments: &[[Vec2; 2]], width: f32, color: Color) -> Mesh {
+pub(super) fn ribbon(segments: &[[Vec2; 2]], width: f32, color: Color) -> Mesh {
     let mut positions = Vec::with_capacity(segments.len() * 4);
     let mut indices = Vec::with_capacity(segments.len() * 6);
     let rgba = color.to_linear().to_f32_array();

@@ -213,6 +213,7 @@ pub fn generate_snapshot(
                     .then_some([task.facing.0, task.facing.1]),
             }),
             production_queue: queue.map(|q| ProductionQueueState {
+                rally: q.rally,
                 items: q
                     .items
                     .iter()

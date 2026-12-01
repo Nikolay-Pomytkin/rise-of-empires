@@ -286,6 +286,7 @@ fn full_snapshot() -> WorldSnapshot {
                 selected_by: vec![],
                 citizen: None,
                 production_queue: Some(ProductionQueueState {
+                    rally: None,
                     items: vec![QueueItem {
                         kind: QueueKind::Unit(UnitType::Citizen),
                         ticks_remaining: 10,

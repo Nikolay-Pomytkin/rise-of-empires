@@ -37,3 +37,8 @@ impl CitizenTask {
         }
     }
 }
+
+/// A unit just trained at a building with a rally point. `rally_system`
+/// gives it its orders and removes this the same tick.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Rallying(pub shared::RallyPoint);
