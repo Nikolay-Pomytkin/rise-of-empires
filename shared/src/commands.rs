@@ -66,8 +66,10 @@ pub enum GameCommand {
     Build {
         builders: Vec<EntityId>,
         building_type: BuildingType,
-        tile_x: i32,
-        tile_z: i32,
+        /// Centre of the building, in placement grid steps (half tiles; see
+        /// `placement::GRID_STEPS`).
+        grid_x: i32,
+        grid_z: i32,
     },
 
     /// Queue a unit for production at a building

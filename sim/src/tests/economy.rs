@@ -40,9 +40,30 @@ fn build(builders: &[EntityId], building_type: BuildingType, (x, z): (i32, i32))
     GameCommand::Build {
         builders: builders.to_vec(),
         building_type,
-        tile_x: x,
-        tile_z: z,
+        grid_x: tile_grid_step(x),
+        grid_z: tile_grid_step(z),
     }
+}
+
+/// [`check_site`] for a building centred on whole tile (x, z).
+fn check_tile(
+    map: &GameMap,
+    territory: &Territory,
+    player: PlayerId,
+    def: &BuildingDef,
+    x: i32,
+    z: i32,
+    occupants: &[Occupant],
+) -> Result<(), SiteProblem> {
+    check_site(
+        map,
+        territory,
+        player,
+        def,
+        tile_grid_step(x),
+        tile_grid_step(z),
+        occupants,
+    )
 }
 
 fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
@@ -108,7 +129,7 @@ fn find_site(
         .into_iter()
         .find(|&(x, z)| {
             accept(x, z)
-                && check_site(
+                && check_tile(
                     runtime.map(),
                     runtime.territory(),
                     ME,
@@ -259,7 +280,7 @@ fn one_mine_per_stone_deposit() {
         .map(|(ox, oz)| (dx + ox, dz + oz))
         .filter(|&(x, z)| x != site.0 || z != site.1)
         .map(|(x, z)| {
-            check_site(
+            check_tile(
                 runtime.map(),
                 runtime.territory(),
                 ME,
@@ -427,7 +448,7 @@ fn units_trained_by_the_shore_spawn_on_land() {
     let site = (-60..=60)
         .flat_map(|dx| (-80..=80).map(move |dz| (sx + dx, sz + dz)))
         .find(|&(x, z)| {
-            footprint_tiles(def.footprint, x, z)
+            footprint_tiles(def.footprint, x as f32, z as f32)
                 .all(|(tx, tz)| map.terrain(tx, tz) == Terrain::Land)
                 && !map.is_land(x as f32, z as f32 + 2.5)
         })
@@ -510,7 +531,7 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
     let free = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
     assert_eq!(
-        check_site(
+        check_tile(
             runtime.map(),
             runtime.territory(),
             ME,
@@ -541,7 +562,7 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
         .unwrap()
         .clone();
     assert_eq!(
-        check_site(
+        check_tile(
             runtime.map(),
             runtime.territory(),
             ME,
@@ -922,4 +943,65 @@ fn refunds_are_not_limited_by_storage() {
     )]);
     step(&mut runtime, 1);
     assert_eq!(me(&runtime).resources.food, 500 + cost);
+}
+
+#[test]
+fn farms_go_on_half_tiles_and_may_straddle_the_city_line() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let occupants = occupants(&runtime);
+    let (sx, sz) = layout.start;
+    // A half-tile site whose centre is just inside the city, so the farm's
+    // far side hangs over the line.
+    let (gx, gz) = (-40..=40)
+        .flat_map(|dz| (-40..=40).map(move |dx| (dx, dz)))
+        .map(|(dx, dz)| {
+            (
+                tile_grid_step(sx as i32) + dx,
+                tile_grid_step(sz as i32) + dz,
+            )
+        })
+        .find(|&(gx, gz)| {
+            let (x, z) = grid_position(gx, gz);
+            let reach = distance(x, z, sx, sz);
+            gx % 2 != 0
+                && (8.5..=9.0).contains(&reach)
+                && check_site(
+                    runtime.map(),
+                    runtime.territory(),
+                    ME,
+                    &farm,
+                    gx,
+                    gz,
+                    &occupants,
+                )
+                .is_ok()
+        })
+        .expect("a site on the city line");
+    let (x, z) = grid_position(gx, gz);
+    assert!(
+        footprint_tiles(farm.footprint, x, z)
+            .any(|(tx, tz)| distance(tx as f32, tz as f32, sx, sz) > 9.0),
+        "the farm reaches past the city line"
+    );
+
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Build {
+            builders: layout.citizens.clone(),
+            building_type: BuildingType::Farm,
+            grid_x: gx,
+            grid_z: gz,
+        },
+    )]);
+    step(&mut runtime, 2);
+    assert!(
+        snapshot(&runtime).entities.iter().any(|e| {
+            e.entity_type == EntityType::Building(BuildingType::Farm)
+                && e.position[0] == x
+                && e.position[2] == z
+        }),
+        "farm laid at ({x}, {z})"
+    );
 }

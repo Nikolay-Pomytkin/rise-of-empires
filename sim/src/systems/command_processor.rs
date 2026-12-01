@@ -172,8 +172,8 @@ pub fn process_commands(
             GameCommand::Build {
                 builders,
                 building_type,
-                tile_x,
-                tile_z,
+                grid_x,
+                grid_z,
             } => {
                 let Some(def) = game_data.building_defs.for_type(building_type) else {
                     continue;
@@ -201,12 +201,12 @@ pub fn process_commands(
                     &territory.0,
                     player,
                     def,
-                    tile_x,
-                    tile_z,
+                    grid_x,
+                    grid_z,
                     &occupants,
                 ) {
                     bevy_log::debug!(
-                        "player {} can't place {building_type:?} at ({tile_x}, {tile_z}): {problem:?}",
+                        "player {} can't place {building_type:?} at grid ({grid_x}, {grid_z}): {problem:?}",
                         player.0
                     );
                     continue;
@@ -217,7 +217,7 @@ pub fn process_commands(
                 if !paid {
                     continue;
                 }
-                let pos = (tile_x as f32, tile_z as f32);
+                let pos = shared::grid_position(grid_x, grid_z);
                 let site = spawn_building(
                     &mut commands,
                     &mut sim_world,

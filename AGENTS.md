@@ -54,6 +54,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
   - Its components in `spawn_building` (`sim/src/systems/production.rs`).
   - A model in `tools/art/blender/models.py` (sprite and portrait). Then re-run the art pipeline and map it in `client/src/render/art.rs` (`building_art`). A client test checks every building type has art.
 - **Economy**: citizens construct (`UnderConstruction`) and work (`Workplace`) through `CitizenTask`; the systems are in `sim/src/systems/economy.rs`. Borders come from `shared/src/territory.rs`.
+- **Placement**: `GameCommand::Build` and `check_site` take the building's centre in placement grid steps of half a tile (`shared::GRID_STEPS`); convert with `grid_position`, `nearest_grid_step` and `tile_grid_step`.
 - **New techs**: `assets/data/techs.roe`.
 - **New leaders**: a `LeaderDef` in `assets/data/empires/*.roe` and a look in `tools/art/blender/leaders.py`, then re-run the art pipeline. A client test checks that every leader has a portrait.
 - **Empires and cultures**: each empire file names a `culture` (`European`, `Mediterranean` or `Asian`; see `shared::Culture`), which picks the look of that player's buildings, citizens and portraits. European art uses plain names; the others add a suffix (`town_center_asian`, `citizen_mediterranean`). A new building needs a model per culture in `tools/art/blender/models.py` (`<name>_mediterranean`, `<name>_asian`), and a client test checks that every culture has every building. Add a new empire to `EMPIRE_DATA` in `sim/src/data/empire_data.rs`.

@@ -4,7 +4,10 @@
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{check_site, BuildingType, EntityType, Occupant, OccupantKind, PlayerId};
+use shared::{
+    check_site, grid_position, nearest_grid_step, BuildingType, EntityType, Occupant, OccupantKind,
+    PlayerId,
+};
 
 use super::{layers, team_index, ArtAssets};
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
@@ -44,13 +47,19 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
         .collect()
 }
 
-/// Why `building` can't go centred on `tile`, judged with the same rules the
-/// sim applies to the Build command. `None` means it can.
+/// The placement grid step (half tiles) nearest a point on the map.
+pub fn placement_step(grid: Vec2) -> IVec2 {
+    IVec2::new(nearest_grid_step(grid.x), nearest_grid_step(grid.y))
+}
+
+/// Why `building` can't go centred on grid step `step` (see
+/// [`placement_step`]), judged with the same rules the sim applies to the
+/// Build command. `None` means it can.
 pub fn placement_problem(
     session: &SimSession,
     player: PlayerId,
     building: BuildingType,
-    tile: IVec2,
+    step: IVec2,
 ) -> Option<String> {
     let runtime = session.runtime.as_ref()?;
     let snapshot = session.current.as_ref()?;
@@ -60,8 +69,8 @@ pub fn placement_problem(
         runtime.territory(),
         player,
         def,
-        tile.x,
-        tile.y,
+        step.x,
+        step.y,
         &occupants(session),
     ) {
         return Some(problem.describe());
@@ -89,16 +98,15 @@ pub fn update_placement_ghost(
     cultures: Res<crate::game_state::PlayerCultures>,
     mut ghost: Query<(Entity, &PlacementGhost, &mut Transform, &mut Sprite)>,
 ) {
-    let tile = input_state
-        .mouse_grid
-        .map(|grid| IVec2::new(grid.x.round() as i32, grid.y.round() as i32));
-    let snapped = tile.map(|tile| {
-        let screen = grid_to_screen(tile.x as f32, tile.y as f32);
+    let step = input_state.mouse_grid.map(placement_step);
+    let snapped = step.map(|step| {
+        let (x, z) = grid_position(step.x, step.y);
+        let screen = grid_to_screen(x, z);
         Vec3::new(screen.x, screen.y, layers::PLACEMENT_GHOST)
     });
-    placement.blocked = match (placement.placing, tile) {
-        (Some(building), Some(tile)) => {
-            placement_problem(&session, selection.active_player, building, tile)
+    placement.blocked = match (placement.placing, step) {
+        (Some(building), Some(step)) => {
+            placement_problem(&session, selection.active_player, building, step)
         }
         _ => None,
     };

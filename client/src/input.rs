@@ -152,12 +152,12 @@ pub fn handle_pointer(
             if let Some(grid) = input_state.mouse_grid {
                 // Same rules the sim enforces; a refused site keeps placement
                 // open so the player can pick another spot.
-                let tile = IVec2::new(grid.x.round() as i32, grid.y.round() as i32);
+                let step = crate::render::placement_step(grid);
                 if crate::render::placement_problem(
                     &session,
                     selection.active_player,
                     building,
-                    tile,
+                    step,
                 )
                 .is_some()
                 {
@@ -167,8 +167,8 @@ pub fn handle_pointer(
                     // Every selected citizen helps; the sim ignores the rest.
                     builders: selection.selected.clone(),
                     building_type: building,
-                    tile_x: grid.x.round() as i32,
-                    tile_z: grid.y.round() as i32,
+                    grid_x: step.x,
+                    grid_z: step.y,
                 });
                 placement.placing = None;
             }

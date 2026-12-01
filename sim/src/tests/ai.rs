@@ -320,8 +320,8 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
                 runtime.territory(),
                 owner,
                 runtime.building_def(kind).unwrap(),
-                entity.position[0] as i32,
-                entity.position[2] as i32,
+                nearest_grid_step(entity.position[0]),
+                nearest_grid_step(entity.position[2]),
                 &others
             ),
             Ok(()),

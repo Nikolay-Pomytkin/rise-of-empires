@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand, GameMap, Occupant,
-    OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType, StampedCommand,
-    Territory, UnitType, BORDER_RADIUS,
+    check_site, tile_grid_step, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand,
+    GameMap, Occupant, OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType,
+    StampedCommand, Territory, UnitType, BORDER_RADIUS,
 };
 
 use crate::{
@@ -626,11 +626,12 @@ impl<'a> Turn<'a> {
                 owner: Some(self.player),
             },
         });
+        // The AI lays buildings on whole tiles.
         self.commands.push(GameCommand::Build {
             builders,
             building_type: def.building_type,
-            tile_x,
-            tile_z,
+            grid_x: tile_grid_step(tile_x),
+            grid_z: tile_grid_step(tile_z),
         });
     }
 
@@ -957,8 +958,8 @@ impl<'a> Turn<'a> {
                     self.rules.territory,
                     self.player,
                     def,
-                    x,
-                    z,
+                    tile_grid_step(x),
+                    tile_grid_step(z),
                     &occupants,
                 );
                 if clear.is_ok() {
@@ -996,7 +997,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{Claim, MapKind};
+    use shared::{grid_position, Claim, MapKind};
 
     const ME: PlayerId = PlayerId(2);
 
@@ -1143,8 +1144,8 @@ mod tests {
                     GameCommand::Build {
                         builders,
                         building_type,
-                        tile_x,
-                        tile_z,
+                        grid_x,
+                        grid_z,
                     } => {
                         let def = self.data.building_defs.for_type(*building_type).unwrap();
                         assert_eq!(
@@ -1153,12 +1154,12 @@ mod tests {
                                 &self.territory,
                                 ME,
                                 def,
-                                *tile_x,
-                                *tile_z,
+                                *grid_x,
+                                *grid_z,
                                 &self.occupants()
                             ),
                             Ok(()),
-                            "{building_type:?} at ({tile_x}, {tile_z})"
+                            "{building_type:?} at grid ({grid_x}, {grid_z})"
                         );
                         Some((*building_type, builders.clone()))
                     }
@@ -1217,7 +1218,7 @@ mod tests {
         let sites: Vec<(f32, f32)> = commands
             .iter()
             .filter_map(|command| match command {
-                GameCommand::Build { tile_x, tile_z, .. } => Some((*tile_x as f32, *tile_z as f32)),
+                GameCommand::Build { grid_x, grid_z, .. } => Some(grid_position(*grid_x, *grid_z)),
                 _ => None,
             })
             .collect();
