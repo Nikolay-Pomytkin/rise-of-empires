@@ -45,7 +45,7 @@
                 range: 5.0,
                 category: Ranged,
             ),
-            cost: (food: 40, wood: 40, gold: 30, stone: 0),
+            cost: (food: 40, wood: 40, stone: 0),
             train_time: 20,
             description: "Repeating crossbowman with rapid fire capability. Lower damage per shot but high sustained damage.",
         ),
@@ -55,7 +55,7 @@
             id: "great_wall",
             name: "Great Wall Segment",
             replaces: None,
-            cost: (food: 0, wood: 50, gold: 0, stone: 150),
+            cost: (food: 0, wood: 50, stone: 150),
             build_time: 40,
             description: "Defensive fortification that slows enemy units and provides vision.",
             effects: [
@@ -65,7 +65,7 @@
     ],
     resource_bonuses: (
         gather_rate: {},
-        starting_resources: (food: 100, wood: 100, gold: 100, stone: 100),
+        starting_resources: (food: 100, wood: 100, stone: 100),
     ),
     tech_bonuses: (
         research_speed: 0.90,

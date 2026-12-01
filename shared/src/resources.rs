@@ -1,34 +1,32 @@
 //! Resource types and bundles
 //!
-//! Resources are the core economy types: food, wood, gold, stone.
+//! Resources are the core economy types: food, wood, stone.
 
 use serde::{Deserialize, Serialize};
 
-/// The four resource types in the game
+/// The resource types in the game. Farms produce food, lumber camps wood,
+/// and mines stone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ResourceType {
     Food,
     Wood,
-    Gold,
     Stone,
 }
 
 impl ResourceType {
     /// All resource types for iteration
-    pub const ALL: [ResourceType; 4] = [
-        ResourceType::Food,
-        ResourceType::Wood,
-        ResourceType::Gold,
-        ResourceType::Stone,
-    ];
+    pub const ALL: [ResourceType; 3] =
+        [ResourceType::Food, ResourceType::Wood, ResourceType::Stone];
 }
 
 /// A bundle of resources (used for costs, storage, etc.)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceBundle {
+    #[serde(default)]
     pub food: u32,
+    #[serde(default)]
     pub wood: u32,
-    pub gold: u32,
+    #[serde(default)]
     pub stone: u32,
 }
 
@@ -36,17 +34,11 @@ impl ResourceBundle {
     pub const ZERO: ResourceBundle = ResourceBundle {
         food: 0,
         wood: 0,
-        gold: 0,
         stone: 0,
     };
 
-    pub fn new(food: u32, wood: u32, gold: u32, stone: u32) -> Self {
-        Self {
-            food,
-            wood,
-            gold,
-            stone,
-        }
+    pub fn new(food: u32, wood: u32, stone: u32) -> Self {
+        Self { food, wood, stone }
     }
 
     /// Get the amount of a specific resource type
@@ -54,7 +46,6 @@ impl ResourceBundle {
         match resource_type {
             ResourceType::Food => self.food,
             ResourceType::Wood => self.wood,
-            ResourceType::Gold => self.gold,
             ResourceType::Stone => self.stone,
         }
     }
@@ -64,7 +55,6 @@ impl ResourceBundle {
         match resource_type {
             ResourceType::Food => self.food = amount,
             ResourceType::Wood => self.wood = amount,
-            ResourceType::Gold => self.gold = amount,
             ResourceType::Stone => self.stone = amount,
         }
     }
@@ -73,7 +63,6 @@ impl ResourceBundle {
     pub fn add(&mut self, other: &ResourceBundle) {
         self.food = self.food.saturating_add(other.food);
         self.wood = self.wood.saturating_add(other.wood);
-        self.gold = self.gold.saturating_add(other.gold);
         self.stone = self.stone.saturating_add(other.stone);
     }
 
@@ -82,7 +71,6 @@ impl ResourceBundle {
         if self.can_afford(other) {
             self.food -= other.food;
             self.wood -= other.wood;
-            self.gold -= other.gold;
             self.stone -= other.stone;
             true
         } else {
@@ -92,15 +80,12 @@ impl ResourceBundle {
 
     /// Check if we have at least as much as the other bundle
     pub fn can_afford(&self, cost: &ResourceBundle) -> bool {
-        self.food >= cost.food
-            && self.wood >= cost.wood
-            && self.gold >= cost.gold
-            && self.stone >= cost.stone
+        self.food >= cost.food && self.wood >= cost.wood && self.stone >= cost.stone
     }
 
     /// Get total resources
     pub fn total(&self) -> u32 {
-        self.food + self.wood + self.gold + self.stone
+        self.food + self.wood + self.stone
     }
 }
 
@@ -111,7 +96,6 @@ impl std::ops::Add for ResourceBundle {
         Self {
             food: self.food.saturating_add(other.food),
             wood: self.wood.saturating_add(other.wood),
-            gold: self.gold.saturating_add(other.gold),
             stone: self.stone.saturating_add(other.stone),
         }
     }

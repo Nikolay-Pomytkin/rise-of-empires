@@ -19,11 +19,16 @@ impl UnitType {
     pub const ALL: [UnitType; 2] = [UnitType::Citizen, UnitType::Soldier];
 }
 
-/// Types of buildings that can be constructed
+/// Types of buildings that can be constructed. Their stats live in
+/// `assets/data/buildings.roe`, one definition per variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BuildingType {
     TownCenter,
     Barracks,
+    Farm,
+    LumberCamp,
+    Mine,
+    Library,
 }
 
 /// A game command representing a player action
@@ -36,15 +41,17 @@ pub enum GameCommand {
         target_z: f32,
     },
 
-    /// Order entities to gather from a resource node
-    Gather {
+    /// Send citizens to a building: they help build it while it is under
+    /// construction, and work in it (if it has free work slots) once done.
+    Work {
         entities: Vec<EntityId>,
-        node: EntityId,
+        building: EntityId,
     },
 
-    /// Order a builder to construct a building
+    /// Lay a building's foundation and send citizens to construct it. The
+    /// cost is paid when the foundation is laid.
     Build {
-        builder: EntityId,
+        builders: Vec<EntityId>,
         building_type: BuildingType,
         tile_x: i32,
         tile_z: i32,
@@ -56,7 +63,8 @@ pub enum GameCommand {
         unit_type: UnitType,
     },
 
-    /// Research a technology at a building
+    /// Research a technology, or advance to the next age, at a library.
+    /// `tech_id` names a tech or an age from `assets/data/techs.roe`.
     ResearchTech { building: EntityId, tech_id: TechId },
 
     /// Cancel a production queue item

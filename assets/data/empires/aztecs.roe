@@ -47,7 +47,7 @@
                 range: 1.0,
                 category: Infantry,
             ),
-            cost: (food: 70, wood: 0, gold: 25, stone: 0),
+            cost: (food: 70, wood: 0, stone: 0),
             train_time: 22,
             description: "Elite warrior clad in jaguar skins. Fast and deadly, gains health from kills.",
         ),
@@ -57,7 +57,7 @@
             id: "sacrificial_temple",
             name: "Sacrificial Temple",
             replaces: None,
-            cost: (food: 0, wood: 100, gold: 100, stone: 200),
+            cost: (food: 0, wood: 100, stone: 200),
             build_time: 100,
             description: "Sacred temple where sacrifices empower nearby warriors with increased attack.",
             effects: [
@@ -68,7 +68,7 @@
     ],
     resource_bonuses: (
         gather_rate: {Food: 0.10},
-        starting_resources: (food: 200, wood: 100, gold: 50, stone: 50),
+        starting_resources: (food: 200, wood: 100, stone: 50),
         kill_bonus: {Food: 0.15},
     ),
     tech_bonuses: (

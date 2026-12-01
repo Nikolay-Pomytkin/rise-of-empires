@@ -1,0 +1,445 @@
+//! The citizen economy: borders, construction, work, attrition.
+//!
+//! Citizens construct buildings and work inside them:
+//! - A `Build` order lays a foundation ([`UnderConstruction`]); every citizen
+//!   standing at it adds progress each tick.
+//! - Finished farms, lumber camps and mines are [`Workplace`]s; each citizen
+//!   working there produces a steady share of the resource.
+//! - Every finished town center claims the land around it ([`TerritoryMap`]);
+//!   players build only inside their borders, and enemy units inside them
+//!   suffer attrition.
+
+use std::collections::BTreeMap;
+
+use bevy_ecs::prelude::*;
+use shared::{
+    BuildingDef, BuildingType, Claim, EntityId, PlayerId, ResourceType, Territory, UnitType,
+};
+
+use crate::components::*;
+use crate::data::{GameData, PlayerModifiers};
+use crate::world::{SimWorld, WorldMap};
+use crate::TickScheduler;
+
+/// Hit points an enemy unit loses each second inside someone's borders.
+pub const ATTRITION_PER_SECOND: u32 = 1;
+
+/// Citizens closer than this to their goal have arrived, in tiles.
+const ARRIVAL: f32 = 0.15;
+
+/// Every player's borders, recomputed when town centers change.
+#[derive(Resource, Default)]
+pub struct TerritoryMap(pub Territory);
+
+// -----------------------------------------------------------------------------
+// Where citizens stand
+// -----------------------------------------------------------------------------
+
+/// Where a builder stands for a site centred on `site` with `footprint`
+/// tiles: the point just inside the site's edge nearest the builder, which is
+/// always on the site's dry land.
+pub fn build_spot(site: (f32, f32), footprint: u32, builder: (f32, f32)) -> (f32, f32) {
+    let h = (footprint as f32 / 2.0 - 0.15).max(0.0);
+    (
+        builder.0.clamp(site.0 - h, site.0 + h),
+        builder.1.clamp(site.1 - h, site.1 + h),
+    )
+}
+
+/// (cos, sin) of the fan of angles mine workers spread over around their
+/// deposit: 0, ±0.6 and ±1.2 radians. Written out so no platform's `sin`
+/// can change a result.
+const FAN: [(f32, f32); 5] = [
+    (1.0, 0.0),
+    (0.825_335_6, 0.564_642_5),
+    (0.825_335_6, -0.564_642_5),
+    (0.362_357_8, 0.932_039_1),
+    (0.362_357_8, -0.932_039_1),
+];
+
+/// Where the worker in `slot` stands at a workplace, and what they face.
+///
+/// - Farm: in the field, facing along it.
+/// - Lumber camp: beside one of the trees in range (nearest first).
+/// - Mine: around the stone deposit, facing it.
+///
+/// Falls back to the building itself when the spot would be in water.
+pub fn work_spot(
+    def: &BuildingDef,
+    building: (f32, f32),
+    slot: u32,
+    nodes: &[(f32, f32, ResourceType)],
+    map: &WorldMap,
+) -> ((f32, f32), (f32, f32)) {
+    let (bx, bz) = building;
+    let spot = match def.building_type {
+        BuildingType::LumberCamp | BuildingType::Mine => {
+            let resource = def.work.map(|w| w.resource).unwrap_or(ResourceType::Wood);
+            let mut near: Vec<(f32, f32, f32)> = nodes
+                .iter()
+                .filter(|(_, _, r)| *r == resource)
+                .map(|&(x, z, _)| (shared::distance(x, z, bx, bz), x, z))
+                .filter(|(d, ..)| *d <= 8.0)
+                .collect();
+            near.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            match near.first() {
+                None => ((bx, bz), (bx + 1.0, bz)),
+                Some(_) if def.building_type == BuildingType::LumberCamp => {
+                    let (_, tx, tz) = near[slot as usize % near.len()];
+                    let d = shared::distance(tx, tz, bx, bz).max(0.001);
+                    (
+                        (tx + (bx - tx) / d * 0.75, tz + (bz - tz) / d * 0.75),
+                        (tx, tz),
+                    )
+                }
+                Some(&(d, dx, dz)) => {
+                    let d = d.max(0.001);
+                    let (ux, uz) = ((bx - dx) / d, (bz - dz) / d);
+                    let (c, s) = FAN[slot as usize % FAN.len()];
+                    let (rx, rz) = (ux * c - uz * s, ux * s + uz * c);
+                    ((dx + rx * 1.1, dz + rz * 1.1), (dx, dz))
+                }
+            }
+        }
+        _ => {
+            // Rows across the field.
+            let h = (def.footprint as f32 / 2.0 - 0.4).max(0.0);
+            let offsets = [(-h, -h * 0.3), (h * 0.2, h * 0.5), (-h * 0.2, h), (h, -h)];
+            let (ox, oz) = offsets[slot as usize % offsets.len()];
+            ((bx + ox, bz + oz), (bx + ox + 1.0, bz + oz))
+        }
+    };
+    let (goal, facing) = spot;
+    if map.0.is_land(goal.0, goal.1) {
+        (goal, facing)
+    } else {
+        ((bx, bz), facing)
+    }
+}
+
+/// Assign a citizen to build `site`.
+pub fn assign_build(
+    task: &mut CitizenTask,
+    site: EntityId,
+    site_pos: (f32, f32),
+    footprint: u32,
+    citizen: (f32, f32),
+) {
+    *task = CitizenTask {
+        task: Task::Build(site),
+        goal: build_spot(site_pos, footprint, citizen),
+        facing: site_pos,
+        arrived: false,
+    };
+}
+
+/// Work slots in use, per building, from the citizens' tasks.
+pub fn occupied_slots<'a>(
+    tasks: impl Iterator<Item = &'a CitizenTask>,
+) -> BTreeMap<EntityId, Vec<u32>> {
+    let mut slots: BTreeMap<EntityId, Vec<u32>> = BTreeMap::new();
+    for task in tasks {
+        if let Task::Work { building, slot } = task.task {
+            slots.entry(building).or_default().push(slot);
+        }
+    }
+    slots
+}
+
+/// The first free slot at a workplace with `slots` slots, if any.
+pub fn free_slot(used: Option<&Vec<u32>>, slots: u32) -> Option<u32> {
+    (0..slots).find(|slot| used.is_none_or(|used| !used.contains(slot)))
+}
+
+// -----------------------------------------------------------------------------
+// Systems
+// -----------------------------------------------------------------------------
+
+/// Recompute borders when the set of finished town centers changes.
+pub fn territory_system(
+    mut territory: ResMut<TerritoryMap>,
+    map: Res<WorldMap>,
+    town_centers: Query<
+        (&SimEntity, &Owner, &SimPosition),
+        (With<TownCenter>, Without<UnderConstruction>),
+    >,
+) {
+    let mut claims: Vec<Claim> = town_centers
+        .iter()
+        .map(|(entity, owner, pos)| Claim {
+            id: entity.id.0,
+            owner: owner.player_id,
+            x: pos.x,
+            z: pos.z,
+        })
+        .collect();
+    claims.sort_by_key(|claim| claim.id);
+    if claims != territory.0.claims() || territory.0.half() != map.0.half() {
+        territory.0 = Territory::compute(map.0.half(), &claims);
+    }
+}
+
+/// Walk citizens to their task and notice when they arrive. A citizen whose
+/// building is gone, or who can't reach it (water in the way), goes idle.
+pub fn citizen_system(
+    mut commands: Commands,
+    sim_world: Res<SimWorld>,
+    mut citizens: Query<(
+        Entity,
+        &SimPosition,
+        &mut CitizenTask,
+        Option<&MoveTarget>,
+        Option<&mut Velocity>,
+    )>,
+    buildings: Query<(Option<&UnderConstruction>, Option<&Workplace>), With<Building>>,
+) {
+    for (entity, pos, mut task, move_target, velocity) in citizens.iter_mut() {
+        let Some(building) = task.building() else {
+            continue;
+        };
+        let state = sim_world
+            .get_bevy_entity(building)
+            .and_then(|e| buildings.get(e).ok());
+        let still_valid = match (task.task, state) {
+            (Task::Build(_), Some((Some(_), _))) => true,
+            (Task::Work { .. }, Some((None, Some(_)))) => true,
+            _ => false,
+        };
+        if !still_valid {
+            *task = CitizenTask::idle();
+            continue;
+        }
+        if task.arrived {
+            continue;
+        }
+        let (gx, gz) = task.goal;
+        if shared::distance(pos.x, pos.z, gx, gz) < ARRIVAL {
+            task.arrived = true;
+            commands.entity(entity).remove::<MoveTarget>();
+            if let Some(mut velocity) = velocity {
+                *velocity = Velocity::zero();
+            }
+        } else if move_target.is_none() {
+            // Movement dropped the target: the way is blocked by water.
+            *task = CitizenTask::idle();
+        }
+    }
+}
+
+/// Builders standing at a site add progress; finished buildings start work.
+#[allow(clippy::type_complexity)]
+pub fn construction_system(
+    mut commands: Commands,
+    mut sim_world: ResMut<SimWorld>,
+    game_data: Res<GameData>,
+    modifiers: Res<PlayerModifiers>,
+    map: Res<WorldMap>,
+    mut sites: Query<(
+        Entity,
+        &SimEntity,
+        &Owner,
+        &Building,
+        &SimPosition,
+        &mut UnderConstruction,
+        &mut Health,
+    )>,
+    mut citizens: Query<(&SimEntity, &mut CitizenTask, &SimPosition), Without<Building>>,
+    nodes: Query<(&SimPosition, &ResourceNode)>,
+) {
+    let mut builders: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for (_, task, _) in citizens.iter() {
+        if let (Task::Build(site), true) = (task.task, task.arrived) {
+            *builders.entry(site).or_default() += 1;
+        }
+    }
+
+    let mut finished: Vec<(EntityId, PlayerId, BuildingType, (f32, f32))> = Vec::new();
+    for (entity, sim_entity, owner, building, pos, mut site, mut health) in sites.iter_mut() {
+        let count = builders.get(&sim_entity.id).copied().unwrap_or(0);
+        if count == 0 {
+            continue;
+        }
+        let bonus = modifiers.get(owner.player_id).build_speed_bonus.max(0) as u32;
+        site.progress = (site.progress + count * (100 + bonus)).min(site.total);
+        // Hit points grow with the building, from a tenth to full.
+        let built = site.progress as u64 * 90 / site.total as u64;
+        health.current = (health.max as u64 * (10 + built) / 100).max(1) as u32;
+        if site.progress >= site.total {
+            health.current = health.max;
+            commands.entity(entity).remove::<UnderConstruction>();
+            finished.push((
+                sim_entity.id,
+                owner.player_id,
+                building.building_type,
+                (pos.x, pos.z),
+            ));
+        }
+    }
+    if finished.is_empty() {
+        return;
+    }
+
+    let node_list: Vec<(f32, f32, ResourceType)> = nodes
+        .iter()
+        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
+        .collect();
+    for (site, player, building_type, pos) in finished {
+        let Some(def) = game_data.building_defs.for_type(building_type) else {
+            continue;
+        };
+        if def.population > 0 {
+            if let Some(state) = sim_world.get_player_mut(player) {
+                state.population_cap += def.population;
+            }
+        }
+        // Builders become its workers if it has work slots; the rest go idle.
+        let mut crew: Vec<(EntityId, Mut<CitizenTask>)> = citizens
+            .iter_mut()
+            .filter(|(_, task, _)| task.task == Task::Build(site))
+            .map(|(entity, task, _)| (entity.id, task))
+            .collect();
+        crew.sort_by_key(|(id, _)| *id);
+        let slots = def.work.map_or(0, |work| work.slots);
+        for (index, (_, mut task)) in crew.into_iter().enumerate() {
+            let slot = index as u32;
+            if slot < slots {
+                let (goal, facing) = work_spot(def, pos, slot, &node_list, &map);
+                *task = CitizenTask {
+                    task: Task::Work {
+                        building: site,
+                        slot,
+                    },
+                    goal,
+                    facing,
+                    arrived: false,
+                };
+            } else {
+                *task = CitizenTask::idle();
+            }
+        }
+    }
+}
+
+/// Send newly assigned citizens walking: anyone with a task, not arrived and
+/// without a move target gets one toward their goal. Runs before
+/// [`citizen_system`] notices blocked paths, after orders are given.
+pub fn dispatch_citizens(
+    mut commands: Commands,
+    citizens: Query<(Entity, &CitizenTask), Changed<CitizenTask>>,
+) {
+    for (entity, task) in citizens.iter() {
+        if task.building().is_some() && !task.arrived {
+            commands
+                .entity(entity)
+                .insert(MoveTarget::new(task.goal.0, task.goal.1));
+        }
+    }
+}
+
+/// Working citizens produce their workplace's resource.
+pub fn work_system(
+    mut sim_world: ResMut<SimWorld>,
+    modifiers: Res<PlayerModifiers>,
+    mut workplaces: Query<(&SimEntity, &Owner, &mut Workplace), Without<UnderConstruction>>,
+    citizens: Query<&CitizenTask>,
+) {
+    let mut working: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for task in citizens.iter() {
+        if let (Task::Work { building, .. }, true) = (task.task, task.arrived) {
+            *working.entry(building).or_default() += 1;
+        }
+    }
+    for (entity, owner, mut workplace) in workplaces.iter_mut() {
+        let workers = working.get(&entity.id).copied().unwrap_or(0);
+        if workers == 0 {
+            continue;
+        }
+        let bonus = modifiers
+            .get(owner.player_id)
+            .gather_rate_bonus
+            .get(&workplace.resource)
+            .copied()
+            .unwrap_or(0)
+            .max(-100);
+        let gained = workplace.milli_per_tick * workers * (100 + bonus) as u32 / 100;
+        workplace.accumulator += gained;
+        let whole = workplace.accumulator / 1000;
+        workplace.accumulator %= 1000;
+        if whole > 0 {
+            if let Some(player) = sim_world.get_player_mut(owner.player_id) {
+                let mut income = shared::ResourceBundle::ZERO;
+                income.set(workplace.resource, whole);
+                player.add_resources(&income);
+            }
+        }
+    }
+}
+
+/// Enemy units inside a player's borders lose health over time.
+pub fn attrition_system(
+    tick: Res<TickScheduler>,
+    territory: Res<TerritoryMap>,
+    mut units: Query<(&Owner, &SimPosition, &mut Health), With<Unit>>,
+) {
+    if tick.tick() % u64::from(tick.tick_rate.max(1)) != 0 {
+        return;
+    }
+    for (owner, pos, mut health) in units.iter_mut() {
+        match territory.0.owner_at(pos.x, pos.z) {
+            Some(land) if land != owner.player_id => health.damage(ATTRITION_PER_SECOND),
+            _ => {}
+        }
+    }
+}
+
+/// Remove units that have run out of health.
+pub fn death_system(
+    mut commands: Commands,
+    mut sim_world: ResMut<SimWorld>,
+    game_data: Res<GameData>,
+    units: Query<(Entity, &SimEntity, &Owner, &Unit, &Health)>,
+) {
+    let mut dead: Vec<(EntityId, Entity, PlayerId, UnitType)> = units
+        .iter()
+        .filter(|(.., health)| health.is_dead())
+        .map(|(entity, sim_entity, owner, unit, _)| {
+            (sim_entity.id, entity, owner.player_id, unit.unit_type)
+        })
+        .collect();
+    dead.sort_by_key(|(id, ..)| *id);
+    for (id, entity, player, unit_type) in dead {
+        commands.entity(entity).despawn();
+        sim_world.unregister_entity(id);
+        let population = game_data
+            .unit_defs
+            .for_type(unit_type)
+            .map_or(1, |def| def.population);
+        if let Some(state) = sim_world.get_player_mut(player) {
+            state.population = state.population.saturating_sub(population);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builders_stand_on_the_site_edge() {
+        assert_eq!(build_spot((10.0, 10.0), 2, (0.0, 10.0)), (9.15, 10.0));
+        assert_eq!(build_spot((10.0, 10.0), 2, (10.2, 10.3)), (10.2, 10.3));
+    }
+
+    #[test]
+    fn slots_fill_in_order() {
+        let mut tasks = vec![CitizenTask::idle(); 2];
+        tasks[0].task = Task::Work {
+            building: EntityId::new(7),
+            slot: 0,
+        };
+        let used = occupied_slots(tasks.iter());
+        assert_eq!(free_slot(used.get(&EntityId::new(7)), 3), Some(1));
+        assert_eq!(free_slot(used.get(&EntityId::new(8)), 3), Some(0));
+        assert_eq!(free_slot(Some(&vec![0, 1]), 2), None);
+    }
+}

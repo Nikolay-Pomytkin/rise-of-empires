@@ -32,9 +32,14 @@ STATIC = {
     "tree_0": (lambda: models.tree(0), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
     "tree_1": (lambda: models.tree(1), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
     "tree_2": (lambda: models.tree(2), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
-    "berry_bush": (models.berry_bush, (-0.7, -0.7, 0), (0.7, 0.7, 0.8), False),
-    "gold_mine": (models.gold_mine, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
+    "farm": (models.farm, (-1.1, -1.1, 0), (1.1, 1.1, 0.95), True),
+    "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
+    "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
+    "library": (models.library, (-1.6, -1.6, 0), (1.6, 1.6, 2.5), True),
+    "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
+    "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
+    "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
 }
 
 # Citizen animations: name -> frame count
@@ -70,8 +75,10 @@ PORTRAITS = {
     "town_center": (models.town_center, (0, 0, 1.75), 5.6, 20, True),
     "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
     "tree": (lambda: models.tree(0), (0, 0, 1.3), 2.9, 12, False),
-    "berry_bush": (models.berry_bush, (0, 0, 0.36), 1.35, 20, False),
-    "gold_mine": (models.gold_mine, (0, 0, 0.42), 2.4, 22, False),
+    "farm": (models.farm, (0, 0, 0.25), 2.5, 32, True),
+    "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
+    "mine": (models.mine, (0, 0, 0.45), 2.4, 22, True),
+    "library": (models.library, (0, 0, 1.05), 3.6, 20, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
 }
 # One bust per leader in assets/data/empires/*.roe (see leaders.py).

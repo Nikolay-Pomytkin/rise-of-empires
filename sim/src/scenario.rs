@@ -3,12 +3,13 @@
 //! Spawning happens inside the sim world. Renderers only see the resulting snapshot.
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, EntityId, PlayerId, UnitType};
+use shared::{BuildingType, EntityId, GameMap, PlayerId, ResourceType, UnitType};
 
 use crate::components::*;
 use crate::data::GameData;
 use crate::systems::{spawn_building, spawn_unit};
 use crate::world::{EntityIdGenerator, SimWorld, WorldMap};
+use crate::TickConfig;
 
 /// Entity ids created by [`spawn_skirmish`].
 #[derive(Clone, Debug)]
@@ -17,24 +18,44 @@ pub struct SkirmishLayout {
     pub start: (f32, f32),
     pub town_center: EntityId,
     pub citizens: Vec<EntityId>,
-    pub food: EntityId,
-    pub wood: Vec<EntityId>,
-    pub gold: EntityId,
-    pub stone: EntityId,
+    /// Trees of the forest near the start.
+    pub forest: Vec<EntityId>,
+    /// Stone deposits near the start.
+    pub stone: Vec<EntityId>,
 }
 
-/// Spawn the standard two-player skirmish around player 1's start position.
+/// A forest's trees around its centre, in tiles. Written out (rather than
+/// computed with trig) so every platform places them identically.
+const FOREST: [(f32, f32); 12] = [
+    (0.0, 0.0),
+    (1.4, 0.3),
+    (-0.9, 1.2),
+    (0.2, -1.5),
+    (-1.6, -0.4),
+    (1.1, 1.6),
+    (2.2, -1.0),
+    (-0.4, 2.3),
+    (-2.3, 1.0),
+    (0.9, -2.6),
+    (-1.9, -1.9),
+    (2.6, 1.2),
+];
+
+/// Spacing of the grid that wild forests and deposits are scattered on.
+const SCATTER_STEP: i32 = 24;
+/// No wild resources this close to a start: each start has its own.
+const START_CLEARING: f32 = 22.0;
+
+/// Spawn the standard two-player skirmish around player 1's start position:
+/// a finished town center, three citizens, a forest and two stone deposits
+/// inside the starting borders, and more forests and deposits scattered over
+/// the continents.
 ///
 /// Players must already exist on [`SimWorld`]. The map keeps dry land around
 /// every start, so the whole layout lands on the same continent.
 pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
-    let start = world
-        .resource::<WorldMap>()
-        .0
-        .starts()
-        .first()
-        .copied()
-        .unwrap_or((0.0, 0.0));
+    let map = world.resource::<WorldMap>().0.clone();
+    let start = map.starts().first().copied().unwrap_or((0.0, 0.0));
     let (sx, sz) = start;
     let town_center = spawn_town_center(world, PlayerId::PLAYER_1, sx, sz);
 
@@ -48,43 +69,108 @@ pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
         ));
     }
 
-    let food = spawn_resource(world, shared::ResourceType::Food, sx + 8.0, sz);
+    let forest = spawn_forest(world, &map, (sx - 9.0, sz - 8.0), FOREST.len());
+    let stone = [(sx + 10.0, sz + 7.0), (sx - 11.0, sz + 5.0)]
+        .into_iter()
+        .filter(|&(x, z)| map.is_land(x, z))
+        .map(|(x, z)| spawn_resource(world, ResourceType::Stone, x, z))
+        .collect();
 
-    let mut wood = Vec::with_capacity(5);
-    for i in 0..5 {
-        wood.push(spawn_resource(
-            world,
-            shared::ResourceType::Wood,
-            sx - 10.0 + i as f32 * 1.5,
-            sz - 8.0,
-        ));
-    }
-
-    let gold = spawn_resource(world, shared::ResourceType::Gold, sx - 12.0, sz + 5.0);
-    let stone = spawn_resource(world, shared::ResourceType::Stone, sx + 12.0, sz + 8.0);
+    scatter_wilds(world, &map);
 
     SkirmishLayout {
         start,
         town_center,
         citizens,
-        food,
-        wood,
-        gold,
+        forest,
         stone,
     }
 }
 
+fn spawn_forest(
+    world: &mut World,
+    map: &GameMap,
+    (cx, cz): (f32, f32),
+    trees: usize,
+) -> Vec<EntityId> {
+    FOREST
+        .iter()
+        .take(trees)
+        .map(|&(dx, dz)| (cx + dx, cz + dz))
+        .filter(|&(x, z)| map.is_land(x, z))
+        .map(|(x, z)| spawn_resource(world, ResourceType::Wood, x, z))
+        .collect()
+}
+
+/// Forests and stone deposits across the continents, away from the starts.
+/// Positions come from a hash of the map, so every run of a seed agrees.
+fn scatter_wilds(world: &mut World, map: &GameMap) {
+    let mut rng = SplitMix(map.digest() ^ 0x5eed_f0e5_7000);
+    let half = map.half();
+    let starts = map.starts().to_vec();
+    let mut z = -half + SCATTER_STEP / 2;
+    while z < half {
+        let mut x = -half + SCATTER_STEP / 2;
+        while x < half {
+            let jx = (rng.next() % 13) as i32 - 6;
+            let jz = (rng.next() % 13) as i32 - 6;
+            let roll = rng.next() % 100;
+            let size = 6 + (rng.next() % 7) as usize;
+            let (cx, cz) = ((x + jx) as f32, (z + jz) as f32);
+            x += SCATTER_STEP;
+
+            let clear = starts
+                .iter()
+                .all(|&(sx, sz)| shared::distance(cx, cz, sx, sz) > START_CLEARING);
+            // Keep a margin of land around each feature.
+            let dry = [(0.0, 0.0), (3.0, 0.0), (-3.0, 0.0), (0.0, 3.0), (0.0, -3.0)]
+                .iter()
+                .all(|&(dx, dz)| map.is_land(cx + dx, cz + dz));
+            if !clear || !dry {
+                continue;
+            }
+            if roll < 55 {
+                spawn_forest(world, map, (cx, cz), size);
+            } else if roll < 70 {
+                spawn_resource(world, ResourceType::Stone, cx, cz);
+            }
+        }
+        z += SCATTER_STEP;
+    }
+}
+
+/// SplitMix64: small, fast, and identical everywhere.
+struct SplitMix(u64);
+
+impl SplitMix {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+}
+
 fn spawn_town_center(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> EntityId {
+    let def = world
+        .resource::<GameData>()
+        .building_defs
+        .for_type(BuildingType::TownCenter)
+        .cloned()
+        .expect("validated game data defines every building type");
+    let tick_rate = world.resource::<TickConfig>().tick_rate;
     let sim_id = world.resource_scope(|world, mut sim_world: Mut<SimWorld>| {
         world.resource_scope(|world, mut id_gen: Mut<EntityIdGenerator>| {
             spawn_building(
                 &mut world.commands(),
                 &mut sim_world,
                 &mut id_gen,
-                BuildingType::TownCenter,
+                &def,
+                tick_rate,
                 player_id,
-                x,
-                z,
+                (x, z),
+                true,
             )
         })
     });
@@ -117,25 +203,14 @@ fn spawn_citizen(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> Enti
     sim_id
 }
 
-fn spawn_resource(
-    world: &mut World,
-    resource_type: shared::ResourceType,
-    x: f32,
-    z: f32,
-) -> EntityId {
+fn spawn_resource(world: &mut World, resource_type: ResourceType, x: f32, z: f32) -> EntityId {
     let sim_id = world.resource_mut::<EntityIdGenerator>().next();
-    let node = match resource_type {
-        shared::ResourceType::Food => ResourceNode::food(),
-        shared::ResourceType::Wood => ResourceNode::wood(),
-        shared::ResourceType::Gold => ResourceNode::gold(),
-        shared::ResourceType::Stone => ResourceNode::stone(),
-    };
     let entity = world
         .spawn((
             SimEntity::new(sim_id),
             SimPosition::new(x, z),
             Owner::neutral(),
-            node,
+            ResourceNode::new(resource_type),
         ))
         .id();
     world
