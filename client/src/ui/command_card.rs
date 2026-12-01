@@ -240,7 +240,9 @@ pub fn ui_command_card(
                         .iter()
                         .filter_map(|&unit| {
                             let def = session.runtime.as_ref()?.unit_def(unit)?;
-                            let cost: ResourceBundle = def.cost.clone().into();
+                            // The price of the next one: some units grow dearer
+                            // with every one ordered.
+                            let cost = def.cost_for(player.ordered(unit));
                             let room = player.population + queued_population + def.population
                                 <= player.population_cap;
                             let here = queue
@@ -252,6 +254,13 @@ pub fn ui_command_card(
                                 train_blocker(queue.items.len(), room, &cost, &player.resources);
                             let mut tooltip =
                                 format!("Train a {} ({})", def.name, cost_label(&cost));
+                            let step: ResourceBundle = def.cost_step.clone().into();
+                            if step != ResourceBundle::ZERO {
+                                tooltip.push_str(&format!(
+                                    "\nEach one ordered adds {} to the price",
+                                    cost_label(&step)
+                                ));
+                            }
                             if let Some(reason) = &blocker {
                                 tooltip = format!("{reason}\n{tooltip}");
                             }

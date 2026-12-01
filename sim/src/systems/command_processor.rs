@@ -340,6 +340,12 @@ pub fn process_commands(
                     if let Some(item) = queue.and_then(|mut queue| queue.cancel(queue_index)) {
                         if let Some(state) = sim_world.get_player_mut(player) {
                             state.add_resources(&item.cost);
+                            // Never ordered after all: the price comes down.
+                            if let QueueKind::Unit(unit) = item.kind {
+                                if let Some(count) = state.ordered.get_mut(&unit) {
+                                    *count = count.saturating_sub(1);
+                                }
+                            }
                         }
                     }
                     break;
@@ -434,11 +440,12 @@ fn queue_unit(
         if !room {
             return;
         }
-        let item = ProductionItem::from_def(def);
-        let paid = sim_world
-            .get_player_mut(player)
-            .is_some_and(|state| state.spend(&item.cost));
-        if paid {
+        let Some(state) = sim_world.get_player_mut(player) else {
+            return;
+        };
+        let item = ProductionItem::unit(def, def.cost_for(state.ordered(unit_type)));
+        if state.spend(&item.cost) {
+            *state.ordered.entry(unit_type).or_default() += 1;
             queue.queue(item);
         }
         return;

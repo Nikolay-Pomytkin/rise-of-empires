@@ -172,10 +172,11 @@ pub struct ProductionItem {
 }
 
 impl ProductionItem {
-    pub fn from_def(def: &UnitDef) -> Self {
+    /// A unit, at the price the player pays for it.
+    pub fn unit(def: &UnitDef, cost: ResourceBundle) -> Self {
         Self {
             kind: QueueKind::Unit(def.unit_type),
-            cost: def.cost.clone().into(),
+            cost,
             population: def.population,
             ticks_remaining: def.train_time_ticks,
             total_ticks: def.train_time_ticks,

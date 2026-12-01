@@ -8,7 +8,7 @@ use crate::{EntityId, PlayerId, TechId};
 use serde::{Deserialize, Serialize};
 
 /// Types of units that can be produced
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum UnitType {
     Citizen,
     Soldier,

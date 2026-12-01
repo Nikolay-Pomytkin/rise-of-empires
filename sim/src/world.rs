@@ -51,6 +51,9 @@ pub struct PlayerState {
     pub storage: ResourceBundle,
     /// What their workers produce per minute, as of the last tick.
     pub income: ResourceBundle,
+    /// Units ordered (queued and not cancelled), by type. Prices that rise
+    /// with each one (`UnitDef::cost_step`) read it.
+    pub ordered: BTreeMap<shared::UnitType, u32>,
 }
 
 impl PlayerState {
@@ -65,7 +68,13 @@ impl PlayerState {
             tech_modifiers: TechModifiers::default(),
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
+            ordered: BTreeMap::new(),
         }
+    }
+
+    /// How many `unit_type` this player has ordered.
+    pub fn ordered(&self, unit_type: shared::UnitType) -> u32 {
+        self.ordered.get(&unit_type).copied().unwrap_or(0)
     }
 
     pub fn can_afford(&self, cost: &ResourceBundle) -> bool {

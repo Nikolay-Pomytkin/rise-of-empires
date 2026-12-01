@@ -270,8 +270,9 @@ fn queue_unit_respects_population_cap() {
 
     let snapshot = runtime.get_snapshot().expect("snapshot");
     assert_eq!(queue_len(snapshot, layout.town_center), 2);
-    // The rejected third citizen is not charged.
-    assert_eq!(player_one(snapshot).resources.food, 100);
+    // 50 and 51 food (each citizen makes the next one dearer); the rejected
+    // third is not charged.
+    assert_eq!(player_one(snapshot).resources.food, 200 - 50 - 51);
 }
 
 fn move_to(tick: u64, unit: EntityId, target_x: f32, target_z: f32) -> StampedCommand {

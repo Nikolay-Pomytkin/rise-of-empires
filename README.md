@@ -86,7 +86,7 @@ Citizens build everything and work in what they build:
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 6 free trees within 6 tiles, one woodcutter per tree, and each woodcutter adds 24 wood a minute. The trees it would claim turn red while you place it; select a workplace to see its workers over its capacity above it.
   - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
-- **Other buildings:** the Town Center trains citizens and the Barracks soldiers.
+- **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
 - **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
 - **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource.

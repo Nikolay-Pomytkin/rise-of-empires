@@ -718,7 +718,7 @@ impl<'a> Turn<'a> {
         let Some(def) = self.rules.data.unit_defs.for_type(unit_type) else {
             return false;
         };
-        let cost: ResourceBundle = def.cost.clone().into();
+        let cost = def.cost_for(self.state.ordered(unit_type));
         if !self.budget.can_afford(&cost)
             || self.committed_population() + def.population > self.state.population_cap
         {

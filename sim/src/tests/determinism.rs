@@ -173,6 +173,7 @@ fn test_snapshot_hash_consistency() {
             researched_techs: vec![],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
+            ordered: vec![],
         }],
         sim_digest: 0,
     };
@@ -203,6 +204,7 @@ fn test_snapshot_hash_different() {
             researched_techs: vec![],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
+            ordered: vec![],
         }],
         sim_digest: 0,
     };
@@ -316,6 +318,7 @@ fn full_snapshot() -> WorldSnapshot {
             researched_techs: vec!["irrigation".to_string()],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
+            ordered: vec![],
         }],
         sim_digest: 0,
     }

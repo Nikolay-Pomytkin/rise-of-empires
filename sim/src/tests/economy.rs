@@ -1196,3 +1196,48 @@ fn lumber_camps_claim_their_own_trees() {
         }
     }
 }
+
+#[test]
+fn every_citizen_ordered_makes_the_next_one_dearer() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    step(&mut runtime, 1);
+    let food = |runtime: &SimRuntime| me(runtime).resources.food;
+    let queue = |runtime: &mut SimRuntime, sequence: u64| {
+        let tick = snapshot(runtime).tick + 1;
+        runtime.enqueue_commands(vec![command(
+            tick,
+            sequence,
+            GameCommand::QueueUnit {
+                building: layout.town_center,
+                unit_type: UnitType::Citizen,
+            },
+        )]);
+        step(runtime, 1);
+    };
+    let before = food(&runtime);
+    queue(&mut runtime, 0);
+    queue(&mut runtime, 1);
+    queue(&mut runtime, 2);
+    // 50, then 51, then 52.
+    assert_eq!(before - food(&runtime), 50 + 51 + 52);
+    assert_eq!(me(&runtime).ordered(UnitType::Citizen), 3);
+
+    // Cancelling the last refunds what it cost, and the price comes back.
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        3,
+        GameCommand::CancelProduction {
+            building: layout.town_center,
+            queue_index: 2,
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(before - food(&runtime), 50 + 51);
+    queue(&mut runtime, 4);
+    assert_eq!(before - food(&runtime), 50 + 51 + 52);
+
+    // Soldiers keep their price.
+    let soldier = runtime.unit_def(UnitType::Soldier).unwrap();
+    assert_eq!(soldier.cost_for(10), soldier.cost_for(0));
+}

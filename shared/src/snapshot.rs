@@ -121,6 +121,20 @@ pub struct PlayerSnapshot {
     /// staffing and bonuses.
     #[serde(default)]
     pub income: ResourceBundle,
+    /// How many of each unit the player has ordered (and not cancelled), by
+    /// unit type. A unit's price rises with it (`cost_step` in units.roe).
+    #[serde(default)]
+    pub ordered: Vec<(UnitType, u32)>,
+}
+
+impl PlayerSnapshot {
+    /// How many `unit_type` the player has ordered.
+    pub fn ordered(&self, unit_type: UnitType) -> u32 {
+        self.ordered
+            .iter()
+            .find(|(kind, _)| *kind == unit_type)
+            .map_or(0, |(_, count)| *count)
+    }
 }
 
 /// Complete snapshot of the world state
@@ -253,6 +267,11 @@ impl WorldSnapshot {
                 h.u32(bundle.food);
                 h.u32(bundle.wood);
                 h.u32(bundle.stone);
+            }
+            h.len(player.ordered.len());
+            for (unit, count) in &player.ordered {
+                h.u8(*unit as u8);
+                h.u32(*count);
             }
         }
 

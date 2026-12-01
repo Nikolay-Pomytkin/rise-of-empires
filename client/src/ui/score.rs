@@ -88,6 +88,7 @@ mod tests {
             researched_techs: vec![],
             storage: ResourceBundle::new(500, 500, 500),
             income: ResourceBundle::new(60, 48, 0),
+            ordered: vec![],
         }
     }
 

@@ -282,6 +282,11 @@ pub fn generate_snapshot(
             researched_techs: player.researched_techs.clone(),
             storage: player.storage,
             income: player.income,
+            ordered: player
+                .ordered
+                .iter()
+                .map(|(unit, count)| (*unit, *count))
+                .collect(),
         };
         snapshot.players.push(player_snapshot);
     }
