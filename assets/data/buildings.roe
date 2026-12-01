@@ -17,6 +17,8 @@
 // - per_city: at most this many in each city.
 // - boost: raises the output of every workplace of `resource` in the same
 //   city by `percent`.
+// - storage: how much of each resource the player can hold, added once the
+//   building is finished. Income past the total is lost.
 
 BuildingDefs(
     buildings: [
@@ -31,6 +33,7 @@ BuildingDefs(
             sight: 10.0,
             population: 5,
             trains: [Citizen],
+            storage: (food: 500, wood: 500, stone: 500),
         ),
         (
             building_type: Farm,
@@ -49,7 +52,7 @@ BuildingDefs(
             building_type: LumberCamp,
             name: "Lumber Camp",
             description: "Build by a forest. Citizens working it cut wood",
-            cost: (wood: 80),
+            cost: (food: 80),
             build_ticks: 200,
             hp: 500,
             footprint: 2,
@@ -96,7 +99,7 @@ BuildingDefs(
         (
             building_type: Granary,
             name: "Granary",
-            description: "Farms in this city produce 25% more food. One per city",
+            description: "Farms in this city produce 25% more food, and it stores 300 more. One per city",
             cost: (wood: 120),
             build_ticks: 300,
             hp: 800,
@@ -105,11 +108,12 @@ BuildingDefs(
             city_only: true,
             per_city: Some(1),
             boost: Some((resource: Food, percent: 25)),
+            storage: (food: 300),
         ),
         (
             building_type: LumberMill,
             name: "Lumber Mill",
-            description: "Lumber camps in this city cut 25% more wood. One per city",
+            description: "Lumber camps in this city cut 25% more wood, and it stores 300 more. One per city",
             cost: (wood: 100, stone: 20),
             build_ticks: 300,
             hp: 800,
@@ -118,6 +122,21 @@ BuildingDefs(
             city_only: true,
             per_city: Some(1),
             boost: Some((resource: Wood, percent: 25)),
+            storage: (wood: 300),
+        ),
+        (
+            building_type: Smelter,
+            name: "Smelter",
+            description: "Mines in this city quarry 25% more stone, and it stores 300 more. One per city",
+            cost: (wood: 80, stone: 60),
+            build_ticks: 300,
+            hp: 900,
+            footprint: 2,
+            sight: 5.0,
+            city_only: true,
+            per_city: Some(1),
+            boost: Some((resource: Stone, percent: 25)),
+            storage: (stone: 300),
         ),
     ],
 )

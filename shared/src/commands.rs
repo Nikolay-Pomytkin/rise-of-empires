@@ -31,6 +31,7 @@ pub enum BuildingType {
     Library,
     Granary,
     LumberMill,
+    Smelter,
 }
 
 /// Where a building sends the units it trains.

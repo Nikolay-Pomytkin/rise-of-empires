@@ -6,7 +6,8 @@ Usage (from the repo root):
 Writes <out_dir>/<name>.png (+ _mask.png for team-coloured assets), citizen
 animation frames under <out_dir>/citizen/, HUD portraits under
 <out_dir>/portrait/, and <out_dir>/meta.json. Pass `portraits` as a name to
-render only the portraits, or `leaders` for only the leader portraits. Then run
+render only the portraits, `leaders` for only the leader portraits, or
+`portrait:<name>` for one portrait (e.g. `portrait:granary_asian`). Then run
 tools/art/post.py to filter, tint, and pack them into client/assets.
 """
 
@@ -39,6 +40,7 @@ STATIC = {
     "library": (models.library, (-1.6, -1.6, 0), (1.6, 1.6, 2.5), True),
     "granary": (models.granary, (-1.1, -1.1, 0), (1.1, 1.1, 1.45), True),
     "lumber_mill": (models.lumber_mill, (-1.1, -1.1, 0), (1.1, 1.1, 1.3), True),
+    "smelter": (models.smelter, (-1.1, -1.1, 0), (1.1, 1.1, 1.55), True),
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
@@ -56,6 +58,7 @@ CULTURE_BUILDINGS = (
     "library",
     "granary",
     "lumber_mill",
+    "smelter",
 )
 for _culture in CULTURES:
     for _building, _top in (
@@ -67,6 +70,7 @@ for _culture in CULTURES:
         ("library", 2.9),
         ("granary", 1.45),
         ("lumber_mill", 1.3),
+        ("smelter", 1.6),
     ):
         _, _lo, _hi, _team = STATIC[_building]
         STATIC[f"{_building}_{_culture}"] = (
@@ -115,6 +119,7 @@ PORTRAITS = {
     "library": (models.library, (0, 0, 1.05), 3.6, 20, True),
     "granary": (models.granary, (0, 0, 0.55), 2.4, 22, True),
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
+    "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
 }
 # Culture variants of the building and citizen portraits.
@@ -223,9 +228,16 @@ def main():
             started = time.time()
             render_citizen(out, meta, culture)
             print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
-    if not only or "portraits" in only or "leaders" in only:
+    # `portrait:<name>` renders one portrait; `leaders` all leader portraits.
+    wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
+    unknown = wanted - PORTRAITS.keys()
+    if unknown:
+        sys.exit(f"unknown portraits: {sorted(unknown)}")
+    if "leaders" in only:
+        wanted |= {n for n in PORTRAITS if n.startswith("leader_")}
+    if not only or "portraits" in only or wanted:
         started = time.time()
-        names = [n for n in PORTRAITS if n.startswith("leader_")] if only == {"leaders"} else None
+        names = None if not only or "portraits" in only else wanted
         render_portraits(out, meta, names)
         print(f"[art] portraits: {time.time() - started:.1f}s", flush=True)
 

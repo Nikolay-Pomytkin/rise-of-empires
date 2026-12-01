@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::TAU;
 
-use bevy::ecs::system::{NonSend, NonSendMut};
+use bevy::ecs::system::{NonSend, NonSendMut, SystemParam};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use shared::{
@@ -19,8 +19,8 @@ use crate::game_state::{GameState, PlayerCultures};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::{self, grid_to_screen};
 use crate::render::{
-    layers, spawn_terrain_chunks, team_index, team_rgb, ArtAssets, CitizenAnim, PlacementGhost,
-    TerrainChunk,
+    layers, spawn_terrain_chunks, team_index, team_rgb, update_fill, ArtAssets, CitizenAnim,
+    HealthBar, HealthBarArt, HealthFill, PlacementGhost, TerrainChunk,
 };
 use crate::session::SimSession;
 
@@ -84,11 +84,6 @@ const WALK_CYCLE_SPEED: f32 = 2.0;
 
 #[derive(Component)]
 pub(crate) struct SelectionRing;
-
-#[derive(Component)]
-pub(crate) struct HealthBar {
-    width: f32,
-}
 
 #[derive(Clone, Copy)]
 struct VisualLink {
@@ -204,6 +199,37 @@ fn teardown_match(
     *session = SimSession::default();
 }
 
+type BarQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static HealthBar,
+        &'static mut Transform,
+        &'static mut Visibility,
+    ),
+    (
+        Without<SimVisual>,
+        Without<SelectionRing>,
+        Without<HealthFill>,
+    ),
+>;
+
+type FillFilter = (
+    With<HealthFill>,
+    Without<HealthBar>,
+    Without<SimVisual>,
+    Without<SelectionRing>,
+    Without<Scaffold>,
+);
+
+/// Health bars and their fills, as [`sync_presentation`] moves them.
+#[derive(SystemParam)]
+pub struct HealthBars<'w, 's> {
+    art: Res<'w, HealthBarArt>,
+    bars: BarQuery<'w, 's>,
+    fills: Query<'w, 's, (&'static mut Transform, &'static mut Sprite), FillFilter>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sync_presentation(
     mut commands: Commands,
@@ -225,10 +251,7 @@ pub fn sync_presentation(
         Option<&mut CitizenVisual>,
     )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
-    mut bars: Query<
-        (&HealthBar, &mut Transform, &mut Sprite, &mut Visibility),
-        (Without<SimVisual>, Without<SelectionRing>),
-    >,
+    mut health_bars: HealthBars,
     mut scaffolds: Query<
         (&mut Transform, &mut Visibility),
         (
@@ -236,6 +259,7 @@ pub fn sync_presentation(
             Without<SimVisual>,
             Without<SelectionRing>,
             Without<HealthBar>,
+            Without<HealthFill>,
         ),
     >,
 ) {
@@ -287,6 +311,7 @@ pub fn sync_presentation(
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
+                &health_bars.art,
                 entity,
                 shown,
                 screen,
@@ -337,20 +362,25 @@ pub fn sync_presentation(
             };
         }
         if let Some(bar) = link.bar {
-            if let Ok((bar_info, mut transform, mut sprite, mut visibility)) = bars.get_mut(bar) {
+            if let Ok((bar_info, mut transform, mut visibility)) = health_bars.bars.get_mut(bar) {
                 let ratio = health_ratio(entity);
                 let selected = selection.selected.contains(&entity.id);
                 let hovered = input.hovered == Some(entity.id);
                 visibility.set_if_neq(shown_if(
                     revealed && settings.health_bars.shows(ratio, selected, hovered),
                 ));
-                sprite.custom_size = Some(Vec2::new((bar_info.width * ratio).max(2.0), 4.0));
-                sprite.color = health_color(ratio);
-                transform.translation = Vec3::new(
-                    screen.x - bar_info.width * (1.0 - ratio) * 0.5,
-                    screen.y + link.bar_height,
-                    layers::OVERLAY,
-                );
+                transform.translation =
+                    Vec3::new(screen.x, screen.y + link.bar_height, layers::OVERLAY);
+                if let Ok((mut fill_transform, mut fill)) = health_bars.fills.get_mut(bar_info.fill)
+                {
+                    update_fill(
+                        &mut fill,
+                        &mut fill_transform,
+                        bar_info.width,
+                        ratio,
+                        health_color(ratio),
+                    );
+                }
             }
         }
     }
@@ -452,9 +482,11 @@ fn direction_index(v: Vec2, directions: usize) -> usize {
     steps.rem_euclid(directions as i32) as usize
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_visual(
     commands: &mut Commands,
     art: Option<&ArtAssets>,
+    bar_art: &HealthBarArt,
     entity: &EntitySnapshot,
     grid: Vec2,
     screen: Vec2,
@@ -573,17 +605,13 @@ fn spawn_visual(
     let bar = entity.health.map(|_| {
         let width = (footprint * 0.7).clamp(28.0, 90.0);
         let ratio = health_ratio(entity);
-        commands
-            .spawn((
-                HealthBar { width },
-                Sprite {
-                    color: health_color(ratio),
-                    custom_size: Some(Vec2::new((width * ratio).max(2.0), 4.0)),
-                    ..default()
-                },
-                Transform::from_xyz(screen.x, screen.y + bar_height, layers::OVERLAY),
-            ))
-            .id()
+        bar_art.spawn(
+            commands,
+            width,
+            ratio,
+            health_color(ratio),
+            Vec3::new(screen.x, screen.y + bar_height, layers::OVERLAY),
+        )
     });
 
     let scaffold = footprint_tiles

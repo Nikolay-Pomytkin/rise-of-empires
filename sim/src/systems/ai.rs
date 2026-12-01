@@ -751,12 +751,12 @@ impl<'a> Turn<'a> {
     }
 
     /// Spend on at most one more thing: citizens first, then a barracks once
-    /// the economy is staffed, then soldiers, then (for profiles that expand)
-    /// another town center when population runs out.
+    /// the economy is staffed, then (for profiles that expand) another town
+    /// center if population has run out, then soldiers.
     ///
-    /// Profiles that improve their cities fit a granary and a lumber mill
-    /// around that: the one for the resource they are short of before the
-    /// soldiers, the other once nothing else is wanted.
+    /// Profiles that improve their cities fit a granary, lumber mill and
+    /// smelter around that: the one for the resource they are short of
+    /// before the soldiers, the others once nothing else is wanted.
     fn spend(&mut self) {
         let citizens = self.profile.citizens;
         if self.train(UnitType::Citizen, citizens) {
@@ -774,13 +774,7 @@ impl<'a> Turn<'a> {
             self.construct(BuildingType::Barracks);
             return;
         }
-        if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
-            return;
-        }
         let soldiers = self.profile.soldiers;
-        if self.train(UnitType::Soldier, soldiers) {
-            return;
-        }
         let wants_more = self.count_units(UnitType::Soldier) < soldiers;
         let growing = self
             .own_buildings()
@@ -790,8 +784,16 @@ impl<'a> Turn<'a> {
             && !growing
             && self.committed_population() >= self.state.population_cap
         {
-            // Whether or not it can be paid for yet, the wood is spoken for.
+            // Out of room: nothing else gets trained until a town center
+            // stands, so whether or not it can be paid for yet, the
+            // resources are spoken for.
             self.construct(BuildingType::TownCenter);
+            return;
+        }
+        if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
+            return;
+        }
+        if self.train(UnitType::Soldier, soldiers) {
             return;
         }
         if self.profile.improves {
@@ -1033,11 +1035,11 @@ mod tests {
                 next_id: 0,
             };
             table.building(BuildingType::TownCenter, (0.0, 0.0), false);
-            // A forest and a stone deposit inside the borders.
+            // A forest inside the borders, and a stone deposit inside the city.
             for (x, z) in [(-9.0, -8.0), (-8.0, -9.0), (-10.0, -7.0), (-8.0, -7.0)] {
                 table.node(ResourceType::Wood, x, z);
             }
-            table.node(ResourceType::Stone, 10.0, 7.0);
+            table.node(ResourceType::Stone, 7.0, 5.0);
             table
         }
 
@@ -1196,7 +1198,8 @@ mod tests {
     #[test]
     fn the_first_citizens_start_a_workplace_for_each_resource() {
         let mut table = Table::new();
-        table.resources(0, 300, 0);
+        // Farms and mines are paid in wood, lumber camps in food.
+        table.resources(100, 300, 0);
         let crew: Vec<EntityId> = (0..3).map(|_| table.citizen(Task::Idle)).collect();
 
         let commands = table.decide(AiDifficulty::Medium);
@@ -1230,7 +1233,7 @@ mod tests {
     fn foundations_stop_when_the_wood_runs_out() {
         let mut table = Table::new();
         // Enough for a farm and a lumber camp, not for the mine as well.
-        table.resources(0, 150, 0);
+        table.resources(100, 150, 0);
         let crew: Vec<EntityId> = (0..3).map(|_| table.citizen(Task::Idle)).collect();
         let commands = table.decide(AiDifficulty::Medium);
         // The third citizen joins the farm, which has a second slot.
@@ -1246,7 +1249,7 @@ mod tests {
     #[test]
     fn each_resource_gets_its_workplace_in_turn() {
         let mut table = Table::new();
-        table.resources(0, 300, 0);
+        table.resources(100, 300, 0);
         let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
         table.worker(farm, 0);
         table.worker(farm, 1);
@@ -1280,7 +1283,7 @@ mod tests {
         table.resources(0, 300, 0);
         let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
         let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
-        let mine = table.building(BuildingType::Mine, (8.0, 6.0), false);
+        let mine = table.building(BuildingType::Mine, (5.0, 4.0), false);
         table.worker(farm, 0);
         table.worker(farm, 1);
         table.worker(camp, 0);
@@ -1442,7 +1445,7 @@ mod tests {
         table.worker(farm, 0);
         table.worker(farm, 1);
         let profile = AiProfile::for_difficulty(difficulty);
-        let mine = table.building(BuildingType::Mine, (8.0, 6.0), false);
+        let mine = table.building(BuildingType::Mine, (5.0, 4.0), false);
         for extra in 0..profile.citizens.saturating_sub(2) {
             // Three to the camp, anyone after that to the mine.
             match extra {
@@ -1483,16 +1486,22 @@ mod tests {
     #[test]
     fn the_improvement_for_the_short_resource_comes_before_soldiers() {
         let (mut table, ..) = garrisoned(AiDifficulty::Medium);
-        // Plenty of food, little wood: a lumber mill, inside the city.
-        table.resources(500, 150, 50);
+        // Plenty of food and stone, little wood: a lumber mill, inside the
+        // city.
+        table.resources(500, 150, 400);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::LumberMill]);
         assert!(!trains(&commands, UnitType::Soldier));
 
         // Short of food instead: a granary.
-        table.resources(100, 500, 50);
+        table.resources(100, 500, 400);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
+
+        // Short of stone: a smelter, which helps the mine in the city.
+        table.resources(500, 500, 100);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Smelter]);
     }
 
     #[test]

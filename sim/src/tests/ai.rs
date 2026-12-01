@@ -216,10 +216,11 @@ fn opponents_leave_the_human_player_alone() {
 
 #[test]
 fn harder_opponents_get_further() {
-    // A minute in: each level has trained up to its own pace.
+    // Two minutes in (the first lumber camp takes food that would otherwise
+    // train citizens): each level has trained up to its own pace.
     let strength = |difficulty| {
         let mut runtime = start(1, difficulty);
-        let snapshot = run(&mut runtime, 1200);
+        let snapshot = run(&mut runtime, 2400);
         player(&snapshot, PlayerId(2)).population
     };
     let (easy, medium, hard) = (

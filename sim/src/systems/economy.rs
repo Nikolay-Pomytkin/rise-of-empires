@@ -340,8 +340,10 @@ pub fn dispatch_citizens(
 
 /// Working citizens produce their workplace's resource.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub fn work_system(
     mut sim_world: ResMut<SimWorld>,
+    tick: Res<TickScheduler>,
     modifiers: Res<PlayerModifiers>,
     game_data: Res<GameData>,
     territory: Res<TerritoryMap>,
@@ -359,6 +361,20 @@ pub fn work_system(
         }
     }
     let boosts = city_boosts(&territory.0, &game_data, &buildings);
+
+    // Storage, from finished buildings. Sums, so query order does not matter.
+    let mut storage: BTreeMap<u8, shared::ResourceBundle> = BTreeMap::new();
+    for (owner, _, building) in buildings.iter() {
+        if let Some(def) = game_data.building_defs.for_type(building.building_type) {
+            storage
+                .entry(owner.player_id.0)
+                .or_default()
+                .add(&def.storage);
+        }
+    }
+    // Income in thousandths per tick, by player and resource.
+    let mut income: BTreeMap<(u8, u8), u64> = BTreeMap::new();
+
     for (entity, owner, pos, mut workplace) in workplaces.iter_mut() {
         let city_boost = territory
             .0
@@ -382,16 +398,32 @@ pub fn work_system(
             .max(-100);
         let percent = (100 + bonus) as u32 + city_boost;
         let gained = workplace.milli_per_tick * workers * percent / 100;
+        *income
+            .entry((owner.player_id.0, workplace.resource as u8))
+            .or_default() += u64::from(gained);
         workplace.accumulator += gained;
         let whole = workplace.accumulator / 1000;
         workplace.accumulator %= 1000;
         if whole > 0 {
             if let Some(player) = sim_world.get_player_mut(owner.player_id) {
-                let mut income = shared::ResourceBundle::ZERO;
-                income.set(workplace.resource, whole);
-                player.add_resources(&income);
+                player.storage = storage.get(&owner.player_id.0).copied().unwrap_or_default();
+                let mut gathered = shared::ResourceBundle::ZERO;
+                gathered.set(workplace.resource, whole);
+                player.gather(&gathered);
             }
         }
+    }
+
+    let ticks_per_minute = u64::from(tick.tick_rate.max(1)) * 60;
+    for player in sim_world.players.values_mut() {
+        let id = player.id.0;
+        player.storage = storage.get(&id).copied().unwrap_or_default();
+        let mut per_minute = shared::ResourceBundle::ZERO;
+        for resource in shared::ResourceType::ALL {
+            let milli = income.get(&(id, resource as u8)).copied().unwrap_or(0);
+            per_minute.set(resource, (milli * ticks_per_minute / 1000) as u32);
+        }
+        player.income = per_minute;
     }
 }
 

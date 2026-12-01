@@ -8,6 +8,7 @@ mod art;
 mod borders;
 mod building;
 mod grid;
+mod health_bar;
 mod rally;
 mod terrain;
 
@@ -15,6 +16,7 @@ pub use art::*;
 pub use borders::*;
 pub use building::*;
 pub use grid::*;
+pub use health_bar::*;
 pub use rally::*;
 pub use terrain::*;
 
@@ -27,6 +29,7 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DrawnBorders>()
+            .init_resource::<HealthBarArt>()
             .init_resource::<DrawnCities>()
             .init_resource::<DrawnRally>()
             .add_systems(Startup, load_art_assets)

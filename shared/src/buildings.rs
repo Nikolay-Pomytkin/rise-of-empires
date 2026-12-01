@@ -48,6 +48,9 @@ pub struct BuildingDef {
     /// Raises the output of workplaces of one resource in the same city.
     #[serde(default)]
     pub boost: Option<BoostDef>,
+    /// Resources the player can store, added to their limit once finished.
+    #[serde(default)]
+    pub storage: ResourceBundle,
 }
 
 /// A city-wide bonus to one resource (a granary for farms).

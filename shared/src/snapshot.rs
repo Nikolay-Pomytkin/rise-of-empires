@@ -111,6 +111,13 @@ pub struct PlayerSnapshot {
     pub population_cap: u32,
     pub current_age: AgeId,
     pub researched_techs: Vec<String>,
+    /// The most of each resource the player can hold; income past it is lost.
+    #[serde(default)]
+    pub storage: ResourceBundle,
+    /// Resources the player's workers produce per minute at the current
+    /// staffing and bonuses.
+    #[serde(default)]
+    pub income: ResourceBundle,
 }
 
 /// Complete snapshot of the world state
@@ -234,6 +241,11 @@ impl WorldSnapshot {
             h.len(player.researched_techs.len());
             for tech in &player.researched_techs {
                 h.str(tech);
+            }
+            for bundle in [player.storage, player.income] {
+                h.u32(bundle.food);
+                h.u32(bundle.wood);
+                h.u32(bundle.stone);
             }
         }
 

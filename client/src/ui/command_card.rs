@@ -41,18 +41,21 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 }
 
 const TILE: egui::Vec2 = egui::vec2(126.0, 50.0);
+/// Tiles get no shorter than this when a third row has to fit.
+const MIN_TILE_HEIGHT: f32 = 36.0;
 const GAP: f32 = 6.0;
 const COLUMNS: usize = 4;
 /// Inset of the section's contents from its well.
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 8] = [
+const BUILD_MENU: [BuildingType; 9] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
     BuildingType::Granary,
     BuildingType::LumberMill,
+    BuildingType::Smelter,
     BuildingType::Library,
     BuildingType::Barracks,
     BuildingType::TownCenter,
@@ -535,6 +538,7 @@ fn tile_grid_clicks<'a>(
 ) -> Option<TileClick> {
     let mut clicked = None;
     let tiles: Vec<&Tile> = tiles.collect();
+    let size = vec2(TILE.x, tile_height(ui, tiles.len()));
     for (row, chunk) in tiles.chunks(COLUMNS).enumerate() {
         if row > 0 {
             ui.add_space(GAP);
@@ -542,7 +546,7 @@ fn tile_grid_clicks<'a>(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             for (col, tile) in chunk.iter().enumerate() {
-                let response = paint_tile(ui, tile);
+                let response = paint_tile(ui, tile, size);
                 let index = row * COLUMNS + col;
                 if response.clicked() && tile.enabled {
                     clicked = Some(TileClick::Primary(index));
@@ -555,10 +559,20 @@ fn tile_grid_clicks<'a>(
     clicked
 }
 
+/// Full-height tiles, or shorter ones when that many rows would run past
+/// the bottom of the well.
+fn tile_height(ui: &egui::Ui, count: usize) -> f32 {
+    let rows = count.div_ceil(COLUMNS).max(1) as f32;
+    let room = ui.clip_rect().bottom() - (WELL_MARGIN.y - 1.0) - ui.cursor().top();
+    ((room - GAP * (rows - 1.0)) / rows).clamp(MIN_TILE_HEIGHT, TILE.y)
+}
+
 /// A two-line tile: name in the display font, cost underneath. Disabled
 /// tiles (can't afford) are dimmed.
-fn paint_tile(ui: &mut egui::Ui, tile: &Tile) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(TILE, egui::Sense::click());
+fn paint_tile(ui: &mut egui::Ui, tile: &Tile, size: egui::Vec2) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    // Shorter tiles pull the two lines in from the edges.
+    let pad = ((size.y - 30.0) / 2.0).clamp(3.0, 7.0);
     let hovered = response.hovered() && tile.enabled;
     let painter = ui.painter();
     let fill = match (tile.selected, hovered) {
@@ -594,12 +608,12 @@ fn paint_tile(ui: &mut egui::Ui, tile: &Tile) -> egui::Response {
     };
     let galley = theme::display_galley(ui, &tile.title, 11.5, 0.5, title_color);
     painter.galley(
-        rect.center_top() + vec2(-galley.size().x.min(TILE.x - 8.0) / 2.0, 7.0),
+        rect.center_top() + vec2(-galley.size().x.min(size.x - 8.0) / 2.0, pad),
         galley,
         title_color,
     );
     painter.text(
-        rect.center_bottom() - vec2(0.0, 7.0),
+        rect.center_bottom() - vec2(0.0, pad),
         Align2::CENTER_BOTTOM,
         &tile.subtitle,
         FontId::proportional(10.0),

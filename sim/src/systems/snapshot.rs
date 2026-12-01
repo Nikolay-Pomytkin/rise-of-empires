@@ -256,6 +256,8 @@ pub fn generate_snapshot(
             population_cap: player.population_cap,
             current_age: player.current_age.clone(),
             researched_techs: player.researched_techs.clone(),
+            storage: player.storage,
+            income: player.income,
         };
         snapshot.players.push(player_snapshot);
     }

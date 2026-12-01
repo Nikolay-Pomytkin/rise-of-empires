@@ -50,6 +50,7 @@ ASSETS_CFG = {
     "library": ("buildings", 6, 0.0, 1.5),
     "granary": ("buildings", 5, 0.0, 1.0),
     "lumber_mill": ("buildings", 5, 0.0, 1.0),
+    "smelter": ("buildings", 5, 0.0, 1.0),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -66,6 +67,7 @@ for _culture in CULTURES:
         "library",
         "granary",
         "lumber_mill",
+        "smelter",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 

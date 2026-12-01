@@ -227,6 +227,7 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
     for (kind, name) in [
         (BuildingType::Granary, "granary"),
         (BuildingType::LumberMill, "lumber mill"),
+        (BuildingType::Smelter, "smelter"),
     ] {
         if in_city(kind, true) > 0 {
             parts.push(name.to_owned());
@@ -446,6 +447,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Library) => "Library",
         EntityType::Building(shared::BuildingType::Granary) => "Granary",
         EntityType::Building(shared::BuildingType::LumberMill) => "Lumber Mill",
+        EntityType::Building(shared::BuildingType::Smelter) => "Smelter",
         EntityType::ResourceNode(ResourceType::Food) => "Food",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
         EntityType::ResourceNode(ResourceType::Stone) => "Stone Deposit",

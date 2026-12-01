@@ -13,6 +13,7 @@ mod minimap;
 mod pause_menu;
 mod play_menu;
 mod resources;
+mod score;
 mod selection;
 mod settings_menu;
 pub mod theme;

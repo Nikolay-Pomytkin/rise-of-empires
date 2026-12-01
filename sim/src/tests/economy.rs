@@ -20,6 +20,18 @@ fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
     (runtime, layout)
 }
 
+/// Set one resource's stock, so gathering is measured below the storage
+/// limit (`rich_runtime` starts far over it).
+fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources
+        .set(resource, amount);
+    runtime.capture_snapshot();
+}
+
 fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
     StampedCommand::new(tick, ME, sequence, command)
 }
@@ -142,6 +154,7 @@ fn citizens_construct_a_farm_then_farm_it() {
     let workplace = farm.workplace.as_ref().unwrap();
     assert_eq!((workplace.workers, workplace.slots), (2, 2));
 
+    set_stock(&mut runtime, ResourceType::Food, 0);
     let before = resources(&runtime).food;
     step(&mut runtime, 1200); // a minute
     let gained = resources(&runtime).food - before;
@@ -211,6 +224,7 @@ fn lumber_camps_need_a_forest_and_cut_wood() {
     let camp = building_at(&runtime, site).unwrap();
     assert_eq!(camp.construction, None);
     assert_eq!(camp.workplace.as_ref().unwrap().workers, 3);
+    set_stock(&mut runtime, ResourceType::Wood, 0);
     let before = resources(&runtime).wood;
     step(&mut runtime, 1200);
     let gained = resources(&runtime).wood - before;
@@ -562,6 +576,7 @@ fn a_granary_boosts_the_farms_in_its_city() {
     )]);
     step(&mut runtime, 200); // walk there
 
+    set_stock(&mut runtime, ResourceType::Food, 0);
     let before = resources(&runtime).food;
     step(&mut runtime, 1200);
     let plain = resources(&runtime).food - before;
@@ -574,6 +589,7 @@ fn a_granary_boosts_the_farms_in_its_city() {
         .clone()
         .unwrap();
     assert_eq!(workplace.city_boost, 25);
+    set_stock(&mut runtime, ResourceType::Food, 0);
     let before = resources(&runtime).food;
     step(&mut runtime, 1200);
     let boosted = resources(&runtime).food - before;
@@ -804,4 +820,106 @@ fn rally_points_on_the_ground_and_refused_ones() {
         .find(|c| c.id != citizen.id)
         .expect("second citizen");
     assert!(second.position[0] < sx - 2.0 && second.position[2] < sz - 2.0);
+}
+
+fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
+    snapshot(runtime)
+        .players
+        .iter()
+        .find(|p| p.id == ME)
+        .expect("player 1")
+}
+
+#[test]
+fn a_smelter_boosts_the_mines_in_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (site, mine) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Mine);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: mine,
+        },
+    )]);
+    step(&mut runtime, 200);
+    // Two quarrymen at 18 stone a minute each.
+    assert_eq!(me(&runtime).income.stone, 36);
+
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Smelter);
+    step(&mut runtime, 1);
+    assert_eq!(
+        city_boost_at(&runtime, site),
+        25,
+        "the start's mine is in the city"
+    );
+    // 45 a minute, less rounding per tick.
+    assert!((44..=45).contains(&me(&runtime).income.stone));
+    set_stock(&mut runtime, ResourceType::Stone, 0);
+    step(&mut runtime, 1200);
+    let gained = me(&runtime).resources.stone;
+    assert!((42..=45).contains(&gained), "gained {gained} stone");
+}
+
+#[test]
+fn storage_limits_what_is_gathered() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens[..2].to_vec(),
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 200);
+    // The town center stores 500 of each.
+    assert_eq!(me(&runtime).storage, ResourceBundle::new(500, 500, 500));
+    assert_eq!(me(&runtime).income, ResourceBundle::new(60, 0, 0));
+
+    // Food stops at the limit, a stock over it is kept but does not grow.
+    set_stock(&mut runtime, ResourceType::Food, 480);
+    step(&mut runtime, 1200);
+    assert_eq!(me(&runtime).resources.food, 500);
+    set_stock(&mut runtime, ResourceType::Food, 650);
+    step(&mut runtime, 1200);
+    assert_eq!(me(&runtime).resources.food, 650);
+
+    // A granary holds 300 more food.
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
+    step(&mut runtime, 1200);
+    assert_eq!(me(&runtime).storage, ResourceBundle::new(800, 500, 500));
+    assert!(me(&runtime).resources.food > 650);
+}
+
+#[test]
+fn refunds_are_not_limited_by_storage() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    step(&mut runtime, 1);
+    set_stock(&mut runtime, ResourceType::Food, 500);
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        0,
+        GameCommand::QueueUnit {
+            building: layout.town_center,
+            unit_type: UnitType::Citizen,
+        },
+    )]);
+    step(&mut runtime, 1);
+    let cost = runtime.unit_def(UnitType::Citizen).unwrap().cost.food;
+    assert_eq!(me(&runtime).resources.food, 500 - cost);
+    // Stock back at the limit, then the queued citizen is cancelled.
+    set_stock(&mut runtime, ResourceType::Food, 500);
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        1,
+        GameCommand::CancelProduction {
+            building: layout.town_center,
+            queue_index: 0,
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(me(&runtime).resources.food, 500 + cost);
 }

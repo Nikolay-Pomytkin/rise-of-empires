@@ -12,13 +12,14 @@ use crate::resources::ResourceType;
 use crate::territory::Territory;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 8] = [
+    pub const ALL: [BuildingType; 9] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
         BuildingType::Mine,
         BuildingType::Granary,
         BuildingType::LumberMill,
+        BuildingType::Smelter,
         BuildingType::Barracks,
         BuildingType::Library,
     ];
@@ -34,6 +35,7 @@ impl BuildingType {
             BuildingType::Library => "libraries",
             BuildingType::Granary => "granaries",
             BuildingType::LumberMill => "lumber mills",
+            BuildingType::Smelter => "smelters",
         }
     }
 
@@ -48,6 +50,7 @@ impl BuildingType {
             BuildingType::Library => "library",
             BuildingType::Granary => "granary",
             BuildingType::LumberMill => "lumber mill",
+            BuildingType::Smelter => "smelter",
         }
     }
 }
@@ -275,6 +278,7 @@ mod tests {
             city_only: false,
             per_city: None,
             boost: None,
+            storage: ResourceBundle::ZERO,
         }
     }
 
