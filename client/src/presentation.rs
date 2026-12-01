@@ -14,10 +14,13 @@ use shared::{
     UnitType,
 };
 
+use crate::fog::{spawn_fog, teardown_fog, FogOfWar};
 use crate::game_state::GameState;
 use crate::input::{BuildingPlacementState, SelectionState};
-use crate::iso::{self, grid_to_screen, MAP_HALF};
-use crate::render::{layers, team_index, ArtAssets, CitizenAnim, PlacementGhost};
+use crate::iso::{self, grid_to_screen};
+use crate::render::{
+    layers, spawn_terrain_chunks, team_index, ArtAssets, CitizenAnim, PlacementGhost, TerrainChunk,
+};
 use crate::session::SimSession;
 
 #[derive(Resource, Clone)]
@@ -29,6 +32,9 @@ pub struct MapExtents {
 #[derive(Component)]
 pub struct SimVisual {
     pub sim_id: EntityId,
+    /// Shown to the local player through the fog of war. Hidden entities
+    /// can't be picked.
+    pub revealed: bool,
     /// Clickable area relative to the ground point, in world px.
     pub pick: Rect,
 }
@@ -59,25 +65,28 @@ fn sprite_pick_rect(size: Vec2, anchor: Anchor) -> Rect {
 
 /// Per-citizen animation state, driven by observed movement and gathering.
 #[derive(Component)]
-struct CitizenVisual {
+pub(crate) struct CitizenVisual {
     anim: CitizenAnim,
     direction: usize,
     clock: f32,
     last_grid: Vec2,
     still_for: f32,
+    /// Smoothed ground speed in tiles per second, for pacing the walk cycle.
+    pace: f32,
     team: usize,
 }
 
-#[derive(Component)]
-struct SelectionRing;
+/// Ground speed, in tiles per second, that the walk cycle's stride was
+/// rendered for. Faster units play it faster so their feet don't slide.
+const WALK_CYCLE_SPEED: f32 = 2.0;
 
 #[derive(Component)]
-struct HealthBar {
+pub(crate) struct SelectionRing;
+
+#[derive(Component)]
+pub(crate) struct HealthBar {
     width: f32,
 }
-
-#[derive(Component)]
-struct IsoTile;
 
 #[derive(Clone, Copy)]
 struct VisualLink {
@@ -98,10 +107,16 @@ pub struct PresentationPlugin;
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VisualMap>()
-            .add_systems(OnEnter(GameState::InGame), spawn_terrain)
-            .add_systems(OnEnter(GameState::MainMenu), teardown_match)
-            .add_systems(OnEnter(GameState::PlayMenu), teardown_match)
-            .add_systems(OnEnter(GameState::GameSetup), teardown_match)
+            .add_systems(
+                OnEnter(GameState::InGame),
+                spawn_terrain.after(crate::session::begin_match),
+            )
+            .add_systems(OnEnter(GameState::MainMenu), (teardown_match, teardown_fog))
+            .add_systems(OnEnter(GameState::PlayMenu), (teardown_match, teardown_fog))
+            .add_systems(
+                OnEnter(GameState::GameSetup),
+                (teardown_match, teardown_fog),
+            )
             .add_systems(
                 Update,
                 sync_presentation
@@ -111,53 +126,48 @@ impl Plugin for PresentationPlugin {
     }
 }
 
+/// Build the terrain from the sim's map. Runs after the match starts, so
+/// the runtime and its map exist; skips if terrain is already up (resuming
+/// from pause re-enters `InGame`).
 fn spawn_terrain(
     mut commands: Commands,
-    existing: Query<Entity, With<IsoTile>>,
-    extents: Option<Res<MapExtents>>,
+    existing: Query<(), With<TerrainChunk>>,
+    session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     if !existing.is_empty() {
         return;
     }
-    if extents.is_none() {
-        let half = iso::map_half_extents();
-        commands.insert_resource(MapExtents {
-            half_x: half.x,
-            half_y: half.y,
-        });
-    }
+    let Some(runtime) = session.runtime.as_ref() else {
+        return;
+    };
+    let half = iso::map_half_extents();
+    commands.insert_resource(MapExtents {
+        half_x: half.x,
+        half_y: half.y,
+    });
 
-    for x in -MAP_HALF..=MAP_HALF {
-        for z in -MAP_HALF..=MAP_HALF {
-            let screen = grid_to_screen(x as f32, z as f32);
-            let sprite = match art.as_deref() {
-                Some(art) => Sprite {
-                    image: art.terrain.image.clone(),
-                    texture_atlas: Some(TextureAtlas {
-                        layout: art.terrain.layout.clone(),
-                        index: art.terrain.index(x, z),
-                    }),
-                    custom_size: Some(art.terrain.cell_size),
-                    ..default()
-                },
-                // Plain diamonds if the art manifest failed to load.
-                None => Sprite {
-                    color: Color::srgb(0.24, 0.45, 0.19),
-                    custom_size: Some(Vec2::new(iso::TILE_W, iso::TILE_H)),
-                    ..default()
-                },
-            };
-            commands.spawn((
-                IsoTile,
-                sprite,
-                Transform::from_translation(screen.extend(layers::GROUND)),
-            ));
-        }
-    }
+    let map = runtime.map();
+    spawn_fog(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        map.half(),
+    );
+    let chunks = spawn_terrain_chunks(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        art.as_deref(),
+        map,
+    );
     info!(
-        "Isometric terrain spawned ({} tiles across)",
-        MAP_HALF * 2 + 1
+        "Terrain built: {} tiles across in {chunks} chunk meshes",
+        map.half() * 2 + 1
     );
 }
 
@@ -170,7 +180,7 @@ fn teardown_match(
         Entity,
         Or<(
             With<SimVisual>,
-            With<IsoTile>,
+            With<TerrainChunk>,
             With<SelectionRing>,
             With<HealthBar>,
             With<PlacementGhost>,
@@ -186,18 +196,25 @@ fn teardown_match(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sync_presentation(
+pub fn sync_presentation(
     mut commands: Commands,
     time: Res<Time>,
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     art: Option<Res<ArtAssets>>,
+    fog: Option<Res<FogOfWar>>,
     mut map: ResMut<VisualMap>,
-    mut roots: Query<(&mut Transform, &mut Sprite, Option<&mut CitizenVisual>), With<SimVisual>>,
+    mut roots: Query<(
+        &mut SimVisual,
+        &mut Transform,
+        &mut Sprite,
+        &mut Visibility,
+        Option<&mut CitizenVisual>,
+    )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
     mut bars: Query<
-        (&HealthBar, &mut Transform, &mut Sprite),
+        (&HealthBar, &mut Transform, &mut Sprite, &mut Visibility),
         (Without<SimVisual>, Without<SelectionRing>),
     >,
 ) {
@@ -224,29 +241,52 @@ fn sync_presentation(
         let shown = previous_grid.lerp(current_grid, alpha);
         let screen = grid_to_screen(shown.x, shown.y);
         let z = depth(shown);
+        // Fog of war: what this player may see of the entity right now.
+        let revealed = fog
+            .as_deref()
+            .is_none_or(|fog| fog.shows(selection.active_player, entity.owner, shown.x, shown.y));
+        let shown_if = |show: bool| {
+            if show {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            }
+        };
 
         let Some(link) = map.entities.get(&entity.id).copied() else {
             let link = spawn_visual(&mut commands, art.as_deref(), entity, shown, screen);
+            if !revealed {
+                // Hidden from the first frame, so nothing flashes up in the fog.
+                commands.entity(link.root).insert(Visibility::Hidden);
+                if let Some(bar) = link.bar {
+                    commands.entity(bar).insert(Visibility::Hidden);
+                }
+            }
             map.entities.insert(entity.id, link);
             continue;
         };
 
-        if let Ok((mut transform, mut sprite, citizen)) = roots.get_mut(link.root) {
+        if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen)) =
+            roots.get_mut(link.root)
+        {
             transform.translation = screen.extend(z);
+            visual.revealed = revealed;
+            visibility.set_if_neq(shown_if(revealed));
             if let (Some(mut citizen), Some(art)) = (citizen, art.as_deref()) {
                 animate_citizen(&mut citizen, &mut sprite, art, entity, current, shown, dt);
             }
         }
         if let Ok((mut transform, mut visibility)) = rings.get_mut(link.ring) {
             transform.translation = screen.extend(layers::GROUND_DECAL);
-            *visibility = if selection.selected.contains(&entity.id) {
+            *visibility = if revealed && selection.selected.contains(&entity.id) {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
             };
         }
         if let Some(bar) = link.bar {
-            if let Ok((bar_info, mut transform, mut sprite)) = bars.get_mut(bar) {
+            if let Ok((bar_info, mut transform, mut sprite, mut visibility)) = bars.get_mut(bar) {
+                visibility.set_if_neq(shown_if(revealed));
                 let ratio = health_ratio(entity);
                 sprite.custom_size = Some(Vec2::new((bar_info.width * ratio).max(2.0), 4.0));
                 sprite.color = health_color(ratio);
@@ -295,6 +335,10 @@ fn animate_citizen(
     } else {
         citizen.still_for += dt;
     }
+    if dt > 0.0 {
+        let observed = step.length() / dt;
+        citizen.pace += (observed - citizen.pace) * (1.0 - (-dt * 8.0).exp());
+    }
 
     let gatherer = entity.gatherer_state.as_ref();
     let anim = match gatherer.map(|g| g.activity) {
@@ -319,7 +363,10 @@ fn animate_citizen(
         citizen.anim = anim;
         citizen.clock = 0.0;
     }
-    citizen.clock += dt;
+    citizen.clock += match anim {
+        CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.6, 3.0),
+        _ => dt,
+    };
 
     let sheet = art.citizen.anim(anim);
     let frame = (citizen.clock * sheet.fps) as usize % sheet.frames;
@@ -372,6 +419,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
+                    revealed: true,
                     // The body, not the whole frame (which has room for the axe swing).
                     pick: Rect::new(-15.0, -4.0, 15.0, 58.0),
                 },
@@ -381,6 +429,7 @@ fn spawn_visual(
                     clock: 0.0,
                     last_grid: grid,
                     still_for: 1.0,
+                    pace: 0.0,
                     team,
                 },
                 Sprite {
@@ -404,6 +453,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
+                    revealed: true,
                     pick: sprite_pick_rect(sprite.size, sprite.anchor),
                 },
                 Sprite {
@@ -423,6 +473,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
+                    revealed: true,
                     pick: sprite_pick_rect(size, Anchor::BOTTOM_CENTER),
                 },
                 Sprite {

@@ -3,7 +3,12 @@ use bevy_ecs::prelude::*;
 use shared::{GameCommand, PlayerId, StampedCommand, WorldSnapshot};
 
 use crate::scenario::SkirmishLayout;
-use crate::{CommandBuffer, SimPlugin, SimWorld, SnapshotEvent, TickConfig, TickScheduler};
+use crate::{
+    CommandBuffer, SimPlugin, SimWorld, SnapshotEvent, TickConfig, TickScheduler, WorldMap,
+};
+use shared::{GameMap, MapKind, UnitType};
+
+use crate::data::{GameData, UnitDef};
 
 /// Thin runtime wrapper intended for web clients.
 ///
@@ -59,12 +64,19 @@ mod tests {
 }
 
 impl SimRuntime {
-    /// Initialize the deterministic sim runtime.
+    /// Initialize the deterministic sim runtime on the default map
+    /// ([`MapKind::Continents`]), generated from `rng_seed`.
     pub fn init(tick_rate: u32, rng_seed: u64) -> Self {
+        Self::init_with_map(tick_rate, rng_seed, MapKind::default())
+    }
+
+    /// Initialize the runtime on a specific kind of map.
+    pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
         let mut app = App::new();
         app.add_plugins(SimPlugin {
             tick_rate,
             rng_seed,
+            map,
         });
 
         Self {
@@ -108,6 +120,21 @@ impl SimRuntime {
         self.add_player(PlayerId::PLAYER_1);
         self.add_player(PlayerId::PLAYER_2);
         crate::scenario::spawn_skirmish(self.app.world_mut())
+    }
+
+    /// The match's terrain. It is fixed for the whole match, so renderers
+    /// read it once instead of receiving it in every snapshot.
+    pub fn map(&self) -> &GameMap {
+        &self.app.world().resource::<WorldMap>().0
+    }
+
+    /// The loaded definition for a unit type (stats from `units.roe`).
+    pub fn unit_def(&self, unit_type: UnitType) -> Option<&UnitDef> {
+        self.app
+            .world()
+            .resource::<GameData>()
+            .unit_defs
+            .for_type(unit_type)
     }
 
     /// Current simulation tick (0 before the first [`Self::step`]).

@@ -14,18 +14,21 @@ pub struct Building {
 }
 
 impl Building {
-    pub fn town_center() -> Self {
+    /// Footprint comes from the shared placement rules.
+    pub fn new(building_type: BuildingType) -> Self {
+        let side = building_type.footprint();
         Self {
-            building_type: BuildingType::TownCenter,
-            size: (4, 4),
+            building_type,
+            size: (side, side),
         }
     }
 
+    pub fn town_center() -> Self {
+        Self::new(BuildingType::TownCenter)
+    }
+
     pub fn barracks() -> Self {
-        Self {
-            building_type: BuildingType::Barracks,
-            size: (3, 3),
-        }
+        Self::new(BuildingType::Barracks)
     }
 }
 

@@ -1,10 +1,51 @@
-//! Building placement ghost. The ghost is visual only; the sim ignores Build today.
+//! Building placement ghost. It previews the sim's placement rules: green
+//! where the building may go, red (with the reason in the HUD) where the sim
+//! would refuse it.
 
+use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
+use shared::{check_site, BuildingType, EntityType, Obstacle, PlayerId};
 
 use super::{layers, team_index, ArtAssets};
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
 use crate::iso::grid_to_screen;
+use crate::session::SimSession;
+
+const GHOST_OK: Color = Color::srgba(0.75, 1.0, 0.75, 0.6);
+const GHOST_BLOCKED: Color = Color::srgba(1.0, 0.4, 0.35, 0.6);
+
+/// Why `building` can't go centred on `tile`, judged with the same rules the
+/// sim applies to the Build command. `None` means it can.
+pub fn placement_problem(
+    session: &SimSession,
+    player: PlayerId,
+    building: BuildingType,
+    tile: IVec2,
+) -> Option<&'static str> {
+    let runtime = session.runtime.as_ref()?;
+    let snapshot = session.current.as_ref()?;
+    let obstacles = snapshot.entities.iter().filter_map(|entity| {
+        let size = match entity.entity_type {
+            EntityType::Building(b) => b.footprint(),
+            EntityType::ResourceNode(_) => 1,
+            EntityType::Unit(_) => return None,
+        };
+        Some(Obstacle {
+            x: entity.position[0],
+            z: entity.position[2],
+            size,
+        })
+    });
+    if let Err(problem) = check_site(runtime.map(), building, tile.x, tile.y, obstacles) {
+        return Some(problem.describe());
+    }
+    let affordable = snapshot
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .is_some_and(|p| p.resources.can_afford(&building.cost()));
+    (!affordable).then_some("Not enough resources")
+}
 
 /// Marker component for placement ghost.
 #[derive(Component)]
@@ -13,29 +54,45 @@ pub struct PlacementGhost(pub shared::BuildingType);
 /// Update placement ghost position and visibility.
 pub fn update_placement_ghost(
     mut commands: Commands,
-    placement: Res<BuildingPlacementState>,
+    mut placement: ResMut<BuildingPlacementState>,
     input_state: Res<InputState>,
     selection: Res<SelectionState>,
+    session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
-    mut ghost: Query<(Entity, &PlacementGhost, &mut Transform)>,
+    mut ghost: Query<(Entity, &PlacementGhost, &mut Transform, &mut Sprite)>,
 ) {
-    let snapped = input_state.mouse_grid.map(|grid| {
-        let screen = grid_to_screen(grid.x.round(), grid.y.round());
+    let tile = input_state
+        .mouse_grid
+        .map(|grid| IVec2::new(grid.x.round() as i32, grid.y.round() as i32));
+    let snapped = tile.map(|tile| {
+        let screen = grid_to_screen(tile.x as f32, tile.y as f32);
         Vec3::new(screen.x, screen.y, layers::PLACEMENT_GHOST)
     });
+    placement.blocked = match (placement.placing, tile) {
+        (Some(building), Some(tile)) => {
+            placement_problem(&session, selection.active_player, building, tile)
+        }
+        _ => None,
+    };
+    let tint = if placement.blocked.is_some() {
+        GHOST_BLOCKED
+    } else {
+        GHOST_OK
+    };
 
     // Rebuild the ghost when the chosen building changes.
-    if let Ok((entity, current, _)) = ghost.single() {
+    if let Ok((entity, current, ..)) = ghost.single() {
         if placement.placing != Some(current.0) {
             commands.entity(entity).despawn();
         }
     }
 
     match (placement.placing, ghost.single_mut()) {
-        (Some(building), Ok((_, current, mut transform))) if current.0 == building => {
+        (Some(building), Ok((_, current, mut transform, mut sprite))) if current.0 == building => {
             if let Some(position) = snapped {
                 transform.translation = position;
             }
+            sprite.color = tint;
         }
         (Some(building), _) => {
             let position = snapped.unwrap_or(Vec3::new(0.0, 0.0, layers::PLACEMENT_GHOST));
@@ -48,7 +105,7 @@ pub fn update_placement_ghost(
                 Some(art_sprite) => (
                     Sprite {
                         image: art_sprite.image(team_index(Some(selection.active_player))),
-                        color: Color::srgba(0.75, 1.0, 0.75, 0.6),
+                        color: tint,
                         custom_size: Some(art_sprite.size),
                         ..default()
                     },
@@ -56,7 +113,7 @@ pub fn update_placement_ghost(
                 ),
                 None => (
                     Sprite {
-                        color: Color::srgba(0.2, 0.85, 0.25, 0.45),
+                        color: tint,
                         custom_size: Some(Vec2::new(120.0, 96.0)),
                         ..default()
                     },

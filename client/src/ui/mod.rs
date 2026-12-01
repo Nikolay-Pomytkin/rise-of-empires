@@ -3,8 +3,10 @@
 mod building_panel;
 mod debug_overlay;
 mod empire_select;
+mod hud_bar;
 mod leader_select;
 mod main_menu;
+mod minimap;
 mod pause_menu;
 mod play_menu;
 mod resources;
@@ -15,8 +17,10 @@ pub mod theme;
 pub use building_panel::*;
 pub use debug_overlay::*;
 pub use empire_select::*;
+pub use hud_bar::*;
 pub use leader_select::*;
 pub use main_menu::*;
+pub use minimap::*;
 pub use pause_menu::*;
 pub use play_menu::*;
 pub use resources::*;
@@ -65,10 +69,12 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 (
+                    ui_hud_bar,
                     ui_resources_panel,
                     ui_selection_panel,
                     ui_tech_panel,
                     ui_building_panel,
+                    ui_minimap,
                     ui_debug_overlay,
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),

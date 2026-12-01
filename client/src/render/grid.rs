@@ -10,10 +10,29 @@ pub mod layers {
     /// Selection rings lie on the ground, under every object.
     pub const GROUND_DECAL: f32 = 1.0;
     pub const OBJECTS: f32 = 5.0;
+    /// Fog of war covers the ground and everything standing on it.
+    pub const FOG: f32 = 8.0;
     /// Health bars float above everything in the world.
     pub const OVERLAY: f32 = 9.0;
     pub const PLACEMENT_GHOST: f32 = 10.0;
 
-    /// Depth bias per grid step toward the back of the map.
-    pub const DEPTH_PER_TILE: f32 = 0.01;
+    /// Depth bias per grid step toward the back of the map. Small enough
+    /// that objects anywhere on the map stay between the ground decals and
+    /// the fog (see the test below).
+    pub const DEPTH_PER_TILE: f32 = 0.003;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layers::*;
+
+    #[test]
+    fn objects_stay_between_ground_and_fog_across_the_whole_map() {
+        // x + z runs from -2 * half to 2 * half, plus a tile of slack.
+        let reach = 2.0 * sim::WORLD_HALF_EXTENT + 1.0;
+        let nearest = OBJECTS - reach * DEPTH_PER_TILE;
+        let farthest = OBJECTS + reach * DEPTH_PER_TILE;
+        assert!(nearest > GROUND_DECAL, "{nearest}");
+        assert!(farthest < FOG, "{farthest}");
+    }
 }

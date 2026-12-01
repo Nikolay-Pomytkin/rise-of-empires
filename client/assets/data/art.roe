@@ -28,8 +28,20 @@
         },
     ),
     terrain: (
-        path: "sprites/terrain/grass.png",
-        cell: (136, 72),
+        layers: {
+            "grass": "sprites/terrain/grass.png",
+            "sand": "sprites/terrain/sand.png",
+            "water": "sprites/terrain/water.png",
+        },
         tiles: 12,
     ),
+    portraits: {
+        "barracks": "sprites/portraits/barracks_{team}.png",
+        "berry_bush": "sprites/portraits/berry_bush.png",
+        "citizen": "sprites/portraits/citizen_{team}.png",
+        "gold_mine": "sprites/portraits/gold_mine.png",
+        "stone_quarry": "sprites/portraits/stone_quarry.png",
+        "town_center": "sprites/portraits/town_center_{team}.png",
+        "tree": "sprites/portraits/tree.png",
+    },
 )

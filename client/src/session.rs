@@ -99,7 +99,7 @@ impl Plugin for SessionPlugin {
     }
 }
 
-fn begin_match(mut session: NonSendMut<SimSession>) {
+pub fn begin_match(mut session: NonSendMut<SimSession>) {
     if session.started {
         return;
     }

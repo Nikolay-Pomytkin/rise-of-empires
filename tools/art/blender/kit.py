@@ -120,6 +120,27 @@ def frame_bounds(scene, lo, hi, supersample, density, pad_px=6):
     return (round(anchor_x, 2), round(anchor_y, 2)), (width // supersample, height // supersample)
 
 
+def frame_portrait(scene, target, size, azimuth, elevation, px, lens=85.0):
+    """Point a perspective camera at `target` for a square HUD portrait.
+
+    `size` is the world-space height (and width) framed at the target;
+    `azimuth` and `elevation` (degrees) place the camera around it. An azimuth
+    of 225 looks from the same side as the game camera, so the key light
+    falls the same way as on the map sprites.
+    """
+    scene.render.resolution_x = scene.render.resolution_y = px
+    cam = scene.camera
+    cam.data.type = "PERSP"
+    cam.data.lens = lens
+    cam.data.sensor_width = 36.0
+    fov = 2.0 * math.atan(18.0 / lens)
+    dist = (size / 2.0) / math.tan(fov / 2.0)
+    az, el = math.radians(azimuth), math.radians(elevation)
+    offset = Vector((math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el))) * dist
+    cam.location = Vector(target) + offset
+    cam.rotation_euler = (-offset).to_track_quat("-Z", "Y").to_euler()
+
+
 # -----------------------------------------------------------------------------
 # Materials
 # -----------------------------------------------------------------------------

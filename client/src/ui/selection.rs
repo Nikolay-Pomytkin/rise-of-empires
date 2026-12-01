@@ -1,128 +1,420 @@
-//! Selection panel fed by snapshot fields, not sim components.
+//! Selection, in the command bar's right section. Fed by snapshot fields,
+//! not sim components.
+//!
+//! One selected entity shows a large portrait with its health and what it is
+//! doing. Several show a grid of small portraits; clicking one narrows the
+//! selection to it.
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
-use egui::{pos2, vec2, Align2, FontId, Rect};
-use shared::{EntitySnapshot, EntityType};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
+use shared::{EntitySnapshot, EntityType, GatherActivity, ResourceType, UnitType};
 
 use super::theme::{self, palette};
 use crate::input::SelectionState;
+use crate::render::{team_index, ArtAssets};
 use crate::session::SimSession;
 
-const WIDTH: f32 = 250.0;
-const MAX_ROWS: usize = 6;
+/// Inset of the section's contents from its well.
+const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
+/// Portrait size for a single selection.
+const LARGE: f32 = 92.0;
+/// Portrait size in the multi-selection grid, and the gap between cells.
+const SMALL: f32 = 44.0;
+const GAP: f32 = 6.0;
+/// Grid rows that fit in the well under the title.
+const GRID_ROWS: usize = 2;
+
+/// Team colours for portrait fallbacks, matching the minimap.
+const TEAM_COLORS: [Color32; 2] = [
+    Color32::from_rgb(92, 146, 240),
+    Color32::from_rgb(232, 88, 70),
+];
 
 pub fn ui_selection_panel(
     mut contexts: EguiContexts,
-    selection: Res<SelectionState>,
+    mut selection: ResMut<SelectionState>,
     session: NonSend<SimSession>,
+    art: Option<Res<ArtAssets>>,
 ) {
-    if selection.is_empty() {
-        return;
-    }
-    let Some(snapshot) = session.current.as_ref() else {
-        return;
-    };
+    let selected: Vec<EntitySnapshot> = session
+        .current
+        .as_ref()
+        .map(|snapshot| {
+            selection
+                .selected
+                .iter()
+                .filter_map(|id| snapshot.entities.iter().find(|entity| entity.id == *id))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    // Register portrait textures before borrowing the egui context.
+    let portraits: Vec<Option<egui::TextureId>> = selected
+        .iter()
+        .map(|entity| {
+            let image = art.as_ref()?.portrait(entity.entity_type, entity.owner)?;
+            Some(contexts.add_image(EguiTextureHandle::Strong(image)))
+        })
+        .collect();
+
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-
-    let selected: Vec<&EntitySnapshot> = selection
-        .selected
-        .iter()
-        .filter_map(|id| snapshot.entities.iter().find(|entity| entity.id == *id))
-        .collect();
-    if selected.is_empty() {
-        return;
-    }
+    let well = super::right_well(ctx);
 
     egui::Area::new(egui::Id::new("selection_panel"))
-        .anchor(Align2::RIGHT_BOTTOM, [-10.0, -10.0])
+        .fixed_pos(well.min + WELL_MARGIN)
         .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
-                ui.set_width(WIDTH);
-                let title = match selected.as_slice() {
-                    [one] => kind_label(one.entity_type).to_owned(),
-                    many => format!("{} Selected", many.len()),
-                };
-                let galley = theme::display_galley(ui, &title, 16.0, 1.0, palette::GOLD_BRIGHT);
-                let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
-                ui.painter().galley(rect.min, galley, palette::GOLD_BRIGHT);
-                ui.add_space(2.0);
+            ui.set_clip_rect(well.shrink(1.0));
+            let width = well.width() - 2.0 * WELL_MARGIN.x;
+            ui.set_width(width);
 
-                for entity in selected.iter().take(MAX_ROWS) {
-                    entity_row(ui, entity);
+            match selected.as_slice() {
+                [] => empty_state(ui, width),
+                [one] => single(ui, one, portraits[0], width),
+                many => {
+                    if let Some(index) = grid(ui, many, &portraits, width) {
+                        selection.select(vec![many[index].id]);
+                    }
                 }
-                if selected.len() > MAX_ROWS {
-                    ui.label(
-                        egui::RichText::new(format!("+{} more", selected.len() - MAX_ROWS))
-                            .size(11.5)
-                            .color(palette::PARCHMENT_DIM),
-                    );
-                }
-
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("Right click: move or gather · Drag: box select")
-                        .size(11.0)
-                        .color(palette::PARCHMENT_DIM),
-                );
-            });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            }
         });
 }
 
-/// One line per selected entity: name on the left, status on the right.
-fn entity_row(ui: &mut egui::Ui, entity: &EntitySnapshot) {
-    let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, 20.0), egui::Sense::hover());
+fn title(ui: &mut egui::Ui, text: &str, width: f32, color: Color32) {
+    let galley = theme::display_galley(ui, text, 15.0, 1.0, color);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 22.0), egui::Sense::hover());
+    ui.painter().galley(
+        rect.left_center() - vec2(0.0, galley.size().y / 2.0),
+        galley,
+        color,
+    );
+}
+
+fn empty_state(ui: &mut egui::Ui, width: f32) {
+    title(ui, "Nothing Selected", width, palette::PARCHMENT_DIM);
+    ui.add_space(4.0);
+    for hint in [
+        "Click a unit or building to select it",
+        "Drag to box select · Shift adds to the selection",
+        "Right click to move or gather",
+    ] {
+        ui.label(
+            egui::RichText::new(hint)
+                .size(11.5)
+                .color(palette::PARCHMENT_DIM),
+        );
+    }
+}
+
+/// Large portrait on the left; name, health and activity on the right.
+fn single(
+    ui: &mut egui::Ui,
+    entity: &EntitySnapshot,
+    portrait: Option<egui::TextureId>,
+    width: f32,
+) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
+    let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
+    paint_portrait(ui.painter(), frame, entity, portrait, true);
+
     let painter = ui.painter();
-    let y = rect.center().y;
+    let left = frame.right() + 14.0;
+    let text_width = rect.right() - left;
+    let name = kind_label(entity.entity_type);
+    let galley = theme::display_galley(ui, name, 16.0, 1.0, palette::GOLD_BRIGHT);
+    painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
     painter.text(
-        pos2(rect.left(), y),
-        Align2::LEFT_CENTER,
-        format!("{} #{}", kind_label(entity.entity_type), entity.id.0),
-        FontId::proportional(13.0),
-        palette::PARCHMENT,
+        pos2(left, frame.top() + 24.0),
+        Align2::LEFT_TOP,
+        format!("#{}", entity.id.0),
+        FontId::proportional(11.0),
+        palette::PARCHMENT_DIM,
     );
 
-    let status = FontId::proportional(11.5);
-    if let Some(remaining) = entity.resource_remaining {
-        painter.text(
-            pos2(rect.right(), y),
-            Align2::RIGHT_CENTER,
-            format!("{remaining} left"),
-            status,
-            palette::PARCHMENT_DIM,
-        );
-    } else if let Some((current, max)) = entity.health {
-        let meter = Rect::from_min_size(pos2(rect.right() - 90.0, y - 3.0), vec2(90.0, 6.0));
+    let mut y = frame.top() + 46.0;
+    if let Some((current, max)) = entity.health {
+        let meter = Rect::from_min_size(pos2(left, y), vec2((text_width - 70.0).max(40.0), 7.0));
         theme::paint_meter(painter, meter, current as f32 / max.max(1) as f32);
-        if let Some(gatherer) = entity
-            .gatherer_state
-            .as_ref()
-            .filter(|gatherer| gatherer.carry_amount > 0)
-        {
-            painter.text(
-                pos2(meter.left() - 8.0, y),
-                Align2::RIGHT_CENTER,
-                format!("{} {:?}", gatherer.carry_amount, gatherer.carrying),
-                status,
-                palette::BONUS,
+        painter.text(
+            pos2(meter.right() + 8.0, meter.center().y),
+            Align2::LEFT_CENTER,
+            format!("{current} / {max}"),
+            FontId::proportional(11.5),
+            palette::PARCHMENT,
+        );
+        y += 18.0;
+    }
+
+    if let Some(status) = status_line(entity) {
+        painter.text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            status,
+            FontId::proportional(12.0),
+            palette::BONUS,
+        );
+        y += 18.0;
+    }
+    if let Some(progress) = production_progress(entity) {
+        let bar = Rect::from_min_size(pos2(left, y + 2.0), vec2(text_width.min(160.0), 5.0));
+        theme::paint_meter(painter, bar, progress);
+    }
+}
+
+/// Grid of small portraits with health bars. Returns the index clicked.
+fn grid(
+    ui: &mut egui::Ui,
+    entities: &[EntitySnapshot],
+    portraits: &[Option<egui::TextureId>],
+    width: f32,
+) -> Option<usize> {
+    title(
+        ui,
+        &format!("{} Selected", entities.len()),
+        width,
+        palette::GOLD_BRIGHT,
+    );
+    ui.add_space(4.0);
+
+    let columns = (((width + GAP) / (SMALL + GAP)).floor() as usize).max(1);
+    let capacity = columns * GRID_ROWS;
+    // When everything doesn't fit, the last cell counts the rest.
+    let shown = if entities.len() > capacity {
+        capacity - 1
+    } else {
+        entities.len()
+    };
+    let cell = vec2(SMALL, SMALL + 7.0);
+    let (area, _) = ui.allocate_exact_size(
+        vec2(width, GRID_ROWS as f32 * (cell.y + GAP)),
+        egui::Sense::hover(),
+    );
+
+    let mut clicked = None;
+    for (index, entity) in entities.iter().take(shown).enumerate() {
+        let (row, col) = (index / columns, index % columns);
+        let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
+        let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
+        let response = ui
+            .interact(
+                rect,
+                ui.id().with(("portrait", entity.id.0)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(format!(
+                "{} #{}",
+                kind_label(entity.entity_type),
+                entity.id.0
+            ))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        paint_portrait(
+            ui.painter(),
+            rect,
+            entity,
+            portraits[index],
+            response.hovered(),
+        );
+        if let Some((current, max)) = entity.health {
+            let bar = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 3.0), vec2(SMALL, 4.0));
+            theme::paint_meter(ui.painter(), bar, current as f32 / max.max(1) as f32);
+        }
+        if response.clicked() {
+            clicked = Some(index);
+        }
+    }
+
+    if shown < entities.len() {
+        let index = shown;
+        let (row, col) = (index / columns, index % columns);
+        let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
+        let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
+        ui.painter().rect(
+            rect,
+            2.0,
+            palette::INK_DEEP,
+            Stroke::new(1.0, palette::GOLD_DIM),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            format!("+{}", entities.len() - shown),
+            FontId::proportional(13.0),
+            palette::PARCHMENT,
+        );
+    }
+    clicked
+}
+
+/// A portrait in a thin gold frame, or a team-coloured placeholder when the
+/// entity has no portrait art yet.
+fn paint_portrait(
+    painter: &egui::Painter,
+    rect: Rect,
+    entity: &EntitySnapshot,
+    texture: Option<egui::TextureId>,
+    lit: bool,
+) {
+    match texture {
+        Some(texture) => {
+            painter.image(
+                texture,
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
             );
         }
+        None => {
+            painter.rect_filled(rect, 2.0, palette::INK);
+            let team = TEAM_COLORS[team_index(entity.owner).min(TEAM_COLORS.len() - 1)];
+            theme::paint_diamond(painter, rect.center(), rect.width() * 0.3, team);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                &kind_label(entity.entity_type)[..1],
+                FontId::proportional(rect.width() * 0.32),
+                palette::PARCHMENT,
+            );
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        2.0,
+        Stroke::new(
+            if lit { 1.5 } else { 1.0 },
+            if lit {
+                palette::GOLD
+            } else {
+                palette::GOLD_DIM
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// What the entity is doing, in a few words.
+fn status_line(entity: &EntitySnapshot) -> Option<String> {
+    if let Some(remaining) = entity.resource_remaining {
+        return Some(format!("{remaining} left"));
+    }
+    if let Some(queue) = entity.production_queue.as_ref() {
+        let first = queue.items.first()?;
+        let more = queue.items.len() - 1;
+        let name = unit_name(first.unit_type);
+        return Some(if more > 0 {
+            format!("Training {name} (+{more} queued)")
+        } else {
+            format!("Training {name}")
+        });
+    }
+    let gatherer = entity.gatherer_state.as_ref()?;
+    let carrying = resource_name(gatherer.carrying);
+    Some(match gatherer.activity {
+        GatherActivity::Idle if gatherer.carry_amount > 0 => {
+            format!("Idle · carrying {} {carrying}", gatherer.carry_amount)
+        }
+        GatherActivity::Idle => "Idle".to_owned(),
+        GatherActivity::MovingToNode => "Heading to gather".to_owned(),
+        GatherActivity::Gathering => format!(
+            "Gathering {carrying} · {}/{}",
+            gatherer.carry_amount, gatherer.carry_capacity
+        ),
+        GatherActivity::Returning => {
+            format!("Returning with {} {carrying}", gatherer.carry_amount)
+        }
+        GatherActivity::Depositing => "Dropping off".to_owned(),
+    })
+}
+
+/// Progress of the unit at the front of a building's queue, 0..=1.
+fn production_progress(entity: &EntitySnapshot) -> Option<f32> {
+    let item = entity.production_queue.as_ref()?.items.first()?;
+    let total = item.total_ticks.max(1) as f32;
+    Some(1.0 - item.ticks_remaining as f32 / total)
+}
+
+fn unit_name(unit: UnitType) -> &'static str {
+    kind_label(EntityType::Unit(unit))
+}
+
+fn resource_name(resource: ResourceType) -> &'static str {
+    match resource {
+        ResourceType::Food => "food",
+        ResourceType::Wood => "wood",
+        ResourceType::Gold => "gold",
+        ResourceType::Stone => "stone",
     }
 }
 
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
-        EntityType::Unit(shared::UnitType::Citizen) => "Citizen",
-        EntityType::Unit(shared::UnitType::Soldier) => "Soldier",
+        EntityType::Unit(UnitType::Citizen) => "Citizen",
+        EntityType::Unit(UnitType::Soldier) => "Soldier",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
-        EntityType::ResourceNode(shared::ResourceType::Food) => "Food",
-        EntityType::ResourceNode(shared::ResourceType::Wood) => "Wood",
-        EntityType::ResourceNode(shared::ResourceType::Gold) => "Gold",
-        EntityType::ResourceNode(shared::ResourceType::Stone) => "Stone",
+        EntityType::ResourceNode(ResourceType::Food) => "Berry Bush",
+        EntityType::ResourceNode(ResourceType::Wood) => "Tree",
+        EntityType::ResourceNode(ResourceType::Gold) => "Gold Mine",
+        EntityType::ResourceNode(ResourceType::Stone) => "Stone Quarry",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::{EntityId, GathererState, PlayerId, ProductionQueueState, QueueItem};
+
+    fn entity(kind: EntityType) -> EntitySnapshot {
+        EntitySnapshot {
+            id: EntityId::new(7),
+            entity_type: kind,
+            position: [0.0; 3],
+            owner: Some(PlayerId::PLAYER_1),
+            health: Some((10, 25)),
+            selected_by: Vec::new(),
+            gatherer_state: None,
+            production_queue: None,
+            resource_remaining: None,
+        }
+    }
+
+    #[test]
+    fn status_describes_gathering_and_training() {
+        let mut citizen = entity(EntityType::Unit(UnitType::Citizen));
+        citizen.gatherer_state = Some(GathererState {
+            target_node: None,
+            carrying: ResourceType::Wood,
+            carry_amount: 4,
+            carry_capacity: 10,
+            activity: GatherActivity::Gathering,
+        });
+        assert_eq!(
+            status_line(&citizen).as_deref(),
+            Some("Gathering wood · 4/10")
+        );
+
+        let mut town = entity(EntityType::Building(shared::BuildingType::TownCenter));
+        town.production_queue = Some(ProductionQueueState {
+            items: vec![
+                QueueItem {
+                    unit_type: UnitType::Citizen,
+                    ticks_remaining: 25,
+                    total_ticks: 100,
+                },
+                QueueItem {
+                    unit_type: UnitType::Citizen,
+                    ticks_remaining: 100,
+                    total_ticks: 100,
+                },
+            ],
+        });
+        assert_eq!(
+            status_line(&town).as_deref(),
+            Some("Training Citizen (+1 queued)")
+        );
+        assert_eq!(production_progress(&town), Some(0.75));
     }
 }

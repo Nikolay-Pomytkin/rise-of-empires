@@ -7,6 +7,7 @@
 use bevy_ecs::prelude::*;
 
 use crate::components::*;
+use crate::world::WorldMap;
 use crate::TickScheduler;
 
 /// Naive movement system - direct steering toward target.
@@ -23,6 +24,7 @@ pub fn movement_system(
         Option<&mut Velocity>,
     )>,
     tick: Res<TickScheduler>,
+    map: Res<WorldMap>,
 ) {
     let dt = tick.tick_duration;
 
@@ -45,6 +47,24 @@ pub fn movement_system(
             // Move toward target
             let speed = unit.move_speed;
             let move_distance = speed * dt;
+            let (next_x, next_z) = if move_distance >= distance {
+                (target.x, target.z)
+            } else {
+                (
+                    pos.x + dx / distance * move_distance,
+                    pos.z + dz / distance * move_distance,
+                )
+            };
+
+            // Units walk on land only. With no pathfinding yet, a unit
+            // ordered across water stops at the shore.
+            if !map.0.is_land(next_x, next_z) {
+                commands.entity(entity).remove::<MoveTarget>();
+                if let Some(mut vel) = velocity {
+                    *vel = Velocity::zero();
+                }
+                continue;
+            }
 
             if move_distance >= distance {
                 // Will arrive this tick
@@ -54,8 +74,8 @@ pub fn movement_system(
                 // Normalize direction and move
                 let nx = dx / distance;
                 let nz = dz / distance;
-                pos.x += nx * move_distance;
-                pos.z += nz * move_distance;
+                pos.x = next_x;
+                pos.z = next_z;
 
                 // Update velocity for interpolation
                 if let Some(mut vel) = velocity {

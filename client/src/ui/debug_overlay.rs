@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
 use crate::camera::{CameraState, MainCamera};
+use crate::fog::FogOfWar;
 use crate::presentation::SimVisual;
 use crate::session::SimSession;
 
@@ -13,6 +14,7 @@ pub fn ui_debug_overlay(
     session: NonSend<SimSession>,
     camera: Query<(&Transform, &CameraState), With<MainCamera>>,
     visuals: Query<Entity, With<SimVisual>>,
+    fog: Option<ResMut<FogOfWar>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -37,6 +39,12 @@ pub fn ui_debug_overlay(
                     .unwrap_or(0)
             ));
             ui.label(format!("Visuals {}", visuals.iter().count()));
+            if let Some(mut fog) = fog {
+                let mut reveal = fog.reveal_all;
+                if ui.checkbox(&mut reveal, "Reveal map (no fog)").changed() {
+                    fog.reveal_all = reveal;
+                }
+            }
             if let Ok((transform, state)) = camera.single() {
                 ui.label(format!(
                     "Camera ({:.0}, {:.0}) zoom {:.2}",

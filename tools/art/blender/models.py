@@ -49,6 +49,7 @@ def M():
         "gold": paint("gold", (1.0, 0.8, 0.28), (0.78, 0.55, 0.12), roughness=0.3, metallic=0.7),
         "cut_stone": paint("cut_stone", (0.74, 0.73, 0.7), (0.55, 0.54, 0.52), scale=8),
         "sack": paint("sack", (0.76, 0.66, 0.46), (0.58, 0.48, 0.3), scale=12),
+        "grass": paint("grass", (0.4, 0.58, 0.24), (0.22, 0.38, 0.15), scale=2.5),
     }
 
 
@@ -59,6 +60,11 @@ def dirt_patch(radius_x, radius_y, seed=0, mat=None):
     patch.scale = (radius_x, radius_y, 1.0)
     lumpy(patch, strength=0.05, size=0.5, seed=seed)
     return patch
+
+
+def portrait_ground():
+    """Wide grass disc for portraits, just under the dirt patches."""
+    return cylinder(40.0, 0.01, (0, 0, -0.006), M()["grass"], verts=48, smooth=False)
 
 
 # Citizen ----------------------------------------------------------------------

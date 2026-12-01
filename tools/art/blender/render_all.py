@@ -4,11 +4,14 @@ Usage (from the repo root):
     blender -b --factory-startup -P tools/art/blender/render_all.py -- <out_dir> [name ...]
 
 Writes <out_dir>/<name>.png (+ _mask.png for team-coloured assets), citizen
-animation frames under <out_dir>/citizen/, and <out_dir>/meta.json. Then run
+animation frames under <out_dir>/citizen/, HUD portraits under
+<out_dir>/portrait/, and <out_dir>/meta.json. Pass `portraits` as a name to
+render only the portraits. Then run
 tools/art/post.py to filter, tint, and pack them into client/assets.
 """
 
 import json
+import math
 import os
 import sys
 import time
@@ -36,6 +39,40 @@ STATIC = {
 # Citizen animations: name -> frame count
 CITIZEN_ANIMS = {"idle": 6, "walk": 8, "gather": 8}
 CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
+
+# HUD portraits: square close-ups at PORTRAIT_PX final pixels.
+PORTRAIT_PX = 128
+PORTRAIT_AZIMUTH = 225.0  # the game camera's side, so lighting matches the map
+
+
+def _citizen_bust():
+    """The map citizen, with a face added. At sprite size the hair cap reads
+    fine, but up close it hides the face, so the bust pulls it back and adds
+    eyes, brows and a mouth."""
+    m = models.M()
+    rig = models.Citizen()
+    for obj in rig.body.children:
+        if obj.active_material is m["hair"]:
+            obj.location.x -= 0.045
+            obj.location.z += 0.01
+    for side in (-1, 1):
+        kit.sphere(0.014, (0.1, 0.042 * side, 1.145), m["window"], parent=rig.body)  # eye
+        kit.box((0.012, 0.04, 0.012), (0.105, 0.044 * side, 1.172), m["hair"], parent=rig.body)  # brow
+    kit.box((0.01, 0.045, 0.01), (0.108, 0.0, 1.085), m["leather"], parent=rig.body)  # mouth
+    rig.root.rotation_euler = (0, 0, math.radians(200))  # three-quarter view, facing the camera
+    rig.pose("idle", 0.0)
+
+
+# name -> (builder, look-at target, framed size in tiles, camera elevation in degrees, team colour)
+PORTRAITS = {
+    "citizen": (_citizen_bust, (0, 0, 1.0), 0.72, 6, True),
+    "town_center": (models.town_center, (0, 0, 1.75), 5.6, 20, True),
+    "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
+    "tree": (lambda: models.tree(0), (0, 0, 1.3), 2.9, 12, False),
+    "berry_bush": (models.berry_bush, (0, 0, 0.36), 1.35, 20, False),
+    "gold_mine": (models.gold_mine, (0, 0, 0.42), 2.4, 22, False),
+    "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
+}
 
 
 def render_static(out, name, meta):
@@ -73,6 +110,23 @@ def render_citizen(out, meta):
     }
 
 
+def render_portraits(out, meta):
+    folder = os.path.join(out, "portrait")
+    os.makedirs(folder, exist_ok=True)
+    info = {}
+    for name, (builder, target, size, elevation, team) in PORTRAITS.items():
+        scene = kit.reset_scene()
+        builder()
+        models.portrait_ground()
+        kit.frame_portrait(scene, target, size, PORTRAIT_AZIMUTH, elevation, PORTRAIT_PX * SUPERSAMPLE)
+        stem = os.path.join(folder, name)
+        kit.render_to(stem + ".png")
+        if team:
+            kit.render_mask_to(stem + "_mask.png")
+        info[name] = {"team": team}
+    meta["portraits"] = {"size": PORTRAIT_PX, "subjects": info}
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if not argv:
@@ -95,6 +149,10 @@ def main():
         started = time.time()
         render_citizen(out, meta)
         print(f"[art] citizen: {time.time() - started:.1f}s", flush=True)
+    if not only or "portraits" in only:
+        started = time.time()
+        render_portraits(out, meta)
+        print(f"[art] portraits: {time.time() - started:.1f}s", flush=True)
 
     with open(meta_path, "w") as f:
         json.dump(meta, f, indent=2, sort_keys=True)
