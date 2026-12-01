@@ -4,6 +4,7 @@
     name: "Russian Empire",
     description: "The vast motherland breeds warriors of unmatched endurance and determination. Russian forces grow stronger in adversity, and their winters have broken countless invaders.",
     theme: "Infantry, Endurance",
+    culture: European,
     leaders: [
         (
             id: LeaderId("ivan_the_terrible"),

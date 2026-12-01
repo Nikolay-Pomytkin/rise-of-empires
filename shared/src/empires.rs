@@ -10,6 +10,32 @@ use crate::commands::{BuildingType, UnitType};
 use crate::ids::{EmpireId, LeaderId, TechId};
 use crate::resources::{ResourceBundle, ResourceType};
 
+/// The look an empire's buildings and citizens share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Culture {
+    /// Timber framing, steep tiled roofs (British, Russian).
+    #[default]
+    European,
+    /// Pale stone, columns, low terracotta roofs (Roman, Greek).
+    Mediterranean,
+    /// Lacquered timber, curved tiled roofs with upturned eaves (Chinese,
+    /// Japanese).
+    Asian,
+}
+
+impl Culture {
+    pub const ALL: [Culture; 3] = [Culture::European, Culture::Mediterranean, Culture::Asian];
+
+    /// Name used in art file names.
+    pub fn key(self) -> &'static str {
+        match self {
+            Culture::European => "european",
+            Culture::Mediterranean => "mediterranean",
+            Culture::Asian => "asian",
+        }
+    }
+}
+
 /// Definition of an empire/civilization
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmpireDef {
@@ -21,6 +47,8 @@ pub struct EmpireDef {
     pub description: String,
     /// Theme/focus (e.g., "Infantry, Engineering")
     pub theme: String,
+    /// Architectural and costume style of its buildings and citizens.
+    pub culture: Culture,
     /// Available leaders for this empire (1-2)
     pub leaders: Vec<LeaderDef>,
     /// Unique units this empire can build
@@ -44,6 +72,7 @@ impl Default for EmpireDef {
             name: "Default Empire".to_string(),
             description: "A basic empire with no special bonuses.".to_string(),
             theme: "Balanced".to_string(),
+            culture: Culture::default(),
             leaders: vec![],
             unique_units: vec![],
             unique_buildings: vec![],

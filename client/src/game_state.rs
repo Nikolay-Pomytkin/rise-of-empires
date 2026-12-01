@@ -69,6 +69,8 @@ impl Plugin for GameStatePlugin {
         app.init_state::<GameState>()
             .add_sub_state::<SetupState>()
             .init_resource::<GameSetupData>()
+            .init_resource::<PlayerCultures>()
+            .add_systems(Update, update_cultures)
             .add_systems(OnEnter(GameState::InGame), on_enter_game)
             .add_systems(OnExit(GameState::InGame), on_exit_game)
             .add_systems(OnEnter(GameState::GameSetup), on_enter_setup)
@@ -151,5 +153,39 @@ fn debug_skip_setup(
             shared::LeaderId("julius_caesar".to_string()),
         ));
         next_state.set(GameState::InGame);
+    }
+}
+
+/// Each player's culture, which picks the look of their buildings and
+/// citizens. Player 1's comes from the empire they chose; other players, and a
+/// quick battle without a chosen empire, look European.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PlayerCultures {
+    pub player_one: shared::Culture,
+}
+
+impl PlayerCultures {
+    pub fn of(&self, owner: Option<shared::PlayerId>) -> shared::Culture {
+        match owner {
+            Some(shared::PlayerId::PLAYER_1) => self.player_one,
+            _ => shared::Culture::European,
+        }
+    }
+}
+
+/// Keep [`PlayerCultures`] in step with the empire picked at setup.
+fn update_cultures(
+    setup: Res<GameSetupData>,
+    empires: Option<Res<sim::EmpireData>>,
+    mut cultures: ResMut<PlayerCultures>,
+) {
+    let player_one = setup
+        .player_setup
+        .as_ref()
+        .and_then(|setup| empires.as_ref()?.get_empire(&setup.empire))
+        .map_or(shared::Culture::European, |empire| empire.culture);
+    let next = PlayerCultures { player_one };
+    if *cultures != next {
+        *cultures = next;
     }
 }
