@@ -12,7 +12,7 @@ use egui::{pos2, vec2, Align2, FontId};
 use super::theme::{self, palette};
 use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
 
-const ROW: egui::Vec2 = egui::vec2(236.0, 22.0);
+const ROW: egui::Vec2 = egui::vec2(252.0, 22.0);
 /// Right edge of the "who plays it" column, measured from the row's right.
 const POPULATION_COLUMN: f32 = 34.0;
 
@@ -20,6 +20,7 @@ pub fn ui_empires_panel(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     roster: Res<MatchRoster>,
+    settings: Res<crate::settings::Settings>,
 ) {
     // Alone on the map there is nothing to compare.
     if roster.seats.len() < 2 {
@@ -33,8 +34,11 @@ pub fn ui_empires_panel(
     };
 
     egui::Area::new(egui::Id::new("empires_panel"))
-        // Top right, below the debug window's title bar.
-        .anchor(Align2::RIGHT_TOP, [-10.0, 46.0])
+        // Top right; below the debug window's title bar when that is shown.
+        .anchor(
+            Align2::RIGHT_TOP,
+            [-10.0, if settings.show_debug { 46.0 } else { 10.0 }],
+        )
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;

@@ -337,6 +337,9 @@ struct Turn<'a> {
     crew: BTreeMap<EntityId, u32>,
     /// Foundations ordered this turn. They are not in the view yet.
     laid: Vec<Foundation>,
+    /// Workers taken off their job this turn to build something. The view
+    /// still shows them at work.
+    reassigned: Vec<EntityId>,
 }
 
 /// A foundation ordered this turn.
@@ -371,6 +374,7 @@ fn decide(
         idle: Vec::new(),
         crew: BTreeMap::new(),
         laid: Vec::new(),
+        reassigned: Vec::new(),
     };
     // A player with no finished town center has no borders to build in and
     // nowhere to train from.
@@ -483,8 +487,8 @@ impl<'a> Turn<'a> {
             let Some(Task::Work { building, .. }) = unit.task else {
                 continue;
             };
-            // Already taken off this workplace earlier in the turn.
-            if self.crew_of(building) == 0 {
+            // Already given something to build earlier in the turn.
+            if self.reassigned.contains(&unit.id) {
                 continue;
             }
             let Some(resource) = self
@@ -508,8 +512,9 @@ impl<'a> Turn<'a> {
         }
         let (citizen, building, ..) = spare?;
         if let Some(crew) = self.crew.get_mut(&building) {
-            *crew -= 1;
+            *crew = crew.saturating_sub(1);
         }
+        self.reassigned.push(citizen);
         Some(citizen)
     }
 
@@ -582,9 +587,17 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return false;
         }
-        let Some((tile_x, tile_z)) = self.find_site(def) else {
+        let Some(site) = self.find_site(def) else {
             return false;
         };
+        self.lay_at(def, builders, site);
+        true
+    }
+
+    /// Order a foundation for `def` on a site [`Self::find_site`] returned,
+    /// and pay for it.
+    fn lay_at(&mut self, def: &'a BuildingDef, builders: Vec<EntityId>, site: (i32, i32)) {
+        let (tile_x, tile_z) = site;
         self.budget.subtract(&def.cost);
         let slots = def.work.map_or(0, |work| work.slots);
         self.laid.push(Foundation {
@@ -604,7 +617,6 @@ impl<'a> Turn<'a> {
             tile_x,
             tile_z,
         });
-        true
     }
 
     /// Walk soldiers that are standing around to their muster posts: rows of
@@ -705,13 +717,17 @@ impl<'a> Turn<'a> {
         };
         // Check everything else first: a citizen is only taken off work for
         // a building that will really be laid.
-        if !self.budget.can_afford(&def.cost) || self.find_site(def).is_none() {
+        if !self.budget.can_afford(&def.cost) {
             return false;
         }
+        let Some(site) = self.find_site(def) else {
+            return false;
+        };
         let Some(builder) = self.take_builder() else {
             return false;
         };
-        self.lay(def, vec![builder])
+        self.lay_at(def, vec![builder], site);
+        true
     }
 
     /// Spend on at most one more thing: citizens first, then a
@@ -787,9 +803,10 @@ impl<'a> Turn<'a> {
             .collect();
         let free_standing = def.placement == Placement::Anywhere;
 
+        let offsets = site_offsets();
         for town in towns {
             let (home_x, home_z) = ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
-            for (dx, dz) in site_offsets() {
+            for &(dx, dz) in &offsets {
                 if free_standing {
                     // On the grid, off the lane below the town center where
                     // units appear and soldiers muster, and clear of the
@@ -1178,6 +1195,23 @@ mod tests {
         // Nobody is idle, so the worker is taken off the camp.
         let commands = table.decide(AiDifficulty::Easy);
         assert_eq!(work_orders(&commands), vec![(worker, barracks)]);
+    }
+
+    #[test]
+    fn two_abandoned_sites_get_two_different_builders() {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let first = table.worker(farm, 0);
+        let second = table.worker(farm, 1);
+        let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
+        let library = table.building(BuildingType::Library, (-6.0, 0.0), true);
+
+        // Both farmers are needed: one citizen can't build two sites.
+        let commands = table.decide(AiDifficulty::Easy);
+        assert_eq!(
+            work_orders(&commands),
+            vec![(second, barracks), (first, library)]
+        );
     }
 
     #[test]

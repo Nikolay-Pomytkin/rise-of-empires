@@ -157,7 +157,13 @@ pub fn ui_minimap(
                 paint_map_layer(&painter, center, overlay);
             }
             if let Some(runtime) = session.runtime.as_ref() {
-                paint_borders(&painter, center, runtime.territory());
+                paint_borders(
+                    &painter,
+                    center,
+                    runtime.territory(),
+                    selection.active_player,
+                    fog.as_deref(),
+                );
             }
             if let Some(snapshot) = session.current.as_ref() {
                 paint_entities(&painter, center, snapshot, &selection, fog.as_deref());
@@ -360,12 +366,24 @@ fn paint_entities(
     }
 }
 
-/// Every player's borders, as thin team-coloured lines.
-fn paint_borders(painter: &egui::Painter, center: Pos2, territory: &shared::Territory) {
+/// Borders as thin team-coloured lines. They are drawn over the fog, so
+/// other players' borders are left out where the map is still unexplored:
+/// a rival across the sea is not given away before it is found.
+fn paint_borders(
+    painter: &egui::Painter,
+    center: Pos2,
+    territory: &shared::Territory,
+    viewer: shared::PlayerId,
+    fog: Option<&FogOfWar>,
+) {
     for (player, segments) in border_segments(territory) {
         let color = theme::team_color(Some(player));
         let stroke = Stroke::new(1.25, color);
         for [a, b] in segments {
+            let mid = (a + b) * 0.5;
+            if fog.is_some_and(|fog| !fog.shows_border(viewer, player, mid.x, mid.y)) {
+                continue;
+            }
             painter.line_segment(
                 [grid_to_minimap(center, a), grid_to_minimap(center, b)],
                 stroke,
