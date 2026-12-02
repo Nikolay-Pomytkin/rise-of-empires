@@ -79,7 +79,9 @@ Matches are played on a generated 513 × 513 tile map, chosen on the match setti
 - **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
 - **North–South**: the same, split by a channel running across the screen.
 
-The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Units walk on land only and find their way around buildings, trees, mountains and lakes (they cross farms). There are no boats yet: a unit ordered across the sea walks to the nearest shore and stops.
+The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start and with dry land 24 tiles all round, so never by a coast, lake or the map's edge.
+
+Units walk on land only and find their way around buildings, trees, mountains and lakes (they cross farms). There are no boats yet: a unit ordered across the sea walks to the nearest shore and stops.
 
 ### Economy
 

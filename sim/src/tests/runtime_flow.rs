@@ -27,7 +27,8 @@ fn run_move(seed: u64) -> (WorldSnapshot, EntityId) {
         0,
         GameCommand::Move {
             entities: vec![citizen],
-            target_x: start[0] + 10.0,
+            // West, over open ground (the start's mountain is to the east).
+            target_x: start[0] - 10.0,
             target_z: start[2],
         },
     )]);
@@ -87,12 +88,10 @@ fn move_command_changes_position() {
     // 20 Hz is about 7 tiles, minus the tick that only installs the move target.
     let start_x = sx - 3.0;
     assert!(
-        pos[0] > start_x + 6.0,
-        "expected the citizen to walk east, position {pos:?}"
+        pos[0] < start_x - 6.0,
+        "expected the citizen to walk west, position {pos:?}"
     );
-    assert!(pos[0] < start_x + 7.5, "walked too far: {pos:?}");
-    // The other citizens stand in its path; they step aside, and it may
-    // brush past them.
+    assert!(pos[0] > start_x - 7.5, "walked too far: {pos:?}");
     assert!((pos[2] - (sz + 4.0)).abs() < 0.25, "z drifted: {pos:?}");
 }
 
@@ -541,7 +540,8 @@ fn units_sent_to_one_spot_stand_apart() {
     }
     // As a group: a formation.
     assert!(
-        spread(&runtime) >= 0.6,
+        // Never closer than the spacing (less float rounding).
+        spread(&runtime) >= 0.6 - 1e-3,
         "group spacing {}",
         spread(&runtime)
     );
