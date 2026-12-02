@@ -23,11 +23,18 @@ use crate::input::SelectionState;
 use crate::render::TEAM_RGB;
 use crate::session::{computer_players, MatchRoster, SimSession};
 
-/// The server a new player is offered. Set `RISE_SERVER_URL` when building
-/// to ship a different one; without it, a server on this machine.
+/// The server a new player is offered: the hosted one in a release build,
+/// one on this machine in a development build. `RISE_SERVER_URL`, set when
+/// building, overrides both.
 pub const DEFAULT_SERVER_URL: &str = match option_env!("RISE_SERVER_URL") {
     Some(url) => url,
-    None => "ws://127.0.0.1:8080/ws",
+    None => {
+        if cfg!(debug_assertions) {
+            "ws://127.0.0.1:8080/ws"
+        } else {
+            "wss://rise-of-empires-server-production.up.railway.app/ws"
+        }
+    }
 };
 
 /// Seconds between attempts to reconnect.
@@ -152,6 +159,10 @@ impl NetClient {
 
     fn open(&mut self) {
         self.status = Status::Connecting;
+        // A `wss://` connection needs to be told which cryptography to use,
+        // once per process. An error only means it already was.
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         match ewebsock::connect(&self.url, ewebsock::Options::default()) {
             Ok(socket) => self.socket = Some(socket),
             Err(err) => self.lost(&format!("Could not connect: {err}")),
