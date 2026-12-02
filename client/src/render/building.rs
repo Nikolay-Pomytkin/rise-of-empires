@@ -11,7 +11,7 @@ use shared::{
     Occupant, OccupantKind, Placement, PlayerId, WorldSnapshot,
 };
 
-use super::{layers, team_index, ArtAssets};
+use super::{layers, ArtAssets};
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
 use crate::iso::grid_to_screen;
 use crate::session::SimSession;
@@ -197,7 +197,7 @@ pub fn update_placement_ghost(
             }) {
                 Some(art_sprite) => (
                     Sprite {
-                        image: art_sprite.image(team_index(Some(selection.active_player))),
+                        image: art_sprite.layers.base.clone(),
                         color: tint,
                         custom_size: Some(art_sprite.size),
                         ..default()

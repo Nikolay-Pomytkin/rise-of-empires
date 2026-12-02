@@ -70,13 +70,12 @@ def M():
     }
 
 
-def dirt_patch(radius_x, radius_y, seed=0, mat=None):
-    """Low organic ground patch so buildings and nodes sit into the terrain."""
+def dirt_patch(half_x, half_y, seed=0, mat=None):
+    """Low square of trodden ground under a building, exactly its footprint
+    (half sides in tiles), so it sits square on the map's grid. `seed` is
+    kept so callers stay unchanged; the patch is flat and plain."""
     m = mat or M()["dirt"]
-    patch = cylinder(1.0, 0.012, (0, 0, 0.006), m, verts=32, smooth=False)
-    patch.scale = (radius_x, radius_y, 1.0)
-    lumpy(patch, strength=0.05, size=0.5, seed=seed)
-    return patch
+    return box((2.0 * half_x, 2.0 * half_y, 0.012), (0, 0, 0.006), m)
 
 
 def portrait_ground():
@@ -263,7 +262,7 @@ def town_center():
 
 def barracks():
     m = M()
-    dirt_patch(1.75, 1.3, seed=2)
+    dirt_patch(1.5, 1.5, seed=2)
     box((2.5, 1.7, 0.2), (0, 0, 0.1), m["stone"])
     box((2.3, 1.5, 0.62), (0, 0, 0.51), m["dark_stone"])
     box((2.3, 1.5, 0.5), (0, 0, 1.07), m["wood"])
@@ -620,7 +619,7 @@ def town_center_asian():
 
 def barracks_mediterranean():
     m = M()
-    dirt_patch(1.5, 1.4, seed=33)
+    dirt_patch(1.5, 1.5, seed=33)
     box((2.6, 1.9, 0.18), (0, 0, 0.09), m["stone"])
     box((2.3, 1.5, 0.95), (0, 0.05, 0.65), m["dark_stone"])
     roof_gable(2.3, 1.5, 0.42, (0, 0.05, 1.12), m["roof_tile"], overhang=0.14)
@@ -641,7 +640,7 @@ def barracks_mediterranean():
 
 def barracks_asian():
     m = M()
-    dirt_patch(1.5, 1.4, seed=34)
+    dirt_patch(1.5, 1.5, seed=34)
     box((2.6, 1.9, 0.24), (0, 0, 0.12), m["stone"])
     box((2.2, 1.4, 0.7), (0, 0.05, 0.59), m["wood"])
     for x in (-1.1, -0.37, 0.37, 1.1):

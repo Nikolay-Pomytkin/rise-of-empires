@@ -10,6 +10,9 @@ pub mod layers {
     /// Selection rings lie on the ground, under every object.
     pub const GROUND_DECAL: f32 = 1.0;
     pub const OBJECTS: f32 = 5.0;
+    /// Silhouettes of units behind buildings, trees and peaks: above every
+    /// object, under the fog.
+    pub const SILHOUETTE: f32 = 7.0;
     /// Fog of war covers the ground and everything standing on it.
     pub const FOG: f32 = 8.0;
     /// Health bars float above everything in the world.

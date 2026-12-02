@@ -18,9 +18,13 @@ use crate::fog::{spawn_fog, teardown_fog, FogOfWar};
 use crate::game_state::{GameState, PlayerCultures};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::{self, grid_to_screen};
+use crate::overlays::{
+    silhouette_tint, sync_team_layers, team_layer_sprite, team_tint, update_silhouettes,
+    Silhouette, TeamLayer,
+};
 use crate::render::{
-    layers, spawn_terrain_chunks, team_index, team_rgb, update_fill, ArtAssets, CitizenAnim,
-    HealthBar, HealthBarArt, HealthFill, PlacementGhost, TerrainChunk,
+    layers, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim, HealthBar,
+    HealthBarArt, HealthFill, PlacementGhost, TerrainChunk,
 };
 use crate::session::SimSession;
 
@@ -38,6 +42,8 @@ pub struct SimVisual {
     pub revealed: bool,
     /// Clickable area relative to the ground point, in world px.
     pub pick: Rect,
+    /// A building, tree or mountain: units behind it show a silhouette.
+    pub occludes: bool,
 }
 
 impl SimVisual {
@@ -74,8 +80,14 @@ pub(crate) struct CitizenVisual {
     still_for: f32,
     /// Smoothed ground speed in tiles per second, for pacing the walk cycle.
     pace: f32,
-    team: usize,
     culture: Culture,
+}
+
+impl CitizenVisual {
+    /// The sheet the citizen is playing.
+    pub(crate) fn sheet<'a>(&self, art: &'a ArtAssets) -> &'a crate::render::SheetAnim {
+        art.citizen_for(self.culture).anim(self.anim)
+    }
 }
 
 /// Tint of trees a lumber camp works (or would, while placing one).
@@ -97,6 +109,8 @@ struct VisualLink {
     scaffold: Option<Entity>,
     /// Height of the health bar above the ground point, in world px.
     bar_height: f32,
+    /// A citizen's silhouette, shown when it is behind something.
+    silhouette: Option<Entity>,
 }
 
 /// Construction scaffolding in front of an unfinished building.
@@ -136,7 +150,8 @@ impl Plugin for PresentationPlugin {
             )
             .add_systems(
                 Update,
-                sync_presentation
+                (sync_presentation, sync_team_layers, update_silhouettes)
+                    .chain()
                     .after(crate::session::drive_sim)
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             );
@@ -202,6 +217,7 @@ fn teardown_match(
             With<HealthBar>,
             With<PlacementGhost>,
             With<Scaffold>,
+            With<Silhouette>,
         )>,
     >,
 ) {
@@ -438,6 +454,9 @@ pub fn sync_presentation(
             if let Some(bar) = link.bar {
                 commands.entity(bar).despawn();
             }
+            if let Some(silhouette) = link.silhouette {
+                commands.entity(silhouette).despawn();
+            }
         }
     }
 }
@@ -492,9 +511,8 @@ fn animate_citizen(
 
     let sheet = looks.anim(anim);
     let frame = (citizen.clock * sheet.fps) as usize % sheet.frames;
-    let image = sheet.image(citizen.team);
-    if sprite.image != image {
-        sprite.image = image;
+    if sprite.image != sheet.layers.base {
+        sprite.image = sheet.layers.base.clone();
     }
     let index = citizen.direction * sheet.frames + frame;
     // Only touch the atlas when the frame changes, so Bevy doesn't see the
@@ -530,8 +548,27 @@ fn spawn_visual(
     footprint_tiles: Option<u32>,
     culture: Culture,
 ) -> VisualLink {
-    let team = team_index(entity.owner);
     let mut footprint = footprint_px(entity.entity_type);
+    let tint = team_tint(entity.owner);
+    // The team layer goes on as a child, tinted with the owner's colour.
+    let with_team_layer = |commands: &mut Commands,
+                           root: Entity,
+                           sprite: &Sprite,
+                           team: &Option<Handle<Image>>,
+                           anchor: Anchor| {
+        if let Some(image) = team {
+            let layer = commands
+                .spawn((
+                    TeamLayer { tint },
+                    team_layer_sprite(sprite, image.clone(), tint),
+                    anchor,
+                    Transform::from_xyz(0.0, 0.0, 0.00001),
+                ))
+                .id();
+            commands.entity(root).add_child(layer);
+        }
+    };
+    let mut silhouette = None;
     let position = screen.extend(depth(grid));
 
     let citizen_art = art.filter(|_| entity.entity_type == EntityType::Unit(UnitType::Citizen));
@@ -542,6 +579,15 @@ fn spawn_visual(
         let sheet = looks.anim(CitizenAnim::Idle);
         let facing = 6 % looks.directions; // toward the camera
         footprint = looks.footprint;
+        let root_sprite = Sprite {
+            image: sheet.layers.base.clone(),
+            texture_atlas: Some(TextureAtlas {
+                layout: sheet.layout.clone(),
+                index: facing * sheet.frames,
+            }),
+            custom_size: Some(looks.size),
+            ..default()
+        };
         let root = commands
             .spawn((
                 SimVisual {
@@ -549,6 +595,7 @@ fn spawn_visual(
                     revealed: true,
                     // The body, not the whole frame (which has room for the axe swing).
                     pick: Rect::new(-15.0, -4.0, 15.0, 58.0),
+                    occludes: false,
                 },
                 CitizenVisual {
                     anim: CitizenAnim::Idle,
@@ -557,42 +604,71 @@ fn spawn_visual(
                     last_grid: grid,
                     still_for: 1.0,
                     pace: 0.0,
-                    team,
                     culture,
                 },
-                Sprite {
-                    image: sheet.image(team),
-                    texture_atlas: Some(TextureAtlas {
-                        layout: sheet.layout.clone(),
-                        index: facing * sheet.frames,
-                    }),
-                    custom_size: Some(looks.size),
-                    ..default()
-                },
+                root_sprite.clone(),
                 looks.anchor,
                 Transform::from_translation(position),
             ))
             .id();
+        with_team_layer(
+            commands,
+            root,
+            &root_sprite,
+            &sheet.layers.team,
+            looks.anchor,
+        );
+        if let Some(image) = sheet.layers.silhouette.clone() {
+            silhouette = Some(
+                commands
+                    .spawn((
+                        Silhouette {
+                            unit: root,
+                            tint: silhouette_tint(entity.owner),
+                        },
+                        Sprite {
+                            image,
+                            ..root_sprite.clone()
+                        },
+                        looks.anchor,
+                        Transform::from_translation(position.truncate().extend(layers::SILHOUETTE)),
+                        Visibility::Hidden,
+                    ))
+                    .id(),
+            );
+        }
         (root, 58.0)
     } else if let Some(sprite) = static_art {
         let top = sprite.top();
         footprint = sprite.footprint;
+        let root_sprite = Sprite {
+            image: sprite.layers.base.clone(),
+            custom_size: Some(sprite.size),
+            ..default()
+        };
         let root = commands
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
                     revealed: true,
                     pick: sprite_pick_rect(sprite.size, sprite.anchor),
+                    occludes: matches!(
+                        entity.entity_type,
+                        EntityType::Building(_) | EntityType::ResourceNode(_)
+                    ),
                 },
-                Sprite {
-                    image: sprite.image(team),
-                    custom_size: Some(sprite.size),
-                    ..default()
-                },
+                root_sprite.clone(),
                 sprite.anchor,
                 Transform::from_translation(position),
             ))
             .id();
+        with_team_layer(
+            commands,
+            root,
+            &root_sprite,
+            &sprite.layers.team,
+            sprite.anchor,
+        );
         (root, top)
     } else {
         // No art yet (soldiers): a team-coloured placeholder block.
@@ -603,6 +679,7 @@ fn spawn_visual(
                     sim_id: entity.id,
                     revealed: true,
                     pick: sprite_pick_rect(size, Anchor::BOTTOM_CENTER),
+                    occludes: false,
                 },
                 Sprite {
                     color: placeholder_color(entity.owner),
@@ -618,7 +695,7 @@ fn spawn_visual(
 
     let ring_sprite = match art.and_then(|art| art.sprite("selection_ring")) {
         Some(ring) => Sprite {
-            image: ring.image(0),
+            image: ring.layers.base.clone(),
             color: Color::srgba(0.98, 0.86, 0.5, 0.95),
             custom_size: Some(Vec2::new(footprint, footprint * 0.5)),
             ..default()
@@ -658,7 +735,7 @@ fn spawn_visual(
                 .spawn((
                     Scaffold,
                     Sprite {
-                        image: sprite.image(0),
+                        image: sprite.layers.base.clone(),
                         custom_size: Some(sprite.size),
                         ..default()
                     },
@@ -679,6 +756,7 @@ fn spawn_visual(
         bar,
         scaffold,
         bar_height,
+        silhouette,
     }
 }
 

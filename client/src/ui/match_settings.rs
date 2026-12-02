@@ -12,10 +12,12 @@ use shared::{AiDifficulty, GameMap, MapKind, Terrain, MAX_AI_OPPONENTS};
 
 use super::theme::{self, palette};
 use crate::game_state::{GameSetupData, GameState, SetupState};
+use crate::render::{match_colors, TEAM_NAMES, TEAM_RGB};
 use sim::EmpireData;
 
 const CHIP_SIZE: egui::Vec2 = egui::vec2(54.0, 54.0);
 const CHIP_GAP: f32 = 10.0;
+const SWATCH_SIZE: egui::Vec2 = egui::vec2(46.0, 46.0);
 const CARD_SIZE: egui::Vec2 = egui::vec2(210.0, 118.0);
 const CARD_GAP: f32 = 20.0;
 const MAP_CARD_SIZE: egui::Vec2 = egui::vec2(210.0, 196.0);
@@ -60,6 +62,7 @@ pub fn ui_match_settings(
             |empire| format!("the {}", empire.name),
         );
 
+    let screen_height = ctx.screen_rect().height();
     let window = egui::Window::new("Choose Your Rivals")
         .collapsible(false)
         .resizable(false)
@@ -74,64 +77,18 @@ pub fn ui_match_settings(
                     "Choose Your Rivals",
                     &format!("Who stands against {empire}, and where?"),
                 );
-                ui.add_space(24.0);
+                ui.add_space(18.0);
 
-                section_label(ui, "Map");
-                ui.add_space(12.0);
-                let players = setup_data.ai_opponents.min(MAX_AI_OPPONENTS) + 1;
-                centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
-                    for kind in MapKind::CHOICES {
-                        let preview = preview_texture(ui.ctx(), &mut previews, kind, players);
-                        let selected = setup_data.map == kind;
-                        if map_card(ui, kind, &preview, selected).clicked() {
-                            setup_data.map = kind;
-                        }
-                    }
-                });
-                ui.add_space(24.0);
+                // The choices scroll when the window is short; the heading
+                // and the buttons stay put.
+                egui::ScrollArea::vertical()
+                    .max_height((screen_height - 250.0).max(160.0))
+                    .show(ui, |ui| {
+                        ui.set_width(CONTENT_WIDTH);
+                        choices(ui, &mut setup_data, &mut previews);
+                    });
 
-                section_label(ui, "Computer Opponents");
-                ui.add_space(12.0);
-                let chips = f32::from(MAX_AI_OPPONENTS + 1);
-                centred_row(
-                    ui,
-                    chips * CHIP_SIZE.x + (chips - 1.0) * CHIP_GAP,
-                    CHIP_GAP,
-                    |ui| {
-                        for count in 0..=MAX_AI_OPPONENTS {
-                            let selected = setup_data.ai_opponents == count;
-                            if count_chip(ui, count, selected).clicked() {
-                                setup_data.ai_opponents = count;
-                            }
-                        }
-                    },
-                );
-                ui.add_space(10.0);
-                caption(ui, &opponents_caption(setup_data.ai_opponents));
-                ui.add_space(24.0);
-
-                section_label(ui, "Difficulty");
-                ui.add_space(12.0);
-                let has_opponents = setup_data.ai_opponents > 0;
-                centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
-                    for difficulty in AiDifficulty::ALL {
-                        let selected = setup_data.difficulty == difficulty;
-                        if difficulty_card(ui, difficulty, selected, has_opponents).clicked() {
-                            setup_data.difficulty = difficulty;
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                caption(
-                    ui,
-                    if has_opponents {
-                        "Every opponent plays at this level, by the same rules as you"
-                    } else {
-                        "Difficulty applies once there is an opponent to face"
-                    },
-                );
-
-                ui.add_space(30.0);
+                ui.add_space(20.0);
                 ui.horizontal(|ui| {
                     if theme::atlas_button(ui, "Back", vec2(140.0, 42.0), true).clicked() {
                         next_setup_state.set(SetupState::LeaderSelect);
@@ -155,6 +112,107 @@ pub fn ui_match_settings(
             window.response.rect,
         );
     }
+}
+
+/// Everything to choose: colour, map, opponents and difficulty.
+fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Previews) {
+    ui.vertical_centered(|ui| {
+        section_label(ui, "Your Colour");
+        ui.add_space(10.0);
+        let swatches = TEAM_RGB.len() as f32;
+        centred_row(
+            ui,
+            swatches * SWATCH_SIZE.x + (swatches - 1.0) * CHIP_GAP,
+            CHIP_GAP,
+            |ui| {
+                for color in 0..TEAM_RGB.len() as u8 {
+                    if color_swatch(ui, color, setup_data.color == color).clicked() {
+                        setup_data.color = color;
+                    }
+                }
+            },
+        );
+        ui.add_space(22.0);
+
+        section_label(ui, "Map");
+        ui.add_space(12.0);
+        let players = setup_data.ai_opponents.min(MAX_AI_OPPONENTS) + 1;
+        let colors = match_colors(setup_data.color);
+        centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
+            for kind in MapKind::CHOICES {
+                let preview = preview_texture(ui.ctx(), previews, kind, players);
+                let selected = setup_data.map == kind;
+                if map_card(ui, kind, &preview, &colors, selected).clicked() {
+                    setup_data.map = kind;
+                }
+            }
+        });
+        ui.add_space(22.0);
+
+        section_label(ui, "Computer Opponents");
+        ui.add_space(12.0);
+        let chips = f32::from(MAX_AI_OPPONENTS + 1);
+        centred_row(
+            ui,
+            chips * CHIP_SIZE.x + (chips - 1.0) * CHIP_GAP,
+            CHIP_GAP,
+            |ui| {
+                for count in 0..=MAX_AI_OPPONENTS {
+                    let selected = setup_data.ai_opponents == count;
+                    if count_chip(ui, count, selected).clicked() {
+                        setup_data.ai_opponents = count;
+                    }
+                }
+            },
+        );
+        ui.add_space(10.0);
+        caption(ui, &opponents_caption(setup_data.ai_opponents));
+        ui.add_space(22.0);
+
+        section_label(ui, "Difficulty");
+        ui.add_space(12.0);
+        let has_opponents = setup_data.ai_opponents > 0;
+        centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
+            for difficulty in AiDifficulty::ALL {
+                let selected = setup_data.difficulty == difficulty;
+                if difficulty_card(ui, difficulty, selected, has_opponents).clicked() {
+                    setup_data.difficulty = difficulty;
+                }
+            }
+        });
+        ui.add_space(10.0);
+        caption(
+            ui,
+            if has_opponents {
+                "Every opponent plays at this level, by the same rules as you"
+            } else {
+                "Difficulty applies once there is an opponent to face"
+            },
+        );
+        ui.add_space(6.0);
+    });
+}
+
+/// A swatch of one team colour; the chosen one is ringed in gold.
+fn color_swatch(ui: &mut egui::Ui, color: u8, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(SWATCH_SIZE, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        theme::paint_card(painter, rect, response.hovered(), selected);
+        let [r, g, b] = TEAM_RGB[usize::from(color)];
+        let fill = egui::Color32::from_rgb(r, g, b);
+        let swatch = rect.shrink(9.0);
+        painter.rect_filled(swatch, 3.0, fill);
+        painter.rect_stroke(
+            swatch,
+            3.0,
+            egui::Stroke::new(1.0, palette::INK_DEEP),
+            egui::StrokeKind::Outside,
+        );
+    }
+    response
+        .on_hover_text(TEAM_NAMES[usize::from(color)])
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// What the chosen number of opponents means, in a sentence.
@@ -277,6 +335,7 @@ fn map_card(
     ui: &mut egui::Ui,
     kind: MapKind,
     (texture, starts, half): &Preview,
+    colors: &[u8; 8],
     selected: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(MAP_CARD_SIZE, egui::Sense::click());
@@ -327,13 +386,13 @@ fn map_card(
             corners.to_vec(),
             egui::Stroke::new(1.0, palette::GOLD_DIM),
         ));
-        // Starts, in team colours: you are player 1.
+        // Starts, in the colours the players will wear: you are player 1.
         let scale = radius / (2.0 * half);
         for (i, (x, z)) in starts.iter().enumerate() {
             let at = centre + vec2((x - z) * scale, -(x + z) * scale);
-            let player = shared::PlayerId(i as u8 + 1);
+            let [r, g, b] = TEAM_RGB[usize::from(colors[i.min(colors.len() - 1)])];
             theme::paint_diamond(painter, at, 4.5, palette::INK_DEEP);
-            theme::paint_diamond(painter, at, 3.2, theme::team_color(Some(player)));
+            theme::paint_diamond(painter, at, 3.2, egui::Color32::from_rgb(r, g, b));
         }
 
         let text_color = palette::PARCHMENT_DIM;

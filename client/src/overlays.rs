@@ -1,0 +1,281 @@
+//! Sprite layers drawn over the snapshot visuals:
+//!
+//! - **Team layers**: art in a player's colour is a base image plus a grey
+//!   team layer, drawn as a child sprite tinted with the owner's colour. Any
+//!   colour works without baking a sprite per colour.
+//! - **Silhouettes**: a citizen hidden behind a building, tree or mountain
+//!   peak is drawn again on top as a flat cut-out in its owner's colour (a
+//!   light fill with a dark rim), so it can still be seen and picked out.
+//!
+//! Presentation only.
+
+use bevy::prelude::*;
+use bevy::sprite::Anchor;
+use shared::PlayerId;
+
+use crate::presentation::{CitizenVisual, SimVisual};
+use crate::render::{layers, team_rgb, ArtAssets};
+
+/// The team layer of a sprite: a child of its root, tinted `tint`.
+#[derive(Component)]
+pub struct TeamLayer {
+    pub tint: Color,
+}
+
+/// A citizen's silhouette, a separate sprite drawn above every object.
+#[derive(Component)]
+pub struct Silhouette {
+    pub unit: Entity,
+    pub tint: Color,
+}
+
+/// Points on a citizen's body, relative to its ground point in world px,
+/// checked against what stands in front of it: head, chest, middle, sides,
+/// knees.
+const BODY_POINTS: [Vec2; 6] = [
+    Vec2::new(0.0, 50.0),
+    Vec2::new(0.0, 36.0),
+    Vec2::new(0.0, 22.0),
+    Vec2::new(-8.0, 28.0),
+    Vec2::new(8.0, 28.0),
+    Vec2::new(0.0, 8.0),
+];
+/// How many of them must be covered for the silhouette to show.
+const HIDDEN_POINTS: usize = 2;
+
+/// The tint for an owner's team layer. The layer stores shading divided by
+/// 1.3 (so it fits in a texture), which this multiplies back.
+pub fn team_tint(owner: Option<PlayerId>) -> Color {
+    let [r, g, b] = team_rgb(owner);
+    let linear = Color::srgb_u8(r, g, b).to_linear();
+    Color::LinearRgba(LinearRgba::new(
+        linear.red * 1.3,
+        linear.green * 1.3,
+        linear.blue * 1.3,
+        1.0,
+    ))
+}
+
+/// The tint for an owner's silhouette: their colour, lightened. The
+/// silhouette image darkens its rim.
+pub fn silhouette_tint(owner: Option<PlayerId>) -> Color {
+    let [r, g, b] = team_rgb(owner);
+    let light = |c: u8| c as f32 / 255.0 * 0.7 + 0.3;
+    Color::srgb(light(r), light(g), light(b))
+}
+
+/// The team layer sprite for a root sprite: same size and frame.
+pub fn team_layer_sprite(root: &Sprite, image: Handle<Image>, tint: Color) -> Sprite {
+    Sprite {
+        image,
+        color: tint,
+        custom_size: root.custom_size,
+        texture_atlas: root.texture_atlas.clone(),
+        ..default()
+    }
+}
+
+#[allow(clippy::type_complexity)]
+/// Keep team layers on their root's frame (citizens animate) and fade
+/// (unfinished buildings are drawn translucent).
+pub fn sync_team_layers(
+    art: Option<Res<ArtAssets>>,
+    roots: Query<(&Sprite, Option<&CitizenVisual>), (With<SimVisual>, Without<TeamLayer>)>,
+    mut team_layers: Query<(&ChildOf, &TeamLayer, &mut Sprite), Without<SimVisual>>,
+) {
+    for (parent, team, mut sprite) in &mut team_layers {
+        let Ok((root, citizen)) = roots.get(parent.parent()) else {
+            continue;
+        };
+        if let (Some(citizen), Some(art)) = (citizen, art.as_deref()) {
+            if let Some(image) = citizen.sheet(art).layers.team.as_ref() {
+                if sprite.image != *image {
+                    sprite.image = image.clone();
+                }
+            }
+        }
+        if sprite.texture_atlas != root.texture_atlas {
+            sprite.texture_atlas = root.texture_atlas.clone();
+        }
+        let tint = team.tint.with_alpha(root.color.alpha());
+        if sprite.color != tint {
+            sprite.color = tint;
+        }
+    }
+}
+
+/// Something that can hide a unit: where its sprite is drawn, and its image
+/// to test for opaque pixels.
+struct Blocker {
+    rect: Rect,
+    depth: f32,
+    image: Handle<Image>,
+    /// Sprite size in world px and its anchor's position in the sprite
+    /// (-0.5..0.5, y up).
+    size: Vec2,
+    anchor: Vec2,
+    at: Vec2,
+}
+
+impl Blocker {
+    /// Whether the sprite is opaque at world point `p`.
+    fn covers(&self, images: &Assets<Image>, p: Vec2) -> bool {
+        if !self.rect.contains(p) {
+            return false;
+        }
+        let Some(image) = images.get(&self.image) else {
+            return false;
+        };
+        let n = (p - self.at) / self.size + self.anchor;
+        let uv = Vec2::new(n.x + 0.5, 0.5 - n.y);
+        opaque_at(image, uv)
+    }
+}
+
+/// Whether `image` is mostly opaque at `uv` (0..1, from the top left).
+fn opaque_at(image: &Image, uv: Vec2) -> bool {
+    let Some(data) = image.data.as_ref() else {
+        return false;
+    };
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    if w == 0 || h == 0 || !(0.0..1.0).contains(&uv.x) || !(0.0..1.0).contains(&uv.y) {
+        return false;
+    }
+    let (x, y) = ((uv.x * w as f32) as usize, (uv.y * h as f32) as usize);
+    // Four bytes a pixel (RGBA8); alpha last.
+    data.get((y * w + x) * 4 + 3)
+        .is_some_and(|&alpha| alpha > 128)
+}
+
+/// Show a citizen's silhouette, above everything, while a building, tree or
+/// peak in front of it hides part of its body.
+#[allow(clippy::type_complexity)]
+pub fn update_silhouettes(
+    art: Option<Res<ArtAssets>>,
+    images: Res<Assets<Image>>,
+    units: Query<
+        (&SimVisual, &Transform, &Sprite, &CitizenVisual, &Visibility),
+        Without<Silhouette>,
+    >,
+    occluders: Query<
+        (&SimVisual, &Transform, &Sprite, &Anchor),
+        (Without<CitizenVisual>, Without<Silhouette>),
+    >,
+    mut silhouettes: Query<(&Silhouette, &mut Transform, &mut Sprite, &mut Visibility)>,
+) {
+    let Some(art) = art else {
+        return;
+    };
+    let blockers: Vec<Blocker> = occluders
+        .iter()
+        .filter(|(visual, ..)| visual.occludes && visual.revealed)
+        .filter_map(|(visual, transform, sprite, anchor)| {
+            let at = transform.translation;
+            Some(Blocker {
+                rect: shift(visual.pick, at.truncate()),
+                depth: at.z,
+                image: sprite.image.clone(),
+                size: sprite.custom_size?,
+                anchor: anchor.as_vec(),
+                at: at.truncate(),
+            })
+        })
+        .collect();
+
+    for (silhouette, mut transform, mut sprite, mut visibility) in &mut silhouettes {
+        let Ok((visual, unit_transform, unit_sprite, citizen, unit_visibility)) =
+            units.get(silhouette.unit)
+        else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        let at = unit_transform.translation;
+        let shown = visual.revealed
+            && *unit_visibility != Visibility::Hidden
+            && hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
+        visibility.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if !shown {
+            continue;
+        }
+        transform.translation = at.truncate().extend(layers::SILHOUETTE);
+        let sheet = citizen.sheet(&art);
+        if let Some(image) = sheet.layers.silhouette.as_ref() {
+            if sprite.image != *image {
+                sprite.image = image.clone();
+            }
+        }
+        if sprite.texture_atlas != unit_sprite.texture_atlas {
+            sprite.texture_atlas = unit_sprite.texture_atlas.clone();
+        }
+        if sprite.color != silhouette.tint {
+            sprite.color = silhouette.tint;
+        }
+    }
+}
+
+fn shift(rect: Rect, by: Vec2) -> Rect {
+    Rect::from_corners(rect.min + by, rect.max + by)
+}
+
+/// How many of a unit's body points (unit at `at`) something in front of it
+/// (a higher z, nearer the camera) covers with opaque pixels.
+fn hidden_points(at: Vec3, blockers: &[Blocker], images: &Assets<Image>) -> usize {
+    let ground = at.truncate();
+    let near: Vec<&Blocker> = blockers
+        .iter()
+        .filter(|b| b.depth > at.z)
+        .filter(|b| {
+            let body = Rect::from_corners(
+                ground + Vec2::new(-10.0, 0.0),
+                ground + Vec2::new(10.0, 56.0),
+            );
+            !b.rect.intersect(body).is_empty()
+        })
+        .collect();
+    BODY_POINTS
+        .iter()
+        .filter(|&&offset| near.iter().any(|b| b.covers(images, ground + offset)))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opaque_pixels_hide_and_clear_ones_dont() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+        // A 2x1 image: left pixel opaque, right clear.
+        let image = Image::new(
+            Extent3d {
+                width: 2,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            vec![255, 255, 255, 255, 0, 0, 0, 0],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD,
+        );
+        assert!(opaque_at(&image, Vec2::new(0.25, 0.5)));
+        assert!(!opaque_at(&image, Vec2::new(0.75, 0.5)));
+        assert!(!opaque_at(&image, Vec2::new(1.5, 0.5)));
+    }
+
+    #[test]
+    fn tints_follow_the_owners_colour() {
+        let player = Some(PlayerId::PLAYER_1);
+        let silhouette = silhouette_tint(player).to_srgba();
+        let [r, g, b] = team_rgb(player);
+        // Lighter than the team colour, never darker.
+        assert!(silhouette.red >= r as f32 / 255.0);
+        assert!(silhouette.green >= g as f32 / 255.0);
+        assert!(silhouette.blue >= b as f32 / 255.0);
+        assert_ne!(team_tint(player), team_tint(Some(PlayerId(2))));
+    }
+}

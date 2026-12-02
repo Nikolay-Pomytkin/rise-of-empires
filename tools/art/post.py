@@ -28,10 +28,17 @@ TILE_W, TILE_H = 64, 32
 PX_PER_UNIT = (TILE_W / 2) / math.cos(math.radians(45))
 
 # Player colours; index matches PlayerId order in the client.
-TEAMS = {
-    "blue": (0.3, 0.46, 0.78),
-    "red": (0.78, 0.3, 0.24),
-}
+# Art in a player's colour is written in layers the game composes: the base
+# (team parts painted a neutral grey) and a team layer the game tints with
+# the player's colour at runtime, so any colour works without a sprite per
+# colour. The team layer is grey shading, divided by TEAM_SHADE_MAX so it
+# fits in a texture; the game multiplies it back. Citizens also get a
+# silhouette: a flat light cut-out with a dark rim, tinted and drawn when
+# the citizen is behind a building, tree or mountain.
+TEAM_NEUTRAL = (0.55, 0.55, 0.58)
+TEAM_SHADE_MAX = 1.3
+SILHOUETTE_FILL = 0.45  # fill opacity
+SILHOUETTE_RIM = 0.35  # rim brightness (the tint is darkened to this)
 
 # Per-asset settings: output folder, Kuwahara radius (render pixels), ground
 # shadow radius in tiles (0 = none), and ground radius in tiles. The ground
@@ -220,6 +227,32 @@ def tint(img, mask, color):
     return out
 
 
+def team_layer(img, mask):
+    """The team layer: the shading `tint` would colour, as grey over
+    TEAM_SHADE_MAX, where the mask is (premultiplied)."""
+    alpha = img[..., 3:4]
+    straight = np.where(alpha > 1e-4, img[..., :3] / np.maximum(alpha, 1e-4), 0)
+    lum = luminance(straight)[..., None]
+    shade = np.clip((lum - 0.62) * 1.6 + 1.0, 0.35, 1.3) / TEAM_SHADE_MAX
+    cover = mask[..., None] * alpha
+    out = np.zeros_like(img)
+    out[..., :3] = shade * cover
+    out[..., 3:4] = cover
+    return out
+
+
+def silhouette(alpha, rim_radius=2):
+    """A flat cut-out of `alpha`: a light fill and a dark rim around it
+    (premultiplied)."""
+    rim = np.clip(dilate(alpha, rim_radius) - alpha, 0, 1)
+    fill = alpha * SILHOUETTE_FILL
+    a = rim + fill * (1 - rim)
+    out = np.zeros(alpha.shape + (4,))
+    out[..., :3] = (SILHOUETTE_RIM * rim + 1.0 * fill * (1 - rim))[..., None]
+    out[..., 3] = a
+    return out
+
+
 def downsample(img, factor):
     if factor == 1:
         return img
@@ -274,25 +307,25 @@ def alpha_bbox(alpha, threshold=0.01):
 # -----------------------------------------------------------------------------
 
 
-def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team):
-    """Filter one render. Returns {team_name or None: image} at final scale."""
+def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_cut=False):
+    """Filter one render. Returns {layer or None: image} at final scale:
+    `base` and `team` for team-coloured art (plus `silhouette` if
+    `outline_cut`), or None for plain art."""
     color = load(os.path.join(raw_dir, stem + ".png"))
-    variants = {}
-    if team:
-        # Straight (not premultiplied) so edge pixels keep their full team weight.
-        mask = load(os.path.join(raw_dir, stem + "_mask.png"), premultiply=False)[..., 0]
-        for name, rgb in TEAMS.items():
-            variants[name] = tint(color, mask, rgb)
-    else:
-        variants[None] = color
-
-    out = {}
-    for name, img in variants.items():
-        img = grade(kuwahara(img, radius))
-        img = downsample(img, ss)
+    if not team:
+        img = downsample(grade(kuwahara(color, radius)), ss)
         if shadow_r > 0:
             img = over(img, shadow(img.shape, anchor, shadow_r, density))
-        out[name] = outline(img)
+        return {None: outline(img)}
+    # Straight (not premultiplied) so edge pixels keep their full team weight.
+    mask = load(os.path.join(raw_dir, stem + "_mask.png"), premultiply=False)[..., 0]
+    base = downsample(grade(kuwahara(tint(color, mask, TEAM_NEUTRAL), radius)), ss)
+    out = {"team": downsample(kuwahara(team_layer(color, mask), radius), ss)}
+    if outline_cut:
+        out["silhouette"] = silhouette(base[..., 3])
+    if shadow_r > 0:
+        base = over(base, shadow(base.shape, anchor, shadow_r, density))
+    out["base"] = outline(base)
     return out
 
 
@@ -327,10 +360,10 @@ def main():
         info = meta[name]
         images = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"])
         box, anchor = crop(list(images.values()), info["anchor"])
-        for team, img in images.items():
-            suffix = f"_{team}" if team else ""
+        for layer, img in images.items():
+            suffix = f"_{layer}" if layer else ""
             save(img[box[1] : box[3], box[0] : box[2]], os.path.join(ASSETS, "sprites", folder, f"{name}{suffix}.png"))
-        path = f"sprites/{folder}/{name}" + ("_{team}" if info["team"] else "") + ".png"
+        path = f"sprites/{folder}/{name}" + ("_{layer}" if info["team"] else "") + ".png"
         size = (box[2] - box[0], box[3] - box[1])
         manifest_sprites.append((name, path, size, anchor, ring_width(ground, density)))
         print(f"[post] {name}: {size[0]}x{size[1]}")
@@ -350,7 +383,8 @@ def main():
 
 def citizen_sheets(raw, key, info, ss, density):
     """Pack one citizen look's frames (`raw/<key>/`) into per-animation,
-    per-team sheets named `<key>_<anim>_<team>.png`."""
+    per-layer sheets named `<key>_<anim>_<layer>.png` (base, team and
+    silhouette)."""
     # How much render_all.py shrank the model; the shadow and ring follow.
     scale = info.get("scale", 1.0)
     frames = {}  # (anim, dir, frame) -> {team: img}
@@ -358,21 +392,23 @@ def citizen_sheets(raw, key, info, ss, density):
         for d in range(info["directions"]):
             for f in range(count):
                 stem = os.path.join(key, f"{anim}_{d}_{f}")
-                frames[(anim, d, f)] = process(raw, stem, ss, density, CITIZEN_KUWAHARA, CITIZEN_SHADOW * scale, info["anchor"], True)
+                frames[(anim, d, f)] = process(
+                    raw, stem, ss, density, CITIZEN_KUWAHARA, CITIZEN_SHADOW * scale, info["anchor"], True, outline_cut=True
+                )
     all_imgs = [img for per_team in frames.values() for img in per_team.values()]
     box, anchor = crop(all_imgs, info["anchor"])
     fw, fh = box[2] - box[0], box[3] - box[1]
     for anim, count in info["animations"].items():
-        for team in TEAMS:
+        for layer in ("base", "team", "silhouette"):
             sheet = np.zeros((fh * info["directions"], fw * count, 4))
             for d in range(info["directions"]):
                 for f in range(count):
-                    img = frames[(anim, d, f)][team][box[1] : box[3], box[0] : box[2]]
+                    img = frames[(anim, d, f)][layer][box[1] : box[3], box[0] : box[2]]
                     sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = finalize(img)
-            write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"{key}_{anim}_{team}.png"))
+            write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"{key}_{anim}_{layer}.png"))
     print(f"[post] {key}: frame {fw}x{fh}")
     return {
-        "sheet": f"sprites/units/{key}_{{anim}}_{{team}}.png",
+        "sheet": f"sprites/units/{key}_{{anim}}_{{layer}}.png",
         "frame": (fw, fh),
         "anchor": anchor,
         "footprint": ring_width(CITIZEN_GROUND * scale, density),
@@ -568,7 +604,7 @@ def portrait_images(raw, info, ss):
 
         if subject["team"]:
             mask = load(stem + "_mask.png", premultiply=False)[..., 0]
-            variants = {team: tint(color, mask, rgb) for team, rgb in TEAMS.items()}
+            variants = {"base": tint(color, mask, TEAM_NEUTRAL), "team": team_layer(color, mask)}
         else:
             variants = {None: color}
 
@@ -577,13 +613,16 @@ def portrait_images(raw, info, ss):
         d = np.hypot((xs + 0.5) / w - 0.5, (ys + 0.5) / h - 0.5) / 0.7071
         vignette = (1.0 - 0.45 * np.clip(d - 0.35, 0, 1) ** 1.4)[..., None]
 
-        for team, img in variants.items():
-            img = grade(kuwahara(over(img, sky), 3))
-            img = downsample(img, ss)
+        for layer, img in variants.items():
+            if layer == "team":
+                # Over nothing: the game draws it over the base.
+                img = downsample(kuwahara(img, 3), ss)
+            else:
+                img = downsample(grade(kuwahara(over(img, sky), 3)), ss)
             img[..., :3] *= downsample(np.repeat(vignette, 4, axis=2), ss)[..., :3]
-            suffix = f"_{team}" if team else ""
+            suffix = f"_{layer}" if layer else ""
             save(img, os.path.join(ASSETS, "sprites", "portraits", f"{name}{suffix}.png"))
-        paths[name] = f"sprites/portraits/{name}" + ("_{team}" if subject["team"] else "") + ".png"
+        paths[name] = f"sprites/portraits/{name}" + ("_{layer}" if subject["team"] else "") + ".png"
         print(f"[post] portrait {name}")
     return paths
 
@@ -592,6 +631,7 @@ def citizen_block(citizen, indent):
     pad = " " * indent
     lines = [
         f"{pad}sheet: {ron_str(citizen['sheet'])},",
+        f"{pad}silhouette: true,",
         f"{pad}frame: ({citizen['frame'][0]}, {citizen['frame'][1]}),",
         f"{pad}anchor: ({citizen['anchor'][0]:.2f}, {citizen['anchor'][1]:.2f}),",
         f"{pad}footprint: {citizen['footprint']:.1f},",
@@ -609,9 +649,10 @@ def write_manifest(density, sprites, citizen, variants, terrain, portraits):
         "// Generated by tools/art/post.py. Do not edit by hand.",
         "// Sizes and anchors are in texture pixels; divide by `density` for world pixels.",
         "// Anchors are measured from the left and from the bottom of the image.",
+        "// `{layer}` in a path: `base`, and `team` (tinted with the player's colour at",
+        "// runtime); citizen sheets also have a `silhouette`.",
         "(",
         f"    density: {density:.1f},",
-        f"    teams: [{', '.join(ron_str(t) for t in TEAMS)}],",
         "    sprites: {",
     ]
     for name, path, size, anchor, footprint in sprites:

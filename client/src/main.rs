@@ -15,6 +15,7 @@ mod fog;
 mod game_state;
 mod input;
 mod iso;
+mod overlays;
 mod presentation;
 mod render;
 mod save_load;

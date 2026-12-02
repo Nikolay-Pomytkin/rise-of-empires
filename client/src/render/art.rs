@@ -5,6 +5,7 @@
 //! load through Bevy's asset server so the browser fetches them over HTTP.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
@@ -32,6 +33,10 @@ struct AnimDef {
 #[derive(Deserialize)]
 struct CitizenDef {
     sheet: String,
+    /// Whether each sheet has a `silhouette` layer (drawn when the citizen
+    /// is behind something).
+    #[serde(default)]
+    silhouette: bool,
     frame: (u32, u32),
     anchor: (f32, f32),
     footprint: f32,
@@ -50,21 +55,34 @@ struct TerrainDef {
 #[derive(Deserialize)]
 struct Manifest {
     density: f32,
-    teams: Vec<String>,
     sprites: HashMap<String, SpriteDef>,
     citizen: CitizenDef,
     /// Citizen looks for the other cultures, by `Culture::key`.
     #[serde(default)]
     citizens: HashMap<String, CitizenDef>,
     terrain: TerrainDef,
-    /// HUD portrait per subject; `{team}` in a path means one image per team.
+    /// HUD portrait per subject; `{layer}` in a path means a base image and
+    /// a team layer.
     #[serde(default)]
     portraits: HashMap<String, String>,
 }
 
-/// One static sprite: one image per team (or a single shared image).
+/// An image, and for art in a player's colour, a team layer to draw over it
+/// tinted with that colour: grey shading where the team colour goes,
+/// transparent elsewhere. A `{layer}` in a manifest path names the files
+/// (`_base`, `_team`, and for citizens `_silhouette`).
+#[derive(Clone)]
+pub struct Layered {
+    pub base: Handle<Image>,
+    pub team: Option<Handle<Image>>,
+    /// A flat cut-out of the image, light inside with a dark rim, tinted
+    /// with the owner's colour to show a unit behind a building or tree.
+    pub silhouette: Option<Handle<Image>>,
+}
+
+/// One static sprite.
 pub struct ArtSprite {
-    images: Vec<Handle<Image>>,
+    pub layers: Layered,
     /// Size in world pixels.
     pub size: Vec2,
     pub anchor: Anchor,
@@ -73,10 +91,6 @@ pub struct ArtSprite {
 }
 
 impl ArtSprite {
-    pub fn image(&self, team: usize) -> Handle<Image> {
-        self.images[team.min(self.images.len() - 1)].clone()
-    }
-
     /// Height of the image above its ground anchor, in world pixels.
     pub fn top(&self) -> f32 {
         self.size.y * (0.5 - self.anchor.0.y)
@@ -104,16 +118,10 @@ impl CitizenAnim {
 }
 
 pub struct SheetAnim {
-    images: Vec<Handle<Image>>,
+    pub layers: Layered,
     pub layout: Handle<TextureAtlasLayout>,
     pub frames: usize,
     pub fps: f32,
-}
-
-impl SheetAnim {
-    pub fn image(&self, team: usize) -> Handle<Image> {
-        self.images[team.min(self.images.len() - 1)].clone()
-    }
 }
 
 pub struct CitizenArt {
@@ -177,7 +185,7 @@ pub struct ArtAssets {
     pub citizen: CitizenArt,
     citizen_variants: HashMap<Culture, CitizenArt>,
     pub terrain: TerrainArt,
-    portraits: HashMap<String, Vec<Handle<Image>>>,
+    portraits: HashMap<String, Layered>,
 }
 
 impl ArtAssets {
@@ -224,13 +232,9 @@ impl ArtAssets {
             .get(&format!("scaffold_{}", footprint.clamp(2, 4)))
     }
 
-    /// HUD portrait for an entity, in its owner's team colour, if one exists.
-    pub fn portrait(
-        &self,
-        kind: EntityType,
-        owner: Option<PlayerId>,
-        culture: Culture,
-    ) -> Option<Handle<Image>> {
+    /// HUD portrait for an entity, if one exists: draw its base, then its
+    /// team layer (if any) tinted with the owner's colour.
+    pub fn portrait(&self, kind: EntityType, culture: Culture) -> Option<Layered> {
         let name = match kind {
             EntityType::Unit(shared::UnitType::Citizen) => "citizen",
             EntityType::Unit(_) => return None,
@@ -239,20 +243,17 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Stone) => "mountain",
             EntityType::ResourceNode(ResourceType::Food) => return None,
         };
-        let images = self
-            .portraits
+        self.portraits
             .get(&cultured(name, culture))
-            .or_else(|| self.portraits.get(name))?;
-        let team = team_index(owner).min(images.len().checked_sub(1)?);
-        Some(images[team].clone())
+            .or_else(|| self.portraits.get(name))
+            .cloned()
     }
 
     /// A leader's portrait (`leader_<id>` in the manifest), if one exists.
     pub fn leader_portrait(&self, leader: &shared::LeaderId) -> Option<Handle<Image>> {
         self.portraits
-            .get(&format!("leader_{}", leader.0))?
-            .first()
-            .cloned()
+            .get(&format!("leader_{}", leader.0))
+            .map(|layers| layers.base.clone())
     }
 }
 
@@ -279,11 +280,8 @@ pub fn building_art(building: BuildingType) -> &'static str {
     }
 }
 
-/// Team colour index for an owner: player 1 is team 0, player 2 is team 1.
-///
-/// Sprites exist for as many teams as the art manifest lists; a player past
-/// the last one is drawn in the last team's sprites.
-pub fn team_index(owner: Option<PlayerId>) -> usize {
+/// Player index for an owner: player 1 is 0, player 2 is 1.
+fn team_index(owner: Option<PlayerId>) -> usize {
     owner.map_or(0, |player| usize::from(player.0.saturating_sub(1)))
 }
 
@@ -301,9 +299,49 @@ pub const TEAM_RGB: [[u8; 3]; 8] = [
     [226, 226, 214], // white
 ];
 
+/// Names of the [`TEAM_RGB`] colours, for the colour picker.
+pub const TEAM_NAMES: [&str; 8] = [
+    "Blue", "Red", "Yellow", "Purple", "Teal", "Orange", "Pink", "White",
+];
+
+/// Which [`TEAM_RGB`] colour each player (by index, player 1 first) wears
+/// this match. Set once as a match starts ([`set_player_colors`]); read from
+/// everywhere a player's colour is drawn. Presentation only.
+static PLAYER_COLORS: [AtomicU8; 8] = [
+    AtomicU8::new(0),
+    AtomicU8::new(1),
+    AtomicU8::new(2),
+    AtomicU8::new(3),
+    AtomicU8::new(4),
+    AtomicU8::new(5),
+    AtomicU8::new(6),
+    AtomicU8::new(7),
+];
+
+/// The colours for a match where player 1 chose `chosen`: theirs, then the
+/// rest of the palette in order for everyone else.
+pub fn match_colors(chosen: u8) -> [u8; 8] {
+    let chosen = chosen.min(TEAM_RGB.len() as u8 - 1);
+    let mut colors = [chosen; 8];
+    let others = (0..TEAM_RGB.len() as u8).filter(|&c| c != chosen);
+    for (slot, color) in colors.iter_mut().skip(1).zip(others) {
+        *slot = color;
+    }
+    colors
+}
+
+/// Use `colors` (from [`match_colors`]) for the players of this match.
+pub fn set_player_colors(colors: [u8; 8]) {
+    for (slot, color) in PLAYER_COLORS.iter().zip(colors) {
+        slot.store(color, Ordering::Relaxed);
+    }
+}
+
 /// The team colour of an owner, as sRGB bytes.
 pub fn team_rgb(owner: Option<PlayerId>) -> [u8; 3] {
-    TEAM_RGB[team_index(owner).min(TEAM_RGB.len() - 1)]
+    let player = team_index(owner).min(PLAYER_COLORS.len() - 1);
+    let color = PLAYER_COLORS[player].load(Ordering::Relaxed);
+    TEAM_RGB[usize::from(color).min(TEAM_RGB.len() - 1)]
 }
 
 fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {
@@ -317,9 +355,6 @@ fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {
 fn validate(manifest: &Manifest) -> Result<(), String> {
     if manifest.density <= 0.0 {
         return Err("density must be positive".into());
-    }
-    if manifest.teams.is_empty() {
-        return Err("no teams listed".into());
     }
     for c in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
         if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
@@ -344,14 +379,18 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-fn team_paths(path: &str, teams: &[String]) -> Vec<String> {
-    if path.contains("{team}") {
-        teams
-            .iter()
-            .map(|team| path.replace("{team}", team))
-            .collect()
+/// The files behind a manifest path: `{layer}` becomes `base` and `team`
+/// (and `silhouette` if asked for); a path without it is one shared image.
+fn layer_paths(path: &str, silhouette: bool) -> (String, Option<String>, Option<String>) {
+    if path.contains("{layer}") {
+        let at = |layer: &str| path.replace("{layer}", layer);
+        (
+            at("base"),
+            Some(at("team")),
+            silhouette.then(|| at("silhouette")),
+        )
     } else {
-        vec![path.to_owned()]
+        (path.to_owned(), None, None)
     }
 }
 
@@ -372,11 +411,13 @@ pub fn load_art_assets(
         return;
     }
     let density = manifest.density;
-    let load_all = |path: &str| -> Vec<Handle<Image>> {
-        team_paths(path, &manifest.teams)
-            .into_iter()
-            .map(|path| asset_server.load(path))
-            .collect()
+    let load = |path: &str, silhouette: bool| -> Layered {
+        let (base, team, outline) = layer_paths(path, silhouette);
+        Layered {
+            base: asset_server.load(base),
+            team: team.map(|path| asset_server.load(path)),
+            silhouette: outline.map(|path| asset_server.load(path)),
+        }
     };
 
     let sprites = manifest
@@ -384,7 +425,7 @@ pub fn load_art_assets(
         .iter()
         .map(|(name, def)| {
             let sprite = ArtSprite {
-                images: load_all(&def.path),
+                layers: load(&def.path, false),
                 size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
                 anchor: anchor(def.size, def.anchor),
                 footprint: def.footprint / density,
@@ -406,7 +447,7 @@ pub fn load_art_assets(
                     None,
                 );
                 SheetAnim {
-                    images: load_all(&c.sheet.replace("{anim}", anim.key())),
+                    layers: load(&c.sheet.replace("{anim}", anim.key()), c.silhouette),
                     layout: layouts.add(layout),
                     frames: def.frames as usize,
                     fps: def.fps,
@@ -453,7 +494,7 @@ pub fn load_art_assets(
     let portraits = manifest
         .portraits
         .iter()
-        .map(|(name, path)| (name.clone(), load_all(path)))
+        .map(|(name, path)| (name.clone(), load(path, false)))
         .collect();
 
     info!("Loaded art manifest: {} sprites", manifest.sprites.len());
@@ -534,20 +575,26 @@ mod tests {
     fn manifest_images_exist_on_disk() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/");
+        let all = |(base, team, silhouette): (String, Option<String>, Option<String>)| {
+            std::iter::once(base).chain(team).chain(silhouette)
+        };
         let mut paths: Vec<String> = manifest
             .sprites
             .values()
-            .flat_map(|def| team_paths(&def.path, &manifest.teams))
+            .flat_map(|def| all(layer_paths(&def.path, false)))
             .collect();
         for citizen in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
+            // Citizens are drawn in their owner's colour, and outlined when
+            // they are behind something.
+            assert!(citizen.sheet.contains("{layer}") && citizen.silhouette);
             for anim in CitizenAnim::ALL {
                 let sheet = citizen.sheet.replace("{anim}", anim.key());
-                paths.extend(team_paths(&sheet, &manifest.teams));
+                paths.extend(all(layer_paths(&sheet, citizen.silhouette)));
             }
         }
         paths.extend(manifest.terrain.layers.values().cloned());
         for path in manifest.portraits.values() {
-            paths.extend(team_paths(path, &manifest.teams));
+            paths.extend(all(layer_paths(path, false)));
         }
         for path in paths {
             assert!(
@@ -575,10 +622,6 @@ mod tests {
 
     #[test]
     fn validate_rejects_unusable_manifests() {
-        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
-        manifest.teams.clear();
-        assert!(validate(&manifest).is_err());
-
         let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         manifest.citizen.animations.remove("gather");
         assert!(validate(&manifest).is_err());

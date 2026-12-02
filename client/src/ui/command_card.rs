@@ -8,7 +8,7 @@
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
+use bevy_egui::{egui, EguiContexts};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId,
@@ -109,7 +109,7 @@ struct Tile {
     /// Keyboard shortcut, drawn in the other corner.
     hotkey: Option<&'static str>,
     /// Art for icon tiles (the build menu).
-    icon: Option<egui::TextureId>,
+    icon: Option<theme::Portrait>,
     /// Why it can't be used now, for the tooltip.
     blocker: Option<String>,
 }
@@ -169,15 +169,17 @@ pub fn ui_command_card(
 ) {
     // Build menu art: every culture sees the same (European) buildings, in
     // the player's colour. Registered before borrowing the egui context.
-    let icons: Vec<Option<egui::TextureId>> = BUILD_MENU
+    let icons: Vec<Option<theme::Portrait>> = BUILD_MENU
         .iter()
         .map(|&building| {
-            let image = art.as_ref()?.portrait(
-                EntityType::Building(building),
+            let layers = art
+                .as_ref()?
+                .portrait(EntityType::Building(building), shared::Culture::European)?;
+            Some(theme::Portrait::register(
+                &mut contexts,
+                &layers,
                 Some(selection.active_player),
-                shared::Culture::European,
-            )?;
-            Some(contexts.add_image(EguiTextureHandle::Strong(image)))
+            ))
         })
         .collect();
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -658,14 +660,7 @@ fn paint_icon(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
         (true, false) => Color32::from_gray(215),
     };
     match tile.icon {
-        Some(texture) => {
-            painter.image(
-                texture,
-                rect.shrink(1.0),
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                tint,
-            );
-        }
+        Some(portrait) => portrait.paint(painter, rect.shrink(1.0), tint),
         // No art (it failed to load): the name will do.
         None => {
             painter.text(
