@@ -1,7 +1,7 @@
 //! Rendering helpers that do not own simulation state.
 //!
 //! Snapshot sprites live in `presentation`. This module loads the generated
-//! art (see `tools/art/`), builds the terrain meshes, and draws the
+//! art (see `tools/art/`), builds the terrain and road meshes, and draws the
 //! placement ghost.
 
 mod art;
@@ -11,6 +11,7 @@ mod grid;
 mod health_bar;
 mod move_marker;
 mod rally;
+mod roads;
 mod terrain;
 
 pub use art::*;
@@ -20,6 +21,7 @@ pub use grid::*;
 pub use health_bar::*;
 pub use move_marker::*;
 pub use rally::*;
+pub use roads::*;
 pub use terrain::*;
 
 use bevy::prelude::*;
@@ -36,7 +38,8 @@ impl Plugin for RenderPlugin {
             .init_resource::<MoveMarkerQueue>()
             .init_resource::<DrawnCities>()
             .init_resource::<DrawnRally>()
-            .add_systems(Startup, load_art_assets)
+            .init_resource::<DrawnRoads>()
+            .add_systems(Startup, (load_art_assets, setup_road_art))
             .add_systems(
                 Update,
                 update_placement_ghost.run_if(in_state(GameState::InGame)),
@@ -46,6 +49,7 @@ impl Plugin for RenderPlugin {
                 (
                     update_borders,
                     update_city_borders,
+                    update_roads,
                     update_rally_markers,
                     update_move_markers,
                 )
@@ -55,6 +59,7 @@ impl Plugin for RenderPlugin {
                 OnEnter(GameState::MainMenu),
                 (
                     teardown_borders,
+                    teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
                 ),
@@ -63,6 +68,7 @@ impl Plugin for RenderPlugin {
                 OnEnter(GameState::PlayMenu),
                 (
                     teardown_borders,
+                    teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
                 ),
@@ -71,6 +77,7 @@ impl Plugin for RenderPlugin {
                 OnEnter(GameState::Multiplayer),
                 (
                     teardown_borders,
+                    teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
                 ),
@@ -79,6 +86,7 @@ impl Plugin for RenderPlugin {
                 OnEnter(GameState::GameSetup),
                 (
                     teardown_borders,
+                    teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
                 ),
