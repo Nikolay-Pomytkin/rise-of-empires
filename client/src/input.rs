@@ -359,8 +359,7 @@ fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
 /// The selected buildings that send the units they train out onto the map,
 /// if the selection has no units of the player's in it; empty otherwise.
 fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
-    let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
-    else {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
     };
     let mine: Vec<&shared::EntitySnapshot> = selection
@@ -378,7 +377,7 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
     mine.iter()
         .filter(|e| e.construction.is_none())
         .filter(|e| match e.entity_type {
-            EntityType::Building(b) => runtime
+            EntityType::Building(b) => info
                 .building_def(b)
                 .is_some_and(|def| def.sends_units_out()),
             _ => false,

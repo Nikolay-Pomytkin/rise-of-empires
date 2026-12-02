@@ -76,6 +76,10 @@ pub struct Settings {
     /// Size of the selection panel (bottom right), as a multiple of the
     /// default.
     pub selection_panel_size: f32,
+    /// The name other players see in multiplayer.
+    pub player_name: String,
+    /// The multiplayer server last connected to; empty for the default.
+    pub server_url: String,
 }
 
 impl Default for Settings {
@@ -90,6 +94,8 @@ impl Default for Settings {
             command_panel_size: 1.0,
             minimap_size: 1.0,
             selection_panel_size: 1.0,
+            player_name: String::new(),
+            server_url: String::new(),
         }
     }
 }
@@ -272,6 +278,8 @@ mod tests {
             command_panel_size: 1.2,
             minimap_size: 0.85,
             selection_panel_size: 1.0,
+            player_name: "Ada".to_owned(),
+            server_url: "wss://play.example/ws".to_owned(),
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));

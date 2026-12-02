@@ -66,10 +66,10 @@ pub fn ui_selection_panel(
     // Research ids to display names, from the tech tree.
     let tech_name = |id: &str| -> String {
         session
-            .runtime
+            .info
             .as_ref()
-            .and_then(|runtime| {
-                let tree = runtime.tech_tree();
+            .and_then(|info| {
+                let tree = info.tech_tree();
                 tree.get_tech(id)
                     .map(|t| t.name.clone())
                     .or_else(|| tree.get_age(id).map(|a| a.name.clone()))
@@ -197,9 +197,9 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
     {
         return None;
     }
-    let (runtime, snapshot) = (session.runtime.as_ref()?, session.current.as_ref()?);
+    let (info, snapshot) = (session.info.as_ref()?, session.current.as_ref()?);
     let owner = entity.owner?;
-    let territory = runtime.territory();
+    let territory = info.territory();
     // Foundations count toward the farm limit (the sim counts them too), but
     // a granary or lumber mill only helps once it's finished.
     let in_city = |kind: BuildingType, finished_only: bool| {
@@ -215,7 +215,7 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
             })
             .count()
     };
-    let mut parts = vec![match runtime.building_def(BuildingType::Farm)?.per_city {
+    let mut parts = vec![match info.building_def(BuildingType::Farm)?.per_city {
         Some(limit) => format!("Farms {} / {limit}", in_city(BuildingType::Farm, false)),
         None => format!("Farms {}", in_city(BuildingType::Farm, false)),
     }];

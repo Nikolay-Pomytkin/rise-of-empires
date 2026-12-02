@@ -131,7 +131,7 @@ pub fn ui_minimap(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let Some(map) = session.runtime.as_ref().map(|runtime| runtime.map()) else {
+    let Some(map) = session.info.as_ref().map(|info| info.map()) else {
         return;
     };
     if terrain.as_ref().map(|(digest, _)| *digest) != Some(map.digest()) {
@@ -166,11 +166,11 @@ pub fn ui_minimap(
             if let Some(overlay) = fog_overlay {
                 paint_map_layer(&painter, d, overlay);
             }
-            if let Some(runtime) = session.runtime.as_ref() {
+            if let Some(info) = session.info.as_ref() {
                 paint_borders(
                     &painter,
                     d,
-                    runtime.territory(),
+                    info.territory(),
                     selection.active_player,
                     fog.as_deref(),
                 );

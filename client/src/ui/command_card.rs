@@ -33,7 +33,7 @@ use shared::PRODUCTION_QUEUE_SIZE as QUEUE_SIZE;
 /// Population of every unit queued in `player`'s buildings: the sim counts
 /// it against the cap when queueing.
 fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> u32 {
-    let Some(runtime) = session.runtime.as_ref() else {
+    let Some(info) = session.info.as_ref() else {
         return 0;
     };
     snapshot
@@ -43,7 +43,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
         .filter_map(|e| e.production_queue.as_ref())
         .flat_map(|queue| &queue.items)
         .filter_map(|item| match item.kind {
-            QueueKind::Unit(unit) => runtime.unit_def(unit).map(|def| def.population),
+            QueueKind::Unit(unit) => info.unit_def(unit).map(|def| def.population),
             QueueKind::Research(_) => None,
         })
         .sum()
@@ -240,7 +240,7 @@ pub fn ui_command_card(
                     .iter()
                     .zip(&icons)
                     .filter_map(|(&building, &icon)| {
-                        let def = session.runtime.as_ref()?.building_def(building)?;
+                        let def = session.info.as_ref()?.building_def(building)?;
                         let mut tile = build_tile(def, &player, &placement);
                         tile.icon = icon;
                         if building == BuildingType::TownCenter {
@@ -278,7 +278,7 @@ pub fn ui_command_card(
                     let EntityType::Building(kind) = e.entity_type else {
                         return None;
                     };
-                    let work = session.runtime.as_ref()?.building_def(kind)?.work?;
+                    let work = session.info.as_ref()?.building_def(kind)?.work?;
                     let place = e.workplace.as_ref()?;
                     Some((work.workers, place.workers, place.slots))
                 });
@@ -286,7 +286,7 @@ pub fn ui_command_card(
                 let tiles: Vec<(UnitType, Tile)> = units
                     .iter()
                     .filter_map(|&unit| {
-                        let def = session.runtime.as_ref()?.unit_def(unit)?;
+                        let def = session.info.as_ref()?.unit_def(unit)?;
                         // The price of the next one: some units grow dearer
                         // with every one ordered.
                         let cost = def.cost_for(player.ordered(unit));
@@ -474,9 +474,9 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
         };
     };
     let def: Option<&BuildingDef> = session
-        .runtime
+        .info
         .as_ref()
-        .and_then(|runtime| runtime.building_def(building));
+        .and_then(|info| info.building_def(building));
     let Some(def) = def else {
         return Card::Note {
             title: String::new(),
@@ -498,9 +498,9 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
             .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
             .map(|p| p.researched_techs.as_slice())
             .unwrap_or_default();
-        let notes = match (def.boost, session.runtime.as_ref()) {
-            (Some(boost), Some(runtime)) => {
-                let mods = sim::Modifiers::from_techs(researched, runtime.tech_tree());
+        let notes = match (def.boost, session.info.as_ref()) {
+            (Some(boost), Some(info)) => {
+                let mods = sim::Modifiers::from_techs(researched, info.tech_tree());
                 vec![format!(
                     "{} in this city produce {}% more. Upgrades researched here count for every {} you have.",
                     workplaces_word(boost.resource),
@@ -581,9 +581,9 @@ fn city_limit_reached(
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
 ) -> Option<String> {
-    let runtime = session.runtime.as_ref()?;
-    let limit = sim::Modifiers::from_techs(&player.researched_techs, runtime.tech_tree())
-        .city_limit() as usize;
+    let info = session.info.as_ref()?;
+    let limit = sim::Modifiers::from_techs(&player.researched_techs, info.tech_tree()).city_limit()
+        as usize;
     let towns = snapshot
         .entities
         .iter()
@@ -661,11 +661,11 @@ fn research_rows(
     building_type: BuildingType,
     queue_full: bool,
 ) -> Vec<ResearchRow> {
-    let Some(runtime) = session.runtime.as_ref() else {
+    let Some(info) = session.info.as_ref() else {
         return Vec::new();
     };
-    let tree = runtime.tech_tree();
-    let tick_rate = runtime.tick_rate();
+    let tree = info.tech_tree();
+    let tick_rate = session.tick_rate;
     // Research queued anywhere, and how far along it is if it is first in
     // its building's queue.
     let mut queued: HashMap<String, f32> = HashMap::new();
@@ -1194,7 +1194,7 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
 /// claim under the cursor and what that's worth, e.g. "4 trees (max 6) ·
 /// 4 woodcutters · 96 wood/min".
 fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Option<String> {
-    let def = session.runtime.as_ref()?.building_def(placement.placing?)?;
+    let def = session.info.as_ref()?.building_def(placement.placing?)?;
     let work = def.work.filter(|work| work.per_node)?;
     let trees = placement.claims.len() as u32;
     let (node, worker) = match work.resource {
@@ -1230,9 +1230,9 @@ fn placement_prompt(
         return;
     };
     let name = session
-        .runtime
+        .info
         .as_ref()
-        .and_then(|runtime| runtime.building_def(building))
+        .and_then(|info| info.building_def(building))
         .map_or("building".to_owned(), |def| def.name.clone());
     egui::Area::new(egui::Id::new("placement_indicator"))
         .anchor(
