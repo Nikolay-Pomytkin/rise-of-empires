@@ -89,7 +89,7 @@ BuildingDefs(
             hp: 1500,
             footprint: 3,
             sight: 7.0,
-            trains: [Soldier],
+            trains: [Soldier, Scout],
             city_only: true,
         ),
         (

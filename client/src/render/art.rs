@@ -246,6 +246,7 @@ impl ArtAssets {
             UnitType::Soldier | UnitType::Scholar => return None,
             UnitType::FishingBoat => "fishing_boat",
             UnitType::Warship => "warship",
+            UnitType::Scout => "scout",
         };
         self.units
             .get(&cultured(name, culture))
@@ -303,6 +304,7 @@ impl ArtAssets {
             EntityType::Unit(UnitType::FishingBoat) => "fishing_boat",
             EntityType::Unit(UnitType::Warship) => "warship",
             EntityType::Unit(UnitType::Scholar) => "scholar",
+            EntityType::Unit(UnitType::Scout) => "scout",
             EntityType::Unit(UnitType::Soldier) => return None,
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",

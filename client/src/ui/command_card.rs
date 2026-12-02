@@ -137,7 +137,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::Citizen => Some((KeyCode::KeyC, "C")),
         UnitType::FishingBoat => Some((KeyCode::KeyF, "F")),
         UnitType::Scholar => Some((KeyCode::KeyR, "R")),
-        UnitType::Soldier | UnitType::Warship => None,
+        UnitType::Soldier | UnitType::Warship | UnitType::Scout => None,
     }
 }
 
