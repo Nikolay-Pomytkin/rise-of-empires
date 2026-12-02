@@ -27,6 +27,12 @@ ROCK = {
     "winter": ((0.32, 0.32, 0.33), (0.07, 0.07, 0.08)),
     "desert": ((0.6, 0.34, 0.19), (0.24, 0.11, 0.06)),
 }
+# The scree and earth round a mountain's foot: (colour, darker tone).
+SCREE = {
+    "temperate": ((0.25, 0.23, 0.19), (0.16, 0.15, 0.12)),
+    "winter": ((0.38, 0.4, 0.42), (0.24, 0.25, 0.27)),
+    "desert": ((0.45, 0.29, 0.17), (0.32, 0.2, 0.12)),
+}
 # Snow from this height up (world units), or never.
 SNOW_LINE = {"temperate": 1.75, "winter": 1.25, "desert": None}
 
@@ -228,6 +234,9 @@ def mountain(variant, biome="temperate"):
             sides=48 if big else 28,
             rings=28 if big else 12,
         )
+    # Scree and bare earth round the foot, fading into the terrain.
+    apron = kit.paint(f"scree_{biome}", *SCREE[biome], scale=9)
+    kit.fading_pad(1.55, 1.55, apron, fade=0.7, opacity=0.9, round_=True, name="scree")
     # Boulders and scree around the foot.
     for k in range(14):
         a = rng.uniform(0, math.tau)

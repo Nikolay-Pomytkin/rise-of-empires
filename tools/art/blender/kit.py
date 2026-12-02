@@ -1171,6 +1171,73 @@ def render_to(path):
     bpy.ops.render.render(write_still=True)
 
 
+def fading_pad(half_x, half_y, mat, fade=0.55, opacity=0.85, round_=False, z=0.006, name="pad"):
+    """Ground cover under something (trodden earth under a building, scree
+    round a mountain's foot) that fades out toward its edge, broken up by
+    noise, so it blends into the terrain the game draws instead of ending in
+    a hard line. Square (half sides in tiles) or, with `round_`, an ellipse.
+    It is tagged `pad`: the mask pass marks it, and the shadow pass hides
+    it so the shadow beneath its faded edge can be measured."""
+    pad_mat = mat.copy()
+    pad_mat.name = f"{mat.name}_{name}_{half_x:.2f}_{half_y:.2f}_{int(round_)}"
+    if hasattr(pad_mat, "surface_render_method"):
+        pad_mat.surface_render_method = "DITHERED"
+    nt = pad_mat.node_tree
+    nodes, links = nt.nodes, nt.links
+    bsdf = nodes["Principled BSDF"]
+    coord = nodes.new("ShaderNodeTexCoord")
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(coord.outputs["Object"], split.inputs["Vector"])
+
+    def math(op, a, b=None):
+        node = nodes.new("ShaderNodeMath")
+        node.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                node.inputs[i].default_value = v
+            else:
+                links.new(v, node.inputs[i])
+        return node.outputs[0]
+
+    if round_:
+        # Distance inside the ellipse, in tiles along its shorter axis. The
+        # disc is a unit circle in its own coordinates, scaled to size.
+        x, y = split.outputs["X"], split.outputs["Y"]
+        r = math("SQRT", math("ADD", math("MULTIPLY", x, x), math("MULTIPLY", y, y)))
+        inside = math("MULTIPLY", math("SUBTRACT", 1.0, r), min(half_x, half_y))
+    else:
+        # Distance inside the nearer edge, in tiles.
+        dx = math("SUBTRACT", half_x, math("ABSOLUTE", split.outputs["X"]))
+        dy = math("SUBTRACT", half_y, math("ABSOLUTE", split.outputs["Y"]))
+        inside = math("MINIMUM", dx, dy)
+    ragged = nodes.new("ShaderNodeTexNoise")
+    ragged.inputs["Scale"].default_value = 2.5
+    ragged.inputs["Detail"].default_value = 4.0
+    links.new(coord.outputs["Object"], ragged.inputs["Vector"])
+    # Noise moves the edge in and out by up to half the fade.
+    wobble = math("MULTIPLY", math("SUBTRACT", ragged.outputs["Fac"], 0.5), fade)
+    t = math("DIVIDE", math("ADD", inside, wobble), fade)
+    ramp = nodes.new("ShaderNodeMapRange")
+    ramp.interpolation_type = "SMOOTHSTEP"
+    ramp.inputs["From Min"].default_value = 0.0
+    ramp.inputs["From Max"].default_value = 1.0
+    ramp.inputs["To Max"].default_value = opacity
+    links.new(t, ramp.inputs["Value"])
+    links.new(ramp.outputs["Result"], bsdf.inputs["Alpha"])
+    pad_mat["team"] = 0
+
+    if round_:
+        obj = cylinder(1.0, 0.012, (0, 0, z), pad_mat, verts=48, smooth=False)
+        obj.scale = (half_x, half_y, 1.0)
+    else:
+        obj = box((2.0 * half_x, 2.0 * half_y, 0.012), (0, 0, z), pad_mat, bevel=False)
+    obj.name = name
+    obj["pad"] = 1
+    return obj
+
+
 def shadow_ground(size=40.0):
     """A white ground plane at Z = 0 to catch shadows, left out of renders
     until `render_shadow_to` shows it."""
@@ -1188,17 +1255,36 @@ def shadow_ground(size=40.0):
 
 
 def render_shadow_to(path, plane):
-    """Render with the shadow-catching ground showing. post.py compares the
-    ground's brightness with its unshaded brightness to find the shadow."""
+    """Render with the shadow-catching ground showing and the pads hidden,
+    so the ground under a pad's faded edge shows its shadow too. post.py
+    compares the ground's brightness with its unshaded brightness to find
+    the shadow."""
+    pads = [o for o in bpy.context.scene.objects if o.get("pad") and not o.hide_render]
+    for pad in pads:
+        pad.hide_render = True
     plane.hide_render = False
     render_to(path)
     plane.hide_render = True
+    for pad in pads:
+        pad.hide_render = False
+
+
+def has_pads():
+    return any(o.get("pad") and not o.hide_render for o in bpy.context.scene.objects)
 
 
 def render_mask_to(path):
-    """Second pass: team materials white, everything else black, no lighting."""
+    """Second pass: team materials white, pads green (see `fading_pad`),
+    everything else black, no lighting."""
     white = solid_emission("mask_white", (1.0, 1.0, 1.0))
     black = solid_emission("mask_black", (0.0, 0.0, 0.0))
+    green = solid_emission("mask_pad", (0.0, 1.0, 0.0))
+    # Flat colours exactly as they are: tone mapping (AgX) would turn white
+    # into 0.81 and green into a pale green with some red, and the post pass
+    # reads them as weights.
+    scene = bpy.context.scene
+    transform = (scene.view_settings.view_transform, scene.view_settings.look)
+    scene.view_settings.view_transform, scene.view_settings.look = "Standard", "None"
     saved = []
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH":
@@ -1206,7 +1292,8 @@ def render_mask_to(path):
         for slot in obj.material_slots:
             saved.append((slot, slot.material))
             is_team = slot.material is not None and slot.material.get("team", 0) == 1
-            slot.material = white if is_team else black
+            slot.material = white if is_team else (green if obj.get("pad") else black)
     render_to(path)
+    scene.view_settings.view_transform, scene.view_settings.look = transform
     for slot, mat in saved:
         slot.material = mat

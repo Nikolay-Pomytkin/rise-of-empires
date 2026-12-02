@@ -353,11 +353,13 @@ UMBRA = 0.24
 SHADOW_FLOOR = 0.012
 
 
-def cast_shadow(raw_dir, stem, alpha):
+def cast_shadow(raw_dir, stem, alpha, pad=None):
     """The shadow the subject casts on the ground, from its shadow pass
-    (`<stem>_shadow.png`: the same render with a white ground plane), as a
-    premultiplied layer at the render's scale. `alpha` is the subject's own
-    coverage. None if there is no shadow pass."""
+    (`<stem>_shadow.png`: the same render with a white ground plane and its
+    pads hidden), as a premultiplied layer at the render's scale. `alpha`
+    is the subject's own coverage, and `pad` where its front surface is a
+    pad (faded ground cover, from the mask pass), under whose faded edge
+    the ground still needs its shadow. None if there is no shadow pass."""
     path = os.path.join(raw_dir, stem + "_shadow.png")
     if not os.path.exists(path):
         return None
@@ -366,7 +368,8 @@ def cast_shadow(raw_dir, stem, alpha):
     # Ground showing (not cut away by a holdout) and not covered by the
     # subject itself.
     plane = ground[..., 3] > 0.99
-    free = plane & (alpha < 0.01)
+    pad = np.zeros(alpha.shape, dtype=bool) if pad is None else pad
+    free = plane & ((alpha < 0.01) | pad)
     if not free.any():
         return None
     # Most of the ground is in full sun: that is its unshaded brightness.
@@ -374,7 +377,7 @@ def cast_shadow(raw_dir, stem, alpha):
     dark = np.where(free, np.clip(1.0 - lum / lit, 0.0, 1.0), 0.0)
     # Under the subject's soft edges, carry the shadow in from beside it, so
     # the edge doesn't pick up a halo from the subject's own colours.
-    edge = (alpha >= 0.01) & (alpha < 0.99)
+    edge = (alpha >= 0.01) & (alpha < 0.99) & ~pad
     dark = np.where(edge, dilate(dark, 2), dark)
     a = np.clip((dark - SHADOW_FLOOR) / (UMBRA - SHADOW_FLOOR), 0.0, 1.0) * SHADOW_STRENGTH
     out = np.zeros(alpha.shape + (4,))
@@ -402,13 +405,20 @@ def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_
     shadow they set are gone.) With `subject`, also returns the subject's
     own coverage, without its shadow, as `_subject`."""
     color = load(os.path.join(raw_dir, stem + ".png"))
-    cast = cast_shadow(raw_dir, stem, color[..., 3])
-    extra = {"_subject": downsample(color, ss)[..., 3]} if subject else {}
+    # The mask pass: team colour in red (and green), pads in green alone.
+    mask_path = os.path.join(raw_dir, stem + "_mask.png")
+    marks = load(mask_path, premultiply=False) if os.path.exists(mask_path) else None
+    pad = None if marks is None else (marks[..., 1] > 0.5) & (marks[..., 0] < 0.5)
+    cast = cast_shadow(raw_dir, stem, color[..., 3], pad)
+    # The subject's own extent leaves its pads out, so clicks pick the
+    # building and not the ground round it.
+    solid = color[..., 3] if pad is None else np.where(pad, 0.0, color[..., 3])
+    extra = {"_subject": downsample(np.dstack([color[..., :3], solid]), ss)[..., 3]} if subject else {}
     if not team:
         img = color if cast is None else over(color, cast)
         return {None: downsample(img, ss), **extra}
     # Straight (not premultiplied) so edge pixels keep their full team weight.
-    mask = load(os.path.join(raw_dir, stem + "_mask.png"), premultiply=False)[..., 0]
+    mask = marks[..., 0]
     base = downsample(tint(color, mask, TEAM_NEUTRAL), ss)
     out = {"team": downsample(team_layer(color, mask), ss)}
     if outline_cut:

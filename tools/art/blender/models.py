@@ -13,6 +13,7 @@ from kit import (
     crag,
     cylinder,
     empty,
+    fading_pad,
     lumpy,
     paint,
     ring,
@@ -44,7 +45,7 @@ def M():
         "metal": paint("metal", (0.7, 0.72, 0.75), (0.45, 0.47, 0.5), roughness=0.4, metallic=0.6),
         "door": paint("door", (0.22, 0.14, 0.08), (0.14, 0.09, 0.05)),
         "window": paint("window", (0.1, 0.08, 0.07), (0.05, 0.04, 0.04)),
-        "dirt": paint("dirt", (0.55, 0.44, 0.3), (0.42, 0.33, 0.22), scale=7),
+        "dirt": paint("dirt", (0.3, 0.24, 0.16), (0.2, 0.15, 0.1), scale=7),
         "leaf": paint("leaf", (0.36, 0.56, 0.2), (0.16, 0.33, 0.12), scale=5),
         "pine": paint("pine", (0.2, 0.42, 0.24), (0.09, 0.24, 0.13), scale=6),
         "bark": paint("bark", (0.38, 0.26, 0.16), (0.24, 0.16, 0.1), scale=12),
@@ -71,11 +72,11 @@ def M():
 
 
 def dirt_patch(half_x, half_y, seed=0, mat=None):
-    """Low square of trodden ground under a building, exactly its footprint
-    (half sides in tiles), so it sits square on the map's grid. `seed` is
-    kept so callers stay unchanged; the patch is flat and plain."""
+    """Trodden ground under a building, its footprint (half sides in tiles)
+    plus a little, fading out raggedly so it blends into the terrain. `seed`
+    is kept so callers stay unchanged."""
     m = mat or M()["dirt"]
-    return box((2.0 * half_x, 2.0 * half_y, 0.012), (0, 0, 0.006), m)
+    return fading_pad(half_x + 0.25, half_y + 0.25, m, fade=0.75, opacity=0.8)
 
 
 def portrait_ground():

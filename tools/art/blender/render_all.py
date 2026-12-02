@@ -262,7 +262,8 @@ def render_static(out, name, meta):
     ground = kit.shadow_ground() if shadow else None
     anchor, size = kit.frame_bounds(scene, lo, hi, SUPERSAMPLE, DENSITY)
     kit.render_to(os.path.join(out, f"{name}.png"))
-    if team:
+    # The mask marks team colour and pads (see kit.render_mask_to).
+    if team or kit.has_pads():
         kit.render_mask_to(os.path.join(out, f"{name}_mask.png"))
     if shadow:
         kit.render_shadow_to(os.path.join(out, f"{name}_shadow.png"), ground)
