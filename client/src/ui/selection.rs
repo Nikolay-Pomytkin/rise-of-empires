@@ -16,8 +16,6 @@ use crate::input::SelectionState;
 use crate::render::ArtAssets;
 use crate::session::SimSession;
 
-/// Inset of the section's contents from its well.
-const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 /// Portrait size for a single selection.
 const LARGE: f32 = 116.0;
 /// Portrait size in the multi-selection grid, and the gap between cells.
@@ -84,23 +82,17 @@ pub fn ui_selection_panel(
     };
     let well = super::right_well(ctx, &settings);
 
-    egui::Area::new(egui::Id::new("selection_panel"))
-        .fixed_pos(well.min + WELL_MARGIN)
-        .show(ctx, |ui| {
-            ui.set_clip_rect(well.shrink(1.0));
-            let width = well.width() - 2.0 * WELL_MARGIN.x;
-            ui.set_width(width);
-
-            match selected.as_slice() {
-                [] => empty_state(ui, width),
-                [one] => single(ui, one, portraits[0], width, &tech_name, city.as_deref()),
-                many => {
-                    if let Some(index) = grid(ui, many, &portraits, width) {
-                        selection.select(vec![many[index].id]);
-                    }
+    super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
+        match selected.as_slice() {
+            [] => empty_state(ui, width),
+            [one] => single(ui, one, portraits[0], width, &tech_name, city.as_deref()),
+            many => {
+                if let Some(index) = grid(ui, many, &portraits, width) {
+                    selection.select(vec![many[index].id]);
                 }
             }
-        });
+        }
+    });
 }
 
 fn title(ui: &mut egui::Ui, text: &str, width: f32, color: Color32) {
@@ -388,8 +380,14 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
         } else {
             String::new()
         };
+        // Knowledge comes from the scholars inside a university.
+        let who = if place.resource == ResourceType::Knowledge {
+            "scholars"
+        } else {
+            "workers"
+        };
         return Some(format!(
-            "{} of {} workers · {}{boost}",
+            "{} of {} {who} · {}{boost}",
             place.workers,
             place.slots,
             resource_name(place.resource)
@@ -520,6 +518,19 @@ mod tests {
         assert_eq!(
             status_line(&farm, &names).as_deref(),
             Some("1 of 2 workers · food · +25%")
+        );
+
+        let mut university = entity(EntityType::Building(shared::BuildingType::University));
+        university.workplace = Some(WorkplaceState {
+            resource: ResourceType::Knowledge,
+            workers: 2,
+            slots: 6,
+            city_boost: 0,
+            nodes: vec![],
+        });
+        assert_eq!(
+            status_line(&university, &names).as_deref(),
+            Some("2 of 6 scholars · knowledge")
         );
         farm.construction = Some(0.25);
         assert_eq!(
