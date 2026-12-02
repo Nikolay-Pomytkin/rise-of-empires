@@ -45,6 +45,10 @@ pub struct GameSetupData {
     pub map: MapKind,
     /// The player's colour, an index into `render::TEAM_RGB`.
     pub color: u8,
+    /// The seed of the next match: its map and its opponents' temperaments
+    /// follow from it. Rolled afresh for every match (see
+    /// [`Self::roll_seed`]), before the settings screen previews the map.
+    pub seed: u64,
 }
 
 impl Default for GameSetupData {
@@ -57,6 +61,7 @@ impl Default for GameSetupData {
             difficulty: AiDifficulty::default(),
             map: MapKind::default(),
             color: 0,
+            seed: random_u64(),
         }
     }
 }
@@ -87,9 +92,11 @@ impl GameSetupData {
         self.player_setup.is_some()
     }
 
-    /// Lead a random empire under one of its leaders, in a random colour,
-    /// as a quick battle does. Keeps the current empire if there are none.
+    /// Lead a random empire under one of its leaders, in a random colour, on
+    /// a new map, as a quick battle does. Keeps the current empire if there
+    /// are none.
     pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
+        self.roll_seed();
         self.color = (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8;
         if let Some(setup) = random_setup(empires, random_u64()) {
             self.selected_empire = Some(setup.empire.clone());
@@ -98,12 +105,21 @@ impl GameSetupData {
         }
     }
 
-    /// Clear the empire and leader for a new setup. The opponent settings
-    /// stay as the player last left them.
+    /// Clear the empire and leader for a new setup, and roll the next
+    /// match's seed. The opponent settings stay as the player last left
+    /// them.
     pub fn reset(&mut self) {
         self.player_setup = None;
         self.selected_empire = None;
         self.selected_leader = None;
+        self.roll_seed();
+    }
+
+    /// Give the next match a seed of its own, so no two matches share a map
+    /// or the same opponents. Chosen here, outside the sim, which then plays
+    /// the whole match from it deterministically.
+    pub fn roll_seed(&mut self) {
+        self.seed = random_u64();
     }
 }
 
@@ -122,8 +138,9 @@ fn random_setup(empires: &sim::EmpireData, roll: u64) -> Option<PlayerSetup> {
     Some(PlayerSetup::new(empire.id.clone(), leader.id.clone()))
 }
 
-/// A fresh random number for choices outside the sim (never for anything
-/// the sim decides, which must stay deterministic).
+/// A fresh random number for choices outside the sim: a quick battle's
+/// empire, a match's seed. Never for anything the sim decides once a match
+/// is running, which must follow from the seed alone.
 fn random_u64() -> u64 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -199,6 +216,30 @@ mod tests {
         let mut data = GameSetupData::default();
         data.choose_random_empire(&empires);
         assert!(data.is_ready());
+    }
+
+    #[test]
+    fn every_match_gets_a_seed_of_its_own() {
+        let empires = sim::load_empire_data();
+        let mut data = GameSetupData::default();
+        let mut seeds = vec![data.seed];
+        // A new setup, a quick battle, and another setup after that.
+        data.reset();
+        seeds.push(data.seed);
+        data.choose_random_empire(&empires);
+        seeds.push(data.seed);
+        data.reset();
+        seeds.push(data.seed);
+        // Choosing an empire, a leader or the opponents keeps the seed: the
+        // settings screen has already shown its map.
+        data.select_empire(EmpireId::new("romans"));
+        data.select_leader(LeaderId::new("julius_caesar"));
+        data.ai_opponents = 5;
+        assert_eq!(data.seed, seeds[3]);
+
+        seeds.sort_unstable();
+        seeds.dedup();
+        assert_eq!(seeds.len(), 4, "seeds repeat");
     }
 
     #[test]
