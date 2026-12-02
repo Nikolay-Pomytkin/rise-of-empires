@@ -381,20 +381,14 @@ impl GameMap {
             let mut stack = vec![start];
             while let Some(i) = stack.pop() {
                 let (row, col) = (i / self.side, i % self.side);
-                let mut neighbours = Vec::with_capacity(4);
-                if row > 0 {
-                    neighbours.push(i - self.side);
-                }
-                if row + 1 < self.side {
-                    neighbours.push(i + self.side);
-                }
-                if col > 0 {
-                    neighbours.push(i - 1);
-                }
-                if col + 1 < self.side {
-                    neighbours.push(i + 1);
-                }
-                for j in neighbours {
+                // The tiles beside it, along its sides (none off the map).
+                let neighbours = [
+                    (row > 0).then(|| i - self.side),
+                    (row + 1 < self.side).then(|| i + self.side),
+                    (col > 0).then(|| i - 1),
+                    (col + 1 < self.side).then(|| i + 1),
+                ];
+                for j in neighbours.into_iter().flatten() {
                     if regions[j] == 0 && self.tiles[j] == Terrain::Land {
                         regions[j] = count;
                         stack.push(j);

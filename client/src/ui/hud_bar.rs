@@ -49,6 +49,9 @@ pub struct BarLayout {
     /// The minimap's section, beside the commands. Its housing rises a
     /// little above the bar.
     pub minimap: Rect,
+    /// The size the minimap is drawn at: its setting, less on a window too
+    /// narrow for everything at full size.
+    pub minimap_scale: f32,
     /// The selection section: the rest of the bar.
     pub selection: Rect,
     /// The tab on the bar's top edge, above the commands.
@@ -69,27 +72,43 @@ pub fn hud_height(settings: &Settings) -> f32 {
     bar_height(settings)
 }
 
-/// Lay the bar out along the bottom of `screen`.
+/// Width of the minimap's section with the minimap drawn at `scale`.
+fn minimap_section_width(scale: f32) -> f32 {
+    minimap_extent(scale).x + 2.0 * MINIMAP_SIDE
+}
+
+/// Lay the bar out along the bottom of `screen`. When the window is too
+/// narrow for all three sections at full size, they all shrink by the same
+/// share, the minimap with them, so none of them disappears.
 pub fn bar_layout(screen: Rect, settings: &Settings) -> BarLayout {
     let bar = Rect::from_min_max(
         pos2(screen.left(), screen.bottom() - bar_height(settings)),
         screen.right_bottom(),
     );
-    let minimap_width = minimap_extent(settings.minimap_size).x + 2.0 * MINIMAP_SIDE;
-    let commands_width = (COMMANDS_WIDTH * settings.command_panel_size)
-        .min(bar.width() - minimap_width - SELECTION_MIN)
-        .max(0.0);
-    let split = |left: f32, width: f32| {
-        Rect::from_min_max(pos2(left, bar.top()), pos2(left + width, bar.bottom()))
+    let commands_wanted = COMMANDS_WIDTH * settings.command_panel_size;
+    let wanted = commands_wanted + minimap_section_width(settings.minimap_size) + SELECTION_MIN;
+    let fit = (bar.width() / wanted).clamp(0.0, 1.0);
+    let minimap_scale = settings.minimap_size * fit;
+    let minimap_width = minimap_section_width(minimap_scale).min(bar.width());
+    // What the minimap leaves, shared in proportion when it's short.
+    let rest = bar.width() - minimap_width;
+    let commands_width = if rest >= commands_wanted + SELECTION_MIN {
+        commands_wanted
+    } else {
+        rest * commands_wanted / (commands_wanted + SELECTION_MIN)
     };
-    let commands = split(bar.left(), commands_width);
-    let minimap = split(commands.right(), minimap_width);
-    let selection = Rect::from_min_max(pos2(minimap.right(), bar.top()), bar.right_bottom());
+    let split = |left: f32, right: f32| {
+        Rect::from_min_max(pos2(left, bar.top()), pos2(right.max(left), bar.bottom()))
+    };
+    let commands = split(bar.left(), bar.left() + commands_width);
+    let minimap = split(commands.right(), commands.right() + minimap_width);
+    let selection = split(minimap.right().min(bar.right()), bar.right());
     let tab = Rect::from_min_size(pos2(bar.left() + 16.0, bar.top() - TAB.y), TAB);
     BarLayout {
         bar,
         commands,
         minimap,
+        minimap_scale,
         selection,
         tab,
     }
@@ -124,8 +143,9 @@ pub(super) fn paint_section(painter: &Painter, rect: Rect) {
     );
 }
 
-/// A gilded upright between two sections, at `x`, with a small diamond
-/// where it meets the top rule.
+/// A gilded upright at `x`, with a small diamond where it meets the top
+/// rule. The minimap draws one just inside each edge of its section, so
+/// neither is drawn over by the sections beside it.
 pub(super) fn paint_divider(painter: &Painter, x: f32, bar: Rect) {
     painter.line_segment(
         [pos2(x, bar.top() + 8.0), pos2(x, bar.bottom() - 8.0)],
@@ -201,14 +221,15 @@ pub fn ui_bar_tab(
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(tab.size(), egui::Sense::hover());
             let painter = ui.painter();
-            // A tab with slanted sides, open at the bottom where it meets
-            // the bar.
+            // A tab with slanted sides, standing on the bar's gilded rule.
+            // It stops at the bar, so it looks the same whichever of the
+            // bar's areas egui draws last.
             let slant = 10.0;
             let outline = vec![
-                rect.left_bottom() + vec2(0.0, 1.0),
+                rect.left_bottom(),
                 rect.left_top() + vec2(slant, 0.0),
                 rect.right_top() - vec2(slant, 0.0),
-                rect.right_bottom() + vec2(0.0, 1.0),
+                rect.right_bottom(),
             ];
             painter.add(Shape::convex_polygon(
                 outline.clone(),
@@ -300,12 +321,41 @@ mod tests {
     }
 
     #[test]
-    fn on_a_small_window_the_commands_give_way() {
+    fn on_a_very_narrow_window_every_section_shrinks_but_stays() {
+        // 1024 px at 1.5 times the interface size, and a large minimap.
+        let settings = Settings {
+            minimap_size: 1.2,
+            ..Settings::default()
+        };
+        for width in [683.0, 400.0, 120.0] {
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 600.0));
+            let layout = bar_layout(screen, &settings);
+            let sections = [layout.commands, layout.minimap, layout.selection];
+            for section in sections {
+                assert!(section.width() >= 0.0, "{width}: {section:?}");
+                assert!(section.right() <= width + 0.01, "{width}: {section:?}");
+            }
+            assert_eq!(layout.commands.right(), layout.minimap.left());
+            assert_eq!(layout.selection.right(), width);
+            assert!(layout.minimap_scale < settings.minimap_size);
+            if width >= 600.0 {
+                assert!(layout.commands.width() > 120.0, "{width}: {layout:?}");
+                assert!(layout.selection.width() > 120.0, "{width}: {layout:?}");
+            }
+        }
+        // With room to spare, the minimap keeps its setting.
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 900.0));
+        assert_eq!(bar_layout(wide, &settings).minimap_scale, 1.2);
+    }
+
+    #[test]
+    fn on_a_small_window_the_sections_shrink_together() {
         let settings = Settings::default();
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1024.0, 700.0));
         let layout = bar_layout(screen, &settings);
-        assert!(layout.selection.width() >= SELECTION_MIN - 0.01);
         assert!(layout.commands.width() < COMMANDS_WIDTH);
+        assert!(layout.minimap_scale < 1.0);
+        assert!(layout.selection.width() >= 250.0, "{layout:?}");
         assert_eq!(layout.selection.right(), 1024.0);
     }
 

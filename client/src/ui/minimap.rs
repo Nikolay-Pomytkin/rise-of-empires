@@ -162,25 +162,31 @@ pub fn ui_minimap(
     // screen's edge; the top rises a little above the bar.
     let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
     let section = layout.minimap;
-    let extent = minimap_extent(settings.minimap_size);
+    let extent = minimap_extent(layout.minimap_scale);
     let d = Diamond {
         center: pos2(
             section.center().x,
             section.bottom() - BOTTOM_GAP - extent.y * 0.5,
         ),
-        width: minimap_width(settings.minimap_size),
+        width: minimap_width(layout.minimap_scale),
     };
-    let area = section.union(Rect::from_center_size(d.center, extent));
+    // Only the section is the area (and takes the pointer): the housing's
+    // top point, drawn above the bar, doesn't block clicks on the map
+    // either side of it. The diamond itself is inside the section.
+    let housing = Rect::from_center_size(d.center, extent);
     egui::Area::new(egui::Id::new("minimap"))
-        .fixed_pos(area.min)
+        .fixed_pos(section.min)
         .constrain(false)
         .show(ctx, |ui| {
             let (rect, response) =
-                ui.allocate_exact_size(area.size(), egui::Sense::click_and_drag());
-            let painter = ui.painter_at(rect);
+                ui.allocate_exact_size(section.size(), egui::Sense::click_and_drag());
+            // Room for the housing above the bar and its ornaments.
+            let painter = ui.painter_at(rect.union(housing).expand(6.0));
 
-            super::hud_bar::paint_section(&painter, section);
-            for x in [section.left(), section.right()] {
+            super::hud_bar::paint_section(&painter, rect);
+            // Just inside each edge, so the sections beside it never draw
+            // over them.
+            for x in [rect.left() + 4.0, rect.right() - 4.0] {
                 super::hud_bar::paint_divider(&painter, x, layout.bar);
             }
             paint_crest(&painter, d);
