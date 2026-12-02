@@ -52,6 +52,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<PauseMenuState>()
             .init_resource::<DevConsole>()
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
+            .add_systems(OnExit(GameState::InGame), close_console)
             .init_resource::<MultiplayerScreen>()
             // Multiplayer: connect, then find or host a lobby
             .add_systems(OnEnter(GameState::Multiplayer), open_multiplayer_screen)

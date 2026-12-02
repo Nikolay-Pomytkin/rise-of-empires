@@ -139,7 +139,10 @@ fn submit(console: &mut DevConsole, session: &mut SimSession) {
     }
     match parse(&line) {
         Ok(ConsoleCommand::Give(resources)) => {
-            session.enqueue(GameCommand::GrantResources { resources });
+            // An amount of 0 is nothing to send.
+            if resources != ResourceBundle::ZERO {
+                session.enqueue(GameCommand::GrantResources { resources });
+            }
             console.print(
                 format!("Gave you {}.", describe(&resources)),
                 palette::BONUS,
@@ -182,6 +185,13 @@ pub fn toggle_console(
     if open != console.open {
         console.open = open;
     }
+}
+
+/// Shut the console when the match is left or paused by anything but its
+/// own keys (a button, the match ending), so it is not waiting open on the
+/// way back in. Its log and history are kept.
+pub fn close_console(mut console: ResMut<DevConsole>) {
+    console.open = false;
 }
 
 /// Whether the console is open after this frame's keys: `~` (`toggle`) opens
@@ -377,6 +387,13 @@ mod tests {
         assert!(console.input.is_empty());
         let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(log, ["> give wood 250", "Gave you 250 wood."]);
+
+        // An amount of 0 sends no command.
+        let sent = session.next_sequence;
+        console.input = "give all 0".to_owned();
+        submit(&mut console, &mut session);
+        assert_eq!(session.next_sequence, sent);
+        assert_eq!(console.log.last().unwrap().text, "Gave you nothing.");
     }
 
     #[test]
