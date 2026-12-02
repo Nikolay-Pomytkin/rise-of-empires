@@ -14,6 +14,8 @@ pub enum GameState {
     MainMenu,
     /// Play menu - choose new game or load game
     PlayMenu,
+    /// Multiplayer: connect to a server, then find or host a lobby
+    Multiplayer,
     /// Game setup - empire, leader, and opponents
     GameSetup,
     InGame,
@@ -400,13 +402,16 @@ pub(crate) fn update_cultures(
             next.set(seat.player, seat.culture);
         }
     }
-    // The player's own look follows their choice even before a match starts.
-    let player_one = setup
-        .player_setup
-        .as_ref()
-        .and_then(|setup| empires.as_ref()?.get_empire(&setup.empire))
-        .map_or(shared::Culture::European, |empire| empire.culture);
-    next.set(shared::PlayerId::PLAYER_1, player_one);
+    // Before a match there is no roster: the player's own look follows the
+    // empire they are choosing.
+    if roster.is_none_or(|roster| roster.seats.is_empty()) {
+        let chosen = setup
+            .player_setup
+            .as_ref()
+            .and_then(|setup| empires.as_ref()?.get_empire(&setup.empire))
+            .map_or(shared::Culture::European, |empire| empire.culture);
+        next.set(shared::PlayerId::PLAYER_1, chosen);
+    }
     if *cultures != next {
         *cultures = next;
     }

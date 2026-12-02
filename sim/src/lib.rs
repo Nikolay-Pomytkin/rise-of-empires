@@ -88,6 +88,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(SimRng::new(self.rng_seed))
             .insert_resource(CommandBuffer::default())
             .insert_resource(SimWorld::default())
+            .insert_resource(Cheats::default())
             .insert_resource(WorldMap(shared::GameMap::generate_for_players(
                 self.map,
                 self.rng_seed,
@@ -110,11 +111,11 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::process_commands,
                     systems::claim_nodes_system,
                     systems::dispatch_citizens,
-                    systems::obstacle_system,
+                    (systems::sailing_system, systems::obstacle_system),
                     systems::pathfinding_system,
                     systems::movement_system,
                     systems::separation_system,
-                    systems::citizen_system,
+                    (systems::citizen_system, systems::fishing_system),
                     systems::construction_system,
                     systems::work_system,
                     systems::production_system,

@@ -70,11 +70,7 @@ impl Score {
 }
 
 fn total(bundle: &ResourceBundle) -> u32 {
-    // A stock can be as large as a `u32` goes (the console's `give`).
-    bundle
-        .food
-        .saturating_add(bundle.wood)
-        .saturating_add(bundle.stone)
+    bundle.total()
 }
 
 #[cfg(test)]
@@ -108,6 +104,8 @@ mod tests {
             production_queue: None,
             construction: (!building).then_some(0.5),
             workplace: None,
+            fishing: None,
+            inside: None,
         }
     }
 
@@ -160,7 +158,7 @@ mod tests {
     #[test]
     fn the_largest_stock_still_adds_up() {
         let mut rich = player();
-        rich.resources = ResourceBundle::new(u32::MAX, u32::MAX, u32::MAX);
+        rich.resources = ResourceBundle::splat(u32::MAX);
         let score = Score::of(&rich, &[], cost, 1);
         assert_eq!(score.stockpile, u32::MAX / 10);
         assert!(score.total() > score.stockpile);

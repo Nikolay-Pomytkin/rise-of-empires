@@ -4,12 +4,12 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    AgeId, BuildingDef, BuildingType, EntityId, PlayerId, QueueKind, RallyPoint, UnitType,
+    AgeId, BuildingDef, BuildingType, Domain, EntityId, PlayerId, QueueKind, RallyPoint, UnitType,
 };
 
 use crate::{
     components::*,
-    data::{GameData, PlayerModifiers, UnitDef},
+    data::{GameData, PlayerModifiers, TechEffect, UnitDef},
     world::{EntityIdGenerator, SimWorld, WorldMap},
 };
 
@@ -31,17 +31,28 @@ pub fn production_system(
             &SimEntity,
             &Owner,
             &SimPosition,
+            &Building,
             &mut ProductionQueue,
             Option<&SpawnPoint>,
         ),
         Without<UnderConstruction>,
     >,
+    inside: Query<&Inside>,
 ) {
-    type Spawn = (EntityId, PlayerId, UnitType, f32, f32, Option<RallyPoint>);
+    // (building, owner, unit, x, z, rally, the building it goes inside)
+    type Spawn = (
+        EntityId,
+        PlayerId,
+        UnitType,
+        f32,
+        f32,
+        Option<RallyPoint>,
+        Option<EntityId>,
+    );
     let mut spawns: Vec<Spawn> = Vec::new();
     let mut research: Vec<(EntityId, PlayerId, String)> = Vec::new();
 
-    for (sim_entity, owner, pos, mut queue, spawn_point) in buildings.iter_mut() {
+    for (sim_entity, owner, pos, building, mut queue, spawn_point) in buildings.iter_mut() {
         let player = owner.player_id;
         let bonus = modifiers.get(player).production_speed_bonus.max(0) as u32;
         let completed = queue.current_mut().is_some_and(|item| {
@@ -60,16 +71,55 @@ pub fn production_system(
         match item.kind {
             QueueKind::Research(id) => research.push((sim_entity.id, player, id)),
             QueueKind::Unit(unit_type) => {
+                let def = game_data.unit_defs.for_type(unit_type);
+                // A unit that works inside the building that trains it (a
+                // scholar) goes straight in, while there is room.
+                let works_inside = game_data
+                    .building_defs
+                    .for_type(building.building_type)
+                    .and_then(|b| b.work)
+                    .filter(|work| work.workers == unit_type);
+                if let Some(work) = works_inside {
+                    let already = inside.iter().filter(|i| i.0 == sim_entity.id).count() as u32
+                        + spawns.iter().filter(|s| s.6 == Some(sim_entity.id)).count() as u32;
+                    if already >= work.slots {
+                        queue.items.insert(
+                            0,
+                            ProductionItem {
+                                kind: QueueKind::Unit(unit_type),
+                                ..item
+                            },
+                        );
+                        continue;
+                    }
+                    spawns.push((
+                        sim_entity.id,
+                        player,
+                        unit_type,
+                        pos.x,
+                        pos.z,
+                        None,
+                        Some(sim_entity.id),
+                    ));
+                    continue;
+                }
                 let (offset_x, offset_z) = spawn_point
                     .map(|sp| (sp.offset_x, sp.offset_z))
                     .unwrap_or((0.0, 2.5));
                 // A building by the shore may have its spawn point over
-                // water: step ashore. If there is no land nearby, keep the
-                // unit in the queue.
-                let Some((x, z)) =
-                    map.0
-                        .nearest_land(pos.x + offset_x, pos.z + offset_z, SPAWN_SEARCH_RINGS)
-                else {
+                // water: step ashore (or, for a ship, onto the water nearest
+                // the building). If there is nowhere nearby, keep the unit
+                // in the queue.
+                let domain = def.map_or(Domain::Land, |d| d.domain);
+                let spot = match domain {
+                    Domain::Sea => map
+                        .0
+                        .nearest_for(Domain::Sea, pos.x, pos.z, SPAWN_SEARCH_RINGS),
+                    _ => map
+                        .0
+                        .nearest_land(pos.x + offset_x, pos.z + offset_z, SPAWN_SEARCH_RINGS),
+                };
+                let Some((x, z)) = spot else {
                     queue.items.insert(
                         0,
                         ProductionItem {
@@ -79,7 +129,7 @@ pub fn production_system(
                     );
                     continue;
                 };
-                spawns.push((sim_entity.id, player, unit_type, x, z, queue.rally));
+                spawns.push((sim_entity.id, player, unit_type, x, z, queue.rally, None));
             }
         }
     }
@@ -88,7 +138,7 @@ pub fn production_system(
     spawns.sort_by_key(|(building, ..)| *building);
     research.sort_by_key(|(building, ..)| *building);
 
-    for (_, player_id, unit_type, x, z, rally) in spawns {
+    for (_, player_id, unit_type, x, z, rally, into) in spawns {
         let Some(def) = game_data.unit_defs.for_type(unit_type) else {
             bevy_log::warn!("no unit definition for {unit_type:?}; nothing spawned");
             continue;
@@ -102,6 +152,9 @@ pub fn production_system(
             x,
             z,
         );
+        if let (Some(building), Some(entity)) = (into, sim_world.get_bevy_entity(unit)) {
+            commands.entity(entity).insert(Inside(building));
+        }
         // `rally_system` sends it on its way once it exists.
         if let (Some(rally), Some(entity)) = (rally, sim_world.get_bevy_entity(unit)) {
             commands.entity(entity).insert(Rallying(rally));
@@ -123,6 +176,13 @@ pub fn production_system(
                 (state.population_cap + age.population_cap).saturating_sub(before);
             state.current_age = AgeId::new(&id);
         } else if !state.researched_techs.contains(&id) {
+            if let Some(tech) = game_data.tech_tree.get_tech(&id) {
+                for effect in &tech.effects {
+                    if let TechEffect::PopulationCapBonus { amount } = effect {
+                        state.population_cap += amount;
+                    }
+                }
+            }
             state.researched_techs.push(id);
             modifiers.recalculate(player_id, &state.researched_techs, &game_data.tech_tree);
         }
@@ -212,7 +272,11 @@ pub(crate) fn spawn_unit(
         CombatStats::from_def(def),
         Selected::default(),
         Velocity::zero(),
+        Mobility(def.domain),
     ));
+    if def.fishing.is_some() {
+        entity_commands.insert(Fisher::default());
+    }
 
     match def.unit_type {
         UnitType::Citizen => {
@@ -221,6 +285,7 @@ pub(crate) fn spawn_unit(
         UnitType::Soldier => {
             entity_commands.insert(Soldier);
         }
+        UnitType::FishingBoat | UnitType::Warship | UnitType::Scholar => {}
     }
 
     let bevy_entity = entity_commands.id();

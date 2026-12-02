@@ -1,19 +1,19 @@
 //! Developer console: a command line over the map, opened and closed with
-//! the `~` key.
+//! the `~` key. Single-player only: it stays shut in a multiplayer match.
 //!
 //! A command that changes the match is sent to the sim as a stamped
 //! [`GameCommand`], like any other order. The console never writes sim state
 //! itself.
 
-use bevy::ecs::system::NonSendMut;
+use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use shared::{GameCommand, ResourceBundle, ResourceType};
 
-use super::hud_bar::{left_well, BAR_HEIGHT};
-use super::resources::resource_name;
+use super::hud_bar::left_well;
 use super::theme::{self, palette};
 use crate::session::SimSession;
+use crate::settings::Settings;
 
 /// The console is as wide as the command panel below it. On a small window
 /// it is no narrower than this, wide enough for most lines not to wrap, and
@@ -67,13 +67,12 @@ enum ConsoleCommand {
     Help,
 }
 
-/// How to write a `give` command, with every resource by name.
-fn give_usage() -> String {
-    let names: Vec<String> = ResourceType::ALL
-        .iter()
-        .map(|resource| resource_name(*resource).to_lowercase())
-        .collect();
-    format!("give <{}|all> <amount>", names.join("|"))
+const GIVE_USAGE: &str = "give <resource|all> <amount>";
+
+/// Every resource by name, for the help and for a mistyped one.
+fn resource_list() -> String {
+    let names: Vec<&str> = ResourceType::ALL.iter().map(|r| r.word()).collect();
+    format!("Resources: {}", names.join(", "))
 }
 
 /// Read one line typed into the console. The error is what to tell the
@@ -86,25 +85,22 @@ fn parse(line: &str) -> Result<ConsoleCommand, String> {
         ["give", what, amount] => {
             let wanted: Vec<ResourceType> = ResourceType::ALL
                 .into_iter()
-                .filter(|r| *what == "all" || what.eq_ignore_ascii_case(resource_name(*r)))
+                .filter(|resource| *what == "all" || *what == resource.word())
                 .collect();
             if wanted.is_empty() {
-                return Err(format!(
-                    "'{what}' is not a resource.\nUsage: {}",
-                    give_usage()
-                ));
+                return Err(format!("'{what}' is not a resource.\n{}", resource_list()));
             }
             // Anything a stock can't hold is not an amount either.
             let amount: u32 = amount
                 .parse()
-                .map_err(|_| format!("'{amount}' is not an amount.\nUsage: {}", give_usage()))?;
+                .map_err(|_| format!("'{amount}' is not an amount.\nUsage: {GIVE_USAGE}"))?;
             let mut bundle = ResourceBundle::ZERO;
             for resource in wanted {
                 bundle.set(resource, amount);
             }
             Ok(ConsoleCommand::Give(bundle))
         }
-        ["give", ..] => Err(format!("Usage: {}", give_usage())),
+        ["give", ..] => Err(format!("Usage: {GIVE_USAGE}")),
         _ => Err(format!(
             "Unknown command '{}'. Type help for the list.",
             words.first().copied().unwrap_or_default()
@@ -112,24 +108,21 @@ fn parse(line: &str) -> Result<ConsoleCommand, String> {
     }
 }
 
-/// What a grant came to, for the log: "500 food, 500 wood".
+/// What a grant came to, for the log: "500 food", or "500 of every
+/// resource".
 fn describe(bundle: &ResourceBundle) -> String {
+    if *bundle == ResourceBundle::ZERO {
+        return "nothing".to_owned();
+    }
+    if *bundle == ResourceBundle::splat(bundle.food) {
+        return format!("{} of every resource", bundle.food);
+    }
     let parts: Vec<String> = ResourceType::ALL
         .iter()
         .filter(|resource| bundle.get(**resource) > 0)
-        .map(|resource| {
-            format!(
-                "{} {}",
-                bundle.get(*resource),
-                resource_name(*resource).to_lowercase()
-            )
-        })
+        .map(|resource| format!("{} {}", bundle.get(*resource), resource.word()))
         .collect();
-    if parts.is_empty() {
-        "nothing".to_owned()
-    } else {
-        parts.join(", ")
-    }
+    parts.join(", ")
 }
 
 /// Run a line the player entered: echo it, act on it, and say what happened.
@@ -154,7 +147,8 @@ fn submit(console: &mut DevConsole, session: &mut SimSession) {
         }
         Ok(ConsoleCommand::Help) => {
             for text in [
-                format!("{}: add to your stock", give_usage()),
+                format!("{GIVE_USAGE}: add to your stock"),
+                resource_list(),
                 "help: list the commands".to_owned(),
                 "Up and Down recall commands. ~ or Esc closes.".to_owned(),
             ] {
@@ -169,21 +163,38 @@ fn submit(console: &mut DevConsole, session: &mut SimSession) {
     }
 }
 
-/// `~` opens and closes the console, and Esc closes it.
+/// `~` opens and closes the console, and Esc closes it. There is no console
+/// in a multiplayer match.
 ///
 /// Runs after the pause handler, which leaves an Esc that closes the console
 /// alone.
-pub fn toggle_console(keyboard: Res<ButtonInput<KeyCode>>, mut console: ResMut<DevConsole>) {
-    if keyboard.just_pressed(KeyCode::Backquote) {
-        console.open = !console.open;
-    } else if console.open && keyboard.just_pressed(KeyCode::Escape) {
-        console.open = false;
+pub fn toggle_console(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    session: NonSend<SimSession>,
+    mut console: ResMut<DevConsole>,
+) {
+    let open = open_after(
+        console.open,
+        keyboard.just_pressed(KeyCode::Backquote),
+        keyboard.just_pressed(KeyCode::Escape),
+        session.remote,
+    );
+    if open != console.open {
+        console.open = open;
     }
+}
+
+/// Whether the console is open after this frame's keys: `~` (`toggle`) opens
+/// and closes it, and Esc closes it. In a multiplayer match it is shut and
+/// stays shut.
+fn open_after(open: bool, toggle: bool, escape: bool, multiplayer: bool) -> bool {
+    !multiplayer && !escape && (open != toggle)
 }
 
 pub fn ui_console(
     mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
     mut console: ResMut<DevConsole>,
     mut session: NonSendMut<SimSession>,
 ) {
@@ -215,12 +226,10 @@ pub fn ui_console(
     let console = &mut *console;
     // Above the command panel and as wide, which keeps it clear of the
     // minimap.
-    let below = left_well(ctx);
+    let below = left_well(ctx, &settings);
     egui::Area::new(egui::Id::new("dev_console"))
-        .anchor(
-            egui::Align2::LEFT_BOTTOM,
-            [below.left(), -(BAR_HEIGHT + 8.0)],
-        )
+        .fixed_pos(egui::pos2(below.left(), below.top() - 8.0))
+        .pivot(egui::Align2::LEFT_BOTTOM)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
@@ -295,37 +304,48 @@ mod tests {
         );
         assert_eq!(
             parse("give all 1000"),
-            Ok(ConsoleCommand::Give(ResourceBundle::new(1000, 1000, 1000)))
+            Ok(ConsoleCommand::Give(ResourceBundle::splat(1000)))
         );
-        // Every resource can be given by the name the resource bar shows.
+        // Every resource can be given by name.
         for resource in ResourceType::ALL {
             let mut expected = ResourceBundle::ZERO;
             expected.set(resource, 1);
-            let line = format!("give {} 1", resource_name(resource));
+            let line = format!("give {} 1", resource.word());
             assert_eq!(parse(&line), Ok(ConsoleCommand::Give(expected)));
         }
     }
 
     #[test]
+    fn a_grant_is_described_briefly() {
+        let food = ResourceBundle::new(500, 0, 0);
+        assert_eq!(describe(&food), "500 food");
+        assert_eq!(describe(&food.with_gold(20)), "500 food, 20 gold");
+        assert_eq!(describe(&ResourceBundle::splat(9)), "9 of every resource");
+        assert_eq!(describe(&ResourceBundle::ZERO), "nothing");
+    }
+
+    #[test]
     fn mistakes_are_explained() {
-        let usage = give_usage();
-        assert_eq!(usage, "give <food|wood|stone|all> <amount>");
         for line in [
             "give",
             "give food",
             "give food lots",
             "give food -5",
-            "give 500 food",
-            "give gold 500",
-            "give gold 0",
             "give food 500 wood",
             // More than a stock can hold.
             "give food 99999999999",
         ] {
             let problem = parse(line).expect_err(line);
-            assert!(problem.contains(&usage), "{line}: {problem}");
+            assert!(problem.contains(GIVE_USAGE), "{line}: {problem}");
         }
-        assert!(parse("gold 500").unwrap_err().contains("'gold'"));
+        // A name that is no resource gets the list of them.
+        let resources = resource_list();
+        assert_eq!(resources, "Resources: food, wood, stone, gold, knowledge");
+        for line in ["give silver 500", "give silver 0", "give 500 food"] {
+            let problem = parse(line).expect_err(line);
+            assert!(problem.contains(&resources), "{line}: {problem}");
+        }
+        assert!(parse("silver 500").unwrap_err().contains("'silver'"));
         assert_eq!(parse("help"), Ok(ConsoleCommand::Help));
     }
 
@@ -360,10 +380,27 @@ mod tests {
     }
 
     #[test]
+    fn the_console_opens_only_in_single_player() {
+        // `~` opens and closes it; with nothing pressed it stays as it is.
+        assert!(open_after(false, true, false, false));
+        assert!(!open_after(true, true, false, false));
+        assert!(open_after(true, false, false, false));
+        assert!(!open_after(false, false, false, false));
+        // Esc closes it, and never opens it.
+        assert!(!open_after(true, false, true, false));
+        assert!(!open_after(false, false, true, false));
+
+        // A multiplayer match: `~` does nothing, and a console left open
+        // from an earlier match is shut.
+        assert!(!open_after(false, true, false, true));
+        assert!(!open_after(true, false, false, true));
+    }
+
+    #[test]
     fn a_bad_line_is_reported_and_sends_nothing() {
         let mut session = SimSession::default();
         let mut console = DevConsole {
-            input: "give gold 5".to_owned(),
+            input: "give silver 5".to_owned(),
             ..Default::default()
         };
         submit(&mut console, &mut session);
@@ -372,9 +409,9 @@ mod tests {
         assert_eq!(
             log,
             [
-                "> give gold 5",
-                "'gold' is not a resource.",
-                "Usage: give <food|wood|stone|all> <amount>"
+                "> give silver 5",
+                "'silver' is not a resource.",
+                "Resources: food, wood, stone, gold, knowledge"
             ]
         );
         assert_eq!(console.log[1].color, palette::DANGER);
@@ -383,7 +420,7 @@ mod tests {
         console.input = "   ".to_owned();
         submit(&mut console, &mut session);
         assert_eq!(console.log.len(), 3);
-        assert_eq!(console.history, ["give gold 5"]);
+        assert_eq!(console.history, ["give silver 5"]);
     }
 
     #[test]

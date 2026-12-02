@@ -13,6 +13,16 @@ pub const WORLD_HALF_EXTENT: f32 = 256.0;
 #[derive(Resource)]
 pub struct WorldMap(pub shared::GameMap);
 
+/// Whether this match honours developer cheats
+/// (`GameCommand::GrantResources`). Off unless the match was started for a
+/// single human (`SkirmishSetup::allows_cheats`), so a server running a
+/// match between several ignores a grant whatever a client sends.
+///
+/// Fixed for the whole match, like the tick rate, and so not part of the
+/// state hash.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cheats(pub bool);
+
 /// Generator for unique entity IDs
 #[derive(Resource, Default)]
 pub struct EntityIdGenerator {

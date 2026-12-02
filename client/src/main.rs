@@ -15,6 +15,7 @@ mod fog;
 mod game_state;
 mod input;
 mod iso;
+mod net;
 mod overlays;
 mod presentation;
 mod render;
@@ -45,6 +46,7 @@ fn main() {
             CameraPlugin,
             InputPlugin,
             SessionPlugin,
+            net::NetPlugin,
             PresentationPlugin,
             fog::FogPlugin,
             RenderPlugin,

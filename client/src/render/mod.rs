@@ -68,6 +68,14 @@ impl Plugin for RenderPlugin {
                 ),
             )
             .add_systems(
+                OnEnter(GameState::Multiplayer),
+                (
+                    teardown_borders,
+                    teardown_rally_markers,
+                    teardown_move_markers,
+                ),
+            )
+            .add_systems(
                 OnEnter(GameState::GameSetup),
                 (
                     teardown_borders,

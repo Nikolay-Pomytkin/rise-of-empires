@@ -99,31 +99,50 @@ impl SimRuntime {
     ///
     /// Returns the runtime and player 1's base. With no computer opponents
     /// this is [`Self::init_with_map`] followed by
-    /// [`Self::bootstrap_skirmish`].
+    /// [`Self::bootstrap_skirmish`]. See [`Self::start_match`] for every
+    /// player's base.
     pub fn start_skirmish(
         tick_rate: u32,
         rng_seed: u64,
         setup: &SkirmishSetup,
     ) -> (Self, SkirmishLayout) {
+        let (runtime, mut bases) = Self::start_match(tick_rate, rng_seed, setup);
+        (runtime, bases.swap_remove(0))
+    }
+
+    /// Initialize the runtime and spawn a match from `setup`: the humans as
+    /// players 1 and up, then the computer opponents, each with a base at
+    /// their own start position.
+    ///
+    /// Returns the runtime and every player's base, in player order.
+    pub fn start_match(
+        tick_rate: u32,
+        rng_seed: u64,
+        setup: &SkirmishSetup,
+    ) -> (Self, Vec<SkirmishLayout>) {
         let players = setup.player_count();
+        let humans = usize::from(setup.human_count());
         let mut runtime = Self::init_for_players(tick_rate, rng_seed, setup.map, players);
 
-        // A skirmish always seats two players, even when the second has no
+        // A match always seats two players, even when the second has no
         // base, so commands stamped for player 2 have somewhere to land.
         let seats: Vec<PlayerId> = (1..=players.max(2)).map(PlayerId).collect();
         for seat in &seats {
             runtime.add_player(*seat);
         }
-        let mut bases =
+        let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
         runtime.compute_borders();
         {
             let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
-            for opponent in &seats[1..usize::from(players)] {
+            for opponent in &seats[humans..usize::from(players)] {
                 ai.add(*opponent, setup.difficulty, rng_seed);
             }
         }
-        (runtime, bases.swap_remove(0))
+        runtime
+            .app
+            .insert_resource(crate::Cheats(setup.allows_cheats()));
+        (runtime, bases)
     }
 
     /// Borders exist from the start, before the first tick.
@@ -197,6 +216,8 @@ impl SimRuntime {
         self.add_player(PlayerId::PLAYER_2);
         let layout = crate::scenario::spawn_skirmish(self.app.world_mut());
         self.compute_borders();
+        // One human and nobody else.
+        self.app.insert_resource(crate::Cheats(true));
         layout
     }
 

@@ -1,7 +1,7 @@
 //! Unit data definitions
 
 use serde::{Deserialize, Serialize};
-use shared::{ResourceBundle, UnitType};
+use shared::{Domain, ResourceBundle, UnitType};
 
 /// Unit definition loaded from data files
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,7 +9,7 @@ pub struct UnitDef {
     pub id: String,
     pub name: String,
     pub unit_type: UnitType,
-    pub cost: UnitCost,
+    pub cost: ResourceBundle,
     pub train_time_ticks: u32,
     pub hp: u32,
     pub speed: f32,
@@ -24,35 +24,31 @@ pub struct UnitDef {
     /// Added to the cost for every one of these the player has already
     /// ordered (citizens grow dearer as the population does).
     #[serde(default)]
-    pub cost_step: UnitCost,
+    pub cost_step: ResourceBundle,
+    /// Where it goes: land (the default) or sea.
+    #[serde(default)]
+    pub domain: Domain,
+    /// What it catches each minute at a fish site (fishing boats).
+    #[serde(default)]
+    pub fishing: Option<FishingDef>,
+}
+
+/// A fishing boat's catch per minute while casting its nets at a fish site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FishingDef {
+    pub food_per_minute: u32,
+    pub gold_per_minute: u32,
 }
 
 impl UnitDef {
     /// The price of the next one for a player who has ordered `ordered`.
     pub fn cost_for(&self, ordered: u32) -> ResourceBundle {
-        let step = |base: u32, step: u32| base.saturating_add(step.saturating_mul(ordered));
-        ResourceBundle::new(
-            step(self.cost.food, self.cost_step.food),
-            step(self.cost.wood, self.cost_step.wood),
-            step(self.cost.stone, self.cost_step.stone),
-        )
-    }
-}
-
-/// Cost to train a unit
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct UnitCost {
-    #[serde(default)]
-    pub food: u32,
-    #[serde(default)]
-    pub wood: u32,
-    #[serde(default)]
-    pub stone: u32,
-}
-
-impl From<UnitCost> for ResourceBundle {
-    fn from(cost: UnitCost) -> Self {
-        ResourceBundle::new(cost.food, cost.wood, cost.stone)
+        let mut cost = self.cost;
+        for resource in shared::ResourceType::ALL {
+            let step = self.cost_step.get(resource).saturating_mul(ordered);
+            cost.set(resource, cost.get(resource).saturating_add(step));
+        }
+        cost
     }
 }
 
@@ -126,10 +122,31 @@ mod tests {
         cost: (food: 60, wood: 20), train_time_ticks: 42, hp: 40, speed: 2.0, sight: 8.0, attack: 4,
         attack_range: 0.5, attack_cooldown_ticks: 20, armor: 0, population: 1)"#;
 
+    const BOATS_AND_SCHOLAR: &str = r#"(id: "fishing_boat", name: "Fishing Boat",
+        unit_type: FishingBoat, cost: (wood: 60), train_time_ticks: 60, hp: 60, speed: 3.0,
+        sight: 7.0, attack: 0, attack_range: 0.0, attack_cooldown_ticks: 30, armor: 0,
+        population: 1, domain: Sea, fishing: Some((food_per_minute: 24, gold_per_minute: 12))),
+        (id: "galley", name: "Galley", unit_type: Warship, cost: (wood: 140, gold: 60),
+        train_time_ticks: 120, hp: 300, speed: 3.2, sight: 9.0, attack: 10, attack_range: 5.0,
+        attack_cooldown_ticks: 40, armor: 2, population: 2, domain: Sea),
+        (id: "scholar", name: "Scholar", unit_type: Scholar, cost: (food: 40, gold: 40),
+        train_time_ticks: 80, hp: 20, speed: 3.0, sight: 5.0, attack: 0, attack_range: 0.5,
+        attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
-        let defs = UnitDefs::from_ron(&format!("UnitDefs(units: [{CITIZEN}, {MILITIA}])"))
-            .expect("valid defs");
+        let defs = UnitDefs::from_ron(&format!(
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}])"
+        ))
+        .expect("valid defs");
+        let galley = defs.for_type(UnitType::Warship).unwrap();
+        assert_eq!(galley.cost, ResourceBundle::new(0, 140, 0).with_gold(60));
+        assert_eq!(galley.domain, Domain::Sea);
+        assert!(defs
+            .for_type(UnitType::FishingBoat)
+            .unwrap()
+            .fishing
+            .is_some());
         assert_eq!(defs.for_type(UnitType::Soldier).unwrap().id, "militia");
     }
 

@@ -478,7 +478,19 @@ fn every_seed_starts_on_land() {
         let layout = runtime.bootstrap_skirmish();
         runtime.capture_snapshot();
         let snapshot = runtime.get_snapshot().unwrap();
+        // Everything but the fish sites, which are out on the water.
+        let fish = EntityType::ResourceNode(ResourceType::Food);
+        let mut fishing = 0;
         for entity in &snapshot.entities {
+            if entity.entity_type == fish {
+                let [x, _, z] = entity.position;
+                assert!(
+                    !runtime.map().is_land(x, z),
+                    "seed {seed}: a fish site on land"
+                );
+                fishing += 1;
+                continue;
+            }
             let [x, _, z] = entity.position;
             assert!(
                 runtime.map().is_land(x, z),
@@ -487,6 +499,7 @@ fn every_seed_starts_on_land() {
                 layout.start
             );
         }
+        assert!(fishing >= 4, "seed {seed}: {fishing} fish sites");
     }
 }
 
@@ -553,5 +566,71 @@ fn units_sent_to_one_spot_stand_apart() {
         spread(&runtime) >= 0.55,
         "crowd spacing {}",
         spread(&runtime)
+    );
+}
+
+#[test]
+fn a_match_seats_humans_before_computer_opponents() {
+    let setup = SkirmishSetup {
+        extra_humans: 1,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
+
+    let players: Vec<PlayerId> = bases.iter().map(|base| base.player).collect();
+    assert_eq!(players, vec![PlayerId(1), PlayerId(2), PlayerId(3)]);
+    assert_eq!(
+        runtime.ai_players(),
+        vec![(PlayerId(3), AiDifficulty::Easy)]
+    );
+
+    // Player 2 is a human: their citizens stand still until ordered, and
+    // obey player 2 but not player 1.
+    let citizen = bases[1].citizens[0];
+    runtime.capture_snapshot();
+    let start = position_of(runtime.get_snapshot().expect("tick 0"), citizen);
+    let order = |tick, player| {
+        StampedCommand::new(
+            tick,
+            player,
+            0,
+            GameCommand::Move {
+                entities: vec![citizen],
+                target_x: start[0] - 8.0,
+                target_z: start[2],
+            },
+        )
+    };
+
+    runtime.enqueue_commands(vec![order(1, PlayerId::PLAYER_1)]);
+    for _ in 0..40 {
+        runtime.step();
+    }
+    let ignored = position_of(runtime.get_snapshot().expect("snapshot"), citizen);
+    assert_eq!(ignored, start, "player 1 moved player 2's citizen");
+
+    runtime.enqueue_commands(vec![order(41, PlayerId(2))]);
+    for _ in 0..40 {
+        runtime.step();
+    }
+    let moved = position_of(runtime.get_snapshot().expect("snapshot"), citizen);
+    assert!(moved[0] < start[0] - 1.0, "{start:?} -> {moved:?}");
+}
+
+#[test]
+fn start_skirmish_is_start_match_for_one_human() {
+    let setup = SkirmishSetup::against_ai(2, AiDifficulty::Medium);
+    let (mut skirmish, base) = SimRuntime::start_skirmish(20, 99, &setup);
+    let (mut full, bases) = SimRuntime::start_match(20, 99, &setup);
+    assert_eq!(base.town_center, bases[0].town_center);
+    assert_eq!(bases.len(), 3);
+
+    for _ in 0..100 {
+        skirmish.step();
+        full.step();
+    }
+    assert_eq!(
+        skirmish.get_snapshot().expect("snapshot").compute_hash(),
+        full.get_snapshot().expect("snapshot").compute_hash()
     );
 }

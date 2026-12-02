@@ -11,6 +11,7 @@ mod leader_select;
 mod main_menu;
 mod match_settings;
 mod minimap;
+mod multiplayer;
 mod pause_menu;
 mod play_menu;
 mod resources;
@@ -31,6 +32,7 @@ pub use leader_select::*;
 pub use main_menu::*;
 pub use match_settings::*;
 pub use minimap::*;
+pub use multiplayer::*;
 pub use pause_menu::*;
 pub use play_menu::*;
 pub use resources::*;
@@ -50,6 +52,13 @@ impl Plugin for UiPlugin {
         app.init_resource::<PauseMenuState>()
             .init_resource::<DevConsole>()
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
+            .init_resource::<MultiplayerScreen>()
+            // Multiplayer: connect, then find or host a lobby
+            .add_systems(OnEnter(GameState::Multiplayer), open_multiplayer_screen)
+            .add_systems(
+                EguiPrimaryContextPass,
+                ui_multiplayer.run_if(in_state(GameState::Multiplayer)),
+            )
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
             // Main menu (only in MainMenu state)
@@ -93,7 +102,6 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 (
-                    ui_hud_bar,
                     ui_resources_panel,
                     ui_leader_medallion,
                     ui_empires_panel,
@@ -101,6 +109,7 @@ impl Plugin for UiPlugin {
                     workplace_label::ui_workplace_labels,
                     ui_command_card,
                     ui_minimap,
+                    ui_connection_banner,
                     ui_debug_overlay.run_if(debug_enabled),
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),

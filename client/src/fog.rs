@@ -300,15 +300,15 @@ pub fn spawn_fog(
 
 /// What the player's own units and buildings see: (grid position, sight).
 fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> Vec<(Vec2, f32)> {
-    let runtime = session.runtime.as_ref();
+    let info = session.info.as_ref();
     snapshot
         .entities
         .iter()
         .filter(|entity| entity.owner == Some(player))
         .filter_map(|entity| {
             let sight = match entity.entity_type {
-                EntityType::Unit(unit) => runtime?.unit_def(unit)?.sight,
-                EntityType::Building(building) => runtime?.building_def(building)?.sight,
+                EntityType::Unit(unit) => info?.unit_def(unit)?.sight,
+                EntityType::Building(building) => info?.building_def(building)?.sight,
                 EntityType::ResourceNode(_) => return None,
             };
             Some((Vec2::new(entity.position[0], entity.position[2]), sight))
@@ -338,9 +338,9 @@ fn update_fog(
     let viewers = viewers(snapshot, &session, selection.active_player);
     let changed = fog.restamp(&viewers);
     let borders_explored = session
-        .runtime
+        .info
         .as_ref()
-        .is_some_and(|runtime| fog.explore_territory(runtime.territory(), selection.active_player));
+        .is_some_and(|info| fog.explore_territory(info.territory(), selection.active_player));
     let area = if toggled || borders_explored {
         fog.shown_reveal_all = fog.reveal_all;
         Some((0, 0, fog.side - 1, fog.side - 1))
@@ -398,19 +398,13 @@ mod tests {
 
     #[test]
     fn your_own_borders_count_as_explored() {
-        let mut fog = fog(20);
-        let territory = shared::Territory::compute(
-            20,
-            &[shared::Claim {
-                id: 1,
-                owner: PlayerId::PLAYER_1,
-                x: 0.0,
-                z: 0.0,
-            }],
-        );
+        let mut fog = fog(30);
+        let territory =
+            shared::Territory::compute(30, &[shared::Claim::new(1, PlayerId::PLAYER_1, 0.0, 0.0)]);
         assert!(fog.explore_territory(&territory, PlayerId::PLAYER_1));
-        assert_eq!(fog.tile(10, 0), Knowledge::Explored);
-        assert_eq!(fog.tile(18, 0), Knowledge::Unexplored);
+        let edge = shared::BORDER_RADIUS as i32;
+        assert_eq!(fog.tile(edge - 2, 0), Knowledge::Explored);
+        assert_eq!(fog.tile(edge + 3, 0), Knowledge::Unexplored);
         // Unchanged borders: nothing to do.
         assert!(!fog.explore_territory(&territory, PlayerId::PLAYER_1));
     }
