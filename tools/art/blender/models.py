@@ -99,7 +99,7 @@ class Citizen:
     HIP_Z = 0.5
     SHOULDER_Z = 0.93
 
-    def __init__(self, culture="european"):
+    def __init__(self, culture="european", boat=True):
         m = M()
         self.culture = culture
         self.root = empty("citizen")
@@ -111,12 +111,20 @@ class Citizen:
             "mediterranean": paint("cit_trim_ochre", (0.86, 0.64, 0.28), (0.64, 0.44, 0.16), scale=8),
             "asian": paint("cit_trim_ink", (0.2, 0.21, 0.28), (0.12, 0.12, 0.17), scale=8),
         }[culture]
-        self.hair = paint("cit_hair_black", (0.14, 0.12, 0.12), (0.07, 0.06, 0.06)) if asian else m["hair"]
+        self.hair = self._hair(m)
         self._torso(m)
         self._head(m)
         self._legs(m)
         self._arms(m)
         self._tool(m)
+        self.boat, self.oars = [], []
+        if boat:
+            self._boat(m)
+
+    def _hair(self, m):
+        if self.culture == "asian":
+            return paint("cit_hair_black", (0.14, 0.12, 0.12), (0.07, 0.06, 0.06))
+        return m["hair"]
 
     def _torso(self, m):
         b, culture, trim = self.body, self.culture, self.trim
@@ -203,7 +211,10 @@ class Citizen:
         cap = sphere(0.122, (-0.018, 0, 1.17), hair, scale=(1.0, 1.0, 0.78), parent=b)
         cap.rotation_euler = (0, -0.42, 0)
         sphere(0.088, (-0.06, 0, 1.1), hair, scale=(0.85, 1.18, 1.0), parent=b)  # nape
+        self._hat(m)
 
+    def _hat(self, m):
+        b, culture, hair = self.body, self.culture, self.hair
         straw = m["straw"]
         if culture == "mediterranean":
             # Bare head of short curls above a team headband.
@@ -319,6 +330,51 @@ class Citizen:
             box((0.016, 0.016, 0.16), (0.11, 0.0, -0.82), edge, parent=hand),  # bit
         ]
 
+    # Rowing: the hips rest on the thwart at this height, in a boat about 1.1
+    # tiles long on the map (the rig is drawn at 0.85 scale).
+    ROW_SEAT = 0.15
+
+    def _boat(self, m):
+        """A small rowboat with two oars, shown only in the `row` animation.
+        The citizen sits amidships facing the bow (+X) and pushes the oars."""
+        m = BM()
+        bm = boat_mats(m)
+        root = self.root
+        hull = Hull(1.36, 0.6, 0.18, rise=(0.05, 0.08), transom=0.42, rake=(0.86, 0.8), deck=(0.1, 0.16), x0=0.06)
+        self.hull = hull
+        body, foam = hull.build(m, bm, parent=root, rail=m["team"], ribs=(-0.32, -0.16, 0.16, 0.34, 0.5))
+        self.boat = [body, foam]
+        # Thwarts: the rower's seat amidships and one at the stern.
+        for x, z in ((0.0, self.ROW_SEAT - 0.035), (-0.42, 0.13)):
+            w = hull.inner_half(x, z) * 2 + 0.01
+            self.boat.append(box((0.1, w, 0.025), (x, 0, z), bm["deck"], parent=root))
+            for sgn in (-1, 1):  # knees bracing the thwart to the side
+                self.boat.append(box((0.06, 0.03, 0.06), (x, sgn * (w / 2 - 0.02), z - 0.04), m["timber"], parent=root))
+        # Cargo in the stern: a tied sack and a small keg.
+        self.boat.append(sphere(0.075, (-0.48, 0.07, 0.17), m["sack"], scale=(1.0, 0.8, 0.75), parent=root))
+        self.boat.append(ring(0.03, 0.009, (-0.48, 0.07, 0.22), m["rope"], parent=root, segments=10))
+        keg = cylinder(0.05, 0.1, (-0.47, -0.09, 0.15), m["wood"], verts=10, rot=(0, math.radians(90), 0), parent=root)
+        self.boat.append(keg)
+        for dx in (-0.035, 0.035):
+            self.boat.append(ring(0.051, 0.006, (-0.47 + dx, -0.09, 0.15), m["iron"], rot=(0, math.radians(90), 0), parent=root, segments=10))
+        # A coil of rope on the bow deck.
+        self.boat.append(ring(0.04, 0.012, (0.6, 0.0, hull.top(0.6) + 0.004), m["rope"], parent=root, segments=12))
+        self.boat.append(ring(0.026, 0.011, (0.6, 0.0, hull.top(0.6) + 0.016), m["rope"], parent=root, segments=10))
+        # Rowlocks: thole pins on the gunwale, and the oars.
+        self.oars = []
+        x_lock = 0.24
+        for side in (1, -1):
+            y = side * (hull.half(x_lock) + 0.004)
+            z = hull.top(x_lock) + 0.03
+            for dx in (-0.035, 0.035):
+                self.boat.append(cylinder(0.01, 0.06, (x_lock + dx, y, z - 0.01), m["timber"], verts=6, parent=root))
+            self.oars.append(Oar(m, (x_lock, y, z), side, 0.86, 0.21, blade=(0.19, 0.08), parent=root))
+        # Bow wave, wake and the splash where each blade bites.
+        self.boat.append(wake(hull, bm["foam"], parent=root, bow=0.42, stern=0.36, spread=0.13))
+        self.splashes = [sphere(0.07, (0, 0, 0), bm["foam"], scale=(1.0, 1.0, 0.18), subdiv=2, parent=root) for _ in self.oars]
+        self.boat += self.splashes
+        self.boat.append(water_cut(parent=root))
+
     def face(self, direction):
         """Direction index 0..7, counter-clockwise from +X in 45 degree steps."""
         self.root.rotation_euler = (0, 0, direction * math.pi / 4)
@@ -331,12 +387,61 @@ class Citizen:
         self.body.location = (0, 0, bob)
         self.body.rotation_euler = (0, lean, 0)
 
+    def _sit(self, seat, lean):
+        """Sit with the hips at height `seat`, leaning `lean` (radians,
+        forward positive) about the hips."""
+        hip = Vector((0, 0, self.HIP_Z))
+        self.body.location = hip + Vector((0, 0, seat - self.HIP_Z)) - Matrix.Rotation(lean, 3, "Y") @ hip
+        self.body.rotation_euler = (0, lean, 0)
+        for leg in self.legs:
+            leg.location.z = seat
+
+    def _reach(self, side, target):
+        """Swing the arm on `side` (-1 right, 1 left) to point its hand at
+        `target`, in the root's coordinates."""
+        arm = self.arms[0 if side < 0 else 1]
+        local = Matrix.Rotation(-self.body.rotation_euler[1], 3, "Y") @ (Vector(target) - Vector(self.body.location))
+        v = (local - Vector((0, 0.205 * side, self.SHOULDER_Z))).normalized()
+        arm.rotation_euler = (math.asin(max(-1.0, min(1.0, v.y))), math.atan2(-v.x, -v.z), 0)
+
+    def _row(self, t):
+        """Push-rowing facing the bow: the blades bite and sweep aft while
+        the rower leans into the stroke, then lift, feather and swing forward."""
+        if t < 0.55:
+            e = 0.5 - 0.5 * math.cos(math.pi * t / 0.55)
+            sweep, lean = -0.54 + 1.09 * e, -0.04 + 0.3 * e
+        else:
+            e = 0.5 - 0.5 * math.cos(math.pi * (t - 0.55) / 0.45)
+            sweep, lean = 0.55 - 1.09 * e, 0.26 - 0.3 * e
+        depth = max(0.0, min(1.0, (t + 0.06) / 0.12, (0.6 - t) / 0.1))
+        dip = 0.06 + 0.26 * depth
+        for oar in self.oars:
+            oar.pose(sweep, dip, 0.0 if depth > 0.2 else 1.0)
+        self._sit(self.ROW_SEAT, lean)
+        for leg in self.legs:
+            leg.rotation_euler = (0, -1.42, 0)
+        for oar in self.oars:
+            self._reach(oar.side, oar.handle())
+        for oar, splash in zip(self.oars, self.splashes):
+            tip = oar.blade_tip()
+            splash.location = (tip.x, tip.y, 0.0)
+            splash.scale = (0.6 + 0.6 * depth,) * 2 + (1.0,)
+            splash.hide_render = depth < 0.4
+
     def pose(self, anim, t):
         """t in [0, 1): phase within the looping animation."""
         s = math.sin(2 * math.pi * t)
         for part in self.tool:
             part.hide_render = anim != "gather"
-        if anim == "idle":
+        for part in self.boat:
+            part.hide_render = anim != "row"
+        for oar in self.oars:
+            oar.hide(anim != "row")
+        for leg in self.legs:
+            leg.location.z = self.HIP_Z
+        if anim == "row":
+            self._row(t)
+        elif anim == "idle":
             sway = 0.04 * s
             self._limbs((0.0, 0.0), ((sway, -0.08), (-sway, 0.08)), bob=0.006 * s)
         elif anim == "walk":
@@ -364,6 +469,256 @@ class Citizen:
                 ((angle, 0.12), (angle + 0.1, -0.1)),
                 lean=lean,
             )
+
+
+
+class Scholar(Citizen):
+    """A scholar in a long robe, on the citizen's rig: grey or black beard,
+    culture headwear, and a book (European) or a scroll (Mediterranean,
+    Asian) that they read when idle and carry when walking. The team colour
+    is on the stole and tassel, the mantle, or the sash and cuffs."""
+
+    def __init__(self, culture="european"):
+        self.robe = {
+            "european": paint("gown_black", (0.17, 0.16, 0.19), (0.09, 0.09, 0.11), scale=6),
+            "mediterranean": paint("chiton", (0.93, 0.9, 0.82), (0.76, 0.72, 0.62), scale=6),
+            "asian": paint("robe_jade", (0.38, 0.48, 0.45), (0.22, 0.3, 0.28), scale=6),
+        }[culture]
+        self.beard = paint("beard_grey", (0.74, 0.72, 0.7), (0.52, 0.5, 0.49), scale=12)
+        if culture == "asian":
+            self.beard = paint("beard_black", (0.16, 0.14, 0.14), (0.08, 0.07, 0.07), scale=12)
+        super().__init__(culture, boat=False)
+
+    def _hair(self, m):
+        if self.culture == "mediterranean":
+            return m["skin"]  # bald
+        return self.beard
+
+    def _torso(self, m):
+        b, culture, trim, robe = self.body, self.culture, self.trim, self.robe
+        team = m["team"]
+        cylinder(0.232, 0.56, (0, 0, 0.36), robe, verts=20, radius_top=0.182, parent=b)  # skirt to the ankles
+        cylinder(0.182, 0.36, (0, 0, 0.8), robe, radius_top=0.152, parent=b)  # chest
+        sphere(0.16, (0, 0, 0.94), robe, scale=(0.95, 1.25, 0.55), parent=b)  # shoulders
+        cylinder(0.05, 0.07, (0, 0, 1.02), m["skin"], parent=b)  # neck
+        for i in range(10):  # long folds down the skirt
+            a = (i + 0.5) * 2.0 * math.pi / 10
+            cylinder(0.022, 0.46, (0.2 * math.cos(a), 0.2 * math.sin(a), 0.33), robe, verts=6, radius_top=0.006, rot=(0, -0.1, a), parent=b)
+        hem = team if culture == "asian" else trim
+        ring(0.23, 0.016, (0, 0, 0.09), hem, parent=b)
+        if culture == "european":
+            # An open academic gown: a team stole down the front, a hood
+            # behind the shoulders and white bands at the throat.
+            for side in (-1, 1):
+                mb = MeshBuilder("stole")
+                pts = []
+                for k in range(9):
+                    z = 0.98 - k * 0.11
+                    z = max(z, 0.1)
+                    r = 0.152 + (0.182 - 0.152) * min(1.0, (0.98 - z) / 0.36) if z > 0.62 else 0.182 + (0.232 - 0.182) * (0.62 - z) / 0.54
+                    a = side * 0.32
+                    pts.append((r + 0.008, a, z))
+                rings = []
+                for r, a, z in pts:
+                    a0, a1 = a - side * 0.13, a + side * 0.13
+                    rings.append([(r * math.cos(a0), r * math.sin(a0), z), (r * math.cos(a1), r * math.sin(a1), z), ((r + 0.014) * math.cos(a1), (r + 0.014) * math.sin(a1), z), ((r + 0.014) * math.cos(a0), (r + 0.014) * math.sin(a0), z)])
+                mb.loft(rings, team)
+                mb.finish(parent=b)
+            sphere(0.13, (-0.13, 0, 0.88), team, scale=(0.55, 1.1, 0.85), parent=b)  # hood
+            sphere(0.07, (-0.16, 0, 0.76), team, scale=(0.6, 0.9, 1.0), parent=b)
+            for side in (-1, 1):
+                box((0.012, 0.022, 0.06), (0.16, 0.014 * side, 0.975), m["paper"], parent=b)
+        elif culture == "mediterranean":
+            # A himation: the mantle wraps the hips and climbs over the left
+            # shoulder, its end hanging down the back.
+            wrap = empty("himation", (0, 0, 0.5), parent=b)
+            wrap.rotation_euler = (0.2, 0, 0)
+            cylinder(0.238, 0.26, (0, 0, 0), team, verts=20, radius_top=0.198, parent=wrap)
+            ring(0.236, 0.016, (0, 0, -0.125), trim, parent=wrap, segments=28)
+            sash = ring(0.2, 0.05, (0.0, 0.03, 0.8), team, parent=b, segments=28)
+            sash.rotation_euler = (math.radians(-38), 0, 0)
+            sash.scale = (1.0, 1.0, 0.75)
+            sphere(0.07, (-0.13, 0.13, 0.72), team, scale=(0.5, 0.8, 1.6), parent=b)  # hanging end
+            sphere(0.024, (0.07, 0.16, 0.97), m["gold"], parent=b)  # brooch
+        else:
+            # Crossed collar, a wide team sash knotted at the front.
+            box((0.016, 0.06, 0.36), (0.152, 0.016, 0.83), team, rot=(-0.42, 0, 0), parent=b)
+            box((0.016, 0.05, 0.2), (0.148, -0.03, 0.9), team, rot=(0.42, 0, 0), parent=b)
+            cylinder(0.19, 0.1, (0, 0, 0.62), team, parent=b)
+            sphere(0.034, (0.19, 0.03, 0.62), team, scale=(0.8, 1.2, 0.9), parent=b)
+            for dy in (-0.01, 0.07):
+                box((0.02, 0.03, 0.18), (0.19, dy, 0.5), team, rot=(0.12 * (1 if dy > 0 else -1), 0, 0), parent=b)
+            sphere(0.03, (0.2, -0.06, 0.53), m["gold"], scale=(0.8, 0.8, 1.2), parent=b)  # jade pendant
+
+    def _hat(self, m):
+        b, culture = self.body, self.culture
+        beard = self.beard
+        if culture == "asian":
+            # A long thin beard and drooping moustache.
+            cylinder(0.045, 0.2, (0.09, 0, 1.0), beard, verts=8, radius_top=0.006, rot=(0, math.radians(165), 0), parent=b)
+            for side in (-1, 1):
+                cylinder(0.012, 0.09, (0.11, 0.03 * side, 1.07), beard, verts=5, rot=(0.5 * side, 0.3, 0), parent=b)
+            # A tall black scholar's cap with ribbons down the back.
+            black = paint("cap_black", (0.1, 0.1, 0.11), (0.05, 0.05, 0.06), scale=10)
+            box((0.2, 0.22, 0.1), (-0.01, 0, 1.24), black, parent=b)
+            box((0.15, 0.2, 0.1), (-0.035, 0, 1.32), black, rot=(0, 0.18, 0), parent=b)
+            for side in (-1, 1):
+                box((0.012, 0.03, 0.22), (-0.12, 0.05 * side, 1.12), black, rot=(0, -0.25, 0), parent=b)
+            return
+        # A full beard and moustache.
+        sphere(0.085, (0.075, 0, 1.04), beard, scale=(0.8, 1.05, 1.2), parent=b)
+        sphere(0.05, (0.06, 0, 0.97), beard, scale=(0.8, 0.9, 1.2), parent=b)
+        for side in (-1, 1):
+            sphere(0.03, (0.112, 0.03 * side, 1.09), beard, scale=(0.7, 1.2, 0.55), parent=b)
+        if culture == "mediterranean":
+            # Bald crown, a grey fringe and a laurel wreath.
+            for i in range(9):
+                a = math.pi * (0.45 + 1.1 * i / 8)
+                sphere(0.034, (-0.01 + 0.1 * math.cos(a), 0.1 * math.sin(a), 1.13), beard, subdiv=1, parent=b)
+            for i in range(14):
+                a = math.pi * (0.25 + 1.5 * i / 13)
+                leaf = sphere(0.024, (-0.015 + 0.112 * math.cos(a), 0.112 * math.sin(a), 1.19), m["olive"], scale=(1.4, 0.6, 0.5), subdiv=1, parent=b)
+                leaf.rotation_euler = (0, 0.4, a + math.pi / 2)
+            return
+        # An academic square cap with a team tassel.
+        black = paint("cap_black", (0.1, 0.1, 0.11), (0.05, 0.05, 0.06), scale=10)
+        sphere(0.122, (-0.012, 0, 1.18), black, scale=(1.0, 1.0, 0.62), parent=b)
+        box((0.27, 0.27, 0.018), (-0.01, 0, 1.25), black, rot=(0, 0.08, 0), parent=b)
+        sphere(0.018, (-0.01, 0, 1.262), m["team"], parent=b)
+        cylinder(0.008, 0.1, (-0.01, 0.12, 1.21), m["team"], verts=5, parent=b)
+        sphere(0.02, (-0.01, 0.12, 1.15), m["team"], scale=(1, 1, 1.4), parent=b)
+
+    def _legs(self, m):
+        """Only the shoes show under the robe."""
+        self.legs = []
+        for side in (-1, 1):
+            p = empty(f"hip{side}", (0, 0.085 * side, self.HIP_Z), parent=self.root)
+            cylinder(0.055, 0.3, (0, 0, -0.3), self.robe, parent=p)  # hidden inside the robe
+            if self.culture == "mediterranean":
+                box((0.17, 0.085, 0.022), (0.035, 0, -0.478), m["leather"], parent=p)
+                box((0.12, 0.068, 0.045), (0.03, 0, -0.448), m["skin"], parent=p)
+                sphere(0.034, (0.09, 0, -0.45), m["skin"], scale=(1.0, 1.0, 0.65), parent=p)
+                box((0.02, 0.074, 0.028), (0.07, 0, -0.44), m["leather"], parent=p)
+            else:
+                shoe = paint("shoe_black", (0.14, 0.12, 0.12), (0.07, 0.06, 0.06), roughness=0.5)
+                box((0.16, 0.08, 0.06), (0.04, 0, -0.455), shoe, parent=p)
+                sphere(0.04, (0.1, 0, -0.458), shoe, scale=(1.1, 1.0, 0.7), parent=p)
+                sole = m["paper"] if self.culture == "asian" else m["door"]
+                box((0.18, 0.088, 0.02), (0.045, 0, -0.485), sole, parent=p)
+            self.legs.append(p)
+
+    def _arms(self, m):
+        culture, skin = self.culture, m["skin"]
+        self.arms = []
+        for side in (-1, 1):
+            p = empty(f"shoulder{side}", (0, 0.205 * side, self.SHOULDER_Z), parent=self.body)
+            if culture == "mediterranean":
+                cylinder(0.054, 0.13, (0, 0, -0.055), self.robe, parent=p)
+                cylinder(0.042, 0.12, (0, 0, -0.17), skin, parent=p)
+                cylinder(0.04, 0.2, (0, 0, -0.29), skin, radius_top=0.042, parent=p)
+            else:
+                # Wide sleeves, bell-mouthed; team cuffs on the Asian robe.
+                wide = 0.12 if culture == "asian" else 0.095
+                cylinder(0.055, 0.3, (0, 0, -0.15), self.robe, radius_top=wide, rot=(math.pi, 0, 0), parent=p)
+                if culture == "asian":
+                    ring(wide - 0.004, 0.016, (0, 0, -0.3), m["team"], parent=p)
+                cylinder(0.038, 0.1, (0, 0, -0.34), skin, parent=p)
+            sphere(0.045, (0.004, 0, -0.412), skin, scale=(0.85, 0.72, 1.18), parent=p)
+            sphere(0.019, (0.034, -0.014 * side, -0.392), skin, scale=(1.0, 1.0, 1.3), parent=p)
+            self.arms.append(p)
+
+    def _tool(self, m):
+        """The text, open for reading (idle) and closed for carrying (walk)."""
+        m = BM()
+        b = self.body
+        self.tool = []
+        paper = m["paper"]
+        if self.culture == "european":
+            cover = paint("book_red", (0.5, 0.14, 0.11), (0.32, 0.08, 0.07), scale=10)
+            # Open book in front of the chest, tilted toward the face.
+            self.reading = empty("book", (0.27, 0, 0.67), parent=b)
+            self.reading.rotation_euler = (0, math.radians(-55), 0)
+            self.reading.scale = (1.35, 1.35, 1.35)
+            for side in (-1, 1):
+                half = empty("leaf", (0, 0, 0), parent=self.reading)
+                half.rotation_euler = (side * 0.16, 0, 0)
+                box((0.15, 0.1, 0.012), (0, side * 0.05, 0), cover, parent=half)
+                box((0.13, 0.088, 0.024), (0, side * 0.046, 0.016), paper, parent=half)
+                for dx in (-0.065, 0.065):
+                    box((0.02, 0.02, 0.014), (dx, side * 0.092, 0.001), m["gold"], parent=half)
+            box((0.15, 0.022, 0.02), (0, 0, -0.004), cover, parent=self.reading)  # spine
+            self.page = empty("page", (0, 0, 0.03), parent=self.reading)
+            box((0.12, 0.085, 0.004), (0, -0.045, 0), paper, parent=self.page)
+            # Closed book carried under the left arm.
+            self.carried = empty("tome", (0.0, 0.25, 0.74), parent=b)
+            self.carried.scale = (1.15, 1.15, 1.15)
+            box((0.17, 0.045, 0.21), (0, 0, 0), cover, parent=self.carried)
+            box((0.155, 0.05, 0.19), (0.008, 0, 0), paper, parent=self.carried)
+            box((0.03, 0.05, 0.21), (-0.085, 0, 0), cover, parent=self.carried)  # spine
+            for dz in (-0.07, 0.07):
+                box((0.034, 0.054, 0.014), (-0.085, 0, dz), m["gold"], parent=self.carried)
+        else:
+            knob = m["lacquer"] if self.culture == "asian" else m["wood"]
+            ink = paint("ink_lines", (0.3, 0.25, 0.2), (0.2, 0.16, 0.12), scale=40)
+            # An open scroll held between both hands.
+            self.reading = empty("scroll", (0.27, 0, 0.66), parent=b)
+            self.reading.rotation_euler = (0, math.radians(-50), 0)
+            self.reading.scale = (1.3, 1.3, 1.3)
+            box((0.14, 0.2, 0.006), (0, 0, 0), paper, parent=self.reading)
+            for k in range(4):
+                box((0.1, 0.008, 0.004), (0, -0.06 + k * 0.04, 0.004), ink, parent=self.reading)
+            for side in (-1, 1):
+                cylinder(0.022, 0.15, (0, side * 0.105, 0.006), paper, verts=10, rot=(0, math.radians(90), 0), parent=self.reading)
+                cylinder(0.009, 0.2, (0, side * 0.105, 0.006), knob, verts=6, rot=(0, math.radians(90), 0), parent=self.reading)
+                for dx in (-0.1, 0.1):
+                    sphere(0.014, (dx, side * 0.105, 0.006), knob, subdiv=1, parent=self.reading)
+            self.page = None
+            # The scroll rolled up, carried in the right hand.
+            self.carried = empty("rolled", (0.02, 0.0, -0.43), parent=self.arms[0])
+            self.carried.scale = (1.25, 1.25, 1.25)
+            cylinder(0.035, 0.24, (0.06, 0, 0), paper, verts=10, rot=(0, math.radians(90), 0), parent=self.carried)
+            ring(0.036, 0.008, (0.06, 0, 0), m["team"] if self.culture == "asian" else m["rope"], rot=(0, math.radians(90), 0), parent=self.carried, segments=10)
+            for dx in (-0.07, 0.19):
+                sphere(0.016, (dx, 0, 0), knob, subdiv=1, parent=self.carried)
+
+    def _show(self, obj, shown):
+        for o in [obj] + list(obj.children_recursive):
+            o.hide_render = not shown
+
+    def _body_point(self, p):
+        return Vector(self.body.location) + Matrix.Rotation(self.body.rotation_euler[1], 3, "Y") @ Vector(p)
+
+    def pose(self, anim, t):
+        s = math.sin(2 * math.pi * t)
+        self._show(self.reading, anim != "walk")
+        self._show(self.carried, anim == "walk")
+        for leg in self.legs:
+            leg.location.z = self.HIP_Z
+        if anim == "walk":
+            swing = math.radians(25) * s
+            self.legs[0].rotation_euler = (0, swing, 0)
+            self.legs[1].rotation_euler = (0, -swing, 0)
+            self.body.location = (0, 0, 0.018 * abs(math.cos(2 * math.pi * t)))
+            self.body.rotation_euler = (0, math.radians(5), 0)
+            if self.culture == "european":
+                self.arms[0].rotation_euler = (-0.06, -swing * 1.1, 0)
+                self.arms[1].rotation_euler = (0.2, 0.05, 0)  # pinning the book
+            else:
+                self.arms[0].rotation_euler = (-0.08, -swing * 0.9 - 0.15, 0)
+                self.arms[1].rotation_euler = (0.06, swing * 1.1, 0)
+            return
+        # Reading: a slow sway, and (in a book) a page turning.
+        for leg in self.legs:
+            leg.rotation_euler = (0, 0, 0)
+        self.body.location = (0, 0, 0.004 * s)
+        self.body.rotation_euler = (0.02 * s, math.radians(4), 0)
+        if self.page is not None:
+            k = max(0.0, min(1.0, (t - 0.2) / 0.5))
+            self.page.rotation_euler = (math.pi * (0.5 - 0.5 * math.cos(math.pi * k)), 0, 0)
+        w = 0.095 if self.culture == "european" else 0.1
+        for side in (-1, 1):
+            grip = self.reading.matrix_basis @ Vector((-0.03, side * w, 0.0))
+            self._reach(side, self._body_point(grip))
 
 
 # Buildings -------------------------------------------------------------------
@@ -2998,3 +3353,1947 @@ def smelter_asian():
     _baskets(m, -0.62, -0.72, fill="ore", n=2)
     _baskets(m, -0.78, 0.0, fill="coal", n=1)
     _nobori(m, -0.85, 0.85, 1.1)
+
+
+# Boats -----------------------------------------------------------------------
+#
+# Hulls are modelled above the water line: Z = 0 is the water surface, and the
+# game draws the water. Bow toward +X. Whatever dips below the surface (oar
+# blades, the foot of a hull, a sinking net) is hidden by a holdout disc at
+# Z = 0 (`water_cut`), so it looks submerged.
+
+from mathutils import Matrix, Vector  # noqa: E402
+
+from kit import holdout  # noqa: E402
+
+
+def water_cut(parent=None, radius=4.0):
+    """A holdout disc at the water line: cuts out everything below it."""
+    return cylinder(radius, 0.002, (0, 0, -0.001), holdout(), verts=24, parent=parent, smooth=False)
+
+
+def boat_mats(m):
+    """Materials shared by the boats."""
+    return {
+        "hull": [
+            paint("hull_plank", (0.47, 0.31, 0.19), (0.31, 0.2, 0.12), scale=12),
+            paint("hull_plank_b", (0.42, 0.28, 0.17), (0.28, 0.18, 0.11), scale=12),
+            paint("hull_plank_c", (0.52, 0.35, 0.21), (0.35, 0.23, 0.13), scale=12),
+        ],
+        "tar": paint("hull_tar", (0.17, 0.14, 0.12), (0.09, 0.08, 0.07), scale=10),
+        "inner": paint("hull_inner", (0.62, 0.45, 0.28), (0.45, 0.31, 0.18), scale=12),
+        "deck": paint("hull_deck", (0.68, 0.53, 0.35), (0.5, 0.37, 0.23), scale=14),
+        "foam": paint("foam", (0.93, 0.96, 0.98), (0.76, 0.85, 0.9), scale=9, roughness=0.6),
+        "net": paint("net", (0.36, 0.33, 0.26), (0.22, 0.2, 0.16), scale=30),
+        "cork": paint("cork", (0.82, 0.63, 0.36), (0.62, 0.44, 0.22), scale=10),
+        "fish": paint("fish_scales", (0.72, 0.78, 0.82), (0.42, 0.5, 0.58), scale=14, roughness=0.35, metallic=0.3),
+        "bronze": paint("bronze", (0.66, 0.48, 0.24), (0.42, 0.28, 0.12), roughness=0.35, metallic=0.6),
+        "sailcloth": paint("sailcloth", (0.9, 0.86, 0.74), (0.72, 0.66, 0.52), scale=10),
+    }
+
+
+class Hull:
+    """An open wooden hull above the water line, bow toward +X: a planked
+    shell (clinker strakes outside, lining planks inside), ribs and
+    floorboards, short decks at the ends, a capped gunwale, a rubbing strake
+    along the sheer, and a stem post. Built from stations, stern to bow.
+
+    `sheer` is the gunwale height amidships, rising by `rise` (stern, bow)
+    toward the ends; `transom` is the width of a flat stern as a share of the
+    beam (0 for a pointed stern); `rake` is where the stem (stern, bow)
+    leaves the water, as a share of the half length; `deck` is the share of
+    the half length decked over at (stern, bow); `floor` is the height of the
+    floorboards."""
+
+    def __init__(self, length, beam, sheer, rise=(0.05, 0.08), transom=0.0, rake=(0.88, 0.8), deck=(0.12, 0.14), floor=0.035, wall=0.024, flare=0.8, x0=0.0, n=28):
+        self.length, self.beam, self.wall, self.x0 = length, beam, wall, x0
+        self.transom = transom
+        self.stations = []
+        for i in range(n + 1):
+            u = -math.cos(math.pi * i / n)  # -1 stern .. +1 bow, denser at the ends
+            bow = u > 0
+            a = abs(u)
+            t = 0.0 if bow else transom
+            fine = 2.3 if bow else 1.8
+            half = beam / 2 * (t + (1 - t) * math.sqrt(max(0.0, 1 - a**fine)))
+            top = sheer + (rise[1] if bow else rise[0]) * a**2.2
+            rk = rake[1] if bow else rake[0]
+            bottom = 0.0 if a <= rk else top * (a - rk) / (1 - rk) * (1.0 if t == 0 else 0.55)
+            dk = deck[1] if bow else deck[0]
+            fl = max(floor, bottom + 0.02) if a < 1 - dk else top - 0.016
+            self.stations.append((x0 + u * length / 2, half, half * flare, bottom, top, fl))
+
+    def _lerp(self, x, i):
+        st = self.stations
+        if x <= st[0][0]:
+            return st[0][i]
+        for a, b in zip(st, st[1:]):
+            if a[0] <= x <= b[0]:
+                k = (x - a[0]) / max(b[0] - a[0], 1e-9)
+                return a[i] + (b[i] - a[i]) * k
+        return st[-1][i]
+
+    def half(self, x):
+        """Half beam at the gunwale at x."""
+        return self._lerp(x, 1)
+
+    def top(self, x):
+        """Gunwale height at x."""
+        return self._lerp(x, 4)
+
+    def floor(self, x):
+        return self._lerp(x, 5)
+
+    @staticmethod
+    def _out(st, s):
+        """Outer surface (y >= 0, z) at s: 0 the gunwale .. 1 the bottom."""
+        _, half, wl, bottom, top, _ = st
+        return wl + (half - wl) * math.cos(math.pi * s / 2), top - (top - bottom) * s
+
+    @staticmethod
+    def _out_y(st, z):
+        _, half, wl, bottom, top, _ = st
+        if top - bottom < 1e-6:
+            return half
+        s = min(1.0, max(0.0, (top - z) / (top - bottom)))
+        return wl + (half - wl) * math.cos(math.pi * s / 2)
+
+    def _in(self, st, s):
+        """Inner surface (y >= 0, z) at s: 0 the gunwale .. 1 the floor."""
+        top, fl = st[4], st[5]
+        z = top - (top - fl) * s
+        y = self._out_y(st, z)
+        return max(min(y - self.wall, y * 0.55), 0.0006), z
+
+    def inner_half(self, x, z):
+        """Inner half width at x and height z (for thwarts and cargo)."""
+        st = min(self.stations, key=lambda s: abs(s[0] - x))
+        return max(min(self._out_y(st, z) - self.wall, self._out_y(st, z) * 0.55), 0.0)
+
+    def _band(self, mb, mat, edge, stations=None, sides=(1, -1)):
+        """Loft a band along the hull; `edge(st)` gives the (y, z) corners of
+        its cross-section on the port side (y >= 0) at a station."""
+        stations = stations or self.stations
+        for sgn in sides:
+            mb.loft([[(st[0], sgn * y, z) for y, z in edge(st)] for st in stations], mat)
+
+    def build(self, m, bm, parent=None, strakes=4, rail=None, cap=None, ribs=(), tar=True, foam=True, stem=True, name="hull"):
+        """Build the hull under `parent`. `rail` is the rubbing strake's
+        material (e.g. team colour), `cap` the gunwale capping's. Returns
+        (hull object, foam object or None)."""
+        mb = MeshBuilder(name)
+        planks = bm["hull"]
+        n = 5
+        rings = []
+        for st in self.stations:
+            outer = [self._out(st, k / n) for k in range(n + 1)]
+            inner = [self._in(st, k / n) for k in range(n + 1)]
+            loop = outer + [(-y, z) for y, z in reversed(outer)] + [(-y, z) for y, z in inner] + list(reversed(inner))
+            rings.append([(st[0], y, z) for y, z in loop])
+        mb.loft(rings, tint(planks[0], 0.5))  # the shell: dark seams between planks
+
+        # Clinker strakes outside, each lapping over the one below.
+        for j in range(strakes):
+            s0 = j / strakes + (0.0 if j == 0 else 0.015)
+            s1 = 1.0 if j == strakes - 1 else (j + 1) / strakes - 0.015
+            mat = bm["tar"] if tar and j == strakes - 1 else planks[j % len(planks)]
+
+            def edge(st, s0=s0, s1=s1):
+                yt, zt = self._out(st, s0)
+                yb, zb = self._out(st, s1)
+                return [(yt + 0.004, zt), (yb + 0.009, zb), (yb - 0.002, zb), (yt - 0.002, zt)]
+
+            self._band(mb, mat, edge)
+
+        # Lining planks inside, and floorboards between the end decks.
+        lining = variants(bm["inner"], 0.08)
+        for j in range(3):
+            s0, s1 = j / 3 + 0.03, (j + 1) / 3 - 0.03
+
+            def edge(st, s0=s0, s1=s1):
+                yt, zt = self._in(st, s0)
+                yb, zb = self._in(st, s1)
+                return [(yt + 0.002, zt), (yb + 0.002, zb), (yb - 0.005, zb), (yt - 0.005, zt)]
+
+            self._band(mb, lining[j], edge)
+        open_st = [st for st in self.stations if st[5] < st[4] - 0.03]
+        decked = [[st for st in self.stations if st[5] >= st[4] - 0.03 and st[0] < self.x0], [st for st in self.stations if st[5] >= st[4] - 0.03 and st[0] > self.x0]]
+        boards = variants(bm["deck"], 0.1)
+        for k in range(3):
+            def edge(st, k=k):
+                w = self._in(st, 1.0)[0] * 0.92
+                y0, y1 = -w + 2 * w * k / 3 + 0.004, -w + 2 * w * (k + 1) / 3 - 0.004
+                z = st[5] + 0.002
+                return [(y0, z), (y1, z), (y1, z + 0.01), (y0, z + 0.01)]
+
+            if len(open_st) > 1:
+                self._band(mb, boards[k], edge, open_st, sides=(1,))
+            for group in decked:
+                if len(group) > 1:
+                    self._band(mb, boards[(k + 2) % len(boards)], edge, group, sides=(1,))
+
+        # Ribs up the inside.
+        for x in ribs:
+            st = min(open_st or self.stations, key=lambda s: abs(s[0] - x))
+            for sgn in (1, -1):
+                pts = []
+                for k in range(5):
+                    y, z = self._in(st, k / 4)
+                    pts.append((x, sgn * (y - 0.006), z + (0.012 if k == 4 else 0.0)))
+                mb.tube(pts, 0.009, m["timber"], sides=5)
+
+        # Gunwale capping and the rubbing strake below it.
+        def cap_edge(st):
+            yo, z = self._out(st, 0.0)
+            yi, _ = self._in(st, 0.0)
+            return [(yi - 0.006, z), (yo + 0.012, z), (yo + 0.012, z + 0.014), (yi - 0.006, z + 0.014)]
+
+        self._band(mb, cap or tint(bm["inner"], 0.85), cap_edge)
+        if rail is not None:
+            for sgn in (1, -1):
+                pts = [(st[0], sgn * (self._out(st, 0.16)[0] + 0.012), self._out(st, 0.16)[1]) for st in self.stations[1:-1]]
+                mb.tube(pts, 0.014, rail, sides=6)
+
+        if stem:
+            bow = [st for st in self.stations if st[0] > self.x0 and st[3] > 0.0]
+            if bow:
+                pts = [(st[0] + 0.004, 0.0, st[3]) for st in bow] + [(bow[-1][0] + 0.02, 0.0, bow[-1][4] + 0.05)]
+                mb.tube(pts, 0.018, planks[1], sides=6)
+            stern = [st for st in self.stations if st[0] < self.x0 and st[3] > 0.0]
+            if stern and self.transom == 0.0:
+                pts = [(st[0] - 0.004, 0.0, st[3]) for st in reversed(stern)]
+                pts.append((stern[0][0] - 0.02, 0.0, stern[0][4] + 0.04))
+                mb.tube(pts, 0.018, planks[1], sides=6)
+            elif self.transom > 0.0:
+                st = self.stations[0]
+                prof = [self._out(st, k / 5) for k in range(6)]
+                face = prof + [(-y, z) for y, z in reversed(prof)]
+                mb.loft([[(st[0] + 0.01, y, z) for y, z in face], [(st[0] - 0.012, y * 1.02, z) for y, z in face]], planks[2])
+        hull = mb.finish(parent=parent)
+
+        froth = None
+        if foam:
+            fb = MeshBuilder(name + "_foam")
+            wet = [st for st in self.stations if st[3] < 0.004]
+
+            def foam_edge(st):
+                u = (st[0] - self.x0) / (self.length / 2)
+                w = 0.022 + 0.035 * max(0.0, u) ** 2
+                return [(st[2] - 0.01, 0.0), (st[2] + w, 0.0), (st[2] + w, 0.006), (st[2] - 0.01, 0.008)]
+
+            if len(wet) > 1:
+                self._band(fb, bm["foam"], foam_edge, wet)
+            tip = wet[-1][0] if wet else self.x0 + self.length / 2
+            sphere(0.05, (tip + 0.02, 0.0, 0.0), bm["foam"], scale=(1.4, 1.0, 0.18), subdiv=2, parent=parent)
+            froth = fb.finish(parent=parent)
+        return hull, froth
+
+
+def wake(hull, mat, parent=None, bow=0.4, stern=0.35, spread=0.12, width=0.045):
+    """Foam of a boat under way: a bow wave peeling back along both sides
+    and two wake streaks closing in behind the stern, as flat bands on the
+    water."""
+    mb = MeshBuilder("wake")
+    wet = [st for st in hull.stations if st[3] < 0.004]
+    x_bow, x_stern = wet[-1][0], wet[0][0]
+    half_stern = wet[0][2]
+
+    def band(points, w0, w1):
+        rings = []
+        n = len(points)
+        for k, (x, y) in enumerate(points):
+            w = w0 + (w1 - w0) * k / (n - 1)
+            rings.append([(x, y - w / 2, 0.0), (x, y + w / 2, 0.0), (x, y + w / 2, 0.006), (x, y - w / 2, 0.006)])
+        mb.loft(rings, mat)
+
+    for sgn in (1, -1):
+        pts = []
+        for k in range(9):
+            s = k / 8
+            x = x_bow + 0.03 - s * bow
+            pts.append((x, sgn * (hull.half(x) * 0.8 + 0.03 + s * spread)))
+        band(pts, width * 1.2, width * 0.25)
+        pts = []
+        for k in range(7):
+            s = k / 6
+            pts.append((x_stern + 0.02 - s * stern, sgn * (half_stern + 0.01 + s * spread * 0.4)))
+        band(pts, width, width * 0.2)
+    return mb.finish(parent=parent)
+
+
+class Oar:
+    """An oar pivoting at a rowlock `lock` on the port (side 1) or starboard
+    (side -1) gunwale. Its shaft points outboard; `pose` sets the sweep
+    (radians, positive moves the blade aft), the dip (radians, positive
+    lowers the blade) and the feather (0 blade upright .. 1 flat)."""
+
+    def __init__(self, m, lock, side, length, inboard, blade=(0.2, 0.075), r=0.017, parent=None, wood=None, blade_mat=None):
+        self.side, self.lock, self.inboard = side, Vector(lock), inboard
+        self.out = length - inboard
+        self.blade_len = blade[0]
+        self.frame = empty("oar_side", lock, parent=parent)
+        self.frame.rotation_euler = (0, 0, 0 if side > 0 else math.pi)
+        self.pivot = empty("oar", parent=self.frame)
+        wood = wood or m["wood"]
+        along = (math.radians(90), 0, 0)
+        self.parts = [
+            cylinder(r, length - blade[0] * 0.6, (0, (self.out - blade[0] * 0.6 - inboard) / 2, 0), wood, verts=8, rot=along, parent=self.pivot),
+            cylinder(r * 1.2, 0.1, (0, -inboard + 0.055, 0), m["leather"], verts=8, rot=along, parent=self.pivot),
+            cylinder(r * 1.35, 0.035, (0, 0.0, 0), m["leather"], verts=8, rot=along, parent=self.pivot),  # leather at the lock
+        ]
+        self.blade = empty("blade", (0, self.out - blade[0] / 2, 0), parent=self.pivot)
+        self.parts.append(box((0.014, blade[0], blade[1]), (0, 0, 0), blade_mat or wood, parent=self.blade))
+        self.parts.append(cylinder(r * 0.9, blade[0] * 0.8, (0, -0.01, 0), wood, verts=6, rot=along, parent=self.blade))
+        self.sweep = self.dip = 0.0
+
+    def pose(self, sweep, dip, feather=0.0):
+        self.sweep, self.dip = sweep, dip
+        self.pivot.rotation_euler = (-dip, 0, sweep * self.side)
+        self.blade.rotation_euler = (0, feather * math.pi / 2, 0)
+
+    def _point(self, y):
+        """A point `y` along the shaft (outboard positive), in the parent's
+        coordinates."""
+        frame = Matrix.Translation(self.lock) @ Matrix.Rotation(0 if self.side > 0 else math.pi, 4, "Z")
+        pivot = Matrix.Rotation(self.sweep * self.side, 4, "Z") @ Matrix.Rotation(-self.dip, 4, "X")
+        return frame @ pivot @ Vector((0, y, 0))
+
+    def handle(self):
+        return self._point(-self.inboard + 0.05)
+
+    def blade_tip(self):
+        return self._point(self.out - self.blade_len * 0.45)
+
+    def hide(self, hidden):
+        for p in self.parts:
+            p.hide_render = hidden
+
+
+import bpy  # noqa: E402
+
+
+def stretch(obj, a, b):
+    """Place a unit-length rod `obj` (made along +Z from its origin) from
+    point a to point b."""
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    obj.location = a
+    obj.rotation_mode = "QUATERNION"
+    obj.rotation_quaternion = d.normalized().to_track_quat("Z", "Y") if d.length > 1e-6 else (1, 0, 0, 0)
+    obj.scale = (1.0, 1.0, max(d.length, 1e-4))
+
+
+def rod(radius, mat, parent=None, verts=6):
+    """A unit-length rope or rod along +Z from its origin, for `stretch`."""
+    mb = MeshBuilder("rod")
+    mb.tube([(0, 0, 0), (0, 0, 1.0)], radius, mat, sides=verts)
+    return mb.finish(parent=parent)
+
+
+def sail_cloth(width, height, depth, mat, seams=None, parent=None, loc=(0, 0, 0), nu=10, nv=8, name="sail"):
+    """A square sail hanging from a yard along Y (its top edge at the
+    origin) down to -height, bellied toward +X by `depth`: scale the
+    object's X to fill or slacken it. `seams` (a material) adds bands
+    across the cloth and seams down it."""
+    mb = MeshBuilder(name)
+    t = 0.012
+
+    def surface(u, v):
+        bu = math.sin(math.pi * u) ** 0.7
+        bv = math.sin(math.pi * min(v * 0.85, 0.999)) ** 0.8
+        return depth * bu * bv, -width / 2 + width * u, -height * v
+
+    rows = []
+    for j in range(nv + 1):
+        v = j / nv
+        front = [surface(i / nu, v) for i in range(nu + 1)]
+        rows.append([(x + t / 2, y, z) for x, y, z in front] + [(x - t / 2, y, z) for x, y, z in reversed(front)])
+    mb.loft(rows, mat)
+    if seams is not None:
+        for v in (0.33, 0.66):
+            mb.tube([(surface(i / nu, v)[0] + 0.01, surface(i / nu, v)[1], surface(i / nu, v)[2]) for i in range(nu + 1)], 0.007, seams, sides=4)
+        for u in (0.25, 0.5, 0.75):
+            mb.tube([(surface(u, j / nv)[0] + 0.009, surface(u, j / nv)[1], surface(u, j / nv)[2]) for j in range(nv + 1)], 0.005, seams, sides=4)
+        mb.tube([(surface(i / nu, 1.0)[0], surface(i / nu, 1.0)[1], surface(i / nu, 1.0)[2]) for i in range(nu + 1)], 0.011, seams, sides=5)
+    return mb.finish(loc=loc, parent=parent)
+
+
+class Streamer:
+    """A team pennant flying aft (-X) from a masthead: tapering segments
+    hinged in a chain, waved by `pose`."""
+
+    def __init__(self, mat, parent, loc, length=0.36, height=0.11, segments=4):
+        self.hinges = []
+        seg = length / segments
+        p = parent
+        at = loc
+        for k in range(segments):
+            h = empty("pennant", at, parent=p)
+            hh = height * (1.0 - 0.55 * k / segments)
+            if k < segments - 1:
+                box((seg + 0.004, 0.012, hh), (-seg / 2, 0, -hh / 2), mat, parent=h)
+            else:
+                for s in (-1, 1):  # swallowtail
+                    box((seg, 0.012, hh * 0.42), (-seg / 2, 0, -hh / 2 + s * hh * 0.27), mat, rot=(0, s * 0.18, 0), parent=h)
+            self.hinges.append(h)
+            p, at = h, (-seg, 0, -0.004)
+
+    def pose(self, t, amp=0.35, droop=0.0):
+        for k, h in enumerate(self.hinges):
+            h.rotation_euler = (0, droop * (k == 0), amp * math.sin(2 * math.pi * t - 1.3 * k) * (0.5 + 0.25 * k))
+
+
+def _fish(bm, loc, rot=0.0, size=0.1, parent=None, tilt=0.0):
+    """A small silver fish: body, tail and a darker back."""
+    root = empty("fish", loc, parent=parent)
+    root.rotation_euler = (tilt, 0, rot)
+    sphere(size * 0.5, (0, 0, 0), bm["fish"], scale=(1.0, 0.38, 0.45), subdiv=2, parent=root)
+    sphere(size * 0.42, (0.0, 0, size * 0.06), tint(bm["fish"], 0.55), scale=(1.0, 0.25, 0.25), subdiv=2, parent=root)
+    cylinder(size * 0.2, size * 0.25, (-size * 0.55, 0, 0), bm["fish"], verts=4, radius_top=0.001, rot=(0, math.radians(-90), 0), parent=root).scale = (1.0, 0.25, 1.0)
+    return root
+
+
+def _net_disc(bm, m, radius, rise, parent=None, loc=(0, 0, 0), weights=True, name="net"):
+    """A spread cast net: spokes and rings of cord in a shallow bell
+    (centre `rise` above the rim), lead weights round the rim."""
+    mb = MeshBuilder(name)
+    spokes, rings = 14, 4
+    lead = paint("lead", (0.32, 0.32, 0.34), (0.2, 0.2, 0.22), roughness=0.5, metallic=0.4)
+
+    def pt(r, a):
+        return (r * math.cos(a), r * math.sin(a), rise * (1 - (r / radius) ** 1.5))
+
+    for k in range(spokes):
+        a = 2 * math.pi * k / spokes
+        mb.tube([pt(radius * j / 6, a) for j in range(7)], 0.007, bm["net"], sides=4)
+    for j in range(1, rings + 1):
+        r = radius * j / rings
+        mb.tube([pt(r, 2 * math.pi * k / 28) for k in range(29)], 0.007 if j < rings else 0.011, bm["net"], sides=4)
+    if weights:
+        for k in range(spokes * 2):
+            mb.box(pt(radius, 2 * math.pi * (k + 0.5) / (spokes * 2)), (0.026, 0.026, 0.02), lead)
+    return mb.finish(loc=loc, parent=parent)
+
+
+def _net_bunch(bm, m, loc, r=0.1, parent=None, fish=0, seed=0):
+    """A wet bundle of net, perhaps with fish caught in it."""
+    root = empty("net_bunch", loc, parent=parent)
+    blob = sphere(r, (0, 0, 0), bm["net"], scale=(1.0, 1.0, 0.8), subdiv=2, parent=root)
+    lumpy(blob, strength=r * 0.35, size=r * 0.6, seed=seed)
+    for k in range(5):
+        a = 2 * math.pi * k / 5 + seed
+        sphere(0.016, (r * 0.9 * math.cos(a), r * 0.9 * math.sin(a), -r * 0.45), paint("lead", (0.32, 0.32, 0.34), (0.2, 0.2, 0.22), roughness=0.5, metallic=0.4), subdiv=1, parent=root)
+    for k in range(fish):
+        a = 2 * math.pi * k / max(fish, 1) + 0.6
+        _fish(bm, (r * 0.55 * math.cos(a), r * 0.55 * math.sin(a), r * 0.45), rot=a + 1.2, size=0.1, parent=root, tilt=0.3)
+    return root
+
+
+def _fish_basket(m, bm, x, y, z, parent=None, r=0.075, n=4, seed=0):
+    """A round wicker basket heaped with fish."""
+    cylinder(r * 0.85, r * 1.1, (x, y, z + r * 0.55), m["bamboo"], verts=12, radius_top=r, parent=parent)
+    ring(r, 0.01, (x, y, z + r * 1.1), tint(m["bamboo"], 0.8), segments=14, parent=parent)
+    for k in range(3):
+        ring(r * (0.88 + 0.04 * k), 0.006, (x, y, z + r * (0.25 + 0.3 * k)), tint(m["bamboo"], 0.75), segments=14, parent=parent)
+    rng = random.Random(seed)
+    for k in range(n):
+        a = 2 * math.pi * k / n + rng.uniform(-0.3, 0.3)
+        _fish(bm, (x + r * 0.4 * math.cos(a), y + r * 0.4 * math.sin(a), z + r * 1.15), rot=a + 1.4, size=0.085, parent=parent, tilt=0.25)
+
+
+class FishingBoat:
+    """A small open fishing boat, about 1.4 tiles long: a fisherman, a short
+    mast with a team-coloured square sail (furled unless sailing) and a team
+    pennant, a team rubbing strake, nets with cork floats and baskets of
+    fish. Bow toward +X. Animations: idle (bobbing), sail (under sail,
+    sail filling) and fish (casting a net over the port side and hauling it
+    back)."""
+
+    def __init__(self):
+        m = BM()
+        bm = boat_mats(m)
+        self.m, self.bm = m, bm
+        self.root = empty("fishing_boat")
+        f = self.float = empty("float", parent=self.root)
+        hull = self.hull = Hull(1.42, 0.6, 0.2, rise=(0.07, 0.11), rake=(0.8, 0.78), deck=(0.18, 0.2), floor=0.045, x0=0.0)
+        body, foam = hull.build(m, bm, parent=f, rail=m["team"], ribs=(-0.36, -0.2, 0.0, 0.16, 0.36))
+        foam.parent = self.root
+        water_cut(parent=self.root)
+        self.wake = wake(hull, bm["foam"], parent=self.root, bow=0.5, stern=0.42, spread=0.15, width=0.05)
+
+        # Thwarts: the mast partner forward, a seat amidships and at the stern.
+        for x, z in ((0.26, 0.16), (-0.08, 0.15), (-0.42, 0.17)):
+            w = hull.inner_half(x, z) * 2 + 0.012
+            box((0.1, w, 0.026), (x, 0, z), bm["deck"], parent=f)
+        # Rudder on the sternpost and a tiller.
+        xs = hull.stations[0][0]
+        box((0.16, 0.02, 0.28), (xs - 0.02, 0, 0.1), m["timber"], rot=(0, -0.25, 0), parent=f)
+        for z in (0.12, 0.22):
+            box((0.03, 0.03, 0.016), (xs + 0.03, 0, z), m["iron"], parent=f)
+        box((0.36, 0.024, 0.024), (xs + 0.18, 0, 0.29), m["wood"], rot=(0, 0.12, 0), parent=f)
+
+        # Mast, yard and stays; the sail set or furled; the pennant.
+        mx = 0.26
+        top = 1.08
+        cylinder(0.024, top - 0.04, (mx, 0, 0.04 + (top - 0.04) / 2), m["wood"], verts=10, radius_top=0.017, parent=f)
+        sphere(0.03, (mx, 0, top + 0.01), m["timber"], subdiv=1, parent=f)
+        yard_z = top - 0.08
+        for p in ((hull.stations[-1][0] - 0.02, 0, hull.top(0.68) + 0.02), (xs + 0.04, 0, hull.top(-0.68) + 0.02)):
+            stay = rod(0.005, m["rope"], parent=f)
+            stretch(stay, (mx, 0, top - 0.02), p)
+        # The yard is braced round so the sail shows from the side too.
+        brace = math.radians(35)
+        self.yard = empty("yard", (mx, 0, 0), parent=f)
+        self.yard.rotation_euler = (0, 0, brace)
+        cylinder(0.014, 0.7, (0.03, 0, yard_z), m["wood"], verts=8, rot=(math.radians(90), 0, 0), parent=self.yard)
+        self.sail = sail_cloth(0.66, 0.56, 0.16, m["team"], seams=m["rope"], parent=self.yard, loc=(0.04, 0, yard_z - 0.01), name="fish_sail")
+        self.furled = [cylinder(0.04, 0.6, (0.04, 0, yard_z - 0.04), m["team"], verts=10, rot=(math.radians(90), 0, 0), parent=self.yard)]
+        for dy in (-0.2, 0.0, 0.2):
+            self.furled.append(ring(0.043, 0.007, (0.04, dy, yard_z - 0.04), m["rope"], rot=(math.radians(90), 0, 0), segments=10, parent=self.yard))
+        self.sheets = []
+        for s_ in (-1, 1):
+            clew = Matrix.Rotation(brace, 3, "Z") @ Vector((0.04, s_ * 0.33, 0)) + Vector((mx, 0, yard_z - 0.57))
+            x_to = -0.12 if s_ < 0 else 0.5
+            sheet = rod(0.004, m["rope"], parent=f)
+            stretch(sheet, clew, (x_to, s_ * (hull.half(x_to) - 0.01), hull.top(x_to)))
+            self.sheets.append(sheet)
+        # While fishing, the yard and furled sail are struck and laid along
+        # the thwarts.
+        self.stowed = empty("stowed", (0.05, -0.17, 0.2), parent=f)
+        self.stowed.rotation_euler = (0, -0.06, math.radians(90))
+        cylinder(0.014, 0.7, (0, 0, 0), m["wood"], verts=8, rot=(math.radians(90), 0, 0), parent=self.stowed)
+        cylinder(0.04, 0.58, (0.0, 0, 0.04), m["team"], verts=10, rot=(math.radians(90), 0, 0), parent=self.stowed)
+        for dy in (-0.2, 0.0, 0.2):
+            ring(0.043, 0.007, (0.0, dy, 0.04), m["rope"], rot=(math.radians(90), 0, 0), segments=10, parent=self.stowed)
+        self.pennant = Streamer(m["team"], f, (mx, 0, top + 0.03), length=0.3, height=0.09)
+
+        # Gear: a heap of net with cork floats forward, baskets of fish,
+        # a coil of rope and a bailer.
+        heap = sphere(0.13, (0.5, 0.02, 0.1), bm["net"], scale=(1.1, 1.0, 0.55), subdiv=2, parent=f)
+        lumpy(heap, strength=0.04, size=0.06, seed=3)
+        for k in range(7):
+            a = 2 * math.pi * k / 7
+            sphere(0.022, (0.5 + 0.11 * math.cos(a), 0.02 + 0.1 * math.sin(a), 0.12 + 0.02 * (k % 2)), bm["cork"], scale=(1.2, 1.0, 0.8), subdiv=1, parent=f)
+        _fish_basket(m, bm, 0.05, -0.14, 0.05, parent=f, seed=1)
+        _fish_basket(m, bm, -0.13, 0.18, 0.05, parent=f, r=0.065, n=3, seed=2)
+        ring(0.05, 0.013, (0.08, 0.13, 0.06), m["rope"], segments=12, parent=f)
+        ring(0.034, 0.012, (0.08, 0.13, 0.075), m["rope"], segments=10, parent=f)
+        for k in range(4):  # cork floats on the gunwale
+            x = -0.5 + k * 0.28
+            sphere(0.022, (x, hull.half(x) + 0.03, hull.top(x) - 0.02), bm["cork"], subdiv=1, parent=f)
+
+        # The fisherman (a citizen, at the map's citizen size).
+        self.man = Citizen("european", boat=False)
+        self.man.root.parent = f
+        self.man.root.scale = (0.85 / FISHING_BOAT_SCALE,) * 3
+        for part in self.man.tool:
+            part.hide_render = True
+
+        # The cast net in each stage of a throw.
+        self.nets = {
+            "bunch": _net_bunch(bm, m, (0, 0, 0), r=0.08, parent=self.man.root, seed=1),
+            "air": _net_disc(bm, m, 0.25, 0.11, parent=self.root, name="net_air"),
+            "water": _net_disc(bm, m, 0.27, 0.015, parent=self.root, name="net_water"),
+            "sunk": _net_disc(bm, m, 0.27, -0.04, parent=self.root, weights=False, name="net_sunk"),
+            "haul": _net_bunch(bm, m, (0, 0, 0), r=0.1, parent=self.root, fish=2, seed=2),
+            "lift": _net_bunch(bm, m, (0, 0, 0), r=0.1, parent=self.root, fish=3, seed=3),
+            "aboard": _net_bunch(bm, m, (0, 0, 0), r=0.11, parent=f, fish=3, seed=4),
+        }
+        self.line = rod(0.005, m["rope"], parent=self.root)
+        self.ripples = [ring(0.3, 0.012, (0, 0, 0.0), bm["foam"], segments=32, parent=self.root) for _ in range(2)]
+        for r in self.ripples:
+            r.scale = (1, 1, 0.3)
+        self.splash = [sphere(0.05, (0, 0, 0), bm["foam"], scale=(1.0, 1.0, 0.5), subdiv=1, parent=self.root) for _ in range(5)]
+
+    def face(self, direction):
+        self.root.rotation_euler = (0, 0, direction * math.pi / 4)
+
+    def _show(self, obj, shown):
+        for o in [obj] + list(obj.children_recursive):
+            o.hide_render = not shown
+
+    def _hand(self, side):
+        """World-to-boat position of a hand of the fisherman."""
+        bpy.context.view_layer.update()
+        arm = self.man.arms[0 if side < 0 else 1]
+        world = arm.matrix_world @ Vector((0.004, 0, -0.412))
+        return self.root.matrix_world.inverted() @ world
+
+    def _seated(self, t, sheet=True):
+        man = self.man
+        man.root.location = (-0.4, 0.0, 0.0)
+        man.root.rotation_euler = (0, 0, 0)
+        man._sit(0.2 / (0.85 / FISHING_BOAT_SCALE), 0.06 + 0.03 * math.sin(2 * math.pi * t))
+        for leg in man.legs:
+            leg.rotation_euler = (0, -1.25, 0)
+        k = 1 / man.root.scale[0]
+        # Right hand on the tiller, left hand on a sheet.
+        tiller = Vector((-0.42 - (-0.4), -0.0, 0.31)) * k
+        man._reach(-1, tiller + Vector((0, -0.05, 0)) * k)
+        man._reach(1, Vector((0.2, 0.2, 0.32)) * k)
+
+    def pose(self, anim, t):
+        s = math.sin(2 * math.pi * t)
+        f = self.float
+        sailing = anim == "sail"
+        self._show(self.yard, anim != "fish")
+        self._show(self.stowed, anim == "fish")
+        self._show(self.sail, sailing)
+        for o in self.furled:
+            o.hide_render = sailing or anim == "fish"
+        for o in self.sheets:
+            o.hide_render = not sailing
+        self._show(self.wake, sailing)
+        for net in self.nets.values():
+            self._show(net, False)
+        self.line.hide_render = True
+        for o in self.ripples + self.splash:
+            o.hide_render = True
+        if anim == "idle":
+            f.location = (0, 0, 0.008 * s)
+            f.rotation_euler = (0.025 * math.sin(2 * math.pi * t + 1.0), 0.012 * s, 0)
+            self.pennant.pose(t, amp=0.25, droop=0.35)
+            self._seated(t)
+            self._show(self.nets["aboard"], False)
+        elif sailing:
+            f.location = (0, 0, 0.012 * s)
+            f.rotation_euler = (0.05 + 0.015 * s, -0.025 * math.cos(2 * math.pi * t), 0)
+            self.sail.scale = (0.82 + 0.18 * (0.5 + 0.5 * math.sin(2 * math.pi * t)), 1, 1)
+            self.pennant.pose(t, amp=0.18)
+            self._seated(t)
+        else:
+            self._cast(t)
+
+    def _cast(self, t):
+        """Throw a cast net over the port side (+Y), let it sink, haul it in."""
+        man, f, nets = self.man, self.float, self.nets
+        frame = int(round(t * 8)) % 8
+        k = 1 / man.root.scale[0]
+        f.location = (0, 0, 0.006 * math.sin(2 * math.pi * t))
+        f.rotation_euler = ((0.04, 0.05, 0.02, 0.0, -0.02, -0.04, -0.05, -0.01)[frame], 0, 0)
+        self.pennant.pose(t, amp=0.25, droop=0.35)
+        man.root.location = (-0.2, -0.08, 0.045)
+        man.root.rotation_euler = (0, 0, math.pi / 2)  # facing the port side
+        for leg in man.legs:
+            leg.location.z = man.HIP_Z
+        stance = ((0.1, -0.15), (-0.15, 0.2), (-0.1, 0.1), (0.0, 0.05), (0.05, -0.05), (0.15, -0.1), (0.1, -0.15), (-0.1, 0.25))[frame]
+        man.legs[0].rotation_euler = (0, stance[0], 0)
+        man.legs[1].rotation_euler = (0, stance[1], 0)
+        # Lean, then each hand's target in the fisherman's frame (x forward).
+        lean, right, left = (
+            (-0.18, (-0.12, -0.34, 0.6), (-0.02, -0.26, 0.66)),  # wind-up, the net bunched at the hip
+            (0.28, (0.36, -0.06, 0.92), (0.36, 0.06, 0.94)),  # the throw
+            (0.18, (0.38, -0.04, 0.78), (0.36, 0.1, 0.7)),  # net spreading in the air
+            (0.1, (0.36, -0.04, 0.62), (0.3, 0.1, 0.66)),  # it lands
+            (-0.08, (0.3, -0.06, 0.6), (0.22, 0.08, 0.7)),  # it sinks
+            (-0.2, (0.16, -0.12, 0.66), (0.2, 0.1, 0.72)),  # hauling
+            (-0.12, (0.3, -0.1, 0.66), (0.32, 0.1, 0.66)),  # over the gunwale
+            (0.5, (0.32, -0.1, 0.18), (0.34, 0.1, 0.18)),  # gathering it aboard
+        )[frame]
+        man.body.location = (0, 0, 0)
+        man.body.rotation_euler = (0, lean, 0)
+        for side, target in ((-1, right), (1, left)):
+            man._reach(side, Vector(target) * k)
+        port = -0.2  # the net lands abeam of the fisherman
+        if frame == 0:
+            self._show(nets["bunch"], True)
+            nets["bunch"].location = Vector((-0.08, -0.3, 0.62)) * k
+        elif frame == 1:
+            self._show(nets["bunch"], True)
+            nets["bunch"].location = Vector((0.52, 0.0, 1.0)) * k
+        elif frame == 2:
+            self._show(nets["air"], True)
+            nets["air"].location = (port, 0.56, 0.38)
+            nets["air"].rotation_euler = (0.25, 0, 0)
+            self._line(nets["air"].location + Vector((0, -0.02, 0.1)))
+        elif frame == 3:
+            self._show(nets["water"], True)
+            nets["water"].location = (port, 0.6, 0.0)
+            self._ring(0, (port, 0.6), 1.0)
+            self._splashes((port, 0.6), 0.27, 5)
+            self._line((port, 0.6, 0.03))
+        elif frame == 4:
+            self._show(nets["sunk"], True)
+            nets["sunk"].location = (port, 0.6, 0.012)
+            self._ring(0, (port, 0.6), 1.1)
+            self._ring(1, (port, 0.6), 0.65)
+            self._line((port, 0.6, 0.0))
+        elif frame == 5:
+            self._show(nets["haul"], True)
+            nets["haul"].location = (port, 0.5, 0.03)
+            self._ring(0, (port, 0.52), 0.55)
+            self._splashes((port, 0.5), 0.13, 4)
+            self._line((port, 0.5, 0.08))
+        elif frame == 6:
+            self._show(nets["lift"], True)
+            nets["lift"].location = (port + 0.02, 0.4, 0.3)
+            self._ring(0, (port, 0.42), 0.4)
+            self._splashes((port, 0.4), 0.08, 3, z=(0.18, 0.1, 0.04))
+        else:
+            self._show(nets["aboard"], True)
+            nets["aboard"].location = (port + 0.02, 0.12, 0.1)
+
+    def _line(self, to):
+        """The hand line from the fisherman's right hand to the net."""
+        self.line.hide_render = False
+        stretch(self.line, self._hand(-1), to)
+
+    def _ring(self, i, xy, scale):
+        r = self.ripples[i]
+        r.hide_render = False
+        r.location = (xy[0], xy[1], 0.0)
+        r.scale = (scale, scale, 0.3)
+
+    def _splashes(self, xy, spread, n, z=None):
+        for k in range(n):
+            a = 2 * math.pi * k / n + 0.4
+            o = self.splash[k]
+            o.hide_render = False
+            o.location = (xy[0] + spread * math.cos(a), xy[1] + spread * math.sin(a), z[k % len(z)] if z else 0.01)
+            o.scale = (1.0, 1.0, 0.5) if z is None else (0.4, 0.4, 0.8)
+
+
+# The fishing boat is drawn at full size on the map (no shrink like citizens).
+FISHING_BOAT_SCALE = 1.0
+
+
+class Warship:
+    """A war galley about 2.4 tiles long: a dark hull with a team wale, a
+    bronze ram and painted eyes at the bow, nine oars a side, team shields
+    along the rail, a mast with a big team-coloured square sail, a curling
+    sternpost over a canopied steering deck, and two steering oars. Bow
+    toward +X. Animations: idle (oars held level, sail slack) and sail (oars
+    sweeping, sail full)."""
+
+    def __init__(self):
+        m = BM()
+        bm = dict(boat_mats(m))
+        bm["hull"] = [
+            paint("galley_plank", (0.3, 0.21, 0.15), (0.19, 0.13, 0.09), scale=12),
+            paint("galley_plank_b", (0.26, 0.19, 0.14), (0.16, 0.11, 0.08), scale=12),
+            paint("galley_plank_c", (0.34, 0.24, 0.17), (0.22, 0.15, 0.1), scale=12),
+        ]
+        self.root = empty("warship")
+        f = self.float = empty("float", parent=self.root)
+        hull = self.hull = Hull(2.3, 0.62, 0.27, rise=(0.16, 0.1), rake=(0.84, 0.9), deck=(0.12, 0.09), floor=0.2, wall=0.03, x0=-0.03, n=40)
+        body, foam = hull.build(m, bm, parent=f, strakes=5, rail=m["team"], ribs=(), name="galley")
+        foam.parent = self.root
+        water_cut(parent=self.root)
+        self.wake = wake(hull, bm["foam"], parent=self.root, bow=0.7, stern=0.6, spread=0.22, width=0.07)
+        bronze, gold = bm["bronze"], m["gold"]
+        xb, xs = hull.stations[-1][0], hull.stations[0][0]
+
+        # Bronze ram at the water line, with fins, and the stem curling up.
+        x_ram = xb - 0.12
+        cylinder(0.075, 0.34, (x_ram + 0.17, 0, 0.06), bronze, verts=8, radius_top=0.012, rot=(0, math.radians(90), 0), parent=f)
+        for z, w in ((0.06, 0.2), (0.13, 0.13)):
+            cylinder(w / 2, 0.3, (x_ram + 0.15, 0, z), bronze, verts=4, radius_top=0.004, rot=(0, math.radians(90), 0), parent=f).scale = (1, 1.0, 0.12)
+        box((0.24, 0.02, 0.14), (x_ram + 0.1, 0, 0.1), bronze, parent=f)
+        mb = MeshBuilder("stem_head")
+        top_b = hull.top(xb)
+        mb.tube([(xb - 0.02, 0, top_b - 0.04), (xb + 0.05, 0, top_b + 0.08), (xb + 0.03, 0, top_b + 0.2), (xb - 0.04, 0, top_b + 0.24), (xb - 0.08, 0, top_b + 0.2)], 0.035, bm["hull"][1], radius_end=0.018)
+        mb.finish(parent=f)
+        sphere(0.025, (xb - 0.08, 0, top_b + 0.2), gold, subdiv=1, parent=f)
+        # Painted eyes on the bows.
+        eye_white = m["marble"]
+        for side in (1, -1):
+            x = xb - 0.3
+            y = side * (hull.half(x) + 0.012)
+            z = hull.top(x) - 0.09
+            cylinder(0.05, 0.012, (x, y, z), eye_white, verts=16, rot=(math.radians(90), 0, 0), parent=f).scale = (1.35, 1, 0.85)
+            cylinder(0.026, 0.016, (x + 0.01, y + side * 0.003, z), m["window"], verts=12, rot=(math.radians(90), 0, 0), parent=f)
+
+        # Curling sternpost (fanned and gilt), the steering deck with a team
+        # canopy, and two steering oars.
+        top_s = hull.top(xs)
+        for k, dy in enumerate((-0.05, 0.0, 0.05)):
+            mb = MeshBuilder("aplustre")
+            h = 0.5 + 0.06 * (k == 1)
+            mb.tube([(xs + 0.04, dy * 0.3, top_s - 0.05), (xs - 0.06, dy * 0.6, top_s + 0.16), (xs - 0.05, dy, top_s + h * 0.75), (xs + 0.04, dy * 1.3, top_s + h), (xs + 0.13, dy * 1.4, top_s + h - 0.06)], 0.04 if k == 1 else 0.028, bm["hull"][1], radius_end=0.014)
+            mb.finish(parent=f)
+            sphere(0.02, (xs + 0.13, dy * 1.4, top_s + h - 0.06), gold, subdiv=1, parent=f)
+        x0, x1 = xs + 0.16, xs + 0.5
+        z_deck = hull.floor(x0 + 0.1)
+        for x in (x0, x1):
+            for side in (1, -1):
+                y = side * (hull.inner_half(x, z_deck + 0.1) - 0.03)
+                cylinder(0.014, 0.36, (x, y, z_deck + 0.18), m["timber"], verts=6, parent=f)
+        canopy = _root((x0 + x1) / 2, 0, z_deck + 0.36)
+        canopy.parent = f
+        w = (hull.inner_half(x1, z_deck) - 0.02) * 2
+        tiled_gable(x1 - x0 + 0.04, w, 0.1, (0, 0, 0), m["team"], style="thatch", overhang=0.03, thickness=0.02, seed=9, parent=canopy)
+        for side in (1, -1):
+            xo = xs + 0.34
+            lock = (xo, side * (hull.half(xo) + 0.03), hull.top(xo) + 0.04)
+            blade_end = (xo - 0.36, side * (hull.half(xo) + 0.14), -0.05)
+            sh = rod(0.017, m["wood"], parent=f)
+            stretch(sh, lock, blade_end)
+            d = (Vector(blade_end) - Vector(lock)).normalized()
+            c = Vector(blade_end) - d * 0.1
+            blade = box((0.2, 0.012, 0.09), tuple(c), m["wood"], parent=f)
+            blade.rotation_euler = (0, math.atan2(-d.z, -d.x) * -1, 0)
+            box((0.05, 0.05, 0.05), lock, m["timber"], parent=f)
+
+        # Deck: a gangway down the middle, rope coils, amphorae, a chest.
+        z_gang = hull.floor(0.0) + 0.03
+        box((1.5, 0.12, 0.03), (0.0, 0, z_gang), bm["deck"], parent=f)
+        for x in (-0.55, 0.0, 0.55):
+            box((0.05, 0.12, 0.04), (x, 0, z_gang - 0.025), m["timber"], parent=f)
+        for x, y in ((0.62, 0.13), (-0.42, -0.14)):
+            ring(0.05, 0.013, (x, y, hull.floor(x) + 0.015), m["rope"], segments=12, parent=f)
+            ring(0.032, 0.012, (x, y, hull.floor(x) + 0.03), m["rope"], segments=10, parent=f)
+        for k, (x, y) in enumerate(((0.32, -0.16), (0.42, -0.15), (-0.3, 0.16))):
+            z = hull.floor(x)
+            sphere(0.045, (x, y, z + 0.055), m["roof_tile"], scale=(1, 1, 1.3), subdiv=2, parent=f)
+            cylinder(0.016, 0.04, (x, y, z + 0.12), m["roof_tile"], verts=8, parent=f)
+        _crate_on = box((0.13, 0.13, 0.1), (-0.62, 0.12, hull.floor(-0.62) + 0.05), m["wood"], parent=f)
+        box((0.135, 0.135, 0.02), (-0.62, 0.12, hull.floor(-0.62) + 0.09), m["iron"], parent=f)
+
+        # Mast, braced yard, the sail (set full or hanging slack), brails,
+        # stays and a long pennant.
+        mx = 0.06
+        z_step = hull.floor(mx)
+        top = 1.9
+        cylinder(0.04, top - z_step, (mx, 0, (top + z_step) / 2), m["wood"], verts=12, radius_top=0.026, parent=f)
+        for z in (0.7, 1.15, 1.5):
+            ring(0.034, 0.008, (mx, 0, z), m["rope"], segments=10, parent=f)
+        box((0.07, 0.07, 0.08), (mx, 0, top - 0.02), m["timber"], parent=f)
+        self.pennant = Streamer(m["team"], f, (mx, 0, top + 0.02), length=0.5, height=0.13, segments=5)
+        cylinder(0.012, 0.16, (mx, 0, top + 0.08), m["timber"], verts=6, parent=f)
+        for p in ((xb - 0.05, 0, top_b + 0.15), (xs + 0.1, 0, top_s + 0.2)):
+            stretch(rod(0.006, m["rope"], parent=f), (mx, 0, top - 0.06), p)
+        for side in (1, -1):
+            for x in (mx - 0.1, mx + 0.1):
+                stretch(rod(0.005, m["rope"], parent=f), (mx, 0, top - 0.12), (x, side * (hull.half(x) + 0.0), hull.top(x)))
+        self.yard = empty("yard", (mx, 0, 0), parent=f)
+        self.yard.rotation_euler = (0, 0, math.radians(22))
+        yard_z = top - 0.16
+        mb = MeshBuilder("yard")
+        mb.tube([(0.05, -0.72, yard_z + 0.04), (0.05, 0.0, yard_z), (0.05, 0.72, yard_z + 0.04)], 0.02, m["wood"], radius_end=0.012)
+        mb.finish(parent=self.yard)
+        self.sail = sail_cloth(1.3, 1.0, 0.3, m["team"], seams=bm["sailcloth"], parent=self.yard, loc=(0.08, 0, yard_z - 0.01), nu=12, nv=9, name="war_sail")
+        self.sheets = []
+        for s_ in (-1, 1):
+            sheet = rod(0.005, m["rope"], parent=f)
+            self.sheets.append((sheet, s_))
+        self.brace_angle = math.radians(22)
+        self.yard_z = yard_z
+
+        # Shields along the rail and the oar ports below them.
+        team = m["team"]
+        shield_xs = [-0.78 + k * 0.205 for k in range(9)]
+        for side in (1, -1):
+            for x in shield_xs:
+                y = side * (hull.half(x) + 0.03)
+                z = hull.top(x) + 0.005
+                rot = (math.radians(90), 0, 0)
+                cylinder(0.068, 0.02, (x, y, z), team, verts=16, rot=rot, parent=f)
+                ring(0.068, 0.01, (x, y + side * 0.008, z), m["metal"], rot=rot, segments=16, parent=f)
+                sphere(0.02, (x, y + side * 0.014, z), m["metal"], subdiv=1, parent=f)
+        self.oars = []
+        oar_xs = [-0.7 + k * 0.18 for k in range(9)]
+        for side in (1, -1):
+            for x in oar_xs:
+                y = side * (hull._out_y(min(hull.stations, key=lambda st: abs(st[0] - x)), 0.15) + 0.004)
+                z = 0.15
+                cylinder(0.024, 0.01, (x, y, z), m["window"], verts=10, rot=(math.radians(90), 0, 0), parent=f)
+                self.oars.append(Oar(m, (x, y, z), side, 0.86, 0.05, blade=(0.16, 0.065), r=0.014, parent=f))
+
+    def face(self, direction):
+        self.root.rotation_euler = (0, 0, direction * math.pi / 4)
+
+    def _set_sheets(self, full):
+        """Sheets from the foot of the sail down to the rail aft."""
+        for sheet, s_ in self.sheets:
+            clew_x = 0.08 + 0.3 * full * 0.45
+            clew = Matrix.Rotation(self.brace_angle, 3, "Z") @ Vector((clew_x, s_ * 0.62, 0)) + Vector((0.06, 0, self.yard_z - 1.01))
+            x_to = -0.45 if s_ < 0 else 0.6
+            stretch(sheet, clew, (x_to, s_ * self.hull.half(x_to), self.hull.top(x_to)))
+
+    def pose(self, anim, t):
+        s = math.sin(2 * math.pi * t)
+        f = self.float
+        sailing = anim == "sail"
+        for o in [self.wake] + list(self.wake.children_recursive):
+            o.hide_render = not sailing
+        if sailing:
+            # All oars together: a stroke in the water, then lift and return.
+            if t < 0.5:
+                e = 0.5 - 0.5 * math.cos(math.pi * t / 0.5)
+                sweep = -0.5 + 0.95 * e
+            else:
+                e = 0.5 - 0.5 * math.cos(math.pi * (t - 0.5) / 0.5)
+                sweep = 0.45 - 0.95 * e
+            depth = max(0.0, min(1.0, (t + 0.07) / 0.12, (0.55 - t) / 0.1))
+            for oar in self.oars:
+                oar.pose(sweep, 0.0 + 0.2 * depth, 0.0 if depth > 0.2 else 1.0)
+            f.location = (0, 0, 0.01 * s)
+            f.rotation_euler = (0.0, -0.012 * math.cos(2 * math.pi * t), 0)
+            self.sail.scale = (0.85 + 0.15 * (0.5 + 0.5 * math.sin(2 * math.pi * t)), 1, 1)
+            self.pennant.pose(t, amp=0.15)
+            self._set_sheets(1.0)
+        else:
+            for k, oar in enumerate(self.oars):
+                oar.pose(0.05, 0.1 + 0.012 * math.sin(2 * math.pi * t + k * 0.3), 1.0)
+            f.location = (0, 0, 0.007 * s)
+            f.rotation_euler = (0.018 * math.sin(2 * math.pi * t + 1.0), 0.006 * s, 0)
+            self.sail.scale = (0.35 + 0.08 * s, 1, 1)
+            self.pennant.pose(t, amp=0.3, droop=0.3)
+            self._set_sheets(0.35)
+
+
+# Universities ----------------------------------------------------------------
+#
+# A seat of learning, three tiles square. Unlike the library (one hall), it is
+# a courtyard college: two ranges along the back edges (screen top) frame a
+# quad that opens toward the camera, and an observatory rises in the back
+# corner.
+
+
+def _ashlar_block(m, x, y, w, d, z0, z1, holes_front=(), holes_left=(), mat="cut_stone", seed=0, plinth=True, cornice=True):
+    """A dressed-stone block: coursed ashlar, a plinth and a cornice on the
+    two faces the camera sees. Returns its (front, left) walls."""
+    box((w, d, z1 - z0), (x, y, (z0 + z1) / 2), tint(m[mat], 0.75))
+    front, left = Wall("-y", y - d / 2), Wall("-x", x - w / 2)
+    for wall, a, b, holes in ((front, x - w / 2, x + w / 2, holes_front), (left, y - d / 2, y + d / 2, holes_left)):
+        masonry(wall, a, b, z0 + (0.1 if plinth else 0.0), z1 - 0.05, m[mat], block=(0.28, 0.1), proud=0.01, holes=holes, seed=seed, shade=0.06)
+        if plinth:
+            wall.box((a + b) / 2, z0 + 0.05, b - a + 0.04, 0.1, 0.05, m["stone"])
+        if cornice:
+            wall.box((a + b) / 2, z1 - 0.025, b - a + 0.06, 0.05, 0.05, m["stone"])
+            wall.box((a + b) / 2, z1 + 0.015, b - a + 0.1, 0.03, 0.08, m[mat])
+    quoins(x - w / 2, y - d / 2, z0 + 0.1, z1 - 0.05, m["stone"], course=0.15, proud=0.02, seed=seed)
+    return front, left
+
+
+def _buttresses(m, wall, us, z0, z1, mat="stone", depth=0.12):
+    """Stepped buttresses standing out from a wall, each with a sloped cap."""
+    for u in us:
+        wall.box(u, (z0 + z1 * 0.6 + z0 * 0.4) / 2, 0.09, z1 * 0.6 - z0 * 0.6, depth, m[mat])
+        wall.box(u, z0 + (z1 - z0) * 0.6 + (z1 - z0) * 0.2, 0.08, (z1 - z0) * 0.4, depth * 0.6, m[mat])
+        wall.box(u, z0 + (z1 - z0) * 0.6, 0.095, 0.05, depth + 0.01, m["cut_stone"], tilt=0.0)
+
+
+def _round_tower(m, x, y, r, z0, z1, mat="stone", seed=0, block=(0.2, 0.1)):
+    """A round tower of coursed stone blocks (one mesh), on a dark core."""
+    cylinder(r - 0.01, z1 - z0, (x, y, (z0 + z1) / 2), tint(m[mat], 0.7), verts=24)
+    rng = random.Random(seed)
+    shades = variants(m[mat], 0.07)
+    mb = MeshBuilder("tower_stones")
+    rows = max(1, round((z1 - z0) / block[1]))
+    h = (z1 - z0) / rows
+    n = max(8, int(2 * math.pi * r / block[0]))
+    for k in range(rows):
+        off = 0.5 * (k % 2)
+        for i in range(n):
+            a = 2 * math.pi * (i + off + rng.uniform(-0.08, 0.08)) / n
+            w = 2 * math.pi * r / n - 0.012
+            mb.box((x + (r + 0.004) * math.cos(a), y + (r + 0.004) * math.sin(a), z0 + (k + 0.5) * h), (0.022, w, h - 0.012), rng.choice(shades), rot=(0, 0, a))
+    mb.finish()
+
+
+def _slit(m, x, y, r, a, z, w=0.07, h=0.22, lit=True, frame="cut_stone"):
+    """A narrow window in a round wall, facing out at angle `a`."""
+    root = _root(x + r * math.cos(a), y + r * math.sin(a), z, a)
+    box((0.05, w, h), (0, 0, 0), m["lit"] if lit else m["glass"], parent=root, bevel=False)
+    box((0.05, w + 0.06, 0.04), (0.01, 0, h / 2 + 0.02), m[frame], parent=root)
+    box((0.06, w + 0.08, 0.035), (0.015, 0, -h / 2 - 0.015), m[frame], parent=root)
+    for s in (-1, 1):
+        box((0.05, 0.03, h), (0.01, s * (w / 2 + 0.015), 0), m[frame], parent=root)
+
+
+def _sundial(m, x, y, mat="cut_stone"):
+    """A sundial on a turned pedestal: a dial plate and a bronze gnomon."""
+    cylinder(0.11, 0.05, (x, y, 0.045), m["stone"], verts=12)
+    cylinder(0.05, 0.3, (x, y, 0.22), m[mat], verts=12, radius_top=0.04)
+    ring(0.05, 0.014, (x, y, 0.15), m[mat], segments=12)
+    cylinder(0.1, 0.03, (x, y, 0.385), m[mat], verts=16)
+    cylinder(0.085, 0.006, (x, y, 0.402), m["gold"], verts=16)
+    box((0.12, 0.008, 0.07), (x - 0.01, y, 0.43), m["gold"], rot=(0, math.radians(-25), 0))
+
+
+def _globe(m, x, y, h=0.5):
+    """A terrestrial globe in a gilt meridian ring on a wooden stand."""
+    for a in (0, 2.1, 4.2):
+        box((0.025, 0.025, h * 0.6), (x + 0.06 * math.cos(a), y + 0.06 * math.sin(a), h * 0.3), m["wood"], rot=(0.18 * math.sin(a), -0.18 * math.cos(a), 0))
+    ring(0.1, 0.012, (x, y, h * 0.6), m["wood"], segments=16)
+    sea = paint("globe_sea", (0.3, 0.46, 0.56), (0.2, 0.32, 0.4), scale=4)
+    sphere(0.11, (x, y, h * 0.6 + 0.08), sea, subdiv=3)
+    land = paint("globe_land", (0.74, 0.62, 0.38), (0.55, 0.44, 0.24), scale=4)
+    for (dx, dy, dz, s) in ((0.07, -0.05, 0.05, 0.05), (-0.04, -0.08, -0.01, 0.045), (0.02, 0.07, 0.07, 0.04), (-0.08, 0.02, 0.04, 0.04)):
+        sphere(s, (x + dx, y + dy, h * 0.6 + 0.08 + dz), land, scale=(1, 1, 0.6), subdiv=1)
+    ring(0.125, 0.008, (x, y, h * 0.6 + 0.08), m["gold"], rot=(math.radians(90), 0, math.radians(30)), segments=24)
+
+
+def _armillary(m, x, y, z, r=0.16, mat=None):
+    """An armillary sphere: meridian, equator, ecliptic and colure rings
+    round a small globe, on a stem."""
+    mat = mat or m["gold"]
+    ring(r, 0.012, (x, y, z), mat, rot=(math.radians(90), 0, math.radians(35)), segments=28)
+    ring(r * 0.97, 0.01, (x, y, z), mat, rot=(math.radians(90), 0, math.radians(125)), segments=28)
+    ring(r * 0.94, 0.01, (x, y, z), mat, rot=(math.radians(23), 0, 0), segments=28)
+    ring(r * 0.94, 0.01, (x, y, z), mat, rot=(0, 0, 0), segments=28)
+    sphere(r * 0.25, (x, y, z), mat, subdiv=2)
+    cylinder(0.008, r * 2.3, (x, y, z), mat, verts=6, rot=(0, math.radians(35), 0))
+
+
+def _book_stack(m, x, y, z=0.0, n=4, seed=0, rot=0.0):
+    """Books piled up, in assorted bindings, each a little askew."""
+    rng = random.Random(seed)
+    covers = [paint("book_red", (0.5, 0.14, 0.11), (0.32, 0.08, 0.07), scale=10), m["leather"], m["indigo"], paint("book_green", (0.24, 0.38, 0.24), (0.14, 0.24, 0.14), scale=10)]
+    for k in range(n):
+        w, d, t = rng.uniform(0.11, 0.15), rng.uniform(0.08, 0.11), rng.uniform(0.025, 0.04)
+        a = rot + rng.uniform(-0.3, 0.3)
+        box((w, d, t), (x, y, z + t / 2), rng.choice(covers), rot=(0, 0, a))
+        box((w - 0.01, d - 0.012, t * 0.7), (x + 0.004, y, z + t / 2), m["paper"], rot=(0, 0, a), bevel=False)
+        z += t
+
+
+def _low_wall(m, a, b, h=0.22, mat="stone", cap="cut_stone", seed=0):
+    """A low coursed wall from a to b with a coping."""
+    ax, ay = a
+    bx, by = b
+    ln = math.hypot(bx - ax, by - ay)
+    ang = math.atan2(by - ay, bx - ax)
+    root = _root((ax + bx) / 2, (ay + by) / 2, 0.0, ang)
+    box((ln, 0.1, h), (0, 0, h / 2), tint(m[mat], 0.75), parent=root)
+    rng = random.Random(seed)
+    shades = variants(m[mat], 0.08)
+    rows = 2
+    for r in range(rows):
+        u = -ln / 2 - (0.08 if r % 2 else 0.0)
+        while u < ln / 2 - 0.02:
+            w = rng.uniform(0.14, 0.22)
+            u0, u1 = max(u, -ln / 2) + 0.006, min(u + w, ln / 2) - 0.006
+            if u1 - u0 > 0.03:
+                for sy in (-1, 1):
+                    box((u1 - u0, 0.012, h / rows - 0.012), ((u0 + u1) / 2, sy * 0.051, (r + 0.5) * h / rows), rng.choice(shades), parent=root, bevel=False)
+            u += w
+    box((ln + 0.02, 0.14, 0.04), (0, 0, h + 0.02), m[cap], parent=root)
+
+
+def _gate_pier(m, x, y, h=0.42, mat="cut_stone", finial="ball"):
+    box((0.16, 0.16, h), (x, y, h / 2), m[mat])
+    box((0.2, 0.2, 0.04), (x, y, h + 0.02), m["stone"])
+    if finial == "ball":
+        sphere(0.06, (x, y, h + 0.1), m[mat], subdiv=2)
+    else:
+        cylinder(0.05, 0.1, (x, y, h + 0.09), m[mat], verts=8, radius_top=0.01)
+
+
+def university():
+    """A stone courtyard college: a two-storey hall along the back and a
+    lecture range down the side, buttressed, with tall lit windows and slate
+    roofs, round an open quad with a sundial and a globe, behind a low wall.
+    A round observatory tower with a copper dome and a telescope rises in
+    the back corner."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=71)
+    # The quad: a lawn crossed by flagged paths.
+    box((1.72, 1.72, 0.022), (-0.5, -0.5, 0.011), m["grass"])
+    for (cx, cy, w, d) in ((-0.55, -0.55, 0.2, 1.7), (-0.5, -0.45, 1.7, 0.2)):
+        box((w, d, 0.03), (cx, cy, 0.015), tint(m["stone"], 0.9))
+    cylinder(0.24, 0.032, (-0.55, -0.45, 0.016), tint(m["stone"], 0.9), verts=20)
+    _path(m, [(-0.55, -1.35), (-0.55, -0.7)], seed=71, r=0.075, spacing=0.17)
+    _path(m, [(-1.35, -0.45), (-0.8, -0.45)], seed=72, r=0.075, spacing=0.17)
+
+    # Hall along the back (+Y): two storeys.
+    z0, z1 = 0.0, 1.32
+    box((2.7, 1.05, 0.2), (0.0, 0.85, 0.1), tint(m["stone"], 0.72))
+    door_a = (-0.78, -0.42, 0.0, 0.85)
+    wins_a = [(u - 0.12, u + 0.12, 0.38, 0.9) for u in (-1.04, -0.12)] + [(u - 0.1, u + 0.1, 0.92, 1.22) for u in (-1.04, -0.6, -0.12)]
+    wins_end = [(0.62, 0.98, 0.35, 1.25)]
+    front_a, end_a = _ashlar_block(m, 0.0, 0.85, 2.6, 0.95, 0.2, z1, holes_front=(door_a,) + tuple(wins_a), holes_left=tuple(wins_end), seed=71)
+    front_a.box(-0.48, 0.92, 1.66, 0.05, 0.04, m["stone"])  # string course between the storeys
+    for u in (-1.04, -0.12):
+        _window(m, front_a, u, 0.64, w=0.18, h=0.46, frame="stone", shutters=False, lit=True, arch=True)
+    for u in (-1.04, -0.6, -0.12):
+        _window(m, front_a, u, 1.06, w=0.15, h=0.24, frame="stone", shutters=False, lit=u == -0.6, arch=True, sill="stone")
+    _door(m, front_a, -0.6, w=0.3, h=0.56, z0=0.2, frame="cut_stone", planks=4, arch=True, step="stone")
+    _wall_lantern(m, front_a, -0.35, 0.58)
+    _buttresses(m, front_a, (-1.27, -0.82, -0.37, 0.1), 0.2, z1)
+    _wall_banner(m, front_a, -0.38, 1.27, w=0.16, h=0.34, out=0.13)
+    _wall_banner(m, front_a, -0.83, 1.27, w=0.16, h=0.34, out=0.13)
+    # The hall's gable end: a great window below a rose window.
+    _window(m, end_a, 0.8, 0.8, w=0.26, h=0.72, frame="stone", shutters=False, lit=True, arch=True, sill="stone")
+    end_a.box(0.8, 0.8, 0.02, 0.72, 0.03, m["iron"], bevel=False)
+    end_a.box(0.8, 0.95, 0.26, 0.02, 0.03, m["iron"], bevel=False)
+    tiled_gable(2.6, 0.95, 0.62, (0.0, 0.85, z1), m["slate"], style="slate", overhang=0.12, end_mat=m["cut_stone"], trim=m["team"], seed=71)
+    rose = Wall("-x", -1.3)
+    cylinder(0.13, 0.04, rose.pt(0.85, 1.56, 0.0), m["cut_stone"], verts=20, rot=(0, math.radians(90), 0))
+    cylinder(0.1, 0.04, rose.pt(0.85, 1.56, 0.012), m["lit"], verts=20, rot=(0, math.radians(90), 0))
+    for k in range(6):
+        rose.box(0.85, 1.56, 0.2, 0.016, 0.02, m["cut_stone"], out=0.02, tilt=k * math.pi / 6, bevel=False)
+    for x in (-0.6, -0.12):
+        _dormer(m, x, 0.42, z1 + 0.05, "-y", width=0.26, length=0.42, lit=x < -0.3, roof="slate", style="slate", wall_mat="cut_stone")
+    _chimney(m, -0.95, 1.05, z1 + 0.2, z1 + 0.75, w=0.18, mat="stone", pots=2, seed=73)
+
+    # Lecture range down the side (+X): one tall storey.
+    z2 = 1.05
+    box((1.05, 1.9, 0.2), (0.85, -0.5, 0.1), tint(m["stone"], 0.72))
+    wins_b = [(u - 0.11, u + 0.11, 0.38, 0.92) for u in (-1.0, -0.45, 0.06)]
+    door_b = (0.66, 1.04, 0.0, 0.85)
+    front_b, side_b = _ashlar_block(m, 0.85, -0.47, 0.95, 1.65, 0.2, z2, holes_front=(door_b,), holes_left=tuple(wins_b), seed=74)
+    for u in (-1.0, -0.45, 0.06):
+        _window(m, side_b, u, 0.65, w=0.17, h=0.5, frame="stone", shutters=False, lit=True, arch=True)
+    _buttresses(m, side_b, (-1.22, -0.72, -0.18, 0.3), 0.2, z2)
+    _door(m, front_b, 0.85, w=0.3, h=0.56, z0=0.2, frame="cut_stone", planks=4, arch=True, step="stone")
+    _wall_lantern(m, front_b, 1.1, 0.58)
+    roof_b = _root(0.85, -0.47, z2, math.radians(90))
+    tiled_gable(1.65, 0.95, 0.5, (0, 0, 0), m["slate"], style="slate", overhang=0.12, end_mat=m["cut_stone"], trim=m["team"], seed=74, parent=roof_b)
+    # A clock in the gable over the door.
+    clock = Wall("-y", -1.3)
+    cylinder(0.11, 0.03, clock.pt(0.85, 1.28, 0.0), m["cut_stone"], verts=20, rot=(math.radians(90), 0, 0))
+    cylinder(0.085, 0.03, clock.pt(0.85, 1.28, 0.012), m["marble"], verts=20, rot=(math.radians(90), 0, 0))
+    clock.box(0.85, 1.31, 0.012, 0.07, 0.012, m["iron"], out=0.028, bevel=False)
+    clock.box(0.875, 1.28, 0.05, 0.012, 0.012, m["iron"], out=0.028, bevel=False)
+    for k in range(12):
+        a = 2 * math.pi * k / 12
+        clock.box(0.85 + 0.07 * math.cos(a), 1.28 + 0.07 * math.sin(a), 0.01, 0.01, 0.01, m["iron"], out=0.028, bevel=False)
+    # A bell turret on the lecture range's ridge.
+    for dx in (-0.06, 0.06):
+        for dy in (-0.06, 0.06):
+            box((0.03, 0.03, 0.22), (0.85 + dx, -1.0 + dy, z2 + 0.6), m["timber"])
+    cylinder(0.04, 0.07, (0.85, -1.0, z2 + 0.62), m["gold"], verts=10, radius_top=0.02)
+    tiled_hip(0.16, 0.16, 0.14, (0.85, -1.0, z2 + 0.71), m["slate"], style="slate", overhang=0.04, ridge=0.01, thickness=0.02, seed=75)
+
+    # Observatory tower in the back corner, rising through the roofs.
+    tx, ty, tr = 0.9, 0.88, 0.36
+    _round_tower(m, tx, ty, tr, 0.2, 2.32, seed=76)
+    for z in (1.0, 1.74):
+        ring(tr + 0.01, 0.022, (tx, ty, z), m["cut_stone"], segments=28)
+    for a, z in ((math.radians(200), 1.98), (math.radians(250), 1.98), (math.radians(225), 1.5)):
+        _slit(m, tx, ty, tr, a, z, lit=True)
+    cylinder(tr + 0.07, 0.1, (tx, ty, 2.36), m["cut_stone"], verts=24)
+    for k in range(14):  # corbels
+        a = 2 * math.pi * k / 14
+        box((0.08, 0.05, 0.08), (tx + (tr + 0.02) * math.cos(a), ty + (tr + 0.02) * math.sin(a), 2.28), m["stone"], rot=(0, 0, a))
+    for k in range(20):  # balustrade round the gallery
+        a = 2 * math.pi * k / 20
+        cylinder(0.014, 0.13, (tx + (tr + 0.04) * math.cos(a), ty + (tr + 0.04) * math.sin(a), 2.47), m["cut_stone"], verts=6)
+    ring(tr + 0.04, 0.018, (tx, ty, 2.54), m["cut_stone"], segments=28)
+    # Copper dome with an open slot and a brass telescope.
+    cylinder(tr - 0.05, 0.12, (tx, ty, 2.47), m["cut_stone"], verts=24)
+    dome = sphere(tr - 0.04, (tx, ty, 2.53), m["copper"], scale=(1, 1, 0.92), subdiv=3)
+    for k in range(6):
+        ring(tr - 0.04, 0.01, (tx, ty, 2.53), tint(m["copper"], 0.8), rot=(math.radians(90), 0, math.pi * k / 6 + 0.26), segments=28).scale = (1, 0.92, 1)
+    az = math.radians(212)
+    slot = _root(tx, ty, 2.53, az)
+    for k in range(4):  # the open slot, from the crown down toward the telescope
+        a = math.radians(10 + 18 * k)
+        box((0.07, 0.11, 0.04), ((tr - 0.03) * math.sin(a), 0, (tr - 0.04) * 0.92 * math.cos(a)), m["window"], rot=(0, a, 0), parent=slot)
+    brass = tint(m["gold"], 0.9, warm=0.05)
+    tube = _root(0.12, 0, 0.18, 0.0)
+    tube.parent = slot
+    tube.rotation_euler = (0, math.radians(52), 0)
+    cylinder(0.05, 0.62, (0, 0, 0.2), brass, verts=12, radius_top=0.065, parent=tube)
+    cylinder(0.072, 0.05, (0, 0, 0.5), brass, verts=12, parent=tube)
+    for dz in (-0.02, 0.22):
+        ring(0.058, 0.01, (0, 0, dz), m["iron"], parent=tube, segments=12)
+    sphere(0.035, (tx, ty, 2.88), m["gold"], subdiv=2)
+    cylinder(0.008, 0.2, (tx, ty, 2.98), m["iron"], verts=6)
+
+    # The quad: a sundial where the paths cross, a globe, benches with
+    # books, lamp posts, shrubs; a low wall with gate piers at the front.
+    _sundial(m, -0.55, -0.45)
+    _globe(m, -1.05, 0.05)
+    _bench(m, -0.12, -0.95, length=0.4, rot=math.radians(90))
+    _book_stack(m, -0.12, -0.88, z=0.15, n=3, seed=2)
+    _bench(m, -0.95, -0.05, length=0.4)
+    _book_stack(m, -0.85, -0.05, z=0.15, n=2, seed=3)
+    _lantern(m, -0.78, -0.78, post=0.6)
+    _lantern(m, -0.3, -0.2, post=0.6)
+    for (x, y) in ((-1.2, 0.22), (0.18, -1.2), (0.18, 0.2)):
+        _potted_shrub(m, x, y, seed=int(10 * (x + y)))
+    _low_wall(m, (-1.42, -1.42), (-0.75, -1.42), seed=1)
+    _low_wall(m, (-0.35, -1.42), (0.35, -1.42), seed=2)
+    _low_wall(m, (-1.42, -1.42), (-1.42, -0.65), seed=3)
+    _low_wall(m, (-1.42, -0.25), (-1.42, 0.35), seed=4)
+    for (x, y) in ((-0.75, -1.42), (-0.35, -1.42), (-1.42, -0.65), (-1.42, -0.25), (-1.42, -1.42)):
+        _gate_pier(m, x, y)
+    _flag(m, 1.32, -1.32, 0.0, pole=1.25)
+
+
+def _capsa(m, x, y, n=5, seed=0):
+    """A round scroll box with scrolls standing in it."""
+    rng = random.Random(seed)
+    cylinder(0.08, 0.16, (x, y, 0.08), m["leather"], verts=12)
+    ring(0.082, 0.01, (x, y, 0.15), m["gold"], segments=14)
+    ring(0.082, 0.01, (x, y, 0.03), m["gold"], segments=14)
+    for k in range(n):
+        a = 2 * math.pi * k / n + rng.uniform(-0.2, 0.2)
+        r = 0.04 if k else 0.0
+        h = rng.uniform(0.2, 0.26)
+        cylinder(0.022, h, (x + r * math.cos(a), y + r * math.sin(a), h / 2 + 0.02), m["paper"], verts=8, rot=(rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12), 0))
+
+
+def _balustrade(m, a, b, h=0.26, mat="marble"):
+    """A low balustrade: a plinth, turned balusters and a handrail."""
+    ax, ay = a
+    bx, by = b
+    ln = math.hypot(bx - ax, by - ay)
+    ang = math.atan2(by - ay, bx - ax)
+    root = _root((ax + bx) / 2, (ay + by) / 2, 0.0, ang)
+    box((ln, 0.12, 0.06), (0, 0, 0.03), m["stone"], parent=root)
+    n = max(2, int(ln / 0.075))
+    for k in range(n):
+        u = -ln / 2 + (k + 0.5) * ln / n
+        cylinder(0.022, h - 0.1, (u, 0, 0.06 + (h - 0.1) / 2), m[mat], verts=8, radius_top=0.014, parent=root)
+    box((ln + 0.02, 0.1, 0.04), (0, 0, h - 0.02), m[mat], parent=root)
+
+
+def university_mediterranean():
+    """An academy: colonnaded stoas along the back of a paved court, a
+    temple-fronted lecture hall down the side, an octagonal tower of the
+    winds with sundials and a weathervane, an armillary sphere, scroll boxes,
+    an olive tree, and a gateway in a marble balustrade."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=81)
+    # The paved court.
+    box((1.75, 1.75, 0.03), (-0.5, -0.5, 0.015), tint(m["stone"], 1.05))
+    joint = tint(m["stone"], 0.78)
+    for k in range(8):
+        box((1.75, 0.012, 0.034), (-0.5, -1.35 + k * 0.24, 0.017), joint, bevel=False)
+        box((0.012, 1.75, 0.034), (-1.35 + k * 0.24, -0.5, 0.017), joint, bevel=False)
+
+    # The stoa along the back: a hall behind a colonnade.
+    z0, z1 = 0.0, 1.12
+    box((2.72, 0.92, 0.12), (0.0, 0.9, 0.06), m["marble"])
+    door = (-0.8, -0.5, 0.0, 0.8)
+    front_a, end_a = _med_walls(m, 0.0, 0.92, 2.6, 0.8, 0.12, z1, seed=81, holes_front=(door,), holes_left=((0.75, 1.05, 0.4, 0.85),))
+    _door(m, front_a, -0.65, w=0.26, h=0.5, z0=0.12, frame="marble", planks=4, arch=True, step=None)
+    _window(m, end_a, 0.9, 0.62, w=0.16, h=0.3, frame="marble", shutters=False, lit=True, arch=True)
+    for u in (-1.08, -0.22):
+        _scroll_rack(m, front_a, u, z0=0.12, w=0.3, h=0.46)
+    tiled_hip(2.6, 0.8, 0.34, (0.0, 0.92, z1 + 0.02), m["roof_tile"], style="barrel", overhang=0.12, ridge=0.8, trim=m["team"], seed=81)
+    cols_a = [-1.25, -0.92, -0.59, -0.26, 0.07]
+    _columns(m, cols_a, 0.3, 0.88, z0=0.12, radius=0.055)
+    _columns(m, [0.32], 0.3, 0.88, z0=0.12, radius=0.055)
+    box((1.82, 0.26, 0.09), (-0.47, 0.36, 1.06), m["marble"])
+    Wall("-y", 0.23).box(-0.47, 1.06, 1.82, 0.045, 0.02, m["team"], bevel=False)
+    tiled_lean_to(1.82, 0.28, 0.1, (-0.47, 0.52, 1.24), m["roof_tile"], style="barrel", trim=m["marble"], seed=82)
+
+    # The lecture hall down the side, its temple front facing the gate.
+    box((0.92, 1.9, 0.12), (0.92, -0.45, 0.06), m["marble"])
+    front_b, side_b = _med_walls(m, 0.92, -0.42, 0.8, 1.75, 0.12, z1, seed=83, holes_front=((0.77, 1.07, 0.0, 0.85),), holes_left=((-0.95, -0.7, 0.35, 0.9), (-0.25, 0.0, 0.35, 0.9)))
+    _door(m, front_b, 0.92, w=0.28, h=0.56, z0=0.12, frame="marble", planks=4, arch=True, step=None)
+    for u in (-0.82, -0.12):
+        _window(m, side_b, u, 0.62, w=0.16, h=0.36, frame="marble", shutters=False, lit=True, arch=True)
+    cols_b = [-1.2, -0.88, -0.56, -0.24, 0.0]
+    for y in cols_b:
+        _columns(m, [0.3], y, 0.88, z0=0.12, radius=0.055)
+    box((0.26, 1.62, 0.09), (0.36, -0.5, 1.06), m["marble"])
+    Wall("-x", 0.23).box(-0.5, 1.06, 1.62, 0.045, 0.02, m["team"], bevel=False)
+    lean = _root(0.52, -0.5, 1.24, math.radians(-90))
+    tiled_lean_to(1.62, 0.28, 0.1, (0, 0, 0), m["roof_tile"], style="barrel", trim=m["marble"], seed=84, parent=lean)
+    # Temple front: a pediment over the door with a team frieze.
+    roof_b = _root(0.92, -0.42, z1 + 0.02, math.radians(90))
+    tiled_gable(1.75, 0.8, 0.3, (0, 0, 0), m["roof_tile"], style="barrel", overhang=0.1, end_mat=m["marble"], trim=m["marble"], seed=85, parent=roof_b)
+    ped = Wall("-y", -1.3)
+    ped.box(0.92, z1 - 0.05, 0.84, 0.07, 0.03, m["team"], out=0.0)
+    _round_shield(m, ped, 0.92, z1 + 0.15, r=0.06, boss="gold")
+    for s in (-1, 1):
+        for k in range(3):
+            sphere(0.022, ped.pt(0.92 + s * (0.1 + k * 0.055), z1 + 0.12 - k * 0.02, 0.02), m["olive"], scale=(1, 1.4, 0.8), subdiv=1)
+
+    # Tower of the winds in the back corner: octagonal marble, a carved
+    # frieze, sundial lines, a conical roof and a bronze triton vane.
+    tx, ty = 0.9, 0.9
+    box((0.82, 0.82, 0.12), (tx, ty, 0.06), m["stone"])
+    cylinder(0.36, 2.35, (tx, ty, 0.12 + 1.175), m["marble"], verts=8, rot=(0, 0, math.pi / 8), smooth=False)
+    for z in (0.8, 1.62):
+        cylinder(0.375, 0.04, (tx, ty, z), m["stone"], verts=8, rot=(0, 0, math.pi / 8), smooth=False)
+    cylinder(0.372, 0.16, (tx, ty, 2.26), m["team"], verts=8, rot=(0, 0, math.pi / 8), smooth=False)
+    cylinder(0.4, 0.06, (tx, ty, 2.37), m["marble"], verts=8, rot=(0, 0, math.pi / 8), smooth=False)
+    for k in range(8):  # a figure of a wind on each face, and sundial lines
+        a = 2 * math.pi * k / 8 + math.pi / 8 + math.pi / 8
+        fx, fy = tx + 0.36 * math.cos(a), ty + 0.36 * math.sin(a)
+        f = _root(fx, fy, 2.26, a)
+        box((0.02, 0.1, 0.11), (0.01, 0, 0), m["marble"], parent=f)
+        sphere(0.025, (0.015, 0.04, 0.03), m["marble"], subdiv=1, parent=f)
+        if k in (4, 5):
+            s = _root(tx + 0.355 * math.cos(a), ty + 0.355 * math.sin(a), 1.98, a)
+            for j in range(5):
+                box((0.008, 0.008, 0.2), (0.006, 0, 0), m["iron"], rot=(math.radians(-40 + 20 * j), 0, 0), parent=s)
+            box((0.06, 0.012, 0.012), (0.03, 0, 0.0), m["iron"], parent=s)
+    _window(m, Wall("-x", tx - 0.33), ty, 1.4, w=0.1, h=0.24, frame="marble", shutters=False, lit=True, arch=True, sill=None, mullion=False)
+    cylinder(0.42, 0.42, (tx, ty, 2.61), m["roof_tile"], verts=8, radius_top=0.03, rot=(0, 0, math.pi / 8), smooth=False)
+    mb = MeshBuilder("hips")
+    for k in range(8):  # hip ridges
+        a = 2 * math.pi * k / 8 + math.pi / 8
+        mb.tube([(tx + 0.42 * math.cos(a), ty + 0.42 * math.sin(a), 2.4), (tx, ty, 2.83)], 0.02, tint(m["roof_tile"], 0.8), sides=6)
+    mb.finish()
+    sphere(0.04, (tx, ty, 2.85), m["marble"], subdiv=1)
+    bronze = tint(m["gold"], 0.65, warm=0.1)
+    cylinder(0.008, 0.18, (tx, ty, 2.95), bronze, verts=6)
+    sphere(0.04, (tx, ty, 3.06), bronze, scale=(1.5, 0.6, 0.8), subdiv=1)
+    box((0.22, 0.012, 0.012), (tx + 0.02, ty, 3.1), bronze, rot=(0, math.radians(-25), 0))
+
+    # The court: an armillary sphere on a column, a bowl sundial, scroll
+    # boxes, benches, an olive and cypresses.
+    cylinder(0.12, 0.06, (-0.55, -0.5, 0.06), m["stone"], verts=12)
+    _columns(m, [-0.55], -0.5, 0.42, z0=0.06, radius=0.045)
+    _armillary(m, -0.55, -0.5, 0.68, r=0.15, mat=bronze)
+    box((0.2, 0.18, 0.22), (-1.05, -0.1, 0.11), m["marble"])
+    sphere(0.085, (-1.05, -0.12, 0.22), tint(m["marble"], 0.7), scale=(1, 1, 0.6), subdiv=2)
+    box((0.004, 0.09, 0.004), (-1.05, -0.12, 0.24), bronze, bevel=False)
+    _capsa(m, -0.95, 0.12, seed=1)
+    _capsa(m, -0.75, 0.15, n=4, seed=2)
+    _capsa(m, 0.12, -0.95, seed=3)
+    for (x, y, rot) in ((-0.15, -0.95, 90), (-0.95, -0.55, 0)):
+        root = _root(x, y, 0.0, math.radians(rot))
+        box((0.42, 0.13, 0.04), (0, 0, 0.16), m["marble"], parent=root)
+        for dx in (-0.15, 0.15):
+            box((0.08, 0.11, 0.14), (dx, 0, 0.07), m["marble"], parent=root)
+    _olive_tree(m, -1.15, -1.12, s=0.9, seed=81)
+    _amphora(m, 0.2, -1.2)
+    _amphora(m, 0.34, -1.28, h=0.24)
+    _cypress(m, 1.36, -1.38, h=0.95, seed=82)
+    _cypress(m, -1.38, 1.36, h=1.05, seed=83)
+    _potted_shrub(m, 0.15, 0.12, seed=84)
+    # Balustrade and a propylon gate at the front.
+    _balustrade(m, (-1.42, -1.42), (-0.78, -1.42))
+    _balustrade(m, (-0.32, -1.42), (0.4, -1.42))
+    _balustrade(m, (-1.42, -1.42), (-1.42, 0.38))
+    _columns(m, [-0.74, -0.36], -1.42, 0.62, z0=0.0, radius=0.045)
+    box((0.58, 0.16, 0.07), (-0.55, -1.42, 0.67), m["marble"])
+    Wall("-y", -1.5).box(-0.55, 0.67, 0.58, 0.03, 0.01, m["team"], bevel=False)
+    gate = _root(-0.55, -1.42, 0.71, math.radians(90))
+    tiled_gable(0.16, 0.56, 0.12, (0, 0, 0), m["roof_tile"], style="barrel", overhang=0.04, thickness=0.03, end_mat=m["marble"], trim=m["marble"], seed=86, parent=gate)
+    _brazier(m, -0.95, -1.25, h=0.34)
+    _brazier(m, -0.15, -1.25, h=0.34)
+
+
+def _bamboo_clump(m, x, y, n=9, h=0.9, seed=0):
+    """A clump of bamboo: slender jointed canes with leafy tops."""
+    rng = random.Random(seed)
+    leaf = tint(m["leaf"], 0.9, warm=-0.05)
+    for k in range(n):
+        a, r = rng.uniform(0, 2 * math.pi), rng.uniform(0.0, 0.12)
+        hh = h * rng.uniform(0.75, 1.1)
+        px, py = x + r * math.cos(a), y + r * math.sin(a)
+        lean = (rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12), 0)
+        cylinder(0.016, hh, (px, py, hh / 2), m["bamboo"], verts=6, rot=lean)
+        for j in range(1, 4):
+            z = hh * j / 4
+            ring(0.017, 0.004, (px + lean[1] * z, py - lean[0] * z, z), tint(m["bamboo"], 0.8), segments=8)
+        top = sphere(0.08, (px + lean[1] * hh, py - lean[0] * hh, hh * 0.92), leaf, scale=(1.3, 1.0, 0.6), subdiv=2)
+        lumpy(top, strength=0.025, size=0.04, seed=seed + k)
+
+
+def _ding(m, x, y, s=1.0):
+    """A bronze tripod censer on a stone base, smoke-blackened at the lip."""
+    bronze = m["copper"]
+    box((0.26 * s, 0.26 * s, 0.06 * s), (x, y, 0.03 * s), m["stone"])
+    for a in (0.3, 2.4, 4.5):
+        cylinder(0.018 * s, 0.14 * s, (x + 0.07 * s * math.cos(a), y + 0.07 * s * math.sin(a), 0.13 * s), bronze, verts=6, radius_top=0.024 * s)
+    sphere(0.11 * s, (x, y, 0.25 * s), bronze, scale=(1, 1, 0.75), subdiv=2)
+    ring(0.085 * s, 0.014 * s, (x, y, 0.32 * s), tint(bronze, 0.75), segments=16)
+    cylinder(0.08 * s, 0.01 * s, (x, y, 0.315 * s), m["coal"], verts=14)
+    for sd in (-1, 1):
+        ring(0.03 * s, 0.009 * s, (x, y + sd * 0.07 * s, 0.37 * s), bronze, rot=(math.radians(90), 0, 0), segments=10)
+
+
+def _plaque(m, wall, u, z, w=0.36, h=0.12, out=0.04):
+    """A lacquered name board with gilt characters in a team frame."""
+    wall.box(u, z, w + 0.04, h + 0.04, 0.02, m["team"], out=out)
+    wall.box(u, z, w, h, 0.025, m["indigo"], out=out + 0.005)
+    for k in range(3):
+        uu = u - w / 3 + k * w / 3
+        wall.box(uu, z, 0.05, 0.016, 0.01, m["gold"], out=out + 0.028, bevel=False)
+        wall.box(uu, z, 0.014, 0.07, 0.01, m["gold"], out=out + 0.028, bevel=False)
+
+
+def _paifang(m, x, y, w=0.62, h=0.78, rot=0.0):
+    """A memorial gateway: two lacquered posts on stone drums, two cross
+    beams with a name board between them and a small curved tiled roof."""
+    root = _root(x, y, 0.0, rot)
+    for s in (-1, 1):
+        cylinder(0.065, 0.1, (s * w / 2, 0, 0.05), m["stone"], verts=10, parent=root)
+        cylinder(0.04, h, (s * w / 2, 0, h / 2), m["lacquer"], verts=10, parent=root)
+        for d in (-1, 1):  # stone braces
+            box((0.03, 0.12, 0.18), (s * w / 2, d * 0.06, 0.1), m["stone"], rot=(d * 0.5, 0, 0), parent=root)
+    box((w + 0.2, 0.07, 0.06), (0, 0, h * 0.68), m["lacquer"], parent=root)
+    box((w + 0.12, 0.07, 0.06), (0, 0, h * 0.92), m["lacquer"], parent=root)
+    box((w * 0.5, 0.05, h * 0.18), (0, 0, h * 0.8), m["team"], parent=root)
+    box((w * 0.4, 0.055, h * 0.12), (0, 0, h * 0.8), m["indigo"], parent=root)
+    for k in range(2):
+        box((0.035, 0.06, 0.012), (-0.06 + k * 0.12, 0, h * 0.8), m["gold"], parent=root, bevel=False)
+    tiled_pagoda(w + 0.1, 0.12, 0.12, (0, 0, h + 0.0), m["tile_dark"], overhang=0.1, flare=0.06, ridge=w * 0.4, sag=0.05, thickness=0.025, ornaments=True, seed=91, parent=root)
+    return root
+
+
+def university_asian():
+    """An academy: a lecture hall and a library hall on stone platforms
+    under curved roofs, round a gravel court with a lotus pond, a bronze
+    censer, bamboo and a pine, entered through a memorial gateway. A brick
+    observatory terrace in the back corner carries bronze instruments."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=91)
+    gravel = paint("gravel", (0.78, 0.74, 0.64), (0.62, 0.58, 0.48), scale=30)
+    box((1.75, 1.75, 0.025), (-0.5, -0.5, 0.012), gravel)
+    for k in range(9):  # raked lines
+        box((1.6, 0.01, 0.028), (-0.5, -1.3 + k * 0.1, 0.014), tint(gravel, 0.85), bevel=False)
+    box((0.24, 1.7, 0.04), (-0.48, -0.5, 0.02), m["cut_stone"])  # the walk to the hall
+
+    # Lecture hall along the back.
+    _platform(m, -0.45, 0.9, 1.8, 0.95, 0.24, seed=91)
+    for k in range(2):
+        box((0.5 - k * 0.08, 0.2 - k * 0.08, 0.12), (-0.48, 0.36 + k * 0.06, 0.06 + k * 0.12), m["cut_stone"])
+    front_a, left_a = _asian_walls(m, -0.45, 0.92, 1.56, 0.74, 0.24, 1.0, bays_front=3, bays_left=2, door_bay=1, lit=((True, 0), (True, 2), (False, 0)))
+    tiled_pagoda(1.62, 0.8, 0.46, (-0.45, 0.92, 1.0), m["tile_dark"], overhang=0.3, flare=0.22, ridge=0.7, trim=m["team"], seed=91)
+    _plaque(m, front_a, -0.48, 0.92, w=0.34, out=0.05)
+    for x in (-1.15, 0.22):
+        cylinder(0.004, 0.1, (x, 0.5, 0.95), m["iron"], verts=4)
+        _paper_lantern(m, x, 0.5, 0.83)
+
+    # Library hall down the side, its gable end on the court.
+    _platform(m, 0.9, -0.45, 0.95, 1.8, 0.24, seed=92)
+    front_b, left_b = _asian_walls(m, 0.92, -0.45, 0.74, 1.56, 0.24, 1.0, bays_front=1, bays_left=3, door_bay=0, lit=((False, 0), (False, 2)))
+    roof_b = _root(0.92, -0.45, 1.0, math.radians(90))
+    tiled_pagoda(1.62, 0.8, 0.46, (0, 0, 0), m["tile_dark"], overhang=0.3, flare=0.22, ridge=0.7, trim=m["team"], seed=92, parent=roof_b)
+    _plaque(m, front_b, 0.92, 0.9, w=0.26, out=0.05)
+    for k in range(2):
+        box((0.36 - k * 0.06, 0.18 - k * 0.06, 0.12), (0.92, -1.42 + k * 0.05, 0.06 + k * 0.12), m["cut_stone"])
+
+    # Observatory terrace of grey brick, crenellated, with an armillary
+    # sphere on a dragon stand and a celestial globe in a cradle.
+    tx, ty, half = 0.95, 0.95, 0.42
+    brick = paint("grey_brick", (0.58, 0.56, 0.54), (0.42, 0.41, 0.4), scale=9)
+    box((2 * half, 2 * half, 1.62), (tx, ty, 0.81), tint(brick, 0.7))
+    for side in ("-x", "-y"):
+        masonry(Wall(side, (tx if side == "-x" else ty) - half), (ty if side == "-x" else tx) - half, (ty if side == "-x" else tx) + half, 0.9, 1.56, brick, block=(0.16, 0.07), proud=0.008, gap=0.01, seed=93, shade=0.07)
+    box((2 * half + 0.06, 2 * half + 0.06, 0.06), (tx, ty, 1.6), m["stone"])
+    for k in range(6):
+        for side in (-1, 1):
+            u = -half + 0.07 + k * (2 * half - 0.14) / 5
+            box((0.09, 0.06, 0.1), (tx + u, ty + side * half, 1.68), brick)
+            box((0.06, 0.09, 0.1), (tx + side * half, ty + u, 1.68), brick)
+    bronze = m["copper"]
+    ax, ay = tx - 0.12, ty - 0.1
+    for k in range(4):  # the stand's curving legs
+        a = math.pi / 4 + k * math.pi / 2
+        mb = MeshBuilder("dragon_leg")
+        mb.tube([(ax + 0.16 * math.cos(a), ay + 0.16 * math.sin(a), 1.63), (ax + 0.12 * math.cos(a), ay + 0.12 * math.sin(a), 1.8), (ax + 0.05 * math.cos(a), ay + 0.05 * math.sin(a), 1.88)], 0.018, bronze, radius_end=0.012)
+        mb.finish()
+    ring(0.12, 0.014, (ax, ay, 1.7), bronze, segments=16)
+    _armillary(m, ax, ay, 2.06, r=0.19, mat=bronze)
+    gx, gy = tx + 0.2, ty + 0.18
+    box((0.14, 0.04, 0.12), (gx, gy, 1.69), bronze)
+    ring(0.11, 0.012, (gx, gy, 1.84), bronze, rot=(math.radians(90), 0, math.radians(30)), segments=20)
+    sphere(0.1, (gx, gy, 1.84), paint("star_globe", (0.18, 0.22, 0.36), (0.1, 0.12, 0.22), scale=5), subdiv=3)
+    for k in range(6):
+        a = k * 1.1
+        sphere(0.012, (gx + 0.095 * math.cos(a), gy + 0.095 * math.sin(a) * 0.5, 1.84 + 0.05 * math.sin(a * 2)), m["gold"], subdiv=1)
+
+    # The court: a lotus pond, the censer, a reading table, a pine and
+    # bamboo, stone lanterns.
+    px, py = -0.95, -0.75
+    cylinder(0.3, 0.05, (px, py, 0.025), m["cut_stone"], verts=24).scale = (1.0, 0.75, 1.0)
+    cylinder(0.26, 0.052, (px, py, 0.027), m["water"], verts=24).scale = (1.0, 0.72, 1.0)
+    for k, (dx, dy) in enumerate(((-0.1, 0.05), (0.08, -0.06), (0.12, 0.08), (-0.05, -0.1))):
+        cylinder(0.045, 0.006, (px + dx, py + dy, 0.056), m["leaf"], verts=10)
+        if k % 2 == 0:
+            sphere(0.022, (px + dx, py + dy, 0.075), paint("lotus", (0.96, 0.7, 0.78), (0.8, 0.48, 0.58), scale=8), scale=(1, 1, 0.8), subdiv=1)
+    _ding(m, -0.48, -0.3, s=1.1)
+    box((0.32, 0.22, 0.04), (-1.0, -0.05, 0.26), m["stone"])
+    box((0.08, 0.08, 0.24), (-1.0, -0.05, 0.12), m["stone"])
+    for dx in (-0.22, 0.22):
+        cylinder(0.06, 0.16, (-1.0 + dx, -0.05, 0.08), m["stone"], verts=10)
+    box((0.07, 0.05, 0.02), (-1.08, -0.08, 0.29), m["coal"])
+    cylinder(0.02, 0.18, (-0.95, -0.02, 0.3), m["paper"], verts=8, rot=(0, math.radians(90), 0.3))
+    _book_stack(m, -0.92, -0.1, z=0.28, n=2, seed=9)
+    _pine(m, -1.15, 0.2, s=1.1, seed=91)
+    _bamboo_clump(m, 0.15, -1.15, seed=92)
+    _stone_lantern(m, -0.75, -1.15, s=0.9)
+    _stone_lantern(m, -0.2, -1.15, s=0.9)
+    # Low white walls with dark tile caps, and the gateway.
+    for a, b in (((-1.42, -1.42), (-0.82, -1.42)), ((-0.14, -1.42), (0.42, -1.42)), ((-1.42, -1.42), (-1.42, 0.42))):
+        ln = math.hypot(b[0] - a[0], b[1] - a[1])
+        ang = math.atan2(b[1] - a[1], b[0] - a[0])
+        root = _root((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.0, ang)
+        box((ln, 0.1, 0.26), (0, 0, 0.13), m["plaster"], parent=root)
+        box((ln + 0.02, 0.12, 0.04), (0, 0, 0.03), m["stone"], parent=root)
+        tiled_gable(ln, 0.1, 0.05, (0, 0, 0.26), m["tile_dark"], style="pagoda", overhang=0.04, thickness=0.02, seed=94, parent=root)
+    _paifang(m, -0.48, -1.42, w=0.6, h=0.82)
+    _nobori(m, -0.9, -1.3, 1.2)
+    _nobori(m, -0.06, -1.3, 1.2)
+
+
+# Dockyards -------------------------------------------------------------------
+#
+# A shipyard on a coast, three tiles square on land with the water toward +X.
+# A boat shed, timber and rope fill the land; a slipway with a hull being
+# built and a jetty run out over the water to about x = 3.2, standing on piles
+# that go down to the water line (the game draws the water). The game shows
+# it in four turns (see `rotated`), so every side carries detail.
+
+
+def rotated(builder, degrees):
+    """Build a model, then turn all of it about Z by `degrees`."""
+    builder()
+    turn = empty("turn")
+    for obj in list(bpy.context.scene.objects):
+        if obj is turn or obj.parent is not None or obj.type in ("CAMERA", "LIGHT"):
+            continue
+        obj.parent = turn
+    turn.rotation_euler = (0, 0, math.radians(degrees))
+
+
+def portrait_water(x0=None):
+    """Water for portraits: everywhere, or beyond x = x0 (over the grass)."""
+    mat = paint("portrait_water", (0.26, 0.47, 0.58), (0.15, 0.32, 0.44), scale=3, roughness=0.2)
+    if x0 is None:
+        return cylinder(40.0, 0.01, (0, 0, -0.006), mat, verts=48, smooth=False)
+    return box((40.0, 80.0, 0.004), (x0 + 20.0, 0, -0.002), mat, bevel=False)
+
+
+def _hull_frame(m, bm, hull, parent, planked=0.42, frames_every=0.17, ribbands=(0.15, 0.45), half_strake=True):
+    """A hull on the stocks: keel, stem and sternpost, frames standing bare
+    above the lower planking, and ribbands tying the frames together. Built
+    on the `hull`'s station shapes (its Z = 0 is the keel)."""
+    mb = MeshBuilder("hull_frame")
+    wood, fresh = m["timber"], tint(m["wood"], 1.25, warm=0.05)
+    planks = [fresh, tint(fresh, 0.92), tint(fresh, 1.06)]
+    x_a, x_b = hull.stations[0][0], hull.stations[-1][0]
+    mb.box(((x_a + x_b) / 2, 0, 0.03), (x_b - x_a - 0.1, 0.07, 0.07), wood)  # keel
+    for st_group, sgn in ((hull.stations[-6:], 1), (list(reversed(hull.stations[:6])), -1)):
+        pts = [(st[0], 0.0, max(st[3], 0.02)) for st in st_group]
+        pts.append((st_group[-1][0] + sgn * 0.03, 0.0, st_group[-1][4] + 0.08))
+        mb.tube(pts, 0.03, wood, sides=6)
+    x = x_a + 0.2
+    while x < x_b - 0.2:
+        st = min(hull.stations, key=lambda s: abs(s[0] - x))
+        for sgn in (1, -1):
+            pts = [(x, sgn * hull._out(st, k / 6)[0], hull._out(st, k / 6)[1]) for k in range(7)]
+            pts.append((x, 0.0, 0.02))
+            mb.tube(pts, 0.016, wood, sides=5)
+        x += frames_every
+    strakes = 5
+    for j in range(strakes):
+        s0, s1 = j / strakes + 0.01, (j + 1) / strakes - 0.01
+        if s1 < 1.0 - planked and not (half_strake and s1 >= 1.0 - planked - 1.0 / strakes):
+            continue
+        partial = s1 < 1.0 - planked
+
+        def edge(st, s0=s0, s1=s1):
+            yt, zt = hull._out(st, s0)
+            yb, zb = hull._out(st, s1)
+            return [(yt + 0.012, zt), (yb + 0.016, zb), (yb + 0.004, zb), (yt + 0.004, zt)]
+
+        sts = [st for st in hull.stations if not partial or st[0] < (x_a + x_b) / 2]
+        hull._band(mb, planks[j % 3], edge, sts)
+    for s in ribbands:
+        def edge(st, s=s):
+            y, z = hull._out(st, s)
+            return [(y + 0.012, z + 0.018), (y + 0.012, z - 0.018), (y + 0.034, z - 0.018), (y + 0.034, z + 0.018)]
+
+        hull._band(mb, m["wood"], edge, hull.stations[2:-2])
+    return mb.finish(parent=parent)
+
+
+def _pile(m, x, y, top, r=0.045, mat="timber"):
+    """A timber pile from the water line up to `top`, with a cap."""
+    cylinder(r, top, (x, y, top / 2), m[mat], verts=8)
+    cylinder(r * 1.05, 0.03, (x, y, 0.04), tint(m[mat], 0.6), verts=8)  # wet foot
+
+
+def _jetty(m, x0, x1, y, w=0.42, z=0.22, seed=0, post="timber"):
+    """A plank jetty on piles from x0 to x1 along X, centred on y."""
+    rng = random.Random(seed)
+    boards = variants(m["wood"], 0.1)
+    n = int((x1 - x0) / 0.085)
+    for k in range(n):
+        x = x0 + (k + 0.5) * (x1 - x0) / n
+        box((0.075, w + rng.uniform(-0.02, 0.02), 0.024), (x, y + rng.uniform(-0.01, 0.01), z), rng.choice(boards), rot=(0, 0, rng.uniform(-0.03, 0.03)))
+    for dy in (-w / 2 + 0.04, w / 2 - 0.04):
+        box((x1 - x0, 0.05, 0.06), ((x0 + x1) / 2, y + dy, z - 0.04), m[post])
+    k = 0
+    x = x0 + 0.12
+    while x <= x1:
+        for dy in (-w / 2 + 0.02, w / 2 - 0.02):
+            _pile(m, x, y + dy, z - 0.01, mat=post)
+        if k % 2 == 0:
+            box((0.04, w, 0.04), (x, y, z * 0.45), m[post], rot=(0.5 * (1 if k % 4 else -1), 0, 0))
+        x += 0.42
+        k += 1
+    return x1
+
+
+def _bollard(m, x, y, z=0.0):
+    cylinder(0.04, 0.12, (x, y, z + 0.06), m["timber"], verts=10)
+    cylinder(0.05, 0.02, (x, y, z + 0.12), m["timber"], verts=10)
+    ring(0.042, 0.012, (x, y, z + 0.08), m["rope"], segments=10)
+
+
+def _rope_coil(m, x, y, z=0.0, r=0.07):
+    for k in range(3):
+        ring(r * (1 - 0.2 * k), 0.014, (x, y, z + 0.012 + k * 0.018), m["rope"], segments=14)
+
+
+def _anchor(m, x, y, rot=0.0):
+    """An iron anchor leaning on its stock."""
+    root = _root(x, y, 0.0, rot)
+    root.rotation_euler = (0.35, 0, rot)
+    box((0.03, 0.03, 0.5), (0, 0, 0.27), m["iron"], parent=root)
+    ring(0.04, 0.01, (0, 0, 0.54), m["iron"], rot=(math.radians(90), 0, 0), parent=root, segments=10)
+    box((0.03, 0.3, 0.03), (0, 0, 0.45), m["wood"], parent=root)
+    mb = MeshBuilder("flukes")
+    mb.tube([(0, -0.16, 0.12), (0, -0.12, 0.04), (0, 0, 0.02), (0, 0.12, 0.04), (0, 0.16, 0.12)], 0.016, m["iron"], sides=5)
+    mb.finish(parent=root)
+
+
+def _tar_pot(m, x, y):
+    """A tar cauldron on a tripod over a small fire."""
+    glow, hot = _glow()
+    for a in (0.3, 2.4, 4.5):
+        box((0.02, 0.02, 0.42), (x + 0.09 * math.cos(a), y + 0.09 * math.sin(a), 0.2), m["iron"], rot=(0.25 * math.sin(a), -0.25 * math.cos(a), 0))
+    cylinder(0.003, 0.1, (x, y, 0.33), m["iron"], verts=4)
+    sphere(0.09, (x, y, 0.22), m["iron"], scale=(1, 1, 0.8), subdiv=2)
+    cylinder(0.075, 0.01, (x, y, 0.27), m["coal"], verts=12)
+    for k in range(4):
+        a = k * 1.6
+        box((0.12, 0.03, 0.03), (x + 0.04 * math.cos(a), y + 0.04 * math.sin(a), 0.02), m["bark"], rot=(0, 0, a))
+    sphere(0.05, (x, y, 0.05), glow, scale=(1.2, 1.2, 0.7), subdiv=1)
+    sphere(0.025, (x, y, 0.08), hot, subdiv=1)
+
+
+def _jib_crane(m, x, y, rot=0.0, h=1.2, post="timber"):
+    """A timber jib crane on the quay: a braced post, a jib, a rope and a
+    hook with a timber hanging from it, and a winch drum."""
+    root = _root(x, y, 0.0, rot)
+    box((0.3, 0.3, 0.06), (0, 0, 0.03), m["stone"], parent=root)
+    cylinder(0.05, h, (0, 0, h / 2), m[post], verts=10, parent=root)
+    for a in (0, math.pi / 2, math.pi, 3 * math.pi / 2):
+        box((0.035, 0.035, 0.32), (0.08 * math.cos(a), 0.08 * math.sin(a), 0.14), m[post], rot=(0.5 * math.sin(a), -0.5 * math.cos(a), 0), parent=root)
+    jib = MeshBuilder("jib")
+    jib.tube([(0, 0, h - 0.05), (0.6, 0, h + 0.12)], 0.035, m[post], sides=6)
+    jib.tube([(0, 0, h * 0.65), (0.5, 0, h + 0.08)], 0.025, m[post], sides=6)
+    jib.finish(parent=root)
+    cylinder(0.006, h * 0.6, (0.6, 0, h + 0.12 - h * 0.3), m["rope"], verts=4, parent=root)
+    box((0.02, 0.02, 0.06), (0.6, 0, h * 0.5 + 0.08), m["iron"], parent=root)
+    cylinder(0.04, 0.42, (0.6, 0, h * 0.5), m["bark"], verts=8, rot=(math.radians(90), 0, 0), parent=root)
+    ring(0.042, 0.008, (0.6, 0, h * 0.5), m["rope"], rot=(math.radians(90), 0, 0), parent=root, segments=10)
+    cylinder(0.06, 0.2, (-0.12, 0, 0.3), m["wood"], verts=10, rot=(math.radians(90), 0, 0), parent=root)
+    for s in (-1, 1):
+        box((0.12, 0.02, 0.02), (-0.18, s * 0.11, 0.3), m[post], parent=root)
+    return root
+
+
+def _shed_walls(x, y, w, d):
+    """The four wall faces of a boat shed, and the span of each, for
+    detailing all round (the dockyard is shown turned four ways)."""
+    walls = {"-x": Wall("-x", x - w / 2), "+x": Wall("+x", x + w / 2), "-y": Wall("-y", y - d / 2), "+y": Wall("+y", y + d / 2)}
+    spans = {"-x": (y - d / 2, y + d / 2), "+x": (y - d / 2, y + d / 2), "-y": (x - w / 2, x + w / 2), "+y": (x - w / 2, x + w / 2)}
+    return walls, spans
+
+
+def _dockyard_common(m, culture, shed):
+    """The parts every culture shares: the quay, the slipway with its hull,
+    the jetty with a moored boat, the timber yard and the crane. `shed`
+    builds the culture's boat shed."""
+    bm = boat_mats(m)
+    seed = {"european": 101, "mediterranean": 111, "asian": 121}[culture]
+    post = "timber"
+    dirt_patch(1.5, 1.5, seed=seed)
+    # Quay: a bulkhead of piles along the shore with a capping beam.
+    for k in range(30):
+        y = -1.48 + k * 0.102
+        cylinder(0.05, 0.12, (1.47, y, 0.06), tint(m["timber"], 0.9 + 0.08 * (k % 3)), verts=8)
+    box((0.1, 3.0, 0.05), (1.45, 0.0, 0.12), m["timber"])
+    if culture == "mediterranean":
+        box((0.14, 3.0, 0.08), (1.43, 0.0, 0.17), m["cut_stone"])
+    for y in (-0.75, 0.0, 1.25):
+        _bollard(m, 1.33, y, 0.0)
+
+    # Slipway: ways on sleepers from the shed down into the water, then on
+    # piles; the hull on the stocks, shored up on both sides.
+    sy = 0.5
+    x0, x1 = -0.35, 3.12
+    for k in range(int((x1 - x0) / 0.22) + 1):
+        x = x0 + k * 0.22
+        z = 0.06 - 0.035 * (x - x0) / (x1 - x0)
+        box((0.07, 0.62, 0.04), (x, sy, z), tint(m["timber"], 0.85), rot=(0, 0, 0.03 * ((k % 3) - 1)))
+        if x > 1.5:
+            for dy in (-0.25, 0.25):
+                _pile(m, x, sy + dy, z - 0.02, r=0.035)
+    for dy in (-0.17, 0.17):
+        box((x1 - x0, 0.06, 0.05), ((x0 + x1) / 2, sy + dy, 0.075), m["wood"], rot=(0, math.atan2(0.035, x1 - x0), 0))
+    hull = Hull(2.25, 0.66, 0.42, rise=(0.12, 0.16), rake=(0.72, 0.68), transom=0.0, x0=0.0, n=24)
+    stocks = _root(1.55, sy, 0.14, 0.0)
+    stocks.rotation_euler = (0, math.atan2(0.035, x1 - x0), 0)
+    _hull_frame(m, bm, hull, stocks)
+    for x in (-0.8, -0.35, 0.1, 0.55, 0.95):
+        box((0.12, 0.2, 0.1), (x, 0, -0.05), m["timber"], parent=stocks)
+    for x in (-0.55, 0.35):
+        for sgn in (1, -1):
+            shore = rod(0.018, m["wood"], parent=stocks)
+            st = min(hull.stations, key=lambda s: abs(s[0] - x))
+            yb, zb = hull._out(st, 0.55)
+            stretch(shore, (x, sgn * (yb + 0.28), -0.12), (x, sgn * (yb + 0.01), zb))
+    # Planks waiting by the hull, an adze left on them.
+    _planks(m, 1.0, -0.12, levels=3, length=0.75)
+
+    # The jetty, a ladder, a lamp at its head, and a moored boat.
+    jy = -1.2
+    _jetty(m, 1.36, 3.2, jy, seed=seed, post=post)
+    for x in (1.9, 2.7, 3.12):
+        _bollard(m, x, jy + 0.14, 0.21)
+    lad = _root(3.05, jy - 0.22, 0.0, 0.0)
+    for dx in (-0.07, 0.07):
+        box((0.025, 0.025, 0.24), (dx, 0, 0.12), m["timber"], parent=lad)
+    for k in range(3):
+        box((0.16, 0.02, 0.02), (0, 0, 0.05 + k * 0.07), m["timber"], parent=lad)
+    _lantern(m, 3.12, jy - 0.14, z=0.22, post=0.55)
+    cylinder(0.02, 0.9, (3.12, jy + 0.16, 0.22 + 0.45), m["wood"], verts=8)  # a team pennant at the jetty head
+    sphere(0.03, (3.12, jy + 0.16, 1.13), m["gold"], subdiv=1)
+    box((0.03, 0.28, 0.17), (3.12, jy + 0.3, 1.0), m["team"])
+    box((0.03, 0.12, 0.12), (3.12, jy + 0.44, 1.0), m["team"], rot=(math.radians(45), 0, 0))
+    _rope_coil(m, 2.3, jy - 0.08, z=0.235)
+    _crate(m, 1.75, jy - 0.05, s=0.16, rot=0.2, z=0.235)
+    boat = _root(2.4, -0.58, 0.0, math.radians(180))
+    small = Hull(1.15, 0.46, 0.17, rise=(0.05, 0.07), transom=0.4, rake=(0.86, 0.8), deck=(0.1, 0.14))
+    small.build(m, bm, parent=boat, rail=m["team"], ribs=(-0.2, 0.0, 0.2), foam=False)
+    for x in (-0.15, 0.2):
+        w = small.inner_half(x, 0.12) * 2 + 0.01
+        box((0.08, w, 0.02), (x, 0, 0.12), bm["deck"], parent=boat)
+    for s in (-1, 1):
+        cylinder(0.012, 0.75, (0.0, s * 0.06, 0.15), m["wood"], verts=6, rot=(0, math.radians(90), s * 0.05), parent=boat)
+    stretch(rod(0.006, m["rope"]), (2.9, -0.6, 0.18), (2.7, jy + 0.14, 0.3))  # mooring line
+
+    # The timber yard on the land side away from the shed.
+    _log_stack(m, -0.3, -1.05, rows=(3, 2, 1), length=0.8, r=0.09, rot=math.pi / 2)
+    _log_stack(m, 0.35, -1.05, rows=(2, 1), length=0.7, r=0.08, rot=math.pi / 2)
+    _planks(m, -1.05, -1.1, levels=4, length=0.7)
+    _sawhorse(m, 0.75, -0.55)
+    _wood_chips(m, 0.75, -0.55, seed=seed)
+    _tar_pot(m, -1.05, -0.45)
+    _rope_coil(m, 1.18, -1.32)
+    _rope_coil(m, 1.18, -1.1, r=0.06)
+    _anchor(m, -1.3, -1.25, rot=math.radians(45))
+    _jib_crane(m, 1.2, 0.0, rot=math.radians(0), post=post)
+    shed(m, seed)
+    return bm
+
+
+def dockyard():
+    """A European shipyard: a timber boat shed with a tall shingled gable
+    and big doors open on the slipway, a hull on the stocks, a jetty with a
+    moored boat, a timber yard, a tar pot and a crane."""
+    m = BM()
+
+    def shed(m, seed):
+        x, y, w, d, z1 = -0.8, 0.55, 1.2, 1.25, 0.95
+        box((w + 0.08, d + 0.08, 0.12), (x, y, 0.06), tint(m["stone"], 0.72))
+        box((w, d, z1), (x, y, z1 / 2 + 0.1), m["wood"])
+        walls, spans = _shed_walls(x, y, w, d)
+        for side, wall in walls.items():
+            a, b = spans[side]
+            n = int((b - a) / 0.12)
+            for k in range(n + 1):  # board and batten
+                wall.box(a + (b - a) * k / n, 0.1 + z1 / 2, 0.028, z1, 0.014, m["timber"], bevel=False)
+            wall.box((a + b) / 2, 0.14, b - a + 0.04, 0.06, 0.04, m["timber"])
+            wall.box((a + b) / 2, z1 + 0.07, b - a + 0.06, 0.06, 0.045, m["timber"])
+        for side in ("-y", "+y"):
+            for u in (x - 0.3, x + 0.3):
+                _window(m, walls[side], u, 0.6, w=0.16, h=0.2, sill="timber", lit=(side == "-y" and u < x))
+        # Big doors standing open on the slipway gable (+X), a loft door
+        # with a hoist beam on the far gable (-X).
+        dw = walls["+x"]
+        dw.box(y, 0.5, 0.62, 0.8, 0.02, m["window"], out=-0.004, bevel=False)
+        for s in (-1, 1):
+            leaf = _root(x + w / 2 + 0.16, y + s * 0.47, 0.1, 0.0)
+            leaf.rotation_euler = (0, 0, s * math.radians(70))
+            box((0.32, 0.03, 0.78), (0, 0, 0.39), m["door"], parent=leaf)
+            for zz in (0.15, 0.62):
+                box((0.3, 0.035, 0.03), (0, 0, zz), m["iron"], parent=leaf)
+        _wall_banner(m, walls["-x"], y, 1.0, w=0.22, h=0.46)
+        _door(m, walls["-x"], y + 0.35, w=0.24, h=0.45, z0=0.1, planks=3, step=None)
+        _wall_lantern(m, walls["-y"], x + 0.0, 0.6)
+        roof = _root(x, y, z1 + 0.1, 0.0)
+        tiled_gable(w, d, 0.62, (0, 0, 0), m["wood"], style="shingle", overhang=0.13, end_mat=m["wood"], trim=m["team"], seed=seed, parent=roof)
+        for gx, side in ((x - w / 2, "-x"), (x + w / 2, "+x")):
+            gw = Wall(side, gx)
+            for k in range(5):
+                gw.box(y - 0.32 + k * 0.16, z1 + 0.3, 0.028, 0.42 - abs(k - 2) * 0.13, 0.014, m["timber"], bevel=False)
+        lw = walls["-x"]
+        lw.box(y - 0.25, z1 + 0.28, 0.18, 0.2, 0.02, m["window"], out=-0.005, bevel=False)
+        lw.box(y - 0.25, z1 + 0.42, 0.3, 0.04, 0.04, m["timber"])
+        box((0.3, 0.05, 0.05), (x - w / 2 - 0.14, y - 0.25, z1 + 0.55), m["timber"])
+        cylinder(0.005, 0.42, (x - w / 2 - 0.27, y - 0.25, z1 + 0.34), m["rope"], verts=4)
+        _flag(m, x + w / 2 + 0.05, y - d / 2 - 0.05, 0.0, pole=1.6)
+        _barrel(m, x + 0.75, y + 0.55)
+        _barrel(m, x + 0.9, y + 0.62, r=0.075, h=0.2)
+        _barrel(m, x - 0.45, y - d / 2 - 0.15, lying=True, rot=0.2)
+        _crate(m, x - 0.68, y + 0.1, rot=0.3)
+        _woodpile(m, x - 0.1, y + d / 2 + 0.17, length=0.6, rows=3, seed=seed)
+
+    _dockyard_common(m, "european", shed)
+
+
+def dockyard_mediterranean():
+    """A Mediterranean shipyard: a ship shed of marble columns under a
+    long barrel-tiled roof with a team frieze, open toward the slipway,
+    amphorae and a brazier beside the shared quay, hull and jetty."""
+    m = BM()
+
+    def shed(m, seed):
+        x, y, w, d = -0.8, 0.55, 1.2, 1.25
+        z0, h = 0.12, 0.82
+        box((w + 0.12, d + 0.12, z0), (x, y, z0 / 2), m["marble"])
+        for wall, a, b in ((Wall("-y", y - d / 2 - 0.06), x - w / 2 - 0.06, x + w / 2 + 0.06), (Wall("+y", y + d / 2 + 0.06), x - w / 2 - 0.06, x + w / 2 + 0.06), (Wall("-x", x - w / 2 - 0.06), y - d / 2 - 0.06, y + d / 2 + 0.06)):
+            masonry(wall, a, b, 0.0, z0, m["stone"], block=(0.3, 0.06), seed=seed)
+        # Back wall in coursed marble with a door and a team banner.
+        back, _ = _med_walls(m, x - w / 2 + 0.08, y, 0.16, d - 0.1, z0, z0 + h + 0.05, seed=seed, courses=False)
+        bw = Wall("-x", x - w / 2)
+        masonry(bw, y - d / 2 + 0.05, y + d / 2 - 0.05, z0 + 0.12, z0 + h, m["marble"], block=(0.3, 0.12), proud=0.008, gap=0.01, holes=((y + 0.1, y + 0.4, 0.0, 0.7),), seed=seed, shade=0.04)
+        _door(m, bw, y + 0.25, w=0.24, h=0.5, z0=z0, frame="marble", planks=3, arch=True, step=None)
+        _wall_banner(m, bw, y - 0.28, z0 + h - 0.05, w=0.2, h=0.46)
+        # Colonnades down both sides, an entablature with a team frieze.
+        xs = [x - w / 2 + 0.26 + k * (w - 0.3) / 3 for k in range(4)]
+        for sy in (-1, 1):
+            _columns(m, xs, y + sy * (d / 2 - 0.06), h, z0=z0, radius=0.055)
+        top = z0 + h + 0.01
+        box((w + 0.04, d + 0.04, 0.1), (x, y, top + 0.05), m["marble"])
+        for side, plane in (("-y", y - d / 2 - 0.021), ("+y", y + d / 2 + 0.021)):
+            Wall(side, plane).box(x, top + 0.05, w, 0.07, 0.014, m["team"], bevel=False)
+        for side, plane in (("-x", x - w / 2 - 0.021), ("+x", x + w / 2 + 0.021)):
+            Wall(side, plane).box(y, top + 0.05, d, 0.07, 0.014, m["team"], bevel=False)
+        tiled_gable(w + 0.04, d + 0.04, 0.4, (x, y, top + 0.1), m["roof_tile"], style="barrel", overhang=0.1, end_mat=m["marble"], trim=m["team"], seed=seed)
+        _round_shield(m, Wall("+x", x + w / 2 + 0.02), y, top + 0.28, r=0.08, boss="gold")
+        # Oars and a spare mast stored inside, amphorae, a brazier.
+        for k in range(4):
+            cylinder(0.014, 0.95, (x - 0.05, y - 0.35 + k * 0.05, z0 + 0.03 + 0.03 * (k % 2)), m["wood"], verts=6, rot=(0, math.radians(90), 0))
+        cylinder(0.035, 1.0, (x, y + 0.4, z0 + 0.04), m["wood"], verts=8, rot=(0, math.radians(90), 0))
+        for k, (ax, ay) in enumerate(((x + 0.75, y + 0.5), (x + 0.9, y + 0.6), (x + 0.82, y + 0.72), (x - 0.4, y - d / 2 - 0.2))):
+            _amphora(m, ax, ay, h=0.28 - 0.03 * (k % 2))
+        _brazier(m, x + 0.45, y - d / 2 - 0.2, h=0.36)
+        _crate(m, x - 0.7, y - 0.1, rot=0.3)
+        _cypress(m, x - 0.62, y + d / 2 + 0.2, h=0.95, seed=seed)
+
+    _dockyard_common(m, "mediterranean", shed)
+
+
+def dockyard_asian():
+    """An East Asian shipyard: a lacquered timber shed on a stone base
+    under a curved tiled roof, lattice screens, lanterns at the eaves, rice
+    bales and bamboo beside the shared quay, hull and jetty."""
+    m = BM()
+
+    def shed(m, seed):
+        x, y, w, d = -0.8, 0.55, 1.2, 1.25
+        _platform(m, x, y, w + 0.12, d + 0.12, 0.14, seed=seed)
+        z0, z1 = 0.14, 0.92
+        # Lattice screens on the back end and one side, posts all round.
+        for side, plane, a, b in (("-x", x - w / 2 + 0.02, y - d / 2, y + d / 2), ("+y", y + d / 2 - 0.02, x - w / 2, x + w / 2)):
+            wall = Wall(side, plane)
+            box((0.04, d, z1 - z0) if side == "-x" else (w, 0.04, z1 - z0), (plane, y, (z0 + z1) / 2) if side == "-x" else (x, plane, (z0 + z1) / 2), m["paper"])
+            bays = 3
+            for k in range(bays):
+                ua, ub = a + (b - a) * k / bays + 0.04, a + (b - a) * (k + 1) / bays - 0.04
+                _shoji(m, wall, ua, ub, z0 + 0.1, z1 - 0.12, cols=3, rows=4, lit=(k == 1 and side == "-x"))
+                wall.box((ua + ub) / 2, z0 + 0.05, ub - ua, 0.09, 0.02, m["wood"], bevel=False)
+        for px in (x - w / 2, x - w / 6, x + w / 6, x + w / 2):
+            for py in (y - d / 2, y + d / 2):
+                cylinder(0.045, z1 - z0, (px, py, (z0 + z1) / 2), m["lacquer"], verts=10)
+                box((0.1, 0.1, 0.05), (px, py, z1 - 0.02), m["wood"])
+        cylinder(0.045, z1 - z0, (x - w / 2, y, (z0 + z1) / 2), m["lacquer"], verts=10)
+        for py in (y - d / 2, y + d / 2):
+            box((w + 0.1, 0.06, 0.06), (x, py, z1), m["lacquer"])
+        for px in (x - w / 2, x + w / 2):
+            box((0.06, d + 0.1, 0.06), (px, y, z1), m["lacquer"])
+        _railing(m, (x - w / 2, y - d / 2), (x + w / 2 - 0.3, y - d / 2), z=z0)
+        tiled_pagoda(w + 0.05, d + 0.05, 0.5, (x, y, z1 + 0.03), m["tile_dark"], overhang=0.28, flare=0.2, ridge=0.55, trim=m["team"], seed=seed)
+        for (lx, ly) in ((x + w / 2 + 0.05, y - d / 2 - 0.05), (x - w / 2 - 0.05, y - d / 2 - 0.05), (x + w / 2 + 0.05, y + d / 2 + 0.05)):
+            cylinder(0.004, 0.12, (lx, ly, z1 - 0.02), m["iron"], verts=4)
+            _paper_lantern(m, lx, ly, z1 - 0.14)
+        # Bamboo poles stored inside, rice bales, baskets, a banner.
+        for k in range(5):
+            cylinder(0.018, 1.0, (x - 0.05, y - 0.3 + k * 0.045, z0 + 0.02 + 0.02 * (k % 2)), m["bamboo"], verts=6, rot=(0, math.radians(90), 0))
+        _rice_bales(m, x + 0.82, y + 0.6, rot=0.3)
+        _baskets(m, x - 0.45, y - d / 2 - 0.25, fill="wood", n=2)
+        _stone_lantern(m, x + 0.5, y - d / 2 - 0.22, s=0.8)
+        _nobori(m, x + w / 2 + 0.12, y - d / 2 - 0.15, 1.4)
+        _bamboo_fence(m, (x - w / 2 - 0.12, y - 0.4), (x - w / 2 - 0.12, y + d / 2 + 0.05), h=0.26)
+
+    _dockyard_common(m, "asian", shed)
+
+
+
+# Fish ------------------------------------------------------------------------
+
+
+def fish():
+    """A fishing ground about a tile across, on open water: a shoal showing
+    as dark shapes just under the surface inside spreading ripples, one fish
+    leaping clear with a splash, and a little foam. No ground: the game
+    draws the water."""
+    m = BM()
+    bm = boat_mats(m)
+    water_cut()
+    shade = paint("fish_shadow", (0.13, 0.25, 0.32), (0.08, 0.17, 0.24), scale=6, roughness=0.3)
+    ripple = paint("ripple", (0.82, 0.92, 0.96), (0.62, 0.78, 0.86), scale=8, roughness=0.3)
+    # Ripple rings: broken arcs of pale water.
+    rng = random.Random(7)
+    mb = MeshBuilder("ripples")
+    for (cx, cy, r, w, gaps) in ((0.0, 0.0, 0.42, 0.022, 3), (0.02, -0.02, 0.3, 0.02, 2), (0.08, -0.05, 0.16, 0.018, 1), (-0.18, 0.16, 0.14, 0.014, 2)):
+        n = 48
+        cut = {int(rng.uniform(0, n)) for _ in range(gaps)}
+        k = 0
+        while k < n:
+            if any((k + j) % n in cut for j in range(4)):
+                k += 4
+                continue
+            a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+            ring_pts = []
+            for a in (a0, a1):
+                for rr in (r - w / 2, r + w / 2):
+                    ring_pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a) * 0.98))
+            p00, p01, p10, p11 = ring_pts
+            lo, hi = 0.0, 0.006
+            mb.hexa([(p00[0], p00[1], lo), (p01[0], p01[1], lo), (p11[0], p11[1], lo), (p10[0], p10[1], lo), (p00[0], p00[1], hi), (p01[0], p01[1], hi), (p11[0], p11[1], hi), (p10[0], p10[1], hi)], ripple)
+            k += 1
+    mb.finish()
+    # The shoal under the surface: flat dark fish shapes.
+    for (x, y, a, s) in ((-0.2, -0.12, 0.6, 1.0), (0.18, 0.16, 2.6, 0.9), (-0.05, 0.24, 1.9, 0.8), (0.24, -0.2, -0.4, 0.85), (-0.27, 0.06, 1.2, 0.7)):
+        root = _root(x, y, 0.006, a)
+        sphere(0.085 * s, (0, 0, 0), shade, scale=(1.0, 0.36, 0.06), subdiv=2, parent=root)
+        cylinder(0.042 * s, 0.008, (-0.1 * s, 0, 0), shade, verts=3, rot=(0, 0, math.pi), parent=root).scale = (1.0, 0.8, 1.0)
+    # A dorsal fin cutting the surface, with a little wake.
+    cylinder(0.03, 0.05, (-0.22, -0.02, 0.02), tint(bm["fish"], 0.6), verts=3, radius_top=0.002, rot=(0, 0, 0.4)).scale = (1.4, 0.3, 1.0)
+    for k in range(3):
+        sphere(0.02 - k * 0.004, (-0.18 - k * 0.04, -0.035 - k * 0.012, 0.0), bm["foam"], scale=(1.6, 0.8, 0.3), subdiv=1)
+    # A fish leaping in an arc, spray where it broke the surface.
+    back = paint("fish_back", (0.22, 0.38, 0.4), (0.12, 0.24, 0.28), scale=10, roughness=0.35, metallic=0.2)
+    fin = paint("fish_fin", (0.86, 0.5, 0.32), (0.64, 0.32, 0.18), scale=8)
+    leap = _root(0.04, -0.02, 0.2, math.radians(-30))
+    leap.rotation_euler = (0, math.radians(-26), math.radians(-30))
+    sphere(0.12, (0, 0, 0), bm["fish"], scale=(1.0, 0.33, 0.38), subdiv=3, parent=leap)
+    sphere(0.108, (-0.004, 0, 0.016), back, scale=(1.0, 0.27, 0.24), subdiv=3, parent=leap)  # dark back
+    sphere(0.1, (0.006, 0, -0.018), tint(bm["fish"], 1.2), scale=(0.92, 0.25, 0.2), subdiv=2, parent=leap)  # pale belly
+    tail = cylinder(0.07, 0.07, (-0.15, 0, 0.0), fin, verts=4, radius_top=0.001, rot=(0, math.radians(-90), 0), parent=leap)
+    tail.scale = (1.0, 0.2, 1.0)
+    cylinder(0.035, 0.05, (-0.01, 0, 0.048), fin, verts=3, radius_top=0.002, parent=leap).scale = (1.4, 0.3, 1.0)
+    for side in (-1, 1):
+        sphere(0.014, (0.085, side * 0.03, 0.01), m["window"], subdiv=1, parent=leap)
+        box((0.04, 0.012, 0.02), (0.02, side * 0.035, -0.025), fin, rot=(side * 0.5, 0.3, 0), parent=leap)
+    for k in range(7):
+        a = 2 * math.pi * k / 7
+        sphere(0.018, (0.19 + 0.08 * math.cos(a), -0.08 + 0.06 * math.sin(a), 0.03 + 0.035 * (k % 3)), bm["foam"], subdiv=1)
+    for k in range(5):
+        sphere(0.012, (-0.03 - 0.03 * k, 0.03 + 0.01 * k, 0.07 + 0.04 * math.sin(k)), bm["foam"], subdiv=1)  # drops from the tail
+    crown = sphere(0.075, (0.19, -0.08, 0.0), bm["foam"], scale=(1.4, 1.1, 0.35), subdiv=2)
+    lumpy(crown, strength=0.015, size=0.03, seed=3)
+    # Patches of foam.
+    for k, (x, y, r) in enumerate(((0.32, 0.05, 0.035), (-0.08, -0.33, 0.03), (-0.34, -0.2, 0.025))):
+        f = sphere(r, (x, y, 0.0), bm["foam"], scale=(1.6, 1.0, 0.3), subdiv=2)
+        lumpy(f, strength=0.008, size=0.02, seed=k)
+    # Built a little small; grow it to fill about a tile.
+    grow = empty("grow")
+    for obj in list(bpy.context.scene.objects):
+        if obj is not grow and obj.parent is None and obj.type not in ("CAMERA", "LIGHT"):
+            obj.parent = grow
+    grow.scale = (FISH_SCALE,) * 3
+
+
+FISH_SCALE = 1.35

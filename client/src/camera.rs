@@ -305,7 +305,8 @@ fn clamp_camera_to_bounds(
     windows: Query<&Window>,
     settings: Option<Res<crate::settings::Settings>>,
 ) {
-    let ui_scale = settings.map_or(1.0, |s| s.ui_scale);
+    let ui_scale = settings.as_ref().map_or(1.0, |s| s.ui_scale);
+    let hud = settings.as_deref().map_or(196.0, crate::ui::hud_height);
     let Some(extents) = extents else {
         return;
     };
@@ -323,9 +324,9 @@ fn clamp_camera_to_bounds(
 
     let min_x = -extents.half_x + visible_width;
     let max_x = extents.half_x - visible_width;
-    // The command bar covers the bottom of the screen; let the camera go far
-    // enough down that the map's bottom edge clears it.
-    let bar = crate::ui::BAR_HEIGHT * ui_scale;
+    // The bottom panels cover the bottom of the screen; let the camera go
+    // far enough down that the map's bottom edge clears them.
+    let bar = hud * ui_scale;
     let min_y = -extents.half_y + visible_height - bar * state.zoom;
     let max_y = extents.half_y - visible_height;
 

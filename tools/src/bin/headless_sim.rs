@@ -136,10 +136,10 @@ fn main() -> ExitCode {
                         EntityType::Building(kind) => data.building_defs.for_type(kind),
                         _ => None,
                     })
-                    .map(|def| def.cost.food + def.cost.wood + def.cost.stone)
+                    .map(|def| def.cost.total())
                     .sum();
                 println!(
-                    "  Player {}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {}, income {} a minute",
+                    "  Player {}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {}, income {} a minute",
                     player.id.0,
                     owned(|kind| matches!(kind, EntityType::Unit(_))),
                     owned(|kind| matches!(kind, EntityType::Unit(UnitType::Soldier))),
@@ -151,7 +151,9 @@ fn main() -> ExitCode {
                     resources.food,
                     resources.wood,
                     resources.stone,
-                    player.income.food + player.income.wood + player.income.stone,
+                    resources.gold,
+                    resources.knowledge,
+                    player.income.total(),
                 );
             }
             println!("Snapshot hash: {}", snapshot.compute_hash());

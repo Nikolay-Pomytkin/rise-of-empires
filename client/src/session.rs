@@ -74,8 +74,19 @@ impl MatchInfo {
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
-    /// center claims land, as in the sim's `territory_system`.
+    /// center claims land, as far as its owner's research reaches, as in
+    /// the sim's `territory_system`.
     fn observe(&mut self, snapshot: &WorldSnapshot) {
+        let radius = |owner: PlayerId| {
+            snapshot
+                .players
+                .iter()
+                .find(|player| player.id == owner)
+                .map_or(shared::BORDER_RADIUS, |player| {
+                    sim::Modifiers::from_techs(&player.researched_techs, &self.data.tech_tree)
+                        .border_radius()
+                })
+        };
         let mut claims: Vec<Claim> = snapshot
             .entities
             .iter()
@@ -84,11 +95,10 @@ impl MatchInfo {
                     && entity.construction.is_none()
             })
             .filter_map(|entity| {
+                let owner = entity.owner?;
                 Some(Claim {
-                    id: entity.id.0,
-                    owner: entity.owner?,
-                    x: entity.position[0],
-                    z: entity.position[2],
+                    radius: radius(owner),
+                    ..Claim::new(entity.id.0, owner, entity.position[0], entity.position[2])
                 })
             })
             .collect();

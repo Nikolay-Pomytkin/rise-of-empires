@@ -74,7 +74,7 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
     };
     let radius = match def.placement {
         Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => radius,
-        Placement::Anywhere => 0.0,
+        Placement::Anywhere | Placement::Coast => 0.0,
     };
     let claimed = claimed_nodes(snapshot);
     let free = snapshot
@@ -140,7 +140,13 @@ pub fn update_placement_ghost(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     cultures: Res<crate::game_state::PlayerCultures>,
-    mut ghost: Query<(Entity, &PlacementGhost, &mut Transform, &mut Sprite)>,
+    mut ghost: Query<(
+        Entity,
+        &PlacementGhost,
+        &mut Transform,
+        &mut Sprite,
+        &mut bevy::sprite::Anchor,
+    )>,
 ) {
     let step = input_state.mouse_grid.map(placement_step);
     let snapped = step.map(|step| {
@@ -175,11 +181,31 @@ pub fn update_placement_ghost(
     }
 
     match (placement.placing, ghost.single_mut()) {
-        (Some(building), Ok((_, current, mut transform, mut sprite))) if current.0 == building => {
+        (Some(building), Ok((_, current, mut transform, mut sprite, mut anchor)))
+            if current.0 == building =>
+        {
             if let Some(position) = snapped {
                 transform.translation = position;
             }
             sprite.color = tint;
+            // A dockyard turns its jetty toward the water under the cursor.
+            let turned = match (building, step, session.info.as_ref(), art.as_deref()) {
+                (shared::BuildingType::Dockyard, Some(step), Some(info), Some(art)) => {
+                    let (x, z) = grid_position(step.x, step.y);
+                    let footprint = info.building_def(building).map_or(3, |d| d.footprint);
+                    shared::coast_side(info.map(), footprint, x, z).and_then(|side| {
+                        art.dockyard(side, cultures.of(Some(selection.active_player)))
+                    })
+                }
+                _ => None,
+            };
+            if let Some(art_sprite) = turned {
+                if sprite.image != art_sprite.layers.base {
+                    sprite.image = art_sprite.layers.base.clone();
+                    sprite.custom_size = Some(art_sprite.size);
+                    *anchor = art_sprite.anchor;
+                }
+            }
         }
         (Some(building), _) => {
             let position = snapped.unwrap_or(Vec3::new(0.0, 0.0, layers::PLACEMENT_GHOST));

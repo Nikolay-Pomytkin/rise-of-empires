@@ -70,7 +70,7 @@ impl Score {
 }
 
 fn total(bundle: &ResourceBundle) -> u32 {
-    bundle.food + bundle.wood + bundle.stone
+    bundle.total()
 }
 
 #[cfg(test)]
@@ -104,6 +104,8 @@ mod tests {
             production_queue: None,
             construction: (!building).then_some(0.5),
             workplace: None,
+            fishing: None,
+            inside: None,
         }
     }
 

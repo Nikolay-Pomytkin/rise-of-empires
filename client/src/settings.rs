@@ -69,6 +69,13 @@ pub struct Settings {
     pub fullscreen: bool,
     /// The developer readout in the top-right corner (F3).
     pub show_debug: bool,
+    /// Size of the command panel (bottom left), as a multiple of the default.
+    pub command_panel_size: f32,
+    /// Size of the minimap (bottom centre), as a multiple of the default.
+    pub minimap_size: f32,
+    /// Size of the selection panel (bottom right), as a multiple of the
+    /// default.
+    pub selection_panel_size: f32,
     /// The name other players see in multiplayer.
     pub player_name: String,
     /// The multiplayer server last connected to; empty for the default.
@@ -84,6 +91,9 @@ impl Default for Settings {
             ui_scale: 1.0,
             fullscreen: false,
             show_debug: false,
+            command_panel_size: 1.0,
+            minimap_size: 1.0,
+            selection_panel_size: 1.0,
             player_name: String::new(),
             server_url: String::new(),
         }
@@ -93,6 +103,11 @@ impl Default for Settings {
 impl Settings {
     pub const PAN_SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.5;
     pub const UI_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.8..=1.5;
+    /// Sizes the bottom panels may take, as multiples of their defaults.
+    pub const PANEL_SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.7..=1.5;
+    /// The choices the settings menu offers for each bottom panel.
+    pub const PANEL_SIZES: [(&'static str, f32); 3] =
+        [("Small", 0.85), ("Normal", 1.0), ("Large", 1.2)];
 
     /// Read a saved file, keeping defaults for anything missing and pulling
     /// out-of-range numbers back into range.
@@ -100,6 +115,13 @@ impl Settings {
         let mut settings: Settings = ron::from_str(text).ok()?;
         settings.pan_speed = clamp_to(settings.pan_speed, Self::PAN_SPEED_RANGE, 1.0);
         settings.ui_scale = clamp_to(settings.ui_scale, Self::UI_SCALE_RANGE, 1.0);
+        for size in [
+            &mut settings.command_panel_size,
+            &mut settings.minimap_size,
+            &mut settings.selection_panel_size,
+        ] {
+            *size = clamp_to(*size, Self::PANEL_SIZE_RANGE, 1.0);
+        }
         Some(settings)
     }
 
@@ -253,6 +275,9 @@ mod tests {
             ui_scale: 1.25,
             fullscreen: true,
             show_debug: true,
+            command_panel_size: 1.2,
+            minimap_size: 0.85,
+            selection_panel_size: 1.0,
             player_name: "Ada".to_owned(),
             server_url: "wss://play.example/ws".to_owned(),
         };
@@ -262,9 +287,13 @@ mod tests {
 
     #[test]
     fn missing_and_bad_values_fall_back() {
-        let settings = Settings::parse("(pan_speed: 40.0, ui_scale: inf)").unwrap();
+        let settings =
+            Settings::parse("(pan_speed: 40.0, ui_scale: inf, minimap_size: 9.0)").unwrap();
         assert_eq!(settings.pan_speed, *Settings::PAN_SPEED_RANGE.end());
         assert_eq!(settings.ui_scale, 1.0);
+        assert_eq!(settings.minimap_size, *Settings::PANEL_SIZE_RANGE.end());
+        // Settings saved before the panel sizes existed get the defaults.
+        assert_eq!(settings.command_panel_size, 1.0);
         assert!(settings.edge_pan);
         assert!(!settings.show_debug);
         assert_eq!(Settings::parse("not ron"), None);

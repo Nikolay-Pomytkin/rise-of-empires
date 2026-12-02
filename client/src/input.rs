@@ -271,6 +271,31 @@ pub fn handle_pointer(
             return;
         }
         if let Some(world) = input_state.mouse_world {
+            // Right click a fish site with fishing boats: they go fishing
+            // (anyone else selected goes there).
+            let fish = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                kind == EntityType::ResourceNode(shared::ResourceType::Food)
+            });
+            let (boats, others): (Vec<EntityId>, Vec<EntityId>) =
+                selection.selected.iter().partition(|id| {
+                    snapshot.as_ref().is_some_and(|s| {
+                        s.entities.iter().any(|e| {
+                            e.id == **id
+                                && e.entity_type == EntityType::Unit(shared::UnitType::FishingBoat)
+                        })
+                    })
+                });
+            if let (Some(node), false) = (fish, boats.is_empty()) {
+                session.enqueue(GameCommand::Fish { boats, node });
+                if let (Some(grid), false) = (input_state.mouse_grid, others.is_empty()) {
+                    session.enqueue(GameCommand::Move {
+                        entities: others,
+                        target_x: grid.x,
+                        target_z: grid.y,
+                    });
+                }
+                return;
+            }
             // Right click on one of your buildings: build it if unfinished,
             // otherwise work in it. Anywhere else: move there.
             let own_building = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
@@ -331,8 +356,8 @@ fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
     point.x >= min_x && point.x <= max_x && point.y >= min_y && point.y <= max_y
 }
 
-/// The selected buildings that train units, if the selection has no units of
-/// the player's in it; empty otherwise.
+/// The selected buildings that send the units they train out onto the map,
+/// if the selection has no units of the player's in it; empty otherwise.
 fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
@@ -354,7 +379,7 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .filter(|e| match e.entity_type {
             EntityType::Building(b) => info
                 .building_def(b)
-                .is_some_and(|def| !def.trains.is_empty()),
+                .is_some_and(|def| def.sends_units_out()),
             _ => false,
         })
         .map(|e| e.id)
