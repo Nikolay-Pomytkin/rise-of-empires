@@ -1,0 +1,935 @@
+//! Roads: paths of packed earth that towns lay down by themselves.
+//!
+//! - Every finished building gets a ring of road on the free land tiles
+//!   touching its footprint (the eight around each edge tile). Buildings
+//!   that stand side by side leave no free tiles between them, so one ring
+//!   runs round the whole block.
+//! - Every other finished building inside its owner's borders is joined to
+//!   the owner's nearest finished town center (the older one on a tie), in
+//!   id order. The road takes the cheapest way over free land, four ways
+//!   from tile to tile: a new tile costs [`NEW_ROAD_COST`], a tile that is
+//!   already road only [`ROAD_REUSE_COST`], so the paths merge into a
+//!   network, and every turn adds [`TURN_COST`], so they run straight. The
+//!   search stays within [`SEARCH_MARGIN`] tiles of the two buildings; a
+//!   building it can't reach that way is left unjoined.
+//!
+//! A road never goes on water, on a tile any building covers (finished or
+//! not), or on a tile holding a tree or a mountain peak. Roads never block
+//! anything either: a building laid over one just moves the road the next
+//! time roads are worked out.
+//!
+//! Units walk faster on roads and plan their paths along them, so roads are
+//! sim state. The sim and the client both work them out here, from the map,
+//! the borders, the buildings and the resource nodes, with integer costs and
+//! ordered tie-breaks only.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use crate::hash::StateHasher;
+use crate::ids::PlayerId;
+use crate::map::GameMap;
+use crate::placement::footprint_tiles;
+use crate::resources::ResourceType;
+use crate::territory::{Claim, Territory};
+
+/// Cost of laying road on a new tile.
+pub const NEW_ROAD_COST: u32 = 10;
+/// Cost of following a tile that is already road.
+pub const ROAD_REUSE_COST: u32 = 3;
+/// Extra cost of a turn, so roads run straight.
+pub const TURN_COST: u32 = 4;
+/// How far beyond the two buildings a joining road may stray, in tiles.
+pub const SEARCH_MARGIN: i32 = 6;
+
+/// The four ways a road runs from a tile: +x, -x, +z, -z.
+const DIRECTIONS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+/// The heading of a search state that has not moved yet.
+const START: usize = DIRECTIONS.len();
+/// Headings per tile in the search: the four, and none.
+const HEADINGS: usize = DIRECTIONS.len() + 1;
+
+/// A building, as roads see it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoadSite {
+    /// Entity id: buildings are joined in id order, and the older town
+    /// center wins a tie.
+    pub id: u64,
+    pub owner: Option<PlayerId>,
+    pub town_center: bool,
+    /// Centre, in tiles.
+    pub x: f32,
+    pub z: f32,
+    /// Side of its square footprint, in tiles.
+    pub footprint: u32,
+    /// Built, rather than a construction site.
+    pub finished: bool,
+}
+
+/// Everything besides the map and the borders that roads depend on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoadInputs {
+    /// Sorted by id.
+    sites: Vec<RoadSite>,
+    /// Tiles a tree or a mountain peak stands on, sorted.
+    nodes: Vec<(i32, i32)>,
+}
+
+impl RoadInputs {
+    /// The inputs for these buildings and resource nodes (type and centre),
+    /// in any order. Only solid nodes count: fish sites are out on the water.
+    pub fn new(
+        sites: impl IntoIterator<Item = RoadSite>,
+        nodes: impl IntoIterator<Item = (ResourceType, f32, f32)>,
+    ) -> Self {
+        let mut sites: Vec<RoadSite> = sites
+            .into_iter()
+            .filter(|site| site.x.is_finite() && site.z.is_finite())
+            .collect();
+        sites.sort_by_key(|site| site.id);
+        let mut nodes: Vec<(i32, i32)> = nodes
+            .into_iter()
+            .filter(|&(resource, x, z)| {
+                resource.solid_half() > 0.0 && x.is_finite() && z.is_finite()
+            })
+            .flat_map(|(resource, x, z)| footprint_tiles(resource.footprint(), x, z))
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        Self { sites, nodes }
+    }
+
+    pub fn sites(&self) -> &[RoadSite] {
+        &self.sites
+    }
+}
+
+/// A fingerprint of everything roads depend on, cheap enough to take every
+/// tick: buildings and nodes are added in any order, with no sorting and no
+/// allocation. When it hasn't changed, neither have the roads. (Two
+/// different worlds share a fingerprint about once in 2^128 tries.)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoadFingerprint {
+    count: u64,
+    sum: u64,
+    xor: u64,
+}
+
+impl RoadFingerprint {
+    /// The fingerprint of `map` and `territory`, before any buildings or
+    /// nodes are added.
+    pub fn new(map: &GameMap, territory: &Territory) -> Self {
+        let mut print = Self::default();
+        print.add(&[map.digest(), map.half() as u64]);
+        for claim in territory.claims() {
+            print.add(&[
+                1,
+                claim.id,
+                u64::from(claim.owner.0),
+                u64::from(claim.x.to_bits()),
+                u64::from(claim.z.to_bits()),
+                u64::from(claim.radius.to_bits()),
+            ]);
+        }
+        print
+    }
+
+    /// Add a building.
+    pub fn site(&mut self, site: &RoadSite) {
+        self.add(&[
+            2,
+            site.id,
+            site.owner.map_or(0, |owner| u64::from(owner.0) + 1),
+            u64::from(site.town_center),
+            u64::from(site.x.to_bits()),
+            u64::from(site.z.to_bits()),
+            u64::from(site.footprint),
+            u64::from(site.finished),
+        ]);
+    }
+
+    /// Add a resource node. Only solid ones count, as in [`RoadInputs`].
+    pub fn node(&mut self, resource: ResourceType, x: f32, z: f32) {
+        if resource.solid_half() > 0.0 {
+            self.add(&[
+                3,
+                resource as u64,
+                u64::from(x.to_bits()),
+                u64::from(z.to_bits()),
+            ]);
+        }
+    }
+
+    fn add(&mut self, parts: &[u64]) {
+        let mut h = 0u64;
+        for &part in parts {
+            h = mix(h ^ part);
+        }
+        self.count += 1;
+        self.sum = self.sum.wrapping_add(h);
+        self.xor ^= mix(h ^ 0x5bd1_e995_9e37_79b9);
+    }
+}
+
+/// SplitMix64's finaliser: every bit of the input stirs every bit of the
+/// output.
+fn mix(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// The tiles of a map, row-major by z, then x.
+#[derive(Clone, Copy)]
+struct Grid {
+    half: i32,
+    side: usize,
+}
+
+impl Grid {
+    fn new(half: i32) -> Self {
+        let half = half.max(0);
+        Self {
+            half,
+            side: (half * 2 + 1) as usize,
+        }
+    }
+
+    fn len(self) -> usize {
+        self.side * self.side
+    }
+
+    fn index(self, x: i32, z: i32) -> Option<usize> {
+        if x.abs() > self.half || z.abs() > self.half {
+            return None;
+        }
+        Some((z + self.half) as usize * self.side + (x + self.half) as usize)
+    }
+
+    fn tile(self, index: usize) -> (i32, i32) {
+        (
+            (index % self.side) as i32 - self.half,
+            (index / self.side) as i32 - self.half,
+        )
+    }
+}
+
+/// A rectangle of tiles, inclusive on every side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rect {
+    x0: i32,
+    z0: i32,
+    x1: i32,
+    z1: i32,
+}
+
+impl Rect {
+    /// The tiles a building covers.
+    fn footprint(site: &RoadSite) -> Self {
+        let mut rect: Option<Rect> = None;
+        for (x, z) in footprint_tiles(site.footprint, site.x, site.z) {
+            rect = Some(match rect {
+                None => Rect {
+                    x0: x,
+                    z0: z,
+                    x1: x,
+                    z1: z,
+                },
+                Some(r) => Rect {
+                    x0: r.x0.min(x),
+                    z0: r.z0.min(z),
+                    x1: r.x1.max(x),
+                    z1: r.z1.max(z),
+                },
+            });
+        }
+        // A footprint always covers at least the tile under its centre.
+        rect.unwrap_or_else(|| {
+            let (x, z) = ((site.x + 0.5).floor() as i32, (site.z + 0.5).floor() as i32);
+            Rect {
+                x0: x,
+                z0: z,
+                x1: x,
+                z1: z,
+            }
+        })
+    }
+
+    fn grow(self, by: i32) -> Self {
+        Rect {
+            x0: self.x0 - by,
+            z0: self.z0 - by,
+            x1: self.x1 + by,
+            z1: self.z1 + by,
+        }
+    }
+
+    fn union(self, other: Rect) -> Self {
+        Rect {
+            x0: self.x0.min(other.x0),
+            z0: self.z0.min(other.z0),
+            x1: self.x1.max(other.x1),
+            z1: self.z1.max(other.z1),
+        }
+    }
+
+    /// The part on a map of `half` tiles either side of the centre.
+    fn clamp(self, half: i32) -> Self {
+        Rect {
+            x0: self.x0.max(-half),
+            z0: self.z0.max(-half),
+            x1: self.x1.min(half),
+            z1: self.z1.min(half),
+        }
+    }
+
+    fn contains(self, x: i32, z: i32) -> bool {
+        (self.x0..=self.x1).contains(&x) && (self.z0..=self.z1).contains(&z)
+    }
+
+    fn width(self) -> usize {
+        (self.x1 - self.x0 + 1).max(0) as usize
+    }
+
+    fn height(self) -> usize {
+        (self.z1 - self.z0 + 1).max(0) as usize
+    }
+
+    /// Steps (four ways) from (x, z) to the nearest tile inside.
+    fn steps_to(self, x: i32, z: i32) -> u32 {
+        let dx = (self.x0 - x).max(x - self.x1).max(0);
+        let dz = (self.z0 - z).max(z - self.z1).max(0);
+        (dx + dz) as u32
+    }
+
+    /// The tiles just outside, in row order: the ring round a footprint.
+    fn ring(self) -> impl Iterator<Item = (i32, i32)> {
+        let outer = self.grow(1);
+        (outer.z0..=outer.z1)
+            .flat_map(move |z| (outer.x0..=outer.x1).map(move |x| (x, z)))
+            .filter(move |&(x, z)| !self.contains(x, z))
+    }
+}
+
+/// Every road tile on the map, and what they were worked out from.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoadNetwork {
+    half: i32,
+    side: usize,
+    /// One bit per tile, row-major by z, then x.
+    bits: Vec<u64>,
+    count: usize,
+    digest: u64,
+    map_digest: u64,
+    claims: Vec<Claim>,
+    inputs: RoadInputs,
+}
+
+impl RoadNetwork {
+    /// The roads on `map`, with these borders, buildings and resource nodes.
+    pub fn compute(map: &GameMap, territory: &Territory, inputs: RoadInputs) -> Self {
+        let grid = Grid::new(map.half());
+        let footprints: Vec<Rect> = inputs.sites.iter().map(Rect::footprint).collect();
+        let mut ground = Ground {
+            map,
+            grid,
+            taken: vec![false; grid.len()],
+            road: vec![false; grid.len()],
+            laid: Vec::new(),
+        };
+        for rect in &footprints {
+            for z in rect.z0..=rect.z1 {
+                for x in rect.x0..=rect.x1 {
+                    if let Some(i) = grid.index(x, z) {
+                        ground.taken[i] = true;
+                    }
+                }
+            }
+        }
+        for &(x, z) in &inputs.nodes {
+            if let Some(i) = grid.index(x, z) {
+                ground.taken[i] = true;
+            }
+        }
+
+        let finished = || {
+            inputs
+                .sites
+                .iter()
+                .zip(&footprints)
+                .filter(|(site, _)| site.finished)
+        };
+        // Rings first, so the joining roads can follow them.
+        for (_, rect) in finished() {
+            for (x, z) in rect.ring() {
+                if let Some(i) = ground.open(x, z) {
+                    ground.lay(i);
+                }
+            }
+        }
+
+        // Then join each building to its town center, in id order.
+        let town_centers: Vec<(&RoadSite, &Rect)> =
+            finished().filter(|(site, _)| site.town_center).collect();
+        for (site, rect) in finished().filter(|(site, _)| !site.town_center) {
+            let Some(owner) = site.owner else {
+                continue;
+            };
+            if territory.owner_at(site.x, site.z) != Some(owner) {
+                continue;
+            }
+            // Sorted by id, so strictly nearer keeps the older on a tie.
+            let mut nearest: Option<(f32, &Rect)> = None;
+            for (town, town_rect) in town_centers.iter().filter(|(t, _)| t.owner == Some(owner)) {
+                let (dx, dz) = (town.x - site.x, town.z - site.z);
+                let d2 = dx * dx + dz * dz;
+                if nearest.is_none_or(|(best, _)| d2 < best) {
+                    nearest = Some((d2, town_rect));
+                }
+            }
+            if let Some((_, town_rect)) = nearest {
+                join(&mut ground, *town_rect, *rect);
+            }
+        }
+
+        Self {
+            map_digest: map.digest(),
+            claims: territory.claims().to_vec(),
+            inputs,
+            ..Self::with_tiles(grid, ground.laid)
+        }
+    }
+
+    /// Road on exactly `tiles` (those on a map of `half` tiles either side
+    /// of the centre), laid by hand rather than worked out from a town: for
+    /// tests and tools.
+    pub fn from_tiles(half: i32, tiles: impl IntoIterator<Item = (i32, i32)>) -> Self {
+        let grid = Grid::new(half);
+        let laid = tiles
+            .into_iter()
+            .filter_map(|(x, z)| grid.index(x, z))
+            .collect();
+        Self::with_tiles(grid, laid)
+    }
+
+    /// Road on the tiles at these indices, in any order.
+    fn with_tiles(grid: Grid, mut laid: Vec<usize>) -> Self {
+        laid.sort_unstable();
+        laid.dedup();
+        let mut bits = vec![0u64; grid.len().div_ceil(64)];
+        let mut h = StateHasher::new();
+        h.i32(grid.half);
+        h.len(laid.len());
+        for &i in &laid {
+            bits[i / 64] |= 1 << (i % 64);
+            h.u32(i as u32);
+        }
+        Self {
+            half: grid.half,
+            side: grid.side,
+            bits,
+            count: laid.len(),
+            digest: h.finish(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether these are the roads for `map`, `territory` and `inputs`, so
+    /// there is nothing to work out again.
+    pub fn is_for(&self, map: &GameMap, territory: &Territory, inputs: &RoadInputs) -> bool {
+        self.side != 0
+            && self.map_digest == map.digest()
+            && self.half == map.half()
+            && self.claims == territory.claims()
+            && self.inputs == *inputs
+    }
+
+    /// Whether tile (x, z) is road.
+    pub fn is_road(&self, x: i32, z: i32) -> bool {
+        Grid {
+            half: self.half,
+            side: self.side,
+        }
+        .index(x, z)
+        .is_some_and(|i| self.side != 0 && self.bits[i / 64] >> (i % 64) & 1 == 1)
+    }
+
+    /// Whether the tile under grid position (x, z) is road.
+    pub fn road_at(&self, x: f32, z: f32) -> bool {
+        x.is_finite()
+            && z.is_finite()
+            && self.is_road((x + 0.5).floor() as i32, (z + 0.5).floor() as i32)
+    }
+
+    /// Number of road tiles.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// Every road tile, row-major by z, then x.
+    pub fn tiles(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        let grid = Grid {
+            half: self.half,
+            side: self.side,
+        };
+        self.indices().map(move |i| grid.tile(i))
+    }
+
+    /// Stable fingerprint of the road tiles, for state hashing.
+    pub fn digest(&self) -> u64 {
+        self.digest
+    }
+
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.bits.iter().enumerate().flat_map(|(word, &bits)| {
+            (0..64)
+                .filter(move |bit| bits >> bit & 1 == 1)
+                .map(move |bit| word * 64 + bit)
+        })
+    }
+}
+
+/// The map as roads are laid on it.
+struct Ground<'a> {
+    map: &'a GameMap,
+    grid: Grid,
+    /// Tiles a building, tree or peak stands on.
+    taken: Vec<bool>,
+    road: Vec<bool>,
+    /// The road tiles, in the order they were laid.
+    laid: Vec<usize>,
+}
+
+impl Ground<'_> {
+    /// The index of tile (x, z) if a road may go there: dry land on the
+    /// map with nothing standing on it.
+    fn open(&self, x: i32, z: i32) -> Option<usize> {
+        self.grid
+            .index(x, z)
+            .filter(|&i| !self.taken[i] && self.map.is_land(x as f32, z as f32))
+    }
+
+    fn lay(&mut self, i: usize) {
+        if !self.road[i] {
+            self.road[i] = true;
+            self.laid.push(i);
+        }
+    }
+}
+
+/// Lay the cheapest road from the ring round `from` to the ring round `to`,
+/// over open ground, within [`SEARCH_MARGIN`] of the two. Nothing is laid if
+/// there is no way.
+fn join(ground: &mut Ground, from: Rect, to: Rect) {
+    let grid = ground.grid;
+    let area = from.union(to).grow(1 + SEARCH_MARGIN).clamp(grid.half);
+    let width = area.width();
+    let tiles = width * area.height();
+    if tiles == 0 {
+        return;
+    }
+    let local = |x: i32, z: i32| (z - area.z0) as usize * width + (x - area.x0) as usize;
+    let open_tile = |ground: &Ground, x: i32, z: i32| -> Option<usize> {
+        if !area.contains(x, z) {
+            return None;
+        }
+        ground.open(x, z)
+    };
+
+    let mut goal = vec![false; tiles];
+    let mut any_goal = false;
+    for (x, z) in to.ring() {
+        if open_tile(ground, x, z).is_some() {
+            goal[local(x, z)] = true;
+            any_goal = true;
+        }
+    }
+    if !any_goal {
+        return;
+    }
+    // Never more than the real cost: every step costs at least a reused
+    // tile, and a goal is no nearer than the ring's outer edge.
+    let target = to.grow(1);
+    let estimate = |x: i32, z: i32| target.steps_to(x, z) * ROAD_REUSE_COST;
+
+    // States are (tile, heading): the turn cost depends on the way in.
+    let mut best = vec![u32::MAX; tiles * HEADINGS];
+    let mut came_from = vec![u32::MAX; tiles * HEADINGS];
+    // (estimated total, estimate to go, state): ties go to the state nearer
+    // the goal, then the lowest state.
+    let mut open = BinaryHeap::new();
+    for (x, z) in from.ring() {
+        if open_tile(ground, x, z).is_some() {
+            let state = local(x, z) * HEADINGS + START;
+            best[state] = 0;
+            let to_go = estimate(x, z);
+            open.push(Reverse((to_go, to_go, state as u32)));
+        }
+    }
+
+    while let Some(Reverse((total, to_go, state))) = open.pop() {
+        let state = state as usize;
+        let cost = total - to_go;
+        if cost > best[state] {
+            continue;
+        }
+        let (tile, heading) = (state / HEADINGS, state % HEADINGS);
+        if goal[tile] {
+            // Walk back to the start, laying road.
+            let mut at = state;
+            loop {
+                let tile = at / HEADINGS;
+                let (x, z) = (
+                    area.x0 + (tile % width) as i32,
+                    area.z0 + (tile / width) as i32,
+                );
+                if let Some(i) = grid.index(x, z) {
+                    ground.lay(i);
+                }
+                match came_from[at] {
+                    u32::MAX => break,
+                    previous => at = previous as usize,
+                }
+            }
+            return;
+        }
+        let (x, z) = (
+            area.x0 + (tile % width) as i32,
+            area.z0 + (tile / width) as i32,
+        );
+        for (way, (dx, dz)) in DIRECTIONS.iter().enumerate() {
+            let (nx, nz) = (x + dx, z + dz);
+            let Some(i) = open_tile(ground, nx, nz) else {
+                continue;
+            };
+            let mut step = if ground.road[i] {
+                ROAD_REUSE_COST
+            } else {
+                NEW_ROAD_COST
+            };
+            if heading != START && heading != way {
+                step += TURN_COST;
+            }
+            let next = local(nx, nz) * HEADINGS + way;
+            let through = cost + step;
+            if through >= best[next] {
+                continue;
+            }
+            best[next] = through;
+            came_from[next] = state as u32;
+            let to_go = estimate(nx, nz);
+            open.push(Reverse((through + to_go, to_go, next as u32)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::MapKind;
+
+    const P1: PlayerId = PlayerId(1);
+    const P2: PlayerId = PlayerId(2);
+
+    fn site(id: u64, x: f32, z: f32, footprint: u32) -> RoadSite {
+        RoadSite {
+            id,
+            owner: Some(P1),
+            town_center: false,
+            x,
+            z,
+            footprint,
+            finished: true,
+        }
+    }
+
+    fn town_center(id: u64, x: f32, z: f32) -> RoadSite {
+        RoadSite {
+            town_center: true,
+            ..site(id, x, z, 4)
+        }
+    }
+
+    fn open_map() -> GameMap {
+        GameMap::generate(MapKind::Open, 1, 48)
+    }
+
+    fn roads(map: &GameMap, sites: &[RoadSite], trees: &[(f32, f32)]) -> (RoadNetwork, Territory) {
+        let claims: Vec<Claim> = sites
+            .iter()
+            .filter(|s| s.town_center && s.finished)
+            .map(|s| Claim::new(s.id, s.owner.unwrap(), s.x, s.z))
+            .collect();
+        let territory = Territory::compute(map.half(), &claims);
+        let inputs = RoadInputs::new(
+            sites.iter().copied(),
+            trees.iter().map(|&(x, z)| (ResourceType::Wood, x, z)),
+        );
+        (RoadNetwork::compute(map, &territory, inputs), territory)
+    }
+
+    /// Whether road joins tile `a` to tile `b`, four ways.
+    fn joined(roads: &RoadNetwork, a: (i32, i32), b: (i32, i32)) -> bool {
+        let mut seen = vec![a];
+        let mut next = 0;
+        while next < seen.len() {
+            let (x, z) = seen[next];
+            next += 1;
+            if (x, z) == b {
+                return true;
+            }
+            for (dx, dz) in DIRECTIONS {
+                let n = (x + dx, z + dz);
+                if roads.is_road(n.0, n.1) && !seen.contains(&n) {
+                    seen.push(n);
+                }
+            }
+        }
+        false
+    }
+
+    fn covered(sites: &[RoadSite]) -> Vec<(i32, i32)> {
+        sites
+            .iter()
+            .flat_map(|s| footprint_tiles(s.footprint, s.x, s.z))
+            .collect()
+    }
+
+    #[test]
+    fn a_building_in_the_borders_is_joined_to_its_town_center() {
+        let map = open_map();
+        let sites = [town_center(1, 0.0, 0.0), site(2, 12.5, 7.5, 2)];
+        let (roads, _) = roads(&map, &sites, &[]);
+        // A ring round each, and a road between them. The town center
+        // covers -2..=2 on both axes.
+        assert!(roads.is_road(-3, 0) && roads.is_road(3, 3));
+        let farm = Rect::footprint(&sites[1]);
+        assert!(farm.ring().all(|(x, z)| roads.is_road(x, z)));
+        assert!(joined(&roads, (-3, -3), (farm.x1 + 1, farm.z1 + 1)));
+        // Not much more than the two rings and a straight run between them.
+        assert!(roads.len() < 20 + 12 + 25, "{}", roads.len());
+    }
+
+    #[test]
+    fn buildings_outside_the_borders_or_unfinished_are_not_joined() {
+        let map = open_map();
+        let far = site(2, 30.5, 0.5, 2);
+        let mut unfinished = site(3, 0.5, 10.5, 2);
+        unfinished.finished = false;
+        let (roads, territory) = roads(&map, &[town_center(1, 0.0, 0.0), far, unfinished], &[]);
+        assert_eq!(territory.owner_at(30.5, 0.5), None);
+        // The far one has its ring, and nothing joins it.
+        assert!(roads.is_road(29, 0));
+        assert!(!joined(&roads, (-3, -3), (29, 0)));
+        // The construction site has no ring and blocks the road.
+        assert!(!roads.is_road(0, 12));
+        for (x, z) in footprint_tiles(2, 0.5, 10.5) {
+            assert!(!roads.is_road(x, z));
+        }
+    }
+
+    #[test]
+    fn a_building_joins_its_owners_nearest_town_center() {
+        let map = open_map();
+        let mut theirs = town_center(3, 10.0, 0.0);
+        theirs.owner = Some(P2);
+        let sites = [
+            town_center(1, -12.0, 0.0),
+            town_center(2, 12.0, 20.0),
+            theirs,
+            site(4, -2.5, 10.5, 2),
+        ];
+        let (roads, territory) = roads(&map, &sites, &[]);
+        assert_eq!(territory.owner_at(-2.5, 10.5), Some(P1));
+        // Joined to town center 1 (nearer than 2); nothing runs to the
+        // other player's town center beside it, nor to town center 2.
+        assert!(joined(&roads, (-2, 12), (-15, 0)));
+        assert!(!joined(&roads, (-2, 12), (10, 3)));
+        assert!(!joined(&roads, (-2, 12), (12, 23)));
+    }
+
+    #[test]
+    fn rings_wrap_a_block_of_buildings_side_by_side() {
+        let map = open_map();
+        // Three 2x2 farms in a row, touching, ten tiles from the town center.
+        let farms = [
+            site(2, 10.5, 0.5, 2),
+            site(3, 12.5, 0.5, 2),
+            site(4, 14.5, 0.5, 2),
+        ];
+        let mut sites = vec![town_center(1, 0.0, 0.0)];
+        sites.extend(farms);
+        let (roads, _) = roads(&map, &sites, &[]);
+        // The block covers x 10..=15, z 0..=1. Its ring runs right round it.
+        for x in 9..=16 {
+            assert!(roads.is_road(x, -1) && roads.is_road(x, 2), "x {x}");
+        }
+        for z in -1..=2 {
+            assert!(roads.is_road(9, z) && roads.is_road(16, z), "z {z}");
+        }
+        // Never between the farms: those tiles are fields.
+        for (x, z) in covered(&farms) {
+            assert!(!roads.is_road(x, z), "({x}, {z})");
+        }
+    }
+
+    #[test]
+    fn roads_keep_off_water_buildings_and_trees() {
+        let map = GameMap::generate(MapKind::Islands, 12345, 64);
+        let (sx, sz) = map.starts()[0];
+        let mut sites = vec![town_center(1, sx, sz)];
+        let mut trees = Vec::new();
+        // Buildings and trees all round the town center.
+        let mut id = 2;
+        for (dx, dz) in [
+            (8.0, 0.0),
+            (-8.0, 3.0),
+            (2.0, 9.0),
+            (-3.0, -9.0),
+            (9.0, 9.0),
+        ] {
+            let (x, z) = (sx + dx, sz + dz);
+            if map.is_land(x, z) {
+                sites.push(site(id, x, z, 2));
+                id += 1;
+            }
+        }
+        for dz in (-12..=12).step_by(3) {
+            trees.push((sx + 5.0, sz + dz as f32));
+        }
+        let (roads, _) = roads(&map, &sites, &trees);
+        assert!(roads.len() > 20);
+        let blocked = covered(&sites);
+        let wood: Vec<(i32, i32)> = trees
+            .iter()
+            .flat_map(|&(x, z)| footprint_tiles(1, x, z))
+            .collect();
+        for (x, z) in roads.tiles() {
+            assert!(map.is_land(x as f32, z as f32), "({x}, {z}) is water");
+            assert!(!blocked.contains(&(x, z)), "({x}, {z}) is under a building");
+            assert!(!wood.contains(&(x, z)), "({x}, {z}) is under a tree");
+        }
+    }
+
+    #[test]
+    fn the_same_inputs_give_the_same_roads() {
+        let map = GameMap::generate(MapKind::Islands, 7, 64);
+        let (sx, sz) = map.starts()[0];
+        let sites = [
+            town_center(5, sx, sz),
+            site(9, sx + 6.5, sz + 1.5, 2),
+            site(7, sx - 5.0, sz + 6.0, 3),
+            site(8, sx + 1.0, sz - 7.0, 2),
+        ];
+        let trees = [(sx + 3.0, sz + 3.0), (sx - 2.0, sz + 4.0)];
+        let (a, territory) = roads(&map, &sites, &trees);
+        // In another order.
+        let mut shuffled = sites;
+        shuffled.reverse();
+        let inputs = RoadInputs::new(
+            shuffled,
+            trees.iter().rev().map(|&(x, z)| (ResourceType::Wood, x, z)),
+        );
+        assert!(a.is_for(&map, &territory, &inputs));
+        let b = RoadNetwork::compute(&map, &territory, inputs);
+        assert_eq!(a, b);
+        assert_eq!(a.digest(), b.digest());
+        assert!(!a.is_empty());
+
+        // A building more changes them.
+        let (c, _) = roads(&map, &[sites[0], sites[1]], &trees);
+        assert_ne!(a.digest(), c.digest());
+    }
+
+    #[test]
+    fn joining_roads_share_the_way() {
+        let map = open_map();
+        // Two buildings far out in the same direction: the second road
+        // follows the first instead of running beside it.
+        let sites = [
+            town_center(1, 0.0, 0.0),
+            site(2, 14.5, 0.5, 2),
+            site(3, 14.5, 6.5, 2),
+        ];
+        let (both, _) = roads(&map, &sites, &[]);
+        let (one, _) = roads(&map, &sites[..2], &[]);
+        let ring = Rect::footprint(&sites[2]).ring().count();
+        // The third building adds its ring and a short spur, not a second
+        // road all the way back.
+        assert!(
+            both.len() <= one.len() + ring + 4,
+            "{} {}",
+            both.len(),
+            one.len()
+        );
+    }
+
+    #[test]
+    fn roads_are_found_by_grid_position() {
+        let map = open_map();
+        let (roads, _) = roads(&map, &[town_center(1, 0.0, 0.0)], &[]);
+        // A town center (four tiles square) centred on a tile covers the
+        // five tiles its edges overlap, -2..=2: the ring is at -3 and 3.
+        assert!(roads.road_at(-3.2, 0.0));
+        assert!(roads.road_at(3.4, 1.0));
+        assert!(!roads.road_at(2.4, 1.0));
+        assert!(!roads.road_at(0.0, 0.0));
+        assert!(!roads.road_at(f32::NAN, 0.0));
+        assert!(!RoadNetwork::default().road_at(0.0, 0.0));
+        assert!(!RoadNetwork::default().is_road(0, 0));
+    }
+
+    #[test]
+    fn roads_laid_by_hand_are_where_they_were_laid() {
+        let roads = RoadNetwork::from_tiles(10, [(0, 0), (1, 0), (1, 0), (40, 0)]);
+        assert_eq!(roads.tiles().collect::<Vec<_>>(), vec![(0, 0), (1, 0)]);
+        assert_eq!(roads.len(), 2);
+        // The same tiles hash the same however they were laid.
+        let again = RoadNetwork::from_tiles(10, [(1, 0), (0, 0)]);
+        assert_eq!(roads.digest(), again.digest());
+    }
+
+    #[test]
+    fn the_fingerprint_follows_the_inputs_in_any_order() {
+        let map = open_map();
+        let territory = Territory::compute(map.half(), &[Claim::new(1, P1, 0.0, 0.0)]);
+        let sites = [town_center(1, 0.0, 0.0), site(2, 6.5, 0.5, 2)];
+        let print = |sites: &[RoadSite], trees: &[(f32, f32)]| {
+            let mut print = RoadFingerprint::new(&map, &territory);
+            for site in sites {
+                print.site(site);
+            }
+            for &(x, z) in trees {
+                print.node(ResourceType::Wood, x, z);
+                // Fish sites don't matter to roads.
+                print.node(ResourceType::Food, x, z);
+            }
+            print
+        };
+        let a = print(&sites, &[(3.0, 4.0), (5.0, 4.0)]);
+        assert_eq!(a, print(&[sites[1], sites[0]], &[(5.0, 4.0), (3.0, 4.0)]));
+        // A building finishing, a tree felled, or the borders moving change it.
+        let mut unfinished = sites;
+        unfinished[1].finished = false;
+        assert_ne!(a, print(&unfinished, &[(3.0, 4.0), (5.0, 4.0)]));
+        assert_ne!(a, print(&sites, &[(3.0, 4.0)]));
+        let wider = Territory::compute(
+            map.half(),
+            &[Claim {
+                radius: BORDER_RADIUS_FOR_TEST,
+                ..Claim::new(1, P1, 0.0, 0.0)
+            }],
+        );
+        assert_ne!(
+            RoadFingerprint::new(&map, &territory),
+            RoadFingerprint::new(&map, &wider)
+        );
+    }
+
+    const BORDER_RADIUS_FOR_TEST: f32 = crate::territory::BORDER_RADIUS + 2.0;
+}

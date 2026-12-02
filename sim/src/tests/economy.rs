@@ -514,7 +514,11 @@ fn units_trained_by_the_shore_spawn_on_land() {
 }
 
 /// Spawn a citizen for `player` directly, outside the command flow.
-fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32)) -> EntityId {
+pub(super) fn spawn_citizen(
+    runtime: &mut SimRuntime,
+    player: PlayerId,
+    (x, z): (f32, f32),
+) -> EntityId {
     if runtime.sim_world_mut().get_player(player).is_none() {
         runtime.add_player(player);
     }

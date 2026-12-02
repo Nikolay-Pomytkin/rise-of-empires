@@ -128,6 +128,8 @@ pub fn ui_minimap(
     mut contexts: EguiContexts,
     // Rebuilt when the map changes (keyed by its digest).
     mut terrain: Local<Option<(u64, egui::TextureHandle)>>,
+    // Rebuilt when the roads change (keyed by their digest).
+    mut roads: Local<Option<(u64, egui::TextureHandle)>>,
     fog: Option<Res<FogOfWar>>,
     state: Res<State<GameState>>,
     selection: Res<SelectionState>,
@@ -156,6 +158,20 @@ pub fn ui_minimap(
         ));
     }
     let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
+    let road_texture = session.info.as_ref().and_then(|info| {
+        let network = info.roads();
+        if network.is_empty() {
+            return None;
+        }
+        if roads.as_ref().map(|(digest, _)| *digest) != Some(network.digest()) {
+            let image = road_image(network, info.map().half());
+            *roads = Some((
+                network.digest(),
+                ctx.load_texture("minimap_roads", image, egui::TextureOptions::LINEAR),
+            ));
+        }
+        roads.as_ref().map(|(_, handle)| handle.id())
+    });
 
     let interactive = *state.get() == GameState::InGame;
     // In its section of the bar, its housing's bottom point just above the
@@ -192,6 +208,9 @@ pub fn ui_minimap(
             paint_crest(&painter, d);
             paint_frame(&painter, d);
             paint_map_layer(&painter, d, texture);
+            if let Some(roads) = road_texture {
+                paint_map_layer(&painter, d, roads);
+            }
             if let Some(overlay) = fog_overlay {
                 paint_map_layer(&painter, d, overlay);
             }
@@ -516,6 +535,21 @@ fn terrain_image(map: &GameMap) -> egui::ColorImage {
                 (rgb[1] * 255.0) as u8,
                 (rgb[2] * 255.0) as u8,
             ));
+        }
+    }
+    egui::ColorImage::new([side, side], pixels)
+}
+
+/// Roads at one texel per tile, faint over the terrain, and clear
+/// everywhere else. The fog of war is drawn over them.
+fn road_image(roads: &shared::RoadNetwork, half: i32) -> egui::ColorImage {
+    let side = (half * 2 + 1) as usize;
+    let mut pixels = vec![Color32::TRANSPARENT; side * side];
+    let road = Color32::from_rgba_unmultiplied(206, 182, 140, 150);
+    for (x, z) in roads.tiles() {
+        let (col, row) = ((x + half) as usize, (z + half) as usize);
+        if col < side && row < side {
+            pixels[row * side + col] = road;
         }
     }
     egui::ColorImage::new([side, side], pixels)

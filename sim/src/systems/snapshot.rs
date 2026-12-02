@@ -13,7 +13,7 @@ use crate::{
     components::*,
     data::PlayerModifiers,
     rng::SimRng,
-    systems::AiPlayers,
+    systems::{AiPlayers, Roads},
     world::{EntityIdGenerator, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
@@ -40,6 +40,7 @@ type HiddenState<'a> = (
 ///
 /// When a component or resource gains state that affects later ticks, add it
 /// here (or to the snapshot) so a divergence is caught by checkpoint hashes.
+#[allow(clippy::too_many_arguments)]
 fn hidden_state_digest(
     hidden: &Query<HiddenState>,
     sim_world: &SimWorld,
@@ -48,9 +49,12 @@ fn hidden_state_digest(
     modifiers: &PlayerModifiers,
     map: &WorldMap,
     ai: &AiPlayers,
+    roads: &Roads,
 ) -> u64 {
     let mut h = StateHasher::new();
     h.u64(map.0.digest());
+    // Roads speed units up and steer their paths.
+    h.u64(roads.network().digest());
 
     let mut rows: Vec<_> = hidden.iter().collect();
     rows.sort_by_key(|row| row.0.id);
@@ -211,6 +215,7 @@ pub fn generate_snapshot(
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
     ai: Res<AiPlayers>,
+    roads: Res<Roads>,
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
@@ -334,8 +339,9 @@ pub fn generate_snapshot(
     snapshot.entities.sort_by_key(|e| e.id.0);
     snapshot.players.sort_by_key(|p| p.id.0);
 
-    snapshot.sim_digest =
-        hidden_state_digest(&hidden, &sim_world, &rng, &id_gen, &modifiers, &map, &ai);
+    snapshot.sim_digest = hidden_state_digest(
+        &hidden, &sim_world, &rng, &id_gen, &modifiers, &map, &ai, &roads,
+    );
 
     snapshot_events.write(SnapshotEvent { snapshot });
 }

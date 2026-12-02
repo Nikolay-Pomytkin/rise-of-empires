@@ -145,14 +145,15 @@ impl SimRuntime {
         (runtime, bases)
     }
 
-    /// Borders exist from the start, before the first tick.
+    /// Borders, and the roads round the town centers, exist from the start,
+    /// before the first tick.
     fn compute_borders(&mut self) {
-        if let Err(err) = self
-            .app
-            .world_mut()
-            .run_system_cached(crate::systems::territory_system)
-        {
+        let world = self.app.world_mut();
+        if let Err(err) = world.run_system_cached(crate::systems::territory_system) {
             bevy_log::error!("could not compute starting borders: {err}");
+        }
+        if let Err(err) = world.run_system_cached(crate::systems::road_system) {
+            bevy_log::error!("could not lay the starting roads: {err}");
         }
     }
 
@@ -251,6 +252,14 @@ impl SimRuntime {
             .world()
             .resource::<crate::systems::TerritoryMap>()
             .0
+    }
+
+    /// Every road on the map, as of the last tick.
+    pub fn roads(&self) -> &shared::RoadNetwork {
+        self.app
+            .world()
+            .resource::<crate::systems::Roads>()
+            .network()
     }
 
     /// The loaded definition for a unit type (stats from `units.roe`).
