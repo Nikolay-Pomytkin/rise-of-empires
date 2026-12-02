@@ -20,6 +20,10 @@ pub const BORDER_RADIUS: f32 = 14.0;
 /// How far a city's own border reaches from its town center, in tiles.
 pub const CITY_RADIUS: f32 = 9.0;
 
+/// How many cities (town centers) a player may have before any research
+/// raises the limit.
+pub const BASE_CITY_LIMIT: u32 = 3;
+
 /// A town center claiming land.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Claim {
@@ -28,6 +32,22 @@ pub struct Claim {
     pub owner: PlayerId,
     pub x: f32,
     pub z: f32,
+    /// How far its border reaches, in tiles: [`BORDER_RADIUS`] plus what
+    /// its owner has researched.
+    pub radius: f32,
+}
+
+impl Claim {
+    /// A claim with the usual border.
+    pub fn new(id: u64, owner: PlayerId, x: f32, z: f32) -> Self {
+        Self {
+            id,
+            owner,
+            x,
+            z,
+            radius: BORDER_RADIUS,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -50,9 +70,9 @@ impl Territory {
 
         let mut owners = vec![0u8; side * side];
         let mut best = vec![f32::INFINITY; side * side];
-        let reach = BORDER_RADIUS.ceil() as i32;
-        let limit = BORDER_RADIUS * BORDER_RADIUS;
         for claim in &claims {
+            let reach = claim.radius.ceil() as i32;
+            let limit = claim.radius * claim.radius;
             let (cx, cz) = (claim.x.round() as i32, claim.z.round() as i32);
             for z in (cz - reach).max(-half)..=(cz + reach).min(half) {
                 for x in (cx - reach).max(-half)..=(cx + reach).min(half) {
@@ -141,7 +161,18 @@ mod tests {
     const P2: PlayerId = PlayerId(2);
 
     fn claim(id: u64, owner: PlayerId, x: f32, z: f32) -> Claim {
-        Claim { id, owner, x, z }
+        Claim::new(id, owner, x, z)
+    }
+
+    #[test]
+    fn a_wider_border_claims_more_land() {
+        let mut wide = claim(1, P1, 0.0, 0.0);
+        wide.radius = BORDER_RADIUS + 3.0;
+        let territory = Territory::compute(40, &[wide]);
+        assert_eq!(territory.owner(16, 0), Some(P1));
+        assert_eq!(territory.owner(18, 0), None);
+        let usual = Territory::compute(40, &[claim(1, P1, 0.0, 0.0)]);
+        assert_eq!(usual.owner(16, 0), None);
     }
 
     #[test]

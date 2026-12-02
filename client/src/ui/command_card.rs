@@ -3,7 +3,8 @@
 //!
 //! - Citizens selected: the build menu.
 //! - A town center or barracks: units to train.
-//! - A library: the next age and the technologies available now.
+//! - A library: the next age, and the next level of each research line.
+//! - A granary, lumber mill or smelter: its next upgrade.
 //! - A building under construction or a workplace: what's going on there.
 
 use bevy::ecs::system::NonSendMut;
@@ -88,7 +89,10 @@ enum Card {
         units: Vec<UnitType>,
     },
     Research {
-        library: EntityId,
+        building: EntityId,
+        building_type: BuildingType,
+        /// What the building does now, under the tiles.
+        notes: Vec<String>,
     },
     Note {
         title: String,
@@ -217,6 +221,13 @@ pub fn ui_command_card(
                             let def = session.runtime.as_ref()?.building_def(building)?;
                             let mut tile = build_tile(def, &player, &placement);
                             tile.icon = icon;
+                            if building == BuildingType::TownCenter {
+                                if let Some(full) = city_limit_reached(&session, &snapshot, &player)
+                                {
+                                    tile.enabled = false;
+                                    tile.blocker = Some(full);
+                                }
+                            }
                             Some((building, tile))
                         })
                         .collect();
@@ -326,17 +337,30 @@ pub fn ui_command_card(
                         "Right click the map or a farm, camp or mine to set a rally point.",
                     );
                 }
-                Card::Research { library } => {
-                    heading(ui, "Research", width);
-                    let tiles = research_tiles(&session, &snapshot, &player);
+                Card::Research {
+                    building,
+                    building_type,
+                    notes,
+                } => {
+                    let title = if *building_type == BuildingType::Library {
+                        "Research"
+                    } else {
+                        "Upgrades"
+                    };
+                    heading(ui, title, width);
+                    let tiles = research_tiles(&session, &snapshot, &player, *building_type);
                     if tiles.is_empty() {
-                        note_line(ui, "Everything available has been researched.");
+                        note_line(ui, "Everything here has been researched.");
                     }
                     if let Some(index) = tile_grid(ui, tiles.iter().map(|(_, t)| t)) {
                         order = Some(GameCommand::ResearchTech {
-                            building: *library,
+                            building: *building,
                             tech_id: TechId::new(tiles[index].0.clone()),
                         });
+                    }
+                    for line in notes {
+                        ui.add_space(4.0);
+                        note_line(ui, line);
                     }
                 }
                 Card::Note { title, lines } => {
@@ -406,7 +430,28 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
         };
     }
     if def.researches {
-        return Card::Research { library: one.id };
+        let researched = one
+            .owner
+            .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
+            .map(|p| p.researched_techs.as_slice())
+            .unwrap_or_default();
+        let notes = match (def.boost, session.runtime.as_ref()) {
+            (Some(boost), Some(runtime)) => {
+                let mods = sim::Modifiers::from_techs(researched, runtime.tech_tree());
+                vec![format!(
+                    "{} in this city produce {}% more. Upgrades researched here count for every {} you have.",
+                    workplaces_word(boost.resource),
+                    boost.percent + mods.boost_bonus(boost.resource),
+                    building.noun(),
+                )]
+            }
+            _ => Vec::new(),
+        };
+        return Card::Research {
+            building: one.id,
+            building_type: building,
+            notes,
+        };
     }
     if !def.trains.is_empty() {
         return Card::Train {
@@ -440,6 +485,44 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
     }
 }
 
+/// "Farms", "Lumber camps", "Mines": the workplaces a resource's city
+/// building boosts.
+fn workplaces_word(resource: shared::ResourceType) -> &'static str {
+    match resource {
+        shared::ResourceType::Food => "Farms",
+        shared::ResourceType::Wood => "Lumber camps",
+        shared::ResourceType::Stone => "Mines",
+    }
+}
+
+/// Why `player` can't found another city, if they are at their limit.
+fn city_limit_reached(
+    session: &SimSession,
+    snapshot: &WorldSnapshot,
+    player: &PlayerSnapshot,
+) -> Option<String> {
+    let runtime = session.runtime.as_ref()?;
+    let limit = sim::Modifiers::from_techs(&player.researched_techs, runtime.tech_tree())
+        .city_limit() as usize;
+    let towns = snapshot
+        .entities
+        .iter()
+        .filter(|e| {
+            e.owner == Some(player.id)
+                && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+        })
+        .count();
+    (towns >= limit).then(|| {
+        format!("At the city limit ({towns} of {limit}). Civic research at a library raises it")
+    })
+}
+
+/// "Research: 40 seconds"
+fn seconds_label(ticks: u32, tick_rate: u32) -> String {
+    let seconds = ticks as f32 / tick_rate.max(1) as f32;
+    format!("{seconds:.0} seconds")
+}
+
 fn resource_word(resource: shared::ResourceType) -> &'static str {
     match resource {
         shared::ResourceType::Food => "food",
@@ -465,17 +548,21 @@ fn build_tile(
     }
 }
 
-/// The next age, then every technology that can be researched now and isn't
-/// already queued.
+/// What `building_type` offers: at a library the next age first, then the
+/// next level of each line and any other technology not yet researched, at
+/// the player's discounted price. Levels that need an age or an earlier
+/// level show, disabled, with what they need.
 fn research_tiles(
     session: &SimSession,
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
+    building_type: BuildingType,
 ) -> Vec<(String, Tile)> {
     let Some(runtime) = session.runtime.as_ref() else {
         return Vec::new();
     };
     let tree = runtime.tech_tree();
+    let tick_rate = runtime.tick_rate();
     let queued: Vec<String> = snapshot
         .entities
         .iter()
@@ -487,54 +574,66 @@ fn research_tiles(
             QueueKind::Unit(_) => None,
         })
         .collect();
-    let current = tree.get_age(&player.current_age.0).map_or(0, |a| a.order);
+    let discount = tree.research_discount(&player.researched_techs);
+    let current = tree.get_age(&player.current_age.0);
+    let current_order = current.map_or(0, |a| a.order);
 
     let mut tiles = Vec::new();
-    if let Some(age) = tree.ages.iter().find(|a| a.order == current + 1) {
-        let cost: ResourceBundle = age.cost.clone().into();
-        let waiting = queued.contains(&age.id);
-        tiles.push((
-            age.id.clone(),
-            Tile {
-                title: age.name.clone(),
-                subtitle: if waiting {
-                    "In progress".to_owned()
-                } else {
-                    cost_label(&cost)
-                },
-                tooltip: format!(
-                    "Advance to the {}\n{}\nUnlocks new technologies and raises the population cap to {}",
-                    age.name,
-                    cost_label(&cost),
-                    age.population_cap
-                ),
-                enabled: !waiting && player.resources.can_afford(&cost),
-                selected: waiting,
-                ..Default::default()
-            },
-        ));
-    }
-    for tech in &tree.techs {
-        if !tree.can_research(&tech.id, &player.current_age.0, &player.researched_techs) {
-            continue;
+    let mut offer = |id: &str, title: &str, about: String, blocker: Option<String>| {
+        let Some((cost, ticks)) = tree.research_price(id, discount) else {
+            return;
+        };
+        let waiting = queued.iter().any(|q| q == id);
+        let blocker = blocker.or_else(|| missing(&cost, &player.resources));
+        let mut tooltip = format!(
+            "{title}\n{} · {}",
+            cost_label(&cost),
+            seconds_label(ticks, tick_rate)
+        );
+        if discount > 0 {
+            tooltip.push_str(&format!(" ({discount}% off from Science)"));
         }
-        let cost: ResourceBundle = tech.cost.clone().into();
-        let waiting = queued.contains(&tech.id);
+        tooltip.push('\n');
+        tooltip.push_str(&about);
         tiles.push((
-            tech.id.clone(),
+            id.to_owned(),
             Tile {
-                title: tech.name.clone(),
+                title: title.to_owned(),
                 subtitle: if waiting {
                     "In progress".to_owned()
                 } else {
                     cost_label(&cost)
                 },
-                tooltip: format!("{}\n{}\n{}", tech.name, cost_label(&cost), tech.description),
-                enabled: !waiting && player.resources.can_afford(&cost),
+                tooltip,
+                enabled: !waiting && blocker.is_none(),
                 selected: waiting,
+                blocker: if waiting { None } else { blocker },
                 ..Default::default()
             },
         ));
+    };
+
+    let next_age = tree
+        .ages
+        .iter()
+        .find(|a| a.order == current_order + 1 && a.researched_at == building_type);
+    if let Some(age) = next_age {
+        let raise = age
+            .population_cap
+            .saturating_sub(current.map_or(0, |a| a.population_cap));
+        offer(
+            &age.id,
+            &age.name,
+            format!(
+                "Advance to the {}. Unlocks the next level of research, and raises the population cap by {raise}",
+                age.name
+            ),
+            None,
+        );
+    }
+    for tech in tree.offered_at(building_type, &player.researched_techs) {
+        let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
+        offer(&tech.id, &tech.name, tech.description.clone(), locked);
     }
     tiles.truncate(2 * COLUMNS);
     tiles
@@ -775,16 +874,32 @@ fn paint_tile(ui: &mut egui::Ui, tile: &Tile, size: egui::Vec2) -> egui::Respons
         galley,
         title_color,
     );
+    // The subtitle (a price) shrinks to fit: three resources don't fit a
+    // tile at the usual size.
+    let subtitle_color = if tile.enabled {
+        palette::PARCHMENT_DIM
+    } else {
+        palette::DANGER.gamma_multiply(0.8)
+    };
+    let room = size.x - 8.0;
+    let mut subtitle_size = 10.0;
+    let wide = painter
+        .layout_no_wrap(
+            tile.subtitle.clone(),
+            FontId::proportional(subtitle_size),
+            subtitle_color,
+        )
+        .size()
+        .x;
+    if wide > room {
+        subtitle_size = (subtitle_size * room / wide).max(7.5);
+    }
     painter.text(
         rect.center_bottom() - vec2(0.0, pad),
         Align2::CENTER_BOTTOM,
         &tile.subtitle,
-        FontId::proportional(10.0),
-        if tile.enabled {
-            palette::PARCHMENT_DIM
-        } else {
-            palette::DANGER.gamma_multiply(0.8)
-        },
+        FontId::proportional(subtitle_size),
+        subtitle_color,
     );
 
     if let Some(count) = tile.badge.filter(|&n| n > 0) {

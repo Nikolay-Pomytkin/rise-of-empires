@@ -151,6 +151,13 @@ fn hidden_state_digest(
         h.i32(mods.production_speed_bonus);
         h.i32(mods.unit_hp_bonus);
         h.i32(mods.unit_attack_bonus);
+        for resource in ResourceType::ALL {
+            h.u32(mods.boost_bonus(resource));
+        }
+        h.u32(mods.city_limit_bonus);
+        h.u32(mods.border_bonus);
+        h.u32(mods.storage_bonus);
+        h.u32(mods.research_discount);
     }
 
     // Which players the computer controls, how far each has got through its

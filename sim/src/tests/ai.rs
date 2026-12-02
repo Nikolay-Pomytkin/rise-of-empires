@@ -168,21 +168,30 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
             has(BuildingType::Granary),
             has(BuildingType::LumberMill),
             boosts,
+            player(&snapshot, me).researched_techs.clone(),
         )
     };
 
     // A medium opponent ends with one of each, and every farm and lumber
-    // camp stands inside the city, so all of them get the extra quarter.
-    let (granaries, mills, boosts) = boosted(AiDifficulty::Medium, 12000);
+    // camp stands inside the city, so all of them get at least the extra
+    // quarter. It researches upgrades there once it has its army, which
+    // raise that to a half.
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 12000);
     assert_eq!((granaries, mills), (1, 1));
     assert!(!boosts.is_empty());
-    for (kind, boost) in boosts {
-        assert_eq!(boost, 25, "{kind:?}");
+    for (kind, boost) in &boosts {
+        assert!([25, 50].contains(boost), "{kind:?} {boost}");
     }
+    assert!(!researched.is_empty());
+    assert!(
+        boosts.iter().any(|(_, boost)| *boost == 50),
+        "{researched:?}"
+    );
 
-    let (granaries, mills, boosts) = boosted(AiDifficulty::Easy, 12000);
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Easy, 12000);
     assert_eq!((granaries, mills), (0, 0));
     assert!(boosts.iter().all(|(_, boost)| *boost == 0));
+    assert!(researched.is_empty());
 }
 
 #[test]

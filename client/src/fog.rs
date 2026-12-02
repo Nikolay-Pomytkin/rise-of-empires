@@ -399,15 +399,8 @@ mod tests {
     #[test]
     fn your_own_borders_count_as_explored() {
         let mut fog = fog(20);
-        let territory = shared::Territory::compute(
-            20,
-            &[shared::Claim {
-                id: 1,
-                owner: PlayerId::PLAYER_1,
-                x: 0.0,
-                z: 0.0,
-            }],
-        );
+        let territory =
+            shared::Territory::compute(20, &[shared::Claim::new(1, PlayerId::PLAYER_1, 0.0, 0.0)]);
         assert!(fog.explore_territory(&territory, PlayerId::PLAYER_1));
         assert_eq!(fog.tile(10, 0), Knowledge::Explored);
         assert_eq!(fog.tile(18, 0), Knowledge::Unexplored);

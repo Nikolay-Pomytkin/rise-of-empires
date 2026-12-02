@@ -22,12 +22,12 @@ use bevy_ecs::prelude::*;
 use shared::{
     check_site, tile_grid_step, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand,
     GameMap, Occupant, OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType,
-    StampedCommand, Territory, UnitType, BORDER_RADIUS,
+    StampedCommand, TechId, Territory, UnitType, BORDER_RADIUS,
 };
 
 use crate::{
     components::*,
-    data::GameData,
+    data::{GameData, Modifiers},
     systems::TerritoryMap,
     world::{CommandBuffer, PlayerState, SimWorld, WorldMap},
     TickScheduler,
@@ -1077,7 +1077,9 @@ impl<'a> Turn<'a> {
         let growing = self
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        let may_found = self.profile.expands && !growing && towns < MAX_TOWNS;
+        let limit = Modifiers::from_techs(&self.state.researched_techs, &self.rules.data.tech_tree)
+            .city_limit() as usize;
+        let may_found = self.profile.expands && !growing && towns < MAX_TOWNS.min(limit);
         // A profile that looks ahead founds its next city a few soldiers
         // early, if it can pay for it now; otherwise it carries on with its
         // army rather than stand idle saving up.
@@ -1096,7 +1098,51 @@ impl<'a> Turn<'a> {
             // can be paid for yet, the resources are spoken for.
             return self.construct(BuildingType::TownCenter);
         }
-        self.profile.improves && self.improve_a_city(Improve::Everything)
+        self.profile.improves
+            && (self.improve_a_city(Improve::Everything) || self.research_an_upgrade())
+    }
+
+    /// Research the next upgrade at a finished granary, lumber mill or
+    /// smelter (oldest first) if it can be paid for. One piece of research
+    /// at a time.
+    fn research_an_upgrade(&mut self) -> bool {
+        let researching = self.own_buildings().any(|b| {
+            b.queue
+                .iter()
+                .any(|(kind, _)| matches!(kind, QueueKind::Research(_)))
+        });
+        if researching {
+            return false;
+        }
+        let tree = &self.rules.data.tech_tree;
+        let researched = &self.state.researched_techs;
+        let discount = tree.research_discount(researched);
+        let places: Vec<&'a BuildingView> = self
+            .own_buildings()
+            .filter(|b| !b.under_construction && !b.queue_full)
+            .filter(|b| {
+                self.def(b.building_type)
+                    .is_some_and(|def| def.researches && def.boost.is_some())
+            })
+            .collect();
+        for place in places {
+            for tech in tree.offered_at(place.building_type, researched) {
+                if !tree.can_research(&tech.id, &self.state.current_age.0, researched) {
+                    continue;
+                }
+                let Some((cost, _)) = tree.research_price(&tech.id, discount) else {
+                    continue;
+                };
+                if self.budget.subtract(&cost) {
+                    self.commands.push(GameCommand::ResearchTech {
+                        building: place.id,
+                        tech_id: TechId::new(tech.id.clone()),
+                    });
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// The town center whose city contains grid position (x, z), if it is in
@@ -1366,15 +1412,7 @@ mod tests {
     impl Table {
         fn new() -> Self {
             let map = GameMap::generate(MapKind::Open, 1, 64);
-            let territory = Territory::compute(
-                map.half(),
-                &[Claim {
-                    id: 1,
-                    owner: ME,
-                    x: 0.0,
-                    z: 0.0,
-                }],
-            );
+            let territory = Territory::compute(map.half(), &[Claim::new(1, ME, 0.0, 0.0)]);
             let mut state = PlayerState::new(ME);
             state.resources = ResourceBundle::new(0, 0, 0);
             state.population_cap = 10;

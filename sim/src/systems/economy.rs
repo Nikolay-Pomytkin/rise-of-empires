@@ -143,10 +143,12 @@ pub fn free_slot(used: Option<&Vec<u32>>, slots: u32) -> Option<u32> {
 // Systems
 // -----------------------------------------------------------------------------
 
-/// Recompute borders when the set of finished town centers changes.
+/// Recompute borders when the set of finished town centers, or how far
+/// their owners' borders reach, changes.
 pub fn territory_system(
     mut territory: ResMut<TerritoryMap>,
     map: Res<WorldMap>,
+    modifiers: Res<PlayerModifiers>,
     town_centers: Query<
         (&SimEntity, &Owner, &SimPosition),
         (With<TownCenter>, Without<UnderConstruction>),
@@ -155,10 +157,8 @@ pub fn territory_system(
     let mut claims: Vec<Claim> = town_centers
         .iter()
         .map(|(entity, owner, pos)| Claim {
-            id: entity.id.0,
-            owner: owner.player_id,
-            x: pos.x,
-            z: pos.z,
+            radius: modifiers.get(owner.player_id).border_radius(),
+            ..Claim::new(entity.id.0, owner.player_id, pos.x, pos.z)
         })
         .collect();
     claims.sort_by_key(|claim| claim.id);
@@ -408,7 +408,7 @@ pub fn work_system(
             *working.entry(building).or_default() += 1;
         }
     }
-    let boosts = city_boosts(&territory.0, &game_data, &buildings);
+    let boosts = city_boosts(&territory.0, &game_data, &modifiers, &buildings);
 
     // Storage, from finished buildings. Sums, so query order does not matter.
     let mut storage: BTreeMap<u8, shared::ResourceBundle> = BTreeMap::new();
@@ -418,6 +418,16 @@ pub fn work_system(
                 .entry(owner.player_id.0)
                 .or_default()
                 .add(&def.storage);
+        }
+    }
+    // Plus what each player has researched.
+    for &id in sim_world.players.keys() {
+        let extra = modifiers.get(PlayerId(id)).storage_bonus;
+        if extra > 0 {
+            storage
+                .entry(id)
+                .or_default()
+                .add(&shared::ResourceBundle::new(extra, extra, extra));
         }
     }
     // Income in thousandths per tick, by player and resource.
@@ -476,10 +486,12 @@ pub fn work_system(
 }
 
 /// The boost each city gives each resource, keyed by (town center id,
-/// resource): the largest boost among its finished buildings.
+/// resource): the largest boost among its finished buildings, raised by
+/// what their owner has researched.
 fn city_boosts(
     territory: &Territory,
     game_data: &GameData,
+    modifiers: &PlayerModifiers,
     buildings: &Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
 ) -> BTreeMap<(u64, u8), u32> {
     let mut boosts = BTreeMap::new();
@@ -492,8 +504,10 @@ fn city_boosts(
             continue;
         };
         if let Some(city) = territory.city_at(owner.player_id, pos.x, pos.z) {
+            let percent =
+                boost.percent + modifiers.get(owner.player_id).boost_bonus(boost.resource);
             let entry = boosts.entry((city.id, boost.resource as u8)).or_insert(0);
-            *entry = (*entry).max(boost.percent);
+            *entry = (*entry).max(percent);
         }
     }
     boosts

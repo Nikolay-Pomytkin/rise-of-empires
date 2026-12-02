@@ -30,7 +30,8 @@ pub struct BuildingDef {
     /// Units the building trains.
     #[serde(default)]
     pub trains: Vec<UnitType>,
-    /// Whether technologies and ages are researched here.
+    /// Whether technologies (and, at a library, ages) are researched here;
+    /// each technology names its building (`techs.roe`).
     #[serde(default)]
     pub researches: bool,
     /// Citizens work here to produce a resource.

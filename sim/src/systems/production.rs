@@ -9,7 +9,7 @@ use shared::{
 
 use crate::{
     components::*,
-    data::{GameData, PlayerModifiers, UnitDef},
+    data::{GameData, PlayerModifiers, TechEffect, UnitDef},
     world::{EntityIdGenerator, SimWorld, WorldMap},
 };
 
@@ -123,6 +123,13 @@ pub fn production_system(
                 (state.population_cap + age.population_cap).saturating_sub(before);
             state.current_age = AgeId::new(&id);
         } else if !state.researched_techs.contains(&id) {
+            if let Some(tech) = game_data.tech_tree.get_tech(&id) {
+                for effect in &tech.effects {
+                    if let TechEffect::PopulationCapBonus { amount } = effect {
+                        state.population_cap += amount;
+                    }
+                }
+            }
             state.researched_techs.push(id);
             modifiers.recalculate(player_id, &state.researched_techs, &game_data.tech_tree);
         }

@@ -6,13 +6,13 @@ use std::collections::HashMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind, RallyPoint,
-    ResourceType, UnitType,
+    check_site, BuildingType, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind,
+    RallyPoint, ResourceType, UnitType,
 };
 
 use crate::{
     components::*,
-    data::GameData,
+    data::{GameData, Modifiers},
     systems::{
         assign_build, formation_spots, free_slot, occupied_slots, spawn_building, work_spot,
         TerritoryMap,
@@ -233,6 +233,28 @@ pub fn process_commands(
                     }))
                     .collect();
                 occupants.extend(laid_this_tick.iter().copied());
+                if building_type == BuildingType::TownCenter {
+                    // Founded and unfinished town centers count against the
+                    // city limit.
+                    let towns = occupants
+                        .iter()
+                        .filter(|o| {
+                            o.owner == Some(player)
+                                && o.kind == OccupantKind::Building(BuildingType::TownCenter)
+                        })
+                        .count() as u32;
+                    let limit = sim_world.get_player(player).map_or(0, |state| {
+                        Modifiers::from_techs(&state.researched_techs, &game_data.tech_tree)
+                            .city_limit()
+                    });
+                    if towns >= limit {
+                        bevy_log::debug!(
+                            "player {} is at its city limit ({limit}); no town center",
+                            player.0
+                        );
+                        continue;
+                    }
+                }
                 if let Err(problem) = check_site(
                     &map.0,
                     &territory.0,
@@ -452,7 +474,9 @@ fn queue_unit(
     }
 }
 
-/// Queue a technology, or the next age, at a finished library.
+/// Queue a technology, or the next age, at the finished building it is
+/// researched at (ages and the library lines at a library, a granary's
+/// upgrades at a granary), at the player's discounted price.
 fn research(
     sim_world: &mut SimWorld,
     game_data: &GameData,
@@ -475,29 +499,34 @@ fn research(
         return;
     }
     let tree = &game_data.tech_tree;
-    let item = if let Some(age) = tree.get_age(id) {
+    if let Some(age) = tree.get_age(id) {
         let current = tree.get_age(&state.current_age.0).map_or(0, |a| a.order);
         if age.order != current + 1 {
             return;
         }
-        ProductionItem::research(id, age.cost.clone().into(), age.advance_time_ticks)
-    } else if let Some(tech) = tree.get_tech(id) {
-        if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {
-            return;
-        }
-        ProductionItem::research(id, tech.cost.clone().into(), tech.research_time_ticks)
-    } else {
+    } else if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {
+        return;
+    }
+    let (Some(place), Some((cost, ticks))) = (
+        tree.researched_at(id),
+        tree.research_price(id, tree.research_discount(&state.researched_techs)),
+    ) else {
         return;
     };
+    let item = ProductionItem::research(id, cost, ticks);
 
-    for (entity, owner, _, _, queue, site, researcher, _) in buildings.iter_mut() {
+    for (entity, owner, building, _, queue, site, researcher, _) in buildings.iter_mut() {
         if entity.id != building_id {
             continue;
         }
         let Some(mut queue) = queue else {
             return;
         };
-        if owner.player_id != player || site.is_some() || researcher.is_none() || !queue.can_queue()
+        if owner.player_id != player
+            || site.is_some()
+            || researcher.is_none()
+            || building.building_type != place
+            || !queue.can_queue()
         {
             return;
         }

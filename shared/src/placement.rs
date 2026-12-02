@@ -362,15 +362,7 @@ mod tests {
 
     /// Borders around (x, z) for player 1.
     fn borders(map: &GameMap, x: f32, z: f32) -> Territory {
-        Territory::compute(
-            map.half(),
-            &[Claim {
-                id: 1,
-                owner: ME,
-                x,
-                z,
-            }],
-        )
+        Territory::compute(map.half(), &[Claim::new(1, ME, x, z)])
     }
 
     fn resource(x: f32, z: f32, resource: ResourceType) -> Occupant {
@@ -431,12 +423,7 @@ mod tests {
             &[sx, sx + 14, sx + 28, sx - 14]
                 .iter()
                 .enumerate()
-                .map(|(i, &cx)| Claim {
-                    id: i as u64,
-                    owner: ME,
-                    x: cx as f32,
-                    z: sz as f32,
-                })
+                .map(|(i, &cx)| Claim::new(i as u64, ME, cx as f32, sz as f32))
                 .collect::<Vec<_>>(),
         );
         assert_eq!(check_tile(&map, &land, ME, &barracks, sx, sz, &[]), Ok(()));
@@ -640,20 +627,7 @@ mod tests {
         let map = GameMap::generate(MapKind::Open, 1, 60);
         let land = Territory::compute(
             map.half(),
-            &[
-                Claim {
-                    id: 1,
-                    owner: ME,
-                    x: 0.0,
-                    z: 0.0,
-                },
-                Claim {
-                    id: 2,
-                    owner: ME,
-                    x: 20.0,
-                    z: 0.0,
-                },
-            ],
+            &[Claim::new(1, ME, 0.0, 0.0), Claim::new(2, ME, 20.0, 0.0)],
         );
         let mut farm = def(BuildingType::Farm, 2, Placement::Anywhere);
         farm.city_only = true;

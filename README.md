@@ -94,13 +94,19 @@ Citizens build everything and work in what they build:
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
-- **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
-- **Population cap:** 30 in the first age, and 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`).
+- **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). The card offers each line's next level; locked levels say what they need.
+  - **Military:** the population cap rises by 10, 15 and 20, and units train faster.
+  - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
+  - **Commerce:** store 200, 300 and 500 more of each resource.
+  - **Science:** all research, ages included, costs and takes 10% less per level.
+  - Also Masonry (faster construction) and Better Tools (+10% from every worker), from the Feudal Age.
+- **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research.
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
-- **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
+- **Borders:** each town center claims the land within 14 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second.
+- **City limit:** at most 3 town centers (founded or finished), and one more for each level of Civic research.
 - **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
-- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource.
-- **Storage:** each town center stores 500 of each resource. Whatever workers produce past the limit is lost. Refunds are always paid in full.
+- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource, and researches three upgrades that raise that bonus to 50%, 100% and 150% (the second needs the Feudal Age, the third the Castle Age). An upgrade researched at one granary counts for every granary you have, so each city still needs its own.
+- **Storage:** each town center stores 500 of each resource, plus Commerce research. Whatever workers produce past the limit is lost. Refunds are always paid in full.
 - **Resource bar** (top left): each resource's stock, its limit, and what your workers produce per minute. It turns red when full. Hover an icon for its name and details.
 - **Empires panel** (top right): every empire's score. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
@@ -167,7 +173,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. Its only source of chance is a generator of its own, seeded from the match seed and its player id.
 
-Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of; a hard opponent founds more cities (up to three town centers) once its army is at strength. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of, and research the upgrades there once nothing else is wanted; a hard opponent founds more cities (up to three town centers) once its army is at strength. No level gets free resources.
 
 Opponents at one level do not play alike. Each has a temperament, drawn from the match seed and its player id and kept within what its level means: how quickly and how steadily it decides, one citizen more or not, a somewhat larger or smaller army, its own split of the workforce between food, wood and stone, whether it raises its barracks early, founds its next city before its army is complete, or improves its city before training its army. It also sends some citizens to the second most needed job on a whim, and pauses for a different while after each purchase. The opening minute still looks alike, since everyone starts with the same base and is held back by the same food; after that their scores pull apart. Every match starts from a new seed, so the map and the opponents' temperaments differ from one match to the next; the debug overlay shows the seed.
 
@@ -188,11 +194,10 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 
 ### Technologies
 
-Edit `assets/data/techs.roe`. Effects go through the modifier system.
+Edit `assets/data/techs.roe`. Each technology names the building it is researched at (`researched_at`, a library by default) and may belong to a `line`, a ladder of levels each needing the one before. Effects are summed per player by `Modifiers::from_techs` (`sim/src/data/game_data.rs`); the client uses the same function for its prices and tooltips.
 
 ## Limits
 
-- Building construction and tech research commands are accepted and not yet applied
 - Empire bonuses chosen in the menu are not yet applied to the sim skirmish
 - Save writes a snapshot file. Loading that file does not restore `SimRuntime`
 - Pathfinding is direct steering
