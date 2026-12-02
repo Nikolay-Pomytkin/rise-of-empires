@@ -17,6 +17,24 @@ impl ResourceType {
     /// All resource types for iteration
     pub const ALL: [ResourceType; 3] =
         [ResourceType::Food, ResourceType::Wood, ResourceType::Stone];
+
+    /// Side of one of its nodes' square footprint, in tiles: a tree takes
+    /// one, a mountain peak two.
+    pub fn footprint(self) -> u32 {
+        match self {
+            ResourceType::Stone => 2,
+            ResourceType::Food | ResourceType::Wood => 1,
+        }
+    }
+
+    /// Half the side of the solid part of a node, which units walk around,
+    /// in tiles. Less than its footprint: workers stand close beside it.
+    pub fn solid_half(self) -> f32 {
+        match self {
+            ResourceType::Stone => 0.85,
+            ResourceType::Food | ResourceType::Wood => 0.3,
+        }
+    }
 }
 
 /// A bundle of resources (used for costs, storage, etc.)

@@ -10,6 +10,7 @@ import random
 
 from kit import (
     box,
+    crag,
     cylinder,
     empty,
     lumpy,
@@ -335,6 +336,64 @@ def stone_quarry():
             (rng.uniform(-0.5, 0.5), rng.uniform(-0.6, -0.2), 0.08),
             m["cut_stone"],
             rot=(0, 0, rng.uniform(0, math.pi)),
+        )
+
+
+# One mountain peak per variant: (x, y, base radius, height, profile, lean,
+# snow line) per crag. Each peak fills a 2x2-tile diamond (|x|, |y| <= 1) with
+# no ground patch, so neighbouring peaks overlap into one range. The camera
+# looks from -X/-Y: screen left is (-x, +y), screen right (+x, -y).
+_MOUNTAIN_CORNERS = [
+    # Low rocky feet that fill the diamond's corners.
+    (-0.52, -0.52, 0.55, 0.42, 0.55, (0.0, 0.0), 1.0),
+    (-0.64, 0.62, 0.48, 0.8, 0.7, (0.0, 0.0), 1.0),
+    (0.62, -0.64, 0.48, 0.75, 0.7, (0.0, 0.0), 1.0),
+    (0.58, 0.58, 0.5, 1.2, 0.8, (0.0, 0.0), 1.0),
+]
+_MOUNTAINS = {
+    # Tall: one steep spire with a snow cap.
+    0: [
+        (0.05, 0.05, 0.95, 3.7, 1.15, (-0.1, 0.04), 0.62),
+        (-0.42, 0.5, 0.58, 1.8, 1.0, (-0.05, 0.05), 1.0),
+        (0.5, -0.42, 0.55, 1.55, 1.0, (0.05, -0.05), 1.0),
+    ],
+    # Broad: a heavy rounded massif with high shoulders and a pale top.
+    1: [
+        (0.0, 0.0, 1.1, 3.1, 0.75, (0.03, 0.03), 0.74),
+        (-0.45, 0.45, 0.72, 2.2, 0.8, (-0.08, 0.08), 0.92),
+        (0.45, -0.45, 0.72, 2.0, 0.8, (0.08, -0.08), 1.0),
+    ],
+    # Double-topped: two summits side by side with a saddle between.
+    2: [
+        (-0.3, 0.3, 0.82, 3.4, 1.05, (-0.14, 0.14), 0.66),
+        (0.35, -0.3, 0.78, 2.95, 1.05, (0.16, -0.12), 0.7),
+        (0.05, 0.05, 0.75, 2.1, 0.9, (0.0, 0.0), 1.0),
+    ],
+}
+
+
+def mountain(variant):
+    mats = (
+        paint("peak_stone", (0.4, 0.41, 0.43), (0.26, 0.27, 0.3), scale=5),
+        paint("peak_slate", (0.32, 0.36, 0.44), (0.2, 0.23, 0.3), scale=5),
+        paint("peak_crevice", (0.11, 0.11, 0.14), (0.06, 0.06, 0.08), scale=5),
+        paint("peak_snow", (0.95, 0.96, 0.98), (0.78, 0.83, 0.92), scale=4),
+    )
+    crags = _MOUNTAINS[variant] + _MOUNTAIN_CORNERS
+    for i, (x, y, r, h, profile, lean, snow) in enumerate(crags):
+        big = h > 1.5
+        crag(
+            r,
+            h,
+            (x, y, 0),
+            mats,
+            seed=200 + variant * 20 + i,
+            sides=11 if big else 7,
+            rings=7 if big else 3,
+            profile=profile,
+            lean=lean,
+            snow=snow,
+            gullies=4 if big else 1,
         )
 
 

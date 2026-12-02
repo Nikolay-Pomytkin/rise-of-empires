@@ -36,7 +36,7 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
                     runtime.building_def(b)?.footprint,
                     OccupantKind::Building(b),
                 ),
-                EntityType::ResourceNode(r) => (1, OccupantKind::Resource(r)),
+                EntityType::ResourceNode(r) => (r.footprint(), OccupantKind::Resource(r)),
                 EntityType::Unit(_) => return None,
             };
             Some(Occupant {

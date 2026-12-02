@@ -423,7 +423,8 @@ fn hash_sees_state_the_snapshot_does_not_render() {
         let citizen = layout.citizens[0];
         runtime.capture_snapshot();
         let start = position_of(runtime.get_snapshot().unwrap(), citizen);
-        runtime.enqueue_commands(vec![move_to(1, citizen, start[0] + distance, start[2])]);
+        // West, over open ground (the start's mountain is to the east).
+        runtime.enqueue_commands(vec![move_to(1, citizen, start[0] - distance, start[2])]);
         for _ in 0..5 {
             runtime.step();
         }

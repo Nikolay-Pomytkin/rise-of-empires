@@ -450,7 +450,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Smelter) => "Smelter",
         EntityType::ResourceNode(ResourceType::Food) => "Food",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
-        EntityType::ResourceNode(ResourceType::Stone) => "Stone Deposit",
+        EntityType::ResourceNode(ResourceType::Stone) => "Mountain",
     }
 }
 

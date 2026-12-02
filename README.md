@@ -79,7 +79,7 @@ Matches are played on a generated 513 × 513 tile map, chosen on the match setti
 - **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
 - **North–South**: the same, split by a channel running across the screen.
 
-Units walk on land only and find their way around buildings and lakes, but there are no boats yet: a unit ordered across the sea stops at the shore.
+The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Units walk on land only and find their way around buildings, trees, mountains and lakes (they cross farms). There are no boats yet: a unit ordered across the sea walks to the nearest shore and stops.
 
 ### Economy
 
@@ -89,8 +89,9 @@ Citizens build everything and work in what they build:
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
   - **Farm** (in a city, at most 6 per city, paid in wood): food, 2 workers.
-  - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 6 free trees within 6 tiles, one woodcutter per tree, and each woodcutter adds 24 wood a minute. The trees it would claim turn red while you place it; select a workplace to see its workers over its capacity above it.
-  - **Mine** (next to a stone deposit, one per deposit): stone, 5 workers.
+  - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
+  - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
+  - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.

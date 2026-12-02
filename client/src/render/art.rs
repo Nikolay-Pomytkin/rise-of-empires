@@ -205,10 +205,12 @@ impl ArtAssets {
             }
         }
         const TREES: [&str; 3] = ["tree_0", "tree_1", "tree_2"];
+        // Peaks of a mountain; neighbours differ, so a range reads as one.
+        const PEAKS: [&str; 3] = ["mountain_0", "mountain_1", "mountain_2"];
         let name = match kind {
             EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => TREES[(id.0 % 3) as usize],
-            EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
+            EntityType::ResourceNode(ResourceType::Stone) => PEAKS[(id.0 % 3) as usize],
             // Food comes from farms; there are no food nodes on the map.
             EntityType::ResourceNode(ResourceType::Food) => return None,
             EntityType::Unit(_) => return None,
@@ -234,7 +236,7 @@ impl ArtAssets {
             EntityType::Unit(_) => return None,
             EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => "tree",
-            EntityType::ResourceNode(ResourceType::Stone) => "stone_quarry",
+            EntityType::ResourceNode(ResourceType::Stone) => "mountain",
             EntityType::ResourceNode(ResourceType::Food) => return None,
         };
         let images = self
@@ -485,7 +487,9 @@ mod tests {
             "tree_0",
             "tree_1",
             "tree_2",
-            "stone_quarry",
+            "mountain_0",
+            "mountain_1",
+            "mountain_2",
             "selection_ring",
             "scaffold_2",
             "scaffold_3",
@@ -518,7 +522,7 @@ mod tests {
                 );
             }
         }
-        for name in ["citizen", "tree", "stone_quarry"] {
+        for name in ["citizen", "tree", "mountain"] {
             assert!(
                 manifest.portraits.contains_key(name),
                 "missing portrait {name}"

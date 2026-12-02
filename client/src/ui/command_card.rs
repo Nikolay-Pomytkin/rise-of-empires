@@ -834,15 +834,13 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
     let trees = placement.claims.len() as u32;
     let (node, worker) = match work.resource {
         shared::ResourceType::Wood => ("tree", "woodcutter"),
-        shared::ResourceType::Stone => ("deposit", "quarryman"),
+        shared::ResourceType::Stone => ("peak", "quarryman"),
         shared::ResourceType::Food => ("field", "farmer"),
     };
-    let plural = |n: u32, word: &str| {
-        if n == 1 {
-            format!("{n} {word}")
-        } else {
-            format!("{n} {word}s")
-        }
+    let plural = |n: u32, word: &str| match (n, word) {
+        (1, _) => format!("{n} {word}"),
+        (_, "quarryman") => format!("{n} quarrymen"),
+        _ => format!("{n} {word}s"),
     };
     let resource = format!("{:?}", work.resource).to_lowercase();
     Some(format!(
