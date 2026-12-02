@@ -25,7 +25,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - Faster native iteration: `cargo run -p client --features dev` (never for release or WASM)
 - Browser: `cd client && trunk serve`
 - Production WASM: `cd client && trunk build --release` → `client/dist/`
-- Website (landing page at `/`, game at `/play/`): `bash scripts/build-site.sh` → `client/dist/`. This is what Cloudflare Pages deploys.
+- Website (landing page at `/`, game at `/play/`): `bash scripts/build-site.sh` → `client/dist/`. This is what Cloudflare Pages serves.
 - Desktop release build: `cargo build -p client --profile native-release`; packaging and publishing run in `.github/workflows/release.yml` on a `v*` tag (`scripts/release.sh`).
 - Headless: `cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--map <islands|east-west|north-south|open>]`
 - Replay: `cargo run -p tools --bin replay_runner -- <replay.ron>`
@@ -34,6 +34,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 
 - `cargo test --workspace`
 - CI also runs `cargo fmt --all -- --check`, `cargo build -p client`, and `scripts/build-site.sh`, and checks the landing page and that `client/dist/play` contains the Bevy wasm artifact.
+- On a push to `main`, once all of that passes, CI deploys `client/dist` to Cloudflare Pages (the `deploy-site` job). Cloudflare builds only the previews of other branches itself; see `docs/packaging.md`.
 
 ## Best practices
 

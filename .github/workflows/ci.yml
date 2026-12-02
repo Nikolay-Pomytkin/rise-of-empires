@@ -117,3 +117,45 @@ jobs:
         with:
           name: wasm-build
           path: client/dist/
+
+  # Production. Cloudflare Pages hosts the site, but does not build `main`
+  # itself: this uploads the site that build-wasm just built and checked.
+  # Cloudflare still builds a preview of every other branch.
+  deploy-site:
+    needs: [fmt-test-native, build-wasm]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      # For wrangler.toml, and the commit Cloudflare shows beside the deploy.
+      - uses: actions/checkout@v4
+
+      # Runs finish in any order. An older commit must not replace a newer
+      # one, so only the tip of main deploys.
+      - name: Check this is still the tip of main
+        id: tip
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deployed: main has moved on to $tip, and that commit's run deploys it."
+          fi
+
+      - name: Download the built website
+        if: steps.tip.outputs.deploy == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-build
+          path: client/dist
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.tip.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy client/dist --project-name=rise-of-empires --branch=main
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}

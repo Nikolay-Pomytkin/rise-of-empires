@@ -3,7 +3,8 @@
 #   /       landing page (site/), with links to the desktop downloads
 #   /play/  the web game (Trunk + Bevy WASM)
 #
-# Used by Cloudflare Pages (scripts/cloudflare-pages-build.sh) and CI.
+# Used by CI, which deploys main, and by Cloudflare Pages for previews
+# (scripts/cloudflare-pages-build.sh).
 # Needs cargo, the wasm32-unknown-unknown target, and trunk.
 set -euo pipefail
 
