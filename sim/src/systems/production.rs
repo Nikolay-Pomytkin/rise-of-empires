@@ -112,7 +112,15 @@ pub fn production_system(
         let Some(state) = sim_world.get_player_mut(player_id) else {
             continue;
         };
-        if game_data.tech_tree.get_age(&id).is_some() {
+        if let Some(age) = game_data.tech_tree.get_age(&id) {
+            // A new age raises the cap by the difference between the ages'
+            // caps (keeping anything else that raised it).
+            let before = game_data
+                .tech_tree
+                .get_age(&state.current_age.0)
+                .map_or(0, |old| old.population_cap);
+            state.population_cap =
+                (state.population_cap + age.population_cap).saturating_sub(before);
             state.current_age = AgeId::new(&id);
         } else if !state.researched_techs.contains(&id) {
             state.researched_techs.push(id);

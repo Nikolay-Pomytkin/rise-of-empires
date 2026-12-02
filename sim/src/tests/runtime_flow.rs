@@ -65,7 +65,7 @@ fn init_steps_advance_one_tick_at_a_time() {
         .find(|player| player.id == PlayerId::PLAYER_1)
         .expect("player 1");
     assert_eq!(player.population, 3);
-    assert_eq!(player.population_cap, 10);
+    assert_eq!(player.population_cap, 30);
 
     runtime.step();
     assert_eq!(runtime.current_tick(), 1);
