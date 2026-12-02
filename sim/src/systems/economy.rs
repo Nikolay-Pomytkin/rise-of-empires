@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, Claim, Domain, EntityId, Placement, PlayerId, RallyPoint,
-    ResourceType, Territory, UnitType,
+    BuildingDef, BuildingType, Claim, Domain, EntityId, LandRegions, Placement, PlayerId,
+    RallyPoint, ResourceType, Territory, UnitType,
 };
 
 use crate::components::*;
@@ -749,5 +749,165 @@ pub fn rally_system(
             .nearest_for(domain, pos.0 - reach, pos.1 - reach, 4)
             .unwrap_or(at);
         commands.entity(entity).insert(MoveTarget::new(x, z));
+    }
+}
+
+/// Seconds a citizen stands idle before it goes to work by itself.
+pub const FIND_WORK_AFTER_SECONDS: u32 = 15;
+
+/// Somewhere a citizen could go to work: a site under construction, or a
+/// finished workplace for citizens.
+struct Opening<'a> {
+    id: EntityId,
+    owner: PlayerId,
+    pos: (f32, f32),
+    def: &'a BuildingDef,
+    /// The workplace, for a finished one (`None`: a site to build).
+    workplace: Option<&'a Workplace>,
+}
+
+/// Citizens who have stood idle for [`FIND_WORK_AFTER_SECONDS`] go to work
+/// at the nearest of their owner's buildings that can use them: a site under
+/// construction, or a farm, lumber camp or mine with a free place. If there
+/// is none, they look again every second. A citizen that can't cross water
+/// only looks on its own stretch of land.
+#[allow(clippy::type_complexity)]
+pub fn find_work_system(
+    sim_world: Res<SimWorld>,
+    tick: Res<TickScheduler>,
+    game_data: Res<GameData>,
+    map: Res<WorldMap>,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<(u64, LandRegions)>>,
+    mut citizens: Query<(
+        &SimEntity,
+        &Owner,
+        &SimPosition,
+        &mut CitizenTask,
+        &mut IdleTicks,
+        Option<&Mobility>,
+        Has<MoveTarget>,
+    )>,
+    buildings: Query<(
+        &SimEntity,
+        &Owner,
+        &Building,
+        &SimPosition,
+        Has<UnderConstruction>,
+        Option<&Workplace>,
+    )>,
+    nodes: Query<(&SimPosition, &ResourceNode)>,
+) {
+    let rate = tick.tick_rate.max(1);
+    let after = FIND_WORK_AFTER_SECONDS * rate;
+    let mut due: Vec<(EntityId, PlayerId, (f32, f32), Domain)> = Vec::new();
+    for (sim_entity, owner, pos, task, mut idle, mobility, moving) in citizens.iter_mut() {
+        let standing = task.task == Task::Idle && !moving;
+        let ticks = if standing {
+            idle.0.saturating_add(1)
+        } else {
+            0
+        };
+        if idle.0 != ticks {
+            idle.0 = ticks;
+        }
+        // Once it has stood idle long enough, then once a second.
+        if ticks >= after && (ticks - after) % rate == 0 {
+            let domain = mobility.map_or(Domain::Land, |m| m.0);
+            due.push((sim_entity.id, owner.player_id, (pos.x, pos.z), domain));
+        }
+    }
+    if due.is_empty() {
+        return;
+    }
+    due.sort_by_key(|(id, ..)| *id);
+
+    let digest = map.0.digest();
+    if regions.as_ref().is_none_or(|(d, _)| *d != digest) {
+        *regions = Some((digest, map.0.land_regions()));
+    }
+    let Some((_, regions)) = regions.as_ref() else {
+        return;
+    };
+    let mut openings: Vec<Opening> = buildings
+        .iter()
+        .filter_map(|(sim_entity, owner, building, pos, site, workplace)| {
+            let def = game_data.building_defs.for_type(building.building_type)?;
+            let workplace = if site {
+                None
+            } else {
+                // Only workplaces for citizens (not a university).
+                Some(
+                    workplace
+                        .filter(|_| def.work.is_some_and(|w| w.workers == UnitType::Citizen))?,
+                )
+            };
+            Some(Opening {
+                id: sim_entity.id,
+                owner: owner.player_id,
+                pos: (pos.x, pos.z),
+                def,
+                workplace,
+            })
+        })
+        .collect();
+    openings.sort_by_key(|opening| opening.id);
+    let mut used = occupied_slots(citizens.iter().map(|(_, _, _, task, ..)| task));
+    let node_list: Vec<(f32, f32, ResourceType)> = nodes
+        .iter()
+        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
+        .collect();
+
+    for (id, player, at, domain) in due {
+        // Without a way across water, only buildings on the same land.
+        let home = match domain {
+            Domain::Land => regions.at(at.0, at.1),
+            Domain::Amphibious | Domain::Sea => None,
+        };
+        let nearest = openings
+            .iter()
+            .filter(|o| o.owner == player)
+            .filter(|o| home.is_none_or(|home| regions.at(o.pos.0, o.pos.1) == Some(home)))
+            .filter_map(|o| {
+                let slot = match o.workplace {
+                    None => None,
+                    Some(workplace) => Some(free_slot(used.get(&o.id), workplace.slots)?),
+                };
+                Some((shared::distance(at.0, at.1, o.pos.0, o.pos.1), o, slot))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
+        let Some((_, opening, slot)) = nearest else {
+            continue;
+        };
+        let Some(Ok((.., mut task, mut idle, _, _))) = sim_world
+            .get_bevy_entity(id)
+            .map(|entity| citizens.get_mut(entity))
+        else {
+            continue;
+        };
+        idle.0 = 0;
+        match (opening.workplace, slot) {
+            (Some(workplace), Some(slot)) => {
+                used.entry(opening.id).or_default().push(slot);
+                let work_nodes = workplace.work_nodes(&node_list);
+                let (goal, facing) = work_spot(opening.def, opening.pos, slot, &work_nodes, &map);
+                *task = CitizenTask {
+                    task: Task::Work {
+                        building: opening.id,
+                        slot,
+                    },
+                    goal,
+                    facing,
+                    arrived: false,
+                };
+            }
+            _ => assign_build(
+                &mut task,
+                opening.id,
+                opening.pos,
+                opening.def.footprint,
+                at,
+            ),
+        }
     }
 }

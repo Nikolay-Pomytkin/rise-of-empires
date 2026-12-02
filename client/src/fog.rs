@@ -5,6 +5,14 @@
 //! comes from the player's own units and buildings. Tiles stay explored once
 //! seen.
 //!
+//! The texture has one texel per tile, filtered linearly, so its edges are
+//! only as smooth as the values in it: a tile that is simply on or off draws a
+//! staircase, and a value that curves with distance draws ripples a tile
+//! apart. So every edge fades linearly with distance over a few tiles, which
+//! the filtering reproduces: sight around its radius, and your own territory
+//! inside its border. A tile remembers how far it was ever seen rather than
+//! just whether it was, so what has been explored keeps the same soft edge.
+//!
 //! The fog is presentation, like the rest of the client: every client runs the
 //! whole deterministic sim, so the fog only decides what this player is shown.
 //! It never feeds back into the sim. It updates once per sim tick, from the
@@ -27,6 +35,46 @@ use crate::session::SimSession;
 
 /// Fog darkness over explored tiles that nothing currently sees.
 const EXPLORED_SHADE: f32 = 0.5;
+
+/// Width of the fade at an edge of the fog, in tiles. It is centred on the
+/// edge (a sight radius, a border), so what counts as in sight or explored
+/// is unchanged.
+const FADE: f32 = 3.0;
+
+/// How clear the fog is `inside` tiles inside an edge (negative: outside):
+/// 0.5 on the edge, rising linearly to 1 half a [`FADE`] in.
+fn fade(inside: f32) -> f32 {
+    (inside / FADE + 0.5).clamp(0.0, 1.0)
+}
+
+/// How much of a tile is in sight of a viewer `distance` tiles away that
+/// sees `radius` tiles.
+fn sight_amount(radius: f32, distance: f32) -> f32 {
+    fade(radius - distance)
+}
+
+/// How far grid point `p` is inside `player`'s territory, in tiles (negative
+/// outside), measured the way borders are decided: inside one of the
+/// player's claims, and not where another player's claim that also reaches
+/// it is nearer. Linear in distance, so it fades smoothly.
+fn inside_territory(claims: &[shared::Claim], player: PlayerId, p: Vec2) -> f32 {
+    let mut best = f32::NEG_INFINITY;
+    for own in claims.iter().filter(|c| c.owner == player) {
+        let at = Vec2::new(own.x, own.z);
+        let d = p.distance(at);
+        let mut inside = own.radius - d;
+        for other in claims.iter().filter(|c| c.owner != player) {
+            let there = Vec2::new(other.x, other.z);
+            let e = p.distance(there);
+            // Distance to the line half way between the two claims,
+            // positive on our side; and how far outside the other's reach.
+            let half_way = (e * e - d * d) / (2.0 * at.distance(there).max(1e-3));
+            inside = inside.min(half_way.max(e - other.radius));
+        }
+        best = best.max(inside);
+    }
+    best
+}
 
 pub struct FogPlugin;
 
@@ -59,7 +107,9 @@ pub struct FogLayer;
 pub struct FogOfWar {
     half: i32,
     side: usize,
-    explored: Vec<bool>,
+    /// How far each tile has ever been seen, 0..=1: explored from 0.5, and
+    /// softer values around the edges of what was seen.
+    explored: Vec<f32>,
     /// How much each tile is in sight this tick, 0..=1 (soft at the edges).
     sight: Vec<f32>,
     /// Tiles touched by the last update, as (min col, min row, max col, max
@@ -83,7 +133,7 @@ impl FogOfWar {
         Self {
             half,
             side,
-            explored: vec![false; side * side],
+            explored: vec![0.0; side * side],
             sight: vec![0.0; side * side],
             stamped: None,
             last_tick: None,
@@ -115,7 +165,7 @@ impl FogOfWar {
         }
         match self.index(x, z) {
             Some(i) if self.sight[i] >= 0.5 => Knowledge::InSight,
-            Some(i) if self.explored[i] => Knowledge::Explored,
+            Some(i) if self.explored[i] >= 0.5 => Knowledge::Explored,
             _ => Knowledge::Unexplored,
         }
     }
@@ -143,20 +193,31 @@ impl FogOfWar {
     }
 
     /// Mark everything inside `player`'s borders explored: you know your own
-    /// land. Returns true if anything changed. Cheap when the borders haven't
-    /// changed since the last call.
+    /// land. Its edge fades out like the edge of sight. Returns true if
+    /// anything changed. Cheap when the borders haven't changed since the last
+    /// call.
     fn explore_territory(&mut self, territory: &shared::Territory, player: PlayerId) -> bool {
         if territory.claims() == self.explored_claims.as_slice() {
             return false;
         }
         self.explored_claims = territory.claims().to_vec();
+        let claims = territory.claims();
         let mut changed = false;
-        for z in -self.half..=self.half {
-            for x in -self.half..=self.half {
-                if territory.owner(x, z) == Some(player) {
+        for own in claims.iter().filter(|c| c.owner == player) {
+            let reach = (own.radius + FADE / 2.0).ceil() as i32 + 1;
+            let (cx, cz) = (own.x.round() as i32, own.z.round() as i32);
+            for z in (cz - reach).max(-self.half)..=(cz + reach).min(self.half) {
+                for x in (cx - reach).max(-self.half)..=(cx + reach).min(self.half) {
+                    let amount = fade(inside_territory(
+                        claims,
+                        player,
+                        Vec2::new(x as f32, z as f32),
+                    ));
                     let i = self.index(x, z).expect("on the map");
-                    changed |= !self.explored[i];
-                    self.explored[i] = true;
+                    if amount > self.explored[i] {
+                        self.explored[i] = amount;
+                        changed = true;
+                    }
                 }
             }
         }
@@ -168,11 +229,9 @@ impl FogOfWar {
         if self.reveal_all {
             return 0.0;
         }
-        let base = if self.explored[index] {
-            EXPLORED_SHADE
-        } else {
-            1.0
-        };
+        // Black where never seen, dimmed where explored, clear in sight,
+        // with the in-between values blending across the edges.
+        let base = 1.0 - self.explored[index] * (1.0 - EXPLORED_SHADE);
         base * (1.0 - self.sight[index])
     }
 
@@ -187,7 +246,7 @@ impl FogOfWar {
         let max = self.side as i32 - 1;
         let mut area: Option<(usize, usize, usize, usize)> = None;
         for &(at, radius) in viewers {
-            let reach = radius.ceil() as i32 + 1;
+            let reach = (radius + FADE / 2.0).ceil() as i32 + 1;
             let (cx, cz) = (
                 at.x.round() as i32 + self.half,
                 at.y.round() as i32 + self.half,
@@ -197,16 +256,13 @@ impl FogOfWar {
             for row in r0..=r1 {
                 for col in c0..=c1 {
                     let tile = Vec2::new((col - self.half) as f32, (row - self.half) as f32);
-                    // Soft edge: fully seen within the radius, fading over a tile.
-                    let amount = (radius - tile.distance(at) + 0.5).clamp(0.0, 1.0);
+                    let amount = sight_amount(radius, tile.distance(at));
                     if amount <= 0.0 {
                         continue;
                     }
                     let i = row as usize * self.side + col as usize;
                     self.sight[i] = self.sight[i].max(amount);
-                    if amount >= 0.5 {
-                        self.explored[i] = true;
-                    }
+                    self.explored[i] = self.explored[i].max(amount);
                 }
             }
             let rect = (c0 as usize, r0 as usize, c1 as usize, r1 as usize);
@@ -441,6 +497,107 @@ mod tests {
 
         fog.reveal_all = true;
         assert!(fog.shows_border(me, rival, -14.0, -14.0));
+    }
+
+    /// Fog opacity along the +x axis from the centre, one value per tile.
+    fn shades_along_x(fog: &FogOfWar, to: i32) -> Vec<f32> {
+        (0..=to)
+            .map(|x| fog.shade(fog.index(x, 0).unwrap()))
+            .collect()
+    }
+
+    /// How many values are part way between `low` and `high`: the width of
+    /// a gradient, in tiles.
+    fn in_between(values: &[f32], low: f32, high: f32) -> usize {
+        values.iter().filter(|&&v| v > low && v < high).count()
+    }
+
+    #[test]
+    fn sight_fades_out_over_a_few_tiles_around_its_radius() {
+        let mut fog = fog(32);
+        fog.restamp(&[(Vec2::new(0.0, 0.0), 8.0)]);
+        // In sight up to the radius, as before; out of it just beyond.
+        assert_eq!(fog.tile(8, 0), Knowledge::InSight);
+        assert_eq!(fog.tile(9, 0), Knowledge::Unexplored);
+        let shades = shades_along_x(&fog, 16);
+        // Clear in the middle, black well outside, and a gradient between.
+        assert_eq!(shades[0], 0.0);
+        assert_eq!(shades[12], 1.0);
+        assert!(shades.windows(2).all(|w| w[0] <= w[1]), "{shades:?}");
+        assert!(in_between(&shades, 0.02, 0.98) >= 2, "{shades:?}");
+    }
+
+    #[test]
+    fn explored_memory_keeps_the_soft_edge() {
+        let mut fog = fog(32);
+        fog.restamp(&[(Vec2::new(0.0, 0.0), 8.0)]);
+        fog.restamp(&[]);
+        let shades = shades_along_x(&fog, 16);
+        assert_eq!(shades[0], EXPLORED_SHADE);
+        assert_eq!(shades[12], 1.0);
+        assert!(
+            in_between(&shades, EXPLORED_SHADE + 0.02, 0.98) >= 2,
+            "{shades:?}"
+        );
+    }
+
+    #[test]
+    fn your_own_border_fades_out_instead_of_stepping() {
+        let mut fog = fog(30);
+        let territory =
+            shared::Territory::compute(30, &[shared::Claim::new(1, PlayerId::PLAYER_1, 0.0, 0.0)]);
+        fog.explore_territory(&territory, PlayerId::PLAYER_1);
+        let shades = shades_along_x(&fog, 26);
+        assert_eq!(shades[0], EXPLORED_SHADE);
+        assert_eq!(shades[26], 1.0);
+        assert!(shades.windows(2).all(|w| w[0] <= w[1]), "{shades:?}");
+        assert!(
+            in_between(&shades, EXPLORED_SHADE + 0.02, 0.98) >= 2,
+            "{shades:?}"
+        );
+        // The same distance out in every direction, so no staircase: along a
+        // diagonal the fade lands where it does along an axis.
+        let radial = |x: i32, z: i32| {
+            let d = ((x * x + z * z) as f32).sqrt();
+            (d, fog.explored[fog.index(x, z).unwrap()])
+        };
+        let half_way = |points: Vec<(f32, f32)>| {
+            points
+                .windows(2)
+                .find(|w| w[0].1 >= 0.5 && w[1].1 < 0.5)
+                .map(|w| w[0].0 + (w[0].1 - 0.5) / (w[0].1 - w[1].1) * (w[1].0 - w[0].0))
+                .expect("an edge")
+        };
+        let axis = half_way((0..=26).map(|x| radial(x, 0)).collect());
+        let diagonal = half_way((0..=19).map(|i| radial(i, i)).collect());
+        assert!((axis - diagonal).abs() < 0.75, "{axis} {diagonal}");
+    }
+
+    #[test]
+    fn a_neighbour_s_nearer_claim_is_not_your_land() {
+        // Two town centers 24 tiles apart, each reaching 18: the land
+        // between is split half way, at x = 12.
+        let claims = [
+            shared::Claim::new(1, PlayerId::PLAYER_1, 0.0, 0.0),
+            shared::Claim::new(2, PlayerId::PLAYER_2, 24.0, 0.0),
+        ];
+        let inside = |x: f32| inside_territory(&claims, PlayerId::PLAYER_1, Vec2::new(x, 0.0));
+        assert!((inside(10.0) - 2.0).abs() < 1e-4);
+        assert!((inside(14.0) + 2.0).abs() < 1e-4);
+        // Away from the other claim, the plain border.
+        assert!((inside(-15.0) - 3.0).abs() < 1e-4);
+        // The same as the sim's territory, tile by tile.
+        let territory = shared::Territory::compute(40, &claims);
+        for x in -20..=30 {
+            for z in [-10, 0, 7] {
+                let p = Vec2::new(x as f32, z as f32);
+                let ours = territory.owner(x, z) == Some(PlayerId::PLAYER_1);
+                let margin = inside_territory(&claims, PlayerId::PLAYER_1, p);
+                if margin.abs() > 1e-3 {
+                    assert_eq!(ours, margin > 0.0, "({x}, {z}): {margin}");
+                }
+            }
+        }
     }
 
     #[test]

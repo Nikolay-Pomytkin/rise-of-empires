@@ -38,6 +38,12 @@ impl CitizenTask {
     }
 }
 
+/// How many ticks in a row a citizen has stood idle: no task, and not
+/// walking anywhere. Past [`crate::systems::FIND_WORK_AFTER_SECONDS`] it
+/// goes to work by itself (`find_work_system`).
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IdleTicks(pub u32);
+
 /// A unit just trained at a building with a rally point. `rally_system`
 /// gives it its orders and removes this the same tick.
 #[derive(Component, Clone, Copy, Debug)]

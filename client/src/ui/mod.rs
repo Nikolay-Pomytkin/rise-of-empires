@@ -105,6 +105,7 @@ impl Plugin for UiPlugin {
                     workplace_label::ui_workplace_labels,
                     ui_command_card,
                     ui_minimap,
+                    ui_bar_tab,
                     ui_connection_banner,
                     ui_debug_overlay.run_if(debug_enabled),
                 )

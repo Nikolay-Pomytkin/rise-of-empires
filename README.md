@@ -78,7 +78,8 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 
 - **WASD / arrows**: pan
 - **Mouse near a screen edge**: pan (faster the closer to the edge)
-- **Minimap** (bottom centre): click or drag to move the camera, right click to move the selection
+- **The bottom bar**: commands at the left, the minimap beside them, and the selection filling the rest. A tab on its top edge has the pause button and the match clock. The building you are placing, and why a spot is refused, show under the leader's plaque at the top centre; the plaque also shows your empire and age.
+- **Minimap**: click or drag to move the camera, right click to move the selection
 
 Matches are played on a generated 513 × 513 tile map, chosen on the match settings screen (each card previews the real map, with every start marked):
 
@@ -101,6 +102,7 @@ Citizens build everything and work in what they build:
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
+- **Idle citizens find work:** a citizen that has stood idle for 15 seconds (no job, not walking anywhere) goes to the nearest of your buildings that can use it: a site under construction, or a Farm, Lumber Camp or Mine with a free place. If there is none it looks again every second. Without a dockyard it only looks on its own stretch of land.
 - **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). Its card is a table, a row per line and a column per level, showing everything: what is done, under way, ready, short of resources, or locked (hover a cell for what it needs).
   - **Military:** the population cap rises by 10, 15 and 20, and units train faster.
   - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
@@ -121,7 +123,7 @@ Citizens build everything and work in what they build:
 - **Empires panel** (top right): every empire's score. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The fog's edges fade over a few tiles, following the circles of sight and your borders. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building
 - **Drag**: box select
@@ -137,7 +139,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each bottom panel (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
+**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each part of the bottom bar (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
 ### Headless simulation
 

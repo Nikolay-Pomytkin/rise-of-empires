@@ -280,7 +280,7 @@ pub(crate) fn spawn_unit(
 
     match def.unit_type {
         UnitType::Citizen => {
-            entity_commands.insert((Citizen, CitizenTask::idle()));
+            entity_commands.insert((Citizen, CitizenTask::idle(), IdleTicks::default()));
         }
         UnitType::Soldier => {
             entity_commands.insert(Soldier);

@@ -219,6 +219,31 @@ pub fn display_galley(
     ui.painter().layout_job(job)
 }
 
+/// [`display_galley`] on one line no wider than `max_width`, ending in "…"
+/// where it has to be cut short.
+pub fn display_galley_within(
+    ui: &egui::Ui,
+    text: &str,
+    size: f32,
+    spacing: f32,
+    color: Color32,
+    max_width: f32,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: display_font(ui.ctx(), size),
+            color,
+            extra_letter_spacing: spacing,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_width);
+    ui.painter().layout_job(job)
+}
+
 pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
