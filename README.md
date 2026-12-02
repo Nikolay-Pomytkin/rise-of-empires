@@ -78,7 +78,8 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 
 - **WASD / arrows**: pan
 - **Mouse near a screen edge**: pan (faster the closer to the edge)
-- **Minimap** (bottom centre): click or drag to move the camera, right click to move the selection
+- **The bottom bar**: commands at the left, the minimap beside them, and the selection filling the rest. A tab on its top edge has the pause button and the match clock. The building you are placing, and why a spot is refused, show under the leader's plaque at the top centre; the plaque also shows your empire and age.
+- **Minimap**: click or drag to move the camera, right click to move the selection
 
 Matches are played on a generated 513 × 513 tile map, chosen on the match settings screen (each card previews the real map, with every start marked):
 
@@ -138,7 +139,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each bottom panel (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
+**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each part of the bottom bar (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
 ### Headless simulation
 

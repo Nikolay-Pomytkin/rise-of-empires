@@ -1,8 +1,11 @@
-//! The chosen leader, in a medallion at the top centre of the screen.
+//! The chosen leader, in a medallion at the top centre of the screen, over a
+//! plaque with their name, and their empire and the age it has reached.
 //!
-//! Hovering shows the leader's empire, description and bonuses. A quick
-//! battle has no chosen leader, so the medallion shows the compass rose.
+//! Hovering shows the leader's title, empire, description and bonuses. A
+//! quick battle has no chosen leader, so the medallion shows the compass
+//! rose.
 
+use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Align2, FontId, Rect, Stroke};
@@ -10,11 +13,13 @@ use sim::EmpireData;
 
 use super::theme::{self, palette};
 use crate::game_state::GameSetupData;
+use crate::input::SelectionState;
 use crate::render::ArtAssets;
+use crate::session::SimSession;
 
 /// Portrait radius, in logical pixels.
 const RADIUS: f32 = 34.0;
-const PLAQUE: egui::Vec2 = egui::vec2(210.0, 46.0);
+const PLAQUE: egui::Vec2 = egui::vec2(250.0, 46.0);
 /// The plaque tucks this far up under the medallion.
 const OVERLAP: f32 = 8.0;
 
@@ -23,11 +28,36 @@ pub fn ui_leader_medallion(
     setup: Res<GameSetupData>,
     empire_data: Res<EmpireData>,
     art: Option<Res<ArtAssets>>,
+    session: NonSend<SimSession>,
+    selection: Res<SelectionState>,
 ) {
     let chosen = setup
         .player_setup
         .as_ref()
         .and_then(|setup| empire_data.get_leader(&setup.leader));
+    // "British Empire · Feudal Age"
+    let empire = setup
+        .player_setup
+        .as_ref()
+        .and_then(|setup| empire_data.get_empire(&setup.empire))
+        .map(|empire| empire.name.clone());
+    let age = session
+        .current
+        .as_ref()
+        .and_then(|snapshot| {
+            snapshot
+                .players
+                .iter()
+                .find(|player| player.id == selection.active_player)
+        })
+        .and_then(|player| {
+            let tree = session.info.as_ref()?.tech_tree();
+            Some(tree.get_age(&player.current_age.0)?.name.clone())
+        });
+    let standing = match (empire, age) {
+        (Some(empire), Some(age)) => Some(format!("{empire} · {age}")),
+        (empire, age) => empire.or(age),
+    };
     let texture = chosen
         .and_then(|(_, leader)| art.as_ref()?.leader_portrait(&leader.id))
         .map(|image| contexts.add_image(EguiTextureHandle::Strong(image)));
@@ -54,10 +84,8 @@ pub fn ui_leader_medallion(
                 egui::StrokeKind::Inside,
             );
             theme::paint_hud_ornaments(painter, plaque);
-            let (name, subtitle) = match chosen {
-                Some((_, leader)) => (leader.name.as_str(), leader.title.as_str()),
-                None => ("Skirmish", "Quick Battle"),
-            };
+            let name = chosen.map_or("Skirmish", |(_, leader)| leader.name.as_str());
+            let subtitle = standing.as_deref().unwrap_or("Quick Battle");
             let galley = theme::display_galley(ui, name, 15.0, 1.0, palette::GOLD_BRIGHT);
             painter.galley(
                 pos2(

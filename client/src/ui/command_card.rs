@@ -217,7 +217,7 @@ pub fn ui_command_card(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let well = super::left_well(ctx, &settings);
+    let well = super::bar_layout(ctx.screen_rect(), &settings).commands;
     let Some(snapshot) = session.current.clone() else {
         return;
     };
@@ -430,7 +430,7 @@ pub fn ui_command_card(
         session.enqueue(order);
     }
 
-    placement_prompt(ctx, &placement, &session, settings.minimap_size);
+    placement_prompt(ctx, &placement, &session);
 }
 
 fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &SimSession) -> Card {
@@ -1025,12 +1025,17 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             };
             let two_lines = rect.height() >= 36.0 && !tile.subtitle.is_empty();
             // As large as the cell's height allows, then smaller until the
-            // name fits its width.
+            // name fits its width; past the smallest readable size, cut
+            // short (the tooltip has it in full).
+            let room = rect.width() - 8.0;
             let mut size = (rect.height() * 0.46).clamp(10.0, 12.5);
             let mut galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
-            while galley.size().x > rect.width() - 8.0 && size > 7.5 {
+            while galley.size().x > room && size > 8.0 {
                 size -= 0.5;
                 galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
+            }
+            if galley.size().x > room {
+                galley = theme::display_galley_within(ui, &tile.title, size, 0.4, color, room);
             }
             let title_y = if two_lines {
                 rect.center().y - galley.size().y + 1.0
@@ -1218,14 +1223,13 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
     ))
 }
 
-/// "Placing Farm", with why the spot under the cursor is refused, if it is.
-/// It sits above the minimap (`minimap_scale` times its normal size).
-fn placement_prompt(
-    ctx: &egui::Context,
-    placement: &BuildingPlacementState,
-    session: &SimSession,
-    minimap_scale: f32,
-) {
+/// How far below the top of the screen the placement prompt sits: just
+/// under the leader's medallion and plaque.
+const PROMPT_TOP: f32 = 132.0;
+
+/// "Placing Farm", with why the spot under the cursor is refused, if it is,
+/// at the top centre of the screen under the leader's plaque.
+fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, session: &SimSession) {
     let Some(building) = placement.placing else {
         return;
     };
@@ -1235,10 +1239,7 @@ fn placement_prompt(
         .and_then(|info| info.building_def(building))
         .map_or("building".to_owned(), |def| def.name.clone());
     egui::Area::new(egui::Id::new("placement_indicator"))
-        .anchor(
-            Align2::CENTER_BOTTOM,
-            [0.0, -(super::minimap_footprint(minimap_scale) + 8.0)],
-        )
+        .anchor(Align2::CENTER_TOP, [0.0, PROMPT_TOP])
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
                 ui.vertical_centered(|ui| {

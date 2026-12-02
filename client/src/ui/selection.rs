@@ -80,7 +80,7 @@ pub fn ui_selection_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let well = super::right_well(ctx, &settings);
+    let well = super::bar_layout(ctx.screen_rect(), &settings).selection;
 
     super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
         match selected.as_slice() {
