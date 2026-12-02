@@ -108,20 +108,18 @@ fn opponents_build_an_economy_and_an_army() {
     let mut runtime = start(2, AiDifficulty::Medium);
     // Ten minutes: long enough to finish everything a medium opponent builds.
     let snapshot = run(&mut runtime, 12000);
-    let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
 
     for id in [PlayerId(2), PlayerId(3)] {
         let who = format!("player {}", id.0);
+        // Each opponent has its own targets.
+        let profile = runtime.ai_profile(id).expect("a computer player");
+        let soldiers = profile.soldiers;
         assert_eq!(
             count(&snapshot, id, CITIZEN),
             profile.citizens as usize,
             "{who}"
         );
-        assert_eq!(
-            count(&snapshot, id, SOLDIER),
-            profile.soldiers as usize,
-            "{who}"
-        );
+        assert_eq!(count(&snapshot, id, SOLDIER), soldiers as usize, "{who}");
         assert_eq!(count(&snapshot, id, BARRACKS), 1, "{who}");
         // A workplace for every resource.
         for kind in [
@@ -142,7 +140,7 @@ fn opponents_build_an_economy_and_an_army() {
             }
         }
         let state = player(&snapshot, id);
-        assert_eq!(state.population, profile.citizens + profile.soldiers);
+        assert_eq!(state.population, profile.citizens + soldiers);
     }
 }
 
@@ -379,4 +377,75 @@ fn opponent_state_is_part_of_the_hash() {
         easy.get_snapshot().unwrap().compute_hash(),
         hard.get_snapshot().unwrap().compute_hash()
     );
+}
+
+#[test]
+fn opponents_at_one_level_pull_apart() {
+    let mut runtime = start(MAX_AI_OPPONENTS, AiDifficulty::Hard);
+    let opponents: Vec<PlayerId> = (2..=8).map(PlayerId).collect();
+
+    // Each has its own temperament, within what hard means.
+    let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
+    let profiles: Vec<AiProfile> = opponents
+        .iter()
+        .map(|id| runtime.ai_profile(*id).expect("a computer player"))
+        .collect();
+    for (i, profile) in profiles.iter().enumerate() {
+        assert!(profile.expands && profile.improves);
+        assert!(profile.citizens >= plain.citizens);
+        for other in &profiles[..i] {
+            assert_ne!(profile, other);
+        }
+    }
+    assert_eq!(runtime.ai_profile(PlayerId::PLAYER_1), None);
+
+    // Three minutes in they are no longer level: how many people, how much
+    // in store and how much coming in differ from one empire to the next.
+    let snapshot = run(&mut runtime, 3600);
+    let total = |bundle: &ResourceBundle| bundle.food + bundle.wood + bundle.stone;
+    let mut sizes: Vec<(u32, u32, u32)> = opponents
+        .iter()
+        .map(|id| {
+            let state = player(&snapshot, *id);
+            (
+                state.population,
+                total(&state.income),
+                total(&state.resources),
+            )
+        })
+        .collect();
+    sizes.sort_unstable();
+    sizes.dedup();
+    // Two may still happen to match; most do not.
+    assert!(sizes.len() >= 5, "only {} differ: {sizes:?}", sizes.len());
+    let incomes: Vec<u32> = sizes.iter().map(|size| size.1).collect();
+    assert!(
+        incomes.iter().max() > incomes.iter().min(),
+        "everyone earns {incomes:?}"
+    );
+}
+
+#[test]
+fn a_builder_whose_path_clips_a_corner_still_gets_there() {
+    // In this match an opponent's barracks builder was planned a straight
+    // line that just clips a blocked corner. Its step was refused, it asked
+    // for a new path and was given the same one, every tick for the rest of
+    // the match: the barracks never went up and the opponent never had an
+    // army.
+    let setup = SkirmishSetup {
+        map: MapKind::NorthSouth,
+        ..SkirmishSetup::against_ai(MAX_AI_OPPONENTS, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 3503074255122127410, &setup).0;
+    let snapshot = run(&mut runtime, 12000);
+    for id in (2..=8).map(PlayerId) {
+        let barracks: Vec<&EntitySnapshot> = snapshot
+            .entities
+            .iter()
+            .filter(|e| e.owner == Some(id) && e.entity_type == BARRACKS)
+            .collect();
+        assert_eq!(barracks.len(), 1, "player {}", id.0);
+        assert_eq!(barracks[0].construction, None, "player {}", id.0);
+        assert!(count(&snapshot, id, SOLDIER) > 0, "player {}", id.0);
+    }
 }

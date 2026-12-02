@@ -24,6 +24,9 @@ pub fn ui_debug_overlay(
         .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
         .default_open(false)
         .show(ctx, |ui| {
+            // With the map and opponent settings, the seed is enough to
+            // play this match again.
+            ui.label(format!("Seed {}", session.seed));
             ui.label(format!(
                 "Tick {} / {} Hz",
                 session.tick(),

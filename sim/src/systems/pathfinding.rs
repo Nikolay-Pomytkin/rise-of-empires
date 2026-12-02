@@ -6,13 +6,19 @@
 //! are fields and never block. A unit is never blocked by the building it is building or working
 //! in, nor by one it is standing inside (so it can walk out).
 //!
+//! A unit can also end up in a space closed off on every side: a gap among
+//! the trees it was cutting, or a yard that buildings were laid around. From
+//! there no path leads anywhere else, so a unit that is hemmed in
+//! ([`hemmed_in`]) may push past whatever stands within [`ESCAPE_REACH`] of
+//! where it started.
+//!
 //! [`pathfinding_system`] plans a path with A* whenever a unit's
 //! [`MoveTarget`] changes and smooths it to a few waypoints. Everything is
 //! deterministic: integer costs, ordered ties, and lookups (never
 //! iteration) in hash maps.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
 use shared::{BuildingType, EntityId, GameMap, GRID_STEPS};
@@ -28,6 +34,14 @@ const MAX_EXPANSIONS: usize = 24_000;
 const GOAL_SEARCH: i32 = 8;
 /// Spacing of the points checked along a smoothed path segment, in tiles.
 const SIGHT_STEP: f32 = 0.1;
+/// A unit that can reach fewer cells than this, and not its destination, is
+/// hemmed in. 1024 cells are 256 tiles of ground: a gap among trees or a
+/// yard walled in by buildings, but far less than any island.
+const CLOSED_SPACE_CELLS: usize = 1024;
+/// How far from where it started a hemmed-in unit may push past obstacles,
+/// in cells: three tiles, enough to cross the trees or the building wall
+/// that shut it in.
+pub const ESCAPE_REACH: i32 = 6;
 
 /// A cell of the movement grid: centre at (x, z) / [`GRID_STEPS`].
 pub type Cell = (i32, i32);
@@ -91,6 +105,9 @@ pub struct Walker {
     pub own: Option<EntityId>,
     /// The building they are standing inside, which they may walk out of.
     pub inside: Option<EntityId>,
+    /// The cell they were hemmed in at, if they were: nothing within
+    /// [`ESCAPE_REACH`] of it blocks them (see [`hemmed_in`]).
+    pub escape: Option<Cell>,
 }
 
 impl Walker {
@@ -98,7 +115,16 @@ impl Walker {
         Self {
             own,
             inside: obstacles.building_at(cell_of(x, z)),
+            escape: None,
         }
+    }
+
+    /// Whether `cell` is near enough to where they were hemmed in for them
+    /// to push past whatever stands on it.
+    fn escapes(&self, cell: Cell) -> bool {
+        self.escape.is_some_and(|from| {
+            (cell.0 - from.0).abs() <= ESCAPE_REACH && (cell.1 - from.1).abs() <= ESCAPE_REACH
+        })
     }
 
     fn passes(&self, building: EntityId) -> bool {
@@ -106,21 +132,27 @@ impl Walker {
     }
 }
 
-/// Whether `walker` may stand on `cell`.
-pub fn cell_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
-    let (x, z) = cell_centre(cell);
-    map.is_land(x, z)
-        && obstacles
+/// Whether nothing solid on `cell` stops `walker`: no building, tree or
+/// peak, or one it passes, or one it may push past while escaping.
+fn unobstructed(obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
+    walker.escapes(cell)
+        || obstacles
             .building_at(cell)
             .is_none_or(|building| walker.passes(building))
 }
 
-/// Whether `walker` may stand at (x, z).
+/// Whether `walker` may stand on `cell`: its centre is on land and nothing
+/// solid is in the way.
+pub fn cell_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
+    let (x, z) = cell_centre(cell);
+    map.is_land(x, z) && unobstructed(obstacles, walker, cell)
+}
+
+/// Whether `walker` may stand at (x, z): the point itself is on land (its
+/// cell's centre may lie just over the shoreline) and nothing solid is in
+/// the way.
 pub fn point_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, x: f32, z: f32) -> bool {
-    map.is_land(x, z)
-        && obstacles
-            .building_at(cell_of(x, z))
-            .is_none_or(|building| walker.passes(building))
+    map.is_land(x, z) && unobstructed(obstacles, walker, cell_of(x, z))
 }
 
 /// Keep [`Obstacles`] in step with the buildings, trees and mountains on
@@ -172,7 +204,7 @@ pub fn pathfinding_system(
 ) {
     for (entity, pos, mut target, mut task, repath) in units.iter_mut() {
         let own = task.as_ref().and_then(|t| t.building());
-        let walker = Walker::new(&obstacles, own, pos.x, pos.z);
+        let mut walker = Walker::new(&obstacles, own, pos.x, pos.z);
         if repath.is_some() {
             commands.entity(entity).remove::<Repath>();
         }
@@ -204,10 +236,38 @@ pub fn pathfinding_system(
                 None => goal,
             }
         };
-        match find_path(&map.0, &obstacles, &walker, start, goal) {
+        let mut found = find_path(&map.0, &obstacles, &walker, start, goal);
+        // Nowhere to go, or not all the way: if that is because the unit is
+        // shut in where it stands, let it push past what is around it. The
+        // destination was settled above by the usual rules, so it never
+        // comes to rest on something solid.
+        let reaches = |cells: &Option<Vec<Cell>>| {
+            cells
+                .as_ref()
+                .is_some_and(|cells| cells.last() == Some(&goal))
+        };
+        if !reaches(&found) && hemmed_in(&map.0, &obstacles, &walker, start) {
+            walker.escape = Some(start);
+            found = find_path(&map.0, &obstacles, &walker, start, goal);
+        }
+        match found {
             Some(cells) => {
                 let reaches = cells.last() == Some(&goal);
-                let mut waypoints = smooth(&map.0, &obstacles, &walker, (pos.x, pos.z), &cells);
+                let mut waypoints = if repath.is_some() {
+                    // The last path's first stretch ran into something: a
+                    // smoothed line is only checked at points along it, and
+                    // a step can land in a corner between two of them.
+                    // Planning the same line again would stop the unit for
+                    // good, so this time it goes to the centre of the next
+                    // cell first, which is always clear from anywhere in its
+                    // own cell, and the rest is smoothed from there.
+                    let first = cell_centre(cells[0]);
+                    let mut waypoints = vec![first];
+                    waypoints.extend(smooth(&map.0, &obstacles, &walker, first, &cells[1..]));
+                    waypoints
+                } else {
+                    smooth(&map.0, &obstacles, &walker, (pos.x, pos.z), &cells)
+                };
                 // The last cell is the target's own; the unit walks to the
                 // exact target after the waypoints. Out of reach, the path
                 // ends as near as it gets, and the unit then heads straight
@@ -218,7 +278,10 @@ pub fn pathfinding_system(
                 if reaches {
                     waypoints.pop();
                 }
-                commands.entity(entity).insert(Path { waypoints });
+                commands.entity(entity).insert(Path {
+                    waypoints,
+                    escape: walker.escape,
+                });
             }
             None if repath.is_some() => {
                 commands.entity(entity).remove::<(MoveTarget, Path)>();
@@ -228,6 +291,58 @@ pub fn pathfinding_system(
             }
         }
     }
+}
+
+/// The four straight steps, then the four diagonal ones.
+const STEPS: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (1, -1),
+    (-1, 1),
+    (-1, -1),
+];
+
+/// Whether `walker` may step from `cell` to the neighbour at (dx, dz), given
+/// which cells are `free`: onto a free cell, and never diagonally between
+/// two blocked ones.
+fn may_step(free: impl Fn(Cell) -> bool, cell: Cell, (dx, dz): (i32, i32)) -> bool {
+    free((cell.0 + dx, cell.1 + dz))
+        && (dx == 0 || dz == 0 || (free((cell.0 + dx, cell.1)) && free((cell.0, cell.1 + dz))))
+}
+
+/// Whether `walker`, standing on `start`, is shut in: the ground it can
+/// reach is closed off on every side, and small.
+///
+/// Walking in a straight line can slip diagonally between two blocked cells,
+/// which a planned path never does, so a unit can get into a gap among trees
+/// and not plan its way back out. Buildings laid around a unit close off a
+/// yard the same way. Water on every side is being hemmed in as well, but
+/// pushing past obstacles does not help there: water still stops a unit.
+pub fn hemmed_in(map: &GameMap, obstacles: &Obstacles, walker: &Walker, start: Cell) -> bool {
+    let free = |cell: Cell| cell == start || cell_free(map, obstacles, walker, cell);
+    // Fill outward from the start, in a fixed order (the set is only looked
+    // things up in). The space is closed if the fill runs out of cells
+    // before it has found many.
+    let mut reached = vec![start];
+    let mut seen = HashSet::from([start]);
+    let mut next = 0;
+    while next < reached.len() {
+        let cell = reached[next];
+        next += 1;
+        for step in STEPS {
+            let neighbour = (cell.0 + step.0, cell.1 + step.1);
+            if may_step(free, cell, step) && seen.insert(neighbour) {
+                reached.push(neighbour);
+                if reached.len() >= CLOSED_SPACE_CELLS {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The free cell nearest `goal`, within [`GOAL_SEARCH`] cells. Ties go to
@@ -315,25 +430,13 @@ pub fn find_path(
             break;
         }
         let here = cost[&cell];
-        for (dx, dz) in [
-            (1, 0),
-            (-1, 0),
-            (0, 1),
-            (0, -1),
-            (1, 1),
-            (1, -1),
-            (-1, 1),
-            (-1, -1),
-        ] {
+        for (dx, dz) in STEPS {
             let next = (cell.0 + dx, cell.1 + dz);
-            if !free(next) {
+            // No squeezing between two blocked cells.
+            if !may_step(free, cell, (dx, dz)) {
                 continue;
             }
             let step = if dx != 0 && dz != 0 {
-                // No squeezing between two blocked cells.
-                if !free((cell.0 + dx, cell.1)) || !free((cell.0, cell.1 + dz)) {
-                    continue;
-                }
                 DIAGONAL
             } else {
                 STRAIGHT
@@ -446,7 +549,7 @@ mod tests {
         // The building's own worker may cross it; nobody else may.
         let own = Walker {
             own: Some(EntityId(1)),
-            inside: None,
+            ..Walker::default()
         };
         assert!(clear_line(&map, &obstacles, &own, from, to));
         // Someone standing inside may walk out.
@@ -460,6 +563,187 @@ mod tests {
             cell_of(5.0, 0.0)
         )
         .is_some());
+    }
+
+    /// Four trees round the origin: each blocks the cells beside it, so the
+    /// origin's cell is free but shut in on all eight sides.
+    fn pocket() -> Obstacles {
+        let mut obstacles = Obstacles::default();
+        let half = shared::ResourceType::Wood.solid_half();
+        obstacles.set(vec![
+            (EntityId(1), 1.0, 0.0, half),
+            (EntityId(2), -1.0, 0.0, half),
+            (EntityId(3), 0.0, 1.0, half),
+            (EntityId(4), 0.0, -1.0, half),
+        ]);
+        obstacles
+    }
+
+    #[test]
+    fn a_unit_shut_in_a_pocket_plans_a_way_out() {
+        let map = open_map();
+        let obstacles = pocket();
+        let walker = Walker::default();
+        let (start, goal) = (cell_of(0.0, 0.0), cell_of(6.0, 0.0));
+        // The pocket: its own cell is free, every neighbour is blocked.
+        assert!(cell_free(&map, &obstacles, &walker, start));
+        for (dx, dz) in [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ] {
+            assert!(!cell_free(
+                &map,
+                &obstacles,
+                &walker,
+                (start.0 + dx, start.1 + dz)
+            ));
+        }
+        // Planned the usual way there is nowhere to go.
+        assert_eq!(find_path(&map, &obstacles, &walker, start, goal), None);
+        assert!(hemmed_in(&map, &obstacles, &walker, start));
+
+        // Hemmed in, it may push past what stands right around it.
+        let escaping = Walker {
+            escape: Some(start),
+            ..walker
+        };
+        let cells = find_path(&map, &obstacles, &escaping, start, goal).expect("a way out");
+        assert_eq!(cells.last(), Some(&goal));
+        // Beyond its reach the usual rules hold: it goes round a building
+        // in the way further on.
+        let half = shared::ResourceType::Wood.solid_half();
+        let mut walled = Obstacles::default();
+        walled.set(vec![
+            (EntityId(1), 1.0, 0.0, half),
+            (EntityId(2), -1.0, 0.0, half),
+            (EntityId(3), 0.0, 1.0, half),
+            (EntityId(4), 0.0, -1.0, half),
+            (EntityId(5), 8.0, 0.0, 1.5),
+        ]);
+        let far = cell_of(12.0, 0.0);
+        let cells = find_path(&map, &walled, &escaping, start, far).expect("a way round");
+        assert_eq!(cells.last(), Some(&far));
+        assert!(cells
+            .iter()
+            .all(|cell| walled.building_at(*cell) != Some(EntityId(5))));
+    }
+
+    #[test]
+    fn a_unit_walled_into_a_yard_is_hemmed_in_too() {
+        let map = open_map();
+        // Four long buildings round a yard four tiles square.
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![
+            (EntityId(1), 0.0, -4.0, 2.0),
+            (EntityId(2), 0.0, 4.0, 2.0),
+            (EntityId(3), -4.0, 0.0, 2.0),
+            (EntityId(4), 4.0, 0.0, 2.0),
+            // The corners.
+            (EntityId(5), -4.0, -4.0, 2.0),
+            (EntityId(6), 4.0, -4.0, 2.0),
+            (EntityId(7), -4.0, 4.0, 2.0),
+            (EntityId(8), 4.0, 4.0, 2.0),
+        ]);
+        let walker = Walker::default();
+        let (start, goal) = (cell_of(0.0, 0.0), cell_of(12.0, 0.0));
+        // There is room to walk about inside, and no way out.
+        assert!(cell_free(&map, &obstacles, &walker, cell_of(1.0, 1.0)));
+        let cells = find_path(&map, &obstacles, &walker, start, goal).expect("to the wall");
+        assert_ne!(cells.last(), Some(&goal));
+        assert!(hemmed_in(&map, &obstacles, &walker, start));
+
+        // It may push through the wall next to it, and only that: from the
+        // middle of the yard the far side of the wall is out of reach, so it
+        // first walks up to the wall.
+        let escaping = Walker {
+            escape: Some(start),
+            ..walker
+        };
+        let cells = find_path(&map, &obstacles, &escaping, start, goal).expect("further");
+        let (nearest, _) = *cells.last().unwrap();
+        assert!(nearest > start.0 && nearest <= start.0 + ESCAPE_REACH);
+        let at_the_wall = *cells.last().unwrap();
+        let escaping = Walker {
+            escape: Some(at_the_wall),
+            ..walker
+        };
+        let cells = find_path(&map, &obstacles, &escaping, at_the_wall, goal).expect("out");
+        assert_eq!(cells.last(), Some(&goal));
+    }
+
+    #[test]
+    fn only_a_small_closed_space_counts_as_hemmed_in() {
+        let map = open_map();
+        let walker = Walker::default();
+        // Open ground.
+        assert!(!hemmed_in(
+            &map,
+            &Obstacles::default(),
+            &walker,
+            cell_of(0.0, 0.0)
+        ));
+        // Beside the trees rather than among them.
+        assert!(!hemmed_in(&map, &pocket(), &walker, cell_of(3.0, 0.0)));
+        // Standing inside a building is not being hemmed in: it may walk
+        // out of that anyway.
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![(EntityId(1), 0.0, 0.0, 2.0)]);
+        let inside = Walker::new(&obstacles, None, 0.5, 0.0);
+        assert!(!hemmed_in(&map, &obstacles, &inside, cell_of(0.5, 0.0)));
+    }
+
+    #[test]
+    fn dry_land_at_the_waters_edge_is_free_to_stand_on() {
+        // A shore: walk east from a start until the next tile is water.
+        let map = GameMap::generate(MapKind::Islands, 12345, 64);
+        let (sx, sz) = map.starts()[0];
+        let (mut x, z) = (sx as i32, sz as i32);
+        while map.terrain(x + 1, z) == shared::Terrain::Land {
+            x += 1;
+        }
+        let (obstacles, walker) = (Obstacles::default(), Walker::default());
+        // The last four tenths of the shore tile are dry land, but nearest
+        // to a cell whose centre is on the tile boundary, which counts as
+        // the water tile. A unit may stand there (units are trained onto
+        // such spots); only planning treats the cell as blocked.
+        let shore = (x as f32 + 0.4, z as f32);
+        assert!(map.is_land(shore.0, shore.1));
+        assert!(!cell_free(
+            &map,
+            &obstacles,
+            &walker,
+            cell_of(shore.0, shore.1)
+        ));
+        assert!(point_free(&map, &obstacles, &walker, shore.0, shore.1));
+        // And it can step inland from there.
+        assert!(point_free(
+            &map,
+            &obstacles,
+            &walker,
+            shore.0 - 0.1,
+            shore.1
+        ));
+        assert!(clear_line(
+            &map,
+            &obstacles,
+            &walker,
+            shore,
+            (x as f32 - 2.0, z as f32)
+        ));
+        // The water itself is not free.
+        assert!(!point_free(
+            &map,
+            &obstacles,
+            &walker,
+            x as f32 + 0.6,
+            z as f32
+        ));
     }
 
     #[test]

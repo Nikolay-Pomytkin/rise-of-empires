@@ -1115,6 +1115,46 @@ fn units_walk_around_buildings_but_across_farms() {
     );
 }
 
+#[test]
+fn a_unit_hemmed_in_by_trees_can_still_walk_out() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (sx, sz) = layout.start;
+    // Open ground below the town center, with four trees planted round one
+    // spot. Each blocks the cells beside it, so the cell in the middle is
+    // free but shut in on all eight sides.
+    let (x, z) = (sx + 1.0, sz + 9.0);
+    for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        crate::scenario::spawn_resource(runtime.world_mut(), ResourceType::Wood, x + dx, z + dz);
+    }
+    let citizen = spawn_citizen(&mut runtime, PlayerId::PLAYER_1, (x, z));
+    step(&mut runtime, 2);
+
+    // A citizen can get into such a spot (cutting among the trees of a
+    // lumber camp, say). Ordered away, it must be able to leave.
+    // (West: the base's mountain stands to the east.)
+    let target = (x - 6.0, z);
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        0,
+        GameCommand::Move {
+            entities: vec![citizen],
+            target_x: target.0,
+            target_z: target.1,
+        },
+    )]);
+    let track = walk(&mut runtime, citizen, 200);
+    let end = *track.last().unwrap();
+    assert!(
+        shared::distance(end.0, end.1, target.0, target.1) < 0.2,
+        "ended at {end:?}, wanted {target:?}"
+    );
+    // It stays on land the whole way and ends up outside the trees.
+    for (px, pz) in &track {
+        assert!(runtime.map().is_land(*px, *pz));
+    }
+}
+
 fn workplace_of(runtime: &SimRuntime, id: EntityId) -> WorkplaceState {
     snapshot(runtime)
         .entities

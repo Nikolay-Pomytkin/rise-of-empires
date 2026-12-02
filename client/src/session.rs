@@ -8,6 +8,9 @@ use sim::EmpireData;
 use crate::game_state::{GameSetupData, GameState};
 
 pub const DEFAULT_TICK_RATE: u32 = 20;
+/// A fixed seed, for tests that need the same match every time. A match the
+/// player starts gets a seed of its own (see `GameSetupData::seed`).
+#[cfg(test)]
 pub const DEFAULT_SEED: u64 = 12345;
 
 /// Client-side view of the authoritative sim.
@@ -25,6 +28,9 @@ pub struct SimSession {
     pub next_sequence: u64,
     pub player: PlayerId,
     pub started: bool,
+    /// The seed the current match was started from: its map and its
+    /// opponents' temperaments follow from it.
+    pub seed: u64,
 }
 
 impl Default for SimSession {
@@ -39,6 +45,7 @@ impl Default for SimSession {
             next_sequence: 0,
             player: PlayerId::PLAYER_1,
             started: false,
+            seed: 0,
         }
     }
 }
@@ -60,6 +67,7 @@ impl SimSession {
         self.next_sequence = 0;
         self.player = PlayerId::PLAYER_1;
         self.started = true;
+        self.seed = seed;
     }
 
     /// Stamp a command for the next tick and queue it on the runtime.
@@ -197,7 +205,10 @@ pub fn begin_match(
     }
     let skirmish = setup.skirmish_setup();
     crate::render::set_player_colors(crate::render::match_colors(setup.color));
-    session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &skirmish);
+    // Every match has a seed of its own, rolled during setup: the one the
+    // settings screen showed the map for.
+    let seed = setup.seed;
+    session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
 
     let opponents = session
         .runtime
@@ -213,7 +224,7 @@ pub fn begin_match(
     info!(
         "Skirmish ready at {} Hz (seed {}) against {} {} computer opponent(s)",
         DEFAULT_TICK_RATE,
-        DEFAULT_SEED,
+        seed,
         skirmish.ai_count(),
         skirmish.difficulty.label()
     );
@@ -278,6 +289,7 @@ mod tests {
         assert_eq!(runtime.map().starts().len(), 4);
         assert_eq!(session.current.as_ref().unwrap().players.len(), 4);
         assert_eq!(session.player, PlayerId::PLAYER_1);
+        assert_eq!(session.seed, DEFAULT_SEED);
     }
 
     #[test]

@@ -290,7 +290,12 @@ fn spawn_citizen(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> Enti
     sim_id
 }
 
-fn spawn_resource(world: &mut World, resource_type: ResourceType, x: f32, z: f32) -> EntityId {
+pub(crate) fn spawn_resource(
+    world: &mut World,
+    resource_type: ResourceType,
+    x: f32,
+    z: f32,
+) -> EntityId {
     let sim_id = world.resource_mut::<EntityIdGenerator>().next();
     let entity = world
         .spawn((
