@@ -161,7 +161,7 @@ type PathQuery<'w, 's> = Query<
 ///
 /// A destination inside a building moves to the nearest free cell (and so
 /// does a citizen's goal, if that was the destination). One out of reach
-/// (across the sea) moves to the nearest point the unit can reach. If no
+/// (across the sea) gets a path to the nearest point the unit can reach. If no
 /// path is found, a new order walks straight (and stops at whatever is in the
 /// way), while a unit whose path became blocked stops.
 pub fn pathfinding_system(
@@ -206,14 +206,18 @@ pub fn pathfinding_system(
         };
         match find_path(&map.0, &obstacles, &walker, start, goal) {
             Some(cells) => {
-                // Out of reach: stop where the path ends.
-                if let Some(&end) = cells.last().filter(|&&end| end != goal) {
-                    retarget(end);
-                }
+                let reaches = cells.last() == Some(&goal);
                 let mut waypoints = smooth(&map.0, &obstacles, &walker, (pos.x, pos.z), &cells);
                 // The last cell is the target's own; the unit walks to the
-                // exact target after the waypoints.
-                waypoints.pop();
+                // exact target after the waypoints. Out of reach, the path
+                // ends as near as it gets, and the unit then heads straight
+                // for the target until water or a building stops it (a
+                // citizen whose job is out of reach then goes idle). The
+                // target itself is left alone: moving it to where the path
+                // ends would let a citizen "arrive" at a job across the sea.
+                if reaches {
+                    waypoints.pop();
+                }
                 commands.entity(entity).insert(Path { waypoints });
             }
             None if repath.is_some() => {

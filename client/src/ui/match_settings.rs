@@ -293,7 +293,15 @@ fn preview_texture(
                 preview_image(&map),
                 egui::TextureOptions::LINEAR,
             );
-            (texture, map.starts().to_vec(), map.half() as f32)
+            // A solo map still has a second start (for later); mark only
+            // the players'.
+            let starts = map
+                .starts()
+                .iter()
+                .take(usize::from(players))
+                .copied()
+                .collect();
+            (texture, starts, map.half() as f32)
         })
         .clone()
 }

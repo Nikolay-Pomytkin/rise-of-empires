@@ -169,13 +169,16 @@ pub fn update_silhouettes(
     let blockers: Vec<Blocker> = occluders
         .iter()
         .filter(|(visual, ..)| visual.occludes && visual.revealed)
-        .filter_map(|(visual, transform, sprite, anchor)| {
+        .filter_map(|(_, transform, sprite, anchor)| {
             let at = transform.translation;
+            let size = sprite.custom_size?;
+            // The whole sprite (the click box is trimmed at the sides).
+            let min = at.truncate() - (anchor.as_vec() + Vec2::splat(0.5)) * size;
             Some(Blocker {
-                rect: shift(visual.pick, at.truncate()),
+                rect: Rect::from_corners(min, min + size),
                 depth: at.z,
                 image: sprite.image.clone(),
-                size: sprite.custom_size?,
+                size,
                 anchor: anchor.as_vec(),
                 at: at.truncate(),
             })
@@ -215,10 +218,6 @@ pub fn update_silhouettes(
             sprite.color = silhouette.tint;
         }
     }
-}
-
-fn shift(rect: Rect, by: Vec2) -> Rect {
-    Rect::from_corners(rect.min + by, rect.max + by)
 }
 
 /// How many of a unit's body points (unit at `at`) something in front of it

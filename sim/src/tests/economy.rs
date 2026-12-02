@@ -1322,3 +1322,34 @@ fn units_walk_around_trees_and_mountains() {
         );
     }
 }
+
+#[test]
+fn a_job_across_the_sea_is_not_worked_from_the_shore() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    // A farm of ours on the other island.
+    let (ox, oz) = runtime.map().starts()[1];
+    let def = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let farm = spawn_finished(&mut runtime, &def, ME, (ox + 6.0, oz + 6.0));
+    runtime.capture_snapshot();
+    let citizen = layout.citizens[0];
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        0,
+        GameCommand::Work {
+            entities: vec![citizen],
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 4000);
+    let state = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == citizen)
+        .and_then(|e| e.citizen.clone())
+        .unwrap();
+    // Walked to the shore, found no way across, and gave up.
+    assert_eq!(state.activity, CitizenActivity::Idle, "{state:?}");
+    assert_eq!(workplace_of(&runtime, farm).workers, 0);
+    assert_eq!(me(&runtime).income.food, 0);
+}

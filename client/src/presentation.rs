@@ -328,7 +328,7 @@ pub fn sync_presentation(
             .unwrap_or(current_grid);
         let shown = previous_grid.lerp(current_grid, alpha);
         let screen = grid_to_screen(shown.x, shown.y);
-        let z = depth(shown);
+        let z = object_depth(entity.entity_type, shown);
         // Fog of war: what this player may see of the entity right now.
         let revealed = fog
             .as_deref()
@@ -569,7 +569,7 @@ fn spawn_visual(
         }
     };
     let mut silhouette = None;
-    let position = screen.extend(depth(grid));
+    let position = screen.extend(object_depth(entity.entity_type, grid));
 
     let citizen_art = art.filter(|_| entity.entity_type == EntityType::Unit(UnitType::Citizen));
     let static_art = art.and_then(|art| art.for_entity(entity.entity_type, entity.id, culture));
@@ -652,10 +652,11 @@ fn spawn_visual(
                     sim_id: entity.id,
                     revealed: true,
                     pick: sprite_pick_rect(sprite.size, sprite.anchor),
+                    // Fields are flat: nothing stands behind them.
                     occludes: matches!(
                         entity.entity_type,
                         EntityType::Building(_) | EntityType::ResourceNode(_)
-                    ),
+                    ) && entity.entity_type != EntityType::Building(BuildingType::Farm),
                 },
                 root_sprite.clone(),
                 sprite.anchor,
@@ -786,6 +787,16 @@ fn health_color(ratio: f32) -> Color {
 }
 
 /// One depth order for every object: further back (higher x + z) draws first.
+/// Where `kind` at `grid` draws: flat fields on the ground, everything else
+/// by [`depth`].
+fn object_depth(kind: EntityType, grid: Vec2) -> f32 {
+    if kind == EntityType::Building(BuildingType::Farm) {
+        layers::FIELDS - (grid.x + grid.y) * 1e-5
+    } else {
+        depth(grid)
+    }
+}
+
 fn depth(grid: Vec2) -> f32 {
     layers::OBJECTS - (grid.x + grid.y) * layers::DEPTH_PER_TILE
 }

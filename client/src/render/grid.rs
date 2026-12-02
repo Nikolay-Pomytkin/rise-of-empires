@@ -7,6 +7,10 @@
 /// Z-layer constants for consistent ordering.
 pub mod layers {
     pub const GROUND: f32 = 0.0;
+    /// Farm fields lie flat on the ground: above the terrain, under borders,
+    /// selection rings and everything standing up (so farmers in the back
+    /// of a field still show).
+    pub const FIELDS: f32 = 0.5;
     /// Selection rings lie on the ground, under every object.
     pub const GROUND_DECAL: f32 = 1.0;
     pub const OBJECTS: f32 = 5.0;

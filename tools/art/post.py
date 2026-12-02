@@ -37,6 +37,10 @@ PX_PER_UNIT = (TILE_W / 2) / math.cos(math.radians(45))
 # the citizen is behind a building, tree or mountain.
 TEAM_NEUTRAL = (0.55, 0.55, 0.58)
 TEAM_SHADE_MAX = 1.3
+# The landing page (site/index.html) shows a few portraits as plain images,
+# so these also get a copy painted in a fixed colour: `<name>_showcase.png`.
+SHOWCASE_PORTRAITS = ("citizen", "town_center")
+SHOWCASE_COLOR = (0.3, 0.46, 0.78)
 SILHOUETTE_FILL = 0.45  # fill opacity
 SILHOUETTE_RIM = 0.35  # rim brightness (the tint is darkened to this)
 
@@ -605,6 +609,8 @@ def portrait_images(raw, info, ss):
         if subject["team"]:
             mask = load(stem + "_mask.png", premultiply=False)[..., 0]
             variants = {"base": tint(color, mask, TEAM_NEUTRAL), "team": team_layer(color, mask)}
+            if name in SHOWCASE_PORTRAITS:
+                variants["showcase"] = tint(color, mask, SHOWCASE_COLOR)
         else:
             variants = {None: color}
 
