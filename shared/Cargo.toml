@@ -9,3 +9,6 @@ description = "Shared types for Rise RTS: IDs, commands, resources, snapshots"
 [dependencies]
 serde = { workspace = true }
 
+
+[dev-dependencies]
+ron = { workspace = true }

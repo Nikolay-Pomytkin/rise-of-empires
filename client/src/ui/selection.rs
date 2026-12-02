@@ -7,7 +7,7 @@
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
+use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use shared::{CitizenActivity, EntitySnapshot, EntityType, QueueKind, ResourceType, UnitType};
 
@@ -46,14 +46,16 @@ pub fn ui_selection_panel(
         })
         .unwrap_or_default();
     // Register portrait textures before borrowing the egui context.
-    let portraits: Vec<Option<egui::TextureId>> = selected
+    let portraits: Vec<Option<theme::Portrait>> = selected
         .iter()
         .map(|entity| {
             let culture = cultures.of(entity.owner);
-            let image = art
-                .as_ref()?
-                .portrait(entity.entity_type, entity.owner, culture)?;
-            Some(contexts.add_image(EguiTextureHandle::Strong(image)))
+            let layers = art.as_ref()?.portrait(entity.entity_type, culture)?;
+            Some(theme::Portrait::register(
+                &mut contexts,
+                &layers,
+                entity.owner,
+            ))
         })
         .collect();
 
@@ -130,7 +132,7 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
 fn single(
     ui: &mut egui::Ui,
     entity: &EntitySnapshot,
-    portrait: Option<egui::TextureId>,
+    portrait: Option<theme::Portrait>,
     width: f32,
     tech_name: &dyn Fn(&str) -> String,
     city: Option<&str>,
@@ -240,7 +242,7 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
 fn grid(
     ui: &mut egui::Ui,
     entities: &[EntitySnapshot],
-    portraits: &[Option<egui::TextureId>],
+    portraits: &[Option<theme::Portrait>],
     width: f32,
 ) -> Option<usize> {
     title(
@@ -327,18 +329,11 @@ fn paint_portrait(
     painter: &egui::Painter,
     rect: Rect,
     entity: &EntitySnapshot,
-    texture: Option<egui::TextureId>,
+    texture: Option<theme::Portrait>,
     lit: bool,
 ) {
     match texture {
-        Some(texture) => {
-            painter.image(
-                texture,
-                rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
+        Some(portrait) => portrait.paint(painter, rect, Color32::WHITE),
         None => {
             painter.rect_filled(rect, 2.0, palette::INK);
             let team = theme::team_color(entity.owner);
@@ -450,7 +445,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Smelter) => "Smelter",
         EntityType::ResourceNode(ResourceType::Food) => "Food",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
-        EntityType::ResourceNode(ResourceType::Stone) => "Stone Deposit",
+        EntityType::ResourceNode(ResourceType::Stone) => "Mountain",
     }
 }
 

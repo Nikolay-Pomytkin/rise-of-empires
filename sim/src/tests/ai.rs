@@ -287,7 +287,9 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
                     runtime.building_def(kind)?.footprint,
                     OccupantKind::Building(kind),
                 ),
-                EntityType::ResourceNode(resource) => (1, OccupantKind::Resource(resource)),
+                EntityType::ResourceNode(resource) => {
+                    (resource.footprint(), OccupantKind::Resource(resource))
+                }
                 EntityType::Unit(_) => return None,
             };
             Some((

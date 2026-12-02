@@ -18,14 +18,60 @@ pub enum Terrain {
 }
 
 /// Map layouts the generator knows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum MapKind {
-    /// A few very large islands separated by water channels, with ocean
-    /// around the edge of the map.
+    /// One large island for each empire, separated by water channels, with
+    /// ocean around the edge of the map.
     #[default]
-    Continents,
+    #[serde(alias = "Continents")]
+    Islands,
+    /// Two great land masses, west and east, split by a wide channel running
+    /// north to south. Players alternate sides.
+    EastWest,
+    /// The same turned on its side: north and south, split by a channel
+    /// running east to west.
+    NorthSouth,
     /// Land everywhere. Useful for tests and sandbox play.
     Open,
+}
+
+impl MapKind {
+    /// The maps a player can pick for a match.
+    pub const CHOICES: [MapKind; 3] = [MapKind::Islands, MapKind::EastWest, MapKind::NorthSouth];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MapKind::Islands => "Islands",
+            MapKind::EastWest => "East–West",
+            MapKind::NorthSouth => "North–South",
+            MapKind::Open => "Open Land",
+        }
+    }
+
+    /// The map named `text`, ignoring case, spaces and dashes:
+    /// "islands", "east-west", "NorthSouth", "open".
+    pub fn parse(text: &str) -> Option<MapKind> {
+        let squash = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        };
+        let wanted = squash(text);
+        [Self::Islands, Self::EastWest, Self::NorthSouth, Self::Open]
+            .into_iter()
+            .find(|kind| squash(&format!("{kind:?}")) == wanted || squash(kind.label()) == wanted)
+    }
+
+    /// One line for the match settings screen.
+    pub fn describe(self) -> &'static str {
+        match self {
+            MapKind::Islands => "An island for every empire, with the sea between",
+            MapKind::EastWest => "Two great lands, west and east, split by a channel",
+            MapKind::NorthSouth => "Two great lands, north and south, split by a channel",
+            MapKind::Open => "Land everywhere",
+        }
+    }
 }
 
 /// Width of the guaranteed water channel between two continents, in tiles.
@@ -35,7 +81,8 @@ const EDGE_OCEAN: f32 = 14.0;
 /// Every start position has dry land at least this far around it, in tiles.
 const START_CLEARANCE: f32 = 20.0;
 /// Starts are kept at least this far apart, in tiles, so two bases never
-/// share their cleared land.
+/// share their cleared land. (Every layout guarantees it; tests check.)
+#[cfg(test)]
 const START_SPACING: f32 = 2.0 * START_CLEARANCE + 10.0;
 /// The generator always places at least this many starts.
 const MIN_STARTS: usize = 2;
@@ -50,8 +97,8 @@ pub struct GameMap {
     side: usize,
     /// Row-major by z, then x.
     tiles: Vec<Terrain>,
-    /// Player start positions (grid x, z), on land. The first two are on
-    /// different continents; later ones are spread over the remaining land.
+    /// Player start positions (grid x, z), on land, one per player in
+    /// player order.
     starts: Vec<(f32, f32)>,
     digest: u64,
 }
@@ -63,18 +110,17 @@ impl GameMap {
     }
 
     /// Generate a map with a start position for each of `players` players
-    /// (between two and [`MAX_STARTS`]).
-    ///
-    /// The first two starts are the same as [`Self::generate`] places for
-    /// that seed. Land is cleared around every start, so maps for different
-    /// player counts differ near the extra starts.
+    /// (between two and [`MAX_STARTS`]). The layout depends on the number of
+    /// players: an islands map has one island each.
     pub fn generate_for_players(kind: MapKind, seed: u64, half: i32, players: usize) -> Self {
         let half = half.max(1);
         let side = (half * 2 + 1) as usize;
         let players = players.clamp(MIN_STARTS, MAX_STARTS);
         let (tiles, starts) = match kind {
             MapKind::Open => (vec![Terrain::Land; side * side], open_starts(half, players)),
-            MapKind::Continents => continents(seed, half, players),
+            MapKind::Islands => islands(seed, half, players),
+            MapKind::EastWest => split(seed, half, players, Split::EastWest),
+            MapKind::NorthSouth => split(seed, half, players, Split::NorthSouth),
         };
 
         let mut h = StateHasher::new();
@@ -221,59 +267,48 @@ struct Continent {
     radius: f32,
 }
 
-fn continents(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32)>) {
+/// One island per player, spread over the map, each player starting at the
+/// centre of their own.
+fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32)>) {
     let mut rng = Rng(seed ^ 0x6d61_7067_656e);
     let h = half as f32;
-    let count = 5 + (rng.next() % 2) as usize;
+    let count = players.max(MIN_STARTS);
+    // Fewer islands are bigger: about the same land in all.
+    let size = (0.78 / (count as f32).sqrt()).clamp(0.22, 0.5);
+    // Centres stay where the start's cleared land misses the edge ocean.
+    let reach = h - EDGE_OCEAN - START_CLEARANCE - 8.0;
 
-    // Scatter centres with a minimum spacing so continents stay large and
-    // distinct. Relax the spacing if the dart throwing keeps missing.
+    // Best-candidate sampling: each centre is the one of a handful of random
+    // candidates farthest from those already placed (and from the edge), so
+    // islands spread evenly whatever their number.
     let mut placed: Vec<Continent> = Vec::with_capacity(count);
-    let mut spacing = h * 0.62;
-    let mut attempts = 0;
     while placed.len() < count {
-        let x = rng.range(-h * 0.6, h * 0.6);
-        let z = rng.range(-h * 0.6, h * 0.6);
-        let radius = rng.range(h * 0.3, h * 0.42);
-        let clear = placed.iter().all(|c| {
-            let (dx, dz) = (c.x - x, c.z - z);
-            (dx * dx + dz * dz).sqrt() >= spacing
-        });
-        if clear {
-            placed.push(Continent {
-                x: x.floor(),
-                z: z.floor(),
-                radius,
-            });
-        }
-        attempts += 1;
-        if attempts % 200 == 0 {
-            spacing *= 0.9;
-        }
-    }
-
-    // Starts: the two continents farthest apart, so players begin on
-    // different land masses with sea between them.
-    let (mut a, mut b, mut best) = (0, 1, -1.0);
-    for i in 0..placed.len() {
-        for j in i + 1..placed.len() {
-            let (dx, dz) = (placed[i].x - placed[j].x, placed[i].z - placed[j].z);
-            let d = dx * dx + dz * dz;
-            if d > best {
-                (a, b, best) = (i, j, d);
+        let mut best: Option<(f32, f32, f32)> = None;
+        for _ in 0..24 {
+            let x = rng.range(-reach, reach).floor();
+            let z = rng.range(-reach, reach).floor();
+            let from_edge = (h - x.abs()).min(h - z.abs()) * 1.6;
+            let room = placed
+                .iter()
+                .map(|c| {
+                    let (dx, dz) = (c.x - x, c.z - z);
+                    (dx * dx + dz * dz).sqrt()
+                })
+                .fold(from_edge, f32::min);
+            if best.is_none_or(|(most, ..)| room > most) {
+                best = Some((room, x, z));
             }
         }
+        let (_, x, z) = best.expect("candidates were drawn");
+        placed.push(Continent {
+            x,
+            z,
+            radius: h * size * rng.range(0.92, 1.08),
+        });
     }
-    let mut starts = vec![(placed[a].x, placed[a].z), (placed[b].x, placed[b].z)];
+    let starts: Vec<(f32, f32)> = placed.iter().map(|c| (c.x, c.z)).collect();
 
     let noise_seed = rng.next() as u32;
-    while starts.len() < players {
-        let Some(start) = next_start(&placed, &starts, h, noise_seed) else {
-            break;
-        };
-        starts.push(start);
-    }
-
     let side = (half * 2 + 1) as usize;
     let mut tiles = vec![Terrain::Water; side * side];
     for row in 0..side {
@@ -286,87 +321,124 @@ fn continents(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, 
     (tiles, starts)
 }
 
-/// Pick one more start: the candidate farthest from every start chosen so
-/// far. Candidates are each continent's centre and points part way out to
-/// its rim.
-///
-/// Sites that are land anyway win over sites the start clearance would have
-/// to raise from the sea, and sites a full [`START_SPACING`] from the other
-/// starts win over closer ones. Ties go to the first candidate, so the answer
-/// is the same everywhere. `None` only if no candidate fits on the map.
-fn next_start(
-    continents: &[Continent],
-    starts: &[(f32, f32)],
-    h: f32,
-    noise_seed: u32,
-) -> Option<(f32, f32)> {
-    /// Unit vectors for the eight compass directions.
-    const DIAGONAL: f32 = 0.707_106_77;
-    const DIRECTIONS: [(f32, f32); 8] = [
-        (1.0, 0.0),
-        (DIAGONAL, DIAGONAL),
-        (0.0, 1.0),
-        (-DIAGONAL, DIAGONAL),
-        (-1.0, 0.0),
-        (-DIAGONAL, -DIAGONAL),
-        (0.0, -1.0),
-        (DIAGONAL, -DIAGONAL),
-    ];
-    /// How far out from a continent's centre to look, as a share of its radius.
-    const REACH: [f32; 2] = [0.35, 0.65];
+/// Which way a two-land map is split, as the player sees it. The camera
+/// looks along the grid diagonal, so screen east is grid (+x, -z) and screen
+/// north is grid (+x, +z); the map itself is a diamond on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Split {
+    /// West and east lands; the channel runs up the screen.
+    EastWest,
+    /// South and north lands; the channel runs across the screen.
+    NorthSouth,
+}
 
-    // The cleared land around a start must stay out of the edge ocean.
-    let limit = h - EDGE_OCEAN - START_CLEARANCE - 4.0;
-    let natural = |x: f32, z: f32| {
-        let probe = START_CLEARANCE * 0.6;
-        [
-            (0.0, 0.0),
-            (probe, 0.0),
-            (-probe, 0.0),
-            (0.0, probe),
-            (0.0, -probe),
-        ]
-        .iter()
-        .all(|(dx, dz)| {
-            continent_tile(continents, &[], x + dx, z + dz, h, noise_seed) == Terrain::Land
-        })
-    };
-
-    // (rank, distance to the nearest start) of the best candidate so far.
-    let mut best: Option<(u8, f32, (f32, f32))> = None;
-    let mut consider = |x: f32, z: f32| {
-        let (x, z) = (x.floor(), z.floor());
-        if x.abs() > limit || z.abs() > limit {
-            return;
-        }
-        let mut nearest = f32::MAX;
-        for (sx, sz) in starts {
-            let (dx, dz) = (x - sx, z - sz);
-            nearest = nearest.min((dx * dx + dz * dz).sqrt());
-        }
-        let rank = match (nearest >= START_SPACING, natural(x, z)) {
-            (true, true) => 3,
-            (true, false) => 2,
-            (false, true) => 1,
-            (false, false) => 0,
-        };
-        let better = best.is_none_or(|(best_rank, best_nearest, _)| {
-            rank > best_rank || (rank == best_rank && nearest > best_nearest)
-        });
-        if better {
-            best = Some((rank, nearest, (x, z)));
-        }
-    };
-
-    for c in continents {
-        consider(c.x, c.z);
-        for reach in REACH {
-            for (dx, dz) in DIRECTIONS {
-                consider(c.x + dx * c.radius * reach, c.z + dz * c.radius * reach);
-            }
+impl Split {
+    /// Grid (x, z) to (across the channel, along it), in tiles.
+    fn rotate(self, x: f32, z: f32) -> (f32, f32) {
+        let (east, north) = ((x - z) * FRAC_1_SQRT_2, (x + z) * FRAC_1_SQRT_2);
+        match self {
+            Split::EastWest => (east, north),
+            Split::NorthSouth => (north, east),
         }
     }
-    best.map(|(_, _, start)| start)
+
+    /// Inverse of [`Self::rotate`].
+    fn unrotate(self, across: f32, along: f32) -> (f32, f32) {
+        let (east, north) = match self {
+            Split::EastWest => (across, along),
+            Split::NorthSouth => (along, across),
+        };
+        (
+            (east + north) * FRAC_1_SQRT_2,
+            (north - east) * FRAC_1_SQRT_2,
+        )
+    }
+}
+
+/// 1/√2, written out so no platform's square root can differ.
+const FRAC_1_SQRT_2: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// Two great lands split by a wide, meandering channel through the middle
+/// of the map, with ocean around the edge. Players alternate sides (player 1
+/// west, or south), each side's players spread evenly along it.
+fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, Vec<(f32, f32)>) {
+    let mut rng = Rng(seed ^ 0x73_706c_6974);
+    let h = half as f32;
+    let noise_seed = rng.next() as u32;
+
+    // Each land is half the diamond: a triangle whose tip is a corner of the
+    // map. Starts sit a third of the way out (near its middle), spread along
+    // it where it is still wide.
+    let corner = h / FRAC_1_SQRT_2; // centre to corner, rotated
+    let across = (corner / 3.0).floor();
+    let along_reach = (corner - across) * 0.72;
+    let on_side = |side: usize| (players + 1 - side) / 2; // side 0 gets the odd one
+    let mut starts = Vec::with_capacity(players);
+    let mut placed_on = [0usize; 2];
+    for player in 0..players {
+        let side = player % 2;
+        let count = on_side(side) as f32;
+        let index = placed_on[side] as f32;
+        placed_on[side] += 1;
+        let along = (-1.0 + (2.0 * index + 1.0) / count) * along_reach;
+        let across = if side == 0 { -across } else { across };
+        let (x, z) = split.unrotate(across, along);
+        starts.push((x.floor(), z.floor()));
+    }
+
+    let side = (half * 2 + 1) as usize;
+    let mut tiles = vec![Terrain::Water; side * side];
+    for row in 0..side {
+        let z = row as f32 - h;
+        for col in 0..side {
+            let x = col as f32 - h;
+            let (across, along) = split.rotate(x, z);
+            tiles[row * side + col] = split_tile(&starts, x, z, across, along, h, noise_seed);
+        }
+    }
+    (tiles, starts)
+}
+
+/// Half the width of a split map's channel, before it wanders, in tiles.
+const CHANNEL_HALF_WIDTH: f32 = 34.0;
+/// How far a split map's channel swings off the centre line, in tiles.
+const CHANNEL_MEANDER: f32 = 40.0;
+
+fn split_tile(
+    starts: &[(f32, f32)],
+    x: f32,
+    z: f32,
+    across: f32,
+    along: f32,
+    h: f32,
+    seed: u32,
+) -> Terrain {
+    for (sx, sz) in starts {
+        let (dx, dz) = (x - sx, z - sz);
+        if dx * dx + dz * dz <= START_CLEARANCE * START_CLEARANCE {
+            return Terrain::Land;
+        }
+    }
+    // The channel's centre wanders with distance along it, and its width
+    // breathes between straits and open water.
+    let centre = CHANNEL_MEANDER * (fbm(along / 150.0, 0.5, seed ^ 0x11) * 2.0 - 1.0);
+    let width = CHANNEL_HALF_WIDTH + 20.0 * (fbm(along / 60.0, 3.5, seed ^ 0x22) - 0.5);
+    // Ragged coasts, on the channel and on the open sea.
+    let coast = 7.0 * (fbm(x / 26.0, z / 26.0, seed ^ 0x33) - 0.5);
+    if (across - centre).abs() <= width + coast {
+        return Terrain::Water;
+    }
+    // Wide bays bite into the outer coast.
+    let edge = (h - x.abs()).min(h - z.abs());
+    let bays = 90.0 * (fbm(x / 80.0, z / 80.0, seed ^ 0x9e37) - 0.45).max(0.0);
+    if edge <= EDGE_OCEAN + bays + coast {
+        return Terrain::Water;
+    }
+    // And the odd lake inland.
+    if fbm(x / 50.0, z / 50.0, seed ^ 0x44) > 0.73 {
+        return Terrain::Water;
+    }
+    Terrain::Land
 }
 
 fn continent_tile(
@@ -471,61 +543,160 @@ mod tests {
     use super::*;
 
     const HALF: i32 = 256;
+    const SEEDS: [u64; 4] = [1, 99, 2024, 12345];
 
     fn land_fraction(map: &GameMap) -> f32 {
         let land = map.tiles.iter().filter(|t| **t == Terrain::Land).count();
         land as f32 / map.tiles.len() as f32
     }
 
-    #[test]
-    fn same_seed_same_map() {
-        let a = GameMap::generate(MapKind::Continents, 7, HALF);
-        let b = GameMap::generate(MapKind::Continents, 7, HALF);
-        assert_eq!(a.digest(), b.digest());
-        let c = GameMap::generate(MapKind::Continents, 8, HALF);
-        assert_ne!(a.digest(), c.digest());
+    /// Sizes of the land masses bigger than `min` tiles, largest first.
+    fn land_masses(map: &GameMap, min: usize) -> Vec<usize> {
+        let mut seen = vec![false; map.tiles.len()];
+        let mut sizes = Vec::new();
+        for start in 0..map.tiles.len() {
+            if seen[start] || map.tiles[start] != Terrain::Land {
+                continue;
+            }
+            let mut size = 0;
+            let mut stack = vec![start];
+            seen[start] = true;
+            while let Some(i) = stack.pop() {
+                size += 1;
+                let (row, col) = (i / map.side, i % map.side);
+                let mut visit = |r: usize, c: usize| {
+                    let j = r * map.side + c;
+                    if !seen[j] && map.tiles[j] == Terrain::Land {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                };
+                if row > 0 {
+                    visit(row - 1, col);
+                }
+                if row + 1 < map.side {
+                    visit(row + 1, col);
+                }
+                if col > 0 {
+                    visit(row, col - 1);
+                }
+                if col + 1 < map.side {
+                    visit(row, col + 1);
+                }
+            }
+            if size >= min {
+                sizes.push(size);
+            }
+        }
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        sizes
+    }
+
+    fn water_between(map: &GameMap, (ax, az): (f32, f32), (bx, bz): (f32, f32)) -> bool {
+        (0..=400).any(|i| {
+            let t = i as f32 / 400.0;
+            !map.is_land(ax + (bx - ax) * t, az + (bz - az) * t)
+        })
     }
 
     #[test]
-    fn continents_have_land_and_sea() {
-        for seed in [1, 12345, 99, 2024] {
-            let map = GameMap::generate(MapKind::Continents, seed, HALF);
-            let land = land_fraction(&map);
-            assert!((0.25..0.7).contains(&land), "seed {seed}: land {land}");
+    fn same_seed_same_map() {
+        for kind in MapKind::CHOICES {
+            let a = GameMap::generate(kind, 7, HALF);
+            let b = GameMap::generate(kind, 7, HALF);
+            assert_eq!(a.digest(), b.digest());
+            let c = GameMap::generate(kind, 8, HALF);
+            assert_ne!(a.digest(), c.digest(), "{kind:?}");
         }
     }
 
     #[test]
-    fn starts_are_on_dry_land_on_different_continents() {
-        for seed in [1, 12345, 99, 2024] {
-            let map = GameMap::generate(MapKind::Continents, seed, HALF);
-            let [(ax, az), (bx, bz)] = map.starts()[..] else {
-                panic!("two starts expected");
-            };
-            for (x, z) in [(ax, az), (bx, bz)] {
-                for (dx, dz) in [(0.0, 0.0), (12.0, 8.0), (-12.0, -8.0), (8.0, 12.0)] {
+    fn every_map_has_land_and_sea() {
+        for kind in MapKind::CHOICES {
+            for players in [2, MAX_STARTS] {
+                for seed in SEEDS {
+                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    let land = land_fraction(&map);
                     assert!(
-                        map.is_land(x + dx, z + dz),
-                        "seed {seed}: ({x}, {z}) + ({dx}, {dz})"
+                        (0.25..0.8).contains(&land),
+                        "{kind:?}, {players} players, seed {seed}: land {land}"
                     );
                 }
             }
-            // A straight walk from one start to the other crosses water.
-            let crosses_water = (0..=200).any(|i| {
-                let t = i as f32 / 200.0;
-                !map.is_land(ax + (bx - ax) * t, az + (bz - az) * t)
-            });
-            assert!(crosses_water, "seed {seed}: starts share a continent");
         }
     }
 
     #[test]
-    fn two_player_maps_are_unchanged_by_player_counts() {
-        for kind in [MapKind::Continents, MapKind::Open] {
+    fn islands_maps_have_an_island_per_empire() {
+        for players in 2..=MAX_STARTS {
+            for seed in SEEDS {
+                let map = GameMap::generate_for_players(MapKind::Islands, seed, HALF, players);
+                // Big islands, not the odd rock off a coast.
+                let islands = land_masses(&map, 2_000);
+                assert_eq!(
+                    islands.len(),
+                    players,
+                    "seed {seed}, {players} players: {islands:?}"
+                );
+                // Everyone starts on their own.
+                let starts = map.starts();
+                for (i, a) in starts.iter().enumerate() {
+                    for b in &starts[..i] {
+                        assert!(
+                            water_between(&map, *a, *b),
+                            "seed {seed}, {players} players: {a:?} and {b:?} share land"
+                        );
+                    }
+                }
+            }
+        }
+        // Alone, there are still two: someone to face later.
+        let solo = GameMap::generate_for_players(MapKind::Islands, 1, HALF, 1);
+        assert_eq!(land_masses(&solo, 2_000).len(), 2);
+    }
+
+    #[test]
+    fn split_maps_are_two_lands_with_players_on_alternate_sides() {
+        for (kind, axis) in [(MapKind::EastWest, 0), (MapKind::NorthSouth, 1)] {
+            for players in 2..=MAX_STARTS {
+                for seed in SEEDS {
+                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    let lands = land_masses(&map, 2_000);
+                    assert_eq!(lands.len(), 2, "{kind:?}, seed {seed}: {lands:?}");
+                    // Two great lands of much the same size.
+                    assert!(lands[1] * 10 >= lands[0] * 7, "{kind:?}: {lands:?}");
+                    let starts = map.starts();
+                    for (i, start) in starts.iter().enumerate() {
+                        // Screen east is grid x - z; screen north, x + z.
+                        let across = if axis == 0 {
+                            start.0 - start.1
+                        } else {
+                            start.0 + start.1
+                        };
+                        assert_eq!(across < 0.0, i % 2 == 0, "{kind:?}: start {i} {start:?}");
+                        for (j, other) in starts[..i].iter().enumerate() {
+                            // Rivals across the channel have water between.
+                            if j % 2 != i % 2 {
+                                assert!(water_between(&map, *start, *other));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_player_maps_are_the_default_and_counts_clamp() {
+        for kind in [
+            MapKind::Islands,
+            MapKind::EastWest,
+            MapKind::NorthSouth,
+            MapKind::Open,
+        ] {
             let plain = GameMap::generate(kind, 12345, HALF);
             let two = GameMap::generate_for_players(kind, 12345, HALF, 2);
             assert_eq!(plain.digest(), two.digest());
-            // Asking for fewer than two, or more than the map holds, clamps.
             assert_eq!(
                 GameMap::generate_for_players(kind, 12345, HALF, 0).digest(),
                 plain.digest()
@@ -541,29 +712,27 @@ mod tests {
 
     #[test]
     fn every_player_gets_a_start_with_room_around_it() {
-        for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
-            let pair = GameMap::generate(MapKind::Continents, seed, HALF);
-            for players in 2..=MAX_STARTS {
-                let map = GameMap::generate_for_players(MapKind::Continents, seed, HALF, players);
-                let starts = map.starts();
-                assert_eq!(starts.len(), players, "seed {seed}");
-                // Adding players never moves the first two.
-                assert_eq!(&starts[..2], pair.starts(), "seed {seed}");
-
-                for (i, (x, z)) in starts.iter().enumerate() {
-                    for (dx, dz) in [(0.0, 0.0), (14.0, 8.0), (-12.0, 8.0), (-12.0, -8.0)] {
-                        assert!(
-                            map.is_land(x + dx, z + dz),
-                            "seed {seed}, {players} players: start {i} + ({dx}, {dz})"
-                        );
-                    }
-                    for (ox, oz) in &starts[..i] {
-                        let (dx, dz) = (x - ox, z - oz);
-                        let apart = (dx * dx + dz * dz).sqrt();
-                        assert!(
-                            apart >= START_SPACING,
-                            "seed {seed}, {players} players: start {i} is {apart} from another"
-                        );
+        for kind in MapKind::CHOICES {
+            for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
+                for players in 2..=MAX_STARTS {
+                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    let starts = map.starts();
+                    assert_eq!(starts.len(), players, "{kind:?}, seed {seed}");
+                    for (i, (x, z)) in starts.iter().enumerate() {
+                        for (dx, dz) in [(0.0, 0.0), (14.0, 8.0), (-12.0, 8.0), (-12.0, -8.0)] {
+                            assert!(
+                                map.is_land(x + dx, z + dz),
+                                "{kind:?}, seed {seed}, {players} players: start {i} + ({dx}, {dz})"
+                            );
+                        }
+                        for (ox, oz) in &starts[..i] {
+                            let (dx, dz) = (x - ox, z - oz);
+                            let apart = (dx * dx + dz * dz).sqrt();
+                            assert!(
+                                apart >= START_SPACING,
+                                "{kind:?}, seed {seed}, {players} players: start {i} is {apart} from another"
+                            );
+                        }
                     }
                 }
             }
@@ -586,21 +755,38 @@ mod tests {
 
     #[test]
     fn map_edge_is_ocean() {
-        for players in [2, MAX_STARTS] {
-            let map = GameMap::generate_for_players(MapKind::Continents, 12345, HALF, players);
-            for i in -HALF..=HALF {
-                for (x, z) in [(i, HALF), (i, -HALF), (HALF, i), (-HALF, i)] {
-                    assert_eq!(map.terrain(x, z), Terrain::Water, "({x}, {z})");
+        for kind in MapKind::CHOICES {
+            for players in [2, MAX_STARTS] {
+                let map = GameMap::generate_for_players(kind, 12345, HALF, players);
+                for i in -HALF..=HALF {
+                    for (x, z) in [(i, HALF), (i, -HALF), (HALF, i), (-HALF, i)] {
+                        assert_eq!(map.terrain(x, z), Terrain::Water, "{kind:?} ({x}, {z})");
+                    }
                 }
             }
         }
-        let map = GameMap::generate(MapKind::Continents, 12345, HALF);
+        let map = GameMap::generate(MapKind::Islands, 12345, HALF);
         assert_eq!(map.terrain(HALF + 1, 0), Terrain::Water);
     }
 
     #[test]
+    fn map_names_parse() {
+        assert_eq!(MapKind::parse("islands"), Some(MapKind::Islands));
+        assert_eq!(MapKind::parse("east-west"), Some(MapKind::EastWest));
+        assert_eq!(MapKind::parse("NorthSouth"), Some(MapKind::NorthSouth));
+        assert_eq!(MapKind::parse("Open Land"), Some(MapKind::Open));
+        assert_eq!(MapKind::parse("swamp"), None);
+    }
+
+    #[test]
+    fn old_setups_naming_continents_load_as_islands() {
+        let kind: MapKind = ron::from_str("Continents").unwrap();
+        assert_eq!(kind, MapKind::Islands);
+    }
+
+    #[test]
     fn nearest_land_steps_ashore() {
-        let map = GameMap::generate(MapKind::Continents, 12345, HALF);
+        let map = GameMap::generate(MapKind::Islands, 12345, HALF);
         let (sx, sz) = map.starts()[0];
         assert_eq!(map.nearest_land(sx + 0.3, sz, 4), Some((sx + 0.3, sz)));
         let mut x = sx as i32;

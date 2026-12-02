@@ -99,7 +99,7 @@ jobs:
           fi
           # Images the landing page borrows from the game build.
           test -s client/dist/play/assets/fonts/Cinzel.ttf
-          test -s client/dist/play/assets/sprites/portraits/citizen_blue.png
+          test -s client/dist/play/assets/sprites/portraits/citizen_showcase.png
           wasm=$(find client/dist/play -name '*.wasm' -print -quit)
           test -n "$wasm"
           size=$(stat -c%s "$wasm")

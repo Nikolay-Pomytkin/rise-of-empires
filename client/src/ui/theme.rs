@@ -48,6 +48,45 @@ pub fn team_color(owner: Option<shared::PlayerId>) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// A portrait's egui textures: its base and, for art in a player's colour,
+/// its team layer with the colour to draw it in.
+#[derive(Clone, Copy)]
+pub struct Portrait {
+    pub base: egui::TextureId,
+    pub team: Option<(egui::TextureId, Color32)>,
+}
+
+impl Portrait {
+    /// Register `layers` with egui, coloured for `owner`.
+    pub fn register(
+        contexts: &mut bevy_egui::EguiContexts,
+        layers: &crate::render::Layered,
+        owner: Option<shared::PlayerId>,
+    ) -> Self {
+        use bevy_egui::EguiTextureHandle;
+        let base = contexts.add_image(EguiTextureHandle::Strong(layers.base.clone()));
+        let team = layers.team.as_ref().map(|image| {
+            // The layer holds shading divided by 1.3; multiply it back.
+            let [r, g, b] = crate::render::team_rgb(owner);
+            let up = |c: u8| (f32::from(c) * 1.3).min(255.0) as u8;
+            (
+                contexts.add_image(EguiTextureHandle::Strong(image.clone())),
+                Color32::from_rgb(up(r), up(g), up(b)),
+            )
+        });
+        Self { base, team }
+    }
+
+    /// Paint it over `rect`, multiplied by `tint` (white for as it is).
+    pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, tint: Color32) {
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        painter.image(self.base, rect, uv, tint);
+        if let Some((team, color)) = self.team {
+            painter.image(team, rect, uv, color * tint);
+        }
+    }
+}
+
 const DISPLAY_FONT: &str = "display";
 
 fn display_family() -> FontFamily {

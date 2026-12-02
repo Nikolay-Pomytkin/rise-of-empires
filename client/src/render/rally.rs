@@ -6,9 +6,9 @@ use bevy::ecs::system::NonSend;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::sprite_render::AlphaMode2d;
-use shared::{RallyPoint, WorldSnapshot};
+use shared::{PlayerId, RallyPoint, WorldSnapshot};
 
-use super::borders::{ribbon, BORDER_COLORS};
+use super::borders::{border_color, ribbon};
 use super::layers;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
@@ -21,12 +21,12 @@ const DASH: f32 = 0.45;
 pub struct RallyMarker;
 
 /// One drawn rally line: from the building to the rally point (grid), and
-/// the owner's team.
+/// its owner.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RallyLine {
     pub from: Vec2,
     pub to: Vec2,
-    pub team: usize,
+    pub owner: PlayerId,
 }
 
 /// The lines the current markers were built from.
@@ -54,7 +54,7 @@ pub fn rally_lines(snapshot: &WorldSnapshot, selected: &[shared::EntityId]) -> V
             Some(RallyLine {
                 from: Vec2::new(building.position[0], building.position[2]),
                 to,
-                team: crate::render::team_index(building.owner).min(1),
+                owner: building.owner?,
             })
         })
         .collect()
@@ -140,7 +140,7 @@ pub fn update_rally_markers(
         ..default()
     });
     for line in &drawn.0 {
-        let color = BORDER_COLORS[line.team].mix(&Color::WHITE, 0.3);
+        let color = border_color(line.owner).mix(&Color::WHITE, 0.3);
         let dashes = dashes(line.from, line.to);
         if !dashes.is_empty() {
             commands.spawn((
@@ -153,7 +153,7 @@ pub fn update_rally_markers(
         let base = grid_to_screen(line.to.x, line.to.y);
         commands.spawn((
             RallyMarker,
-            Mesh2d(meshes.add(flag(base, BORDER_COLORS[line.team]))),
+            Mesh2d(meshes.add(flag(base, border_color(line.owner)))),
             MeshMaterial2d(material.clone()),
             Transform::from_xyz(0.0, 0.0, layers::OVERLAY - 0.1),
         ));

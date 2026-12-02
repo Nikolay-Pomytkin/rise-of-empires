@@ -66,7 +66,7 @@ mod tests {
 
 impl SimRuntime {
     /// Initialize the deterministic sim runtime on the default map
-    /// ([`MapKind::Continents`]), generated from `rng_seed`.
+    /// ([`MapKind::Islands`]), generated from `rng_seed`.
     pub fn init(tick_rate: u32, rng_seed: u64) -> Self {
         Self::init_with_map(tick_rate, rng_seed, MapKind::default())
     }

@@ -938,7 +938,7 @@ impl<'a> Turn<'a> {
                     .map(|node| Occupant {
                         x: node.x,
                         z: node.z,
-                        size: 1,
+                        size: node.resource_type.footprint(),
                         kind: OccupantKind::Resource(node.resource_type),
                         owner: None,
                         claimed: node.claimed,
@@ -1188,7 +1188,7 @@ mod tests {
             let nodes = self.view.nodes.iter().map(|n| Occupant {
                 x: n.x,
                 z: n.z,
-                size: 1,
+                size: n.resource_type.footprint(),
                 kind: OccupantKind::Resource(n.resource_type),
                 owner: None,
                 claimed: n.claimed,

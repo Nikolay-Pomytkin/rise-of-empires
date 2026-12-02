@@ -10,7 +10,7 @@
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 use shared::{EntityType, GameCommand, GameMap, ResourceType};
 
@@ -39,9 +39,6 @@ pub const MINIMAP_OUTER_RADIUS: f32 = MINIMAP_SIZE * 0.5 + FRAME + CREST;
 /// Height from the bottom of the screen to the top of the crest, so other
 /// bottom-centre panels can sit above it.
 pub const MINIMAP_FOOTPRINT: f32 = BOTTOM_GAP + MINIMAP_SIZE * 0.5 + MINIMAP_OUTER_RADIUS;
-
-/// Seconds between minimap fog redraws.
-const FOG_REFRESH_SECS: f32 = 0.25;
 
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
 
@@ -79,16 +76,19 @@ pub fn ui_minimap(
     mut contexts: EguiContexts,
     // Rebuilt when the map changes (keyed by its digest).
     mut terrain: Local<Option<(u64, egui::TextureHandle)>>,
-    // Fog overlay: (fog generation shown, when it was drawn, texture).
-    mut fog_texture: Local<Option<(u64, f32, egui::TextureHandle)>>,
     fog: Option<Res<FogOfWar>>,
-    time: Res<Time>,
     state: Res<State<GameState>>,
     selection: Res<SelectionState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
     mut session: NonSendMut<SimSession>,
 ) {
+    // The fog overlay is the world's own fog texture. Building a second
+    // texture for egui and replacing it every few frames made the browser
+    // draw a frame without fog (on the minimap and the map) each time.
+    let fog_overlay = fog
+        .as_deref()
+        .map(|fog| contexts.add_image(EguiTextureHandle::Weak(fog.image().id())));
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -104,37 +104,6 @@ pub fn ui_minimap(
     }
     let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
 
-    // The fog changes every sim tick while units move; redrawing a few times
-    // a second is plenty at minimap scale.
-    let now = time.elapsed_secs();
-    // A new match brings a new fog whose generation count starts over.
-    let new_fog = fog.as_ref().is_some_and(|fog| fog.is_added());
-    let fog_overlay = fog.as_deref().map(|fog| {
-        let stale = new_fog
-            || fog_texture
-                .as_ref()
-                .is_none_or(|(generation, drawn_at, _)| {
-                    *generation != fog.generation && now - drawn_at >= FOG_REFRESH_SECS
-                });
-        if stale {
-            let image = fog_image(fog);
-            match fog_texture.as_mut() {
-                Some((generation, drawn_at, handle)) => {
-                    handle.set(image, egui::TextureOptions::LINEAR);
-                    (*generation, *drawn_at) = (fog.generation, now);
-                }
-                None => {
-                    let handle =
-                        ctx.load_texture("minimap_fog", image, egui::TextureOptions::LINEAR);
-                    *fog_texture = Some((fog.generation, now, handle));
-                }
-            }
-        }
-        fog_texture
-            .as_ref()
-            .map(|(_, _, handle)| handle.id())
-            .unwrap()
-    });
     let interactive = *state.get() == GameState::InGame;
     let outer = 2.0 * MINIMAP_OUTER_RADIUS;
     let bar_top = bar_rect(ctx).top();
@@ -284,19 +253,6 @@ fn paint_map_layer(painter: &egui::Painter, center: Pos2, texture: egui::Texture
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
-}
-
-/// The fog at one texel per tile: deep ink where unexplored, a light veil
-/// where explored but out of sight, clear where in sight.
-fn fog_image(fog: &FogOfWar) -> egui::ColorImage {
-    let side = (fog.half() * 2 + 1) as usize;
-    let pixels = (0..side * side)
-        .map(|i| {
-            let alpha = (fog.shade(i) * 255.0).round() as u8;
-            Color32::from_rgba_unmultiplied(6, 10, 16, alpha)
-        })
-        .collect();
-    egui::ColorImage::new([side, side], pixels)
 }
 
 fn paint_entities(

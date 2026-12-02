@@ -34,6 +34,10 @@ STATIC = {
     "tree_1": (lambda: models.tree(1), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
     "tree_2": (lambda: models.tree(2), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
+    # Mountain peaks: 2x2-tile resource nodes, clustered into ranges.
+    "mountain_0": (lambda: models.mountain(0), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
+    "mountain_1": (lambda: models.mountain(1), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
+    "mountain_2": (lambda: models.mountain(2), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
     "farm": (models.farm, (-1.1, -1.1, 0), (1.1, 1.1, 0.95), True),
     "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
     "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
@@ -124,6 +128,7 @@ PORTRAITS = {
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
     "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
+    "mountain": (lambda: models.mountain(0), (0, 0, 1.9), 4.9, 12, False),
 }
 # Culture variants of the building and citizen portraits.
 for _culture in CULTURES:
