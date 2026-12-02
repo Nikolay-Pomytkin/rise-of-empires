@@ -182,8 +182,9 @@ impl Dice {
     /// The generator for one opponent of one match.
     fn for_opponent(seed: u64, player: PlayerId) -> Self {
         let mut dice = Self(seed ^ 0x6f70_706f_6e65_6e74 ^ (u64::from(player.0) << 56));
-        // Neighbouring seeds and ids start far apart after a step.
-        dice.next();
+        // Start from a mixed state, so neighbouring seeds and ids begin far
+        // apart.
+        dice.0 = dice.next();
         dice
     }
 
@@ -244,8 +245,10 @@ impl AiPlayers {
         let mut dice = Dice::for_opponent(seed, player);
         let profile = AiProfile::for_difficulty(difficulty).tempered(&mut dice);
         // Opponents get going at different moments: some at once, some
-        // after as long as their longest pause.
-        let next_think = 1 + dice.below(profile.breather + 1);
+        // after as long as their longest pause, or ten of their usual waits
+        // if that is sooner (a hard opponent is never slow off the mark).
+        let latest = profile.breather.min(profile.think_interval * 10);
+        let next_think = 1 + dice.below(latest + 1);
         self.controllers.insert(
             player.0,
             AiController {
@@ -307,12 +310,15 @@ pub const MAX_TOWNS: usize = 3;
 /// Buildings are searched for this far from a town center, in tiles: its
 /// borders, rounded up.
 const SITE_REACH: i32 = BORDER_RADIUS as i32 + 1;
-/// Buildings with no placement rule go on every third tile, which leaves a
-/// path between neighbours.
+/// Buildings with no placement rule go on every third tile, which keeps
+/// them in tidy rows.
 const SITE_GRID: i32 = 3;
 /// They also keep this far from trees and deposits, so lumber camps and
 /// mines still fit beside them.
 const NODE_MARGIN: f32 = 4.0;
+/// And this far, in tiles, from any other building, so there is always a way
+/// between two of them and nothing gets walled in.
+const BUILDING_GAP: f32 = 1.0;
 /// A soldier this close to its muster post is left alone.
 const MUSTER_SLACK: f32 = 1.0;
 /// A site nobody is building is given to a different citizen every this
@@ -1223,58 +1229,79 @@ impl<'a> Turn<'a> {
         let free_standing = def.placement == Placement::Anywhere;
 
         let offsets = site_offsets();
-        // (nodes it would claim, site), for workplaces that claim nodes.
-        let mut best: Option<(u32, (i32, i32))> = None;
-        'towns: for town in towns {
-            let (home_x, home_z) = ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
-            for &(dx, dz) in &offsets {
-                if free_standing {
-                    // On the grid, off the lane below the town center where
-                    // soldiers muster, and clear of the resources.
-                    let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
-                    if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
+        // Free-standing buildings keep a gap from the others if they can;
+        // when the city is too full for that, they go wherever they fit.
+        let gaps: &[f32] = if free_standing {
+            &[BUILDING_GAP, 0.0]
+        } else {
+            &[0.0]
+        };
+        for &gap in gaps {
+            // (nodes it would claim, site), for workplaces that claim nodes.
+            let mut best: Option<(u32, (i32, i32))> = None;
+            'towns: for town in &towns {
+                let (home_x, home_z) =
+                    ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
+                for &(dx, dz) in &offsets {
+                    if free_standing {
+                        // On the grid, off the lane below the town center where
+                        // soldiers muster, and clear of the resources.
+                        let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
+                        if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
+                            continue;
+                        }
+                    }
+                    let (x, z) = (home_x + dx, home_z + dz);
+                    if city.is_some_and(|city| self.city_of(x as f32, z as f32) != Some(city.id)) {
                         continue;
                     }
-                }
-                let (x, z) = (home_x + dx, home_z + dz);
-                if city.is_some_and(|city| self.city_of(x as f32, z as f32) != Some(city.id)) {
-                    continue;
-                }
-                if free_standing
-                    && occupants.iter().any(|o| {
-                        matches!(o.kind, OccupantKind::Resource(_))
-                            && shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
-                    })
-                {
-                    continue;
-                }
-                let clear = check_site(
-                    self.rules.map,
-                    self.rules.territory,
-                    self.player,
-                    def,
-                    tile_grid_step(x),
-                    tile_grid_step(z),
-                    &occupants,
-                );
-                if clear.is_err() {
-                    continue;
-                }
-                // A workplace that claims its nodes goes where it gets the
-                // most; the nearest such site wins a tie.
-                let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
-                    return Some((x, z));
-                };
-                let claims = self.claimable(def, (x, z));
-                if best.is_none_or(|(most, _)| claims > most) {
-                    best = Some((claims, (x, z)));
-                }
-                if claims >= max {
-                    break 'towns;
+                    if free_standing
+                        && occupants.iter().any(|o| match o.kind {
+                            OccupantKind::Resource(_) => {
+                                shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
+                            }
+                            // Two squares are closer than the gap when their
+                            // centres are within half the sum of their sides,
+                            // plus the gap, on both axes.
+                            OccupantKind::Building(_) => {
+                                let reach = (def.footprint + o.size) as f32 / 2.0 + gap;
+                                (o.x - x as f32).abs() < reach && (o.z - z as f32).abs() < reach
+                            }
+                        })
+                    {
+                        continue;
+                    }
+                    let clear = check_site(
+                        self.rules.map,
+                        self.rules.territory,
+                        self.player,
+                        def,
+                        tile_grid_step(x),
+                        tile_grid_step(z),
+                        &occupants,
+                    );
+                    if clear.is_err() {
+                        continue;
+                    }
+                    // A workplace that claims its nodes goes where it gets the
+                    // most; the nearest such site wins a tie.
+                    let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
+                        return Some((x, z));
+                    };
+                    let claims = self.claimable(def, (x, z));
+                    if best.is_none_or(|(most, _)| claims > most) {
+                        best = Some((claims, (x, z)));
+                    }
+                    if claims >= max {
+                        break 'towns;
+                    }
                 }
             }
+            if let Some((_, site)) = best {
+                return Some(site);
+            }
         }
-        best.map(|(_, site)| site)
+        None
     }
 
     /// How many nodes a workplace laid at `site` would claim (see

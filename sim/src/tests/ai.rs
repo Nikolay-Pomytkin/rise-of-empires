@@ -424,3 +424,28 @@ fn opponents_at_one_level_pull_apart() {
         "everyone earns {incomes:?}"
     );
 }
+
+#[test]
+fn a_builder_whose_path_clips_a_corner_still_gets_there() {
+    // In this match an opponent's barracks builder was planned a straight
+    // line that just clips a blocked corner. Its step was refused, it asked
+    // for a new path and was given the same one, every tick for the rest of
+    // the match: the barracks never went up and the opponent never had an
+    // army.
+    let setup = SkirmishSetup {
+        map: MapKind::NorthSouth,
+        ..SkirmishSetup::against_ai(MAX_AI_OPPONENTS, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 3503074255122127410, &setup).0;
+    let snapshot = run(&mut runtime, 12000);
+    for id in (2..=8).map(PlayerId) {
+        let barracks: Vec<&EntitySnapshot> = snapshot
+            .entities
+            .iter()
+            .filter(|e| e.owner == Some(id) && e.entity_type == BARRACKS)
+            .collect();
+        assert_eq!(barracks.len(), 1, "player {}", id.0);
+        assert_eq!(barracks[0].construction, None, "player {}", id.0);
+        assert!(count(&snapshot, id, SOLDIER) > 0, "player {}", id.0);
+    }
+}

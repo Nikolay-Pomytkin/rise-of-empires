@@ -9,7 +9,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use shared::{AiDifficulty, EntityType, MapKind, SkirmishSetup, UnitType, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, UnitType, MAX_AI_OPPONENTS,
+};
 use tools::simulate_skirmish;
 
 /// Split `--ai`, `--difficulty` and `--map` out of the arguments, leaving the
@@ -117,6 +119,13 @@ fn main() -> ExitCode {
                         .filter(|e| e.owner == Some(player.id) && wanted(&e.entity_type))
                         .count()
                 };
+                let idle = snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.owner == Some(player.id))
+                    .filter_map(|e| e.citizen.as_ref())
+                    .filter(|citizen| citizen.activity == CitizenActivity::Idle)
+                    .count();
                 let resources = &player.resources;
                 // What the player's finished buildings cost, all resources added up.
                 let built: u32 = snapshot
@@ -130,10 +139,11 @@ fn main() -> ExitCode {
                     .map(|def| def.cost.food + def.cost.wood + def.cost.stone)
                     .sum();
                 println!(
-                    "  Player {}: {} units ({} soldiers), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {}, income {} a minute",
+                    "  Player {}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {}, income {} a minute",
                     player.id.0,
                     owned(|kind| matches!(kind, EntityType::Unit(_))),
                     owned(|kind| matches!(kind, EntityType::Unit(UnitType::Soldier))),
+                    idle,
                     owned(|kind| matches!(kind, EntityType::Building(_))),
                     built,
                     player.population,
