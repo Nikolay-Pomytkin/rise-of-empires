@@ -34,9 +34,18 @@ Serve it as static files. Opening `index.html` from disk will not load wasm or a
 - GitHub Pages
 - An S3-compatible bucket
 
-### Cloudflare Pages git builds
+### Cloudflare Pages
 
-The connected project is `rise-of-empires`. `client/dist` is not committed, so the dashboard must run a build. In **Settings → Builds → Build configuration**:
+The site is the Cloudflare Pages project `rise-of-empires`. Production and previews reach it by different routes.
+
+**Production** is deployed by GitHub Actions. On a push to `main`, once the tests and the site build pass, the `deploy-site` job in `.github/workflows/ci.yml` uploads `client/dist` with `wrangler pages deploy`. Cloudflare builds one site at a time, from nothing, so its own build of `main` could wait an hour behind previews; the Actions build has a cache and takes a few minutes. The job needs:
+
+- Two repository secrets: `CLOUDFLARE_API_TOKEN` (a token with the permission Account → Cloudflare Pages → Edit) and `CLOUDFLARE_ACCOUNT_ID`.
+- In the dashboard, **Settings → Build → Branch control**: automatic production branch deployments turned off. Left on, Cloudflare also builds every push to `main` itself, slowly, and deploys it a second time.
+
+Only the newest commit on `main` is deployed. A run that finds `main` has moved on skips its deploy and leaves it to the newer commit's run.
+
+**Previews** of other branches are built by Cloudflare's git integration (Branch control: preview branch set to all non-production branches). `client/dist` is not committed, so the dashboard must run a build. In **Settings → Builds → Build configuration**:
 
 | Field | Value |
 | --- | --- |
@@ -46,7 +55,7 @@ The connected project is `rise-of-empires`. `client/dist` is not committed, so t
 
 Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `trunk build --release`.
 
-The git integration deploys every push to `main` to production, with automatic deployments enabled. Other branches get preview deployments. GitHub Actions only builds and checks the WASM bundle and uploads it as a `wasm-build` artifact. It does not deploy.
+On other branches and pull requests, GitHub Actions only builds and checks the site and uploads it as a `wasm-build` artifact. It does not deploy them.
 
 ## Sim exports
 

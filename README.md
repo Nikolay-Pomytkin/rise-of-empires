@@ -61,7 +61,7 @@ trunk serve
 bash scripts/build-site.sh
 ```
 
-This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, and the web game at `/play/`. Serve that directory as a static site. Cloudflare Pages runs the same script (via `scripts/cloudflare-pages-build.sh`) on every push. The landing page reads the latest GitHub Release to fill in its download buttons.
+This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, and the web game at `/play/`. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons.
 
 ### Desktop releases (Windows, macOS)
 

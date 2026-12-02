@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Cloudflare Pages git build. The dashboard build command cannot be set from
-# the repo; point it at this script. Output is client/dist: the landing page
-# at /, the web game at /play/ (see scripts/build-site.sh).
+# Cloudflare Pages git build, for previews of branches other than main (CI
+# deploys main; see docs/packaging.md). The dashboard build command cannot be
+# set from the repo; point it at this script. Output is client/dist: the
+# landing page at /, the web game at /play/ (see scripts/build-site.sh).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
