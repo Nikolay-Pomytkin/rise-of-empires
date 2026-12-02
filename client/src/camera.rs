@@ -118,8 +118,16 @@ fn camera_pan(
     keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     settings: Res<CameraSettings>,
+    mut contexts: EguiContexts,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
 ) {
+    // Keys typed into a text field (the console) are not for the camera.
+    if contexts
+        .ctx_mut()
+        .is_ok_and(|ctx| ctx.wants_keyboard_input())
+    {
+        return;
+    }
     let Ok((mut transform, state)) = camera.single_mut() else {
         return;
     };

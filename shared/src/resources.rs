@@ -179,12 +179,11 @@ impl ResourceBundle {
             .all(|&resource| self.get(resource) >= cost.get(resource))
     }
 
-    /// Get total resources
+    /// Get total resources, at most `u32::MAX`.
     pub fn total(&self) -> u32 {
-        ResourceType::ALL
-            .iter()
-            .map(|&resource| self.get(resource))
-            .sum()
+        ResourceType::ALL.iter().fold(0, |sum: u32, &resource| {
+            sum.saturating_add(self.get(resource))
+        })
     }
 }
 
@@ -200,5 +199,16 @@ impl std::ops::Add for ResourceBundle {
 impl std::ops::AddAssign for ResourceBundle {
     fn add_assign(&mut self, other: Self) {
         self.add(&other);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_total_stops_at_the_largest_number() {
+        assert_eq!(ResourceBundle::new(1, 2, 3).with_gold(4).total(), 10);
+        assert_eq!(ResourceBundle::splat(u32::MAX).total(), u32::MAX);
     }
 }

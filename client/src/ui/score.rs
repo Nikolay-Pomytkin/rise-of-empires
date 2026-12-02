@@ -154,4 +154,13 @@ mod tests {
         bigger.income = ResourceBundle::new(120, 90, 40);
         assert!(Score::of(&bigger, &[], cost, 1).total() > small);
     }
+
+    #[test]
+    fn the_largest_stock_still_adds_up() {
+        let mut rich = player();
+        rich.resources = ResourceBundle::splat(u32::MAX);
+        let score = Score::of(&rich, &[], cost, 1);
+        assert_eq!(score.stockpile, u32::MAX / 10);
+        assert!(score.total() > score.stockpile);
+    }
 }

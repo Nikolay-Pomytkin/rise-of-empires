@@ -1,6 +1,7 @@
 //! UI systems using bevy_egui
 
 mod command_card;
+mod console;
 mod debug_overlay;
 mod empire_select;
 mod empires_panel;
@@ -21,6 +22,7 @@ pub mod theme;
 mod workplace_label;
 
 pub use command_card::*;
+pub use console::*;
 pub use debug_overlay::*;
 pub use empire_select::*;
 pub use empires_panel::*;
@@ -48,6 +50,9 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
+            .init_resource::<DevConsole>()
+            .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
+            .add_systems(OnExit(GameState::InGame), close_console)
             .init_resource::<MultiplayerScreen>()
             // Multiplayer: connect, then find or host a lobby
             .add_systems(OnEnter(GameState::Multiplayer), open_multiplayer_screen)
@@ -110,6 +115,11 @@ impl Plugin for UiPlugin {
                     ui_debug_overlay.run_if(debug_enabled),
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
+            // Developer console (~), over the map.
+            .add_systems(
+                EguiPrimaryContextPass,
+                ui_console.run_if(in_state(GameState::InGame)),
             );
     }
 }

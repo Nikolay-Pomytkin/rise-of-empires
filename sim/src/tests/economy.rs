@@ -990,6 +990,78 @@ fn refunds_are_not_limited_by_storage() {
 }
 
 #[test]
+fn a_grant_adds_to_the_stock_of_the_player_who_asked() {
+    let mut runtime = SimRuntime::init(20, 12345);
+    runtime.bootstrap_skirmish();
+    step(&mut runtime, 1);
+    let stock = |runtime: &SimRuntime, player: PlayerId| {
+        let players = &snapshot(runtime).players;
+        players.iter().find(|p| p.id == player).unwrap().resources
+    };
+    let before = stock(&runtime, ME);
+    let other = stock(&runtime, PlayerId::PLAYER_2);
+
+    // Well past the 500 a town center stores.
+    let grant = ResourceBundle::new(1000, 0, 250).with_gold(40);
+    runtime.enqueue_commands(vec![command(
+        2,
+        0,
+        GameCommand::GrantResources { resources: grant },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(stock(&runtime, ME), before + grant);
+    assert_eq!(stock(&runtime, PlayerId::PLAYER_2), other);
+
+    // A stock stops at the largest number it can hold.
+    let everything = ResourceBundle::splat(u32::MAX);
+    runtime.enqueue_commands(vec![command(
+        3,
+        1,
+        GameCommand::GrantResources {
+            resources: everything,
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(stock(&runtime, ME), everything);
+}
+
+#[test]
+fn a_grant_is_ignored_in_a_match_with_several_humans() {
+    let stock = |runtime: &SimRuntime, player: PlayerId| {
+        let players = &snapshot(runtime).players;
+        players.iter().find(|p| p.id == player).unwrap().resources
+    };
+    let grant = GameCommand::GrantResources {
+        resources: ResourceBundle::splat(1000),
+    };
+
+    // Two humans, as a server runs it: nobody gets anything.
+    let versus = SkirmishSetup {
+        extra_humans: 1,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
+    };
+    let (mut runtime, _) = SimRuntime::start_match(20, 12345, &versus);
+    step(&mut runtime, 1);
+    let before = [ME, PlayerId::PLAYER_2].map(|player| stock(&runtime, player));
+    runtime.enqueue_commands(vec![
+        command(2, 0, grant.clone()),
+        StampedCommand::new(2, PlayerId::PLAYER_2, 0, grant.clone()),
+    ]);
+    step(&mut runtime, 1);
+    let after = [ME, PlayerId::PLAYER_2].map(|player| stock(&runtime, player));
+    assert_eq!(after, before);
+
+    // One human against a computer: the grant is theirs.
+    let alone = SkirmishSetup::against_ai(1, AiDifficulty::Easy);
+    let (mut runtime, _) = SimRuntime::start_match(20, 12345, &alone);
+    step(&mut runtime, 1);
+    let before = stock(&runtime, ME);
+    runtime.enqueue_commands(vec![command(2, 0, grant)]);
+    step(&mut runtime, 1);
+    assert_eq!(stock(&runtime, ME), before + ResourceBundle::splat(1000));
+}
+
+#[test]
 fn farms_go_on_half_tiles_and_may_straddle_the_city_line() {
     let (mut runtime, layout) = rich_runtime(12345);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
