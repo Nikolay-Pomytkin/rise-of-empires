@@ -99,7 +99,7 @@ Citizens build everything and work in what they build:
   - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
   - **Commerce:** store 200, 300 and 500 more of each resource.
   - **Science:** all research, ages included, costs and takes 10% less per level.
-  - Also Masonry (faster construction) and Better Tools (+10% from every worker), from the Feudal Age.
+  - Also Masonry (faster construction) and Better Tools (+10% food, wood and stone from workers and fishing boats), from the Feudal Age.
 - **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research.
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Borders:** each town center claims the land within 18 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second.
@@ -123,7 +123,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **S**: stop
 - **Esc**: pause
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
-- **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
+- **Right click** with only a town center, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
 - **F3**: show or hide the debug readout
 
 **Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings. **Play Game** lets you choose your empire, leader, colour (eight to pick from; computer players take the others), map, opponents and difficulty; the match settings screen scrolls on small windows.

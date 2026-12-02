@@ -38,6 +38,11 @@ struct CitizenDef {
     #[serde(default)]
     silhouette: bool,
     frame: (u32, u32),
+    /// Texture pixels per world pixel for these sheets, where it isn't the
+    /// manifest's: a big unit's frames are shrunk to keep its sheets within
+    /// the texture size WebGL2 guarantees.
+    #[serde(default)]
+    density: Option<f32>,
     anchor: (f32, f32),
     footprint: f32,
     directions: u32,
@@ -233,14 +238,14 @@ impl ArtAssets {
     }
 
     /// The animated sheets for a unit type in a culture's look, if it has
-    /// any (soldiers have none yet).
+    /// any (soldiers have none yet, and scholars are never drawn).
     pub fn unit(&self, unit: UnitType, culture: Culture) -> Option<&CitizenArt> {
         let name = match unit {
             UnitType::Citizen => return Some(self.citizen_for(culture)),
-            UnitType::Soldier => return None,
+            // Scholars work inside their university, never on the map.
+            UnitType::Soldier | UnitType::Scholar => return None,
             UnitType::FishingBoat => "fishing_boat",
             UnitType::Warship => "warship",
-            UnitType::Scholar => "scholar",
         };
         self.units
             .get(&cultured(name, culture))
@@ -454,6 +459,9 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
                 c.sheet
             ));
         }
+        if c.density.is_some_and(|density| density <= 0.0) {
+            return Err(format!("unit sheet {} has no density", c.sheet));
+        }
         if !c.animations.contains_key(CitizenAnim::Idle.key()) {
             return Err(format!("unit sheet {} has no idle animation", c.sheet));
         }
@@ -530,6 +538,7 @@ pub fn load_art_assets(
         .collect();
 
     let mut citizen_art = |c: &CitizenDef| {
+        let density = c.density.unwrap_or(density);
         let anims = CitizenAnim::ALL
             .iter()
             .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
@@ -657,8 +666,9 @@ mod tests {
         ] {
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
         }
-        // Boats and scholars have sheets, and citizens row on the water.
-        for name in ["fishing_boat", "warship", "scholar"] {
+        // Boats have sheets, and citizens row on the water. Scholars, never
+        // on the map, have only portraits.
+        for name in ["fishing_boat", "warship"] {
             assert!(manifest.units.contains_key(name), "no {name} sheets");
             assert!(
                 manifest.portraits.contains_key(name),
@@ -690,7 +700,10 @@ mod tests {
                 );
             }
             let scholar = cultured("scholar", culture);
-            assert!(manifest.units.contains_key(&scholar), "no {scholar} sheets");
+            assert!(
+                manifest.portraits.contains_key(&scholar),
+                "missing portrait {scholar}"
+            );
             let citizen = cultured("citizen", culture);
             assert!(
                 manifest.portraits.contains_key(&citizen),
@@ -746,6 +759,27 @@ mod tests {
                 std::path::Path::new(&format!("{root}{path}")).exists(),
                 "missing {path}"
             );
+        }
+    }
+
+    /// The largest texture side WebGL2 guarantees (`MAX_TEXTURE_SIZE`).
+    const MAX_TEXTURE: u32 = 2048;
+
+    #[test]
+    fn every_unit_sheet_fits_a_webgl2_texture() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let sheets = std::iter::once(&manifest.citizen)
+            .chain(manifest.citizens.values())
+            .chain(manifest.units.values());
+        for unit in sheets {
+            for (anim, def) in &unit.animations {
+                let (w, h) = (unit.frame.0 * def.frames, unit.frame.1 * unit.directions);
+                assert!(
+                    w <= MAX_TEXTURE && h <= MAX_TEXTURE,
+                    "{} ({anim}) is {w}x{h}",
+                    unit.sheet
+                );
+            }
         }
     }
 

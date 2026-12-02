@@ -141,15 +141,21 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
     }
 }
 
-/// Why a unit can't be trained right now, if it can't.
+/// Why a unit can't be trained right now, if it can't. `places` is for a
+/// unit that works inside the building: (places taken, counting those in
+/// training; places in all).
 fn train_blocker(
     queued: usize,
+    places: Option<(u32, u32)>,
     room: bool,
     cost: &ResourceBundle,
     have: &ResourceBundle,
 ) -> Option<String> {
     if queued >= QUEUE_SIZE {
         return Some("Queue full".to_owned());
+    }
+    if let Some((taken, slots)) = places.filter(|(taken, slots)| taken >= slots) {
+        return Some(format!("No room inside ({taken} of {slots} places taken)"));
     }
     if !room {
         return Some("Population cap reached".to_owned());
@@ -261,12 +267,21 @@ pub fn ui_command_card(
                 note,
             } => {
                 heading(ui, "Train", width);
-                let queue = snapshot
-                    .entities
-                    .iter()
-                    .find(|e| e.id == *building)
+                let trainer = snapshot.entities.iter().find(|e| e.id == *building);
+                let queue = trainer
                     .and_then(|e| e.production_queue.clone())
                     .unwrap_or_default();
+                // For the units that work inside it (a university's
+                // scholars): who they are, how many are inside, and how many
+                // places there are.
+                let inside = trainer.and_then(|e| {
+                    let EntityType::Building(kind) = e.entity_type else {
+                        return None;
+                    };
+                    let work = session.runtime.as_ref()?.building_def(kind)?.work?;
+                    let place = e.workplace.as_ref()?;
+                    Some((work.workers, place.workers, place.slots))
+                });
                 let queued_population = queued_population(&snapshot, &session, me);
                 let tiles: Vec<(UnitType, Tile)> = units
                     .iter()
@@ -282,8 +297,17 @@ pub fn ui_command_card(
                             .iter()
                             .filter(|item| item.kind == QueueKind::Unit(unit))
                             .count();
-                        let blocker =
-                            train_blocker(queue.items.len(), room, &cost, &player.resources);
+                        // Places inside taken, counting those in training.
+                        let places = inside
+                            .filter(|(workers, ..)| *workers == unit)
+                            .map(|(_, now, slots)| (now + here as u32, slots));
+                        let blocker = train_blocker(
+                            queue.items.len(),
+                            places,
+                            room,
+                            &cost,
+                            &player.resources,
+                        );
                         let mut tooltip = format!("Train a {} ({})", def.name, cost_label(&cost));
                         let step: ResourceBundle = def.cost_step.clone().into();
                         if step != ResourceBundle::ZERO {
@@ -311,6 +335,7 @@ pub fn ui_command_card(
                                 tooltip,
                                 cost: cost_label(&cost),
                                 enabled: blocker.is_none(),
+                                blocker,
                                 progress,
                                 badge: Some(here),
                                 hotkey: train_hotkey(unit).map(|(_, label)| label),
@@ -371,7 +396,13 @@ pub fn ui_command_card(
                     "Upgrades"
                 };
                 heading(ui, title, width);
-                let rows = research_rows(&session, &snapshot, &player, *building_type);
+                let queue_full = snapshot
+                    .entities
+                    .iter()
+                    .find(|e| e.id == *building)
+                    .and_then(|e| e.production_queue.as_ref())
+                    .is_some_and(|queue| queue.items.len() >= QUEUE_SIZE);
+                let rows = research_rows(&session, &snapshot, &player, *building_type, queue_full);
                 if let Some(id) = research_grid(ui, &rows, width) {
                     order = Some(GameCommand::ResearchTech {
                         building: *building,
@@ -399,7 +430,7 @@ pub fn ui_command_card(
         session.enqueue(order);
     }
 
-    placement_prompt(ctx, &placement, &session);
+    placement_prompt(ctx, &placement, &session, settings.minimap_size);
 }
 
 fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &SimSession) -> Card {
@@ -621,12 +652,14 @@ fn line_label(line: &str) -> String {
 /// Everything researched at `building_type`, as a table: the ages (at a
 /// library), then each line, then any techs outside a line. Every level is
 /// there: done, under way, ready, short of resources, or locked (with what
-/// it needs), at the player's discounted price.
+/// it needs), at the player's discounted price. Nothing more can start while
+/// the building's queue is full.
 fn research_rows(
     session: &SimSession,
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
     building_type: BuildingType,
+    queue_full: bool,
 ) -> Vec<ResearchRow> {
     let Some(runtime) = session.runtime.as_ref() else {
         return Vec::new();
@@ -688,11 +721,13 @@ fn research_rows(
                 ..Default::default()
             }
         } else {
-            let blocker = locked.or_else(|| {
-                price
-                    .as_ref()
-                    .and_then(|(cost, _)| missing(cost, &player.resources))
-            });
+            let blocker = locked
+                .or_else(|| queue_full.then(|| "Queue full".to_owned()))
+                .or_else(|| {
+                    price
+                        .as_ref()
+                        .and_then(|(cost, _)| missing(cost, &player.resources))
+                });
             Tile {
                 title: title.to_owned(),
                 subtitle: price
@@ -1130,15 +1165,28 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
                 .size(12.0),
         );
     }
-    let status = if tile.done {
-        Some(("Researched".to_owned(), palette::GOLD))
-    } else if tile.progress.is_some() {
-        Some(("In progress".to_owned(), palette::GOLD))
-    } else {
-        tile.blocker.clone().map(|b| (b, palette::DANGER))
-    };
-    if let Some((text, color)) = status {
-        ui.label(egui::RichText::new(text).color(color).size(12.0));
+    if tile.done {
+        ui.label(
+            egui::RichText::new("Researched")
+                .color(palette::GOLD)
+                .size(12.0),
+        );
+        return;
+    }
+    if tile.progress.is_some() {
+        ui.label(
+            egui::RichText::new("In progress")
+                .color(palette::GOLD)
+                .size(12.0),
+        );
+    }
+    // Training one now doesn't stop it saying why another can't be.
+    if let Some(blocker) = &tile.blocker {
+        ui.label(
+            egui::RichText::new(blocker)
+                .color(palette::DANGER)
+                .size(12.0),
+        );
     }
 }
 
@@ -1171,7 +1219,13 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
 }
 
 /// "Placing Farm", with why the spot under the cursor is refused, if it is.
-fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, session: &SimSession) {
+/// It sits above the minimap (`minimap_scale` times its normal size).
+fn placement_prompt(
+    ctx: &egui::Context,
+    placement: &BuildingPlacementState,
+    session: &SimSession,
+    minimap_scale: f32,
+) {
     let Some(building) = placement.placing else {
         return;
     };
@@ -1183,7 +1237,7 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
     egui::Area::new(egui::Id::new("placement_indicator"))
         .anchor(
             Align2::CENTER_BOTTOM,
-            [0.0, -(super::minimap_footprint() + 8.0)],
+            [0.0, -(super::minimap_footprint(minimap_scale) + 8.0)],
         )
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
@@ -1228,10 +1282,11 @@ mod tests {
     fn train_buttons_say_why_they_are_disabled() {
         let cost = ResourceBundle::new(50, 0, 0);
         let rich = ResourceBundle::new(500, 500, 500);
-        assert_eq!(train_blocker(0, true, &cost, &rich), None);
+        assert_eq!(train_blocker(0, None, true, &cost, &rich), None);
         assert_eq!(
             train_blocker(
                 0,
+                None,
                 true,
                 &ResourceBundle::new(60, 20, 0),
                 &ResourceBundle::new(10, 5, 0)
@@ -1240,12 +1295,18 @@ mod tests {
             Some("Need 50 food · 15 wood")
         );
         assert_eq!(
-            train_blocker(0, false, &cost, &rich).as_deref(),
+            train_blocker(0, None, false, &cost, &rich).as_deref(),
             Some("Population cap reached")
         );
         assert_eq!(
-            train_blocker(QUEUE_SIZE, true, &cost, &rich).as_deref(),
+            train_blocker(QUEUE_SIZE, None, true, &cost, &rich).as_deref(),
             Some("Queue full")
+        );
+        // A university with five scholars inside and one in training.
+        assert_eq!(train_blocker(1, Some((5, 6)), true, &cost, &rich), None);
+        assert_eq!(
+            train_blocker(1, Some((6, 6)), true, &cost, &rich).as_deref(),
+            Some("No room inside (6 of 6 places taken)")
         );
     }
 

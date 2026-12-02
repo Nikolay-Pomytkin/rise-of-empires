@@ -7,8 +7,6 @@
 //! Left click or drag moves the camera. Right click orders the selection to
 //! move there. Everything is read from the latest snapshot.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -30,18 +28,10 @@ use crate::session::SimSession;
 /// pixels.
 const BASE_SIZE: f32 = 264.0;
 
-/// The minimap's size setting, as f32 bits (1.0 to start). Set each frame
-/// from [`crate::settings::Settings::minimap_size`]; presentation only.
-static SIZE_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
-
-/// Use `scale` times the normal minimap size.
-pub fn set_minimap_scale(scale: f32) {
-    SIZE_SCALE.store(scale.to_bits(), Ordering::Relaxed);
-}
-
-/// Width and height of the minimap diamond, in logical pixels.
-pub fn minimap_size() -> f32 {
-    BASE_SIZE * f32::from_bits(SIZE_SCALE.load(Ordering::Relaxed))
+/// Width and height of the minimap diamond, in logical pixels, at `scale`
+/// times its normal size ([`crate::settings::Settings::minimap_size`]).
+pub fn minimap_size(scale: f32) -> f32 {
+    BASE_SIZE * scale
 }
 /// Frame around the diamond.
 const FRAME: f32 = 7.0;
@@ -50,15 +40,16 @@ const CREST: f32 = 12.0;
 /// Gap between the diamond's bottom point and the bottom of the screen.
 const BOTTOM_GAP: f32 = 8.0;
 
-/// Distance from the minimap centre to the outer corners of its crest.
-pub fn minimap_outer_radius() -> f32 {
-    minimap_size() * 0.5 + FRAME + CREST
+/// Distance from the minimap centre to the outer corners of its crest, at
+/// `scale` times its normal size.
+pub fn minimap_outer_radius(scale: f32) -> f32 {
+    minimap_size(scale) * 0.5 + FRAME + CREST
 }
 
 /// Height from the bottom of the screen to the top of the crest, so other
-/// bottom-centre panels can sit above it.
-pub fn minimap_footprint() -> f32 {
-    BOTTOM_GAP + minimap_size() * 0.5 + minimap_outer_radius()
+/// bottom-centre panels can sit above it, at `scale` times its normal size.
+pub fn minimap_footprint(scale: f32) -> f32 {
+    BOTTOM_GAP + minimap_size(scale) * 0.5 + minimap_outer_radius(scale)
 }
 
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
@@ -68,29 +59,55 @@ fn map_half_side() -> f32 {
     MAP_HALF as f32 + 0.5
 }
 
-/// Grid (x, z) to a point on the minimap whose diamond is centred on `center`.
-fn grid_to_minimap(center: Pos2, grid: Vec2) -> Pos2 {
-    let scale = minimap_size() * 0.5 / (2.0 * map_half_side());
-    center
-        + vec2(
-            (grid.x - grid.y) * scale,
-            // Screen y grows downwards; grid x + z grows up the map.
-            -(grid.x + grid.y) * scale,
-        )
+/// The map's diamond as drawn this frame: where its centre is on screen, and
+/// its width and height.
+#[derive(Clone, Copy)]
+struct Diamond {
+    center: Pos2,
+    size: f32,
 }
 
-/// Inverse of [`grid_to_minimap`].
-fn minimap_to_grid(center: Pos2, point: Pos2) -> Vec2 {
-    let scale = minimap_size() * 0.5 / (2.0 * map_half_side());
-    let across = (point.x - center.x) / scale; // x - z
-    let up = -(point.y - center.y) / scale; // x + z
-    Vec2::new((across + up) * 0.5, (up - across) * 0.5)
-}
+impl Diamond {
+    /// Screen pixels per grid unit along each of the diamond's axes.
+    fn scale(self) -> f32 {
+        self.size * 0.5 / (2.0 * map_half_side())
+    }
 
-/// Whether a point lies on the diamond (with a little slack for its edge).
-fn inside_diamond(center: Pos2, point: Pos2) -> bool {
-    let d = point - center;
-    d.x.abs() + d.y.abs() <= minimap_size() * 0.5 + 1.0
+    /// Grid (x, z) to a point on the minimap.
+    fn to_minimap(self, grid: Vec2) -> Pos2 {
+        let scale = self.scale();
+        self.center
+            + vec2(
+                (grid.x - grid.y) * scale,
+                // Screen y grows downwards; grid x + z grows up the map.
+                -(grid.x + grid.y) * scale,
+            )
+    }
+
+    /// Inverse of [`Self::to_minimap`].
+    fn to_grid(self, point: Pos2) -> Vec2 {
+        let scale = self.scale();
+        let across = (point.x - self.center.x) / scale; // x - z
+        let up = -(point.y - self.center.y) / scale; // x + z
+        Vec2::new((across + up) * 0.5, (up - across) * 0.5)
+    }
+
+    /// Whether a point lies on the diamond (with a little slack for its edge).
+    fn contains(self, point: Pos2) -> bool {
+        let d = point - self.center;
+        d.x.abs() + d.y.abs() <= self.size * 0.5 + 1.0
+    }
+
+    /// The four corners, outset by `pad`: bottom, right, top, left.
+    fn corners(self, pad: f32) -> [Pos2; 4] {
+        let r = self.size * 0.5 + pad;
+        [
+            self.center + vec2(0.0, r),
+            self.center + vec2(r, 0.0),
+            self.center + vec2(0.0, -r),
+            self.center + vec2(-r, 0.0),
+        ]
+    }
 }
 
 pub fn ui_minimap(
@@ -105,7 +122,6 @@ pub fn ui_minimap(
     mut session: NonSendMut<SimSession>,
     settings: Res<crate::settings::Settings>,
 ) {
-    set_minimap_scale(settings.minimap_size);
     // The fog overlay is the world's own fog texture. Building a second
     // texture for egui and replacing it every few frames made the browser
     // draw a frame without fog (on the minimap and the map) each time.
@@ -128,43 +144,47 @@ pub fn ui_minimap(
     let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
 
     let interactive = *state.get() == GameState::InGame;
-    let outer = 2.0 * minimap_outer_radius();
+    let size = minimap_size(settings.minimap_size);
+    let outer = 2.0 * minimap_outer_radius(settings.minimap_size);
     // The crest's lower corner hangs below the bottom of the screen.
-    let below = minimap_outer_radius() - minimap_size() * 0.5 - BOTTOM_GAP;
+    let below = outer * 0.5 - size * 0.5 - BOTTOM_GAP;
     egui::Area::new(egui::Id::new("minimap"))
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, below])
         .constrain(false)
         .show(ctx, |ui| {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(outer, outer), egui::Sense::click_and_drag());
-            let center = rect.center();
+            let d = Diamond {
+                center: rect.center(),
+                size,
+            };
             let painter = ui.painter_at(rect);
 
-            paint_crest(&painter, center);
-            paint_frame(&painter, center);
-            paint_map_layer(&painter, center, texture);
+            paint_crest(&painter, d);
+            paint_frame(&painter, d);
+            paint_map_layer(&painter, d, texture);
             if let Some(overlay) = fog_overlay {
-                paint_map_layer(&painter, center, overlay);
+                paint_map_layer(&painter, d, overlay);
             }
             if let Some(runtime) = session.runtime.as_ref() {
                 paint_borders(
                     &painter,
-                    center,
+                    d,
                     runtime.territory(),
                     selection.active_player,
                     fog.as_deref(),
                 );
             }
             if let Some(snapshot) = session.current.as_ref() {
-                paint_entities(&painter, center, snapshot, &selection, fog.as_deref());
+                paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
             }
             painter.add(Shape::closed_line(
-                diamond(center, 0.0).to_vec(),
+                d.corners(0.0).to_vec(),
                 Stroke::new(1.0, palette::GOLD),
             ));
             if let (Ok(window), Ok((transform, camera_state))) = (windows.single(), camera.single())
             {
-                paint_view(&painter, center, window, transform, camera_state.zoom);
+                paint_view(&painter, d, window, transform, camera_state.zoom);
             }
 
             if !interactive {
@@ -174,9 +194,10 @@ pub fn ui_minimap(
                 return;
             };
             let held_primary = ui.input(|input| input.pointer.primary_down());
-            if held_primary && (response.dragged() || inside_diamond(center, pointer)) {
+            if held_primary && (response.dragged() || d.contains(pointer)) {
                 // Dragging may leave the diamond; keep the view on the map.
-                let grid = minimap_to_grid(center, pointer)
+                let grid = d
+                    .to_grid(pointer)
                     .clamp(Vec2::splat(-MAP_HALF as f32), Vec2::splat(MAP_HALF as f32));
                 if let Ok((mut transform, _)) = camera.single_mut() {
                     let world = grid_to_screen(grid.x, grid.y);
@@ -184,11 +205,8 @@ pub fn ui_minimap(
                     transform.translation.y = world.y;
                 }
             }
-            if response.secondary_clicked()
-                && inside_diamond(center, pointer)
-                && !selection.is_empty()
-            {
-                let grid = minimap_to_grid(center, pointer);
+            if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
+                let grid = d.to_grid(pointer);
                 session.enqueue(GameCommand::Move {
                     entities: selection.selected.clone(),
                     target_x: grid.x,
@@ -198,57 +216,46 @@ pub fn ui_minimap(
         });
 }
 
-/// The diamond's four corners, outset by `pad`: bottom, right, top, left.
-fn diamond(center: Pos2, pad: f32) -> [Pos2; 4] {
-    let r = minimap_size() * 0.5 + pad;
-    [
-        center + vec2(0.0, r),
-        center + vec2(r, 0.0),
-        center + vec2(0.0, -r),
-        center + vec2(-r, 0.0),
-    ]
-}
-
 /// The housing round the minimap: a diamond of the panels' ink, with their
 /// gilded double rule round it and a gem at the top.
-fn paint_crest(painter: &egui::Painter, center: Pos2) {
+fn paint_crest(painter: &egui::Painter, d: Diamond) {
     painter.add(Shape::convex_polygon(
-        diamond(center, FRAME + CREST).to_vec(),
+        d.corners(FRAME + CREST).to_vec(),
         BAR_TOP_COLOR,
         Stroke::NONE,
     ));
     painter.add(Shape::closed_line(
-        diamond(center, FRAME + CREST).to_vec(),
+        d.corners(FRAME + CREST).to_vec(),
         Stroke::new(1.5, palette::GOLD),
     ));
     painter.add(Shape::closed_line(
-        diamond(center, FRAME + CREST - 4.5).to_vec(),
+        d.corners(FRAME + CREST - 4.5).to_vec(),
         Stroke::new(1.0, palette::GOLD_DIM),
     ));
     theme::paint_diamond(
         painter,
-        center + vec2(0.0, -(minimap_outer_radius() - 0.5)),
+        d.center + vec2(0.0, -(d.size * 0.5 + FRAME + CREST - 0.5)),
         4.0,
         palette::GOLD,
     );
 }
 
-fn paint_frame(painter: &egui::Painter, center: Pos2) {
+fn paint_frame(painter: &egui::Painter, d: Diamond) {
     painter.add(Shape::convex_polygon(
-        diamond(center, FRAME).to_vec(),
+        d.corners(FRAME).to_vec(),
         palette::HUD,
         Stroke::new(1.0, palette::GOLD_DIM),
     ));
-    for corner in diamond(center, FRAME - 1.0) {
+    for corner in d.corners(FRAME - 1.0) {
         theme::paint_diamond(painter, corner, 3.5, palette::GOLD);
     }
 }
 
 /// A map-sized texture (terrain, or the fog over it) laid on the diamond.
-fn paint_map_layer(painter: &egui::Painter, center: Pos2, texture: egui::TextureId) {
+fn paint_map_layer(painter: &egui::Painter, d: Diamond, texture: egui::TextureId) {
     // Texture u runs along grid x, v along grid z. The corners, in the order
-    // `diamond` returns them, are grid (-,-), (+,-), (+,+), (-,+).
-    let corners = diamond(center, 0.0);
+    // `Diamond::corners` returns them, are grid (-,-), (+,-), (+,+), (-,+).
+    let corners = d.corners(0.0);
     let uvs = [
         pos2(0.0, 0.0),
         pos2(1.0, 0.0),
@@ -270,7 +277,7 @@ fn paint_map_layer(painter: &egui::Painter, center: Pos2, texture: egui::Texture
 
 fn paint_entities(
     painter: &egui::Painter,
-    center: Pos2,
+    d: Diamond,
     snapshot: &shared::WorldSnapshot,
     selection: &SelectionState,
     fog: Option<&FogOfWar>,
@@ -298,7 +305,7 @@ fn paint_entities(
     });
 
     for entity in ordered {
-        let at = grid_to_minimap(center, Vec2::new(entity.position[0], entity.position[2]));
+        let at = d.to_minimap(Vec2::new(entity.position[0], entity.position[2]));
         let team = theme::team_color(entity.owner);
         let selected = selection.selected.contains(&entity.id);
         match entity.entity_type {
@@ -343,7 +350,7 @@ fn paint_entities(
 /// a rival across the sea is not given away before it is found.
 fn paint_borders(
     painter: &egui::Painter,
-    center: Pos2,
+    d: Diamond,
     territory: &shared::Territory,
     viewer: shared::PlayerId,
     fog: Option<&FogOfWar>,
@@ -356,10 +363,7 @@ fn paint_borders(
             if fog.is_some_and(|fog| !fog.shows_border(viewer, player, mid.x, mid.y)) {
                 continue;
             }
-            painter.line_segment(
-                [grid_to_minimap(center, a), grid_to_minimap(center, b)],
-                stroke,
-            );
+            painter.line_segment([d.to_minimap(a), d.to_minimap(b)], stroke);
         }
     }
 }
@@ -377,21 +381,15 @@ fn outline_diamond(painter: &egui::Painter, at: Pos2, radius: f32) {
 }
 
 /// Outline of what the camera currently shows.
-fn paint_view(
-    painter: &egui::Painter,
-    center: Pos2,
-    window: &Window,
-    camera: &Transform,
-    zoom: f32,
-) {
+fn paint_view(painter: &egui::Painter, d: Diamond, window: &Window, camera: &Transform, zoom: f32) {
     let half = Vec2::new(window.width(), window.height()) * 0.5 * zoom;
     let middle = camera.translation.truncate();
     // The projection is linear and the minimap axes line up with screen
     // axes, so the view stays an axis-aligned rectangle.
-    let a = grid_to_minimap(center, screen_to_grid(middle - half));
-    let b = grid_to_minimap(center, screen_to_grid(middle + half));
+    let a = d.to_minimap(screen_to_grid(middle - half));
+    let b = d.to_minimap(screen_to_grid(middle + half));
     let view = Rect::from_two_pos(a, b);
-    let clip = Rect::from_center_size(center, vec2(minimap_size(), minimap_size()));
+    let clip = Rect::from_center_size(d.center, vec2(d.size, d.size));
     painter.with_clip_rect(clip).rect_stroke(
         view,
         0.0,
@@ -459,40 +457,41 @@ fn palette_at(stops: &[(f32, [f32; 3])], v: f32) -> [f32; 3] {
 mod tests {
     use super::*;
 
+    fn diamond_at(center: Pos2) -> Diamond {
+        Diamond {
+            center,
+            size: minimap_size(1.0),
+        }
+    }
+
     #[test]
     fn map_corners_land_on_diamond_points() {
         let c = pos2(300.0, 200.0);
+        let d = diamond_at(c);
         let l = map_half_side();
-        let r = minimap_size() * 0.5;
+        let r = d.size * 0.5;
         let near = |a: Pos2, b: Pos2| (a - b).length() < 1e-3;
         // Grid +x runs to the upper right, +z to the upper left, as on screen.
-        assert!(near(
-            grid_to_minimap(c, Vec2::new(-l, -l)),
-            c + vec2(0.0, r)
-        ));
-        assert!(near(grid_to_minimap(c, Vec2::new(l, -l)), c + vec2(r, 0.0)));
-        assert!(near(grid_to_minimap(c, Vec2::new(l, l)), c + vec2(0.0, -r)));
-        assert!(near(
-            grid_to_minimap(c, Vec2::new(-l, l)),
-            c + vec2(-r, 0.0)
-        ));
+        assert!(near(d.to_minimap(Vec2::new(-l, -l)), c + vec2(0.0, r)));
+        assert!(near(d.to_minimap(Vec2::new(l, -l)), c + vec2(r, 0.0)));
+        assert!(near(d.to_minimap(Vec2::new(l, l)), c + vec2(0.0, -r)));
+        assert!(near(d.to_minimap(Vec2::new(-l, l)), c + vec2(-r, 0.0)));
     }
 
     #[test]
     fn minimap_matches_world_orientation() {
         // Moving along +x on the map moves right and up both on screen and on the minimap.
-        let c = pos2(0.0, 0.0);
         let screen = grid_to_screen(1.0, 0.0);
-        let mini = grid_to_minimap(c, Vec2::new(1.0, 0.0));
+        let mini = diamond_at(pos2(0.0, 0.0)).to_minimap(Vec2::new(1.0, 0.0));
         assert!(screen.x > 0.0 && screen.y > 0.0);
         assert!(mini.x > 0.0 && mini.y < 0.0);
     }
 
     #[test]
     fn minimap_roundtrips() {
-        let c = pos2(120.0, 80.0);
+        let d = diamond_at(pos2(120.0, 80.0));
         for grid in [Vec2::ZERO, Vec2::new(10.0, -20.0), Vec2::new(-63.0, 40.5)] {
-            let back = minimap_to_grid(c, grid_to_minimap(c, grid));
+            let back = d.to_grid(d.to_minimap(grid));
             assert!((back - grid).length() < 1e-3, "{grid:?} -> {back:?}");
         }
     }
@@ -500,14 +499,15 @@ mod tests {
     #[test]
     fn diamond_hit_test() {
         let c = pos2(0.0, 0.0);
-        assert!(inside_diamond(c, c));
-        assert!(inside_diamond(
-            c,
-            c + vec2(minimap_size() * 0.25, minimap_size() * 0.25)
-        ));
-        assert!(!inside_diamond(
-            c,
-            c + vec2(minimap_size() * 0.4, minimap_size() * 0.4)
-        ));
+        let d = diamond_at(c);
+        assert!(d.contains(c));
+        assert!(d.contains(c + vec2(d.size * 0.25, d.size * 0.25)));
+        assert!(!d.contains(c + vec2(d.size * 0.4, d.size * 0.4)));
+    }
+
+    #[test]
+    fn the_size_setting_scales_the_diamond() {
+        assert_eq!(minimap_size(0.5), minimap_size(1.0) * 0.5);
+        assert!(minimap_footprint(1.5) > minimap_footprint(1.0));
     }
 }

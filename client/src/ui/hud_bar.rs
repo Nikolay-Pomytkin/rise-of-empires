@@ -40,7 +40,10 @@ pub fn hud_height(settings: &Settings) -> f32 {
 pub fn left_well(ctx: &egui::Context, settings: &Settings) -> Rect {
     let screen = ctx.screen_rect();
     let size = LEFT_SIZE * settings.command_panel_size;
-    let room = screen.center().x - minimap_outer_radius() - GAP - (screen.left() + MARGIN);
+    let room = screen.center().x
+        - minimap_outer_radius(settings.minimap_size)
+        - GAP
+        - (screen.left() + MARGIN);
     Rect::from_min_size(
         pos2(screen.left() + MARGIN, screen.bottom() - MARGIN - size.y),
         vec2(size.x.min(room).max(0.0), size.y),
@@ -51,7 +54,9 @@ pub fn left_well(ctx: &egui::Context, settings: &Settings) -> Rect {
 pub fn right_well(ctx: &egui::Context, settings: &Settings) -> Rect {
     let screen = ctx.screen_rect();
     let size = RIGHT_SIZE * settings.selection_panel_size;
-    let room = screen.right() - MARGIN - (screen.center().x + minimap_outer_radius() + GAP);
+    let room = screen.right()
+        - MARGIN
+        - (screen.center().x + minimap_outer_radius(settings.minimap_size) + GAP);
     let width = size.x.min(room).max(0.0);
     Rect::from_min_size(
         pos2(

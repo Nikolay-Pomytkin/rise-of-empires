@@ -7,7 +7,8 @@
 // second). Costs may include gold and knowledge (from fishing boats and
 // scholars): the second level of each line needs knowledge, the third gold
 // too. Science research discounts every cost and time here. Effects:
-//   GatherRateBonus: workers of that resource produce `percent` more.
+//   GatherRateBonus: workers of that resource, and fishing boats catching
+//     it, produce `percent` more.
 //   BuildSpeedBonus: construction progresses `percent` faster.
 //   ProductionSpeedBonus: units train `percent` faster.
 //   BoostBonus: every granary (food), lumber mill (wood) or smelter (stone)
@@ -229,7 +230,7 @@ TechTree(
         (
             id: "tools",
             name: "Better Tools",
-            description: "Every worker produces 10% more",
+            description: "Workers and fishing boats produce 10% more food, wood and stone",
             cost: (food: 175, wood: 75),
             research_time_ticks: 400,
             effects: [

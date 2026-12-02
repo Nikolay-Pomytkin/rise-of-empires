@@ -124,10 +124,9 @@ CITIZEN_SCALE = 0.85
 
 # Other animated units: name -> (rig factory, animations {name: frames},
 # world bounds (lo, hi), scale). Each gets the citizen's sheet layout.
+# Scholars have only portraits: they work inside their university and are
+# never drawn on the map.
 UNITS = {
-    "scholar": (lambda: models.Scholar("european"), {"idle": 6, "walk": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
-    "scholar_mediterranean": (lambda: models.Scholar("mediterranean"), {"idle": 6, "walk": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
-    "scholar_asian": (lambda: models.Scholar("asian"), {"idle": 6, "walk": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
     "fishing_boat": (models.FishingBoat, {"idle": 6, "sail": 8, "fish": 8}, ((-1.05, -1.05, 0.0), (1.05, 1.05, 1.25)), models.FISHING_BOAT_SCALE),
     "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
 }

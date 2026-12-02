@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, Claim, EntityId, Placement, PlayerId, RallyPoint, ResourceType,
-    Territory, UnitType,
+    BuildingDef, BuildingType, Claim, Domain, EntityId, Placement, PlayerId, RallyPoint,
+    ResourceType, Territory, UnitType,
 };
 
 use crate::components::*;
@@ -442,7 +442,7 @@ pub fn work_system(
             storage
                 .entry(id)
                 .or_default()
-                .add(&shared::ResourceBundle::new(extra, extra, extra));
+                .add(&shared::ResourceBundle::splat(extra));
         }
     }
     // Income in thousandths per tick, by player and resource.
@@ -502,10 +502,21 @@ pub fn work_system(
         else {
             continue;
         };
-        let per_tick = |per_minute: u32| (u64::from(per_minute) * 1000 / ticks_per_minute) as u32;
+        // Research that makes workers of a resource produce more (Better
+        // Tools) makes boats catch more of it too.
+        let mods = modifiers.get(owner.player_id);
+        let per_tick = |per_minute: u32, resource: ResourceType| {
+            let bonus = mods
+                .gather_rate_bonus
+                .get(&resource)
+                .copied()
+                .unwrap_or(0)
+                .max(-100);
+            (u64::from(per_minute) * 1000 * (100 + bonus) as u64 / 100 / ticks_per_minute) as u32
+        };
         let (food, gold) = (
-            per_tick(catch.food_per_minute),
-            per_tick(catch.gold_per_minute),
+            per_tick(catch.food_per_minute, ResourceType::Food),
+            per_tick(catch.gold_per_minute, ResourceType::Gold),
         );
         let id = owner.player_id.0;
         *income.entry((id, ResourceType::Food as u8)).or_default() += u64::from(food);
@@ -650,6 +661,7 @@ pub fn rally_system(
         &SimPosition,
         &Rallying,
         Option<&mut CitizenTask>,
+        Option<&Mobility>,
     )>,
     others: Query<&CitizenTask, Without<Rallying>>,
     buildings: Query<(
@@ -677,7 +689,7 @@ pub fn rally_system(
     order.sort_by_key(|(id, _)| *id);
 
     for (_, entity) in order {
-        let Ok((_, _, owner, at, rallying, task)) = rallying.get_mut(entity) else {
+        let Ok((_, _, owner, at, rallying, task, mobility)) = rallying.get_mut(entity) else {
             continue;
         };
         let rally = rallying.0;
@@ -725,11 +737,16 @@ pub fn rally_system(
                 }
             }
         }
-        // No job there: wait just in front of it, on dry land.
+        // No job there: wait just in front of it, on dry land (a ship, on
+        // the water).
         let reach = def.footprint as f32 / 2.0 + 0.8;
+        let domain = match mobility.map(|m| m.0) {
+            Some(Domain::Sea) => Domain::Sea,
+            _ => Domain::Land,
+        };
         let (x, z) = map
             .0
-            .nearest_land(pos.0 - reach, pos.1 - reach, 4)
+            .nearest_for(domain, pos.0 - reach, pos.1 - reach, 4)
             .unwrap_or(at);
         commands.entity(entity).insert(MoveTarget::new(x, z));
     }

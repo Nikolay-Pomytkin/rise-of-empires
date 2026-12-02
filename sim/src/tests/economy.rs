@@ -1478,7 +1478,8 @@ fn military_and_commerce_raise_the_population_cap_and_storage() {
     ]);
     step(&mut runtime, 400 + 400 + 2);
     assert_eq!(me(&runtime).population_cap, cap + 10);
-    let more = ResourceBundle::new(200, 200, 200);
+    // Every resource, gold and knowledge too.
+    let more = ResourceBundle::splat(200);
     let mut expected = storage;
     expected.add(&more);
     assert_eq!(me(&runtime).storage, expected);

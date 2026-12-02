@@ -649,7 +649,7 @@ fn spawn_visual(
     });
 
     let (root, top) = if let Some((kind, looks)) = unit_art {
-        let walker = matches!(kind, UnitType::Citizen | UnitType::Scholar);
+        let walker = kind == UnitType::Citizen;
         let sheet = looks.anim(CitizenAnim::Idle);
         let facing = 6 % looks.directions; // toward the camera
         footprint = looks.footprint;
@@ -737,11 +737,7 @@ fn spawn_visual(
                     sim_id: entity.id,
                     revealed: true,
                     pick: sprite_pick_rect(sprite.size, sprite.anchor),
-                    // Fields are flat: nothing stands behind them.
-                    occludes: matches!(
-                        entity.entity_type,
-                        EntityType::Building(_) | EntityType::ResourceNode(_)
-                    ) && entity.entity_type != EntityType::Building(BuildingType::Farm),
+                    occludes: occludes(entity.entity_type),
                 },
                 root_sprite.clone(),
                 sprite.anchor,
@@ -929,8 +925,28 @@ fn placeholder_color(owner: Option<PlayerId>) -> Color {
     }
 }
 
+/// Whether something can stand in front of a unit and hide it, so the unit's
+/// silhouette shows through. Fields and fish are flat: nothing stands behind
+/// them.
+fn occludes(kind: EntityType) -> bool {
+    match kind {
+        EntityType::Building(building) => building != BuildingType::Farm,
+        EntityType::ResourceNode(resource) => resource != ResourceType::Food,
+        EntityType::Unit(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_things_that_stand_up_hide_units() {
+        assert!(occludes(EntityType::Building(BuildingType::TownCenter)));
+        assert!(occludes(EntityType::ResourceNode(ResourceType::Wood)));
+        assert!(!occludes(EntityType::Building(BuildingType::Farm)));
+        assert!(!occludes(EntityType::ResourceNode(ResourceType::Food)));
+        assert!(!occludes(EntityType::Unit(UnitType::Citizen)));
+    }
     use super::*;
 
     #[test]

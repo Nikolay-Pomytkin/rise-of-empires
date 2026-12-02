@@ -140,11 +140,78 @@ fn fishing_boats_spread_over_the_fish_and_net_food_and_gold() {
     let gold = me(&runtime).resources.gold;
     assert!((22..=24).contains(&gold), "gold {gold}");
 
+    // Sent to the same site again, each carries on where it is.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        12,
+        GameCommand::Fish {
+            boats: boats.clone(),
+            node,
+        },
+    )]);
+    step(&mut runtime, 3);
+    let again: Vec<FishingState> = boats
+        .iter()
+        .map(|&b| entity(&runtime, b).fishing.expect("still fishing"))
+        .collect();
+    assert_eq!(again[0].node, catches[0].node);
+    assert_eq!(again[1].node, catches[1].node);
+    assert!(again.iter().all(|c| c.casting), "{again:?}");
+
     // A new order takes a boat off its site.
     let [x, _, z] = entity(&runtime, boats[0]).position;
     move_to(&mut runtime, 11, vec![boats[0]], (x, z));
     step(&mut runtime, 2);
     assert_eq!(entity(&runtime, boats[0]).fishing, None);
+}
+
+#[test]
+fn better_tools_make_fishing_boats_catch_more() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, _) = dockyard(&mut runtime, &layout);
+    queue(&mut runtime, 0, yard, UnitType::FishingBoat);
+    step(&mut runtime, 60 + 5);
+    let boat = units_of(&runtime, UnitType::FishingBoat)[0].id;
+    let [bx, _, bz] = entity(&runtime, boat).position;
+    let node = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::ResourceNode(ResourceType::Food))
+        .min_by(|a, b| {
+            let d = |e: &EntitySnapshot| distance(e.position[0], e.position[2], bx, bz);
+            d(a).total_cmp(&d(b))
+        })
+        .expect("fish near the dockyard")
+        .id;
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        1,
+        GameCommand::Fish {
+            boats: vec![boat],
+            node,
+        },
+    )]);
+    step(&mut runtime, 600);
+    assert_eq!(me(&runtime).income.food, 24);
+
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    for (sequence, id, ticks) in [(2, "feudal_age", 600), (3, "tools", 400)] {
+        let tick = runtime.current_tick();
+        runtime.enqueue_commands(vec![command(
+            tick + 1,
+            sequence,
+            GameCommand::ResearchTech {
+                building: library,
+                tech_id: TechId::new(id),
+            },
+        )]);
+        step(&mut runtime, ticks + 2);
+    }
+    assert!(me(&runtime).researched_techs.contains(&"tools".to_string()));
+    // 10% more: 26.4 food a minute.
+    assert_eq!(me(&runtime).income.food, 26);
 }
 
 #[test]
@@ -192,6 +259,24 @@ fn scholars_work_inside_their_university_for_knowledge() {
     step(&mut runtime, 100);
     assert_eq!(entity(&runtime, first).position, before);
     assert_eq!(entity(&runtime, first).inside, Some(university));
+
+    // Nothing comes out, so there is nowhere to rally to.
+    let [ux, _, uz] = entity(&runtime, university).position;
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        25,
+        GameCommand::SetRally {
+            building: university,
+            rally: Some(RallyPoint::Ground { x: ux + 5.0, z: uz }),
+        },
+    )]);
+    step(&mut runtime, 2);
+    let rally = entity(&runtime, university)
+        .production_queue
+        .as_ref()
+        .and_then(|queue| queue.rally);
+    assert_eq!(rally, None);
 }
 
 #[test]

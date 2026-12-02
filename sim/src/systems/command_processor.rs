@@ -201,6 +201,13 @@ pub fn process_commands(
                     let Ok(mut fisher) = fishers.get_mut(entity) else {
                         return; // only fishing boats fish
                     };
+                    if fisher.node == Some(node) {
+                        return; // already fishing there
+                    }
+                    // Leaving its old site frees it for the boats after it.
+                    if let Some(old) = fisher.node {
+                        taken.remove(&old);
+                    }
                     // The site clicked, or the nearest free one near it.
                     let site = if !taken.contains(&node) {
                         Some((node, nx, nz))
@@ -406,9 +413,10 @@ pub fn process_commands(
                     }
                     None => None,
                 };
-                // Only buildings that train units have somewhere to send them.
+                // Only buildings whose units come out have somewhere to send
+                // them (not a university: its scholars stay inside).
                 let trains = own_building(&sim_world, &buildings, &game_data, building, player)
-                    .is_some_and(|(_, def, ..)| !def.trains.is_empty());
+                    .is_some_and(|(_, def, ..)| def.sends_units_out());
                 let Some(entity) = sim_world.get_bevy_entity(building).filter(|_| trains) else {
                     continue;
                 };

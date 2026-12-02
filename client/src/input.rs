@@ -356,8 +356,8 @@ fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
     point.x >= min_x && point.x <= max_x && point.y >= min_y && point.y <= max_y
 }
 
-/// The selected buildings that train units, if the selection has no units of
-/// the player's in it; empty otherwise.
+/// The selected buildings that send the units they train out onto the map,
+/// if the selection has no units of the player's in it; empty otherwise.
 fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
     let (Some(runtime), Some(snapshot)) = (session.runtime.as_ref(), session.current.as_ref())
     else {
@@ -380,7 +380,7 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .filter(|e| match e.entity_type {
             EntityType::Building(b) => runtime
                 .building_def(b)
-                .is_some_and(|def| !def.trains.is_empty()),
+                .is_some_and(|def| def.sends_units_out()),
             _ => false,
         })
         .map(|e| e.id)

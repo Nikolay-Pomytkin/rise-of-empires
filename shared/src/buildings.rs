@@ -54,6 +54,16 @@ pub struct BuildingDef {
     pub storage: ResourceBundle,
 }
 
+impl BuildingDef {
+    /// Whether some unit it trains comes out onto the map, so a rally point
+    /// means something. A university's scholars stay inside it.
+    pub fn sends_units_out(&self) -> bool {
+        self.trains
+            .iter()
+            .any(|&unit| self.work.is_none_or(|work| work.workers != unit))
+    }
+}
+
 /// A city-wide bonus to one resource (a granary for farms).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoostDef {
