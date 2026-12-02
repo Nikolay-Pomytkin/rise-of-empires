@@ -16,13 +16,14 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 rise/
 ├── shared/     # IDs, commands, resources, snapshots
 ├── sim/        # Deterministic simulation and SimRuntime
+├── protocol/   # Multiplayer wire protocol (the server is a separate repo)
 ├── client/     # Bevy 0.17 client (native and WASM)
 ├── tools/      # headless_sim and replay_runner
 ├── assets/     # Game data (.roe) and replay fixtures
 └── docs/       # Packaging notes and the retired Pixi plan
 ```
 
-Dependency direction is `shared ← sim ← client`. The sim crate does not depend on the client.
+Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. The sim crate does not depend on the client.
 
 ## Quick start
 

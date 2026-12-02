@@ -36,7 +36,7 @@ pub enum CitizenActivity {
 }
 
 /// A citizen's task, for animation and the selection panel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CitizenState {
     pub activity: CitizenActivity,
     /// The construction site or workplace.
@@ -47,7 +47,7 @@ pub struct CitizenState {
 }
 
 /// A building citizens work in.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkplaceState {
     pub resource: ResourceType,
     /// Citizens assigned here, working or on their way.
@@ -70,7 +70,7 @@ pub enum QueueKind {
 }
 
 /// An item in a production queue
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueItem {
     pub kind: QueueKind,
     pub ticks_remaining: u32,
@@ -78,7 +78,7 @@ pub struct QueueItem {
 }
 
 /// State of a production queue
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ProductionQueueState {
     pub items: Vec<QueueItem>,
     /// Where trained units go.
@@ -90,7 +90,7 @@ pub struct ProductionQueueState {
 pub const PRODUCTION_QUEUE_SIZE: usize = 5;
 
 /// Snapshot of a single entity
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
     pub id: EntityId,
     pub entity_type: EntityType,
@@ -106,7 +106,7 @@ pub struct EntitySnapshot {
 }
 
 /// Snapshot of a player's state
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerSnapshot {
     pub id: PlayerId,
     pub resources: ResourceBundle,
@@ -138,7 +138,7 @@ impl PlayerSnapshot {
 }
 
 /// Complete snapshot of the world state
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldSnapshot {
     pub tick: u64,
     pub entities: Vec<EntitySnapshot>,
