@@ -1,4 +1,5 @@
-//! Workers over capacity ("3 / 6") floating above each selected workplace.
+//! Workers over capacity ("3 / 6") floating above each selected workplace,
+//! and the one under the cursor.
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -20,6 +21,7 @@ pub fn ui_workplace_labels(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    input: Res<crate::input::InputState>,
     settings: Res<Settings>,
     visuals: Res<VisualMap>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
@@ -33,11 +35,10 @@ pub fn ui_workplace_labels(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    for entity in snapshot
-        .entities
-        .iter()
-        .filter(|e| selection.selected.contains(&e.id) && e.construction.is_none())
-    {
+    for entity in snapshot.entities.iter().filter(|e| {
+        (selection.selected.contains(&e.id) || input.hovered == Some(e.id))
+            && e.construction.is_none()
+    }) {
         let Some(workplace) = &entity.workplace else {
             continue;
         };

@@ -25,10 +25,24 @@ def main():
         manifest = f.read()
     density = float(re.search(r"density: ([\d.]+)", manifest).group(1))
 
+    # Team colours, as the game tints the `team` layer (shading over 1.3).
+    teams = {"blue": (92, 146, 240), "red": (232, 88, 70)}
+
+    def compose(path, team):
+        """Load `path`; for layered art, the base with the team layer
+        tinted in `team`'s colour over it, as the game draws it."""
+        if "{layer}" not in path:
+            return Image.open(os.path.join(ASSETS, path)).convert("RGBA")
+        base = Image.open(os.path.join(ASSETS, path.replace("{layer}", "base"))).convert("RGBA")
+        layer = np.asarray(Image.open(os.path.join(ASSETS, path.replace("{layer}", "team"))).convert("RGBA")).astype(float)
+        tint = np.array(teams[team]) / 255.0 * 1.3
+        layer[..., :3] = np.clip(layer[..., :3] * tint, 0, 255)
+        base.alpha_composite(Image.fromarray(layer.astype(np.uint8)))
+        return base
+
     def sprite(name, team="blue"):
         m = re.search(r'"%s": \(path: "([^"]+)", size: \(\d+, \d+\), anchor: \(([\d.]+), ([\d.]+)\)' % name, manifest)
-        img = Image.open(os.path.join(ASSETS, m.group(1).replace("{team}", team)))
-        return img, float(m.group(2)), float(m.group(3))
+        return compose(m.group(1), team), float(m.group(2)), float(m.group(3))
 
     cm = re.search(r"frame: \((\d+), (\d+)\),\s*anchor: \(([\d.]+), ([\d.]+)\)", manifest)  # citizen sheet
     fw, fh, cax, cay = int(cm.group(1)), int(cm.group(2)), float(cm.group(3)), float(cm.group(4))
@@ -64,7 +78,8 @@ def main():
         ("tree_0", None, 3.8, 0.8),
         ("farm", "blue", -3, -2),
         ("mine", "blue", 1, -4.5),
-        ("stone_quarry", None, -4, 1),
+        ("mountain_0", None, -4.5, 1),
+        ("mountain_1", None, -5.5, 2.5),
     ]
     citizens = [
         ("walk", "blue", 0, 2, 1.8, -1.8),
@@ -84,7 +99,7 @@ def main():
             img, ax, ay = sprite(name, team or "blue")
         else:
             anim, team, d, f, x, z = item
-            sheet = Image.open(os.path.join(ASSETS, "sprites", "units", f"citizen_{anim}_{team}.png"))
+            sheet = compose(f"sprites/units/citizen_{anim}_{{layer}}.png", team)
             img = sheet.crop((f * fw, d * fh, (f + 1) * fw, (d + 1) * fh))
             ax, ay = cax, cay
         sx, sy = to_screen(x, z)

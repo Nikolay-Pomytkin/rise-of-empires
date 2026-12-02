@@ -269,6 +269,96 @@ def lumpy(obj, strength=0.12, size=0.4, seed=0):
     return obj
 
 
+def crag(
+    base_r,
+    height,
+    loc,
+    mats,
+    seed=0,
+    sides=10,
+    rings=6,
+    profile=1.0,
+    lean=(0.0, 0.0),
+    snow=1.0,
+    gullies=3,
+    parent=None,
+):
+    """Faceted rock spire: jittered rings narrowing to a tip, flat shaded.
+
+    `mats` is (stone, slate, crevice, snow): faces mix stone and slate in
+    patches, a few vertex columns are pushed in as dark gullies, and faces
+    above `snow` (fraction of the height, ragged per column) take the snow
+    material. `profile` > 1 gives a spiky concave peak, < 1 a rounded massif.
+    The base ring sits on Z = 0 so nothing shows below the ground.
+    """
+    import random
+
+    import bmesh
+
+    stone, slate, crevice, snow_mat = range(4)
+    rng = random.Random(seed)
+    phase = rng.uniform(0.0, 2.0 * math.pi)
+    step = 2.0 * math.pi / sides
+    gully = set(rng.sample(range(sides), gullies))
+    col_snow = [snow + rng.uniform(-0.08, 0.08) for _ in range(sides)]
+
+    mesh = bpy.data.meshes.new("crag")
+    bm = bmesh.new()
+    grid = []
+    for k in range(rings):
+        t = k / rings
+        if k > 0:
+            t += rng.uniform(-0.25, 0.25) / rings
+        r_ring = base_r * (1.0 - t) ** profile
+        cx, cy = lean[0] * t**1.5, lean[1] * t**1.5
+        ring_verts = []
+        for i in range(sides):
+            a = phase + step * i + rng.uniform(-0.25, 0.25) * step
+            rr = r_ring * rng.uniform(0.82, 1.12)
+            z = 0.0
+            if k > 0:
+                if i in gully:
+                    rr *= 0.62
+                z = height * (t + rng.uniform(-0.04, 0.04))
+            ring_verts.append(bm.verts.new((cx + rr * math.cos(a), cy + rr * math.sin(a), z)))
+        grid.append(ring_verts)
+    tip = bm.verts.new(
+        (lean[0] + rng.uniform(-0.04, 0.04) * base_r, lean[1] + rng.uniform(-0.04, 0.04) * base_r, height)
+    )
+
+    for k in range(rings - 1):
+        t_mid = (k + 0.5) / rings
+        for i in range(sides):
+            j = (i + 1) % sides
+            a0, a1, b0, b1 = grid[k][i], grid[k][j], grid[k + 1][i], grid[k + 1][j]
+            patch = slate if rng.random() < 0.45 else stone
+            for face_verts, col in (((a0, a1, b1), j), ((a0, b1, b0), i)):
+                face = bm.faces.new(face_verts)
+                if t_mid >= col_snow[col]:
+                    face.material_index = snow_mat
+                elif col in gully:
+                    face.material_index = crevice
+                else:
+                    face.material_index = patch
+    for i in range(sides):
+        j = (i + 1) % sides
+        face = bm.faces.new((grid[-1][i], grid[-1][j], tip))
+        face.material_index = snow_mat if snow < 1.0 else (crevice if i in gully else stone)
+    bm.faces.new(list(reversed(grid[0])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj = bpy.data.objects.new("crag", mesh)
+    obj.location = loc
+    bpy.context.scene.collection.objects.link(obj)
+    for mat in mats:
+        obj.data.materials.append(mat)
+    if parent is not None:
+        obj.parent = parent
+    return obj
+
+
 def roof_hip(width, depth, height, loc, mat, overhang=0.15, ridge=0.35, parent=None):
     """Hipped roof: a frustum whose top is a short ridge."""
     import bmesh

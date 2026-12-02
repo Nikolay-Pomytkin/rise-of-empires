@@ -43,18 +43,11 @@ const SEGMENTS: usize = 128;
 /// reaches half a tile beyond its centre.
 const EDGE: f32 = BORDER_RADIUS + 0.5;
 
-/// Team colours for the first two players' borders, a little brighter than
-/// their minimap dots.
-pub const BORDER_COLORS: [Color; 2] = [Color::srgb(0.42, 0.62, 1.0), Color::srgb(1.0, 0.42, 0.34)];
-
-/// The colour of a player's border. Players past the second use their team
-/// colour as it is.
-fn border_color(player: PlayerId) -> Color {
-    let team = super::team_index(Some(player));
-    BORDER_COLORS.get(team).copied().unwrap_or_else(|| {
-        let [r, g, b] = super::team_rgb(Some(player));
-        Color::srgb_u8(r, g, b)
-    })
+/// The colour of a player's border, rally lines and flags: their team
+/// colour, a little brighter so it reads against the grass.
+pub fn border_color(player: PlayerId) -> Color {
+    let [r, g, b] = super::team_rgb(Some(player));
+    Color::srgb_u8(r, g, b).mix(&Color::WHITE, 0.12)
 }
 
 /// Marker for border meshes, so a match teardown can remove them.
@@ -237,7 +230,7 @@ pub fn update_city_borders(
         ..default()
     });
     for city in &drawn.0 {
-        let team = BORDER_COLORS[usize::from(city.owner.0.saturating_sub(1)).min(1)];
+        let team = border_color(city.owner);
         // Paler than the national border, so the two read apart.
         let color = team.mix(&Color::WHITE, 0.45);
         let segments = city_segments(city);

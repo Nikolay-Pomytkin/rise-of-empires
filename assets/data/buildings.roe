@@ -12,9 +12,9 @@
 //   With `per_node`, each worker needs a node of their own: the building
 //   claims up to `slots` free nodes within its placement radius when it is
 //   laid, nearest first, and has one slot per node (a lumber camp's trees).
-// - placement: NearResource needs `count` nodes within `radius` tiles;
-//   NextToDeposit needs a free deposit (no other building of the same type
-//   next to it) within `radius` tiles.
+// - placement: NearResource needs `count` free nodes (not claimed by another
+//   workplace) within `radius` tiles; NextToDeposit needs a free deposit (no
+//   other building of the same type next to it) within `radius` tiles.
 // - city_only: must stand inside one of the player's city borders (a smaller
 //   disc around each town center). Others go anywhere in the national borders.
 // - per_city: at most this many in each city.
@@ -54,26 +54,26 @@ BuildingDefs(
         (
             building_type: LumberCamp,
             name: "Lumber Camp",
-            description: "Build by a forest. One woodcutter per tree it claims, up to 6; each cuts 24 wood a minute",
+            description: "Build by a forest. One woodcutter per tree it claims, up to 9; each cuts 24 wood a minute",
             cost: (food: 80),
             build_ticks: 200,
             hp: 500,
             footprint: 2,
             sight: 6.0,
-            work: Some((resource: Wood, slots: 6, per_minute: 24, per_node: true)),
+            work: Some((resource: Wood, slots: 9, per_minute: 24, per_node: true)),
             placement: NearResource(resource: Wood, count: 1, radius: 6.0),
         ),
         (
             building_type: Mine,
             name: "Mine",
-            description: "Build next to a stone deposit. Citizens working it quarry stone",
+            description: "Build by a mountain. One quarryman per peak it claims, up to 9; each quarries 18 stone a minute",
             cost: (wood: 100),
             build_ticks: 260,
             hp: 700,
             footprint: 2,
             sight: 6.0,
-            work: Some((resource: Stone, slots: 5, per_minute: 18)),
-            placement: NextToDeposit(resource: Stone, radius: 2.6),
+            work: Some((resource: Stone, slots: 9, per_minute: 18, per_node: true)),
+            placement: NearResource(resource: Stone, count: 1, radius: 7.0),
         ),
         (
             building_type: Barracks,

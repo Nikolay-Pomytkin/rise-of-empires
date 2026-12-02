@@ -162,13 +162,17 @@ struct Body {
     z: f32,
     /// A citizen at work: it keeps its spot and others go around it.
     holds: bool,
+    /// A citizen on the way to their own job. Workers at their spots let
+    /// them through, so a crew can reach trees deep in a forest.
+    commuting: bool,
     /// Unit direction of travel, while walking.
     heading: Option<(f32, f32)>,
 }
 
 /// Push apart units standing closer than [`UNIT_SPACING`].
 ///
-/// - Citizens at work hold their spot; others go around them.
+/// - Citizens at work hold their spot; others go around them, except
+///   citizens on their way to their own job, who pass.
 /// - Idle units step aside, sideways, for a unit walking into them.
 /// - Otherwise both give way equally.
 ///
@@ -190,12 +194,14 @@ pub fn separation_system(
         .iter()
         .map(|(_, sim, pos, target, task, _)| {
             let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }));
+            let commuting = task.is_some_and(|t| !t.arrived && t.building().is_some());
             let heading = target.and_then(|t| unit_vector(t.x - pos.x, t.z - pos.z));
             Body {
                 id: sim.id,
                 x: pos.x,
                 z: pos.z,
                 holds,
+                commuting,
                 heading,
             }
         })
@@ -326,7 +332,8 @@ fn separation_pushes(bodies: &[Body]) -> Vec<(f32, f32)> {
                     let b = &bodies[j];
                     let (dx, dz) = (b.x - a.x, b.z - a.z);
                     let d2 = dx * dx + dz * dz;
-                    if d2 >= UNIT_SPACING * UNIT_SPACING || (a.holds && b.holds) {
+                    let passes = (a.holds && (b.holds || b.commuting)) || (b.holds && a.commuting);
+                    if d2 >= UNIT_SPACING * UNIT_SPACING || passes {
                         continue;
                     }
                     let d = d2.sqrt();
@@ -426,6 +433,7 @@ mod tests {
             x,
             z,
             holds: false,
+            commuting: false,
             heading: None,
         }
     }

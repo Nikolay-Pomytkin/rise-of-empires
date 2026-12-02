@@ -226,7 +226,7 @@ pub fn process_commands(
                     .chain(nodes.iter().map(|(sim, pos, node)| Occupant {
                         x: pos.x,
                         z: pos.z,
-                        size: 1,
+                        size: node.resource_type.footprint(),
                         kind: OccupantKind::Resource(node.resource_type),
                         owner: None,
                         claimed: claimed.contains(&sim.id),

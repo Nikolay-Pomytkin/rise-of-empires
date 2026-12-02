@@ -103,7 +103,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                     runtime.building_def(b).unwrap().footprint,
                     OccupantKind::Building(b),
                 ),
-                EntityType::ResourceNode(r) => (1, OccupantKind::Resource(r)),
+                EntityType::ResourceNode(r) => (r.footprint(), OccupantKind::Resource(r)),
                 EntityType::Unit(_) => return None,
             };
             Some(Occupant {
@@ -260,33 +260,43 @@ fn lumber_camps_need_a_forest_and_cut_wood() {
 }
 
 #[test]
-fn one_mine_per_stone_deposit() {
+fn a_mine_works_one_peak_per_quarryman() {
     let (mut runtime, layout) = rich_runtime(12345);
-    let deposit = snapshot(&runtime)
+    let peaks: Vec<(EntityId, f32, f32)> = snapshot(&runtime)
         .entities
         .iter()
-        .find(|e| e.id == layout.stone[0])
-        .map(|e| (e.position[0], e.position[2]))
-        .unwrap();
-    let next_to = |x: i32, z: i32| distance(deposit.0, deposit.1, x as f32, z as f32) <= 2.6;
-    let site = find_site(&runtime, &layout, BuildingType::Mine, next_to);
+        .filter(|e| layout.stone.contains(&e.id))
+        .map(|e| (e.id, e.position[0], e.position[2]))
+        .collect();
+    // The start's mountain: a cluster of 2x2 peaks.
+    assert_eq!(peaks.len(), 6);
+    let reach = |x: i32, z: i32| {
+        peaks
+            .iter()
+            .filter(|p| distance(p.1, p.2, x as f32, z as f32) <= 7.0)
+            .count()
+    };
+    // Beside the mountain, in reach of every peak.
+    let site = find_site(&runtime, &layout, BuildingType::Mine, |x, z| {
+        reach(x, z) == peaks.len()
+    });
     runtime.enqueue_commands(vec![command(
         1,
         0,
         build(&layout.citizens, BuildingType::Mine, site),
     )]);
     step(&mut runtime, 2);
-    assert!(building_at(&runtime, site).is_some());
+    let mine = building_at(&runtime, site).expect("mine laid").id;
+    let workplace = workplace_of(&runtime, mine);
+    assert_eq!(workplace.slots as usize, peaks.len());
 
-    // A second mine at the same deposit is refused.
+    // Every peak is taken: a second mine at this mountain is refused.
     let def = runtime.building_def(BuildingType::Mine).unwrap();
     let occupants = occupants(&runtime);
-    let (dx, dz) = (deposit.0 as i32, deposit.1 as i32);
-    let second = [(-2, 0), (2, 0), (0, -2), (0, 2)]
-        .iter()
-        .map(|(ox, oz)| (dx + ox, dz + oz))
-        .filter(|&(x, z)| x != site.0 || z != site.1)
-        .map(|(x, z)| {
+    let (cx, cz) = (peaks[0].1 as i32, peaks[0].2 as i32);
+    let refusals: Vec<SiteProblem> = (-6..=6)
+        .flat_map(|dz| (-6..=6).map(move |dx| (cx + dx, cz + dz)))
+        .filter_map(|(x, z)| {
             check_tile(
                 runtime.map(),
                 runtime.territory(),
@@ -296,15 +306,24 @@ fn one_mine_per_stone_deposit() {
                 z,
                 &occupants,
             )
+            .err()
         })
-        // Skip spots refused for other reasons (overlap, borders).
-        .find(|result| {
-            !matches!(
-                result,
-                Err(SiteProblem::Occupied) | Err(SiteProblem::OutsideBorders)
+        .collect();
+    assert!(refusals.contains(&SiteProblem::NeedsResource(ResourceType::Stone)));
+    assert!(!(-6..=6).any(|dz| {
+        (-6..=6).any(|dx| {
+            check_tile(
+                runtime.map(),
+                runtime.territory(),
+                ME,
+                def,
+                cx + dx,
+                cz + dz,
+                &occupants,
             )
-        });
-    assert_eq!(second, Some(Err(SiteProblem::DepositTaken)));
+            .is_ok()
+        })
+    }));
 }
 
 #[test]
@@ -452,8 +471,9 @@ fn units_trained_by_the_shore_spawn_on_land() {
     let map = runtime.map().clone();
     let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
     // A town center on land whose spawn point (2.5 tiles towards +z) is water.
-    let site = (-60..=60)
-        .flat_map(|dx| (-80..=80).map(move |dz| (sx + dx, sz + dz)))
+    // The island is large, so search well out from the start.
+    let site = (-160..=160)
+        .flat_map(|dx| (-160..=160).map(move |dz| (sx + dx, sz + dz)))
         .find(|&(x, z)| {
             footprint_tiles(def.footprint, x as f32, z as f32)
                 .all(|(tx, tz)| map.terrain(tx, tz) == Terrain::Land)
@@ -1117,9 +1137,9 @@ fn lumber_camps_claim_their_own_trees() {
             .filter(|t| distance(t.1, t.2, x as f32, z as f32) <= 6.0)
             .count()
     };
-    // In the middle of the forest: six trees, the most a camp takes.
+    // In the middle of the forest: nine trees, the most a camp takes.
     let site = find_site(&runtime, &layout, BuildingType::LumberCamp, |x, z| {
-        in_reach(x, z) >= 8
+        in_reach(x, z) >= 10
     });
     let def = runtime
         .building_def(BuildingType::LumberCamp)
@@ -1128,7 +1148,7 @@ fn lumber_camps_claim_their_own_trees() {
     let first = spawn_finished(&mut runtime, &def, ME, (site.0 as f32, site.1 as f32));
     step(&mut runtime, 1);
     let camp = workplace_of(&runtime, first);
-    assert_eq!((camp.slots, camp.nodes.len()), (6, 6));
+    assert_eq!((camp.slots, camp.nodes.len()), (9, 9));
     // The nearest trees, all in reach.
     for node in &camp.nodes {
         let tree = trees
@@ -1150,7 +1170,7 @@ fn lumber_camps_claim_their_own_trees() {
     );
     step(&mut runtime, 1);
     let other = workplace_of(&runtime, second);
-    assert!(other.slots >= 1 && other.slots <= 6, "{other:?}");
+    assert!(other.slots >= 1 && other.slots <= 9, "{other:?}");
     assert_eq!(other.slots as usize, other.nodes.len());
     assert!(other.nodes.iter().all(|node| !camp.nodes.contains(node)));
 
@@ -1240,4 +1260,96 @@ fn every_citizen_ordered_makes_the_next_one_dearer() {
     // Soldiers keep their price.
     let soldier = runtime.unit_def(UnitType::Soldier).unwrap();
     assert_eq!(soldier.cost_for(10), soldier.cost_for(0));
+}
+
+#[test]
+fn units_walk_around_trees_and_mountains() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let nodes: Vec<(f32, f32, f32)> = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter_map(|e| match e.entity_type {
+            EntityType::ResourceNode(r) => Some((e.position[0], e.position[2], r.solid_half())),
+            _ => None,
+        })
+        .collect();
+    let centre = |runtime: &SimRuntime, ids: &[EntityId]| {
+        let points: Vec<[f32; 3]> = snapshot(runtime)
+            .entities
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .map(|e| e.position)
+            .collect();
+        let n = points.len() as f32;
+        (
+            points.iter().map(|p| p[0]).sum::<f32>() / n,
+            points.iter().map(|p| p[2]).sum::<f32>() / n,
+        )
+    };
+    let citizen = layout.citizens[0];
+    // Straight through the middle of the forest, then of the mountain, and
+    // out the far side of each.
+    for (sequence, ids) in [layout.forest.clone(), layout.stone.clone()]
+        .iter()
+        .enumerate()
+    {
+        let (cx, cz) = centre(&runtime, ids);
+        let (sx, sz) = layout.start;
+        let (dx, dz) = (cx - sx, cz - sz);
+        let length = (dx * dx + dz * dz).sqrt();
+        let target = (cx + dx / length * 6.0, cz + dz / length * 6.0);
+        let tick = snapshot(&runtime).tick + 1;
+        runtime.enqueue_commands(vec![command(
+            tick,
+            sequence as u64,
+            GameCommand::Move {
+                entities: vec![citizen],
+                target_x: target.0,
+                target_z: target.1,
+            },
+        )]);
+        let track = walk(&mut runtime, citizen, 600);
+        for &(x, z) in &track {
+            for &(nx, nz, half) in &nodes {
+                let inside = (x - nx).abs() < half && (z - nz).abs() < half;
+                assert!(!inside, "walked into a tree or peak at ({x}, {z})");
+            }
+        }
+        let (x, z) = *track.last().unwrap();
+        assert!(
+            distance(x, z, target.0, target.1) < 1.0,
+            "got round to ({x}, {z}), not {target:?}"
+        );
+    }
+}
+
+#[test]
+fn a_job_across_the_sea_is_not_worked_from_the_shore() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    // A farm of ours on the other island.
+    let (ox, oz) = runtime.map().starts()[1];
+    let def = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let farm = spawn_finished(&mut runtime, &def, ME, (ox + 6.0, oz + 6.0));
+    runtime.capture_snapshot();
+    let citizen = layout.citizens[0];
+    let tick = snapshot(&runtime).tick + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        0,
+        GameCommand::Work {
+            entities: vec![citizen],
+            building: farm,
+        },
+    )]);
+    step(&mut runtime, 4000);
+    let state = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == citizen)
+        .and_then(|e| e.citizen.clone())
+        .unwrap();
+    // Walked to the shore, found no way across, and gave up.
+    assert_eq!(state.activity, CitizenActivity::Idle, "{state:?}");
+    assert_eq!(workplace_of(&runtime, farm).workers, 0);
+    assert_eq!(me(&runtime).income.food, 0);
 }

@@ -48,22 +48,11 @@ pub fn build_spot(site: (f32, f32), footprint: u32, builder: (f32, f32)) -> (f32
     )
 }
 
-/// (cos, sin) of the fan of angles mine workers spread over around their
-/// deposit: 0, ±0.6 and ±1.2 radians. Written out so no platform's `sin`
-/// can change a result.
-const FAN: [(f32, f32); 5] = [
-    (1.0, 0.0),
-    (0.825_335_6, 0.564_642_5),
-    (0.825_335_6, -0.564_642_5),
-    (0.362_357_8, 0.932_039_1),
-    (0.362_357_8, -0.932_039_1),
-];
-
 /// Where the worker in `slot` stands at a workplace, and what they face.
 ///
 /// - Farm: in the field, facing along it.
-/// - Lumber camp: beside one of the trees in range (nearest first).
-/// - Mine: around the stone deposit, facing it.
+/// - Lumber camp and mine: beside their own tree or mountain peak (one of
+///   `nodes`, the workplace's claimed ones), facing it.
 ///
 /// Falls back to the building itself when the spot would be in water.
 pub fn work_spot(
@@ -81,25 +70,22 @@ pub fn work_spot(
                 .iter()
                 .filter(|(_, _, r)| *r == resource)
                 .map(|&(x, z, _)| (shared::distance(x, z, bx, bz), x, z))
-                .filter(|(d, ..)| *d <= 8.0)
+                .filter(|(d, ..)| *d <= 10.0)
                 .collect();
             near.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             match near.first() {
                 None => ((bx, bz), (bx + 1.0, bz)),
-                Some(_) if def.building_type == BuildingType::LumberCamp => {
-                    let (_, tx, tz) = near[slot as usize % near.len()];
-                    let d = shared::distance(tx, tz, bx, bz).max(0.001);
+                // Beside their own tree or peak (the workplace's claimed
+                // nodes, one per slot, nearest first), on the side facing
+                // the workplace, just clear of its solid part.
+                Some(_) => {
+                    let (_, nx, nz) = near[slot as usize % near.len()];
+                    let d = shared::distance(nx, nz, bx, bz).max(0.001);
+                    let reach = resource.solid_half() + 0.45;
                     (
-                        (tx + (bx - tx) / d * 0.75, tz + (bz - tz) / d * 0.75),
-                        (tx, tz),
+                        (nx + (bx - nx) / d * reach, nz + (bz - nz) / d * reach),
+                        (nx, nz),
                     )
-                }
-                Some(&(d, dx, dz)) => {
-                    let d = d.max(0.001);
-                    let (ux, uz) = ((bx - dx) / d, (bz - dz) / d);
-                    let (c, s) = FAN[slot as usize % FAN.len()];
-                    let (rx, rz) = (ux * c - uz * s, ux * s + uz * c);
-                    ((dx + rx * 1.1, dz + rz * 1.1), (dx, dz))
                 }
             }
         }
