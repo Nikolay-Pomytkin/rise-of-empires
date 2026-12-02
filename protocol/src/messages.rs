@@ -178,6 +178,9 @@ mod tests {
             building: EntityId(9),
             queue_index: 4,
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::GrantResources {
+            resources: shared::ResourceBundle::new(1, 2, 3).with_gold(u32::MAX),
+        }));
     }
 
     #[test]

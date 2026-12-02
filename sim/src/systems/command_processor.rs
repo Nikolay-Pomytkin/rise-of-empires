@@ -17,7 +17,7 @@ use crate::{
         assign_build, formation_spots, free_slot, occupied_slots, spawn_building, work_spot,
         TerritoryMap,
     },
-    world::{CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
+    world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
 };
 
@@ -75,6 +75,7 @@ pub fn process_commands(
     mut buffer: ResMut<CommandBuffer>,
     mut tick_scheduler: ResMut<TickScheduler>,
     tick_config: Res<TickConfig>,
+    cheats: Res<Cheats>,
     mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
     map: Res<WorldMap>,
@@ -422,6 +423,19 @@ pub fn process_commands(
                 };
                 if let Ok((.., Some(mut queue), _, _, _)) = buildings.get_mut(entity) {
                     queue.rally = rally;
+                }
+            }
+
+            GameCommand::GrantResources { resources } => {
+                if !cheats.0 {
+                    bevy_log::warn!(
+                        "ignored a resource grant from player {}: cheats are off in this match",
+                        player.0
+                    );
+                    continue;
+                }
+                if let Some(state) = sim_world.get_player_mut(player) {
+                    state.add_resources(&resources);
                 }
             }
 

@@ -105,6 +105,13 @@ impl SkirmishSetup {
     pub fn player_count(&self) -> u8 {
         self.human_count() + self.ai_count()
     }
+
+    /// Whether the match honours developer cheats
+    /// ([`crate::GameCommand::GrantResources`]): only with a single human,
+    /// who can spoil nobody's game but their own.
+    pub fn allows_cheats(&self) -> bool {
+        self.human_count() == 1
+    }
 }
 
 #[cfg(test)]
@@ -137,6 +144,10 @@ mod tests {
         assert_eq!(setup.human_count(), 3);
         assert_eq!(setup.ai_count(), 5);
         assert_eq!(setup.player_count(), MAX_PLAYERS);
+        // Cheats are for playing alone, against computers or nobody.
+        assert!(!setup.allows_cheats());
+        assert!(SkirmishSetup::against_ai(7, AiDifficulty::Easy).allows_cheats());
+        assert!(SkirmishSetup::default().allows_cheats());
 
         let crowded = SkirmishSetup {
             extra_humans: 200,

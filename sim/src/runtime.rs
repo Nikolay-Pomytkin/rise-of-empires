@@ -139,6 +139,9 @@ impl SimRuntime {
                 ai.add(*opponent, setup.difficulty, rng_seed);
             }
         }
+        runtime
+            .app
+            .insert_resource(crate::Cheats(setup.allows_cheats()));
         (runtime, bases)
     }
 
@@ -213,6 +216,8 @@ impl SimRuntime {
         self.add_player(PlayerId::PLAYER_2);
         let layout = crate::scenario::spawn_skirmish(self.app.world_mut());
         self.compute_borders();
+        // One human and nobody else.
+        self.app.insert_resource(crate::Cheats(true));
         layout
     }
 
