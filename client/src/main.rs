@@ -33,9 +33,35 @@ use save_load::SaveLoadPlugin;
 use session::SessionPlugin;
 use ui::UiPlugin;
 
+/// The art loads a few hundred images at once at startup, and macOS starts
+/// programs allowed only 256 open files: past that, loads fail with "Too
+/// many open files" and those sprites never appear. Raise the soft limit
+/// toward the hard one (the system allows that without privileges).
+#[cfg(unix)]
+fn raise_open_file_limit() {
+    const WANTED: libc::rlim_t = 4096;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit and setrlimit only read and write the struct passed.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            return;
+        }
+        let target = WANTED.min(limit.rlim_max);
+        if limit.rlim_cur < target {
+            limit.rlim_cur = target;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+}
+
 fn main() {
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
+    #[cfg(unix)]
+    raise_open_file_limit();
 
     let mut app = App::new();
     app.add_plugins(configured_plugins())
@@ -159,4 +185,26 @@ fn load_game_data(mut commands: Commands) {
     let empire_data = sim::load_empire_data();
     info!("Loaded {} empires", empire_data.empires.len());
     commands.insert_resource(empire_data);
+}
+
+#[cfg(all(test, unix))]
+mod open_file_limit {
+    #[test]
+    fn the_open_file_limit_is_raised() {
+        super::raise_open_file_limit();
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit only writes the struct passed.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0
+        );
+        assert!(
+            limit.rlim_cur >= 4096.min(limit.rlim_max),
+            "{}",
+            limit.rlim_cur
+        );
+    }
 }

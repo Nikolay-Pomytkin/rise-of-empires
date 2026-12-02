@@ -40,6 +40,10 @@ wasm-bindgen = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
+# Desktop on Unix: raising the open-file limit at startup (see main.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Browser: WebGL2, no filesystem watcher, no threads.
 [target.'cfg(target_arch = "wasm32")'.dependencies.bevy]
 workspace = true
