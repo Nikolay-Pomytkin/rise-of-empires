@@ -181,6 +181,85 @@ mod tests {
     }
 
     #[test]
+    fn a_session_token_survives_the_wire() {
+        // Its `Debug` hides the value, so the round trips above cannot tell.
+        let token = SessionToken(u128::MAX - 7);
+        let hello = ClientMessage::Hello {
+            protocol_version: crate::PROTOCOL_VERSION,
+            name: "Ada".to_string(),
+            resume: Some(token),
+        };
+        match decode(&encode(&hello)).expect("decodes") {
+            ClientMessage::Hello { resume, .. } => assert_eq!(resume, Some(token)),
+            other => panic!("{other:?}"),
+        }
+        let welcome = ServerMessage::Welcome {
+            session: token,
+            resumed: true,
+        };
+        match decode(&encode(&welcome)).expect("decodes") {
+            ServerMessage::Welcome { session, resumed } => {
+                assert_eq!((session, resumed), (token, true));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn server_messages_roundtrip() {
+        let seat = SeatInfo {
+            player: PlayerId(2),
+            name: "Ben".to_string(),
+            choice: SeatChoice::default(),
+            connected: false,
+        };
+        let lobby = LobbyInfo {
+            code: LobbyCode("ABC23".to_string()),
+            name: "Friday game".to_string(),
+            public: true,
+            host: PlayerId(1),
+            seats: vec![seat.clone()],
+            settings: LobbySettings::default(),
+            in_match: true,
+        };
+        let messages = [
+            ServerMessage::LobbyList(vec![LobbySummary {
+                code: LobbyCode("ABC23".to_string()),
+                name: "Friday game".to_string(),
+                host_name: "Ada".to_string(),
+                humans: 2,
+                ai_opponents: 1,
+                map: MapKind::default(),
+            }]),
+            ServerMessage::LobbyState {
+                lobby,
+                you: PlayerId(2),
+            },
+            ServerMessage::LeftLobby,
+            ServerMessage::MatchStarted {
+                seed: u64::MAX,
+                tick_rate: 20,
+                setup: SkirmishSetup::against_ai(3, AiDifficulty::Hard),
+                you: PlayerId(2),
+                roster: vec![seat],
+            },
+            ServerMessage::Keyframe(WorldSnapshot::new(7)),
+            ServerMessage::MatchEnded {
+                reason: MatchEndReason::ServerShutdown,
+            },
+            ServerMessage::Error {
+                code: ErrorCode::LobbyFull,
+                message: "That lobby is full.".to_string(),
+            },
+            ServerMessage::Pong { nonce: 9 },
+        ];
+        for message in messages {
+            let back: ServerMessage = decode(&encode(&message)).expect("decodes");
+            assert_eq!(format!("{message:?}"), format!("{back:?}"));
+        }
+    }
+
+    #[test]
     fn a_command_is_small_on_the_wire() {
         let frame = encode(&ClientMessage::Command(GameCommand::Move {
             entities: vec![EntityId(40), EntityId(41), EntityId(42)],

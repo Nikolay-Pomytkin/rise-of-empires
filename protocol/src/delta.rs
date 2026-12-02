@@ -6,10 +6,11 @@
 //! tick before. The connection is ordered and reliable, so a delta is
 //! always against the snapshot the client already holds.
 
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
-use shared::{EntityId, EntitySnapshot, PlayerSnapshot, WorldSnapshot};
+use shared::{
+    CitizenState, EntityId, EntitySnapshot, PlayerSnapshot, ProductionQueueState, RallyPoint,
+    WorldSnapshot,
+};
 
 /// The difference between a snapshot and the one before it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,38 +32,23 @@ pub struct SnapshotDelta {
 
 /// What turns `prev` into `next`. The hash is left out; see
 /// [`SnapshotDelta::hash`].
+///
+/// Both snapshots hold their entities in id order, as the simulation writes
+/// them, so one pass over the two finds what changed, came and went.
 pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
-    let before: HashMap<EntityId, &EntitySnapshot> = prev
-        .entities
-        .iter()
-        .map(|entity| (entity.id, entity))
-        .collect();
-
-    let mut kept = 0usize;
+    let mut old = prev.entities.iter().peekable();
     let mut changed = Vec::new();
+    let mut removed = Vec::new();
     for entity in &next.entities {
-        match before.get(&entity.id) {
-            Some(old) => {
-                kept += 1;
-                if !same_entity(old, entity) {
-                    changed.push(entity.clone());
-                }
-            }
-            None => changed.push(entity.clone()),
+        while let Some(gone) = old.next_if(|before| before.id < entity.id) {
+            removed.push(gone.id);
+        }
+        match old.next_if(|before| before.id == entity.id) {
+            Some(before) if same_entity(before, entity) => {}
+            _ => changed.push(entity.clone()),
         }
     }
-
-    let mut removed = Vec::new();
-    if kept < prev.entities.len() {
-        let after: HashMap<EntityId, ()> =
-            next.entities.iter().map(|entity| (entity.id, ())).collect();
-        removed.extend(
-            prev.entities
-                .iter()
-                .filter(|entity| !after.contains_key(&entity.id))
-                .map(|entity| entity.id),
-        );
-    }
+    removed.extend(old.map(|gone| gone.id));
 
     SnapshotDelta {
         tick: next.tick,
@@ -74,36 +60,27 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
     }
 }
 
-/// Bring `snapshot` forward by one delta. Entities end up in id order,
-/// which is the order the simulation writes them in.
+/// Bring `snapshot` forward by one delta. Entities stay in id order, which
+/// is the order the simulation writes them in.
 pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
     if !delta.removed.is_empty() {
-        let gone: HashMap<EntityId, ()> = delta.removed.iter().map(|id| (*id, ())).collect();
+        // In id order, as `diff` wrote them.
         snapshot
             .entities
-            .retain(|entity| !gone.contains_key(&entity.id));
+            .retain(|entity| delta.removed.binary_search(&entity.id).is_err());
     }
 
-    if !delta.changed.is_empty() {
-        let place: HashMap<EntityId, usize> = snapshot
-            .entities
-            .iter()
-            .enumerate()
-            .map(|(index, entity)| (entity.id, index))
-            .collect();
-        let mut added = false;
-        for entity in delta.changed {
-            match place.get(&entity.id) {
-                Some(index) => snapshot.entities[*index] = entity,
-                None => {
-                    snapshot.entities.push(entity);
-                    added = true;
-                }
-            }
+    // New entities go on the end, past what is searched, and are sorted in
+    // afterwards.
+    let known = snapshot.entities.len();
+    for entity in delta.changed {
+        match snapshot.entities[..known].binary_search_by_key(&entity.id, |held| held.id) {
+            Ok(index) => snapshot.entities[index] = entity,
+            Err(_) => snapshot.entities.push(entity),
         }
-        if added {
-            snapshot.entities.sort_by_key(|entity| entity.id);
-        }
+    }
+    if snapshot.entities.len() > known {
+        snapshot.entities.sort_by_key(|entity| entity.id);
     }
 
     if let Some(players) = delta.players {
@@ -118,10 +95,73 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
 /// Floats are compared by bit pattern, as the state hash does, so a value
 /// that is not a number cannot make an unchanged entity look changed, and
 /// a change from `0.0` to `-0.0` is not missed.
+///
+/// Every field is named, so a field added to [`EntitySnapshot`] does not
+/// compile until it is compared here.
 fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
-    a.position.map(f32::to_bits) == b.position.map(f32::to_bits)
-        && a.construction.map(f32::to_bits) == b.construction.map(f32::to_bits)
-        && (a == b || crate::encode(a) == crate::encode(b))
+    let EntitySnapshot {
+        id,
+        entity_type,
+        position,
+        owner,
+        health,
+        selected_by,
+        citizen,
+        production_queue,
+        construction,
+        workplace,
+        fishing,
+        inside,
+    } = a;
+    *id == b.id
+        && *entity_type == b.entity_type
+        && position.map(f32::to_bits) == b.position.map(f32::to_bits)
+        && *owner == b.owner
+        && *health == b.health
+        && *selected_by == b.selected_by
+        && same_citizen(citizen.as_ref(), b.citizen.as_ref())
+        && same_queue(production_queue.as_ref(), b.production_queue.as_ref())
+        && construction.map(f32::to_bits) == b.construction.map(f32::to_bits)
+        // No floats in these.
+        && *workplace == b.workplace
+        && *fishing == b.fishing
+        && *inside == b.inside
+}
+
+fn same_citizen(a: Option<&CitizenState>, b: Option<&CitizenState>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            let CitizenState {
+                activity,
+                building,
+                facing,
+            } = a;
+            *activity == b.activity
+                && *building == b.building
+                && facing.map(|at| at.map(f32::to_bits)) == b.facing.map(|at| at.map(f32::to_bits))
+        }
+        _ => false,
+    }
+}
+
+fn same_queue(a: Option<&ProductionQueueState>, b: Option<&ProductionQueueState>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            let ProductionQueueState { items, rally } = a;
+            *items == b.items && rally.map(rally_bits) == b.rally.map(rally_bits)
+        }
+        _ => false,
+    }
+}
+
+/// A rally point with its floats as bit patterns.
+fn rally_bits(rally: RallyPoint) -> (Option<(u32, u32)>, Option<EntityId>) {
+    match rally {
+        RallyPoint::Ground { x, z } => (Some((x.to_bits(), z.to_bits())), None),
+        RallyPoint::Building(id) => (None, Some(id)),
+    }
 }
 
 #[cfg(test)]
@@ -219,5 +259,37 @@ mod tests {
         let mut rebuilt = fewer.clone();
         apply(&mut rebuilt, back);
         assert_eq!(rebuilt.compute_hash(), full.compute_hash());
+    }
+
+    #[test]
+    fn a_change_of_sign_on_zero_is_carried() {
+        let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut before = runtime.get_snapshot().expect("tick 0").clone();
+        // Give two entities a facing and a rally point at zero. The state
+        // hash tells 0.0 from -0.0, so a delta has to as well.
+        before.entities[0].citizen = Some(CitizenState {
+            activity: shared::CitizenActivity::Working,
+            building: None,
+            facing: Some([0.0, 0.0]),
+        });
+        before.entities[1].production_queue = Some(ProductionQueueState {
+            items: Vec::new(),
+            rally: Some(RallyPoint::Ground { x: 0.0, z: 0.0 }),
+        });
+        assert!(diff(&before, &before).changed.is_empty());
+
+        let mut after = before.clone();
+        after.entities[0].citizen.as_mut().unwrap().facing = Some([0.0, -0.0]);
+        after.entities[1].production_queue.as_mut().unwrap().rally =
+            Some(RallyPoint::Ground { x: -0.0, z: 0.0 });
+        assert_ne!(before.compute_hash(), after.compute_hash());
+
+        let delta = diff(&before, &after);
+        let ids: Vec<EntityId> = delta.changed.iter().map(|entity| entity.id).collect();
+        assert_eq!(ids, vec![before.entities[0].id, before.entities[1].id]);
+        let mut rebuilt = before.clone();
+        apply(&mut rebuilt, delta);
+        assert_eq!(rebuilt.compute_hash(), after.compute_hash());
     }
 }
