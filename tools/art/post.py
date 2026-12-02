@@ -342,10 +342,15 @@ def shadow(shape, anchor, radius_tiles, density, alpha=0.32):
 # so the client's occlusion test, which wants alpha over 0.5, never takes a
 # shadow for the thing casting it), and their colour, the cool blue of a
 # shadow lit only by the sky.
-SHADOW_STRENGTH = 0.45
+SHADOW_STRENGTH = 0.48
 SHADOW_COLOR = np.array([0.04, 0.06, 0.1])
+# How much darker the ground plane is in full shadow than in sun. The sky
+# still lights it there (to about three quarters of full sun, measured on
+# the renders), so this is full shadow, and the scale shadows are measured
+# against: anything this dark gets the full SHADOW_STRENGTH.
+UMBRA = 0.24
 # Darkening under this is render noise, not shadow.
-SHADOW_FLOOR = 0.05
+SHADOW_FLOOR = 0.012
 
 
 def cast_shadow(raw_dir, stem, alpha):
@@ -371,7 +376,7 @@ def cast_shadow(raw_dir, stem, alpha):
     # the edge doesn't pick up a halo from the subject's own colours.
     edge = (alpha >= 0.01) & (alpha < 0.99)
     dark = np.where(edge, dilate(dark, 2), dark)
-    a = np.clip((dark - SHADOW_FLOOR) / (1.0 - SHADOW_FLOOR), 0.0, 1.0) * SHADOW_STRENGTH
+    a = np.clip((dark - SHADOW_FLOOR) / (UMBRA - SHADOW_FLOOR), 0.0, 1.0) * SHADOW_STRENGTH
     out = np.zeros(alpha.shape + (4,))
     out[..., :3] = SHADOW_COLOR * a[..., None]
     out[..., 3] = a
