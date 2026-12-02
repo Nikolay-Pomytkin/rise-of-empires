@@ -366,6 +366,88 @@ impl GameMap {
     pub fn digest(&self) -> u64 {
         self.digest
     }
+
+    /// The map's separate stretches of dry land: which one each land tile
+    /// is on.
+    pub fn land_regions(&self) -> LandRegions {
+        let mut regions = vec![0u32; self.tiles.len()];
+        let mut count = 0;
+        for start in 0..self.tiles.len() {
+            if regions[start] != 0 || self.tiles[start] != Terrain::Land {
+                continue;
+            }
+            count += 1;
+            regions[start] = count;
+            let mut stack = vec![start];
+            while let Some(i) = stack.pop() {
+                let (row, col) = (i / self.side, i % self.side);
+                let mut neighbours = Vec::with_capacity(4);
+                if row > 0 {
+                    neighbours.push(i - self.side);
+                }
+                if row + 1 < self.side {
+                    neighbours.push(i + self.side);
+                }
+                if col > 0 {
+                    neighbours.push(i - 1);
+                }
+                if col + 1 < self.side {
+                    neighbours.push(i + 1);
+                }
+                for j in neighbours {
+                    if regions[j] == 0 && self.tiles[j] == Terrain::Land {
+                        regions[j] = count;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        LandRegions {
+            half: self.half,
+            side: self.side,
+            regions,
+            count,
+        }
+    }
+}
+
+/// Which stretch of dry land each land tile is on. Two land tiles are in the
+/// same region when a walk over land, from tile to tile across their sides,
+/// links them. (Tiles touching only at a corner don't count: a unit may not
+/// be able to squeeze between them.)
+#[derive(Debug, Clone)]
+pub struct LandRegions {
+    half: i32,
+    side: usize,
+    /// Per tile, row-major like the map's: 0 for water, otherwise the
+    /// region, numbered from 1 in the order their first tiles come.
+    regions: Vec<u32>,
+    count: u32,
+}
+
+impl LandRegions {
+    /// The region of the tile under grid position (x, z), or `None` on
+    /// water or off the map.
+    pub fn at(&self, x: f32, z: f32) -> Option<u32> {
+        if !x.is_finite() || !z.is_finite() {
+            return None;
+        }
+        let (tx, tz) = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
+        if tx.abs() > self.half || tz.abs() > self.half {
+            return None;
+        }
+        let i = (tz + self.half) as usize * self.side + (tx + self.half) as usize;
+        Some(self.regions[i]).filter(|&region| region != 0)
+    }
+
+    /// How many tiles each region has, region 1 first.
+    pub fn sizes(&self) -> Vec<usize> {
+        let mut sizes = vec![0; self.count as usize];
+        for &region in self.regions.iter().filter(|&&r| r != 0) {
+            sizes[region as usize - 1] += 1;
+        }
+        sizes
+    }
 }
 
 fn open_starts(half: i32, players: usize) -> Vec<(f32, f32)> {
@@ -767,44 +849,80 @@ mod tests {
 
     /// Sizes of the land masses bigger than `min` tiles, largest first.
     fn land_masses(map: &GameMap, min: usize) -> Vec<usize> {
-        let mut seen = vec![false; map.tiles.len()];
-        let mut sizes = Vec::new();
-        for start in 0..map.tiles.len() {
-            if seen[start] || map.tiles[start] != Terrain::Land {
-                continue;
-            }
-            let mut size = 0;
-            let mut stack = vec![start];
-            seen[start] = true;
-            while let Some(i) = stack.pop() {
-                size += 1;
-                let (row, col) = (i / map.side, i % map.side);
-                let mut visit = |r: usize, c: usize| {
-                    let j = r * map.side + c;
-                    if !seen[j] && map.tiles[j] == Terrain::Land {
-                        seen[j] = true;
-                        stack.push(j);
-                    }
-                };
-                if row > 0 {
-                    visit(row - 1, col);
-                }
-                if row + 1 < map.side {
-                    visit(row + 1, col);
-                }
-                if col > 0 {
-                    visit(row, col - 1);
-                }
-                if col + 1 < map.side {
-                    visit(row, col + 1);
-                }
-            }
-            if size >= min {
-                sizes.push(size);
-            }
-        }
+        let mut sizes: Vec<usize> = map
+            .land_regions()
+            .sizes()
+            .into_iter()
+            .filter(|&size| size >= min)
+            .collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
         sizes
+    }
+
+    /// A small map from rows of `#` (land) and `.` (water), top row first
+    /// (highest z), each `2 * half + 1` long.
+    fn sketch(rows: &[&str]) -> GameMap {
+        let side = rows.len();
+        let half = (side as i32 - 1) / 2;
+        let mut tiles = vec![Terrain::Water; side * side];
+        for (r, row) in rows.iter().enumerate() {
+            let z = half - r as i32;
+            for (c, ch) in row.chars().enumerate() {
+                if ch == '#' {
+                    tiles[(z + half) as usize * side + c] = Terrain::Land;
+                }
+            }
+        }
+        GameMap {
+            kind: MapKind::Open,
+            half,
+            side,
+            tiles,
+            starts: Vec::new(),
+            digest: 0,
+        }
+    }
+
+    #[test]
+    fn land_regions_join_tiles_along_their_sides_only() {
+        let map = sketch(&[
+            "##...", //
+            "##...", //
+            "..#..", //
+            "...##", //
+            "...##",
+        ]);
+        let regions = map.land_regions();
+        // Top left (x -2..-1, z 1..2), the middle tile, and the bottom right
+        // touch only at corners: three regions.
+        let top_left = regions.at(-2.0, 2.0).unwrap();
+        let middle = regions.at(0.0, 0.0).unwrap();
+        let bottom_right = regions.at(2.0, -2.0).unwrap();
+        assert_eq!(regions.at(-1.0, 1.0), Some(top_left));
+        assert_eq!(regions.at(1.4, -1.4), Some(bottom_right));
+        assert_ne!(top_left, middle);
+        assert_ne!(middle, bottom_right);
+        assert_ne!(top_left, bottom_right);
+        assert_eq!(regions.sizes().iter().sum::<usize>(), 9);
+        // Water and off the map are no region.
+        assert_eq!(regions.at(2.0, 2.0), None);
+        assert_eq!(regions.at(9.0, 0.0), None);
+        assert_eq!(regions.at(f32::NAN, 0.0), None);
+    }
+
+    #[test]
+    fn each_island_start_is_its_own_region() {
+        let open = GameMap::generate_for_players(MapKind::Open, 1, 64, 2);
+        assert_eq!(open.land_regions().sizes().len(), 1);
+        let islands = GameMap::generate_for_players(MapKind::Islands, 1, HALF, 3);
+        let regions = islands.land_regions();
+        let starts: Vec<u32> = islands
+            .starts()
+            .iter()
+            .map(|&(x, z)| regions.at(x, z).expect("starts are on land"))
+            .collect();
+        assert_eq!(starts.len(), 3);
+        assert!(starts[0] != starts[1] && starts[1] != starts[2] && starts[0] != starts[2]);
     }
 
     fn water_between(map: &GameMap, (ax, az): (f32, f32), (bx, bz): (f32, f32)) -> bool {

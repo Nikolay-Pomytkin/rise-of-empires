@@ -33,6 +33,7 @@ type HiddenState<'a> = (
     Option<&'a Repath>,
     Option<&'a Mobility>,
     Option<&'a Fisher>,
+    Option<&'a IdleTicks>,
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -69,8 +70,10 @@ fn hidden_state_digest(
         repath,
         mobility,
         fisher,
+        idle,
     ) in rows
     {
+        h.option(idle, |h, idle| h.u32(idle.0));
         h.option(mobility, |h, mobility| h.u8(mobility.0 as u8));
         h.option(fisher, |h, fisher| {
             h.u32(fisher.food_milli);

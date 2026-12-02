@@ -101,6 +101,7 @@ Citizens build everything and work in what they build:
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
+- **Idle citizens find work:** a citizen that has stood idle for 15 seconds (no job, not walking anywhere) goes to the nearest of your buildings that can use it: a site under construction, or a Farm, Lumber Camp or Mine with a free place. If there is none it looks again every second. Without a dockyard it only looks on its own stretch of land.
 - **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). Its card is a table, a row per line and a column per level, showing everything: what is done, under way, ready, short of resources, or locked (hover a cell for what it needs).
   - **Military:** the population cap rises by 10, 15 and 20, and units train faster.
   - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
