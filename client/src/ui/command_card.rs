@@ -503,9 +503,10 @@ fn research_tiles(
                     cost_label(&cost)
                 },
                 tooltip: format!(
-                    "Advance to the {}\n{}\nUnlocks new technologies",
+                    "Advance to the {}\n{}\nUnlocks new technologies and raises the population cap to {}",
                     age.name,
-                    cost_label(&cost)
+                    cost_label(&cost),
+                    age.population_cap
                 ),
                 enabled: !waiting && player.resources.can_afford(&cost),
                 selected: waiting,

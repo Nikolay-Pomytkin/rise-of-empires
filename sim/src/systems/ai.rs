@@ -42,7 +42,8 @@ pub struct AiProfile {
     pub citizens: u32,
     /// Soldiers it trains up to.
     pub soldiers: u32,
-    /// Whether it builds another town center when it runs out of population.
+    /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers) once
+    /// its army is at strength.
     pub expands: bool,
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
@@ -55,10 +56,10 @@ pub struct AiProfile {
     /// It lays its barracks when this many citizens short of its target,
     /// rather than waiting for all of them.
     pub barracks_lead: u32,
-    /// It lays another town center when this close to its population cap,
-    /// if it can pay for one then, rather than only once the cap is
-    /// reached.
-    pub expand_margin: u32,
+    /// It founds its next city when this many soldiers short of its full
+    /// army, if it can pay for one then, rather than only once the army is
+    /// at strength.
+    pub expand_lead: u32,
     /// Whether every city improvement comes before the soldiers, rather than
     /// only the one for the resource it is short of.
     pub improves_first: bool,
@@ -91,7 +92,7 @@ impl AiProfile {
             think_jitter: 0,
             work: WORK_WEIGHTS,
             barracks_lead: 0,
-            expand_margin: 0,
+            expand_lead: 0,
             improves_first: false,
             whim: 0,
             breather: 0,
@@ -128,8 +129,8 @@ impl AiProfile {
     /// may be quicker or slower to decide and steadier or more dithering,
     /// want one more citizen and a somewhat larger or smaller army, lean
     /// its workforce
-    /// towards one resource, raise its barracks early, expand before it is
-    /// out of room, or put its city before its army. It never gains what
+    /// towards one resource, raise its barracks early, found its next city
+    /// before its army is complete, or put its city before its army. It never gains what
     /// its level does not have: an easy opponent still neither improves its
     /// city nor expands. It also assigns some of its citizens on a whim and
     /// pauses for a different while after each purchase, so two opponents
@@ -158,9 +159,9 @@ impl AiProfile {
         self.barracks_lead = dice.below(3) as u32;
         // Drawn even where they do not apply, so every level uses the dice
         // the same way.
-        let (margin, city_first) = (dice.below(3) as u32, dice.below(2) == 1);
+        let (lead, city_first) = (dice.below(3) as u32, dice.below(2) == 1);
         if self.expands {
-            self.expand_margin = margin;
+            self.expand_lead = lead;
         }
         self.improves_first = self.improves && city_first;
         // Up to one citizen in four goes where the whim takes it.
@@ -299,6 +300,9 @@ impl AiPlayers {
         })
     }
 }
+
+/// Most town centers an expanding computer player builds.
+pub const MAX_TOWNS: usize = 3;
 
 /// Buildings are searched for this far from a town center, in tiles: its
 /// borders, rounded up.
@@ -1021,8 +1025,9 @@ impl<'a> Turn<'a> {
     }
 
     /// Spend on at most one more thing: citizens first, then a barracks once
-    /// the economy is staffed, then (for profiles that expand) another town
-    /// center if population has run out, then soldiers.
+    /// the economy is staffed, then soldiers, then (for profiles that
+    /// expand) another city once the army is at strength, or a little
+    /// before for a profile that looks ahead.
     ///
     /// Profiles that improve their cities fit a granary, lumber mill and
     /// smelter around that: the one for the resource they are short of
@@ -1050,28 +1055,6 @@ impl<'a> Turn<'a> {
             return self.construct(BuildingType::Barracks);
         }
         let soldiers = self.profile.soldiers;
-        let wants_more = self.count_units(UnitType::Soldier) < soldiers;
-        let growing = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        if self.profile.expands && wants_more && !growing {
-            let room = self
-                .state
-                .population_cap
-                .saturating_sub(self.committed_population());
-            if room == 0 {
-                // Out of room: nothing else gets trained until a town
-                // center is laid, so whether or not it can be paid for yet,
-                // the resources are spoken for.
-                return self.construct(BuildingType::TownCenter);
-            }
-            // Nearly out of room, for a profile that looks ahead: lay one
-            // now if it can be paid for, and otherwise carry on as usual
-            // rather than stand idle saving up.
-            if room <= self.profile.expand_margin && self.construct(BuildingType::TownCenter) {
-                return true;
-            }
-        }
         let before_the_army = if self.profile.improves_first {
             Improve::Everything
         } else {
@@ -1080,8 +1063,32 @@ impl<'a> Turn<'a> {
         if self.profile.improves && self.improve_a_city(before_the_army) {
             return true;
         }
+        let army = self.count_units(UnitType::Soldier);
+        let towns = self
+            .own_buildings()
+            .filter(|b| b.building_type == BuildingType::TownCenter)
+            .count();
+        let growing = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
+        let may_found = self.profile.expands && !growing && towns < MAX_TOWNS;
+        // A profile that looks ahead founds its next city a few soldiers
+        // early, if it can pay for it now; otherwise it carries on with its
+        // army rather than stand idle saving up.
+        if may_found
+            && army < soldiers
+            && army + self.profile.expand_lead >= soldiers
+            && self.construct(BuildingType::TownCenter)
+        {
+            return true;
+        }
         if self.train(UnitType::Soldier, soldiers) {
             return true;
+        }
+        if may_found && army >= soldiers {
+            // Another city, for land and room to build. Whether or not it
+            // can be paid for yet, the resources are spoken for.
+            return self.construct(BuildingType::TownCenter);
         }
         self.profile.improves && self.improve_a_city(Improve::Everything)
     }
@@ -1838,21 +1845,27 @@ mod tests {
     }
 
     #[test]
-    fn only_hard_expands_when_out_of_population() {
-        let expands = |difficulty: AiDifficulty| {
+    fn only_hard_founds_more_cities_once_its_army_is_ready() {
+        let expands = |difficulty: AiDifficulty, towns: usize| {
             let (mut table, ..) = garrisoned(difficulty);
-            // The city already has its improvements.
+            // The city already has its improvements and the army is full.
             table.building(BuildingType::Granary, (3.0, -6.0), false);
             table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
-            while table.state.population < 10 {
+            table.building(BuildingType::Smelter, (-3.0, 6.0), false);
+            for _ in 0..AiProfile::for_difficulty(difficulty).soldiers {
                 table.unit(UnitType::Soldier, None);
+            }
+            for i in 1..towns {
+                table.building(BuildingType::TownCenter, (40.0 * i as f32, 0.0), false);
             }
             table.resources(1000, 1000, 1000);
             let commands = table.decide(difficulty);
             laid(&table, &commands).contains(&BuildingType::TownCenter)
         };
-        assert!(expands(AiDifficulty::Hard));
-        assert!(!expands(AiDifficulty::Medium));
+        assert!(expands(AiDifficulty::Hard, 1));
+        assert!(!expands(AiDifficulty::Medium, 1));
+        // Up to its limit, and no further.
+        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS));
     }
 
     #[test]
@@ -2000,8 +2013,8 @@ mod tests {
                         (plain.expands, plain.improves),
                         "{who}"
                     );
-                    assert!(own.expand_margin <= 2, "{who}");
-                    assert!(own.expands || own.expand_margin == 0, "{who}");
+                    assert!(own.expand_lead <= 2, "{who}");
+                    assert!(own.expands || own.expand_lead == 0, "{who}");
                     assert!(own.improves || !own.improves_first, "{who}");
                 }
             }
@@ -2129,28 +2142,38 @@ mod tests {
     }
 
     #[test]
-    fn a_forward_looking_profile_expands_before_it_is_out_of_room() {
-        // Eight citizens and a barracks: two short of the cap of ten.
+    fn a_forward_looking_profile_founds_a_city_before_its_army_is_complete() {
+        // Every improvement built, and the army two soldiers short.
         let (mut table, ..) = garrisoned(AiDifficulty::Hard);
-        table.resources(1000, 1000, 1000);
+        table.building(BuildingType::Granary, (3.0, -6.0), false);
+        table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
+        table.building(BuildingType::Smelter, (-3.0, 6.0), false);
         let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
-        let expands = |profile: &AiProfile| {
-            laid(&table, &table.decide_as(profile, 0, &mut fresh()))
+        table.state.population_cap = 30;
+        for _ in 0..plain.soldiers - 2 {
+            table.unit(UnitType::Soldier, None);
+        }
+        table.resources(1000, 1000, 1000);
+        let founds = |table: &Table, profile: &AiProfile| {
+            laid(table, &table.decide_as(profile, 0, &mut fresh()))
                 .contains(&BuildingType::TownCenter)
         };
-        assert!(!expands(&plain));
-        assert!(!expands(&AiProfile {
-            expand_margin: 1,
-            ..plain
-        }));
+        assert!(!founds(&table, &plain));
+        assert!(!founds(
+            &table,
+            &AiProfile {
+                expand_lead: 1,
+                ..plain
+            }
+        ));
         let ahead = AiProfile {
-            expand_margin: 2,
+            expand_lead: 2,
             ..plain
         };
-        assert!(expands(&ahead));
+        assert!(founds(&table, &ahead));
 
         // Without the stone for a town center it does not stand idle saving
-        // up: there is still room, so it carries on with its army.
+        // up: it carries on with its army.
         table.resources(1000, 1000, 0);
         let commands = table.decide_as(&ahead, 0, &mut fresh());
         assert!(!laid(&table, &commands).contains(&BuildingType::TownCenter));

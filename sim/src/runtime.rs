@@ -149,12 +149,23 @@ impl SimRuntime {
         self.app.world_mut()
     }
 
-    /// Add a player to sim world state.
+    /// Add a player to sim world state, with the starting age's population
+    /// cap.
     pub fn add_player(&mut self, player_id: PlayerId) {
-        self.app
-            .world_mut()
-            .resource_mut::<SimWorld>()
-            .add_player(player_id);
+        let world = self.app.world_mut();
+        world.resource_mut::<SimWorld>().add_player(player_id);
+        let cap = {
+            let tree = &world.resource::<crate::data::GameData>().tech_tree;
+            let age = world
+                .resource::<SimWorld>()
+                .get_player(player_id)
+                .map(|state| state.current_age.0.clone());
+            age.and_then(|age| tree.get_age(&age))
+                .map_or(0, |age| age.population_cap)
+        };
+        if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player_id) {
+            state.population_cap = cap;
+        }
     }
 
     /// Queue commands for future execution.

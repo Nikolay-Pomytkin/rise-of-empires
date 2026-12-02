@@ -62,7 +62,8 @@ impl PlayerState {
             id,
             resources: ResourceBundle::new(200, 300, 0), // Starting resources
             population: 0,
-            population_cap: 5, // Starting pop cap
+            // Set from the starting age's cap as the player joins.
+            population_cap: 0,
             current_age: AgeId::new("dark_age"),
             researched_techs: Vec::new(),
             tech_modifiers: TechModifiers::default(),

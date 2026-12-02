@@ -385,7 +385,7 @@ impl PlayerCultures {
 
 /// Keep [`PlayerCultures`] in step with the empire picked at setup and the
 /// empires the opponents were given.
-fn update_cultures(
+pub(crate) fn update_cultures(
     setup: Res<GameSetupData>,
     empires: Option<Res<sim::EmpireData>>,
     roster: Option<Res<crate::session::MatchRoster>>,
