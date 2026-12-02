@@ -78,9 +78,9 @@ pub fn ui_main_menu(
                         }
                         next_state.set(GameState::InGame);
                     }
-                    // TODO: multiplayer lobby.
-                    theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, false)
-                        .on_hover_text("Coming soon");
+                    if theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, true).clicked() {
+                        next_state.set(GameState::Multiplayer);
+                    }
                     if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
                         settings_menu.open = true;
                     }

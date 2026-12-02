@@ -31,7 +31,11 @@ pub fn ui_pause_menu(
     mut menu_state: ResMut<PauseMenuState>,
     time: Res<Time>,
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
+    session: bevy::ecs::system::NonSend<crate::session::SimSession>,
 ) {
+    // A match on a server goes on behind this menu, and is the server's to
+    // keep: there is nothing here to save.
+    let remote = session.remote;
     // Update message timer
     if menu_state.save_message.is_some() {
         menu_state.message_timer -= time.delta_secs();
@@ -56,7 +60,12 @@ pub fn ui_pause_menu(
                 ui.set_width(PLAQUE_WIDTH);
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.vertical_centered(|ui| {
-                    theme::paint_heading(ui, "Game Paused", "");
+                    let (title, subtitle) = if remote {
+                        ("Menu", "The match goes on")
+                    } else {
+                        ("Game Paused", "")
+                    };
+                    theme::paint_heading(ui, title, subtitle);
                     ui.add_space(14.0);
 
                     if theme::atlas_button(ui, "Resume Game", BUTTON_SIZE, true).clicked() {
@@ -64,7 +73,8 @@ pub fn ui_pause_menu(
                         next_state.set(GameState::InGame);
                     }
 
-                    if theme::atlas_button(ui, "Save Game", BUTTON_SIZE, true).clicked() {
+                    if !remote && theme::atlas_button(ui, "Save Game", BUTTON_SIZE, true).clicked()
+                    {
                         menu_state.show_save_dialog = !menu_state.show_save_dialog;
                         if menu_state.save_name.is_empty() {
                             // Default save name with timestamp
@@ -85,15 +95,18 @@ pub fn ui_pause_menu(
                         ui.colored_label(color, msg);
                     }
 
-                    // TODO: load dialog.
-                    theme::atlas_button(ui, "Load Game", BUTTON_SIZE, false)
-                        .on_hover_text("Coming soon");
+                    if !remote {
+                        // TODO: load dialog.
+                        theme::atlas_button(ui, "Load Game", BUTTON_SIZE, false)
+                            .on_hover_text("Coming soon");
+                    }
                     if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
                         menu_state.show_save_dialog = false;
                         settings_menu.open = true;
                     }
 
-                    if theme::atlas_button(ui, "Main Menu", BUTTON_SIZE, true).clicked() {
+                    let leave = if remote { "Leave Match" } else { "Main Menu" };
+                    if theme::atlas_button(ui, leave, BUTTON_SIZE, true).clicked() {
                         menu_state.show_save_dialog = false;
                         next_state.set(GameState::MainMenu);
                     }

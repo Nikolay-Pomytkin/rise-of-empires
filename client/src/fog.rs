@@ -300,15 +300,15 @@ pub fn spawn_fog(
 
 /// What the player's own units and buildings see: (grid position, sight).
 fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> Vec<(Vec2, f32)> {
-    let runtime = session.runtime.as_ref();
+    let info = session.info.as_ref();
     snapshot
         .entities
         .iter()
         .filter(|entity| entity.owner == Some(player))
         .filter_map(|entity| {
             let sight = match entity.entity_type {
-                EntityType::Unit(unit) => runtime?.unit_def(unit)?.sight,
-                EntityType::Building(building) => runtime?.building_def(building)?.sight,
+                EntityType::Unit(unit) => info?.unit_def(unit)?.sight,
+                EntityType::Building(building) => info?.building_def(building)?.sight,
                 EntityType::ResourceNode(_) => return None,
             };
             Some((Vec2::new(entity.position[0], entity.position[2]), sight))
@@ -338,9 +338,9 @@ fn update_fog(
     let viewers = viewers(snapshot, &session, selection.active_player);
     let changed = fog.restamp(&viewers);
     let borders_explored = session
-        .runtime
+        .info
         .as_ref()
-        .is_some_and(|runtime| fog.explore_territory(runtime.territory(), selection.active_player));
+        .is_some_and(|info| fog.explore_territory(info.territory(), selection.active_player));
     let area = if toggled || borders_explored {
         fog.shown_reveal_all = fog.reveal_all;
         Some((0, 0, fog.side - 1, fog.side - 1))

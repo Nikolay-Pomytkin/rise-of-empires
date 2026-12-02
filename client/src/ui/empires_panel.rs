@@ -50,14 +50,14 @@ pub fn ui_empires_panel(
                         .iter()
                         .find(|player| player.id == seat.player)
                         .map(|player| {
-                            let runtime = session.runtime.as_ref();
-                            let age = runtime
+                            let info = session.info.as_ref();
+                            let age = info
                                 .and_then(|r| r.tech_tree().get_age(&player.current_age.0))
                                 .map_or(1, |age| age.order);
                             Score::of(
                                 player,
                                 &snapshot.entities,
-                                |building| Some(runtime?.building_def(building)?.cost),
+                                |building| Some(info?.building_def(building)?.cost),
                                 age,
                             )
                         });
@@ -90,6 +90,7 @@ fn header(ui: &mut egui::Ui) {
 fn role(seat: &Seat) -> String {
     match seat.kind {
         SeatKind::Human => "You".to_owned(),
+        SeatKind::Other => seat.name.clone(),
         SeatKind::Computer(difficulty) => format!("{} AI", difficulty.label()),
     }
 }
@@ -143,6 +144,7 @@ fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>) {
         }
         let who = match seat.kind {
             SeatKind::Human => "Your empire".to_owned(),
+            SeatKind::Other => format!("{}'s empire", seat.name),
             SeatKind::Computer(difficulty) => {
                 format!("Computer opponent, {}", difficulty.label().to_lowercase())
             }
@@ -198,11 +200,14 @@ mod tests {
         let mut seat = Seat {
             player: PlayerId::PLAYER_1,
             kind: SeatKind::Human,
+            name: "Ada".to_owned(),
             empire: "Romans".to_owned(),
             leader: String::new(),
             culture: shared::Culture::default(),
         };
         assert_eq!(role(&seat), "You");
+        seat.kind = SeatKind::Other;
+        assert_eq!(role(&seat), "Ada");
         seat.kind = SeatKind::Computer(AiDifficulty::Hard);
         assert_eq!(role(&seat), "Hard AI");
     }

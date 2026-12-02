@@ -14,6 +14,8 @@ dev = ["bevy/dynamic_linking"]
 [dependencies]
 shared = { workspace = true }
 sim = { workspace = true }
+protocol = { workspace = true }
+ewebsock = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
 bevy_egui = { workspace = true }
@@ -26,6 +28,10 @@ console_error_panic_hook = { workspace = true }
 web-sys = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
+
+# Desktop: the cryptography behind `wss://`. The browser brings its own.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 # Browser: WebGL2, no filesystem watcher, no threads.
 [target.'cfg(target_arch = "wasm32")'.dependencies.bevy]

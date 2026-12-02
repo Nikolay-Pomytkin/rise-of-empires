@@ -140,10 +140,10 @@ pub fn update_borders(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    let Some(runtime) = session.runtime.as_ref() else {
+    let Some(info) = session.info.as_ref() else {
         return;
     };
-    let territory = runtime.territory();
+    let territory = info.territory();
     if territory.claims() == drawn.0.as_slice() {
         return;
     }
@@ -186,13 +186,13 @@ fn shown_cities(
     selection: &SelectionState,
     placement: &BuildingPlacementState,
 ) -> Vec<Claim> {
-    let Some(runtime) = session.runtime.as_ref() else {
+    let Some(info) = session.info.as_ref() else {
         return Vec::new();
     };
-    let claims = runtime.territory().claims();
+    let claims = info.territory().claims();
     let placing_city_building = placement
         .placing
-        .and_then(|building| runtime.building_def(building))
+        .and_then(|building| info.building_def(building))
         .is_some_and(|def| def.city_only || def.per_city.is_some());
     if placing_city_building {
         return claims

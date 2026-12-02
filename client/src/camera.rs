@@ -24,6 +24,7 @@ impl Plugin for CameraPlugin {
             // A new match starts with the camera over the home town centre.
             .add_systems(OnEnter(GameState::MainMenu), reset_camera)
             .add_systems(OnEnter(GameState::PlayMenu), reset_camera)
+            .add_systems(OnEnter(GameState::Multiplayer), reset_camera)
             .add_systems(OnEnter(GameState::GameSetup), reset_camera)
             .add_systems(
                 OnEnter(GameState::InGame),
@@ -261,17 +262,17 @@ fn go_home(
     if !home.pending {
         return;
     }
-    let Some(runtime) = session.runtime.as_ref() else {
+    let Some(info) = session.info.as_ref() else {
         return;
     };
     let Ok(mut transform) = camera.single_mut() else {
         return;
     };
-    // Player 1 starts at the map's first start position.
-    let (x, z) = runtime
+    // Players start at the map's start positions, in player order.
+    let (x, z) = info
         .map()
         .starts()
-        .first()
+        .get(usize::from(session.player.0).saturating_sub(1))
         .copied()
         .unwrap_or((0.0, 0.0));
     let world = crate::iso::grid_to_screen(x, z);

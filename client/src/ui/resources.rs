@@ -42,12 +42,12 @@ pub fn ui_resources_panel(
     // The buildings that raise each resource's storage, for the tooltip:
     // "Granary +300, Town Center +500".
     let storehouses = |resource: ResourceType| -> String {
-        let Some(runtime) = session.runtime.as_ref() else {
+        let Some(info) = session.info.as_ref() else {
             return String::new();
         };
         let mut defs: Vec<_> = BuildingType::ALL
             .into_iter()
-            .filter_map(|b| runtime.building_def(b))
+            .filter_map(|b| info.building_def(b))
             .filter(|def| def.storage.get(resource) > 0)
             .collect();
         // The resource's own storehouse before the town center.
