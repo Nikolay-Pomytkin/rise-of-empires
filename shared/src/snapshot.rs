@@ -46,6 +46,14 @@ pub struct CitizenState {
     pub facing: Option<[f32; 2]>,
 }
 
+/// A fishing boat's catch: the fish site it was sent to, and whether it is
+/// there casting its nets.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FishingState {
+    pub node: EntityId,
+    pub casting: bool,
+}
+
 /// A building citizens work in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkplaceState {
@@ -103,6 +111,13 @@ pub struct EntitySnapshot {
     /// Construction progress, 0..1, while a building is unfinished.
     pub construction: Option<f32>,
     pub workplace: Option<WorkplaceState>,
+    /// A fishing boat's catch.
+    #[serde(default)]
+    pub fishing: Option<FishingState>,
+    /// The building a unit is inside (a scholar in its university). It is
+    /// not drawn on the map.
+    #[serde(default)]
+    pub inside: Option<EntityId>,
 }
 
 /// Snapshot of a player's state
@@ -248,14 +263,19 @@ impl WorldSnapshot {
                     h.u64(node.0);
                 }
             });
+            h.option(entity.fishing, |h, fishing| {
+                h.u64(fishing.node.0);
+                h.u8(fishing.casting as u8);
+            });
+            h.option(entity.inside, |h, building| h.u64(building.0));
         }
 
         h.len(self.players.len());
         for player in &self.players {
             h.u8(player.id.0);
-            h.u32(player.resources.food);
-            h.u32(player.resources.wood);
-            h.u32(player.resources.stone);
+            for resource in crate::ResourceType::ALL {
+                h.u32(player.resources.get(resource));
+            }
             h.u32(player.population);
             h.u32(player.population_cap);
             h.str(&player.current_age.0);
@@ -264,9 +284,9 @@ impl WorldSnapshot {
                 h.str(tech);
             }
             for bundle in [player.storage, player.income] {
-                h.u32(bundle.food);
-                h.u32(bundle.wood);
-                h.u32(bundle.stone);
+                for resource in crate::ResourceType::ALL {
+                    h.u32(bundle.get(resource));
+                }
             }
             h.len(player.ordered.len());
             for (unit, count) in &player.ordered {

@@ -192,6 +192,8 @@ mod tests {
             }),
             construction: None,
             workplace: None,
+            fishing: None,
+            inside: None,
         }
     }
 

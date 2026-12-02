@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use bevy_ecs::prelude::*;
-use shared::EntityId;
+use shared::{Domain, EntityId};
 
 use crate::components::*;
 use crate::systems::pathfinding::{
@@ -49,6 +49,7 @@ type MovementQuery<'w, 's> = Query<
         Option<&'static mut Path>,
         Option<&'static CitizenTask>,
         Option<&'static mut Velocity>,
+        Option<&'static Mobility>,
     ),
 >;
 
@@ -69,7 +70,9 @@ pub fn movement_system(
     let dt = tick.tick_duration;
     const ARRIVAL_THRESHOLD: f32 = 0.1;
 
-    for (entity, unit, mut pos, target, mut path, task, mut velocity) in units.iter_mut() {
+    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility) in units.iter_mut()
+    {
+        let domain = mobility.map_or(Domain::Land, |m| m.0);
         // The next waypoint, or the target itself.
         let waypoint = path.as_ref().and_then(|p| p.waypoints.first().copied());
         let (goal_x, goal_z) = waypoint.unwrap_or((target.x, target.z));
@@ -106,16 +109,17 @@ pub fn movement_system(
             )
         };
 
-        // Units walk on land only. A unit ordered across water stops at the
-        // shore.
-        if !map.0.is_land(next_x, next_z) {
+        // Units go only where their domain allows: a land unit whose owner
+        // has no dockyard, ordered across water, stops at the shore.
+        if !domain.allows(&map.0, next_x, next_z) {
             commands.entity(entity).remove::<(MoveTarget, Path)>();
             if let Some(vel) = velocity.as_mut() {
                 **vel = Velocity::zero();
             }
             continue;
         }
-        let mut walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z);
+        let mut walker =
+            Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z).on(domain);
         // On a path planned to get it out of where it was hemmed in.
         walker.escape = path.as_ref().and_then(|p| p.escape);
         if !point_free(&map.0, &obstacles, &walker, next_x, next_z) {
@@ -152,8 +156,10 @@ type SeparationQuery<'w, 's> = Query<
         Option<&'static MoveTarget>,
         Option<&'static mut CitizenTask>,
         Option<&'static mut Velocity>,
+        Option<&'static Mobility>,
+        Option<&'static Fisher>,
     ),
-    With<Unit>,
+    (With<Unit>, Without<Inside>),
 >;
 
 /// A unit as separation sees it.
@@ -194,8 +200,10 @@ pub fn separation_system(
 
     let mut bodies: Vec<Body> = units
         .iter()
-        .map(|(_, sim, pos, target, task, _)| {
-            let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }));
+        .map(|(_, sim, pos, target, task, _, _, fisher)| {
+            // Working citizens and boats casting their nets hold their spot.
+            let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }))
+                || fisher.is_some_and(|f| f.casting);
             let commuting = task.is_some_and(|t| !t.arrived && t.building().is_some());
             let heading = target.and_then(|t| unit_vector(t.x - pos.x, t.z - pos.z));
             Body {
@@ -221,7 +229,7 @@ pub fn separation_system(
         return;
     }
 
-    for (entity, sim, mut pos, target, task, velocity) in units.iter_mut() {
+    for (entity, sim, mut pos, target, task, velocity, mobility, _) in units.iter_mut() {
         let Some(&(px, pz)) = pushed.get(&sim.id) else {
             continue;
         };
@@ -231,7 +239,8 @@ pub fn separation_system(
             task.as_ref().and_then(|t| t.building()),
             pos.x,
             pos.z,
-        );
+        )
+        .on(mobility.map_or(Domain::Land, |m| m.0));
         if !point_free(&map.0, &obstacles, &walker, x, z) {
             continue;
         }
@@ -261,7 +270,7 @@ pub fn separation_system(
 /// around them, or they finished building it and have no work there) step
 /// out to the nearest free cell.
 fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obstacles: &Obstacles) {
-    for (_, _, mut pos, target, task, _) in units.iter_mut() {
+    for (_, _, mut pos, target, task, _, mobility, _) in units.iter_mut() {
         if target.is_some() {
             continue;
         }
@@ -274,6 +283,7 @@ fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obst
         }
         let walker = Walker {
             own,
+            domain: mobility.map_or(Domain::Land, |m| m.0),
             ..Walker::default()
         };
         if let Some(cell) = nearest_free_cell(map, obstacles, &walker, cell_of(pos.x, pos.z)) {
@@ -382,11 +392,12 @@ fn separation_pushes(bodies: &[Body]) -> Vec<(f32, f32)> {
 
 /// Where each unit of a group sent to `target` stands: the target itself,
 /// then points of a square grid [`FORMATION_SPACING`] apart, nearest first,
-/// skipping water. `units` are positions in command order; the unit nearest
-/// the target gets the nearest spot (ties by order). Returns one spot per
-/// unit, in the same order.
+/// skipping terrain `domain` can't go on. `units` are positions in command
+/// order; the unit nearest the target gets the nearest spot (ties by order).
+/// Returns one spot per unit, in the same order.
 pub fn formation_spots(
     map: &shared::GameMap,
+    domain: shared::Domain,
     target: (f32, f32),
     units: &[(f32, f32)],
 ) -> Vec<(f32, f32)> {
@@ -407,7 +418,7 @@ pub fn formation_spots(
                 target.1 + dz as f32 * FORMATION_SPACING,
             )
         })
-        .filter(|&(x, z)| map.is_land(x, z))
+        .filter(|&(x, z)| domain.allows(map, x, z))
         .take(units.len())
         .collect();
     // Hemmed in by water: the rest share the target and push apart there.
@@ -487,10 +498,13 @@ mod tests {
         let map = shared::GameMap::generate(shared::MapKind::Open, 1, 64);
         let target = (2.0, 2.0);
         // One unit goes exactly where it was sent.
-        assert_eq!(formation_spots(&map, target, &[(9.0, 9.0)]), vec![target]);
+        assert_eq!(
+            formation_spots(&map, Domain::Land, target, &[(9.0, 9.0)]),
+            vec![target]
+        );
 
         let units = [(10.0, 0.0), (2.5, 2.0), (-6.0, 4.0), (0.0, 9.0)];
-        let spots = formation_spots(&map, target, &units);
+        let spots = formation_spots(&map, Domain::Land, target, &units);
         // The nearest unit takes the centre; every spot is its own.
         assert_eq!(spots[1], target);
         for (i, a) in spots.iter().enumerate() {

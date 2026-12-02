@@ -67,6 +67,7 @@ impl BuildingDefs {
                 Placement::NearResource { count, radius, .. } if count > 0 => radius,
                 Placement::NearResource { .. } => 0.0,
                 Placement::NextToDeposit { radius, .. } => radius,
+                Placement::Coast => 1.0,
             };
             if !radius.is_finite() || radius <= 0.0 {
                 return Err(format!("building '{name}' has an unusable placement rule"));

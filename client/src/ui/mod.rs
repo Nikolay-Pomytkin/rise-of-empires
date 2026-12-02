@@ -89,7 +89,6 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 (
-                    ui_hud_bar,
                     ui_resources_panel,
                     ui_leader_medallion,
                     ui_empires_panel,
