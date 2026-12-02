@@ -55,8 +55,9 @@ pub struct AiProfile {
     /// It lays its barracks when this many citizens short of its target,
     /// rather than waiting for all of them.
     pub barracks_lead: u32,
-    /// It starts another town center when this close to its population cap,
-    /// rather than only once the cap is reached.
+    /// It lays another town center when this close to its population cap,
+    /// if it can pay for one then, rather than only once the cap is
+    /// reached.
     pub expand_margin: u32,
     /// Whether every city improvement comes before the soldiers, rather than
     /// only the one for the resource it is short of.
@@ -310,6 +311,9 @@ const SITE_GRID: i32 = 3;
 const NODE_MARGIN: f32 = 4.0;
 /// A soldier this close to its muster post is left alone.
 const MUSTER_SLACK: f32 = 1.0;
+/// A site nobody is building is given to a different citizen every this
+/// many ticks, in case the last one could not get there.
+const BUILDER_TURN: u64 = 100;
 
 /// A unit as the AI sees it.
 #[derive(Clone, Copy, Debug)]
@@ -541,6 +545,8 @@ struct Turn<'a> {
     reassigned: Vec<EntityId>,
     /// The opponent's generator, for its whims.
     dice: Dice,
+    /// The current tick.
+    now: u64,
 }
 
 /// A foundation ordered this turn.
@@ -590,6 +596,7 @@ fn decide(
         laid: Vec::new(),
         reassigned: Vec::new(),
         dice: mind.dice,
+        now,
     };
     // A player with no finished town center has no borders to build in and
     // nowhere to train from.
@@ -683,8 +690,12 @@ impl<'a> Turn<'a> {
         standing + joining
     }
 
-    /// A site nobody is building never finishes. Send it a citizen: an idle
-    /// one, or failing that one taken off work.
+    /// A site nobody is building never finishes. Send it a citizen.
+    ///
+    /// Every site is laid with builders, so one without any means whoever
+    /// was sent could not get there: a citizen can be hemmed in where it
+    /// last worked. So the choice moves on to the next citizen every
+    /// [`BUILDER_TURN`] ticks, idle or at work, until one arrives.
     fn resume_abandoned_sites(&mut self) {
         let abandoned: Vec<EntityId> = self
             .own_buildings()
@@ -692,7 +703,7 @@ impl<'a> Turn<'a> {
             .map(|b| b.id)
             .collect();
         for site in abandoned {
-            let Some(citizen) = self.take_builder() else {
+            let Some(citizen) = self.take_citizen_in_turn() else {
                 break;
             };
             *self.crew.entry(site).or_default() += 1;
@@ -701,6 +712,37 @@ impl<'a> Turn<'a> {
                 building: site,
             });
         }
+    }
+
+    /// The citizen whose turn it is to be sent to an abandoned site: every
+    /// citizen not already building, in id order, takes a turn.
+    fn take_citizen_in_turn(&mut self) -> Option<EntityId> {
+        let available: Vec<(EntityId, Option<EntityId>)> = self
+            .view
+            .units
+            .iter()
+            .filter(|unit| unit.owner == self.player && !self.reassigned.contains(&unit.id))
+            .filter_map(|unit| match unit.task {
+                Some(Task::Idle) if self.idle.contains(&unit.id) => Some((unit.id, None)),
+                Some(Task::Work { building, .. }) => Some((unit.id, Some(building))),
+                _ => None,
+            })
+            .collect();
+        if available.is_empty() {
+            return None;
+        }
+        let turn = (self.now / BUILDER_TURN) as usize % available.len();
+        let (citizen, workplace) = available[turn];
+        match workplace {
+            Some(workplace) => {
+                if let Some(crew) = self.crew.get_mut(&workplace) {
+                    *crew = crew.saturating_sub(1);
+                }
+                self.reassigned.push(citizen);
+            }
+            None => self.idle.retain(|idle| *idle != citizen),
+        }
+        Some(citizen)
     }
 
     /// A citizen to construct something: an idle one, or else the newest
@@ -1012,16 +1054,23 @@ impl<'a> Turn<'a> {
         let growing = self
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        if self.profile.expands
-            && wants_more
-            && !growing
-            && self.committed_population() + self.profile.expand_margin >= self.state.population_cap
-        {
-            // Out of room, or as near to it as this profile lets itself
-            // get: nothing else gets trained until a town center is laid,
-            // so whether or not it can be paid for yet, the resources are
-            // spoken for.
-            return self.construct(BuildingType::TownCenter);
+        if self.profile.expands && wants_more && !growing {
+            let room = self
+                .state
+                .population_cap
+                .saturating_sub(self.committed_population());
+            if room == 0 {
+                // Out of room: nothing else gets trained until a town
+                // center is laid, so whether or not it can be paid for yet,
+                // the resources are spoken for.
+                return self.construct(BuildingType::TownCenter);
+            }
+            // Nearly out of room, for a profile that looks ahead: lay one
+            // now if it can be paid for, and otherwise carry on as usual
+            // rather than stand idle saving up.
+            if room <= self.profile.expand_margin && self.construct(BuildingType::TownCenter) {
+                return true;
+            }
         }
         let before_the_army = if self.profile.improves_first {
             Improve::Everything
@@ -1630,8 +1679,42 @@ mod tests {
         let commands = table.decide(AiDifficulty::Easy);
         assert_eq!(
             work_orders(&commands),
-            vec![(second, barracks), (first, library)]
+            vec![(first, barracks), (second, library)]
         );
+    }
+
+    #[test]
+    fn an_abandoned_site_is_given_to_each_citizen_in_turn() {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        let farmer = table.worker(farm, 0);
+        let cutter = table.worker(camp, 0);
+        // Idle, and the last one sent: say it is hemmed in and never got
+        // there.
+        let stuck = table.citizen(Task::Idle);
+        let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
+
+        let plain = AiProfile::for_difficulty(AiDifficulty::Easy);
+        let sent = |now: u64| {
+            let commands = table.decide_as(&plain, now, &mut fresh());
+            work_orders(&commands)
+                .into_iter()
+                .find(|(_, building)| *building == barracks)
+                .map(|(citizen, _)| citizen)
+        };
+        // The same citizen for a while, then the next, and round again.
+        assert_eq!(sent(0), Some(farmer));
+        assert_eq!(sent(BUILDER_TURN - 1), Some(farmer));
+        assert_eq!(sent(BUILDER_TURN), Some(cutter));
+        assert_eq!(sent(2 * BUILDER_TURN), Some(stuck));
+        assert_eq!(sent(3 * BUILDER_TURN), Some(farmer));
+
+        // Whoever is not sent carries on: the idle citizen is given work.
+        let commands = table.decide_as(&plain, 0, &mut fresh());
+        assert!(work_orders(&commands)
+            .iter()
+            .any(|(citizen, building)| *citizen == stuck && *building != barracks));
     }
 
     #[test]
@@ -2060,10 +2143,18 @@ mod tests {
             expand_margin: 1,
             ..plain
         }));
-        assert!(expands(&AiProfile {
+        let ahead = AiProfile {
             expand_margin: 2,
             ..plain
-        }));
+        };
+        assert!(expands(&ahead));
+
+        // Without the stone for a town center it does not stand idle saving
+        // up: there is still room, so it carries on with its army.
+        table.resources(1000, 1000, 0);
+        let commands = table.decide_as(&ahead, 0, &mut fresh());
+        assert!(!laid(&table, &commands).contains(&BuildingType::TownCenter));
+        assert!(trains(&commands, UnitType::Soldier));
     }
 
     #[test]
