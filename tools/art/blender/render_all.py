@@ -4,9 +4,10 @@ Usage (from the repo root):
     blender -b --factory-startup -P tools/art/blender/render_all.py -- <out_dir> [name ...]
 
 Writes <out_dir>/<name>.png (+ _mask.png for team-coloured assets), citizen
-animation frames under <out_dir>/citizen/, HUD portraits under
+and unit animation frames under <out_dir>/<sheet>/, HUD portraits under
 <out_dir>/portrait/, and <out_dir>/meta.json. Pass `portraits` as a name to
-render only the portraits, `leaders` for only the leader portraits, or
+render only the portraits, `leaders` for only the leader portraits, `units`
+for the animated units other than citizens, or
 `portrait:<name>` for one portrait (e.g. `portrait:granary_asian`). Then run
 tools/art/post.py to filter, tint, and pack them into client/assets.
 """
@@ -34,6 +35,7 @@ STATIC = {
     "tree_1": (lambda: models.tree(1), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
     "tree_2": (lambda: models.tree(2), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
+    "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
     # Mountain peaks: 2x2-tile resource nodes, clustered into ranges.
     "mountain_0": (lambda: models.mountain(0), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
     "mountain_1": (lambda: models.mountain(1), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
@@ -45,6 +47,9 @@ STATIC = {
     "granary": (models.granary, (-1.1, -1.1, 0), (1.1, 1.1, 1.45), True),
     "lumber_mill": (models.lumber_mill, (-1.1, -1.1, 0), (1.1, 1.1, 1.3), True),
     "smelter": (models.smelter, (-1.1, -1.1, 0), (1.1, 1.1, 1.55), True),
+    "university": (models.university, (-1.6, -1.6, 0), (1.6, 1.6, 3.1), True),
+    "university_mediterranean": (models.university_mediterranean, (-1.6, -1.6, 0), (1.6, 1.6, 3.2), True),
+    "university_asian": (models.university_asian, (-1.6, -1.6, 0), (1.6, 1.6, 2.6), True),
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
@@ -84,12 +89,48 @@ for _culture in CULTURES:
             _team,
         )
 
+# Dockyards stand on land with water along one side: one sprite per side,
+# named by where the water is (px: +x, pz: +z, which is Blender +Y, nx, nz),
+# made by turning the whole model, which is built with the water toward +X.
+DOCK_TURNS = {"px": 0, "pz": 90, "nx": 180, "nz": 270}
+DOCK_REACH = 3.3  # how far the jetty and slipway reach over the water
+
+
+def _dock_bounds(turn):
+    lo, hi = [-1.6, -1.6, 0.0], [1.6, 1.6, 2.0]
+    axis = 0 if turn in ("px", "nx") else 1
+    if turn[0] == "p":
+        hi[axis] = DOCK_REACH
+    else:
+        lo[axis] = -DOCK_REACH
+    return tuple(lo), tuple(hi)
+
+
+for _culture in ("european", *CULTURES):
+    _suffix = "" if _culture == "european" else f"_{_culture}"
+    for _turn, _deg in DOCK_TURNS.items():
+        STATIC[f"dockyard_{_turn}{_suffix}"] = (
+            lambda c=_culture, d=_deg: models.rotated(getattr(models, "dockyard" + ("" if c == "european" else f"_{c}")), d),
+            *_dock_bounds(_turn),
+            True,
+        )
+
 # Citizen animations: name -> frame count
-CITIZEN_ANIMS = {"idle": 6, "walk": 8, "gather": 8}
+CITIZEN_ANIMS = {"idle": 6, "walk": 8, "gather": 8, "row": 8}
 CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
 # Map citizens are drawn at this size relative to the model (portraits use the
 # full-size model). post.py shrinks their selection ring and shadow to match.
 CITIZEN_SCALE = 0.85
+
+# Other animated units: name -> (rig factory, animations {name: frames},
+# world bounds (lo, hi), scale). Each gets the citizen's sheet layout.
+UNITS = {
+    "scholar": (lambda: models.Scholar("european"), {"idle": 6, "walk": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
+    "scholar_mediterranean": (lambda: models.Scholar("mediterranean"), {"idle": 6, "walk": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
+    "scholar_asian": (lambda: models.Scholar("asian"), {"idle": 6, "walk": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
+    "fishing_boat": (models.FishingBoat, {"idle": 6, "sail": 8, "fish": 8}, ((-1.05, -1.05, 0.0), (1.05, 1.05, 1.25)), models.FISHING_BOAT_SCALE),
+    "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
+}
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
 PORTRAIT_PX = 192
@@ -103,6 +144,34 @@ def _citizen_bust(culture="european"):
     rig = models.Citizen(culture)
     rig.root.rotation_euler = (0, 0, math.radians(200))  # three-quarter view, facing the camera
     rig.pose("idle", 0.0)
+
+
+def _scholar_bust(culture):
+    """The scholar in a three-quarter view, reading."""
+    rig = models.Scholar(culture)
+    rig.root.rotation_euler = (0, 0, math.radians(200))
+    rig.pose("idle", 0.0)
+
+
+def _no_cut():
+    """Remove the holdout water-line discs, so portrait water shows."""
+    for obj in list(models.bpy.context.scene.objects):
+        if obj.type == "MESH" and any(s.material is not None and s.material.name.startswith("holdout") for s in obj.material_slots):
+            models.bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def _boat_scene(rig_type, anim, t, heading):
+    """A boat posed for its portrait, turned `heading` degrees."""
+    rig = rig_type()
+    rig.root.rotation_euler = (0, 0, math.radians(heading))
+    rig.pose(anim, t)
+    _no_cut()
+
+
+def _dockyard_scene(suffix):
+    """The dockyard with its water toward +X, and water beyond the shore."""
+    getattr(models, "dockyard" + suffix)()
+    models.portrait_water(1.5)
 
 
 # name -> (builder, look-at target, framed size in tiles, camera elevation in degrees, team colour)
@@ -120,12 +189,28 @@ PORTRAITS = {
     "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
     "mountain": (lambda: models.mountain(0), (0, 0, 1.9), 4.9, 12, False),
+    "fish": (models.fish, (0.05, -0.03, 0.13), 1.3, 26, False),
+    "university": (models.university, (0.1, 0.1, 1.3), 4.3, 18, True),
+    "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),
+    "university_asian": (models.university_asian, (0.1, 0.1, 1.05), 4.0, 18, True),
+    "dockyard": (lambda: _dockyard_scene(""), (0.45, -0.45, 0.45), 5.0, 22, True),
+    "dockyard_mediterranean": (lambda: _dockyard_scene("_mediterranean"), (0.45, -0.45, 0.45), 5.0, 22, True),
+    "dockyard_asian": (lambda: _dockyard_scene("_asian"), (0.45, -0.45, 0.45), 5.0, 22, True),
+    "fishing_boat": (lambda: _boat_scene(models.FishingBoat, "idle", 0.0, 155), (0.14, -0.06, 0.5), 2.15, 14, True),
+    "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
+    "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
 }
+# Portraits on water instead of grass.
+WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}
 # Culture variants of the building and citizen portraits.
 for _culture in CULTURES:
     PORTRAITS[f"citizen_{_culture}"] = (
         lambda c=_culture: _citizen_bust(c),
         *PORTRAITS["citizen"][1:],
+    )
+    PORTRAITS[f"scholar_{_culture}"] = (
+        lambda c=_culture: _scholar_bust(c),
+        *PORTRAITS["scholar"][1:],
     )
     for _building in CULTURE_BUILDINGS:
         _, _target, _size, _elevation, _team = PORTRAITS[_building]
@@ -157,16 +242,16 @@ def render_static(out, name, meta):
     meta[name] = {"anchor": anchor, "size": size, "team": team}
 
 
-def render_citizen(out, meta, culture="european"):
-    key = "citizen" if culture == "european" else f"citizen_{culture}"
+def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
+    """Render every animation of a rig in 8 directions to `out/<key>/`."""
     scene = kit.reset_scene()
-    rig = models.Citizen(culture)
-    rig.root.scale = (CITIZEN_SCALE,) * 3
-    anchor, size = kit.frame_bounds(scene, *CITIZEN_BOUNDS, SUPERSAMPLE, DENSITY)
+    rig = make_rig()
+    rig.root.scale = (scale,) * 3
+    anchor, size = kit.frame_bounds(scene, *bounds, SUPERSAMPLE, DENSITY)
     scene.eevee.taa_render_samples = 16
     frames_dir = os.path.join(out, key)
     os.makedirs(frames_dir, exist_ok=True)
-    for anim, count in CITIZEN_ANIMS.items():
+    for anim, count in anims.items():
         for direction in range(8):
             rig.face(direction)
             for frame in range(count):
@@ -179,9 +264,14 @@ def render_citizen(out, meta, culture="european"):
         "size": size,
         "team": True,
         "directions": 8,
-        "animations": CITIZEN_ANIMS,
-        "scale": CITIZEN_SCALE,
+        "animations": anims,
+        "scale": scale,
     }
+
+
+def render_citizen(out, meta, culture="european"):
+    key = "citizen" if culture == "european" else f"citizen_{culture}"
+    render_sheet(out, meta, key, lambda: models.Citizen(culture), CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
 
 
 def render_portraits(out, meta, names=None):
@@ -195,7 +285,11 @@ def render_portraits(out, meta, names=None):
             continue
         scene = kit.reset_scene()
         builder()
-        models.portrait_ground()
+        if name in WATER_PORTRAITS:
+            _no_cut()
+            models.portrait_water()
+        else:
+            models.portrait_ground()
         kit.frame_portrait(scene, target, size, PORTRAIT_AZIMUTH, elevation, PORTRAIT_PX * SUPERSAMPLE)
         stem = os.path.join(folder, name)
         kit.render_to(stem + ".png")
@@ -229,6 +323,11 @@ def main():
             started = time.time()
             render_citizen(out, meta, culture)
             print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
+    for key, (make_rig, anims, bounds, scale) in UNITS.items():
+        if not only or key in only or "units" in only:
+            started = time.time()
+            render_sheet(out, meta, key, make_rig, anims, bounds, scale)
+            print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
     # `portrait:<name>` renders one portrait; `leaders` all leader portraits.
     wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
     unknown = wanted - PORTRAITS.keys()
@@ -246,4 +345,5 @@ def main():
         json.dump(meta, f, indent=2, sort_keys=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
