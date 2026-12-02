@@ -86,6 +86,9 @@ jobs:
       - name: Build sim wasm-bindgen exports
         run: cargo rustc -p sim --target wasm32-unknown-unknown --release --features wasm_api --crate-type cdylib
 
+      - name: Check the multiplayer protocol builds for the browser
+        run: cargo check -p protocol --target wasm32-unknown-unknown
+
       - name: Validate the website
         run: |
           test -s client/dist/index.html
