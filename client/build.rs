@@ -1,0 +1,63 @@
+//! Browser builds only: write a table of every asset and a hash of its
+//! contents, which `src/web_assets.rs` puts in each asset's URL.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    let mut table = String::from("&[\n");
+    // Native builds read assets from disk and have nothing to keep in step,
+    // so they also need no rebuild when an asset changes.
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        println!("cargo:rerun-if-changed=assets");
+        let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
+        let mut files = Vec::new();
+        collect(&root, &mut files);
+        let mut entries: Vec<(String, u64)> = files
+            .iter()
+            .map(|file| {
+                let relative = file.strip_prefix(&root).unwrap();
+                let name = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_str().expect("a UTF-8 asset name"))
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let bytes =
+                    fs::read(file).unwrap_or_else(|err| panic!("{}: {err}", file.display()));
+                (name, fnv1a(&bytes))
+            })
+            .collect();
+        // Sorted as the lookup's binary search compares them.
+        entries.sort();
+        for (name, hash) in entries {
+            writeln!(table, "    ({name:?}, \"{hash:016x}\"),").unwrap();
+        }
+    }
+    table.push_str("]\n");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("asset_versions.rs");
+    fs::write(&out, table).unwrap_or_else(|err| panic!("{}: {err}", out.display()));
+}
+
+fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
+    let entries = fs::read_dir(dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect(&path, files);
+        } else {
+            files.push(path);
+        }
+    }
+}
+
+/// 64-bit FNV-1a. It only has to change when the file does.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
