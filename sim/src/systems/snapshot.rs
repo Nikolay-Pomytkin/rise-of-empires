@@ -149,12 +149,12 @@ fn hidden_state_digest(
         h.i32(mods.unit_attack_bonus);
     }
 
-    // Which players the computer controls, and how far each has got through
-    // its command sequence.
-    for (player, difficulty, next_sequence) in ai.fingerprint() {
-        h.u8(player);
-        h.u8(difficulty);
-        h.u64(next_sequence);
+    // Which players the computer controls, how far each has got through its
+    // command sequence, and when and how it will next decide.
+    for controller in ai.fingerprint() {
+        for value in controller {
+            h.u64(value);
+        }
     }
 
     h.finish()

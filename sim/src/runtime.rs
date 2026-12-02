@@ -120,7 +120,7 @@ impl SimRuntime {
         {
             let mut ai = runtime.app.world_mut().resource_mut::<AiPlayers>();
             for opponent in &seats[1..usize::from(players)] {
-                ai.add(*opponent, setup.difficulty);
+                ai.add(*opponent, setup.difficulty, rng_seed);
             }
         }
         (runtime, bases.swap_remove(0))
@@ -163,6 +163,12 @@ impl SimRuntime {
         for command in commands {
             buffer.push(command);
         }
+    }
+
+    /// How a computer-controlled player plays: its difficulty's profile
+    /// with its own temperament. `None` for a human player.
+    pub fn ai_profile(&self, player: PlayerId) -> Option<crate::systems::AiProfile> {
+        self.app.world().resource::<AiPlayers>().profile(player)
     }
 
     /// The computer-controlled players and their difficulty, in player order.

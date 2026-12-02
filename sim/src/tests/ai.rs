@@ -107,20 +107,19 @@ fn opponents_build_an_economy_and_an_army() {
     let mut runtime = start(2, AiDifficulty::Medium);
     // Ten minutes: long enough to finish everything a medium opponent builds.
     let snapshot = run(&mut runtime, 12000);
-    let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
 
     for id in [PlayerId(2), PlayerId(3)] {
         let who = format!("player {}", id.0);
+        // Each opponent has its own targets. A medium one never expands, so
+        // its army is whatever its ten population leave room for.
+        let profile = runtime.ai_profile(id).expect("a computer player");
+        let soldiers = profile.soldiers.min(10 - profile.citizens);
         assert_eq!(
             count(&snapshot, id, CITIZEN),
             profile.citizens as usize,
             "{who}"
         );
-        assert_eq!(
-            count(&snapshot, id, SOLDIER),
-            profile.soldiers as usize,
-            "{who}"
-        );
+        assert_eq!(count(&snapshot, id, SOLDIER), soldiers as usize, "{who}");
         assert_eq!(count(&snapshot, id, BARRACKS), 1, "{who}");
         // A workplace for every resource.
         for kind in [
@@ -141,7 +140,7 @@ fn opponents_build_an_economy_and_an_army() {
             }
         }
         let state = player(&snapshot, id);
-        assert_eq!(state.population, profile.citizens + profile.soldiers);
+        assert_eq!(state.population, profile.citizens + soldiers);
     }
 }
 
@@ -372,5 +371,50 @@ fn opponent_state_is_part_of_the_hash() {
     assert_ne!(
         easy.get_snapshot().unwrap().compute_hash(),
         hard.get_snapshot().unwrap().compute_hash()
+    );
+}
+
+#[test]
+fn opponents_at_one_level_pull_apart() {
+    let mut runtime = start(MAX_AI_OPPONENTS, AiDifficulty::Hard);
+    let opponents: Vec<PlayerId> = (2..=8).map(PlayerId).collect();
+
+    // Each has its own temperament, within what hard means.
+    let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
+    let profiles: Vec<AiProfile> = opponents
+        .iter()
+        .map(|id| runtime.ai_profile(*id).expect("a computer player"))
+        .collect();
+    for (i, profile) in profiles.iter().enumerate() {
+        assert!(profile.expands && profile.improves);
+        assert!(profile.citizens >= plain.citizens);
+        for other in &profiles[..i] {
+            assert_ne!(profile, other);
+        }
+    }
+    assert_eq!(runtime.ai_profile(PlayerId::PLAYER_1), None);
+
+    // Three minutes in they are no longer level: how many people, how much
+    // in store and how much coming in differ from one empire to the next.
+    let snapshot = run(&mut runtime, 3600);
+    let total = |bundle: &ResourceBundle| bundle.food + bundle.wood + bundle.stone;
+    let mut sizes: Vec<(u32, u32, u32)> = opponents
+        .iter()
+        .map(|id| {
+            let state = player(&snapshot, *id);
+            (
+                state.population,
+                total(&state.income),
+                total(&state.resources),
+            )
+        })
+        .collect();
+    sizes.sort_unstable();
+    sizes.dedup();
+    assert_eq!(sizes.len(), opponents.len(), "{sizes:?}");
+    let incomes: Vec<u32> = sizes.iter().map(|size| size.1).collect();
+    assert!(
+        incomes.iter().max() > incomes.iter().min(),
+        "everyone earns {incomes:?}"
     );
 }
