@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn coast_is_sand_and_depth_grows_offshore() {
-        let map = GameMap::generate(MapKind::Continents, 12345, 64);
+        let map = GameMap::generate(MapKind::Islands, 12345, 64);
         let depth = DepthField::new(&map);
         let (sx, sz) = map.starts()[0];
         let (sx, sz) = (sx as i32, sz as i32);

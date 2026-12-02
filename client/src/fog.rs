@@ -73,8 +73,6 @@ pub struct FogOfWar {
     /// Debug: show everything.
     pub reveal_all: bool,
     shown_reveal_all: bool,
-    /// Bumped whenever the fog changes, so the minimap knows to redraw.
-    pub generation: u64,
     /// The borders last marked explored (see [`FogOfWar::explore_territory`]).
     explored_claims: Vec<shared::Claim>,
 }
@@ -93,13 +91,14 @@ impl FogOfWar {
             material,
             reveal_all: false,
             shown_reveal_all: false,
-            generation: 0,
             explored_claims: Vec::new(),
         }
     }
 
-    pub fn half(&self) -> i32 {
-        self.half
+    /// The fog texture: one texel per tile, alpha is how deep the fog is.
+    /// The minimap draws it too, so it is uploaded once and always current.
+    pub fn image(&self) -> &Handle<Image> {
+        &self.image
     }
 
     fn index(&self, x: i32, z: i32) -> Option<usize> {
@@ -356,7 +355,6 @@ fn update_fog(
         // Rebind the new texture contents.
         materials.get_mut(&fog.material);
     }
-    fog.generation += 1;
 }
 
 /// Remove the fog when a match ends.

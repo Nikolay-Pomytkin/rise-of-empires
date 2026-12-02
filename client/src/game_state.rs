@@ -3,7 +3,9 @@
 //! Handles main menu, game setup, in-game, and pause states.
 
 use bevy::prelude::*;
-use shared::{AiDifficulty, EmpireId, LeaderId, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, EmpireId, LeaderId, MapKind, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS,
+};
 
 /// Main game states
 #[derive(States, Default, Debug, Clone, PartialEq, Eq, Hash)]
@@ -39,6 +41,10 @@ pub struct GameSetupData {
     pub ai_opponents: u8,
     /// How hard every computer opponent plays.
     pub difficulty: AiDifficulty,
+    /// The kind of map to generate.
+    pub map: MapKind,
+    /// The player's colour, an index into `render::TEAM_RGB`.
+    pub color: u8,
 }
 
 impl Default for GameSetupData {
@@ -49,14 +55,19 @@ impl Default for GameSetupData {
             selected_leader: None,
             ai_opponents: 1,
             difficulty: AiDifficulty::default(),
+            map: MapKind::default(),
+            color: 0,
         }
     }
 }
 
 impl GameSetupData {
-    /// The match the sim should start: the chosen opponents on the default map.
+    /// The match the sim should start: the chosen opponents on the chosen map.
     pub fn skirmish_setup(&self) -> SkirmishSetup {
-        SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
+        SkirmishSetup {
+            map: self.map,
+            ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
+        }
     }
 
     pub fn select_empire(&mut self, empire: EmpireId) {
@@ -76,9 +87,10 @@ impl GameSetupData {
         self.player_setup.is_some()
     }
 
-    /// Lead a random empire under one of its leaders, as a quick battle
-    /// does. Keeps the current choice if there are no empires.
+    /// Lead a random empire under one of its leaders, in a random colour,
+    /// as a quick battle does. Keeps the current empire if there are none.
     pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
+        self.color = (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8;
         if let Some(setup) = random_setup(empires, random_u64()) {
             self.selected_empire = Some(setup.empire.clone());
             self.selected_leader = Some(setup.leader.clone());

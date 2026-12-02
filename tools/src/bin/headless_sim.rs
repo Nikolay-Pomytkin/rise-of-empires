@@ -2,16 +2,17 @@
 //!
 //! Initializes `SimRuntime`, optionally loads stamped commands, and steps.
 //!
-//! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]`
+//! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
+//! [--map <islands|east-west|north-south|open>]`
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use shared::{AiDifficulty, EntityType, SkirmishSetup, UnitType, MAX_AI_OPPONENTS};
+use shared::{AiDifficulty, EntityType, MapKind, SkirmishSetup, UnitType, MAX_AI_OPPONENTS};
 use tools::simulate_skirmish;
 
-/// Split `--ai` and `--difficulty` out of the arguments, leaving the
+/// Split `--ai`, `--difficulty` and `--map` out of the arguments, leaving the
 /// positional ones in place.
 fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     let mut setup = SkirmishSetup::default();
@@ -36,6 +37,11 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     if let Some(value) = take("--difficulty")? {
         setup.difficulty = AiDifficulty::parse(&value).ok_or(format!(
             "--difficulty takes easy, medium or hard, got {value}"
+        ))?;
+    }
+    if let Some(value) = take("--map")? {
+        setup.map = MapKind::parse(&value).ok_or(format!(
+            "--map takes islands, east-west, north-south or open, got {value}"
         ))?;
     }
     Ok(setup)

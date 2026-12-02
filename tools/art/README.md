@@ -44,7 +44,7 @@ Raw renders go to `target/art/` (ignored by git). The outputs that ship are comm
 | Texture density | 2 texture px per world px | `render_all.DENSITY` |
 | Supersampling | rendered at 2× then filtered down | `render_all.SUPERSAMPLE` |
 | Facing | 8 directions, 0 = +x, counter-clockwise | `Citizen.face`, `presentation::direction_index` |
-| Teams | blue, red (index = player id − 1) | `post.TEAMS`, `art::team_index` |
+| Team colours | any: a `team` layer tinted at runtime (eight to choose from) | `post.team_layer`, `render::TEAM_RGB` |
 
 Anchors in `art.roe` give the pixel where the model's ground origin lands, so the client places each sprite exactly on its sim position. Each sprite also has a `footprint`: the selection-ring width, derived from the ground radius in `post.ASSETS_CFG`. Make that radius cover anything baked onto the ground (like dirt patches), or the ring hides under the sprite. Everything that stands on the map shares one depth order (closer to the camera draws in front), so units walk behind buildings and trees correctly.
 
@@ -62,7 +62,7 @@ Anchors in `art.roe` give the pixel where the model's ground origin lands, so th
 
 ## Team colours
 
-Parts that should take the player's colour (tunics, banners, shutters, hat bands) use the `team=True` material. Blender renders a second mask pass where those parts are white. `post.py` recolours them per team while keeping their painted shading, and writes one image per team (`*_blue.png`, `*_red.png`). To add a team, add it to `post.TEAMS`.
+Parts that should take the player's colour (tunics, banners, shutters, hat bands) use the `team=True` material. Blender renders a second mask pass where those parts are white. `post.py` writes two layers: `*_base.png`, with those parts painted a neutral grey, and `*_team.png`, their shading as grey (divided by `TEAM_SHADE_MAX`) where the mask is. The client draws the team layer over the base, tinted with the player's colour, so any colour works. Citizen sheets also get `*_silhouette.png` (a light cut-out with a dark rim), drawn over buildings and trees when a citizen is behind one. The landing page can't compose layers, so `SHOWCASE_PORTRAITS` also get a ready-coloured `*_showcase.png`.
 
 ## Adding or replacing a model
 

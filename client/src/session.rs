@@ -196,6 +196,7 @@ pub fn begin_match(
         return;
     }
     let skirmish = setup.skirmish_setup();
+    crate::render::set_player_colors(crate::render::match_colors(setup.color));
     session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &skirmish);
 
     let opponents = session
