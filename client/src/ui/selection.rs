@@ -32,6 +32,7 @@ pub fn ui_selection_panel(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     cultures: Res<crate::game_state::PlayerCultures>,
+    settings: Res<crate::settings::Settings>,
 ) {
     let selected: Vec<EntitySnapshot> = session
         .current
@@ -81,7 +82,7 @@ pub fn ui_selection_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let well = super::right_well(ctx);
+    let well = super::right_well(ctx, &settings);
 
     egui::Area::new(egui::Id::new("selection_panel"))
         .fixed_pos(well.min + WELL_MARGIN)

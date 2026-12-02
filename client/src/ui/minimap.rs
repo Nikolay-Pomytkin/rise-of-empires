@@ -7,6 +7,8 @@
 //! Left click or drag moves the camera. Right click orders the selection to
 //! move there. Everything is read from the latest snapshot.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -14,7 +16,7 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 use shared::{EntityType, GameCommand, GameMap, ResourceType};
 
-use super::hud_bar::{bar_rect, BAR_TOP_COLOR};
+use super::hud_bar::BAR_TOP_COLOR;
 use super::theme::{self, palette};
 use crate::camera::{CameraState, MainCamera};
 use crate::fog::FogOfWar;
@@ -24,21 +26,40 @@ use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
 use crate::render::{border_segments, layer_of, value_noise, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
+/// Width and height of the minimap diamond at its normal size, in logical
+/// pixels.
+const BASE_SIZE: f32 = 264.0;
+
+/// The minimap's size setting, as f32 bits (1.0 to start). Set each frame
+/// from [`crate::settings::Settings::minimap_size`]; presentation only.
+static SIZE_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// Use `scale` times the normal minimap size.
+pub fn set_minimap_scale(scale: f32) {
+    SIZE_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
 /// Width and height of the minimap diamond, in logical pixels.
-pub const MINIMAP_SIZE: f32 = 264.0;
+pub fn minimap_size() -> f32 {
+    BASE_SIZE * f32::from_bits(SIZE_SCALE.load(Ordering::Relaxed))
+}
 /// Frame around the diamond.
 const FRAME: f32 = 7.0;
-/// Raised housing around the frame; its top half rises above the command bar.
+/// Raised housing around the frame.
 const CREST: f32 = 12.0;
 /// Gap between the diamond's bottom point and the bottom of the screen.
 const BOTTOM_GAP: f32 = 8.0;
 
 /// Distance from the minimap centre to the outer corners of its crest.
-pub const MINIMAP_OUTER_RADIUS: f32 = MINIMAP_SIZE * 0.5 + FRAME + CREST;
+pub fn minimap_outer_radius() -> f32 {
+    minimap_size() * 0.5 + FRAME + CREST
+}
 
 /// Height from the bottom of the screen to the top of the crest, so other
 /// bottom-centre panels can sit above it.
-pub const MINIMAP_FOOTPRINT: f32 = BOTTOM_GAP + MINIMAP_SIZE * 0.5 + MINIMAP_OUTER_RADIUS;
+pub fn minimap_footprint() -> f32 {
+    BOTTOM_GAP + minimap_size() * 0.5 + minimap_outer_radius()
+}
 
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
 
@@ -49,7 +70,7 @@ fn map_half_side() -> f32 {
 
 /// Grid (x, z) to a point on the minimap whose diamond is centred on `center`.
 fn grid_to_minimap(center: Pos2, grid: Vec2) -> Pos2 {
-    let scale = MINIMAP_SIZE * 0.5 / (2.0 * map_half_side());
+    let scale = minimap_size() * 0.5 / (2.0 * map_half_side());
     center
         + vec2(
             (grid.x - grid.y) * scale,
@@ -60,7 +81,7 @@ fn grid_to_minimap(center: Pos2, grid: Vec2) -> Pos2 {
 
 /// Inverse of [`grid_to_minimap`].
 fn minimap_to_grid(center: Pos2, point: Pos2) -> Vec2 {
-    let scale = MINIMAP_SIZE * 0.5 / (2.0 * map_half_side());
+    let scale = minimap_size() * 0.5 / (2.0 * map_half_side());
     let across = (point.x - center.x) / scale; // x - z
     let up = -(point.y - center.y) / scale; // x + z
     Vec2::new((across + up) * 0.5, (up - across) * 0.5)
@@ -69,7 +90,7 @@ fn minimap_to_grid(center: Pos2, point: Pos2) -> Vec2 {
 /// Whether a point lies on the diamond (with a little slack for its edge).
 fn inside_diamond(center: Pos2, point: Pos2) -> bool {
     let d = point - center;
-    d.x.abs() + d.y.abs() <= MINIMAP_SIZE * 0.5 + 1.0
+    d.x.abs() + d.y.abs() <= minimap_size() * 0.5 + 1.0
 }
 
 pub fn ui_minimap(
@@ -82,7 +103,9 @@ pub fn ui_minimap(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
     mut session: NonSendMut<SimSession>,
+    settings: Res<crate::settings::Settings>,
 ) {
+    set_minimap_scale(settings.minimap_size);
     // The fog overlay is the world's own fog texture. Building a second
     // texture for egui and replacing it every few frames made the browser
     // draw a frame without fog (on the minimap and the map) each time.
@@ -105,11 +128,9 @@ pub fn ui_minimap(
     let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
 
     let interactive = *state.get() == GameState::InGame;
-    let outer = 2.0 * MINIMAP_OUTER_RADIUS;
-    let bar_top = bar_rect(ctx).top();
-
-    // The crest's lower corner hangs below the screen, hidden behind the bar.
-    let below = MINIMAP_OUTER_RADIUS - MINIMAP_SIZE * 0.5 - BOTTOM_GAP;
+    let outer = 2.0 * minimap_outer_radius();
+    // The crest's lower corner hangs below the bottom of the screen.
+    let below = minimap_outer_radius() - minimap_size() * 0.5 - BOTTOM_GAP;
     egui::Area::new(egui::Id::new("minimap"))
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, below])
         .constrain(false)
@@ -119,7 +140,7 @@ pub fn ui_minimap(
             let center = rect.center();
             let painter = ui.painter_at(rect);
 
-            paint_crest(&painter, center, bar_top);
+            paint_crest(&painter, center);
             paint_frame(&painter, center);
             paint_map_layer(&painter, center, texture);
             if let Some(overlay) = fog_overlay {
@@ -179,7 +200,7 @@ pub fn ui_minimap(
 
 /// The diamond's four corners, outset by `pad`: bottom, right, top, left.
 fn diamond(center: Pos2, pad: f32) -> [Pos2; 4] {
-    let r = MINIMAP_SIZE * 0.5 + pad;
+    let r = minimap_size() * 0.5 + pad;
     [
         center + vec2(0.0, r),
         center + vec2(r, 0.0),
@@ -188,33 +209,25 @@ fn diamond(center: Pos2, pad: f32) -> [Pos2; 4] {
     ]
 }
 
-/// The housing that rises out of the command bar. Only the part above the
-/// bar is drawn; below it the bar itself shows through.
-fn paint_crest(painter: &egui::Painter, center: Pos2, bar_top: f32) {
-    let above = |cut: f32| {
-        let mut clip = painter.clip_rect();
-        clip.max.y = clip.max.y.min(cut);
-        painter.with_clip_rect(clip)
-    };
-    // Fill down past the bar's double rule so the rules stop at the crest.
-    above(bar_top + 6.0).add(Shape::convex_polygon(
+/// The housing round the minimap: a diamond of the panels' ink, with their
+/// gilded double rule round it and a gem at the top.
+fn paint_crest(painter: &egui::Painter, center: Pos2) {
+    painter.add(Shape::convex_polygon(
         diamond(center, FRAME + CREST).to_vec(),
         BAR_TOP_COLOR,
         Stroke::NONE,
     ));
-    // Continue the bar's bright and dim rules up and around the crest.
-    let rules = above(bar_top + 0.5);
-    rules.add(Shape::closed_line(
+    painter.add(Shape::closed_line(
         diamond(center, FRAME + CREST).to_vec(),
         Stroke::new(1.5, palette::GOLD),
     ));
-    above(bar_top + 5.0).add(Shape::closed_line(
+    painter.add(Shape::closed_line(
         diamond(center, FRAME + CREST - 4.5).to_vec(),
         Stroke::new(1.0, palette::GOLD_DIM),
     ));
     theme::paint_diamond(
-        &rules,
-        center + vec2(0.0, -(MINIMAP_OUTER_RADIUS - 0.5)),
+        painter,
+        center + vec2(0.0, -(minimap_outer_radius() - 0.5)),
         4.0,
         palette::GOLD,
     );
@@ -378,7 +391,7 @@ fn paint_view(
     let a = grid_to_minimap(center, screen_to_grid(middle - half));
     let b = grid_to_minimap(center, screen_to_grid(middle + half));
     let view = Rect::from_two_pos(a, b);
-    let clip = Rect::from_center_size(center, vec2(MINIMAP_SIZE, MINIMAP_SIZE));
+    let clip = Rect::from_center_size(center, vec2(minimap_size(), minimap_size()));
     painter.with_clip_rect(clip).rect_stroke(
         view,
         0.0,
@@ -450,7 +463,7 @@ mod tests {
     fn map_corners_land_on_diamond_points() {
         let c = pos2(300.0, 200.0);
         let l = map_half_side();
-        let r = MINIMAP_SIZE * 0.5;
+        let r = minimap_size() * 0.5;
         let near = |a: Pos2, b: Pos2| (a - b).length() < 1e-3;
         // Grid +x runs to the upper right, +z to the upper left, as on screen.
         assert!(near(
@@ -490,11 +503,11 @@ mod tests {
         assert!(inside_diamond(c, c));
         assert!(inside_diamond(
             c,
-            c + vec2(MINIMAP_SIZE * 0.25, MINIMAP_SIZE * 0.25)
+            c + vec2(minimap_size() * 0.25, minimap_size() * 0.25)
         ));
         assert!(!inside_diamond(
             c,
-            c + vec2(MINIMAP_SIZE * 0.4, MINIMAP_SIZE * 0.4)
+            c + vec2(minimap_size() * 0.4, minimap_size() * 0.4)
         ));
     }
 }

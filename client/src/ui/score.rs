@@ -70,7 +70,7 @@ impl Score {
 }
 
 fn total(bundle: &ResourceBundle) -> u32 {
-    bundle.food + bundle.wood + bundle.stone
+    bundle.total()
 }
 
 #[cfg(test)]
