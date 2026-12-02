@@ -12,6 +12,7 @@ mod health_bar;
 mod move_marker;
 mod rally;
 mod terrain;
+mod water;
 
 pub use art::*;
 pub use borders::*;
@@ -21,6 +22,7 @@ pub use health_bar::*;
 pub use move_marker::*;
 pub use rally::*;
 pub use terrain::*;
+pub use water::*;
 
 use bevy::prelude::*;
 
@@ -30,7 +32,8 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<DrawnBorders>()
+        app.add_plugins(WaterPlugin)
+            .init_resource::<DrawnBorders>()
             .init_resource::<HealthBarArt>()
             .init_resource::<MoveMarkerArt>()
             .init_resource::<MoveMarkerQueue>()

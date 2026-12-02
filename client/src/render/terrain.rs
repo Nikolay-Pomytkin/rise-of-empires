@@ -312,9 +312,16 @@ fn layer_z(layer: TerrainLayer, biome: Biome) -> f32 {
 
 /// What one layer is drawn with in one biome.
 struct Look {
-    material: Handle<ColorMaterial>,
+    material: LookMaterial,
     /// Multiplies the vertex colour: a stand-in's tint, otherwise white.
     tint: [f32; 3],
+}
+
+/// Land draws with a plain textured material; water, when there is art,
+/// with the moving water material (`water.rs`).
+enum LookMaterial {
+    Plain(Handle<ColorMaterial>),
+    Water(Handle<super::WaterMaterial>),
 }
 
 /// Spawn every terrain chunk for `map`. Returns the number of chunk meshes.
@@ -328,6 +335,7 @@ pub fn spawn_terrain_chunks(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
+    water_materials: &mut Assets<super::WaterMaterial>,
     art: Option<&ArtAssets>,
     map: &GameMap,
 ) -> usize {
@@ -343,22 +351,26 @@ pub fn spawn_terrain_chunks(
                             (art.terrain.image(source), tint)
                         }
                     };
-                    Look {
-                        material: materials.add(ColorMaterial {
+                    let material = if layer == TerrainLayer::Water {
+                        LookMaterial::Water(
+                            water_materials.add(super::WaterMaterial { ripples: texture }),
+                        )
+                    } else {
+                        LookMaterial::Plain(materials.add(ColorMaterial {
                             texture: Some(texture),
                             alpha_mode: AlphaMode2d::Blend,
                             ..default()
-                        }),
-                        tint,
-                    }
+                        }))
+                    };
+                    Look { material, tint }
                 }
                 // Plain colours if the art manifest failed to load.
                 None => Look {
-                    material: materials.add(ColorMaterial {
+                    material: LookMaterial::Plain(materials.add(ColorMaterial {
                         color: plain_color(layer, biome),
                         alpha_mode: AlphaMode2d::Blend,
                         ..default()
-                    }),
+                    })),
                     tint: [1.0; 3],
                 },
             })
@@ -471,12 +483,19 @@ pub fn spawn_terrain_chunks(
                     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs.clone())
                     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
                     .with_inserted_indices(Indices::U32(indices));
-                    commands.spawn((
+                    let chunk = (
                         TerrainChunk,
                         Mesh2d(meshes.add(mesh)),
-                        MeshMaterial2d(look.material.clone()),
                         Transform::from_xyz(0.0, 0.0, layer_z(layer, biome)),
-                    ));
+                    );
+                    match &look.material {
+                        LookMaterial::Plain(material) => {
+                            commands.spawn((chunk, MeshMaterial2d(material.clone())));
+                        }
+                        LookMaterial::Water(material) => {
+                            commands.spawn((chunk, MeshMaterial2d(material.clone())));
+                        }
+                    }
                     spawned += 1;
                 }
             }

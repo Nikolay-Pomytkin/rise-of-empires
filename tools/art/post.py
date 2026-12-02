@@ -51,14 +51,18 @@ SILHOUETTE_RIM = 0.35  # rim brightness (the tint is darkened to this)
 ASSETS_CFG = {
     "town_center": ("buildings", 6, 0.0, 2.0),
     "barracks": ("buildings", 6, 0.0, 1.75),
-    "tree_0": ("resources", 6, 0.55, 0.45),
-    "tree_1": ("resources", 6, 0.55, 0.45),
-    "tree_2": ("resources", 5, 0.45, 0.42),
+    **{
+        f"tree_{n}{suffix}": ("resources", 0, 0.0, 0.45)
+        for suffix in ("", "_winter", "_desert")
+        for n in range(3)
+    },
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
-    "mountain_0": ("resources", 5, 0.0, 1.0),
-    "mountain_1": ("resources", 5, 0.0, 1.0),
-    "mountain_2": ("resources", 5, 0.0, 1.0),
+    **{
+        f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.0)
+        for suffix in ("", "_winter", "_desert")
+        for n in range(3)
+    },
     "farm": ("buildings", 5, 0.0, 1.0),
     "lumber_camp": ("buildings", 5, 0.0, 1.0),
     "mine": ("buildings", 5, 0.0, 1.0),
@@ -334,6 +338,46 @@ def shadow(shape, anchor, radius_tiles, density, alpha=0.32):
     return out
 
 
+# Cast shadows: how dark they get at their darkest (kept under half opacity,
+# so the client's occlusion test, which wants alpha over 0.5, never takes a
+# shadow for the thing casting it), and their colour, the cool blue of a
+# shadow lit only by the sky.
+SHADOW_STRENGTH = 0.45
+SHADOW_COLOR = np.array([0.04, 0.06, 0.1])
+# Darkening under this is render noise, not shadow.
+SHADOW_FLOOR = 0.05
+
+
+def cast_shadow(raw_dir, stem, alpha):
+    """The shadow the subject casts on the ground, from its shadow pass
+    (`<stem>_shadow.png`: the same render with a white ground plane), as a
+    premultiplied layer at the render's scale. `alpha` is the subject's own
+    coverage. None if there is no shadow pass."""
+    path = os.path.join(raw_dir, stem + "_shadow.png")
+    if not os.path.exists(path):
+        return None
+    ground = load(path, premultiply=False)
+    lum = luminance(ground[..., :3])
+    # Ground showing (not cut away by a holdout) and not covered by the
+    # subject itself.
+    plane = ground[..., 3] > 0.99
+    free = plane & (alpha < 0.01)
+    if not free.any():
+        return None
+    # Most of the ground is in full sun: that is its unshaded brightness.
+    lit = max(np.percentile(lum[free], 90), 1e-4)
+    dark = np.where(free, np.clip(1.0 - lum / lit, 0.0, 1.0), 0.0)
+    # Under the subject's soft edges, carry the shadow in from beside it, so
+    # the edge doesn't pick up a halo from the subject's own colours.
+    edge = (alpha >= 0.01) & (alpha < 0.99)
+    dark = np.where(edge, dilate(dark, 2), dark)
+    a = np.clip((dark - SHADOW_FLOOR) / (1.0 - SHADOW_FLOOR), 0.0, 1.0) * SHADOW_STRENGTH
+    out = np.zeros(alpha.shape + (4,))
+    out[..., :3] = SHADOW_COLOR * a[..., None]
+    out[..., 3] = a
+    return out
+
+
 def alpha_bbox(alpha, threshold=0.01):
     ys, xs = np.nonzero(alpha > threshold)
     return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
@@ -344,25 +388,30 @@ def alpha_bbox(alpha, threshold=0.01):
 # -----------------------------------------------------------------------------
 
 
-def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_cut=False):
-    """Filter one render. Returns {layer or None: image} at final scale:
+def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_cut=False, subject=False):
+    """Finish one render: the photographic render as it is, over the shadow
+    it casts on the ground. Returns {layer or None: image} at final scale:
     `base` and `team` for team-coloured art (plus `silhouette` if
-    `outline_cut`), or None for plain art."""
+    `outline_cut`), or None for plain art. (`radius` and `shadow_r` are
+    kept for the callers; the painterly filter and the painted ground
+    shadow they set are gone.) With `subject`, also returns the subject's
+    own coverage, without its shadow, as `_subject`."""
     color = load(os.path.join(raw_dir, stem + ".png"))
+    cast = cast_shadow(raw_dir, stem, color[..., 3])
+    extra = {"_subject": downsample(color, ss)[..., 3]} if subject else {}
     if not team:
-        img = downsample(grade(kuwahara(color, radius)), ss)
-        if shadow_r > 0:
-            img = over(img, shadow(img.shape, anchor, shadow_r, density))
-        return {None: outline(img)}
+        img = color if cast is None else over(color, cast)
+        return {None: downsample(img, ss), **extra}
     # Straight (not premultiplied) so edge pixels keep their full team weight.
     mask = load(os.path.join(raw_dir, stem + "_mask.png"), premultiply=False)[..., 0]
-    base = downsample(grade(kuwahara(tint(color, mask, TEAM_NEUTRAL), radius)), ss)
-    out = {"team": downsample(kuwahara(team_layer(color, mask), radius), ss)}
+    base = downsample(tint(color, mask, TEAM_NEUTRAL), ss)
+    out = {"team": downsample(team_layer(color, mask), ss)}
     if outline_cut:
         out["silhouette"] = silhouette(base[..., 3])
-    if shadow_r > 0:
-        base = over(base, shadow(base.shape, anchor, shadow_r, density))
-    out["base"] = outline(base)
+    if cast is not None:
+        base = over(base, downsample(cast, ss))
+    out["base"] = base
+    out.update(extra)
     return out
 
 
@@ -395,14 +444,19 @@ def main():
 
     for name, (folder, radius, shadow_r, ground) in ASSETS_CFG.items():
         info = meta[name]
-        images = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"])
+        images = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"], subject=True)
+        subject = images.pop("_subject")
         box, anchor = crop(list(images.values()), info["anchor"])
         for layer, img in images.items():
             suffix = f"_{layer}" if layer else ""
             save(img[box[1] : box[3], box[0] : box[2]], os.path.join(ASSETS, "sprites", folder, f"{name}{suffix}.png"))
         path = f"sprites/{folder}/{name}" + ("_{layer}" if info["team"] else "") + ".png"
         size = (box[2] - box[0], box[3] - box[1])
-        manifest_sprites.append((name, path, size, anchor, ring_width(ground, density)))
+        # The subject's own bounds in the sprite (its shadow left out), from
+        # the left and from the bottom like the anchor: what a click picks.
+        sx0, sy0, sx1, sy1 = alpha_bbox(subject[box[1] : box[3], box[0] : box[2]], threshold=0.5)
+        pick = (sx0, size[1] - sy1, sx1, size[1] - sy0)
+        manifest_sprites.append((name, path, size, anchor, ring_width(ground, density), pick))
         print(f"[post] {name}: {size[0]}x{size[1]}")
 
     manifest_sprites.append(selection_ring(density))
@@ -619,15 +673,138 @@ def scatter(n, rng, clusters, per_cluster, spread, singles=0):
     return np.round(ys).astype(int) % n, np.round(xs).astype(int) % n
 
 
-def paint_tileable(rgb, saturation=1.08):
-    """Paint filter with wrap-around, so the texture stays seamless."""
+def paint_tileable(rgb, saturation=1.0):
+    """The finished texture, opaque. (It used to run a paint filter; the
+    terrain is photographic now, so detail stays as generated.)"""
     n = rgb.shape[0]
-    r = max(1, int(round(3 * TERRAIN_SCALE)))
-    m = r + 1
-    img = np.concatenate([rgb, np.ones((n, n, 1))], axis=2)
-    padded = np.pad(img, ((m, m), (m, m), (0, 0)), mode="wrap")
-    painted = kuwahara(padded, r)[m:-m, m:-m]
-    return grade(painted, saturation=saturation)
+    return np.concatenate([np.clip(rgb, 0, 1), np.ones((n, n, 1))], axis=2)
+
+
+def blades(n, rng):
+    """Grass blades: many short strokes at a spread of angles, finer than a
+    texel or two, so close up the ground reads as a lawn of blades."""
+    acc = np.zeros((n, n))
+    for angle in (-75, -60, -100, -50, -115):
+        acc += stroke_noise(n, rng, math.radians(angle), length=2.2) ** 2
+    fine = rng.random((n, n))
+    acc = acc / acc.max()
+    return np.clip(0.75 * acc + 0.25 * fine, 0, 1)
+
+
+def grass_ground(rng, palette, lush=(0.1, 0.22, 0.1), dry=(0.55, 0.5, 0.3)):
+    """Grassland: blades over broad and middling variation, lusher and
+    drier patches a tile or two across, and specks of bare earth."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    s, tile = TERRAIN_SCALE, TEXELS_PER_TILE
+    big = tileable_noise(n, 2.4, rng)
+    mid = tileable_noise(n, 1.6, rng)
+    v = 0.2 * big + 0.25 * mid + 0.55 * blades(n, rng)
+    v = np.clip((v - 0.08) / 0.84, 0, 1)
+    rgb = palette_map(v, palette)
+    wet = smoothstep(0.5, 0.8, band_noise(n, rng, 0.8 * tile, 3.0 * tile))[..., None]
+    rgb = rgb * (1 - 0.22 * wet) + np.array(lush) * 0.22 * wet
+    parched = smoothstep(0.66, 0.86, band_noise(n, rng, 0.5 * tile, 2.0 * tile))[..., None]
+    rgb = rgb * (1 - 0.28 * parched) + np.array(dry) * 0.28 * parched
+    # Bare earth and small stones, here and there.
+    img = rgb.copy()
+    ys, xs = scatter(n, rng, clusters=80, per_cluster=(2, 6), spread=0.2 * tile, singles=300)
+    for y, x in zip(ys, xs):
+        r = rng.uniform(0.6, 1.6) * s
+        dab(img, y, x, 0.55 * soft_disc(r, squash=rng.uniform(0.5, 0.9)), (0.3, 0.24, 0.16))
+    return paint_tileable(img)
+
+
+TEMPERATE_GRASS = [
+    (0.0, (0.07, 0.12, 0.04)),
+    (0.35, (0.15, 0.25, 0.07)),
+    (0.65, (0.24, 0.35, 0.11)),
+    (0.88, (0.34, 0.43, 0.16)),
+    (1.0, (0.45, 0.5, 0.24)),
+]
+WINTER_GRASS = [
+    (0.0, (0.1, 0.11, 0.07)),
+    (0.4, (0.2, 0.22, 0.13)),
+    (0.75, (0.32, 0.32, 0.2)),
+    (1.0, (0.44, 0.42, 0.3)),
+]
+
+
+def snow_ground(rng):
+    """Winter grassland: snow lying over dull winter grass, thin and patchy
+    so the grass shows through in places, with blue shading in the hollows
+    and the odd sparkle."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    tile = TEXELS_PER_TILE
+    grass = grass_ground(rng, WINTER_GRASS, lush=(0.12, 0.14, 0.09), dry=(0.4, 0.37, 0.27))[..., :3]
+    drifts = band_noise(n, rng, 0.15 * tile, 1.2 * tile)
+    fine = tileable_noise(n, 0.9, rng)
+    grain = rng.random((n, n))
+    cover = 0.55 * drifts + 0.35 * fine + 0.1 * grain
+    # Mostly snow; grass shows through in small ragged patches.
+    snow_mask = smoothstep(0.37, 0.47, cover)[..., None]
+    # Snow: bright, with soft blue shading in the hollows of the drifts.
+    shade = tileable_noise(n, 1.8, rng)
+    snow = palette_map(
+        0.6 * shade + 0.4 * drifts,
+        [(0.0, (0.66, 0.72, 0.82)), (0.5, (0.84, 0.88, 0.94)), (1.0, (0.95, 0.96, 0.98))],
+    )
+    sparkle = (rng.random((n, n)) > 0.9985)[..., None] * 0.08
+    rgb = grass * (1 - snow_mask) + np.clip(snow + sparkle, 0, 1) * snow_mask
+    # A thin darker rim where snow thins to grass.
+    rim = (smoothstep(0.34, 0.39, cover) * (1 - smoothstep(0.41, 0.49, cover)))[..., None]
+    rgb = rgb * (1 - 0.15 * rim)
+    return paint_tileable(rgb)
+
+
+def frozen_shore(rng):
+    """A winter shore: cold grey-brown gravel and sand, frosted."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    base = sand_texture(rng)[..., :3]
+    lum = base.mean(axis=2, keepdims=True)
+    cold = lum * np.array([0.82, 0.84, 0.9]) * 0.9
+    frost = smoothstep(0.45, 0.7, tileable_noise(n, 1.4, rng))[..., None]
+    rgb = cold * (1 - 0.45 * frost) + np.array([0.82, 0.85, 0.9]) * 0.45 * frost
+    return paint_tileable(rgb)
+
+
+def desert_ground(rng):
+    """Desert: wind-rippled sand in warm ochres, darker where the ground is
+    firmer, with sparse dry scrub and stones."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    s, tile = TERRAIN_SCALE, TEXELS_PER_TILE
+    big = tileable_noise(n, 2.3, rng)
+    grain = rng.random((n, n))
+    yy, xx = np.mgrid[0:n, 0:n] / n
+    wobble = tileable_noise(n, 2.2, rng) - 0.5
+    phase = 9 * xx + 26 * yy + 4.0 * wobble
+    f = phase % 1.0
+    ripple = np.where(f < 0.75, f / 0.75, (1.0 - f) / 0.25)
+    where = 0.3 + 0.7 * smoothstep(0.3, 0.7, band_noise(n, rng, 1.0 * tile, 4.0 * tile))
+    v = np.clip(0.55 * big + 0.15 * grain + 0.3 * where * ripple, 0, 1)
+    rgb = palette_map(
+        v,
+        [(0.0, (0.5, 0.36, 0.2)), (0.4, (0.66, 0.5, 0.3)), (0.75, (0.77, 0.62, 0.4)), (1.0, (0.86, 0.74, 0.52))],
+    )
+    firm = smoothstep(0.6, 0.85, band_noise(n, rng, 0.6 * tile, 2.5 * tile))[..., None]
+    rgb = rgb * (1 - 0.2 * firm) + np.array([0.45, 0.33, 0.21]) * 0.2 * firm
+    img = rgb.copy()
+    # Dry scrub: small dark olive tufts with a shadow.
+    ys, xs = scatter(n, rng, clusters=40, per_cluster=(2, 5), spread=0.3 * tile, singles=90)
+    for y, x in zip(ys, xs):
+        r = rng.uniform(1.2, 2.8) * s
+        dab(img, y, x, 0.35 * gaussian_dot(r, dy=0.7 * r, dx=0.5 * r), (0.3, 0.2, 0.1))
+        dab(img, y, x, 0.8 * soft_disc(r, squash=0.7), np.array((0.33, 0.3, 0.16)) * rng.uniform(0.8, 1.15))
+    ys, xs = scatter(n, rng, clusters=30, per_cluster=(2, 5), spread=0.15 * tile, singles=150)
+    for y, x in zip(ys, xs):
+        r = rng.uniform(0.6, 1.5) * s
+        dab(img, y, x, soft_disc(r, squash=0.7), np.array((0.5, 0.42, 0.33)) * rng.uniform(0.8, 1.1))
+    return paint_tileable(img)
+
+
+def desert_shore(rng):
+    """Pale sand where desert meets the water."""
+    base = sand_texture(rng)[..., :3]
+    return paint_tileable(np.clip(base * np.array([1.06, 1.0, 0.9]) + 0.03, 0, 1))
 
 
 def grass_texture(rng):
@@ -791,7 +968,9 @@ def water_texture(rng):
 
 
 # Terrain layers, in manifest order. Each gets its own atlas with the same layout.
-TERRAIN_LAYERS = ("grass", "sand", "water")
+# The biome variants (`<layer>_<biome>`) are drawn by the client where
+# the map's biome calls for them; water has no variant (the client tints it).
+TERRAIN_LAYERS = ("grass", "sand", "water", "grass_winter", "sand_winter", "grass_desert", "sand_desert")
 
 
 def terrain_textures():
@@ -801,11 +980,16 @@ def terrain_textures():
     texture repeat every TERRAIN_TILES tiles), so no diamond atlas is needed
     and neighbouring tiles share vertices with no seams.
     """
-    rng = np.random.default_rng(20261130)
-    textures = {"grass": grass_texture(rng)}
-    # Separate generators, so adding layers never changes the grass.
-    textures["sand"] = sand_texture(np.random.default_rng(20261201))
-    textures["water"] = water_texture(np.random.default_rng(20261202))
+    # Separate generators, so adding layers never changes the others.
+    textures = {
+        "grass": grass_ground(np.random.default_rng(20261130), TEMPERATE_GRASS),
+        "sand": sand_texture(np.random.default_rng(20261201)),
+        "water": water_texture(np.random.default_rng(20261202)),
+        "grass_winter": snow_ground(np.random.default_rng(20261203)),
+        "sand_winter": frozen_shore(np.random.default_rng(20261204)),
+        "grass_desert": desert_ground(np.random.default_rng(20261205)),
+        "sand_desert": desert_shore(np.random.default_rng(20261206)),
+    }
     for name in TERRAIN_LAYERS:
         write_png(textures[name], os.path.join(ASSETS, "sprites", "terrain", f"{name}.png"))
     n = textures["grass"].shape[0]
@@ -819,7 +1003,7 @@ PORTRAIT_SKY_HORIZON = np.array([0.86, 0.8, 0.66])
 
 
 def portrait_images(raw, info, ss):
-    """Square HUD portraits: render over a painted sky, filtered like the sprites.
+    """Square HUD portraits: the render over a sky, lightly vignetted.
 
     Returns {name: manifest path}.
     """
@@ -848,9 +1032,9 @@ def portrait_images(raw, info, ss):
         for layer, img in variants.items():
             if layer == "team":
                 # Over nothing: the game draws it over the base.
-                img = downsample(kuwahara(img, 3), ss)
+                img = downsample(img, ss)
             else:
-                img = downsample(grade(kuwahara(over(img, sky), 3)), ss)
+                img = downsample(over(img, sky), ss)
             img[..., :3] *= downsample(np.repeat(vignette, 4, axis=2), ss)[..., :3]
             suffix = f"_{layer}" if layer else ""
             save(img, os.path.join(ASSETS, "sprites", "portraits", f"{name}{suffix}.png"))
@@ -889,10 +1073,11 @@ def write_manifest(density, sprites, citizen, variants, units, terrain, portrait
         f"    density: {density:.1f},",
         "    sprites: {",
     ]
-    for name, path, size, anchor, footprint in sprites:
+    for name, path, size, anchor, footprint, *rest in sprites:
+        pick = f", pick: Some(({rest[0][0]}, {rest[0][1]}, {rest[0][2]}, {rest[0][3]}))" if rest else ""
         lines.append(
             f"        {ron_str(name)}: (path: {ron_str(path)}, size: ({size[0]}, {size[1]}), "
-            f"anchor: ({anchor[0]:.2f}, {anchor[1]:.2f}), footprint: {footprint:.1f}),"
+            f"anchor: ({anchor[0]:.2f}, {anchor[1]:.2f}), footprint: {footprint:.1f}{pick}),"
         )
     lines += ["    },", "    citizen: ("]
     lines += citizen_block(citizen, 8)

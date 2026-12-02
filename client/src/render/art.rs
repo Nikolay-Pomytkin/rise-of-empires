@@ -24,6 +24,11 @@ struct SpriteDef {
     anchor: (f32, f32),
     /// Width of the ground contact in texture pixels (selection ring size).
     footprint: f32,
+    /// The subject's own bounds in the image, its shadow left out, as
+    /// (left, bottom, right, top) in texture pixels from the left and from
+    /// the bottom: what a click picks.
+    #[serde(default)]
+    pick: Option<(f32, f32, f32, f32)>,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +105,9 @@ pub struct ArtSprite {
     pub anchor: Anchor,
     /// Ground contact width in world pixels.
     pub footprint: f32,
+    /// What a click picks, relative to the ground anchor in world pixels (y
+    /// up): the subject without its shadow, when the manifest gives it.
+    pub pick: Option<Rect>,
 }
 
 impl ArtSprite {
@@ -471,6 +479,18 @@ pub fn team_rgb(owner: Option<PlayerId>) -> [u8; 3] {
     TEAM_RGB[usize::from(color).min(TEAM_RGB.len() - 1)]
 }
 
+/// A manifest pick box (texture pixels from the left and bottom) relative to
+/// the sprite's ground anchor, in world pixels.
+fn pick_rect(pick: (f32, f32, f32, f32), anchor: (f32, f32), density: f32) -> Rect {
+    let (x0, y0, x1, y1) = pick;
+    Rect::new(
+        (x0 - anchor.0) / density,
+        (y0 - anchor.1) / density,
+        (x1 - anchor.0) / density,
+        (y1 - anchor.1) / density,
+    )
+}
+
 fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {
     Anchor(Vec2::new(
         anchor.0 / size.0 as f32 - 0.5,
@@ -573,6 +593,7 @@ pub fn load_art_assets(
                 size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
                 anchor: anchor(def.size, def.anchor),
                 footprint: def.footprint / density,
+                pick: def.pick.map(|pick| pick_rect(pick, def.anchor, density)),
             };
             (name.clone(), sprite)
         })
@@ -666,6 +687,14 @@ pub fn load_art_assets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pick_box_is_measured_from_the_ground_anchor() {
+        // A subject 20 px wide and 40 tall, standing at the anchor, in a
+        // texture at 2 pixels per world pixel.
+        let rect = pick_rect((10.0, 5.0, 30.0, 45.0), (20.0, 5.0), 2.0);
+        assert_eq!(rect, Rect::new(-5.0, 0.0, 5.0, 20.0));
+    }
 
     #[test]
     fn manifest_parses_and_lists_every_animation() {

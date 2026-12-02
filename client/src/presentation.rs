@@ -183,6 +183,7 @@ fn spawn_terrain(
     art: Option<Res<ArtAssets>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut water_materials: ResMut<Assets<crate::render::WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     if !existing.is_empty() {
@@ -209,6 +210,7 @@ fn spawn_terrain(
         &mut commands,
         &mut meshes,
         &mut materials,
+        &mut water_materials,
         art.as_deref(),
         map,
     );
@@ -751,7 +753,11 @@ fn spawn_visual(
                 SimVisual {
                     sim_id: entity.id,
                     revealed: true,
-                    pick: sprite_pick_rect(sprite.size, sprite.anchor),
+                    // The subject itself, not its shadow, when the art says
+                    // where that is.
+                    pick: sprite
+                        .pick
+                        .unwrap_or_else(|| sprite_pick_rect(sprite.size, sprite.anchor)),
                     occludes: occludes(entity.entity_type),
                 },
                 root_sprite.clone(),

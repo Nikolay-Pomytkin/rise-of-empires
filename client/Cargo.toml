@@ -19,9 +19,16 @@ ewebsock = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
 bevy_egui = { workspace = true }
-# Derive macros emit `::bevy_ecs` / `::bevy_state` paths, so the crates must be direct deps.
+# Derive macros emit `::bevy_ecs` / `::bevy_state` paths, and the water
+# material's `Asset`, `TypePath` and `AsBindGroup` emit `::bevy_asset`,
+# `::bevy_reflect`, `::bevy_render` and `::bevy_image`, so those crates must
+# be direct deps.
 bevy_ecs = { workspace = true }
 bevy_state = { workspace = true }
+bevy_asset = { workspace = true }
+bevy_image = { workspace = true }
+bevy_reflect = { workspace = true }
+bevy_render = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = { workspace = true }

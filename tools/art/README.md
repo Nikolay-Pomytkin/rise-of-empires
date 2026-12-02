@@ -1,6 +1,6 @@
 # Art pipeline
 
-The game's world art is rendered from 3D and baked to 2D sprites. Buildings, resource nodes and citizens are 3D models. Blender renders them from the game's fixed isometric camera, then a Python pass gives them the painterly look and packs them for Bevy. Terrain tiles are generated in the Python pass.
+The game's world art is rendered from 3D and baked to 2D sprites. Buildings, resource nodes and citizens are 3D models. Blender renders them from the game's fixed isometric camera, with the sun's shadows caught on a ground plane, then a Python pass adds the shadows and team colours and packs them for Bevy. Terrain textures are generated in the Python pass.
 
 Rendering everything from one camera with one set of lights keeps perspective and lighting consistent between buildings and units, and the game only ever draws sprites and a few terrain meshes, which keeps the WebGL2 build light.
 
@@ -20,7 +20,7 @@ From the repo root:
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup \
   -P tools/art/blender/render_all.py -- target/art/raw
 
-# 2. Paint filter, team colours, shadows, outlines, packing (about 45 seconds).
+# 2. Shadows, team colours, packing and terrain textures.
 python3 tools/art/post.py target/art/raw
 
 # 3. Optional: compose a test scene without starting the game.
@@ -45,7 +45,7 @@ Raw renders go to `target/art/` (ignored by git). The outputs that ship are comm
 | Largest sheet | 2048 px a side (WebGL2's guaranteed texture size); a unit whose sheets would be bigger (the warship) is resampled to fit and gets its own lower `density` in `art.roe` | `post.MAX_SHEET` |
 | Portraits | 192 px square | `render_all.PORTRAIT_PX` |
 | Terrain | 120 texels per tile, repeating every 12 tiles | `post.TEXELS_PER_TILE` |
-| Lighting | warm key sun, cool sky fill, screen-space ambient occlusion and bounce | `kit.reset_scene` |
+| Lighting | sun about 56° up from the upper left (shadows two thirds as long as things are tall), daylight sky fill, bounce, screen-space ambient occlusion; AgX tone mapping | `kit.SUN_ROT`, `kit.reset_scene` |
 | Supersampling | rendered at 2× then filtered down | `render_all.SUPERSAMPLE` |
 | Facing | 8 directions, 0 = +x, counter-clockwise | `Citizen.face`, `presentation::direction_index` |
 | Team colours | any: a `team` layer tinted at runtime (eight to choose from) | `post.team_layer`, `render::TEAM_RGB` |
@@ -55,16 +55,20 @@ Materials from `kit.paint` carry a fine bump, and `kit.box` bevels its edges a l
 
 Anchors in `art.roe` give the pixel where the model's ground origin lands, so the client places each sprite exactly on its sim position. Each sprite also has a `footprint`: the selection-ring width, derived from the ground radius in `post.ASSETS_CFG`. Make that radius cover anything baked onto the ground (like dirt patches), or the ring hides under the sprite. Everything that stands on the map shares one depth order (closer to the camera draws in front), so units walk behind buildings and trees correctly.
 
-## The painterly look
+## The look
 
-- **Materials** (`kit.paint`) break each colour up with soft noise between a lit tone and a shade tone.
-- **Lighting**: a warm key light from the upper left, a cool sky fill and a faint warm bounce.
-- **Post** (`post.py`): a Kuwahara filter (flattens colour into brush-like patches while keeping edges), a colour grade (warm highlights, cool shadows), a soft ground shadow for units and trees, and a thin painted outline.
-- **Terrain**: one seamless square texture per layer (grass, sand, water): tileable spectral and brush-stroke noise mapped through a palette and Kuwahara-filtered with wrap-around. The client maps them onto its terrain meshes in grid space, repeating every 12 tiles, and adds what the textures leave out on purpose:
+The art aims to look like photographs of models: real proportions, real materials and real shadows, without a paint filter.
+
+- **Materials** (`kit.paint`) vary each colour gently with noise toward a darker tone and give it a fine bump, as weathering, grain and uneven dye do.
+- **Shadows**: every land asset is rendered a third time over a white ground plane (`kit.shadow_ground`, `kit.render_shadow_to`). `post.cast_shadow` compares the plane with its unshaded brightness and lays the difference under the sprite as a soft, cool shadow, at most 0.45 opaque. That keeps it under the client's occlusion test, which wants alpha over 0.5. Things on the water (`render_all.NO_SHADOW`) cast none. Each sprite's own bounds, without its shadow, go in `art.roe` as `pick`, so clicks pick the building and not its shadow.
+- **Trees** (`blender/flora.py`): limbs under thousands of small leaf cards, alpha-cut into leaves, needles or palm leaflets, with per-card tint and snow on upward faces in winter. Three species per biome: `tree_<n>` (oak, birch, spruce), `tree_<n>_winter` (snowy conifers), `tree_<n>_desert` (date palm, acacia, a pair of palms).
+- **Mountains** (`blender/terra.py`): the same peak layouts as dense crags shaped by fractal noise and ridged gullies, under a rock material per biome: granite with snowy summits, snow-covered rock, or banded sandstone (`mountain_<n>`, `mountain_<n>_winter`, `mountain_<n>_desert`).
+- **Citizens** (`models.Citizen`): seven and a half heads tall, on the same rig and clothing as the stockier `ToyCitizen` the scholar's portrait still uses.
+- **Terrain**: one seamless square texture per layer and biome (`grass`, `sand`, `water`, `grass_winter`, `sand_winter`, `grass_desert`, `sand_desert`): spectral noise and short grass-blade strokes mapped through natural palettes, snow lying patchily over winter grass, wind-rippled desert sand with dry scrub. Water has one near-white texture for every biome. The client maps the textures onto its terrain meshes in grid space, repeating every 12 tiles, and adds what they leave out on purpose:
   - broad light, dark and dry patches, as a tint that never repeats;
-  - soft fades where sand meets grass and water;
-  - water depth, as a colour from turquoise shallows to deep blue. The water texture is nearly white so this tint sets its colour.
-- **Portraits**: rendered with a perspective camera, composited over a painted sky, Kuwahara-filtered and vignetted. The citizen bust adds a face the map sprite doesn't need.
+  - soft fades where sand meets grass and water, and between biomes;
+  - water depth, as a colour from shallows to deep sea, colder in winter and more turquoise in the desert. The water moves: `client/assets/shaders/water.wgsl` drifts two copies of the ripple texture across each other, with glints where their crests meet.
+- **Portraits**: rendered with a perspective camera over a sky, lightly vignetted. The citizen bust adds a face the map sprite doesn't need.
 - **Leader portraits** (`blender/leaders.py`): one bust per leader in `assets/data/empires/*.roe`, dressed from a table of skin, hair, beard, clothing and period headwear. They are stylized game portraits, not likenesses. The HUD shows them clipped to a circle, so they're framed tight on the face.
 
 ## Team colours
@@ -76,7 +80,7 @@ Parts that should take the player's colour (tunics, banners, shutters, hat bands
 The models in `blender/models.py` are procedural placeholders built from primitives. To add an asset:
 
 1. Write a builder that places it at the origin, standing on Z = 0. Mark team-coloured materials with `team=True`.
-2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder, paint-filter radius, shadow size, ground radius).
+2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder and ground radius; the other two numbers are unused since the paint filter went).
 3. Map the entity type to its sprite name in `client/src/render/art.rs` (`ArtAssets::for_entity`).
 4. For a HUD portrait, add it to `PORTRAITS` in `render_all.py` (look-at target, framed size, camera elevation) and map it in `ArtAssets::portrait`.
 

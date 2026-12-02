@@ -1582,8 +1582,12 @@ name = "client"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bevy_asset",
  "bevy_ecs",
  "bevy_egui",
+ "bevy_image",
+ "bevy_reflect",
+ "bevy_render",
  "bevy_state",
  "console_error_panic_hook",
  "dirs",
