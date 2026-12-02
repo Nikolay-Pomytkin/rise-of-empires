@@ -1,0 +1,281 @@
+//! The messages themselves.
+
+use serde::{Deserialize, Serialize};
+use shared::{GameCommand, PlayerId, SkirmishSetup, WorldSnapshot};
+
+use crate::{
+    LobbyCode, LobbyInfo, LobbySettings, LobbySummary, SeatChoice, SeatInfo, SessionToken,
+    SnapshotDelta,
+};
+
+/// What a client sends.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ClientMessage {
+    /// Must be the first message on a connection.
+    Hello {
+        /// The client's [`crate::PROTOCOL_VERSION`].
+        protocol_version: u16,
+        name: String,
+        /// The token from an earlier [`ServerMessage::Welcome`], to take
+        /// back the seat a dropped connection left.
+        resume: Option<SessionToken>,
+    },
+    /// Ask for the public lobbies. Answered with [`ServerMessage::LobbyList`].
+    ListLobbies,
+    /// Open a lobby and become its host.
+    CreateLobby {
+        name: String,
+        public: bool,
+        settings: LobbySettings,
+    },
+    JoinLobby {
+        code: LobbyCode,
+    },
+    /// Leave the lobby, and the match it is playing. Answered with
+    /// [`ServerMessage::LeftLobby`]; a few updates already on their way may
+    /// still follow it, and are to be ignored.
+    LeaveLobby,
+    /// Choose this player's empire, leader and colour.
+    SetSeat(SeatChoice),
+    /// Host only.
+    UpdateSettings(LobbySettings),
+    /// Host only.
+    StartMatch,
+    /// An order in a running match. The server decides which player it is
+    /// from and which tick it runs on.
+    Command(GameCommand),
+    /// Answered with a [`ServerMessage::Pong`] carrying the same number.
+    Ping {
+        nonce: u64,
+    },
+}
+
+/// What the server sends.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ServerMessage {
+    /// The answer to [`ClientMessage::Hello`].
+    Welcome {
+        /// Keep this to reconnect.
+        session: SessionToken,
+        /// Whether a `resume` token was accepted. If so, the state of the
+        /// lobby and match the session was in follows.
+        resumed: bool,
+    },
+    LobbyList(Vec<LobbySummary>),
+    /// The lobby this client is in, sent on joining and on every change.
+    LobbyState {
+        lobby: LobbyInfo,
+        /// This client's seat.
+        you: PlayerId,
+    },
+    /// This client is no longer in a lobby.
+    LeftLobby,
+    /// A match begins, or a reconnecting client is back in one. A
+    /// [`ServerMessage::Keyframe`] follows.
+    ///
+    /// The map is not sent: it is
+    /// `GameMap::generate_for_players(setup.map, seed, ..)` for
+    /// `setup.player_count()` players.
+    MatchStarted {
+        seed: u64,
+        tick_rate: u32,
+        setup: SkirmishSetup,
+        /// This client's player.
+        you: PlayerId,
+        /// The human players. Computer opponents are the players after them,
+        /// up to `setup.player_count()`.
+        roster: Vec<SeatInfo>,
+    },
+    /// The whole world. Sent when a client enters a match.
+    Keyframe(WorldSnapshot),
+    /// What changed in one tick. Apply with [`crate::apply`], in order.
+    Update(SnapshotDelta),
+    MatchEnded {
+        reason: MatchEndReason,
+    },
+    /// A request was refused. The connection stays open unless the code is
+    /// [`ErrorCode::ProtocolMismatch`] or [`ErrorCode::BadMessage`].
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
+    Pong {
+        nonce: u64,
+    },
+}
+
+/// Why a request was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ErrorCode {
+    /// The client and server speak different protocol versions.
+    ProtocolMismatch,
+    /// A frame that could not be read, or one sent at the wrong time.
+    BadMessage,
+    NotInLobby,
+    AlreadyInLobby,
+    LobbyNotFound,
+    LobbyFull,
+    MatchInProgress,
+    NotInMatch,
+    NotHost,
+    /// The server is at its limit of lobbies or matches.
+    ServerFull,
+    /// Too many messages too quickly.
+    RateLimited,
+}
+
+/// Why a match stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MatchEndReason {
+    /// The match failed on the server. The lobby is still there.
+    ServerError,
+    /// The server is shutting down.
+    ServerShutdown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{decode, encode};
+    use shared::{AiDifficulty, EntityId, MapKind, RallyPoint};
+
+    fn roundtrip_client(message: ClientMessage) {
+        let frame = encode(&message);
+        let back: ClientMessage = decode(&frame).expect("decodes");
+        assert_eq!(format!("{message:?}"), format!("{back:?}"));
+    }
+
+    #[test]
+    fn client_messages_roundtrip() {
+        roundtrip_client(ClientMessage::Hello {
+            protocol_version: crate::PROTOCOL_VERSION,
+            name: "Ada".to_string(),
+            resume: Some(SessionToken(u128::MAX - 7)),
+        });
+        roundtrip_client(ClientMessage::ListLobbies);
+        roundtrip_client(ClientMessage::CreateLobby {
+            name: "Friday game".to_string(),
+            public: true,
+            settings: LobbySettings {
+                map: MapKind::default(),
+                ai_opponents: 3,
+                difficulty: AiDifficulty::Hard,
+            },
+        });
+        roundtrip_client(ClientMessage::JoinLobby {
+            code: LobbyCode("ABC23".to_string()),
+        });
+        roundtrip_client(ClientMessage::Command(GameCommand::Move {
+            entities: vec![EntityId(4), EntityId(u64::MAX)],
+            target_x: -12.5,
+            target_z: 0.25,
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::SetRally {
+            building: EntityId(9),
+            rally: Some(RallyPoint::Ground { x: 1.0, z: 2.0 }),
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::CancelProduction {
+            building: EntityId(9),
+            queue_index: 4,
+        }));
+    }
+
+    #[test]
+    fn a_session_token_survives_the_wire() {
+        // Its `Debug` hides the value, so the round trips above cannot tell.
+        let token = SessionToken(u128::MAX - 7);
+        let hello = ClientMessage::Hello {
+            protocol_version: crate::PROTOCOL_VERSION,
+            name: "Ada".to_string(),
+            resume: Some(token),
+        };
+        match decode(&encode(&hello)).expect("decodes") {
+            ClientMessage::Hello { resume, .. } => assert_eq!(resume, Some(token)),
+            other => panic!("{other:?}"),
+        }
+        let welcome = ServerMessage::Welcome {
+            session: token,
+            resumed: true,
+        };
+        match decode(&encode(&welcome)).expect("decodes") {
+            ServerMessage::Welcome { session, resumed } => {
+                assert_eq!((session, resumed), (token, true));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn server_messages_roundtrip() {
+        let seat = SeatInfo {
+            player: PlayerId(2),
+            name: "Ben".to_string(),
+            choice: SeatChoice::default(),
+            connected: false,
+        };
+        let lobby = LobbyInfo {
+            code: LobbyCode("ABC23".to_string()),
+            name: "Friday game".to_string(),
+            public: true,
+            host: PlayerId(1),
+            seats: vec![seat.clone()],
+            settings: LobbySettings::default(),
+            in_match: true,
+        };
+        let messages = [
+            ServerMessage::LobbyList(vec![LobbySummary {
+                code: LobbyCode("ABC23".to_string()),
+                name: "Friday game".to_string(),
+                host_name: "Ada".to_string(),
+                humans: 2,
+                ai_opponents: 1,
+                map: MapKind::default(),
+            }]),
+            ServerMessage::LobbyState {
+                lobby,
+                you: PlayerId(2),
+            },
+            ServerMessage::LeftLobby,
+            ServerMessage::MatchStarted {
+                seed: u64::MAX,
+                tick_rate: 20,
+                setup: SkirmishSetup::against_ai(3, AiDifficulty::Hard),
+                you: PlayerId(2),
+                roster: vec![seat],
+            },
+            ServerMessage::Keyframe(WorldSnapshot::new(7)),
+            ServerMessage::MatchEnded {
+                reason: MatchEndReason::ServerShutdown,
+            },
+            ServerMessage::Error {
+                code: ErrorCode::LobbyFull,
+                message: "That lobby is full.".to_string(),
+            },
+            ServerMessage::Pong { nonce: 9 },
+        ];
+        for message in messages {
+            let back: ServerMessage = decode(&encode(&message)).expect("decodes");
+            assert_eq!(format!("{message:?}"), format!("{back:?}"));
+        }
+    }
+
+    #[test]
+    fn a_command_is_small_on_the_wire() {
+        let frame = encode(&ClientMessage::Command(GameCommand::Move {
+            entities: vec![EntityId(40), EntityId(41), EntityId(42)],
+            target_x: 100.0,
+            target_z: -100.0,
+        }));
+        assert!(frame.len() <= 16, "{} bytes", frame.len());
+    }
+
+    #[test]
+    fn garbage_and_trailing_bytes_are_refused() {
+        assert!(decode::<ClientMessage>(&[0xff, 0xff, 0xff]).is_err());
+        assert!(decode::<ClientMessage>(&[]).is_err());
+
+        let mut frame = encode(&ClientMessage::ListLobbies);
+        frame.push(0);
+        assert!(decode::<ClientMessage>(&frame).is_err());
+    }
+}

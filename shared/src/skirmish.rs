@@ -11,6 +11,10 @@ use crate::map::MapKind;
 /// makes eight empires.
 pub const MAX_AI_OPPONENTS: u8 = 7;
 
+/// Most players, human or computer, one match can hold: one per start
+/// position on the map.
+pub const MAX_PLAYERS: u8 = crate::map::MAX_STARTS as u8;
+
 /// How well a computer opponent plays.
 ///
 /// Every level plays by the same rules as a human. A harder opponent decides
@@ -60,13 +64,17 @@ impl AiDifficulty {
 pub struct SkirmishSetup {
     #[serde(default)]
     pub map: MapKind,
-    /// Computer opponents, at most [`MAX_AI_OPPONENTS`]. They take player
-    /// ids 2 and up; the human is player 1.
+    /// Computer opponents, at most [`MAX_AI_OPPONENTS`]. They take the
+    /// player ids after the humans: 2 and up in a single-player skirmish.
     #[serde(default)]
     pub ai_opponents: u8,
     /// Difficulty of every computer opponent.
     #[serde(default)]
     pub difficulty: AiDifficulty,
+    /// Human players besides player 1, for multiplayer matches. They take
+    /// player ids 2 and up, before any computer opponent.
+    #[serde(default)]
+    pub extra_humans: u8,
 }
 
 impl SkirmishSetup {
@@ -75,17 +83,27 @@ impl SkirmishSetup {
             map: MapKind::default(),
             ai_opponents,
             difficulty,
+            extra_humans: 0,
         }
     }
 
-    /// Computer opponents after applying the limit.
-    pub fn ai_count(&self) -> u8 {
-        self.ai_opponents.min(MAX_AI_OPPONENTS)
+    /// Human players after applying the limit: player 1 and the extra ones,
+    /// at most [`MAX_PLAYERS`].
+    pub fn human_count(&self) -> u8 {
+        self.extra_humans.saturating_add(1).min(MAX_PLAYERS)
     }
 
-    /// Players with a base: the human and every computer opponent.
+    /// Computer opponents after applying the limits: at most
+    /// [`MAX_AI_OPPONENTS`], and no more than the seats the humans leave.
+    pub fn ai_count(&self) -> u8 {
+        self.ai_opponents
+            .min(MAX_AI_OPPONENTS)
+            .min(MAX_PLAYERS - self.human_count())
+    }
+
+    /// Players with a base: every human and every computer opponent.
     pub fn player_count(&self) -> u8 {
-        1 + self.ai_count()
+        self.human_count() + self.ai_count()
     }
 }
 
@@ -108,5 +126,32 @@ mod tests {
         }
         assert_eq!(AiDifficulty::parse("HARD"), Some(AiDifficulty::Hard));
         assert_eq!(AiDifficulty::parse("brutal"), None);
+    }
+
+    #[test]
+    fn humans_take_seats_before_computer_opponents() {
+        let setup = SkirmishSetup {
+            extra_humans: 2,
+            ..SkirmishSetup::against_ai(7, AiDifficulty::Easy)
+        };
+        assert_eq!(setup.human_count(), 3);
+        assert_eq!(setup.ai_count(), 5);
+        assert_eq!(setup.player_count(), MAX_PLAYERS);
+
+        let crowded = SkirmishSetup {
+            extra_humans: 200,
+            ..SkirmishSetup::against_ai(3, AiDifficulty::Easy)
+        };
+        assert_eq!(crowded.human_count(), MAX_PLAYERS);
+        assert_eq!(crowded.ai_count(), 0);
+    }
+
+    #[test]
+    fn a_setup_written_before_multiplayer_still_reads() {
+        let setup: SkirmishSetup =
+            ron::from_str("(map: Islands, ai_opponents: 2, difficulty: Hard)").unwrap();
+        assert_eq!(setup.extra_humans, 0);
+        assert_eq!(setup.human_count(), 1);
+        assert_eq!(setup.player_count(), 3);
     }
 }
