@@ -299,6 +299,10 @@ pub const TEAM_RGB: [[u8; 3]; 8] = [
     [226, 226, 214], // white
 ];
 
+/// Where the `selection_square` sprite's line runs, as a share of its
+/// half-width (`SQUARE_LINE` in tools/art/post.py).
+pub const SQUARE_RING_LINE: f32 = 0.9;
+
 /// Names of the [`TEAM_RGB`] colours, for the colour picker.
 pub const TEAM_NAMES: [&str; 8] = [
     "Blue", "Red", "Yellow", "Purple", "Teal", "Orange", "Pink", "White",
@@ -532,6 +536,7 @@ mod tests {
             "mountain_1",
             "mountain_2",
             "selection_ring",
+            "selection_square",
             "scaffold_2",
             "scaffold_3",
             "scaffold_4",

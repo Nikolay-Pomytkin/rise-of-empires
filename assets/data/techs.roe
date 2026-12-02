@@ -15,6 +15,8 @@ TechTree(
             cost: (),
             advance_time_ticks: 0,
             requires: None,
+            // Every player starts in this age, with this population cap.
+            population_cap: 30,
         ),
         (
             id: "feudal_age",
@@ -23,6 +25,7 @@ TechTree(
             cost: (food: 400, wood: 200),
             advance_time_ticks: 600,
             requires: Some("dark_age"),
+            population_cap: 60,
         ),
         (
             id: "castle_age",
@@ -31,6 +34,7 @@ TechTree(
             cost: (food: 800, wood: 400, stone: 200),
             advance_time_ticks: 800,
             requires: Some("feudal_age"),
+            population_cap: 90,
         ),
     ],
     techs: [

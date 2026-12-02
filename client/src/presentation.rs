@@ -24,7 +24,7 @@ use crate::overlays::{
 };
 use crate::render::{
     layers, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim, HealthBar,
-    HealthBarArt, HealthFill, PlacementGhost, TerrainChunk,
+    HealthBarArt, HealthFill, PlacementGhost, TerrainChunk, SQUARE_RING_LINE,
 };
 use crate::session::SimSession;
 
@@ -694,14 +694,27 @@ fn spawn_visual(
         (root, size.y)
     };
 
-    let ring_sprite = match art.and_then(|art| art.sprite("selection_ring")) {
-        Some(ring) => Sprite {
+    // Buildings stand on a square of ground, so their ring is that square
+    // (a diamond on screen), just outside it; everything else gets a round
+    // one.
+    let square = footprint_tiles.and_then(|tiles| {
+        let ring = art?.sprite("selection_square")?;
+        Some((ring, square_ring_width(tiles)))
+    });
+    let ring_sprite = match (square, art.and_then(|art| art.sprite("selection_ring"))) {
+        (Some((ring, width)), _) => Sprite {
+            image: ring.layers.base.clone(),
+            color: Color::srgba(0.98, 0.86, 0.5, 0.95),
+            custom_size: Some(Vec2::new(width, width * 0.5)),
+            ..default()
+        },
+        (None, Some(ring)) => Sprite {
             image: ring.layers.base.clone(),
             color: Color::srgba(0.98, 0.86, 0.5, 0.95),
             custom_size: Some(Vec2::new(footprint, footprint * 0.5)),
             ..default()
         },
-        None => Sprite {
+        (None, None) => Sprite {
             color: Color::srgba(0.98, 0.86, 0.5, 0.6),
             custom_size: Some(Vec2::new(footprint, 6.0)),
             ..default()
@@ -784,6 +797,13 @@ fn health_color(ratio: f32) -> Color {
     } else {
         Color::srgb(0.85, 0.42, 0.33)
     }
+}
+
+/// Width in world px of the square selection ring sprite for a building
+/// `tiles` across: its line (at [`SQUARE_RING_LINE`] of the sprite's
+/// half-width) runs a third of a tile outside the building's square.
+fn square_ring_width(tiles: u32) -> f32 {
+    (tiles as f32 + 0.35) * iso::TILE_W / SQUARE_RING_LINE
 }
 
 /// One depth order for every object: further back (higher x + z) draws first.

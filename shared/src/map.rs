@@ -82,8 +82,62 @@ const EDGE_OCEAN: f32 = 14.0;
 const START_CLEARANCE: f32 = 20.0;
 /// Starts are kept at least this far apart, in tiles, so two bases never
 /// share their cleared land. (Every layout guarantees it; tests check.)
-#[cfg(test)]
 const START_SPACING: f32 = 2.0 * START_CLEARANCE + 10.0;
+/// A start has natural dry land (before any clearing) at least this far
+/// around it, so it is never by the coast, a lake or the map's edge.
+const START_ROOM: f32 = 24.0;
+/// Random spots tried for each start before falling back to its middle.
+const START_TRIES: usize = 24;
+
+/// Unit vectors for the eight compass directions, written out so no
+/// platform's trigonometry can change a map.
+const COMPASS: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    (0.0, 1.0),
+    (-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    (-1.0, 0.0),
+    (-FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+    (0.0, -1.0),
+    (FRAC_1_SQRT_2, -FRAC_1_SQRT_2),
+];
+
+/// Whether `land` (the terrain before any clearing) is dry at (x, z) and
+/// all round it out to [`START_ROOM`], sampled on two rings.
+fn roomy(land: &impl Fn(f32, f32) -> bool, x: f32, z: f32) -> bool {
+    land(x, z)
+        && [START_ROOM * 0.5, START_ROOM].iter().all(|&reach| {
+            COMPASS
+                .iter()
+                .all(|&(dx, dz)| land(x + dx * reach, z + dz * reach))
+        })
+}
+
+/// A start near `middle`: the first of [`START_TRIES`] random spots from
+/// `pick` that is [`roomy`] and [`START_SPACING`] from every start in
+/// `taken`, or `middle` itself if none is.
+fn random_start(
+    rng: &mut Rng,
+    middle: (f32, f32),
+    taken: &[(f32, f32)],
+    land: &impl Fn(f32, f32) -> bool,
+    mut pick: impl FnMut(&mut Rng) -> (f32, f32),
+) -> (f32, f32) {
+    let apart = |(x, z): (f32, f32)| {
+        taken.iter().all(|&(tx, tz)| {
+            let (dx, dz) = (x - tx, z - tz);
+            (dx * dx + dz * dz).sqrt() >= START_SPACING
+        })
+    };
+    for _ in 0..START_TRIES {
+        let (x, z) = pick(rng);
+        let spot = (x.floor(), z.floor());
+        if roomy(land, spot.0, spot.1) && apart(spot) {
+            return spot;
+        }
+    }
+    middle
+}
 /// The generator always places at least this many starts.
 const MIN_STARTS: usize = 2;
 /// Most starts a map can hold: one per player in a full match.
@@ -306,9 +360,23 @@ fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32
             radius: h * size * rng.range(0.92, 1.08),
         });
     }
-    let starts: Vec<(f32, f32)> = placed.iter().map(|c| (c.x, c.z)).collect();
-
     let noise_seed = rng.next() as u32;
+
+    // Each player somewhere in the middle of their island, never by its
+    // coast.
+    let land = |x: f32, z: f32| continent_tile(&placed, &[], x, z, h, noise_seed) == Terrain::Land;
+    let mut starts: Vec<(f32, f32)> = Vec::with_capacity(placed.len());
+    for island in &placed {
+        let wander = island.radius * 0.45;
+        let start = random_start(&mut rng, (island.x, island.z), &starts, &land, |rng| {
+            (
+                island.x + rng.range(-wander, wander),
+                island.z + rng.range(-wander, wander),
+            )
+        });
+        starts.push(start);
+    }
+
     let side = (half * 2 + 1) as usize;
     let mut tiles = vec![Terrain::Water; side * side];
     for row in 0..side {
@@ -373,6 +441,10 @@ fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, V
     let across = (corner / 3.0).floor();
     let along_reach = (corner - across) * 0.72;
     let on_side = |side: usize| (players + 1 - side) / 2; // side 0 gets the odd one
+    let land = |x: f32, z: f32| {
+        let (across, along) = split.rotate(x, z);
+        split_tile(&[], x, z, across, along, h, noise_seed) == Terrain::Land
+    };
     let mut starts = Vec::with_capacity(players);
     let mut placed_on = [0usize; 2];
     for player in 0..players {
@@ -380,10 +452,21 @@ fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, V
         let count = on_side(side) as f32;
         let index = placed_on[side] as f32;
         placed_on[side] += 1;
+        // Its share of the side, and the middle of it.
+        let slot = 2.0 * along_reach / count;
         let along = (-1.0 + (2.0 * index + 1.0) / count) * along_reach;
         let across = if side == 0 { -across } else { across };
         let (x, z) = split.unrotate(across, along);
-        starts.push((x.floor(), z.floor()));
+        let middle = (x.floor(), z.floor());
+        // Anywhere in the middle of its share, nearer or further from the
+        // channel.
+        let start = random_start(&mut rng, middle, &starts, &land, |rng| {
+            split.unrotate(
+                across + rng.range(-0.25, 0.25) * across.abs(),
+                along + rng.range(-0.35, 0.35) * slot,
+            )
+        });
+        starts.push(start);
     }
 
     let side = (half * 2 + 1) as usize;
@@ -736,6 +819,42 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn starts_have_room_from_the_coast_and_the_map_edge() {
+        for kind in MapKind::CHOICES {
+            for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
+                for players in 2..=MAX_STARTS {
+                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    for (i, &(x, z)) in map.starts().iter().enumerate() {
+                        // Past the cleared ground, so this is the land as
+                        // generated: no coast, lake or edge that near.
+                        let reach = START_ROOM;
+                        for (dx, dz) in COMPASS {
+                            assert!(
+                                map.is_land(x + dx * reach, z + dz * reach),
+                                "{kind:?}, seed {seed}, {players} players: start {i} at ({x}, {z})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn starts_move_from_seed_to_seed() {
+        for kind in MapKind::CHOICES {
+            let firsts: std::collections::BTreeSet<(i32, i32)> = (0..8)
+                .map(|seed| {
+                    let map = GameMap::generate_for_players(kind, seed, HALF, 4);
+                    let (x, z) = map.starts()[0];
+                    (x as i32, z as i32)
+                })
+                .collect();
+            assert!(firsts.len() >= 6, "{kind:?}: {firsts:?}");
         }
     }
 

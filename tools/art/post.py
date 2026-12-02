@@ -373,6 +373,7 @@ def main():
         print(f"[post] {name}: {size[0]}x{size[1]}")
 
     manifest_sprites.append(selection_ring(density))
+    manifest_sprites.append(selection_square(density))
     citizen = citizen_sheets(raw, "citizen", meta["citizen"], ss, density)
     variants = {
         culture: citizen_sheets(raw, f"citizen_{culture}", meta[f"citizen_{culture}"], ss, density)
@@ -437,6 +438,27 @@ def selection_ring(density):
     img[..., 3] = a
     save(img, os.path.join(ASSETS, "sprites", "ui", "selection_ring.png"))
     return ("selection_ring", "sprites/ui/selection_ring.png", (w, h), (w / 2, h / 2), float(w))
+
+
+def selection_square(density):
+    """White 2:1 ground diamond ring (a square on the map's grid) with the
+    same soft painted edge as the round one; tinted in-game. The line runs
+    at 0.9 of the half-diagonal, so the client can size it to a building's
+    footprint."""
+    w, h = 64 * density, 32 * density
+    ys, xs = np.mgrid[0:h, 0:w]
+    d = np.abs((xs + 0.5 - w / 2) / (w / 2 - 2)) + np.abs((ys + 0.5 - h / 2) / (h / 2 - 2))
+    a = np.clip(1 - np.abs(d - SQUARE_LINE) / 0.07, 0, 1) ** 1.3
+    img = np.zeros((h, w, 4))
+    img[..., :3] = a[..., None]
+    img[..., 3] = a
+    save(img, os.path.join(ASSETS, "sprites", "ui", "selection_square.png"))
+    return ("selection_square", "sprites/ui/selection_square.png", (w, h), (w / 2, h / 2), float(w))
+
+
+# Where the square selection ring's line runs, as a share of its sprite's
+# half-width. The client sizes the sprite by it (`render::SQUARE_RING_LINE`).
+SQUARE_LINE = 0.9
 
 
 # -----------------------------------------------------------------------------

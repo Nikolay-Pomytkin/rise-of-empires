@@ -424,6 +424,8 @@ fn libraries_research_techs_and_ages() {
         .clone();
     assert_eq!(me.researched_techs, vec!["irrigation".to_string()]);
     assert_eq!(me.current_age, AgeId::new("feudal_age"));
+    // Thirty more population for the new age.
+    assert_eq!(me.population_cap, 60);
 }
 
 #[test]
