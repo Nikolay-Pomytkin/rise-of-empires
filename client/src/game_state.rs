@@ -174,9 +174,10 @@ impl Plugin for GameStatePlugin {
             .add_systems(
                 Update,
                 // Before the pointer handler, which cancels building placement
-                // on the same Esc press.
+                // on the same Esc press, and the console, which closes on it.
                 handle_pause_input
                     .before(crate::input::handle_pointer)
+                    .before(crate::ui::toggle_console)
                     .run_if(in_state(GameState::InGame)),
             )
             .add_systems(
@@ -317,10 +318,12 @@ fn on_exit_setup() {
 fn handle_pause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     placement: Res<crate::input::BuildingPlacementState>,
+    console: Res<crate::ui::DevConsole>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    // While placing a building, Esc cancels placement instead of pausing.
-    if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_none() {
+    // While placing a building, Esc cancels placement instead of pausing;
+    // with the console open, it closes the console.
+    if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_none() && !console.open {
         next_state.set(GameState::Paused);
     }
 }

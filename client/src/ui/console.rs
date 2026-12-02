@@ -1,0 +1,425 @@
+//! Developer console: a command line over the map, opened and closed with
+//! the `~` key.
+//!
+//! A command that changes the match is sent to the sim as a stamped
+//! [`GameCommand`], like any other order. The console never writes sim state
+//! itself.
+
+use bevy::ecs::system::NonSendMut;
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use shared::{GameCommand, ResourceBundle, ResourceType};
+
+use super::hud_bar::{left_well, BAR_HEIGHT};
+use super::resources::resource_name;
+use super::theme::{self, palette};
+use crate::session::SimSession;
+
+/// The console is as wide as the command panel below it. On a small window
+/// it is no narrower than this, wide enough for most lines not to wrap, and
+/// covers a corner of the minimap instead.
+const MIN_WIDTH: f32 = 420.0;
+/// The log shows this many lines; older ones are dropped.
+const LOG_LINES: usize = 8;
+
+#[derive(Resource, Default)]
+pub struct DevConsole {
+    /// While open, the console has the keyboard: hotkeys and camera keys
+    /// wait until it closes.
+    pub open: bool,
+    input: String,
+    log: Vec<Line>,
+    /// Commands entered so far, oldest first, recalled with the arrow keys.
+    history: Vec<String>,
+    /// The entry of `history` being recalled, if any.
+    recalled: Option<usize>,
+}
+
+struct Line {
+    text: String,
+    color: egui::Color32,
+}
+
+impl DevConsole {
+    fn print(&mut self, text: impl Into<String>, color: egui::Color32) {
+        self.log.push(Line {
+            text: text.into(),
+            color,
+        });
+        let extra = self.log.len().saturating_sub(LOG_LINES);
+        self.log.drain(..extra);
+    }
+
+    /// Step through the history: `-1` for the command before, `1` for the
+    /// one after. Past the newest, the line is empty again.
+    fn recall(&mut self, step: isize) {
+        let newest = self.history.len();
+        let at = self.recalled.unwrap_or(newest);
+        let next = at.saturating_add_signed(step).min(newest);
+        self.recalled = (next < newest).then_some(next);
+        self.input = self.history.get(next).cloned().unwrap_or_default();
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ConsoleCommand {
+    Give(ResourceBundle),
+    Help,
+}
+
+/// How to write a `give` command, with every resource by name.
+fn give_usage() -> String {
+    let names: Vec<String> = ResourceType::ALL
+        .iter()
+        .map(|resource| resource_name(*resource).to_lowercase())
+        .collect();
+    format!("give <{}|all> <amount>", names.join("|"))
+}
+
+/// Read one line typed into the console. The error is what to tell the
+/// player, one log line per line of text.
+fn parse(line: &str) -> Result<ConsoleCommand, String> {
+    let line = line.to_lowercase();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words.as_slice() {
+        ["help"] => Ok(ConsoleCommand::Help),
+        ["give", what, amount] => {
+            let wanted: Vec<ResourceType> = ResourceType::ALL
+                .into_iter()
+                .filter(|r| *what == "all" || what.eq_ignore_ascii_case(resource_name(*r)))
+                .collect();
+            if wanted.is_empty() {
+                return Err(format!(
+                    "'{what}' is not a resource.\nUsage: {}",
+                    give_usage()
+                ));
+            }
+            // Anything a stock can't hold is not an amount either.
+            let amount: u32 = amount
+                .parse()
+                .map_err(|_| format!("'{amount}' is not an amount.\nUsage: {}", give_usage()))?;
+            let mut bundle = ResourceBundle::ZERO;
+            for resource in wanted {
+                bundle.set(resource, amount);
+            }
+            Ok(ConsoleCommand::Give(bundle))
+        }
+        ["give", ..] => Err(format!("Usage: {}", give_usage())),
+        _ => Err(format!(
+            "Unknown command '{}'. Type help for the list.",
+            words.first().copied().unwrap_or_default()
+        )),
+    }
+}
+
+/// What a grant came to, for the log: "500 food, 500 wood".
+fn describe(bundle: &ResourceBundle) -> String {
+    let parts: Vec<String> = ResourceType::ALL
+        .iter()
+        .filter(|resource| bundle.get(**resource) > 0)
+        .map(|resource| {
+            format!(
+                "{} {}",
+                bundle.get(*resource),
+                resource_name(*resource).to_lowercase()
+            )
+        })
+        .collect();
+    if parts.is_empty() {
+        "nothing".to_owned()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// Run a line the player entered: echo it, act on it, and say what happened.
+fn submit(console: &mut DevConsole, session: &mut SimSession) {
+    let line = console.input.trim().to_owned();
+    console.input.clear();
+    console.recalled = None;
+    if line.is_empty() {
+        return;
+    }
+    console.print(format!("> {line}"), palette::PARCHMENT_DIM);
+    if console.history.last() != Some(&line) {
+        console.history.push(line.clone());
+    }
+    match parse(&line) {
+        Ok(ConsoleCommand::Give(resources)) => {
+            session.enqueue(GameCommand::GrantResources { resources });
+            console.print(
+                format!("Gave you {}.", describe(&resources)),
+                palette::BONUS,
+            );
+        }
+        Ok(ConsoleCommand::Help) => {
+            for text in [
+                format!("{}: add to your stock", give_usage()),
+                "help: list the commands".to_owned(),
+                "Up and Down recall commands. ~ or Esc closes.".to_owned(),
+            ] {
+                console.print(text, palette::PARCHMENT);
+            }
+        }
+        Err(problem) => {
+            for text in problem.lines() {
+                console.print(text, palette::DANGER);
+            }
+        }
+    }
+}
+
+/// `~` opens and closes the console, and Esc closes it.
+///
+/// Runs after the pause handler, which leaves an Esc that closes the console
+/// alone.
+pub fn toggle_console(keyboard: Res<ButtonInput<KeyCode>>, mut console: ResMut<DevConsole>) {
+    if keyboard.just_pressed(KeyCode::Backquote) {
+        console.open = !console.open;
+    } else if console.open && keyboard.just_pressed(KeyCode::Escape) {
+        console.open = false;
+    }
+}
+
+pub fn ui_console(
+    mut contexts: EguiContexts,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut console: ResMut<DevConsole>,
+    mut session: NonSendMut<SimSession>,
+) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let input_id = egui::Id::new("dev_console_input");
+    if !console.open {
+        // Give the keyboard back to the game.
+        ctx.memory_mut(|memory| memory.surrender_focus(input_id));
+        return;
+    }
+    // The key that opened the console doesn't also type into it.
+    if keyboard.just_pressed(KeyCode::Backquote) {
+        ctx.input_mut(|input| {
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Text(_)));
+        });
+    }
+    let (enter, up, down) = ctx.input(|input| {
+        (
+            input.key_pressed(egui::Key::Enter),
+            input.key_pressed(egui::Key::ArrowUp),
+            input.key_pressed(egui::Key::ArrowDown),
+        )
+    });
+
+    let console = &mut *console;
+    // Above the command panel and as wide, which keeps it clear of the
+    // minimap.
+    let below = left_well(ctx);
+    egui::Area::new(egui::Id::new("dev_console"))
+        .anchor(
+            egui::Align2::LEFT_BOTTOM,
+            [below.left(), -(BAR_HEIGHT + 8.0)],
+        )
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let panel = theme::hud_frame().show(ui, |ui| {
+                // Less the frame's margins and border.
+                let width = below.width().max(MIN_WIDTH) - 26.0;
+                ui.set_width(width);
+                for line in &console.log {
+                    ui.label(
+                        egui::RichText::new(&line.text)
+                            .monospace()
+                            .size(13.0)
+                            .color(line.color),
+                    );
+                }
+                if !console.log.is_empty() {
+                    theme::paint_divider(ui, width);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(">")
+                            .monospace()
+                            .size(13.0)
+                            .color(palette::GOLD),
+                    );
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut console.input)
+                            .id(input_id)
+                            .font(egui::FontId::monospace(13.0))
+                            .text_color(palette::PARCHMENT)
+                            .hint_text("type help for the commands")
+                            .desired_width(f32::INFINITY)
+                            .frame(false)
+                            .lock_focus(true),
+                    );
+                    if enter {
+                        submit(console, &mut session);
+                    } else if up || down {
+                        console.recall(if up { -1 } else { 1 });
+                        // Leave the cursor after the recalled command.
+                        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), input_id) {
+                            let end = egui::text::CCursor::new(console.input.chars().count());
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                            state.store(ui.ctx(), input_id);
+                        }
+                    }
+                    // The console keeps the keyboard for as long as it is
+                    // open, also after Enter or a click on the map.
+                    if !field.has_focus() {
+                        field.request_focus();
+                    }
+                });
+            });
+            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn give_names_a_resource_or_all_of_them() {
+        assert_eq!(
+            parse("give food 500"),
+            Ok(ConsoleCommand::Give(ResourceBundle::new(500, 0, 0)))
+        );
+        assert_eq!(
+            parse("  GIVE  Stone   75 "),
+            Ok(ConsoleCommand::Give(ResourceBundle::new(0, 0, 75)))
+        );
+        assert_eq!(
+            parse("give all 1000"),
+            Ok(ConsoleCommand::Give(ResourceBundle::new(1000, 1000, 1000)))
+        );
+        // Every resource can be given by the name the resource bar shows.
+        for resource in ResourceType::ALL {
+            let mut expected = ResourceBundle::ZERO;
+            expected.set(resource, 1);
+            let line = format!("give {} 1", resource_name(resource));
+            assert_eq!(parse(&line), Ok(ConsoleCommand::Give(expected)));
+        }
+    }
+
+    #[test]
+    fn mistakes_are_explained() {
+        let usage = give_usage();
+        assert_eq!(usage, "give <food|wood|stone|all> <amount>");
+        for line in [
+            "give",
+            "give food",
+            "give food lots",
+            "give food -5",
+            "give 500 food",
+            "give gold 500",
+            "give gold 0",
+            "give food 500 wood",
+            // More than a stock can hold.
+            "give food 99999999999",
+        ] {
+            let problem = parse(line).expect_err(line);
+            assert!(problem.contains(&usage), "{line}: {problem}");
+        }
+        assert!(parse("gold 500").unwrap_err().contains("'gold'"));
+        assert_eq!(parse("help"), Ok(ConsoleCommand::Help));
+    }
+
+    #[test]
+    fn a_give_reaches_the_sim_as_a_stamped_command() {
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &shared::SkirmishSetup::default(),
+        );
+        let stock = |session: &SimSession| {
+            let snapshot = session.runtime.as_ref().unwrap().get_snapshot().unwrap();
+            let me = snapshot.players.iter().find(|p| p.id == session.player);
+            me.unwrap().resources
+        };
+        let before = stock(&session);
+
+        let mut console = DevConsole {
+            input: "give wood 250".to_owned(),
+            ..Default::default()
+        };
+        submit(&mut console, &mut session);
+        // Nothing changes until the sim runs the command on its next tick.
+        assert_eq!(stock(&session), before);
+        session.runtime.as_mut().unwrap().step();
+        assert_eq!(stock(&session), before + ResourceBundle::new(0, 250, 0));
+
+        assert!(console.input.is_empty());
+        let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(log, ["> give wood 250", "Gave you 250 wood."]);
+    }
+
+    #[test]
+    fn a_bad_line_is_reported_and_sends_nothing() {
+        let mut session = SimSession::default();
+        let mut console = DevConsole {
+            input: "give gold 5".to_owned(),
+            ..Default::default()
+        };
+        submit(&mut console, &mut session);
+        assert_eq!(session.next_sequence, 0);
+        let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            log,
+            [
+                "> give gold 5",
+                "'gold' is not a resource.",
+                "Usage: give <food|wood|stone|all> <amount>"
+            ]
+        );
+        assert_eq!(console.log[1].color, palette::DANGER);
+
+        // A blank line is ignored.
+        console.input = "   ".to_owned();
+        submit(&mut console, &mut session);
+        assert_eq!(console.log.len(), 3);
+        assert_eq!(console.history, ["give gold 5"]);
+    }
+
+    #[test]
+    fn arrow_keys_recall_earlier_commands() {
+        let mut session = SimSession::default();
+        let mut console = DevConsole::default();
+        for line in ["give food 1", "give wood 2", "give wood 2"] {
+            console.input = line.to_owned();
+            submit(&mut console, &mut session);
+        }
+        // The same command twice in a row is kept once.
+        assert_eq!(console.history, ["give food 1", "give wood 2"]);
+
+        console.recall(-1);
+        assert_eq!(console.input, "give wood 2");
+        console.recall(-1);
+        assert_eq!(console.input, "give food 1");
+        // The oldest is as far back as it goes.
+        console.recall(-1);
+        assert_eq!(console.input, "give food 1");
+        console.recall(1);
+        assert_eq!(console.input, "give wood 2");
+        // Past the newest: an empty line again.
+        console.recall(1);
+        assert_eq!(console.input, "");
+        console.recall(1);
+        assert_eq!(console.input, "");
+    }
+
+    #[test]
+    fn the_log_keeps_only_recent_lines() {
+        let mut console = DevConsole::default();
+        for n in 0..LOG_LINES + 3 {
+            console.print(format!("line {n}"), palette::PARCHMENT);
+        }
+        assert_eq!(console.log.len(), LOG_LINES);
+        assert_eq!(console.log[0].text, "line 3");
+    }
+}

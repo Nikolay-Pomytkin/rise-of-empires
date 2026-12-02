@@ -138,7 +138,7 @@ pub fn ui_resources_panel(
 
 const PANEL_WIDTH: f32 = 172.0;
 
-fn resource_name(resource: ResourceType) -> &'static str {
+pub(super) fn resource_name(resource: ResourceType) -> &'static str {
     match resource {
         ResourceType::Food => "Food",
         ResourceType::Wood => "Wood",

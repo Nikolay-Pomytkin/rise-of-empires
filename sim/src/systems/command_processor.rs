@@ -329,6 +329,12 @@ pub fn process_commands(
                 }
             }
 
+            GameCommand::GrantResources { resources } => {
+                if let Some(state) = sim_world.get_player_mut(player) {
+                    state.add_resources(&resources);
+                }
+            }
+
             GameCommand::CancelProduction {
                 building,
                 queue_index,

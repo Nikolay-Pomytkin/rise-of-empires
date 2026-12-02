@@ -86,7 +86,8 @@ impl PlayerState {
         self.resources.subtract(cost)
     }
 
-    /// Add resources regardless of storage, as for a refund.
+    /// Add resources regardless of storage, as for a refund or a
+    /// developer's grant.
     pub fn add_resources(&mut self, amount: &ResourceBundle) {
         self.resources.add(amount);
     }

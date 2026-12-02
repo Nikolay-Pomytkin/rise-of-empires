@@ -975,6 +975,42 @@ fn refunds_are_not_limited_by_storage() {
 }
 
 #[test]
+fn a_grant_adds_to_the_stock_of_the_player_who_asked() {
+    let mut runtime = SimRuntime::init(20, 12345);
+    runtime.bootstrap_skirmish();
+    step(&mut runtime, 1);
+    let stock = |runtime: &SimRuntime, player: PlayerId| {
+        let players = &snapshot(runtime).players;
+        players.iter().find(|p| p.id == player).unwrap().resources
+    };
+    let before = stock(&runtime, ME);
+    let other = stock(&runtime, PlayerId::PLAYER_2);
+
+    // Well past the 500 a town center stores.
+    let grant = ResourceBundle::new(1000, 0, 250);
+    runtime.enqueue_commands(vec![command(
+        2,
+        0,
+        GameCommand::GrantResources { resources: grant },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(stock(&runtime, ME), before + grant);
+    assert_eq!(stock(&runtime, PlayerId::PLAYER_2), other);
+
+    // A stock stops at the largest number it can hold.
+    let everything = ResourceBundle::new(u32::MAX, u32::MAX, u32::MAX);
+    runtime.enqueue_commands(vec![command(
+        3,
+        1,
+        GameCommand::GrantResources {
+            resources: everything,
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(stock(&runtime, ME), everything);
+}
+
+#[test]
 fn farms_go_on_half_tiles_and_may_straddle_the_city_line() {
     let (mut runtime, layout) = rich_runtime(12345);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();

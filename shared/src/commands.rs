@@ -4,7 +4,7 @@
 //! Each command is stamped with a tick number and player ID for
 //! deterministic replay and lockstep networking.
 
-use crate::{EntityId, PlayerId, TechId};
+use crate::{EntityId, PlayerId, ResourceBundle, TechId};
 use serde::{Deserialize, Serialize};
 
 /// Types of units that can be produced
@@ -97,6 +97,11 @@ pub enum GameCommand {
 
     /// Stop current action for entities
     Stop { entities: Vec<EntityId> },
+
+    /// A developer cheat: add `resources` to the issuing player's stock,
+    /// past the storage limit. The client's developer console sends it;
+    /// computer opponents never do.
+    GrantResources { resources: ResourceBundle },
 }
 
 /// A command stamped with tick and player information for determinism

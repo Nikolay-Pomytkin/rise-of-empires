@@ -116,6 +116,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
 - **F3**: show or hide the debug readout
+- **~**: open or close the developer console (Esc also closes it). `give <food|wood|stone|all> <amount>` adds to your stock, past the storage limit; `help` lists the commands, and the up and down arrows recall earlier ones. While it is open the keyboard types into it, so hotkeys and camera keys wait
 
 **Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings. **Play Game** lets you choose your empire, leader, colour (eight to pick from; computer players take the others), map, opponents and difficulty; the match settings screen scrolls on small windows.
 
