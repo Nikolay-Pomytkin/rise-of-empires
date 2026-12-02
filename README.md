@@ -94,7 +94,7 @@ Citizens build everything and work in what they build:
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
-- **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). The card offers each line's next level; locked levels say what they need.
+- **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). Its card is a table, a row per line and a column per level, showing everything: what is done, under way, ready, short of resources, or locked (hover a cell for what it needs).
   - **Military:** the population cap rises by 10, 15 and 20, and units train faster.
   - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
   - **Commerce:** store 200, 300 and 500 more of each resource.
@@ -130,7 +130,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
+**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each bottom panel (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
 ### Headless simulation
 
