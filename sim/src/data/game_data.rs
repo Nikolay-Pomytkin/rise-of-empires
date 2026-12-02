@@ -73,16 +73,7 @@ impl PlayerModifiers {
         researched_techs: &[String],
         tech_tree: &TechTree,
     ) {
-        let mods = self.get_mut(player_id);
-        *mods = Modifiers::default();
-
-        for tech_id in researched_techs {
-            if let Some(tech) = tech_tree.get_tech(tech_id) {
-                for effect in &tech.effects {
-                    mods.apply_effect(effect);
-                }
-            }
-        }
+        *self.get_mut(player_id) = Modifiers::from_techs(researched_techs, tech_tree);
     }
 }
 
@@ -99,12 +90,49 @@ pub struct Modifiers {
     pub unit_hp_bonus: i32,
     /// Unit attack bonus (flat)
     pub unit_attack_bonus: i32,
+    /// Extra boost from each city building that boosts a resource (percent).
+    pub boost_bonus: HashMap<ResourceType, u32>,
+    /// Cities (town centers) allowed beyond [`shared::BASE_CITY_LIMIT`].
+    pub city_limit_bonus: u32,
+    /// Tiles every border reaches beyond [`shared::BORDER_RADIUS`].
+    pub border_bonus: u32,
+    /// Extra storage for each resource.
+    pub storage_bonus: u32,
+    /// Discount on research cost and time (percent, uncapped here; see
+    /// [`TechTree::research_discount`]).
+    pub research_discount: u32,
 }
 
 impl Modifiers {
     /// Create default modifiers (no bonuses)
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The modifiers of a player who has researched `researched`.
+    pub fn from_techs(researched: &[String], tech_tree: &TechTree) -> Self {
+        let mut mods = Self::default();
+        for tech in researched.iter().filter_map(|id| tech_tree.get_tech(id)) {
+            for effect in &tech.effects {
+                mods.apply_effect(effect);
+            }
+        }
+        mods
+    }
+
+    /// How many cities (town centers) the player may have.
+    pub fn city_limit(&self) -> u32 {
+        shared::BASE_CITY_LIMIT + self.city_limit_bonus
+    }
+
+    /// How far each of the player's town centers claims land, in tiles.
+    pub fn border_radius(&self) -> f32 {
+        shared::BORDER_RADIUS + self.border_bonus as f32
+    }
+
+    /// The extra boost from a city building that boosts `resource`.
+    pub fn boost_bonus(&self, resource: ResourceType) -> u32 {
+        self.boost_bonus.get(&resource).copied().unwrap_or(0)
     }
 
     /// Apply a tech effect to these modifiers
@@ -125,6 +153,15 @@ impl Modifiers {
             TechEffect::UnitAttackBonus { amount } => {
                 self.unit_attack_bonus += amount;
             }
+            TechEffect::BoostBonus { resource, percent } => {
+                *self.boost_bonus.entry(*resource).or_insert(0) += percent;
+            }
+            TechEffect::CityLimitBonus { amount } => self.city_limit_bonus += amount,
+            TechEffect::BorderBonus { tiles } => self.border_bonus += tiles,
+            TechEffect::StorageBonus { amount } => self.storage_bonus += amount,
+            TechEffect::ResearchDiscount { percent } => self.research_discount += percent,
+            // Raises the cap once, when researched (`production_system`).
+            TechEffect::PopulationCapBonus { .. } => {}
             TechEffect::UnlockUnit { .. } | TechEffect::UnlockBuilding { .. } => {
                 // Handled elsewhere (unlock tracking)
             }
@@ -154,8 +191,9 @@ mod tests {
             assert!(data.building_defs.for_type(building_type).is_some());
         }
         assert!(data.tech_tree.get_age("dark_age").is_some());
-        assert!(data.tech_tree.get_tech("irrigation").is_some());
-        // Every tech's prerequisites and age exist.
+        assert!(data.tech_tree.get_tech("science_1").is_some());
+        // Every tech's prerequisites and age exist, and it is researched at
+        // a building that researches.
         for tech in &data.tech_tree.techs {
             for required in &tech.requires {
                 assert!(data.tech_tree.get_tech(required).is_some(), "{required}");
@@ -163,6 +201,62 @@ mod tests {
             if let Some(age) = &tech.required_age {
                 assert!(data.tech_tree.get_age(age).is_some(), "{age}");
             }
+            let at = data.building_defs.for_type(tech.researched_at);
+            assert!(at.is_some_and(|def| def.researches), "{}", tech.id);
         }
+        for age in &data.tech_tree.ages {
+            let at = data.building_defs.for_type(age.researched_at);
+            assert!(at.is_some_and(|def| def.researches), "{}", age.id);
+        }
+    }
+
+    #[test]
+    fn each_line_is_a_ladder_at_one_building() {
+        let tree = GameData::embedded().tech_tree;
+        let mut lines: Vec<&str> = tree
+            .techs
+            .iter()
+            .filter_map(|t| t.line.as_deref())
+            .collect();
+        lines.dedup();
+        for line in lines {
+            let levels: Vec<_> = tree
+                .techs
+                .iter()
+                .filter(|t| t.line.as_deref() == Some(line))
+                .collect();
+            assert!(levels.len() >= 2, "{line}");
+            assert!(levels[0].requires.is_empty(), "{line}");
+            for pair in levels.windows(2) {
+                assert_eq!(pair[1].requires, [pair[0].id.clone()], "{line}");
+                assert_eq!(pair[1].researched_at, pair[0].researched_at, "{line}");
+            }
+        }
+        // Each city building has upgrades to research, and the library
+        // has its four lines.
+        for building in [
+            shared::BuildingType::Granary,
+            shared::BuildingType::LumberMill,
+            shared::BuildingType::Smelter,
+        ] {
+            assert_eq!(tree.offered_at(building, &[]).len(), 1, "{building:?}");
+        }
+        let library = tree.offered_at(shared::BuildingType::Library, &[]);
+        let lines: Vec<_> = library.iter().filter_map(|t| t.line.as_deref()).collect();
+        assert_eq!(lines, ["military", "civic", "commerce", "science"]);
+    }
+
+    #[test]
+    fn modifiers_add_up_what_was_researched() {
+        let tree = GameData::embedded().tech_tree;
+        let done: Vec<String> = ["civic_1", "civic_2", "commerce_1", "granary_1", "granary_2"]
+            .map(String::from)
+            .into();
+        let mods = Modifiers::from_techs(&done, &tree);
+        assert_eq!(mods.city_limit(), shared::BASE_CITY_LIMIT + 2);
+        assert_eq!(mods.border_radius(), shared::BORDER_RADIUS + 4.0);
+        assert_eq!(mods.storage_bonus, 200);
+        assert_eq!(mods.boost_bonus(ResourceType::Food), 75);
+        assert_eq!(mods.boost_bonus(ResourceType::Wood), 0);
     }
 }

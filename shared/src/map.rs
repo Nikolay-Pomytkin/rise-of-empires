@@ -9,6 +9,30 @@ use serde::{Deserialize, Serialize};
 
 use crate::hash::StateHasher;
 
+/// Where a unit may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Domain {
+    /// Dry land only.
+    #[default]
+    Land,
+    /// Land, and water too, rowing a little boat: a land unit whose owner
+    /// has a dockyard.
+    Amphibious,
+    /// Water only: ships and fishing boats.
+    Sea,
+}
+
+impl Domain {
+    /// Whether a unit of this domain may be at grid position (x, z).
+    pub fn allows(self, map: &GameMap, x: f32, z: f32) -> bool {
+        match self {
+            Domain::Land => map.is_land(x, z),
+            Domain::Amphibious => map.on_map(x, z),
+            Domain::Sea => map.on_map(x, z) && !map.is_land(x, z),
+        }
+    }
+}
+
 /// What a tile is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -79,15 +103,20 @@ const CHANNEL: f32 = 14.0;
 /// Ocean kept clear along the map edge, in tiles.
 const EDGE_OCEAN: f32 = 14.0;
 /// Every start position has dry land at least this far around it, in tiles.
-const START_CLEARANCE: f32 = 20.0;
+const START_CLEARANCE: f32 = 14.0;
 /// Starts are kept at least this far apart, in tiles, so two bases never
 /// share their cleared land. (Every layout guarantees it; tests check.)
-const START_SPACING: f32 = 2.0 * START_CLEARANCE + 10.0;
+const START_SPACING: f32 = 50.0;
 /// A start has natural dry land (before any clearing) at least this far
 /// around it, so it is never by the coast, a lake or the map's edge.
-const START_ROOM: f32 = 24.0;
-/// Random spots tried for each start before falling back to its middle.
-const START_TRIES: usize = 24;
+const START_ROOM: f32 = 14.0;
+/// How far a start's coast is, in tiles, along one of the compass
+/// directions: just past its dry land and well inside its borders
+/// ([`crate::BORDER_RADIUS`]), so a dockyard fits there from the start.
+const COAST_REACH: [f32; 2] = [15.0, 16.0];
+/// Random spots tried for each start before settling for one inland, and
+/// then for its middle.
+const START_TRIES: usize = 48;
 
 /// Unit vectors for the eight compass directions, written out so no
 /// platform's trigonometry can change a map.
@@ -113,15 +142,51 @@ fn roomy(land: &impl Fn(f32, f32) -> bool, x: f32, z: f32) -> bool {
         })
 }
 
+/// Whether `land` has water [`COAST_REACH`] from (x, z) along one of the
+/// compass directions: a shore within reach of a start's borders.
+fn coastal(land: &impl Fn(f32, f32) -> bool, x: f32, z: f32) -> bool {
+    COMPASS.iter().any(|&(dx, dz)| {
+        COAST_REACH
+            .iter()
+            .any(|&reach| !land(x + dx * reach, z + dz * reach))
+    })
+}
+
+/// `land` on whole tiles, the way the finished map is sampled
+/// ([`GameMap::is_land`]).
+fn tile_land(land: &impl Fn(f32, f32) -> bool, x: f32, z: f32) -> bool {
+    land((x + 0.5).floor(), (z + 0.5).floor())
+}
+
+/// A spot [`COAST_REACH`] inland from the first water found walking from
+/// `from` along compass direction `direction` (at most `reach` tiles).
+fn back_from_shore(
+    rng: &mut Rng,
+    land: &impl Fn(f32, f32) -> bool,
+    from: (f32, f32),
+    direction: usize,
+    reach: f32,
+) -> (f32, f32) {
+    let (dx, dz) = COMPASS[direction % COMPASS.len()];
+    let back = COAST_REACH[(rng.next() % COAST_REACH.len() as u64) as usize];
+    let mut step = 0.0;
+    while step < reach && tile_land(land, from.0 + dx * step, from.1 + dz * step) {
+        step += 1.0;
+    }
+    (from.0 + dx * (step - back), from.1 + dz * (step - back))
+}
+
 /// A start near `middle`: the first of [`START_TRIES`] random spots from
-/// `pick` that is [`roomy`] and [`START_SPACING`] from every start in
-/// `taken`, or `middle` itself if none is.
+/// `by_shore` that is [`roomy`], [`coastal`] and [`START_SPACING`] from
+/// every start in `taken`; failing that, the first from `inland` that is
+/// roomy and apart; failing that, `middle` itself.
 fn random_start(
     rng: &mut Rng,
     middle: (f32, f32),
     taken: &[(f32, f32)],
     land: &impl Fn(f32, f32) -> bool,
-    mut pick: impl FnMut(&mut Rng) -> (f32, f32),
+    mut by_shore: impl FnMut(&mut Rng) -> (f32, f32),
+    mut inland: impl FnMut(&mut Rng) -> (f32, f32),
 ) -> (f32, f32) {
     let apart = |(x, z): (f32, f32)| {
         taken.iter().all(|&(tx, tz)| {
@@ -129,10 +194,18 @@ fn random_start(
             (dx * dx + dz * dz).sqrt() >= START_SPACING
         })
     };
+    let tiles = |x: f32, z: f32| tile_land(land, x, z);
     for _ in 0..START_TRIES {
-        let (x, z) = pick(rng);
+        let (x, z) = by_shore(rng);
         let spot = (x.floor(), z.floor());
-        if roomy(land, spot.0, spot.1) && apart(spot) {
+        if roomy(&tiles, spot.0, spot.1) && coastal(&tiles, spot.0, spot.1) && apart(spot) {
+            return spot;
+        }
+    }
+    for _ in 0..START_TRIES {
+        let (x, z) = inland(rng);
+        let spot = (x.floor(), z.floor());
+        if roomy(&tiles, spot.0, spot.1) && apart(spot) {
             return spot;
         }
     }
@@ -227,12 +300,34 @@ impl GameMap {
         self.terrain((x + 0.5).floor() as i32, (z + 0.5).floor() as i32) == Terrain::Land
     }
 
+    /// Whether grid position (x, z) is on the map (land or water).
+    pub fn on_map(&self, x: f32, z: f32) -> bool {
+        if !x.is_finite() || !z.is_finite() {
+            return false;
+        }
+        let (tx, tz) = ((x + 0.5).floor(), (z + 0.5).floor());
+        let half = self.half as f32;
+        tx.abs() <= half && tz.abs() <= half
+    }
+
     /// The centre of the land tile nearest (x, z), searching outward one
     /// ring of tiles at a time up to `max_rings`. Returns (x, z) unchanged if
     /// it is already on land. Ties go to the first tile found, so the answer
     /// is the same everywhere.
     pub fn nearest_land(&self, x: f32, z: f32, max_rings: i32) -> Option<(f32, f32)> {
-        if self.is_land(x, z) {
+        self.nearest_for(Domain::Land, x, z, max_rings)
+    }
+
+    /// Like [`Self::nearest_land`], for wherever a unit of `domain` may be:
+    /// the nearest water for a ship.
+    pub fn nearest_for(
+        &self,
+        domain: Domain,
+        x: f32,
+        z: f32,
+        max_rings: i32,
+    ) -> Option<(f32, f32)> {
+        if domain.allows(self, x, z) {
             return Some((x, z));
         }
         if !x.is_finite() || !z.is_finite() {
@@ -246,7 +341,7 @@ impl GameMap {
                     if dx.abs().max(dz.abs()) != ring {
                         continue;
                     }
-                    if self.terrain(cx + dx, cz + dz) != Terrain::Land {
+                    if !domain.allows(self, (cx + dx) as f32, (cz + dz) as f32) {
                         continue;
                     }
                     let d = dx * dx + dz * dz;
@@ -362,18 +457,32 @@ fn islands(seed: u64, half: i32, players: usize) -> (Vec<Terrain>, Vec<(f32, f32
     }
     let noise_seed = rng.next() as u32;
 
-    // Each player somewhere in the middle of their island, never by its
-    // coast.
+    // Each player somewhere on their island, a little way in from its
+    // shore in some direction, never right by it.
     let land = |x: f32, z: f32| continent_tile(&placed, &[], x, z, h, noise_seed) == Terrain::Land;
     let mut starts: Vec<(f32, f32)> = Vec::with_capacity(placed.len());
     for island in &placed {
         let wander = island.radius * 0.45;
-        let start = random_start(&mut rng, (island.x, island.z), &starts, &land, |rng| {
-            (
-                island.x + rng.range(-wander, wander),
-                island.z + rng.range(-wander, wander),
-            )
-        });
+        let start = random_start(
+            &mut rng,
+            (island.x, island.z),
+            &starts,
+            &land,
+            |rng| {
+                let from = (
+                    island.x + rng.range(-wander, wander) * 0.5,
+                    island.z + rng.range(-wander, wander) * 0.5,
+                );
+                let direction = (rng.next() % COMPASS.len() as u64) as usize;
+                back_from_shore(rng, &land, from, direction, island.radius * 2.0)
+            },
+            |rng| {
+                (
+                    island.x + rng.range(-wander, wander),
+                    island.z + rng.range(-wander, wander),
+                )
+            },
+        );
         starts.push(start);
     }
 
@@ -458,14 +567,37 @@ fn split(seed: u64, half: i32, players: usize, split: Split) -> (Vec<Terrain>, V
         let across = if side == 0 { -across } else { across };
         let (x, z) = split.unrotate(across, along);
         let middle = (x.floor(), z.floor());
-        // Anywhere in the middle of its share, nearer or further from the
-        // channel.
-        let start = random_start(&mut rng, middle, &starts, &land, |rng| {
-            split.unrotate(
-                across + rng.range(-0.25, 0.25) * across.abs(),
-                along + rng.range(-0.35, 0.35) * slot,
-            )
-        });
+        // Somewhere along its share, a little way back from the channel's
+        // shore (or, failing that, anywhere in the middle of its share).
+        let toward_channel = {
+            let (x0, z0) = split.unrotate(0.0, 0.0);
+            let (x1, z1) = split.unrotate(if side == 0 { 1.0 } else { -1.0 }, 0.0);
+            // The across axis is a grid diagonal: one of the compass points.
+            let (dx, dz) = (x1 - x0, z1 - z0);
+            COMPASS
+                .iter()
+                .position(|&(cx, cz)| (cx - dx).abs() < 0.01 && (cz - dz).abs() < 0.01)
+                .unwrap_or(0)
+        };
+        let start = random_start(
+            &mut rng,
+            middle,
+            &starts,
+            &land,
+            |rng| {
+                let from = split.unrotate(
+                    across + rng.range(-0.25, 0.25) * across.abs(),
+                    along + rng.range(-0.35, 0.35) * slot,
+                );
+                back_from_shore(rng, &land, from, toward_channel, corner)
+            },
+            |rng| {
+                split.unrotate(
+                    across + rng.range(-0.25, 0.25) * across.abs(),
+                    along + rng.range(-0.35, 0.35) * slot,
+                )
+            },
+        );
         starts.push(start);
     }
 
@@ -802,7 +934,7 @@ mod tests {
                     let starts = map.starts();
                     assert_eq!(starts.len(), players, "{kind:?}, seed {seed}");
                     for (i, (x, z)) in starts.iter().enumerate() {
-                        for (dx, dz) in [(0.0, 0.0), (14.0, 8.0), (-12.0, 8.0), (-12.0, -8.0)] {
+                        for (dx, dz) in [(0.0, 0.0), (11.0, 6.0), (-10.0, 6.0), (-10.0, -6.0)] {
                             assert!(
                                 map.is_land(x + dx, z + dz),
                                 "{kind:?}, seed {seed}, {players} players: start {i} + ({dx}, {dz})"
@@ -842,6 +974,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_start_has_a_shore_within_reach_of_its_borders() {
+        for kind in MapKind::CHOICES {
+            for seed in [1, 7, 99, 2024, 12345, 987_654_321] {
+                for players in 2..=MAX_STARTS {
+                    let map = GameMap::generate_for_players(kind, seed, HALF, players);
+                    for (i, &(x, z)) in map.starts().iter().enumerate() {
+                        let land = |x: f32, z: f32| map.is_land(x, z);
+                        assert!(
+                            coastal(&land, x, z),
+                            "{kind:?}, seed {seed}, {players} players: start {i} at ({x}, {z})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn domains_go_where_they_may() {
+        let map = GameMap::generate(MapKind::Islands, 3, HALF);
+        let (sx, sz) = map.starts()[0];
+        let sea = map.nearest_for(Domain::Sea, sx, sz, 40).unwrap();
+        assert!(!map.is_land(sea.0, sea.1));
+        assert!(Domain::Sea.allows(&map, sea.0, sea.1));
+        assert!(!Domain::Land.allows(&map, sea.0, sea.1));
+        assert!(Domain::Amphibious.allows(&map, sea.0, sea.1));
+        assert!(Domain::Amphibious.allows(&map, sx, sz));
+        assert!(!Domain::Sea.allows(&map, sx, sz));
+        // Off the map is nowhere.
+        let off = HALF as f32 + 3.0;
+        assert!(!Domain::Sea.allows(&map, off, 0.0));
+        assert!(!Domain::Amphibious.allows(&map, off, 0.0));
     }
 
     #[test]

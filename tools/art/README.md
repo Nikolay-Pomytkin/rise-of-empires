@@ -42,12 +42,14 @@ Raw renders go to `target/art/` (ignored by git). The outputs that ship are comm
 | Camera | orthographic, pitch 60°, yaw −45° | `kit.CAM_ROT` |
 | Axes | Blender X = sim x, Blender Y = sim z, Z = up, 1 unit = 1 tile | |
 | Texture density | 3 texture px per world px (crisp at full zoom-in) | `render_all.DENSITY` |
+| Largest sheet | 2048 px a side (WebGL2's guaranteed texture size); a unit whose sheets would be bigger (the warship) is resampled to fit and gets its own lower `density` in `art.roe` | `post.MAX_SHEET` |
 | Portraits | 192 px square | `render_all.PORTRAIT_PX` |
 | Terrain | 120 texels per tile, repeating every 12 tiles | `post.TEXELS_PER_TILE` |
 | Lighting | warm key sun, cool sky fill, screen-space ambient occlusion and bounce | `kit.reset_scene` |
 | Supersampling | rendered at 2× then filtered down | `render_all.SUPERSAMPLE` |
 | Facing | 8 directions, 0 = +x, counter-clockwise | `Citizen.face`, `presentation::direction_index` |
 | Team colours | any: a `team` layer tinted at runtime (eight to choose from) | `post.team_layer`, `render::TEAM_RGB` |
+| Water line | Z = 0; boats are modelled above it, and a holdout disc hides what dips below (oar blades, a sinking net) | `models.water_cut`, `kit.holdout` |
 
 Materials from `kit.paint` carry a fine bump, and `kit.box` bevels its edges a little so they catch the light. Building helpers (tiled roofs, masonry, windows, doors, props) live in `kit.py` and the Buildings section of `models.py`.
 
@@ -77,6 +79,10 @@ The models in `blender/models.py` are procedural placeholders built from primiti
 2. Add it to `STATIC` in `render_all.py` with world bounds that contain it, and to `ASSETS_CFG` in `post.py` (output folder, paint-filter radius, shadow size, ground radius).
 3. Map the entity type to its sprite name in `client/src/render/art.rs` (`ArtAssets::for_entity`).
 4. For a HUD portrait, add it to `PORTRAITS` in `render_all.py` (look-at target, framed size, camera elevation) and map it in `ArtAssets::portrait`.
+
+Animated units other than citizens (boats) go in `UNITS` in `render_all.py` (rig, animations, bounds, scale) and `UNIT_CFG` in `post.py`; they get the citizen's sheet layout and are listed under `units` in `art.roe`. A rig needs a `root` empty, `face(direction)` and `pose(anim, t)`. Re-render only them with `-- target/art/raw units`. Scholars have only portraits: they stay inside their university, so nothing draws them on the map.
+
+The dockyard stands with water along one side, so it is built with the water toward +X and rendered turned four ways (`DOCK_TURNS`), named by where the water is: `dockyard_px`, `_pz` (Blender +Y), `_nx`, `_nz`, each with the culture suffix after it. Every side of it can face the camera, so it carries detail all round. Ground and water are left to the game: only the land part gets a dirt patch, and piles stop at the water line.
 
 New leaders need an entry in `LEADERS` in `blender/leaders.py`. `cargo test -p client` fails if any leader in the empire data has no portrait. Re-render just the leaders with `-- target/art/raw leaders`.
 
