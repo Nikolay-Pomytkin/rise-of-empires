@@ -122,7 +122,7 @@ Citizens build everything and work in what they build:
 - **Empires panel** (top right): every empire's score. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The fog's edges fade over a few tiles, following the circles of sight and your borders. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building
 - **Drag**: box select
