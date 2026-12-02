@@ -44,6 +44,7 @@
         "lumber_mill_asian": (path: "sprites/buildings/lumber_mill_asian_{layer}.png", size: (262, 212), anchor: (130.80, 67.40), footprint: 226.3),
         "smelter_asian": (path: "sprites/buildings/smelter_asian_{layer}.png", size: (262, 226), anchor: (130.80, 67.40), footprint: 226.3),
         "selection_ring": (path: "sprites/ui/selection_ring.png", size: (128, 64), anchor: (64.00, 32.00), footprint: 128.0),
+        "selection_square": (path: "sprites/ui/selection_square.png", size: (128, 64), anchor: (64.00, 32.00), footprint: 128.0),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
