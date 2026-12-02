@@ -10,14 +10,14 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use shared::{GameCommand, ResourceBundle, ResourceType};
 
-use super::hud_bar::left_well;
+use super::hud_bar::bar_layout;
 use super::theme::{self, palette};
 use crate::session::SimSession;
 use crate::settings::Settings;
 
-/// The console is as wide as the command panel below it. On a small window
-/// it is no narrower than this, wide enough for most lines not to wrap, and
-/// covers a corner of the minimap instead.
+/// The console is as wide as the bottom bar's command section below it. On a
+/// small window it is no narrower than this, wide enough for most lines not
+/// to wrap, and reaches over the minimap instead.
 const MIN_WIDTH: f32 = 420.0;
 /// The log shows this many lines; older ones are dropped.
 const LOG_LINES: usize = 8;
@@ -234,11 +234,12 @@ pub fn ui_console(
     });
 
     let console = &mut *console;
-    // Above the command panel and as wide, which keeps it clear of the
-    // minimap.
-    let below = left_well(ctx, &settings);
+    // Above the bottom bar's command section and as wide, clear of the
+    // clock tab on the bar's edge.
+    let layout = bar_layout(ctx.screen_rect(), &settings);
+    let below = layout.commands;
     egui::Area::new(egui::Id::new("dev_console"))
-        .fixed_pos(egui::pos2(below.left(), below.top() - 8.0))
+        .fixed_pos(egui::pos2(below.left() + 8.0, layout.tab.top() - 8.0))
         .pivot(egui::Align2::LEFT_BOTTOM)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
