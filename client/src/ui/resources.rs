@@ -124,7 +124,7 @@ pub fn ui_resources_panel(
                     if at_cap {
                         ui.label(
                             egui::RichText::new(
-                                "Population cap reached. Build a Town Center to raise it.",
+                                "Population cap reached. Advance to the next age to raise it.",
                             )
                             .color(palette::DANGER)
                             .size(12.0),

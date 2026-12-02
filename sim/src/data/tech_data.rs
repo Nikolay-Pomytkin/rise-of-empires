@@ -69,6 +69,9 @@ pub struct AgeDef {
     pub advance_time_ticks: u32,
     /// Required age (previous age)
     pub requires: Option<String>,
+    /// A player's population cap in this age.
+    #[serde(default)]
+    pub population_cap: u32,
 }
 
 /// Complete tech tree definition
@@ -145,6 +148,7 @@ impl Default for TechTree {
                     cost: TechCost::default(),
                     advance_time_ticks: 0,
                     requires: None,
+                    population_cap: 30,
                 },
                 AgeDef {
                     id: "feudal_age".to_string(),
@@ -157,6 +161,7 @@ impl Default for TechTree {
                     },
                     advance_time_ticks: 260, // 13 seconds at 20 Hz
                     requires: Some("dark_age".to_string()),
+                    population_cap: 60,
                 },
             ],
             techs: vec![

@@ -79,7 +79,9 @@ Matches are played on a generated 513 × 513 tile map, chosen on the match setti
 - **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
 - **North–South**: the same, split by a channel running across the screen.
 
-The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Units walk on land only and find their way around buildings, trees, mountains and lakes (they cross farms). There are no boats yet: a unit ordered across the sea walks to the nearest shore and stops.
+The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start and with dry land 24 tiles all round, so never by a coast, lake or the map's edge.
+
+Units walk on land only and find their way around buildings, trees, mountains and lakes (they cross farms). There are no boats yet: a unit ordered across the sea walks to the nearest shore and stops.
 
 ### Economy
 
@@ -93,6 +95,7 @@ Citizens build everything and work in what they build:
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
 - **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
+- **Population cap:** 30 in the first age, and 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`).
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
 - **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
@@ -164,7 +167,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. It uses no randomness.
 
-Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of; a hard opponent builds more town centers to raise its population cap, before anything else once it runs out of room. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of; a hard opponent founds more cities (up to three town centers) once its army is at strength. No level gets free resources.
 
 ## Adding content
 

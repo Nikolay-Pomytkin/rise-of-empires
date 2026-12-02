@@ -35,7 +35,8 @@ pub struct AiProfile {
     pub citizens: u32,
     /// Soldiers it trains up to.
     pub soldiers: u32,
-    /// Whether it builds another town center when it runs out of population.
+    /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers) once
+    /// its army is at strength.
     pub expands: bool,
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
@@ -119,6 +120,9 @@ impl AiPlayers {
             .map(|(id, c)| (*id, c.difficulty as u8, c.next_sequence))
     }
 }
+
+/// Most town centers an expanding computer player builds.
+pub const MAX_TOWNS: usize = 3;
 
 /// Citizens put on each resource, as shares of the workforce. Food pays for
 /// every unit, wood for every building, stone for the larger buildings.
@@ -769,8 +773,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Spend on at most one more thing: citizens first, then a barracks once
-    /// the economy is staffed, then (for profiles that expand) another town
-    /// center if population has run out, then soldiers.
+    /// the economy is staffed, then soldiers, then (for profiles that
+    /// expand) another city once the army is at strength.
     ///
     /// Profiles that improve their cities fit a granary, lumber mill and
     /// smelter around that: the one for the resource they are short of
@@ -793,25 +797,24 @@ impl<'a> Turn<'a> {
             return;
         }
         let soldiers = self.profile.soldiers;
-        let wants_more = self.count_units(UnitType::Soldier) < soldiers;
-        let growing = self
-            .own_buildings()
-            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        if self.profile.expands
-            && wants_more
-            && !growing
-            && self.committed_population() >= self.state.population_cap
-        {
-            // Out of room: nothing else gets trained until a town center
-            // stands, so whether or not it can be paid for yet, the
-            // resources are spoken for.
-            self.construct(BuildingType::TownCenter);
-            return;
-        }
         if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
             return;
         }
         if self.train(UnitType::Soldier, soldiers) {
+            return;
+        }
+        let at_strength = self.count_units(UnitType::Soldier) >= soldiers;
+        let towns = self
+            .own_buildings()
+            .filter(|b| b.building_type == BuildingType::TownCenter)
+            .count();
+        let growing = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
+        if self.profile.expands && at_strength && !growing && towns < MAX_TOWNS {
+            // Another city, for land and room to build. Whether or not it
+            // can be paid for yet, the resources are spoken for.
+            self.construct(BuildingType::TownCenter);
             return;
         }
         if self.profile.improves {
@@ -1528,21 +1531,27 @@ mod tests {
     }
 
     #[test]
-    fn only_hard_expands_when_out_of_population() {
-        let expands = |difficulty: AiDifficulty| {
+    fn only_hard_founds_more_cities_once_its_army_is_ready() {
+        let expands = |difficulty: AiDifficulty, towns: usize| {
             let (mut table, ..) = garrisoned(difficulty);
-            // The city already has its improvements.
+            // The city already has its improvements and the army is full.
             table.building(BuildingType::Granary, (3.0, -6.0), false);
             table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
-            while table.state.population < 10 {
+            table.building(BuildingType::Smelter, (-3.0, 6.0), false);
+            for _ in 0..AiProfile::for_difficulty(difficulty).soldiers {
                 table.unit(UnitType::Soldier, None);
+            }
+            for i in 1..towns {
+                table.building(BuildingType::TownCenter, (40.0 * i as f32, 0.0), false);
             }
             table.resources(1000, 1000, 1000);
             let commands = table.decide(difficulty);
             laid(&table, &commands).contains(&BuildingType::TownCenter)
         };
-        assert!(expands(AiDifficulty::Hard));
-        assert!(!expands(AiDifficulty::Medium));
+        assert!(expands(AiDifficulty::Hard, 1));
+        assert!(!expands(AiDifficulty::Medium, 1));
+        // Up to its limit, and no further.
+        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS));
     }
 
     #[test]

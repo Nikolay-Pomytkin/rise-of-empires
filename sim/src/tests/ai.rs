@@ -63,7 +63,8 @@ fn every_player_starts_with_the_same_base_at_their_own_start() {
         );
         let state = player(&snapshot, id);
         assert_eq!(state.population, 3);
-        assert_eq!(state.population_cap, 10);
+        // The starting age's cap.
+        assert_eq!(state.population_cap, 30);
 
         // Borders from the first tick, with a forest and stone inside them.
         assert_eq!(runtime.territory().owner_at(sx, sz), Some(id));
@@ -235,11 +236,14 @@ fn harder_opponents_get_further() {
 #[test]
 fn hard_opponents_expand_past_the_first_town_center() {
     let mut runtime = start(1, AiDifficulty::Hard);
-    let snapshot = run(&mut runtime, 12000);
+    // Fifteen minutes: the army is at strength after about ten, then a
+    // second city goes up.
+    let snapshot = run(&mut runtime, 18000);
     let me = PlayerId(2);
     assert!(count(&snapshot, me, TOWN_CENTER) >= 2);
     let state = player(&snapshot, me);
-    assert!(state.population_cap >= 15, "cap {}", state.population_cap);
+    // Town centers found cities; the cap comes from the age.
+    assert_eq!(state.population_cap, 30);
     assert!(state.population > 10, "population {}", state.population);
 }
 
