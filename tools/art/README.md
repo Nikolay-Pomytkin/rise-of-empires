@@ -41,15 +41,10 @@ Raw renders go to `target/art/` (ignored by git). The outputs that ship are comm
 | Grid step on screen | 64 × 32 world px (2:1) | `client/src/iso.rs`, `kit.TILE_W/H` |
 | Camera | orthographic, pitch 60°, yaw −45° | `kit.CAM_ROT` |
 | Axes | Blender X = sim x, Blender Y = sim z, Z = up, 1 unit = 1 tile | |
-| Texture density | 3 texture px per world px (crisp at full zoom-in) | `render_all.DENSITY` |
-| Portraits | 192 px square | `render_all.PORTRAIT_PX` |
-| Terrain | 120 texels per tile, repeating every 12 tiles | `post.TEXELS_PER_TILE` |
-| Lighting | warm key sun, cool sky fill, screen-space ambient occlusion and bounce | `kit.reset_scene` |
+| Texture density | 2 texture px per world px | `render_all.DENSITY` |
 | Supersampling | rendered at 2× then filtered down | `render_all.SUPERSAMPLE` |
 | Facing | 8 directions, 0 = +x, counter-clockwise | `Citizen.face`, `presentation::direction_index` |
 | Team colours | any: a `team` layer tinted at runtime (eight to choose from) | `post.team_layer`, `render::TEAM_RGB` |
-
-Materials from `kit.paint` carry a fine bump, and `kit.box` bevels its edges a little so they catch the light. Building helpers (tiled roofs, masonry, windows, doors, props) live in `kit.py` and the Buildings section of `models.py`.
 
 Anchors in `art.roe` give the pixel where the model's ground origin lands, so the client places each sprite exactly on its sim position. Each sprite also has a `footprint`: the selection-ring width, derived from the ground radius in `post.ASSETS_CFG`. Make that radius cover anything baked onto the ground (like dirt patches), or the ring hides under the sprite. Everything that stands on the map shares one depth order (closer to the camera draws in front), so units walk behind buildings and trees correctly.
 

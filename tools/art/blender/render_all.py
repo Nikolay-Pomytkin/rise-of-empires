@@ -24,7 +24,7 @@ import leaders  # noqa: E402
 import models  # noqa: E402
 
 SUPERSAMPLE = 2  # rendered at 2x the final size; post.py filters and downsamples
-DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoomed in)
+DENSITY = 2  # final texture pixels per world pixel (sprites stay sharp when zoomed in)
 
 # name -> (builder, world bounds lo, hi, has team colour)
 STATIC = {
@@ -92,15 +92,24 @@ CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
 CITIZEN_SCALE = 0.85
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
-PORTRAIT_PX = 192
+PORTRAIT_PX = 128
 PORTRAIT_AZIMUTH = 225.0  # the game camera's side, so lighting matches the map
 
 
 def _citizen_bust(culture="european"):
-    """The map citizen in a three-quarter view. The model has its own face
-    (eyes, brows, nose, mouth) and a hairline that leaves the forehead
-    clear, so the bust needs nothing added."""
+    """The map citizen, with a face added. At sprite size the hair cap reads
+    fine, but up close it hides the face, so the bust pulls it back and adds
+    eyes, brows and a mouth."""
+    m = models.M()
     rig = models.Citizen(culture)
+    for obj in rig.body.children:
+        if obj.active_material is m["hair"]:
+            obj.location.x -= 0.045
+            obj.location.z += 0.01
+    for side in (-1, 1):
+        kit.sphere(0.014, (0.1, 0.042 * side, 1.145), m["window"], parent=rig.body)  # eye
+        kit.box((0.012, 0.04, 0.012), (0.105, 0.044 * side, 1.172), m["hair"], parent=rig.body)  # brow
+    kit.box((0.01, 0.045, 0.01), (0.108, 0.0, 1.085), m["leather"], parent=rig.body)  # mouth
     rig.root.rotation_euler = (0, 0, math.radians(200))  # three-quarter view, facing the camera
     rig.pose("idle", 0.0)
 
