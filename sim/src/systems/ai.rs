@@ -6,8 +6,15 @@
 //! no fog of war), decides on a fixed cadence, and stamps its commands for
 //! the next tick.
 //!
-//! Decisions use no randomness: the same world always produces the same
-//! commands, so a match replays from its seed, setup, and the human's input.
+//! Opponents at one difficulty do not all play alike. Each has a temperament
+//! ([`AiProfile::for_opponent`]): its own pace, targets, favoured resource
+//! and build order, within bounds set by the difficulty. It is drawn from the
+//! match seed and the player's id, and the small generator that also varies
+//! the wait between decisions is seeded the same way and kept in
+//! [`AiPlayers`], which the state hash covers. So the same world still
+//! produces the same commands, and a match replays from its seed, setup, and
+//! the human's input. A decision ([`decide`]) depends only on what it is
+//! given, that generator's state included.
 
 use std::collections::BTreeMap;
 
@@ -41,24 +48,68 @@ pub struct AiProfile {
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
     pub improves: bool,
+    /// Up to this many more ticks, drawn afresh each time, are added to the
+    /// wait between decisions.
+    pub think_jitter: u64,
+    /// Citizens put on each resource, as shares of the workforce.
+    pub work: [(ResourceType, u32); 3],
+    /// It lays its barracks when this many citizens short of its target,
+    /// rather than waiting for all of them.
+    pub barracks_lead: u32,
+    /// It founds its next city when this many soldiers short of its full
+    /// army, if it can pay for one then, rather than only once the army is
+    /// at strength.
+    pub expand_lead: u32,
+    /// Whether every city improvement comes before the soldiers, rather than
+    /// only the one for the resource it is short of.
+    pub improves_first: bool,
+    /// How often, in percent, a citizen is given the second most needed job
+    /// instead of the most needed one.
+    pub whim: u64,
+    /// After ordering a unit or a building it orders no other for a while:
+    /// a different length each time, up to this many ticks.
+    pub breather: u64,
 }
 
+/// The even-handed workforce: food pays for every unit, wood for every
+/// building, stone for the larger buildings.
+const WORK_WEIGHTS: [(ResourceType, u32); 3] = [
+    (ResourceType::Food, 3),
+    (ResourceType::Wood, 3),
+    (ResourceType::Stone, 2),
+];
+
 impl AiProfile {
+    /// The plain form of a difficulty level, with no temperament: what
+    /// every opponent at that level is a variation on.
     pub fn for_difficulty(difficulty: AiDifficulty) -> Self {
+        let plain = Self {
+            think_interval: 0,
+            citizens: 0,
+            soldiers: 0,
+            expands: false,
+            improves: false,
+            think_jitter: 0,
+            work: WORK_WEIGHTS,
+            barracks_lead: 0,
+            expand_lead: 0,
+            improves_first: false,
+            whim: 0,
+            breather: 0,
+        };
         match difficulty {
             AiDifficulty::Easy => Self {
                 think_interval: 100,
                 citizens: 4,
                 soldiers: 2,
-                expands: false,
-                improves: false,
+                ..plain
             },
             AiDifficulty::Medium => Self {
                 think_interval: 40,
                 citizens: 6,
                 soldiers: 4,
-                expands: false,
                 improves: true,
+                ..plain
             },
             AiDifficulty::Hard => Self {
                 think_interval: 10,
@@ -66,16 +117,119 @@ impl AiProfile {
                 soldiers: 12,
                 expands: true,
                 improves: true,
+                ..plain
             },
         }
+    }
+
+    /// How `player` plays at `difficulty` in the match seeded with `seed`:
+    /// the difficulty's plain profile with this opponent's temperament.
+    ///
+    /// The temperament stays within what the difficulty means. An opponent
+    /// may be quicker or slower to decide and steadier or more dithering,
+    /// want one more citizen and a somewhat larger or smaller army, lean
+    /// its workforce
+    /// towards one resource, raise its barracks early, found its next city
+    /// before its army is complete, or put its city before its army. It never gains what
+    /// its level does not have: an easy opponent still neither improves its
+    /// city nor expands. It also assigns some of its citizens on a whim and
+    /// pauses for a different while after each purchase, so two opponents
+    /// with the same leanings still drift apart.
+    pub fn for_opponent(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
+        Self::for_difficulty(difficulty).tempered(&mut Dice::for_opponent(seed, player))
+    }
+
+    fn tempered(mut self, dice: &mut Dice) -> Self {
+        // 85% to 125% of the usual wait. On top of that each wait is longer
+        // by a different amount every time: for a steady opponent up to a
+        // quarter of the wait again, for a dithering one up to one and a
+        // half times it.
+        self.think_interval = (self.think_interval * (85 + dice.below(41)) / 100).max(1);
+        self.think_jitter = self.think_interval * (25 + dice.below(126)) / 100;
+        // The usual number of citizens, or one more.
+        self.citizens += dice.below(2) as u32;
+        // 80% to 120% of the usual army.
+        self.soldiers = ((self.soldiers * (80 + dice.below(41) as u32) + 50) / 100).max(1);
+        // Its own split of the workforce: the even-handed shares, doubled so
+        // they can shift by less than a whole one, each raised by up to two
+        // thirds for food and wood and by up to half for stone.
+        for (index, most) in [(0, 4), (1, 4), (2, 2)] {
+            self.work[index].1 = self.work[index].1 * 2 + dice.below(most + 1) as u32;
+        }
+        self.barracks_lead = dice.below(3) as u32;
+        // Drawn even where they do not apply, so every level uses the dice
+        // the same way.
+        let (lead, city_first) = (dice.below(3) as u32, dice.below(2) == 1);
+        if self.expands {
+            self.expand_lead = lead;
+        }
+        self.improves_first = self.improves && city_first;
+        // Up to one citizen in four goes where the whim takes it.
+        self.whim = dice.below(26);
+        // Between purchases, a pause of up to 2 to 12 seconds at 20 ticks a
+        // second.
+        self.breather = 40 + dice.below(201);
+        self
+    }
+}
+
+/// A small seeded generator (SplitMix64): identical on every platform, and
+/// its whole state is one number, which the state hash includes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Dice(u64);
+
+impl Dice {
+    /// The generator for one opponent of one match.
+    fn for_opponent(seed: u64, player: PlayerId) -> Self {
+        let mut dice = Self(seed ^ 0x6f70_706f_6e65_6e74 ^ (u64::from(player.0) << 56));
+        // Start from a mixed state, so neighbouring seeds and ids begin far
+        // apart.
+        dice.0 = dice.next();
+        dice
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number from 0 up to but not including `bound`. A bound that leaves
+    /// no choice (0 or 1) gives 0 without rolling, so a profile with nothing
+    /// left to chance never advances its dice.
+    fn below(&mut self, bound: u64) -> u64 {
+        if bound <= 1 {
+            return 0;
+        }
+        // The high bits are the better ones.
+        (self.next() >> 32) % bound
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct AiController {
     difficulty: AiDifficulty,
+    /// How this opponent plays: its difficulty, with its own temperament.
+    profile: AiProfile,
     /// Sequence number of this player's next command.
     next_sequence: u64,
+    /// The tick of its next decision.
+    next_think: u64,
+    mind: Mind,
+}
+
+/// What an opponent carries from one decision to the next, besides what it
+/// can see in the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Mind {
+    /// Its source of chance: the wait between decisions, its whims, the
+    /// length of its pauses.
+    dice: Dice,
+    /// It orders no unit or building before this tick (see
+    /// [`AiProfile::breather`]).
+    rest_until: u64,
 }
 
 /// The computer-controlled players in this match.
@@ -86,15 +240,33 @@ pub struct AiPlayers {
 }
 
 impl AiPlayers {
-    /// Hand `player` to the computer.
-    pub fn add(&mut self, player: PlayerId, difficulty: AiDifficulty) {
+    /// Hand `player` to the computer, in the match seeded with `seed`.
+    pub fn add(&mut self, player: PlayerId, difficulty: AiDifficulty, seed: u64) {
+        let mut dice = Dice::for_opponent(seed, player);
+        let profile = AiProfile::for_difficulty(difficulty).tempered(&mut dice);
+        // Opponents get going at different moments: some at once, some
+        // after as long as their longest pause, or ten of their usual waits
+        // if that is sooner (a hard opponent is never slow off the mark).
+        let latest = profile.breather.min(profile.think_interval * 10);
+        let next_think = 1 + dice.below(latest + 1);
         self.controllers.insert(
             player.0,
             AiController {
                 difficulty,
+                profile,
                 next_sequence: 0,
+                next_think,
+                mind: Mind {
+                    dice,
+                    rest_until: 0,
+                },
             },
         );
+    }
+
+    /// How `player` plays, if the computer controls it.
+    pub fn profile(&self, player: PlayerId) -> Option<AiProfile> {
+        self.controllers.get(&player.0).map(|c| c.profile)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -113,35 +285,45 @@ impl AiPlayers {
             .map(|(id, controller)| (PlayerId(*id), controller.difficulty))
     }
 
-    /// (player, difficulty, next command sequence) for the state hash.
-    pub(crate) fn fingerprint(&self) -> impl Iterator<Item = (u8, u8, u64)> + '_ {
-        self.controllers
-            .iter()
-            .map(|(id, c)| (*id, c.difficulty as u8, c.next_sequence))
+    /// Everything about each opponent that decides its future, for the
+    /// state hash: (player, difficulty, next command sequence, tick of its
+    /// next decision, generator state, end of its current pause). Its
+    /// profile is not listed: it follows from the match seed, the player and
+    /// the difficulty.
+    pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 6]> + '_ {
+        self.controllers.iter().map(|(id, c)| {
+            [
+                u64::from(*id),
+                c.difficulty as u64,
+                c.next_sequence,
+                c.next_think,
+                c.mind.dice.0,
+                c.mind.rest_until,
+            ]
+        })
     }
 }
 
 /// Most town centers an expanding computer player builds.
 pub const MAX_TOWNS: usize = 3;
 
-/// Citizens put on each resource, as shares of the workforce. Food pays for
-/// every unit, wood for every building, stone for the larger buildings.
-const WORK_WEIGHTS: [(ResourceType, u32); 3] = [
-    (ResourceType::Food, 3),
-    (ResourceType::Wood, 3),
-    (ResourceType::Stone, 2),
-];
 /// Buildings are searched for this far from a town center, in tiles: its
 /// borders, rounded up.
 const SITE_REACH: i32 = BORDER_RADIUS as i32 + 1;
-/// Buildings with no placement rule go on every third tile, which leaves a
-/// path between neighbours.
+/// Buildings with no placement rule go on every third tile, which keeps
+/// them in tidy rows.
 const SITE_GRID: i32 = 3;
 /// They also keep this far from trees and deposits, so lumber camps and
 /// mines still fit beside them.
 const NODE_MARGIN: f32 = 4.0;
+/// And this far, in tiles, from any other building, so there is always a way
+/// between two of them and nothing gets walled in.
+const BUILDING_GAP: f32 = 1.0;
 /// A soldier this close to its muster post is left alone.
 const MUSTER_SLACK: f32 = 1.0;
+/// A site nobody is building is given to a different citizen every this
+/// many ticks, in case the last one could not get there.
+const BUILDER_TURN: u64 = 100;
 
 /// A unit as the AI sees it.
 #[derive(Clone, Copy, Debug)]
@@ -252,12 +434,7 @@ pub fn ai_system(
     nodes: AiNodes,
 ) {
     let now = tick.tick();
-    // Players decide on different ticks, so a full match spreads the work.
-    let due = |player: u8, difficulty: AiDifficulty| {
-        let interval = AiProfile::for_difficulty(difficulty).think_interval.max(1);
-        (now + u64::from(player) * 3).is_multiple_of(interval)
-    };
-    if !ai.controllers.iter().any(|(id, c)| due(*id, c.difficulty)) {
+    if !ai.controllers.values().any(|c| now >= c.next_think) {
         return;
     }
 
@@ -269,15 +446,28 @@ pub fn ai_system(
     };
 
     for (id, controller) in ai.controllers.iter_mut() {
-        if !due(*id, controller.difficulty) {
+        if now < controller.next_think {
             continue;
         }
+        let profile = controller.profile;
+        // The usual wait, plus a little that differs every time.
+        controller.next_think = now
+            + profile.think_interval.max(1)
+            + controller.mind.dice.below(profile.think_jitter + 1);
         let player = PlayerId(*id);
         let Some(state) = sim_world.get_player(player) else {
             continue;
         };
-        let profile = AiProfile::for_difficulty(controller.difficulty);
-        for command in decide(player, &profile, state, &view, &rules) {
+        let orders = decide(
+            player,
+            &profile,
+            state,
+            &view,
+            &rules,
+            now,
+            &mut controller.mind,
+        );
+        for command in orders {
             buffer.push(StampedCommand::new(
                 now + 1,
                 player,
@@ -363,6 +553,10 @@ struct Turn<'a> {
     /// Workers taken off their job this turn to build something. The view
     /// still shows them at work.
     reassigned: Vec<EntityId>,
+    /// The opponent's generator, for its whims.
+    dice: Dice,
+    /// The current tick.
+    now: u64,
 }
 
 /// A foundation ordered this turn.
@@ -386,13 +580,18 @@ struct Foundation {
 }
 
 /// One decision for `player`: put idle citizens to work, muster soldiers,
-/// and spend on units and buildings.
+/// and, unless it is pausing after its last purchase, spend on units and
+/// buildings. `now` is the current tick. `mind` is updated with whatever the
+/// profile leaves to chance; a plain profile ([`AiProfile::for_difficulty`])
+/// never rolls its dice.
 fn decide(
     player: PlayerId,
     profile: &AiProfile,
     state: &PlayerState,
     view: &WorldView,
     rules: &Rules,
+    now: u64,
+    mind: &mut Mind,
 ) -> Vec<GameCommand> {
     let mut turn = Turn {
         player,
@@ -406,6 +605,8 @@ fn decide(
         crew: BTreeMap::new(),
         laid: Vec::new(),
         reassigned: Vec::new(),
+        dice: mind.dice,
+        now,
     };
     // A player with no finished town center has no borders to build in and
     // nowhere to train from.
@@ -425,7 +626,10 @@ fn decide(
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
     turn.muster_soldiers();
-    turn.spend();
+    if now >= mind.rest_until && turn.spend() {
+        mind.rest_until = now + turn.dice.below(profile.breather + 1);
+    }
+    mind.dice = turn.dice;
     turn.commands
 }
 
@@ -458,6 +662,15 @@ impl<'a> Turn<'a> {
             .find(|def| def.work.is_some_and(|work| work.resource == resource))
     }
 
+    /// This profile's share of the workforce for `resource`.
+    fn weight_of(&self, resource: ResourceType) -> u32 {
+        self.profile
+            .work
+            .iter()
+            .find(|(r, _)| *r == resource)
+            .map_or(1, |(_, weight)| *weight)
+    }
+
     fn crew_of(&self, building: EntityId) -> u32 {
         self.crew.get(&building).copied().unwrap_or(0)
     }
@@ -487,8 +700,12 @@ impl<'a> Turn<'a> {
         standing + joining
     }
 
-    /// A site nobody is building never finishes. Send it a citizen: an idle
-    /// one, or failing that one taken off work.
+    /// A site nobody is building never finishes. Send it a citizen.
+    ///
+    /// Every site is laid with builders, so one without any means whoever
+    /// was sent could not get there: a citizen can be hemmed in where it
+    /// last worked. So the choice moves on to the next citizen every
+    /// [`BUILDER_TURN`] ticks, idle or at work, until one arrives.
     fn resume_abandoned_sites(&mut self) {
         let abandoned: Vec<EntityId> = self
             .own_buildings()
@@ -496,7 +713,7 @@ impl<'a> Turn<'a> {
             .map(|b| b.id)
             .collect();
         for site in abandoned {
-            let Some(citizen) = self.take_builder() else {
+            let Some(citizen) = self.take_citizen_in_turn() else {
                 break;
             };
             *self.crew.entry(site).or_default() += 1;
@@ -505,6 +722,37 @@ impl<'a> Turn<'a> {
                 building: site,
             });
         }
+    }
+
+    /// The citizen whose turn it is to be sent to an abandoned site: every
+    /// citizen not already building, in id order, takes a turn.
+    fn take_citizen_in_turn(&mut self) -> Option<EntityId> {
+        let available: Vec<(EntityId, Option<EntityId>)> = self
+            .view
+            .units
+            .iter()
+            .filter(|unit| unit.owner == self.player && !self.reassigned.contains(&unit.id))
+            .filter_map(|unit| match unit.task {
+                Some(Task::Idle) if self.idle.contains(&unit.id) => Some((unit.id, None)),
+                Some(Task::Work { building, .. }) => Some((unit.id, Some(building))),
+                _ => None,
+            })
+            .collect();
+        if available.is_empty() {
+            return None;
+        }
+        let turn = (self.now / BUILDER_TURN) as usize % available.len();
+        let (citizen, workplace) = available[turn];
+        match workplace {
+            Some(workplace) => {
+                if let Some(crew) = self.crew.get_mut(&workplace) {
+                    *crew = crew.saturating_sub(1);
+                }
+                self.reassigned.push(citizen);
+            }
+            None => self.idle.retain(|idle| *idle != citizen),
+        }
+        Some(citizen)
     }
 
     /// A citizen to construct something: an idle one, or else the newest
@@ -533,7 +781,7 @@ impl<'a> Turn<'a> {
             else {
                 continue;
             };
-            let (count, weight) = (self.workforce(resource), weight_of(resource));
+            let (count, weight) = (self.workforce(resource), self.weight_of(resource));
             // Most workers for its weight; on a tie the later citizen.
             if spare.is_none_or(|(.., best_count, best_weight)| {
                 count * best_weight >= best_count * weight
@@ -561,14 +809,24 @@ impl<'a> Turn<'a> {
     }
 
     fn employ(&mut self, citizen: EntityId) -> bool {
-        // Resources from the shortest-staffed for its weight to the best.
-        // Compared by cross-multiplying, so no division; the sort is stable,
-        // so ties keep the order of `WORK_WEIGHTS`.
-        let mut needs: Vec<(ResourceType, u32, u32)> = WORK_WEIGHTS
+        // Resources in the order they should get the next worker: each
+        // resource's claim is its share over one more than twice its
+        // workers, which hands workers out in proportion to the shares from
+        // the first one on (a resource with a large share can get its second
+        // worker before another gets its first). Compared by
+        // cross-multiplying, so no division; the sort is stable, so ties
+        // keep the order of the profile's list.
+        let mut needs: Vec<(ResourceType, u32, u32)> = self
+            .profile
+            .work
             .iter()
             .map(|&(resource, weight)| (resource, self.workforce(resource), weight))
             .collect();
-        needs.sort_by(|a, b| (a.1 * b.2).cmp(&(b.1 * a.2)));
+        needs.sort_by(|a, b| ((2 * a.1 + 1) * b.2).cmp(&((2 * b.1 + 1) * a.2)));
+        // On a whim, the second most needed job comes first.
+        if self.profile.whim > 0 && self.dice.below(100) < self.profile.whim {
+            needs.swap(0, 1);
+        }
 
         for (resource, ..) in needs {
             let Some(def) = self.workplace_for(resource) else {
@@ -774,36 +1032,44 @@ impl<'a> Turn<'a> {
 
     /// Spend on at most one more thing: citizens first, then a barracks once
     /// the economy is staffed, then soldiers, then (for profiles that
-    /// expand) another city once the army is at strength.
+    /// expand) another city once the army is at strength, or a little
+    /// before for a profile that looks ahead.
     ///
     /// Profiles that improve their cities fit a granary, lumber mill and
     /// smelter around that: the one for the resource they are short of
-    /// before the soldiers, the others once nothing else is wanted.
-    fn spend(&mut self) {
+    /// before the soldiers (all of them, for a profile that puts its city
+    /// first), the others once nothing else is wanted.
+    ///
+    /// Returns whether anything was ordered.
+    fn spend(&mut self) -> bool {
         let citizens = self.profile.citizens;
         if self.train(UnitType::Citizen, citizens) {
-            return;
+            return true;
         }
-        if self.count_units(UnitType::Citizen) < citizens {
-            // Still growing the economy: keep wood for its workplaces.
-            return;
+        let has_barracks = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::Barracks);
+        let trained = self.count_units(UnitType::Citizen);
+        if trained < citizens {
+            // Still growing the economy: keep wood for its workplaces,
+            // unless this profile raises its barracks early.
+            return !has_barracks
+                && trained + self.profile.barracks_lead >= citizens
+                && self.construct(BuildingType::Barracks);
         }
-        let has = |turn: &Self, building_type: BuildingType| {
-            turn.own_buildings()
-                .any(|b| b.building_type == building_type)
-        };
-        if !has(self, BuildingType::Barracks) {
-            self.construct(BuildingType::Barracks);
-            return;
+        if !has_barracks {
+            return self.construct(BuildingType::Barracks);
         }
         let soldiers = self.profile.soldiers;
-        if self.profile.improves && self.improve_a_city(Improve::WhatIsShort) {
-            return;
+        let before_the_army = if self.profile.improves_first {
+            Improve::Everything
+        } else {
+            Improve::WhatIsShort
+        };
+        if self.profile.improves && self.improve_a_city(before_the_army) {
+            return true;
         }
-        if self.train(UnitType::Soldier, soldiers) {
-            return;
-        }
-        let at_strength = self.count_units(UnitType::Soldier) >= soldiers;
+        let army = self.count_units(UnitType::Soldier);
         let towns = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::TownCenter)
@@ -811,15 +1077,26 @@ impl<'a> Turn<'a> {
         let growing = self
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        if self.profile.expands && at_strength && !growing && towns < MAX_TOWNS {
+        let may_found = self.profile.expands && !growing && towns < MAX_TOWNS;
+        // A profile that looks ahead founds its next city a few soldiers
+        // early, if it can pay for it now; otherwise it carries on with its
+        // army rather than stand idle saving up.
+        if may_found
+            && army < soldiers
+            && army + self.profile.expand_lead >= soldiers
+            && self.construct(BuildingType::TownCenter)
+        {
+            return true;
+        }
+        if self.train(UnitType::Soldier, soldiers) {
+            return true;
+        }
+        if may_found && army >= soldiers {
             // Another city, for land and room to build. Whether or not it
             // can be paid for yet, the resources are spoken for.
-            self.construct(BuildingType::TownCenter);
-            return;
+            return self.construct(BuildingType::TownCenter);
         }
-        if self.profile.improves {
-            self.improve_a_city(Improve::Everything);
-        }
+        self.profile.improves && self.improve_a_city(Improve::Everything)
     }
 
     /// The town center whose city contains grid position (x, z), if it is in
@@ -952,58 +1229,79 @@ impl<'a> Turn<'a> {
         let free_standing = def.placement == Placement::Anywhere;
 
         let offsets = site_offsets();
-        // (nodes it would claim, site), for workplaces that claim nodes.
-        let mut best: Option<(u32, (i32, i32))> = None;
-        'towns: for town in towns {
-            let (home_x, home_z) = ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
-            for &(dx, dz) in &offsets {
-                if free_standing {
-                    // On the grid, off the lane below the town center where
-                    // soldiers muster, and clear of the resources.
-                    let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
-                    if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
+        // Free-standing buildings keep a gap from the others if they can;
+        // when the city is too full for that, they go wherever they fit.
+        let gaps: &[f32] = if free_standing {
+            &[BUILDING_GAP, 0.0]
+        } else {
+            &[0.0]
+        };
+        for &gap in gaps {
+            // (nodes it would claim, site), for workplaces that claim nodes.
+            let mut best: Option<(u32, (i32, i32))> = None;
+            'towns: for town in &towns {
+                let (home_x, home_z) =
+                    ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
+                for &(dx, dz) in &offsets {
+                    if free_standing {
+                        // On the grid, off the lane below the town center where
+                        // soldiers muster, and clear of the resources.
+                        let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
+                        if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
+                            continue;
+                        }
+                    }
+                    let (x, z) = (home_x + dx, home_z + dz);
+                    if city.is_some_and(|city| self.city_of(x as f32, z as f32) != Some(city.id)) {
                         continue;
                     }
-                }
-                let (x, z) = (home_x + dx, home_z + dz);
-                if city.is_some_and(|city| self.city_of(x as f32, z as f32) != Some(city.id)) {
-                    continue;
-                }
-                if free_standing
-                    && occupants.iter().any(|o| {
-                        matches!(o.kind, OccupantKind::Resource(_))
-                            && shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
-                    })
-                {
-                    continue;
-                }
-                let clear = check_site(
-                    self.rules.map,
-                    self.rules.territory,
-                    self.player,
-                    def,
-                    tile_grid_step(x),
-                    tile_grid_step(z),
-                    &occupants,
-                );
-                if clear.is_err() {
-                    continue;
-                }
-                // A workplace that claims its nodes goes where it gets the
-                // most; the nearest such site wins a tie.
-                let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
-                    return Some((x, z));
-                };
-                let claims = self.claimable(def, (x, z));
-                if best.is_none_or(|(most, _)| claims > most) {
-                    best = Some((claims, (x, z)));
-                }
-                if claims >= max {
-                    break 'towns;
+                    if free_standing
+                        && occupants.iter().any(|o| match o.kind {
+                            OccupantKind::Resource(_) => {
+                                shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
+                            }
+                            // Two squares are closer than the gap when their
+                            // centres are within half the sum of their sides,
+                            // plus the gap, on both axes.
+                            OccupantKind::Building(_) => {
+                                let reach = (def.footprint + o.size) as f32 / 2.0 + gap;
+                                (o.x - x as f32).abs() < reach && (o.z - z as f32).abs() < reach
+                            }
+                        })
+                    {
+                        continue;
+                    }
+                    let clear = check_site(
+                        self.rules.map,
+                        self.rules.territory,
+                        self.player,
+                        def,
+                        tile_grid_step(x),
+                        tile_grid_step(z),
+                        &occupants,
+                    );
+                    if clear.is_err() {
+                        continue;
+                    }
+                    // A workplace that claims its nodes goes where it gets the
+                    // most; the nearest such site wins a tie.
+                    let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
+                        return Some((x, z));
+                    };
+                    let claims = self.claimable(def, (x, z));
+                    if best.is_none_or(|(most, _)| claims > most) {
+                        best = Some((claims, (x, z)));
+                    }
+                    if claims >= max {
+                        break 'towns;
+                    }
                 }
             }
+            if let Some((_, site)) = best {
+                return Some(site);
+            }
         }
-        best.map(|(_, site)| site)
+        None
     }
 
     /// How many nodes a workplace laid at `site` would claim (see
@@ -1029,13 +1327,6 @@ impl<'a> Turn<'a> {
             .map(|n| (n.id, n.x, n.z));
         shared::claim_nodes(site.0 as f32, site.1 as f32, radius, work.slots, free).len() as u32
     }
-}
-
-fn weight_of(resource: ResourceType) -> u32 {
-    WORK_WEIGHTS
-        .iter()
-        .find(|(r, _)| *r == resource)
-        .map_or(1, |(_, weight)| *weight)
 }
 
 /// Tile offsets around a town center, nearest first. Equal distances are
@@ -1165,10 +1456,16 @@ mod tests {
             self.state.resources = ResourceBundle::new(food, wood, stone);
         }
 
+        /// A decision by the plain profile of `difficulty`.
         fn decide(&self, difficulty: AiDifficulty) -> Vec<GameCommand> {
+            self.decide_as(&AiProfile::for_difficulty(difficulty), 0, &mut fresh())
+        }
+
+        /// A decision by `profile` at tick `now`.
+        fn decide_as(&self, profile: &AiProfile, now: u64, mind: &mut Mind) -> Vec<GameCommand> {
             decide(
                 ME,
-                &AiProfile::for_difficulty(difficulty),
+                profile,
                 &self.state,
                 &self.view,
                 &Rules {
@@ -1176,6 +1473,8 @@ mod tests {
                     map: &self.map,
                     territory: &self.territory,
                 },
+                now,
+                mind,
             )
         }
 
@@ -1230,6 +1529,14 @@ mod tests {
                     _ => None,
                 })
                 .collect()
+        }
+    }
+
+    /// An opponent's mind at the start of a match.
+    fn fresh() -> Mind {
+        Mind {
+            dice: Dice(7),
+            rest_until: 0,
         }
     }
 
@@ -1406,8 +1713,42 @@ mod tests {
         let commands = table.decide(AiDifficulty::Easy);
         assert_eq!(
             work_orders(&commands),
-            vec![(second, barracks), (first, library)]
+            vec![(first, barracks), (second, library)]
         );
+    }
+
+    #[test]
+    fn an_abandoned_site_is_given_to_each_citizen_in_turn() {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        let farmer = table.worker(farm, 0);
+        let cutter = table.worker(camp, 0);
+        // Idle, and the last one sent: say it is hemmed in and never got
+        // there.
+        let stuck = table.citizen(Task::Idle);
+        let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
+
+        let plain = AiProfile::for_difficulty(AiDifficulty::Easy);
+        let sent = |now: u64| {
+            let commands = table.decide_as(&plain, now, &mut fresh());
+            work_orders(&commands)
+                .into_iter()
+                .find(|(_, building)| *building == barracks)
+                .map(|(citizen, _)| citizen)
+        };
+        // The same citizen for a while, then the next, and round again.
+        assert_eq!(sent(0), Some(farmer));
+        assert_eq!(sent(BUILDER_TURN - 1), Some(farmer));
+        assert_eq!(sent(BUILDER_TURN), Some(cutter));
+        assert_eq!(sent(2 * BUILDER_TURN), Some(stuck));
+        assert_eq!(sent(3 * BUILDER_TURN), Some(farmer));
+
+        // Whoever is not sent carries on: the idle citizen is given work.
+        let commands = table.decide_as(&plain, 0, &mut fresh());
+        assert!(work_orders(&commands)
+            .iter()
+            .any(|(citizen, building)| *citizen == stuck && *building != barracks));
     }
 
     #[test]
@@ -1636,6 +1977,253 @@ mod tests {
         table.resources(1000, 1000, 1000);
         let commands = table.decide(AiDifficulty::Easy);
         assert!(laid(&table, &commands).is_empty());
+    }
+
+    #[test]
+    fn dice_repeat_and_stay_in_bounds() {
+        let mut a = Dice::for_opponent(12345, PlayerId(2));
+        let mut b = Dice::for_opponent(12345, PlayerId(2));
+        let rolls: Vec<u64> = (0..200).map(|_| a.below(6)).collect();
+        assert_eq!(rolls, (0..200).map(|_| b.below(6)).collect::<Vec<_>>());
+        assert!(rolls.iter().all(|roll| *roll < 6));
+        // Every face comes up, and another opponent rolls differently.
+        assert!((0..6).all(|face| rolls.contains(&face)));
+        let mut other = Dice::for_opponent(12345, PlayerId(3));
+        assert_ne!(rolls, (0..200).map(|_| other.below(6)).collect::<Vec<_>>());
+        // No choice, no roll.
+        let before = a;
+        assert_eq!((a.below(0), a.below(1)), (0, 0));
+        assert_eq!(a, before);
+    }
+
+    #[test]
+    fn temperaments_stay_within_their_level() {
+        for seed in [0, 1, 777, 12345, u64::MAX] {
+            for difficulty in AiDifficulty::ALL {
+                let plain = AiProfile::for_difficulty(difficulty);
+                for id in 2..=8 {
+                    let own = AiProfile::for_opponent(difficulty, seed, PlayerId(id));
+                    let who = format!("seed {seed}, {difficulty:?}, player {id}: {own:?}");
+                    // Repeatable.
+                    assert_eq!(own, AiProfile::for_opponent(difficulty, seed, PlayerId(id)));
+
+                    let wait = plain.think_interval;
+                    assert!(
+                        (wait * 85 / 100..=wait * 125 / 100).contains(&own.think_interval),
+                        "{who}"
+                    );
+                    assert!(own.think_jitter <= own.think_interval * 3 / 2, "{who}");
+                    assert!(
+                        (plain.citizens..=plain.citizens + 1).contains(&own.citizens),
+                        "{who}"
+                    );
+                    assert!(
+                        own.soldiers >= 1
+                            && (plain.soldiers * 80 / 100..=plain.soldiers * 120 / 100 + 1)
+                                .contains(&own.soldiers),
+                        "{who}"
+                    );
+                    for ((resource, share), (plain_resource, plain_share)) in
+                        own.work.iter().zip(plain.work)
+                    {
+                        assert_eq!(*resource, plain_resource, "{who}");
+                        assert!(
+                            (plain_share * 2..=plain_share * 2 + 4).contains(share),
+                            "{who}"
+                        );
+                    }
+                    assert!(own.barracks_lead <= 2 && own.whim <= 25, "{who}");
+                    assert!((40..=240).contains(&own.breather), "{who}");
+                    // Nothing its level does not have.
+                    assert_eq!(
+                        (own.expands, own.improves),
+                        (plain.expands, plain.improves),
+                        "{who}"
+                    );
+                    assert!(own.expand_lead <= 2, "{who}");
+                    assert!(own.expands || own.expand_lead == 0, "{who}");
+                    assert!(own.improves || !own.improves_first, "{who}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_two_opponents_in_a_match_are_alike() {
+        for seed in [1, 777, 12345] {
+            for difficulty in AiDifficulty::ALL {
+                let profiles: Vec<AiProfile> = (2..=8)
+                    .map(|id| AiProfile::for_opponent(difficulty, seed, PlayerId(id)))
+                    .collect();
+                for (i, a) in profiles.iter().enumerate() {
+                    for b in &profiles[..i] {
+                        assert_ne!(a, b, "seed {seed}, {difficulty:?}");
+                    }
+                }
+            }
+        }
+        // And the same seat plays differently from one match to the next.
+        let mut seat: Vec<AiProfile> = (0..20)
+            .map(|seed| AiProfile::for_opponent(AiDifficulty::Hard, seed, PlayerId(2)))
+            .collect();
+        seat.dedup();
+        assert!(seat.len() >= 19, "{} distinct of 20", seat.len());
+    }
+
+    #[test]
+    fn a_plain_profile_never_rolls_its_dice() {
+        let mut table = Table::new();
+        table.resources(500, 500, 500);
+        for _ in 0..3 {
+            table.citizen(Task::Idle);
+        }
+        let mut mind = fresh();
+        let commands = table.decide_as(
+            &AiProfile::for_difficulty(AiDifficulty::Hard),
+            50,
+            &mut mind,
+        );
+        // It laid foundations and trained a citizen, all without chance.
+        assert!(!commands.is_empty() && trains(&commands, UnitType::Citizen));
+        assert_eq!(mind.dice, fresh().dice);
+        // And it may spend again at once.
+        assert!(mind.rest_until <= 50);
+    }
+
+    #[test]
+    fn on_a_whim_a_citizen_takes_the_second_most_needed_job() {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        let mine = table.building(BuildingType::Mine, (5.0, 4.0), false);
+        table.worker(farm, 0);
+        let idle = table.citizen(Task::Idle);
+        let plain = AiProfile::for_difficulty(AiDifficulty::Medium);
+
+        // Nobody cuts wood or quarries stone. Wood has the larger share of
+        // the workforce, so the camp needs the citizen most and the mine
+        // next.
+        let commands = table.decide_as(&plain, 0, &mut fresh());
+        assert_eq!(work_orders(&commands), vec![(idle, camp)]);
+
+        // An opponent that always follows its whims sends it to the mine.
+        let whimsical = AiProfile { whim: 100, ..plain };
+        let mut mind = fresh();
+        let commands = table.decide_as(&whimsical, 0, &mut mind);
+        assert_eq!(work_orders(&commands), vec![(idle, mine)]);
+        assert_ne!(mind.dice, fresh().dice);
+    }
+
+    #[test]
+    fn after_a_purchase_it_pauses_but_keeps_its_citizens_busy() {
+        let mut table = Table::new();
+        let farm = table.building(BuildingType::Farm, (6.0, 0.0), false);
+        let camp = table.building(BuildingType::LumberCamp, (-5.0, -5.0), false);
+        table.worker(farm, 0);
+        table.worker(farm, 1);
+        table.resources(500, 0, 0);
+        let profile = AiProfile {
+            breather: 100,
+            ..AiProfile::for_difficulty(AiDifficulty::Hard)
+        };
+
+        let mut mind = fresh();
+        let commands = table.decide_as(&profile, 10, &mut mind);
+        assert!(trains(&commands, UnitType::Citizen));
+        let rested = mind.rest_until;
+        assert!((11..=110).contains(&rested), "rests until {rested}");
+
+        // Until then it buys nothing, though it could; an idle citizen is
+        // still put to work.
+        let idle = table.citizen(Task::Idle);
+        let commands = table.decide_as(&profile, rested - 1, &mut mind);
+        assert!(!trains(&commands, UnitType::Citizen));
+        assert_eq!(work_orders(&commands), vec![(idle, camp)]);
+        assert_eq!(mind.rest_until, rested);
+
+        let commands = table.decide_as(&profile, rested, &mut mind);
+        assert!(trains(&commands, UnitType::Citizen));
+    }
+
+    #[test]
+    fn an_eager_profile_raises_its_barracks_before_its_last_citizens() {
+        // Four citizens, where medium wants six, and no food for more.
+        let (mut table, ..) = settled();
+        table.resources(0, 500, 500);
+        let plain = AiProfile::for_difficulty(AiDifficulty::Medium);
+        assert!(laid(&table, &table.decide_as(&plain, 0, &mut fresh())).is_empty());
+
+        let one_short = AiProfile {
+            barracks_lead: 1,
+            ..plain
+        };
+        assert!(laid(&table, &table.decide_as(&one_short, 0, &mut fresh())).is_empty());
+        let eager = AiProfile {
+            barracks_lead: 2,
+            ..plain
+        };
+        assert_eq!(
+            laid(&table, &table.decide_as(&eager, 0, &mut fresh())),
+            vec![BuildingType::Barracks]
+        );
+    }
+
+    #[test]
+    fn a_forward_looking_profile_founds_a_city_before_its_army_is_complete() {
+        // Every improvement built, and the army two soldiers short.
+        let (mut table, ..) = garrisoned(AiDifficulty::Hard);
+        table.building(BuildingType::Granary, (3.0, -6.0), false);
+        table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
+        table.building(BuildingType::Smelter, (-3.0, 6.0), false);
+        let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
+        table.state.population_cap = 30;
+        for _ in 0..plain.soldiers - 2 {
+            table.unit(UnitType::Soldier, None);
+        }
+        table.resources(1000, 1000, 1000);
+        let founds = |table: &Table, profile: &AiProfile| {
+            laid(table, &table.decide_as(profile, 0, &mut fresh()))
+                .contains(&BuildingType::TownCenter)
+        };
+        assert!(!founds(&table, &plain));
+        assert!(!founds(
+            &table,
+            &AiProfile {
+                expand_lead: 1,
+                ..plain
+            }
+        ));
+        let ahead = AiProfile {
+            expand_lead: 2,
+            ..plain
+        };
+        assert!(founds(&table, &ahead));
+
+        // Without the stone for a town center it does not stand idle saving
+        // up: it carries on with its army.
+        table.resources(1000, 1000, 0);
+        let commands = table.decide_as(&ahead, 0, &mut fresh());
+        assert!(!laid(&table, &commands).contains(&BuildingType::TownCenter));
+        assert!(trains(&commands, UnitType::Soldier));
+    }
+
+    #[test]
+    fn a_city_first_profile_improves_everything_before_its_army() {
+        let (mut table, ..) = garrisoned(AiDifficulty::Medium);
+        table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
+        // Wood is the short resource and already has its mill.
+        table.resources(500, 150, 400);
+        let plain = AiProfile::for_difficulty(AiDifficulty::Medium);
+        let commands = table.decide_as(&plain, 0, &mut fresh());
+        assert!(laid(&table, &commands).is_empty() && trains(&commands, UnitType::Soldier));
+
+        let city_first = AiProfile {
+            improves_first: true,
+            ..plain
+        };
+        let commands = table.decide_as(&city_first, 0, &mut fresh());
+        assert_eq!(laid(&table, &commands).len(), 1);
+        assert!(!trains(&commands, UnitType::Soldier));
     }
 
     #[test]

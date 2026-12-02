@@ -9,7 +9,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use shared::{AiDifficulty, EntityType, MapKind, SkirmishSetup, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, UnitType, MAX_AI_OPPONENTS,
+};
 use tools::simulate_skirmish;
 
 /// Split `--ai`, `--difficulty` and `--map` out of the arguments, leaving the
@@ -108,6 +110,7 @@ fn main() -> ExitCode {
             println!("Final tick: {}", snapshot.tick);
             println!("Entities: {}", snapshot.entities.len());
             println!("Players: {}", snapshot.players.len());
+            let data = sim::GameData::default();
             for player in &snapshot.players {
                 let owned = |wanted: fn(&EntityType) -> bool| {
                     snapshot
@@ -116,17 +119,39 @@ fn main() -> ExitCode {
                         .filter(|e| e.owner == Some(player.id) && wanted(&e.entity_type))
                         .count()
                 };
+                let idle = snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.owner == Some(player.id))
+                    .filter_map(|e| e.citizen.as_ref())
+                    .filter(|citizen| citizen.activity == CitizenActivity::Idle)
+                    .count();
                 let resources = &player.resources;
+                // What the player's finished buildings cost, all resources added up.
+                let built: u32 = snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.owner == Some(player.id) && e.construction.is_none())
+                    .filter_map(|e| match e.entity_type {
+                        EntityType::Building(kind) => data.building_defs.for_type(kind),
+                        _ => None,
+                    })
+                    .map(|def| def.cost.food + def.cost.wood + def.cost.stone)
+                    .sum();
                 println!(
-                    "  Player {}: {} units, {} buildings, pop {}/{}, food {} wood {} stone {}",
+                    "  Player {}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {}, income {} a minute",
                     player.id.0,
                     owned(|kind| matches!(kind, EntityType::Unit(_))),
+                    owned(|kind| matches!(kind, EntityType::Unit(UnitType::Soldier))),
+                    idle,
                     owned(|kind| matches!(kind, EntityType::Building(_))),
+                    built,
                     player.population,
                     player.population_cap,
                     resources.food,
                     resources.wood,
                     resources.stone,
+                    player.income.food + player.income.wood + player.income.stone,
                 );
             }
             println!("Snapshot hash: {}", snapshot.compute_hash());

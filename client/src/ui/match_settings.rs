@@ -28,8 +28,8 @@ const PREVIEW_STRIDE: i32 = 4;
 
 /// A map's preview: its picture, its starts, and its half-extent in tiles.
 type Preview = (egui::TextureHandle, Vec<(f32, f32)>, f32);
-/// Previews by map and player count.
-type Previews = HashMap<(MapKind, u8), Preview>;
+/// Previews by match seed, map and player count.
+type Previews = HashMap<(u64, MapKind, u8), Preview>;
 /// Width of the widest row (the difficulty cards), which sets the window's.
 const CONTENT_WIDTH: f32 = 3.0 * CARD_SIZE.x + 2.0 * CARD_GAP;
 
@@ -140,7 +140,7 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
         let colors = match_colors(setup_data.color);
         centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
             for kind in MapKind::CHOICES {
-                let preview = preview_texture(ui.ctx(), previews, kind, players);
+                let preview = preview_texture(ui.ctx(), previews, setup_data.seed, kind, players);
                 let selected = setup_data.map == kind;
                 if map_card(ui, kind, &preview, &colors, selected).clicked() {
                     setup_data.map = kind;
@@ -272,24 +272,27 @@ fn count_chip(ui: &mut egui::Ui, count: u8, selected: bool) -> egui::Response {
 
 /// The map the match will be played on, as a small picture: the same seed
 /// and player count the sim will use, so it is the real map. Made once per
-/// map and player count.
+/// seed, map and player count; previews of earlier matches' maps are
+/// dropped.
 fn preview_texture(
     ctx: &egui::Context,
     previews: &mut Previews,
+    seed: u64,
     kind: MapKind,
     players: u8,
 ) -> Preview {
+    previews.retain(|(made_for, ..), _| *made_for == seed);
     previews
-        .entry((kind, players))
+        .entry((seed, kind, players))
         .or_insert_with(|| {
             let map = GameMap::generate_for_players(
                 kind,
-                crate::session::DEFAULT_SEED,
+                seed,
                 sim::WORLD_HALF_EXTENT as i32,
                 usize::from(players),
             );
             let texture = ctx.load_texture(
-                format!("map_preview_{kind:?}_{players}"),
+                format!("map_preview_{seed}_{kind:?}_{players}"),
                 preview_image(&map),
                 egui::TextureOptions::LINEAR,
             );
