@@ -38,6 +38,8 @@ pub mod palette {
     pub const FOOD: Color32 = Color32::from_rgb(230, 190, 92);
     pub const WOOD: Color32 = Color32::from_rgb(176, 130, 84);
     pub const STONE: Color32 = Color32::from_rgb(168, 172, 182);
+    pub const GOLD_COIN: Color32 = Color32::from_rgb(242, 196, 64);
+    pub const KNOWLEDGE: Color32 = Color32::from_rgb(150, 178, 236);
 }
 
 use palette::*;
@@ -599,7 +601,8 @@ pub fn paint_hud_ornaments(painter: &Painter, rect: Rect) {
 }
 
 /// A small drawn icon for a resource, about 18 px across, centred on
-/// `center`: a wheat sheaf, a log, or a block of stone.
+/// `center`: a wheat sheaf, a log, a block of stone, a stack of gold coins,
+/// or an open book.
 pub fn paint_resource_glyph(painter: &Painter, center: Pos2, resource: shared::ResourceType) {
     let c = center;
     let outline = Stroke::new(1.0, Color32::from_rgb(40, 30, 22));
@@ -678,6 +681,61 @@ pub fn paint_resource_glyph(painter: &Painter, center: Pos2, resource: shared::R
                 [p(0.0, 0.0), p(0.0, 7.0)],
                 Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
             );
+        }
+        shared::ResourceType::Gold => {
+            // Three coins stacked edge on, and one lying on top.
+            let rim = Color32::from_rgb(176, 126, 30);
+            for (i, dy) in [6.0, 3.0, 0.0].into_iter().enumerate() {
+                let at = c + vec2(-1.5 + i as f32 * 0.8, dy);
+                let band = Rect::from_center_size(at + vec2(0.0, 1.0), vec2(13.0, 3.0));
+                painter.rect_filled(band, 1.5, rim);
+                painter.add(egui::epaint::EllipseShape {
+                    center: at,
+                    radius: vec2(6.5, 2.4),
+                    fill: palette::GOLD_COIN,
+                    stroke: Stroke::new(0.8, rim),
+                });
+            }
+            let top = c + vec2(2.5, -4.0);
+            painter.circle(top, 5.0, palette::GOLD_COIN, Stroke::new(1.0, rim));
+            painter.circle_stroke(top, 3.0, Stroke::new(0.9, rim));
+            painter.circle_filled(
+                top + vec2(-1.6, -1.6),
+                1.0,
+                Color32::from_rgb(255, 236, 170),
+            );
+        }
+        shared::ResourceType::Knowledge => {
+            // An open book: two pages meeting at the spine, with lines.
+            let p = |x: f32, y: f32| c + vec2(x, y);
+            let cover = Color32::from_rgb(70, 90, 150);
+            let page = Color32::from_rgb(238, 232, 214);
+            painter.add(Shape::convex_polygon(
+                vec![p(0.0, 7.0), p(-8.5, 5.0), p(-8.5, -4.5), p(0.0, -2.5)],
+                cover,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![p(0.0, 7.0), p(0.0, -2.5), p(8.5, -4.5), p(8.5, 5.0)],
+                cover,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![p(0.0, 5.5), p(-7.5, 3.5), p(-7.5, -6.0), p(0.0, -4.0)],
+                page,
+                outline,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![p(0.0, 5.5), p(0.0, -4.0), p(7.5, -6.0), p(7.5, 3.5)],
+                page,
+                outline,
+            ));
+            let ink = Stroke::new(0.8, palette::KNOWLEDGE);
+            for k in 0..3 {
+                let y = -2.5 + k as f32 * 2.4;
+                painter.line_segment([p(-6.0, y - 0.6), p(-1.5, y + 0.6)], ink);
+                painter.line_segment([p(1.5, y + 0.6), p(6.0, y - 0.6)], ink);
+            }
         }
     }
 }

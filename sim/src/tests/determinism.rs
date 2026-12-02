@@ -163,6 +163,8 @@ fn test_snapshot_hash_consistency() {
             production_queue: None,
             construction: None,
             workplace: None,
+            fishing: None,
+            inside: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -282,6 +284,8 @@ fn full_snapshot() -> WorldSnapshot {
                 production_queue: None,
                 construction: None,
                 workplace: None,
+                fishing: None,
+                inside: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -307,6 +311,8 @@ fn full_snapshot() -> WorldSnapshot {
                     city_boost: 0,
                     nodes: vec![],
                 }),
+                fishing: None,
+                inside: None,
             },
         ],
         players: vec![PlayerSnapshot {
@@ -328,7 +334,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 20] = [
+    let edits: [(&str, Edit); 24] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Soldier)
@@ -359,6 +365,17 @@ fn hash_covers_every_snapshot_field() {
         ("workplace resource", |s| {
             s.entities[1].workplace.as_mut().unwrap().resource = ResourceType::Wood
         }),
+        ("fishing", |s| {
+            s.entities[1].fishing = Some(FishingState {
+                node: EntityId(9),
+                casting: true,
+            })
+        }),
+        ("inside a building", |s| {
+            s.entities[1].inside = Some(EntityId(9))
+        }),
+        ("gold", |s| s.players[0].resources.gold += 1),
+        ("knowledge", |s| s.players[0].resources.knowledge += 1),
         ("research queued", |s| {
             s.entities[1].production_queue.as_mut().unwrap().items[0].kind =
                 QueueKind::Research("irrigation".into())

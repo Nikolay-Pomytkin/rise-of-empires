@@ -67,6 +67,19 @@ pub fn ui_settings_menu(
                         }
                     }
                 });
+                for (label, size) in [
+                    ("Command panel", &mut edited.command_panel_size),
+                    ("Minimap", &mut edited.minimap_size),
+                    ("Selection panel", &mut edited.selection_panel_size),
+                ] {
+                    row(ui, label, |ui| {
+                        for (name, value) in crate::settings::Settings::PANEL_SIZES {
+                            if choice(ui, name, (*size - value).abs() < 0.01) {
+                                *size = value;
+                            }
+                        }
+                    });
+                }
                 row(ui, "Debug readout (F3)", |ui| {
                     on_off(ui, &mut edited.show_debug)
                 });

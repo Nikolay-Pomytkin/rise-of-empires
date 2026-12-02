@@ -7,6 +7,9 @@
 //
 // - cost_step: added to `cost` for every one of the unit the player has
 //   already ordered (counted when ordered, given back when cancelled).
+// - domain: Land (the default) or Sea. Land units cross water in little
+//   boats while their owner has a finished dockyard.
+// - fishing: what a fishing boat catches each minute at a fish site.
 
 UnitDefs(
     units: [
@@ -39,6 +42,54 @@ UnitDefs(
             attack: 4,
             attack_range: 0.5,
             attack_cooldown_ticks: 20,
+            armor: 0,
+            population: 1,
+        ),
+        (
+            id: "fishing_boat",
+            name: "Fishing Boat",
+            unit_type: FishingBoat,
+            cost: (wood: 60),
+            train_time_ticks: 60,
+            hp: 60,
+            speed: 3.0,
+            sight: 7.0,
+            attack: 0,
+            attack_range: 0.0,
+            attack_cooldown_ticks: 30,
+            armor: 0,
+            population: 1,
+            domain: Sea,
+            fishing: Some((food_per_minute: 24, gold_per_minute: 12)),
+        ),
+        (
+            id: "galley",
+            name: "Galley",
+            unit_type: Warship,
+            cost: (wood: 140, gold: 60),
+            train_time_ticks: 120,
+            hp: 300,
+            speed: 3.2,
+            sight: 9.0,
+            attack: 10,
+            attack_range: 5.0,
+            attack_cooldown_ticks: 40,
+            armor: 2,
+            population: 2,
+            domain: Sea,
+        ),
+        (
+            id: "scholar",
+            name: "Scholar",
+            unit_type: Scholar,
+            cost: (food: 40, gold: 40),
+            train_time_ticks: 80,
+            hp: 20,
+            speed: 3.0,
+            sight: 5.0,
+            attack: 0,
+            attack_range: 0.5,
+            attack_cooldown_ticks: 30,
             armor: 0,
             population: 1,
         ),

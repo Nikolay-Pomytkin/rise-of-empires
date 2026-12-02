@@ -1,10 +1,23 @@
 // Tech Tree Definition for Rise RTS
 //
-// Ages and technologies are both researched at a Library. Times are in sim
-// ticks (20 per second). Effects:
-//   GatherRateBonus: workers of that resource produce `percent` more.
+// Ages are researched at a Library. Each technology names where it is
+// researched (`researched_at`, a Library unless it says otherwise) and may
+// belong to a `line`: a ladder of levels, each needing the one before, of
+// which the command card offers only the next. Times are in sim ticks (20 per
+// second). Costs may include gold and knowledge (from fishing boats and
+// scholars): the second level of each line needs knowledge, the third gold
+// too. Science research discounts every cost and time here. Effects:
+//   GatherRateBonus: workers of that resource, and fishing boats catching
+//     it, produce `percent` more.
 //   BuildSpeedBonus: construction progresses `percent` faster.
 //   ProductionSpeedBonus: units train `percent` faster.
+//   BoostBonus: every granary (food), lumber mill (wood) or smelter (stone)
+//     boosts its city `percent` more, on top of its own boost.
+//   PopulationCapBonus: the population cap rises by `amount`.
+//   CityLimitBonus: `amount` more cities (town centers) allowed.
+//   BorderBonus: borders reach `tiles` further.
+//   StorageBonus: `amount` more of each resource can be stored.
+//   ResearchDiscount: research costs and takes `percent` less (at most 75%).
 
 TechTree(
     ages: [
@@ -31,57 +44,193 @@ TechTree(
             id: "castle_age",
             name: "Castle Age",
             order: 3,
-            cost: (food: 800, wood: 400, stone: 200),
+            cost: (food: 800, wood: 400, stone: 200, gold: 100, knowledge: 100),
             advance_time_ticks: 800,
             requires: Some("feudal_age"),
             population_cap: 90,
         ),
     ],
     techs: [
+        // The Library's four lines.
         (
-            id: "irrigation",
-            name: "Irrigation",
-            description: "Farms produce 20% more food",
-            cost: (food: 50, wood: 75),
-            research_time_ticks: 300,
-            effects: [GatherRateBonus(resource: Food, percent: 20)],
-            requires: [],
-            required_age: None,
-        ),
-        (
-            id: "double_bit_axe",
-            name: "Double-Bit Axe",
-            description: "Lumber camps produce 20% more wood",
-            cost: (food: 75, wood: 50),
-            research_time_ticks: 300,
-            effects: [GatherRateBonus(resource: Wood, percent: 20)],
-            requires: [],
-            required_age: None,
-        ),
-        (
-            id: "stone_mining",
-            name: "Stone Mining",
-            description: "Mines produce 20% more stone",
+            id: "military_1",
+            name: "Militia Drill",
+            description: "Military I: the population cap rises by 10, and units train 10% faster",
             cost: (food: 100, wood: 75),
-            research_time_ticks: 300,
-            effects: [GatherRateBonus(resource: Stone, percent: 20)],
+            research_time_ticks: 400,
+            effects: [
+                PopulationCapBonus(amount: 10),
+                ProductionSpeedBonus(percent: 10),
+            ],
             requires: [],
             required_age: None,
+            line: Some("military"),
         ),
+        (
+            id: "military_2",
+            name: "Professional Army",
+            description: "Military II: the population cap rises by 15, and units train 10% faster",
+            cost: (food: 250, wood: 200, knowledge: 50),
+            research_time_ticks: 600,
+            effects: [
+                PopulationCapBonus(amount: 15),
+                ProductionSpeedBonus(percent: 10),
+            ],
+            requires: ["military_1"],
+            required_age: Some("feudal_age"),
+            line: Some("military"),
+        ),
+        (
+            id: "military_3",
+            name: "Grand Army",
+            description: "Military III: the population cap rises by 20, and units train 15% faster",
+            cost: (food: 450, wood: 350, stone: 100, gold: 75, knowledge: 150),
+            research_time_ticks: 800,
+            effects: [
+                PopulationCapBonus(amount: 20),
+                ProductionSpeedBonus(percent: 15),
+            ],
+            requires: ["military_2"],
+            required_age: Some("castle_age"),
+            line: Some("military"),
+        ),
+        (
+            id: "civic_1",
+            name: "Town Charters",
+            description: "Civic I: one more city allowed, and borders reach 2 tiles further",
+            cost: (food: 125, stone: 50),
+            research_time_ticks: 400,
+            effects: [
+                CityLimitBonus(amount: 1),
+                BorderBonus(tiles: 2),
+            ],
+            requires: [],
+            required_age: None,
+            line: Some("civic"),
+        ),
+        (
+            id: "civic_2",
+            name: "Provincial Governors",
+            description: "Civic II: one more city allowed, and borders reach 2 tiles further",
+            cost: (food: 300, stone: 150, knowledge: 50),
+            research_time_ticks: 600,
+            effects: [
+                CityLimitBonus(amount: 1),
+                BorderBonus(tiles: 2),
+            ],
+            requires: ["civic_1"],
+            required_age: Some("feudal_age"),
+            line: Some("civic"),
+        ),
+        (
+            id: "civic_3",
+            name: "Imperial Administration",
+            description: "Civic III: one more city allowed, and borders reach 3 tiles further",
+            cost: (food: 450, stone: 300, gold: 75, knowledge: 150),
+            research_time_ticks: 800,
+            effects: [
+                CityLimitBonus(amount: 1),
+                BorderBonus(tiles: 3),
+            ],
+            requires: ["civic_2"],
+            required_age: Some("castle_age"),
+            line: Some("civic"),
+        ),
+        (
+            id: "commerce_1",
+            name: "Market Days",
+            description: "Commerce I: store 200 more of each resource",
+            cost: (food: 50, wood: 100),
+            research_time_ticks: 400,
+            effects: [
+                StorageBonus(amount: 200),
+            ],
+            requires: [],
+            required_age: None,
+            line: Some("commerce"),
+        ),
+        (
+            id: "commerce_2",
+            name: "Merchant Guilds",
+            description: "Commerce II: store 300 more of each resource",
+            cost: (food: 150, wood: 250, stone: 50, knowledge: 50),
+            research_time_ticks: 600,
+            effects: [
+                StorageBonus(amount: 300),
+            ],
+            requires: ["commerce_1"],
+            required_age: Some("feudal_age"),
+            line: Some("commerce"),
+        ),
+        (
+            id: "commerce_3",
+            name: "Banking Houses",
+            description: "Commerce III: store 500 more of each resource",
+            cost: (food: 250, wood: 400, stone: 150, gold: 75, knowledge: 150),
+            research_time_ticks: 800,
+            effects: [
+                StorageBonus(amount: 500),
+            ],
+            requires: ["commerce_2"],
+            required_age: Some("castle_age"),
+            line: Some("commerce"),
+        ),
+        (
+            id: "science_1",
+            name: "Scribes",
+            description: "Science I: all research, ages included, costs 10% less and takes 10% less time",
+            cost: (food: 75, wood: 100),
+            research_time_ticks: 400,
+            effects: [
+                ResearchDiscount(percent: 10),
+            ],
+            requires: [],
+            required_age: None,
+            line: Some("science"),
+        ),
+        (
+            id: "science_2",
+            name: "Academies",
+            description: "Science II: all research costs and takes a further 10% less",
+            cost: (food: 200, wood: 200, stone: 50, knowledge: 50),
+            research_time_ticks: 600,
+            effects: [
+                ResearchDiscount(percent: 10),
+            ],
+            requires: ["science_1"],
+            required_age: Some("feudal_age"),
+            line: Some("science"),
+        ),
+        (
+            id: "science_3",
+            name: "Observatories",
+            description: "Science III: all research costs and takes a further 10% less",
+            cost: (food: 350, wood: 350, stone: 150, gold: 75, knowledge: 150),
+            research_time_ticks: 800,
+            effects: [
+                ResearchDiscount(percent: 10),
+            ],
+            requires: ["science_2"],
+            required_age: Some("castle_age"),
+            line: Some("science"),
+        ),
+        // Library technologies outside the lines.
         (
             id: "masonry",
             name: "Masonry",
             description: "Citizens construct buildings 25% faster",
             cost: (wood: 100, stone: 50),
             research_time_ticks: 350,
-            effects: [BuildSpeedBonus(percent: 25)],
+            effects: [
+                BuildSpeedBonus(percent: 25),
+            ],
             requires: [],
             required_age: Some("feudal_age"),
         ),
         (
             id: "tools",
             name: "Better Tools",
-            description: "Every worker produces 10% more",
+            description: "Workers and fishing boats produce 10% more food, wood and stone",
             cost: (food: 175, wood: 75),
             research_time_ticks: 400,
             effects: [
@@ -92,45 +241,133 @@ TechTree(
             requires: [],
             required_age: Some("feudal_age"),
         ),
+        // Upgrades at the city buildings. Each raises the boost of every
+        // granary, lumber mill or smelter its player has (25% on their own).
         (
-            id: "drill",
-            name: "Drill",
-            description: "Units train 25% faster",
-            cost: (food: 150, stone: 75),
-            research_time_ticks: 400,
-            effects: [ProductionSpeedBonus(percent: 25)],
+            id: "granary_1",
+            name: "Selected Seed",
+            description: "Farms in a city with a granary produce 50% more (was 25%). Every granary you have gets it",
+            cost: (wood: 100, stone: 75),
+            research_time_ticks: 300,
+            effects: [
+                BoostBonus(resource: Food, percent: 25),
+            ],
             requires: [],
+            required_age: None,
+            researched_at: Granary,
+            line: Some("granary"),
+        ),
+        (
+            id: "granary_2",
+            name: "Three-Field Rotation",
+            description: "Farms in a city with a granary produce 100% more (was 50%). Every granary you have gets it",
+            cost: (wood: 200, stone: 150, knowledge: 40),
+            research_time_ticks: 450,
+            effects: [
+                BoostBonus(resource: Food, percent: 50),
+            ],
+            requires: ["granary_1"],
             required_age: Some("feudal_age"),
+            researched_at: Granary,
+            line: Some("granary"),
         ),
         (
-            id: "crop_rotation",
-            name: "Crop Rotation",
-            description: "Farms produce 25% more food",
-            cost: (food: 250, wood: 150),
-            research_time_ticks: 500,
-            effects: [GatherRateBonus(resource: Food, percent: 25)],
-            requires: ["irrigation"],
+            id: "granary_3",
+            name: "Heavy Plough",
+            description: "Farms in a city with a granary produce 150% more (was 100%). Every granary you have gets it",
+            cost: (wood: 350, stone: 250, gold: 50, knowledge: 100),
+            research_time_ticks: 600,
+            effects: [
+                BoostBonus(resource: Food, percent: 50),
+            ],
+            requires: ["granary_2"],
             required_age: Some("castle_age"),
+            researched_at: Granary,
+            line: Some("granary"),
         ),
         (
-            id: "two_man_saw",
-            name: "Two-Man Saw",
-            description: "Lumber camps produce 25% more wood",
-            cost: (food: 200, wood: 200),
-            research_time_ticks: 500,
-            effects: [GatherRateBonus(resource: Wood, percent: 25)],
-            requires: ["double_bit_axe"],
-            required_age: Some("castle_age"),
+            id: "lumber_mill_1",
+            name: "Felling Axes",
+            description: "Lumber camps in a city with a lumber mill produce 50% more (was 25%). Every lumber mill you have gets it",
+            cost: (food: 100, stone: 75),
+            research_time_ticks: 300,
+            effects: [
+                BoostBonus(resource: Wood, percent: 25),
+            ],
+            requires: [],
+            required_age: None,
+            researched_at: LumberMill,
+            line: Some("lumber_mill"),
         ),
         (
-            id: "shaft_mining",
-            name: "Shaft Mining",
-            description: "Mines produce 25% more stone",
-            cost: (food: 200, wood: 150, stone: 50),
-            research_time_ticks: 500,
-            effects: [GatherRateBonus(resource: Stone, percent: 25)],
-            requires: ["stone_mining"],
+            id: "lumber_mill_2",
+            name: "Pit Saws",
+            description: "Lumber camps in a city with a lumber mill produce 100% more (was 50%). Every lumber mill you have gets it",
+            cost: (food: 200, stone: 150, knowledge: 40),
+            research_time_ticks: 450,
+            effects: [
+                BoostBonus(resource: Wood, percent: 50),
+            ],
+            requires: ["lumber_mill_1"],
+            required_age: Some("feudal_age"),
+            researched_at: LumberMill,
+            line: Some("lumber_mill"),
+        ),
+        (
+            id: "lumber_mill_3",
+            name: "Water-Powered Saws",
+            description: "Lumber camps in a city with a lumber mill produce 150% more (was 100%). Every lumber mill you have gets it",
+            cost: (food: 350, stone: 250, gold: 50, knowledge: 100),
+            research_time_ticks: 600,
+            effects: [
+                BoostBonus(resource: Wood, percent: 50),
+            ],
+            requires: ["lumber_mill_2"],
             required_age: Some("castle_age"),
+            researched_at: LumberMill,
+            line: Some("lumber_mill"),
+        ),
+        (
+            id: "smelter_1",
+            name: "Iron Wedges",
+            description: "Mines in a city with a smelter produce 50% more (was 25%). Every smelter you have gets it",
+            cost: (food: 100, wood: 100),
+            research_time_ticks: 300,
+            effects: [
+                BoostBonus(resource: Stone, percent: 25),
+            ],
+            requires: [],
+            required_age: None,
+            researched_at: Smelter,
+            line: Some("smelter"),
+        ),
+        (
+            id: "smelter_2",
+            name: "Treadwheel Cranes",
+            description: "Mines in a city with a smelter produce 100% more (was 50%). Every smelter you have gets it",
+            cost: (food: 200, wood: 200, knowledge: 40),
+            research_time_ticks: 450,
+            effects: [
+                BoostBonus(resource: Stone, percent: 50),
+            ],
+            requires: ["smelter_1"],
+            required_age: Some("feudal_age"),
+            researched_at: Smelter,
+            line: Some("smelter"),
+        ),
+        (
+            id: "smelter_3",
+            name: "Blasting Powder",
+            description: "Mines in a city with a smelter produce 150% more (was 100%). Every smelter you have gets it",
+            cost: (food: 350, wood: 350, gold: 50, knowledge: 100),
+            research_time_ticks: 600,
+            effects: [
+                BoostBonus(resource: Stone, percent: 50),
+            ],
+            requires: ["smelter_2"],
+            required_age: Some("castle_age"),
+            researched_at: Smelter,
+            line: Some("smelter"),
         ),
     ],
 )

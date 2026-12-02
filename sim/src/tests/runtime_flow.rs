@@ -478,7 +478,19 @@ fn every_seed_starts_on_land() {
         let layout = runtime.bootstrap_skirmish();
         runtime.capture_snapshot();
         let snapshot = runtime.get_snapshot().unwrap();
+        // Everything but the fish sites, which are out on the water.
+        let fish = EntityType::ResourceNode(ResourceType::Food);
+        let mut fishing = 0;
         for entity in &snapshot.entities {
+            if entity.entity_type == fish {
+                let [x, _, z] = entity.position;
+                assert!(
+                    !runtime.map().is_land(x, z),
+                    "seed {seed}: a fish site on land"
+                );
+                fishing += 1;
+                continue;
+            }
             let [x, _, z] = entity.position;
             assert!(
                 runtime.map().is_land(x, z),
@@ -487,6 +499,7 @@ fn every_seed_starts_on_land() {
                 layout.start
             );
         }
+        assert!(fishing >= 4, "seed {seed}: {fishing} fish sites");
     }
 }
 

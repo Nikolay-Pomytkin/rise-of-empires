@@ -6,9 +6,9 @@ use crate::components::{CitizenTask, Health};
 use crate::*;
 use shared::*;
 
-const ME: PlayerId = PlayerId::PLAYER_1;
+pub(super) const ME: PlayerId = PlayerId::PLAYER_1;
 
-fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
+pub(super) fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
     let mut runtime = SimRuntime::init(20, seed);
     let layout = runtime.bootstrap_skirmish();
     runtime
@@ -22,7 +22,7 @@ fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
 
 /// Set one resource's stock, so gathering is measured below the storage
 /// limit (`rich_runtime` starts far over it).
-fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
+pub(super) fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
     runtime
         .sim_world_mut()
         .get_player_mut(ME)
@@ -32,11 +32,15 @@ fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
     runtime.capture_snapshot();
 }
 
-fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
+pub(super) fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
     StampedCommand::new(tick, ME, sequence, command)
 }
 
-fn build(builders: &[EntityId], building_type: BuildingType, (x, z): (i32, i32)) -> GameCommand {
+pub(super) fn build(
+    builders: &[EntityId],
+    building_type: BuildingType,
+    (x, z): (i32, i32),
+) -> GameCommand {
     GameCommand::Build {
         builders: builders.to_vec(),
         building_type,
@@ -66,11 +70,11 @@ fn check_tile(
     )
 }
 
-fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
+pub(super) fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
     runtime.get_snapshot().expect("snapshot")
 }
 
-fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapshot> {
+pub(super) fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapshot> {
     snapshot(runtime).entities.iter().find(|e| {
         matches!(e.entity_type, EntityType::Building(_))
             && e.position[0] == x as f32
@@ -78,7 +82,7 @@ fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapsh
     })
 }
 
-fn resources(runtime: &SimRuntime) -> ResourceBundle {
+pub(super) fn resources(runtime: &SimRuntime) -> ResourceBundle {
     snapshot(runtime)
         .players
         .iter()
@@ -119,7 +123,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
 }
 
 /// The valid site for `building_type` nearest the start that `accept` likes.
-fn find_site(
+pub(super) fn find_site(
     runtime: &SimRuntime,
     layout: &SkirmishLayout,
     building_type: BuildingType,
@@ -128,8 +132,8 @@ fn find_site(
     let def = runtime.building_def(building_type).unwrap();
     let occupants = occupants(runtime);
     let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
-    let mut sites: Vec<(i32, i32)> = (-14..=14)
-        .flat_map(|dz| (-14..=14).map(move |dx| (sx + dx, sz + dz)))
+    let mut sites: Vec<(i32, i32)> = (-20..=20)
+        .flat_map(|dz| (-20..=20).map(move |dx| (sx + dx, sz + dz)))
         .collect();
     sites.sort_by_key(|&(x, z)| (x - sx).pow(2) + (z - sz).pow(2));
     sites
@@ -150,7 +154,7 @@ fn find_site(
         .unwrap_or_else(|| panic!("no site for {building_type:?}"))
 }
 
-fn step(runtime: &mut SimRuntime, ticks: u32) {
+pub(super) fn step(runtime: &mut SimRuntime, ticks: u32) {
     for _ in 0..ticks {
         runtime.step();
     }
@@ -393,7 +397,7 @@ fn libraries_research_techs_and_ages() {
     };
     let tick = runtime.current_tick();
     runtime.enqueue_commands(vec![
-        research(tick + 1, 0, "irrigation"),
+        research(tick + 1, 0, "military_1"),
         // Not yet: it needs the Feudal Age.
         research(tick + 1, 1, "masonry"),
         // Ages advance one at a time.
@@ -410,22 +414,22 @@ fn libraries_research_techs_and_ages() {
     assert_eq!(
         queued,
         vec![
-            QueueKind::Research("irrigation".into()),
+            QueueKind::Research("military_1".into()),
             QueueKind::Research("feudal_age".into())
         ]
     );
 
-    step(&mut runtime, 300 + 600);
+    step(&mut runtime, 400 + 600);
     let me = snapshot(&runtime)
         .players
         .iter()
         .find(|p| p.id == ME)
         .unwrap()
         .clone();
-    assert_eq!(me.researched_techs, vec!["irrigation".to_string()]);
+    assert_eq!(me.researched_techs, vec!["military_1".to_string()]);
     assert_eq!(me.current_age, AgeId::new("feudal_age"));
-    // Thirty more population for the new age.
-    assert_eq!(me.population_cap, 60);
+    // 30, plus 10 for Military I, plus thirty more for the new age.
+    assert_eq!(me.population_cap, 70);
 }
 
 #[test]
@@ -538,7 +542,7 @@ fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32))
 }
 
 /// Finish `building_type` on the nearest valid site and refresh the snapshot.
-fn finish_at_nearest_site(
+pub(super) fn finish_at_nearest_site(
     runtime: &mut SimRuntime,
     layout: &SkirmishLayout,
     building_type: BuildingType,
@@ -872,7 +876,7 @@ fn rally_points_on_the_ground_and_refused_ones() {
     assert!(second.position[0] < sx - 2.0 && second.position[2] < sz - 2.0);
 }
 
-fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
+pub(super) fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
     snapshot(runtime)
         .players
         .iter()
@@ -924,8 +928,14 @@ fn storage_limits_what_is_gathered() {
         },
     )]);
     step(&mut runtime, 200);
-    // The town center stores 500 of each.
-    assert_eq!(me(&runtime).storage, ResourceBundle::new(500, 500, 500));
+    // The town center stores 500 each of food, wood and stone, and 300 each
+    // of gold and knowledge.
+    assert_eq!(
+        me(&runtime).storage,
+        ResourceBundle::new(500, 500, 500)
+            .with_gold(300)
+            .with_knowledge(300)
+    );
     assert_eq!(me(&runtime).income, ResourceBundle::new(60, 0, 0));
 
     // Food stops at the limit, a stock over it is kept but does not grow.
@@ -939,7 +949,12 @@ fn storage_limits_what_is_gathered() {
     // A granary holds 300 more food.
     finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
     step(&mut runtime, 1200);
-    assert_eq!(me(&runtime).storage, ResourceBundle::new(800, 500, 500));
+    assert_eq!(
+        me(&runtime).storage,
+        ResourceBundle::new(800, 500, 500)
+            .with_gold(300)
+            .with_knowledge(300)
+    );
     assert!(me(&runtime).resources.food > 650);
 }
 
@@ -1394,4 +1409,160 @@ fn a_job_across_the_sea_is_not_worked_from_the_shore() {
     assert_eq!(state.activity, CitizenActivity::Idle, "{state:?}");
     assert_eq!(workplace_of(&runtime, farm).workers, 0);
     assert_eq!(me(&runtime).income.food, 0);
+}
+
+fn research_at(tick: u64, sequence: u64, building: EntityId, id: &str) -> StampedCommand {
+    command(
+        tick,
+        sequence,
+        GameCommand::ResearchTech {
+            building,
+            tech_id: TechId::new(id),
+        },
+    )
+}
+
+fn queued_research(runtime: &SimRuntime, building: EntityId) -> Vec<QueueKind> {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == building)
+        .and_then(|e| e.production_queue.as_ref())
+        .map(|queue| queue.items.iter().map(|item| item.kind.clone()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_granary_researches_upgrades_that_raise_its_boost() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (farm_site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let (_, granary) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    step(&mut runtime, 1);
+    assert_eq!(city_boost_at(&runtime, farm_site), 25);
+
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        // Each piece of research only at its own building.
+        research_at(tick + 1, 0, library, "granary_1"),
+        research_at(tick + 1, 1, granary, "feudal_age"),
+        research_at(tick + 1, 2, granary, "military_1"),
+        // The second level needs the first, and the Feudal Age.
+        research_at(tick + 1, 3, granary, "granary_2"),
+        research_at(tick + 1, 4, granary, "granary_1"),
+    ]);
+    step(&mut runtime, 2);
+    assert_eq!(
+        queued_research(&runtime, granary),
+        [QueueKind::Research("granary_1".into())]
+    );
+    assert!(queued_research(&runtime, library).is_empty());
+
+    step(&mut runtime, 300);
+    assert_eq!(me(&runtime).researched_techs, ["granary_1".to_string()]);
+    // 25% for the granary, and 25% more for the upgrade.
+    assert_eq!(city_boost_at(&runtime, farm_site), 50);
+}
+
+#[test]
+fn military_and_commerce_raise_the_population_cap_and_storage() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    step(&mut runtime, 1);
+    let storage = me(&runtime).storage;
+    let cap = me(&runtime).population_cap;
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        research_at(tick + 1, 0, library, "military_1"),
+        research_at(tick + 1, 1, library, "commerce_1"),
+    ]);
+    step(&mut runtime, 400 + 400 + 2);
+    assert_eq!(me(&runtime).population_cap, cap + 10);
+    // Every resource, gold and knowledge too.
+    let more = ResourceBundle::splat(200);
+    let mut expected = storage;
+    expected.add(&more);
+    assert_eq!(me(&runtime).storage, expected);
+}
+
+#[test]
+fn science_makes_later_research_cheaper_and_quicker() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    step(&mut runtime, 1);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![research_at(tick + 1, 0, library, "science_1")]);
+    step(&mut runtime, 400 + 2);
+    assert_eq!(me(&runtime).researched_techs, ["science_1".to_string()]);
+
+    let before = resources(&runtime);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![research_at(tick + 1, 0, library, "civic_1")]);
+    step(&mut runtime, 1);
+    let spent = resources(&runtime);
+    // Town Charters: 125 food and 50 stone over 400 ticks, less 10%.
+    assert_eq!(before.food - spent.food, 112);
+    assert_eq!(before.stone - spent.stone, 45);
+    let total = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == library)
+        .and_then(|e| e.production_queue.as_ref())
+        .map(|queue| queue.items[0].total_ticks);
+    assert_eq!(total, Some(360));
+}
+
+#[test]
+fn civic_research_widens_borders() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    step(&mut runtime, 1);
+    let (sx, sz) = layout.start;
+    // Just past the usual border, on the dry land every start has around it.
+    let past = (sx + BORDER_RADIUS + 1.0, sz);
+    assert_eq!(runtime.territory().owner_at(past.0, past.1), None);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![research_at(tick + 1, 0, library, "civic_1")]);
+    step(&mut runtime, 400 + 2);
+    assert_eq!(runtime.territory().owner_at(past.0, past.1), Some(ME));
+}
+
+#[test]
+fn a_player_founds_no_more_cities_than_the_limit() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let towns = |runtime: &SimRuntime| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .filter(|e| {
+                e.owner == Some(ME)
+                    && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+            })
+            .count()
+    };
+    let found = |runtime: &mut SimRuntime, sequence: u64| {
+        let site = find_site(runtime, &layout, BuildingType::TownCenter, |_, _| true);
+        let tick = runtime.current_tick();
+        runtime.enqueue_commands(vec![command(
+            tick + 1,
+            sequence,
+            build(&layout.citizens[..1], BuildingType::TownCenter, site),
+        )]);
+        step(runtime, 2);
+    };
+    // The first town and foundations for more, up to the limit.
+    for sequence in 0..BASE_CITY_LIMIT as u64 {
+        found(&mut runtime, sequence);
+    }
+    assert_eq!(towns(&runtime), BASE_CITY_LIMIT as usize);
+
+    // Civic I allows one more.
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![research_at(tick + 1, 0, library, "civic_1")]);
+    step(&mut runtime, 400 + 2);
+    found(&mut runtime, 10);
+    assert_eq!(towns(&runtime), BASE_CITY_LIMIT as usize + 1);
+    found(&mut runtime, 11);
+    assert_eq!(towns(&runtime), BASE_CITY_LIMIT as usize + 1);
 }

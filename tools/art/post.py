@@ -6,8 +6,8 @@ Usage (from the repo root, after render_all.py):
 
 Steps per asset: team tint (from the mask pass), Kuwahara paint filter,
 colour grade, downsample, soft ground shadow, painted outline, crop. Citizen
-frames are packed into one sheet per animation and team. Terrain tiles are
-generated here from tileable noise and projected to 2:1 diamonds.
+and unit frames are packed into one sheet per animation and layer. Terrain
+tiles are generated here from tileable noise and projected to 2:1 diamonds.
 
 Outputs go to client/assets/sprites/** and client/assets/data/art.roe.
 Requires numpy and Pillow.
@@ -55,6 +55,7 @@ ASSETS_CFG = {
     "tree_1": ("resources", 6, 0.55, 0.45),
     "tree_2": ("resources", 5, 0.45, 0.42),
     "stone_quarry": ("resources", 4, 0.0, 1.05),
+    "fish": ("resources", 3, 0.0, 0.62),
     "mountain_0": ("resources", 5, 0.0, 1.0),
     "mountain_1": ("resources", 5, 0.0, 1.0),
     "mountain_2": ("resources", 5, 0.0, 1.0),
@@ -65,6 +66,7 @@ ASSETS_CFG = {
     "granary": ("buildings", 5, 0.0, 1.0),
     "lumber_mill": ("buildings", 5, 0.0, 1.0),
     "smelter": ("buildings", 5, 0.0, 1.0),
+    "university": ("buildings", 6, 0.0, 1.5),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -82,8 +84,15 @@ for _culture in CULTURES:
         "granary",
         "lumber_mill",
         "smelter",
+        "university",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
+# Dockyards: one sprite per side the water is on (px, pz, nx, nz), each culture.
+# The ground radius covers the land part; the jetty reaches out beyond it.
+DOCK_TURNS = ("px", "pz", "nx", "nz")
+for _culture in ("", *(f"_{c}" for c in CULTURES)):
+    for _turn in DOCK_TURNS:
+        ASSETS_CFG[f"dockyard_{_turn}{_culture}"] = ("buildings", 5, 0.0, 1.5)
 
 CITIZEN_KUWAHARA = 3
 CITIZEN_SHADOW = 0.26
@@ -93,11 +102,26 @@ CITIZEN_GROUND = 0.32
 # margin puts it just outside the ground radius.
 RING_MARGIN = 1.25
 
-# Playback speed per citizen animation. One chop takes 0.5 s, the same as a
-# gather trip's harvesting time at 20 ticks per second.
-ANIM_FPS = {"idle": 6.0, "walk": 12.0, "gather": 16.0}
+# Playback speed per animation. One chop takes 0.5 s, the same as a gather
+# trip's harvesting time at 20 ticks per second.
+ANIM_FPS = {"idle": 6.0, "walk": 12.0, "gather": 16.0, "row": 10.0, "sail": 8.0, "fish": 5.0}
+
+# Animated units other than citizens (render_all.UNITS), with the citizen's
+# sheet layout: Kuwahara radius, ground shadow radius and ground radius in
+# tiles (both before the render scale), and per-animation fps overrides.
+# Boats get no ground shadow: foam at the water line seats them instead.
+UNIT_CFG = {
+    "fishing_boat": (3, 0.0, 0.55, {"idle": 4.0}),
+    "warship": (3, 0.0, 0.95, {"idle": 4.0}),
+}
 
 OUTLINE = np.array([0.16, 0.11, 0.08])
+
+# The largest texture side WebGL2 is sure to support (its minimum
+# MAX_TEXTURE_SIZE). A unit whose sheets would be bigger is resampled to fit,
+# and the manifest gives it its own, lower density so it keeps its size on
+# screen.
+MAX_SHEET = 2048
 
 
 # -----------------------------------------------------------------------------
@@ -264,6 +288,15 @@ def downsample(img, factor):
     return img[: h * factor, : w * factor].reshape(h, factor, w, factor, 4).mean(axis=(1, 3))
 
 
+def resize(img, size):
+    """Resample a premultiplied RGBA float image to `size` (width, height)."""
+    channels = [
+        np.asarray(Image.fromarray(img[..., c].astype(np.float32)).resize(size, Image.LANCZOS))
+        for c in range(4)
+    ]
+    return np.clip(np.stack(channels, axis=-1).astype(np.float64), 0.0, 1.0)
+
+
 def over(top, bottom):
     a = top[..., 3:4]
     return top + bottom * (1 - a)
@@ -380,16 +413,19 @@ def main():
         for culture in CULTURES
         if f"citizen_{culture}" in meta
     }
+    units = {}
+    for name, (radius, shadow_r, ground, fps) in UNIT_CFG.items():
+        units[name] = citizen_sheets(raw, name, meta[name], ss, density, radius, shadow_r, ground, fps)
     terrain = terrain_textures()
     portraits = portrait_images(raw, meta["portraits"], ss)
 
-    write_manifest(density, manifest_sprites, citizen, variants, terrain, portraits)
+    write_manifest(density, manifest_sprites, citizen, variants, units, terrain, portraits)
 
 
-def citizen_sheets(raw, key, info, ss, density):
-    """Pack one citizen look's frames (`raw/<key>/`) into per-animation,
-    per-layer sheets named `<key>_<anim>_<layer>.png` (base, team and
-    silhouette)."""
+def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shadow_r=CITIZEN_SHADOW, ground=CITIZEN_GROUND, fps=None):
+    """Pack one citizen look's (or unit's) frames (`raw/<key>/`) into
+    per-animation, per-layer sheets named `<key>_<anim>_<layer>.png` (base,
+    team and silhouette)."""
     # How much render_all.py shrank the model; the shadow and ring follow.
     scale = info.get("scale", 1.0)
     frames = {}  # (anim, dir, frame) -> {team: img}
@@ -397,29 +433,38 @@ def citizen_sheets(raw, key, info, ss, density):
         for d in range(info["directions"]):
             for f in range(count):
                 stem = os.path.join(key, f"{anim}_{d}_{f}")
-                frames[(anim, d, f)] = process(
-                    raw, stem, ss, density, CITIZEN_KUWAHARA, CITIZEN_SHADOW * scale, info["anchor"], True, outline_cut=True
-                )
+                frames[(anim, d, f)] = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True, outline_cut=True)
     all_imgs = [img for per_team in frames.values() for img in per_team.values()]
     box, anchor = crop(all_imgs, info["anchor"])
-    fw, fh = box[2] - box[0], box[3] - box[1]
+    cw, ch = box[2] - box[0], box[3] - box[1]
+    # Shrink the frames if the longest animation's sheet would be too big.
+    longest = max(info["animations"].values())
+    fit = min(1.0, MAX_SHEET / (cw * longest), MAX_SHEET / (ch * info["directions"]))
+    fw, fh = (cw, ch) if fit == 1.0 else (int(cw * fit), int(ch * fit))
+    anchor = (anchor[0] * fw / cw, anchor[1] * fh / ch)
     for anim, count in info["animations"].items():
         for layer in ("base", "team", "silhouette"):
             sheet = np.zeros((fh * info["directions"], fw * count, 4))
             for d in range(info["directions"]):
                 for f in range(count):
                     img = frames[(anim, d, f)][layer][box[1] : box[3], box[0] : box[2]]
+                    if fit < 1.0:
+                        img = resize(img, (fw, fh))
                     sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = finalize(img)
             write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"{key}_{anim}_{layer}.png"))
-    print(f"[post] {key}: frame {fw}x{fh}")
-    return {
+    print(f"[post] {key}: frame {fw}x{fh}" + (f" (shrunk to {fit:.3f} to fit {MAX_SHEET} px sheets)" if fit < 1.0 else ""))
+    unit = {
         "sheet": f"sprites/units/{key}_{{anim}}_{{layer}}.png",
         "frame": (fw, fh),
         "anchor": anchor,
-        "footprint": ring_width(CITIZEN_GROUND * scale, density),
+        "footprint": ring_width(ground * scale, density * fit),
         "directions": info["directions"],
         "animations": info["animations"],
+        "fps": {anim: (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0)) for anim in info["animations"]},
     }
+    if fit < 1.0:
+        unit["density"] = density * fit
+    return unit
 
 
 def ring_width(ground_tiles, density):
@@ -820,21 +865,23 @@ def citizen_block(citizen, indent):
         f"{pad}sheet: {ron_str(citizen['sheet'])},",
         f"{pad}silhouette: true,",
         f"{pad}frame: ({citizen['frame'][0]}, {citizen['frame'][1]}),",
+        *([f"{pad}density: Some({citizen['density']:.4f}),"] if "density" in citizen else []),
         f"{pad}anchor: ({citizen['anchor'][0]:.2f}, {citizen['anchor'][1]:.2f}),",
         f"{pad}footprint: {citizen['footprint']:.1f},",
         f"{pad}directions: {citizen['directions']},",
         f"{pad}animations: {{",
     ]
     for anim, count in citizen["animations"].items():
-        lines.append(f"{pad}    {ron_str(anim)}: (frames: {count}, fps: {ANIM_FPS.get(anim, 10.0):.1f}),")
+        lines.append(f"{pad}    {ron_str(anim)}: (frames: {count}, fps: {citizen['fps'][anim]:.1f}),")
     lines.append(f"{pad}}},")
     return lines
 
 
-def write_manifest(density, sprites, citizen, variants, terrain, portraits):
+def write_manifest(density, sprites, citizen, variants, units, terrain, portraits):
     lines = [
         "// Generated by tools/art/post.py. Do not edit by hand.",
-        "// Sizes and anchors are in texture pixels; divide by `density` for world pixels.",
+        "// Sizes and anchors are in texture pixels; divide by `density` for world pixels",
+        f"// (a unit's own `density` where its sheets were shrunk to fit {MAX_SHEET} px).",
         "// Anchors are measured from the left and from the bottom of the image.",
         "// `{layer}` in a path: `base`, and `team` (tinted with the player's colour at",
         "// runtime); citizen sheets also have a `silhouette`.",
@@ -853,6 +900,11 @@ def write_manifest(density, sprites, citizen, variants, terrain, portraits):
     for culture, variant in variants.items():
         lines.append(f"        {ron_str(culture)}: (")
         lines += citizen_block(variant, 12)
+        lines.append("        ),")
+    lines += ["    },", "    // Other animated units, laid out like the citizen sheets.", "    units: {"]
+    for name, unit in units.items():
+        lines.append(f"        {ron_str(name)}: (")
+        lines += citizen_block(unit, 12)
         lines.append("        ),")
     lines += [
         "    },",

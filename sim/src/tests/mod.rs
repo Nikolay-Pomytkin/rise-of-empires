@@ -4,6 +4,7 @@ mod ai;
 mod command_ordering;
 mod determinism;
 mod economy;
+mod naval;
 mod runtime_flow;
 
 use crate::*;

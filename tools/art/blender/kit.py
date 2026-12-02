@@ -230,6 +230,20 @@ def solid_emission(name, color):
     return mat
 
 
+def holdout(name="holdout"):
+    """A material that cuts its pixels out of the render (alpha 0). A plane
+    of it at the water line hides whatever dips below the surface, such as
+    oar blades and the bottom of a hull, while the game draws the water."""
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    out = nodes.new("ShaderNodeOutputMaterial")
+    cut = nodes.new("ShaderNodeHoldout")
+    mat.node_tree.links.new(cut.outputs[0], out.inputs["Surface"])
+    return mat
+
+
 # -----------------------------------------------------------------------------
 # Primitive builders (all return the new object)
 # -----------------------------------------------------------------------------

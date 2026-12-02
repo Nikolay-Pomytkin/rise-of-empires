@@ -12,7 +12,7 @@ use crate::resources::ResourceType;
 use crate::territory::Territory;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 9] = [
+    pub const ALL: [BuildingType; 11] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -22,6 +22,8 @@ impl BuildingType {
         BuildingType::Smelter,
         BuildingType::Barracks,
         BuildingType::Library,
+        BuildingType::Dockyard,
+        BuildingType::University,
     ];
 
     /// Lower-case plural for messages ("farms", "libraries").
@@ -36,6 +38,8 @@ impl BuildingType {
             BuildingType::Granary => "granaries",
             BuildingType::LumberMill => "lumber mills",
             BuildingType::Smelter => "smelters",
+            BuildingType::Dockyard => "dockyards",
+            BuildingType::University => "universities",
         }
     }
 
@@ -51,6 +55,8 @@ impl BuildingType {
             BuildingType::Granary => "granary",
             BuildingType::LumberMill => "lumber mill",
             BuildingType::Smelter => "smelter",
+            BuildingType::Dockyard => "dockyard",
+            BuildingType::University => "university",
         }
     }
 }
@@ -120,6 +126,8 @@ pub enum SiteProblem {
     OutsideCity,
     /// The city already has as many of this building as it may.
     CityLimit { building: BuildingType, limit: u32 },
+    /// Needs open water along one side (a dockyard).
+    NeedsCoast,
 }
 
 impl SiteProblem {
@@ -135,6 +143,7 @@ impl SiteProblem {
             SiteProblem::DepositTaken => "That deposit already has one",
             SiteProblem::OutsideBorders => "Build inside your borders",
             SiteProblem::OutsideCity => "Build inside a city's borders",
+            SiteProblem::NeedsCoast => "Build it on the shore, with water along one side",
             SiteProblem::CityLimit { building, limit: 1 } => {
                 return format!("This city already has a {}", building.noun());
             }
@@ -184,6 +193,75 @@ pub fn footprint_tiles(size: u32, x: f32, z: f32) -> impl Iterator<Item = (i32, 
     };
     let xs = span(x);
     span(z).flat_map(move |tz| xs.clone().map(move |tx| (tx, tz)))
+}
+
+/// A side of a building's square footprint, by the grid direction it faces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// Facing +x.
+    PlusX,
+    /// Facing +z.
+    PlusZ,
+    /// Facing -x.
+    MinusX,
+    /// Facing -z.
+    MinusZ,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::PlusX, Side::PlusZ, Side::MinusX, Side::MinusZ];
+
+    /// Unit step in grid (x, z) the side faces.
+    pub fn step(self) -> (i32, i32) {
+        match self {
+            Side::PlusX => (1, 0),
+            Side::PlusZ => (0, 1),
+            Side::MinusX => (-1, 0),
+            Side::MinusZ => (0, -1),
+        }
+    }
+}
+
+/// Water tiles a side must have along it for a coastal building: at least
+/// all but one of the footprint's width.
+fn coast_needed(size: u32) -> usize {
+    size.saturating_sub(1).max(1) as usize
+}
+
+/// The side of a building of footprint `size` centred at (x, z) that faces
+/// open water: the side whose row of tiles just outside the footprint is
+/// (nearly all) water, and the row beyond it too. The side with the most
+/// water wins, ties going in [`Side::ALL`] order. `None` if no side does.
+/// The sim checks a dockyard's site with it and the client turns the
+/// dockyard's art to face the same way.
+pub fn coast_side(map: &GameMap, size: u32, x: f32, z: f32) -> Option<Side> {
+    let tiles: Vec<(i32, i32)> = footprint_tiles(size, x, z).collect();
+    let (min_x, max_x) = (
+        tiles.iter().map(|t| t.0).min()?,
+        tiles.iter().map(|t| t.0).max()?,
+    );
+    let (min_z, max_z) = (
+        tiles.iter().map(|t| t.1).min()?,
+        tiles.iter().map(|t| t.1).max()?,
+    );
+    let water = |tx: i32, tz: i32| map.terrain(tx, tz) == Terrain::Water;
+    let mut best: Option<(usize, Side)> = None;
+    for side in Side::ALL {
+        // The row just outside the side, and the one beyond it.
+        let rows: [Vec<(i32, i32)>; 2] = [1, 2].map(|out| match side {
+            Side::PlusX => (min_z..=max_z).map(|tz| (max_x + out, tz)).collect(),
+            Side::MinusX => (min_z..=max_z).map(|tz| (min_x - out, tz)).collect(),
+            Side::PlusZ => (min_x..=max_x).map(|tx| (tx, max_z + out)).collect(),
+            Side::MinusZ => (min_x..=max_x).map(|tx| (tx, min_z - out)).collect(),
+        });
+        let near = rows[0].iter().filter(|&&(tx, tz)| water(tx, tz)).count();
+        let far = rows[1].iter().filter(|&&(tx, tz)| water(tx, tz)).count();
+        let needed = coast_needed(size);
+        if near >= needed && far >= needed && best.is_none_or(|(most, _)| near + far > most) {
+            best = Some((near + far, side));
+        }
+    }
+    best.map(|(_, side)| side)
 }
 
 /// Check whether `player` may place the building `def` centred on placement
@@ -278,6 +356,13 @@ pub fn check_site(
                 Err(SiteProblem::NeedsResource(resource))
             }
         }
+        Placement::Coast => {
+            if coast_side(map, def.footprint, cx, cz).is_some() {
+                Ok(())
+            } else {
+                Err(SiteProblem::NeedsCoast)
+            }
+        }
         Placement::NextToDeposit { resource, radius } => {
             let mut deposits = occupants.iter().filter(|o| {
                 o.kind == OccupantKind::Resource(resource) && distance(o.x, o.z, cx, cz) <= radius
@@ -328,6 +413,7 @@ mod tests {
                 slots: 1,
                 per_minute: 1,
                 per_node: false,
+                workers: crate::commands::UnitType::Citizen,
             }),
             placement,
             city_only: false,
@@ -362,15 +448,7 @@ mod tests {
 
     /// Borders around (x, z) for player 1.
     fn borders(map: &GameMap, x: f32, z: f32) -> Territory {
-        Territory::compute(
-            map.half(),
-            &[Claim {
-                id: 1,
-                owner: ME,
-                x,
-                z,
-            }],
-        )
+        Territory::compute(map.half(), &[Claim::new(1, ME, x, z)])
     }
 
     fn resource(x: f32, z: f32, resource: ResourceType) -> Occupant {
@@ -431,12 +509,7 @@ mod tests {
             &[sx, sx + 14, sx + 28, sx - 14]
                 .iter()
                 .enumerate()
-                .map(|(i, &cx)| Claim {
-                    id: i as u64,
-                    owner: ME,
-                    x: cx as f32,
-                    z: sz as f32,
-                })
+                .map(|(i, &cx)| Claim::new(i as u64, ME, cx as f32, sz as f32))
                 .collect::<Vec<_>>(),
         );
         assert_eq!(check_tile(&map, &land, ME, &barracks, sx, sz, &[]), Ok(()));
@@ -470,6 +543,42 @@ mod tests {
     }
 
     #[test]
+    fn a_dockyard_stands_on_the_shore_facing_the_water() {
+        let map = GameMap::generate(MapKind::Islands, 12345, 64);
+        let (sx, sz) = map.starts()[0];
+        let (sx, sz) = (sx as i32, sz as i32);
+        let land = Territory::compute(
+            map.half(),
+            &[Claim {
+                radius: 60.0,
+                ..Claim::new(1, ME, sx as f32, sz as f32)
+            }],
+        );
+        let dockyard = def(BuildingType::Dockyard, 3, Placement::Coast);
+        // Inland: no water beside it.
+        assert_eq!(
+            check_tile(&map, &land, ME, &dockyard, sx, sz, &[]),
+            Err(SiteProblem::NeedsCoast)
+        );
+        // Somewhere on this island's shore there is a site, facing water.
+        let mut found = None;
+        'search: for r in 4..60 {
+            for (dx, dz) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+                let (cx, cz) = (sx + dx * r, sz + dz * r);
+                if check_tile(&map, &land, ME, &dockyard, cx, cz, &[]).is_ok() {
+                    found = Some((cx, cz));
+                    break 'search;
+                }
+            }
+        }
+        let (cx, cz) = found.expect("a dockyard site on the shore");
+        let side = coast_side(&map, 3, cx as f32, cz as f32).unwrap();
+        let (ox, oz) = side.step();
+        assert_eq!(map.terrain(cx + ox * 3, cz + oz * 3), Terrain::Water);
+        assert_eq!(map.terrain(cx, cz), Terrain::Land);
+    }
+
+    #[test]
     fn only_inside_your_borders() {
         let map = GameMap::generate(MapKind::Open, 1, 40);
         let land = borders(&map, 0.0, 0.0);
@@ -477,7 +586,7 @@ mod tests {
         assert_eq!(check_tile(&map, &land, ME, &farm, 5, 5, &[]), Ok(()));
         // Straddling the border, and well outside it.
         assert_eq!(
-            check_tile(&map, &land, ME, &farm, 14, 0, &[]),
+            check_tile(&map, &land, ME, &farm, 18, 0, &[]),
             Err(SiteProblem::OutsideBorders)
         );
         assert_eq!(
@@ -640,20 +749,7 @@ mod tests {
         let map = GameMap::generate(MapKind::Open, 1, 60);
         let land = Territory::compute(
             map.half(),
-            &[
-                Claim {
-                    id: 1,
-                    owner: ME,
-                    x: 0.0,
-                    z: 0.0,
-                },
-                Claim {
-                    id: 2,
-                    owner: ME,
-                    x: 20.0,
-                    z: 0.0,
-                },
-            ],
+            &[Claim::new(1, ME, 0.0, 0.0), Claim::new(2, ME, 20.0, 0.0)],
         );
         let mut farm = def(BuildingType::Farm, 2, Placement::Anywhere);
         farm.city_only = true;

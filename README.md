@@ -6,7 +6,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 
 - **Deterministic simulation**: fixed tick (default 20 Hz), seeded RNG, stamped commands
 - **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
-- **Economy**: food, wood, gold, stone, citizens, production queues
+- **Economy**: food, wood, stone, gold and knowledge; citizens, fishing boats and scholars; production queues and research
 - **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
@@ -79,9 +79,9 @@ Matches are played on a generated 513 × 513 tile map, chosen on the match setti
 - **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
 - **North–South**: the same, split by a channel running across the screen.
 
-The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start and with dry land 24 tiles all round, so never by a coast, lake or the map's edge.
+The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start, with dry land 14 tiles all round and a shore 15 or 16 tiles away in one direction, so a dockyard fits inside the starting borders. Fish sites are scattered through the water, thickest along the coasts, with a few off every start's nearest shore.
 
-Units walk on land only and find their way around buildings, trees, mountains and lakes (they cross farms). There are no boats yet: a unit ordered across the sea walks to the nearest shore and stops.
+Units find their way around buildings, trees, mountains and lakes (they cross farms). Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, their citizens and soldiers cross water too, each rowing a little boat of its own. Fishing boats and galleys sail the water only.
 
 ### Economy
 
@@ -94,13 +94,22 @@ Citizens build everything and work in what they build:
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
-- **Library:** researches technologies and advances the age (`assets/data/techs.roe`).
-- **Population cap:** 30 in the first age, and 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`).
+- **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). Its card is a table, a row per line and a column per level, showing everything: what is done, under way, ready, short of resources, or locked (hover a cell for what it needs).
+  - **Military:** the population cap rises by 10, 15 and 20, and units train faster.
+  - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
+  - **Commerce:** store 200, 300 and 500 more of each resource.
+  - **Science:** all research, ages included, costs and takes 10% less per level.
+  - Also Masonry (faster construction) and Better Tools (+10% food, wood and stone from workers and fishing boats), from the Feudal Age.
+- **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research.
 - **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
-- **Borders:** each town center claims the land within 14 tiles. Enemy units inside your borders lose 1 HP a second.
+- **Borders:** each town center claims the land within 18 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second.
+- **City limit:** at most 3 town centers (founded or finished), and one more for each level of Civic research.
 - **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
-- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource.
-- **Storage:** each town center stores 500 of each resource. Whatever workers produce past the limit is lost. Refunds are always paid in full.
+- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource, and researches three upgrades that raise that bonus to 50%, 100% and 150% (the second needs the Feudal Age, the third the Castle Age). An upgrade researched at one granary counts for every granary you have, so each city still needs its own.
+- **Dockyard** (on the shore, with open water along one side): trains fishing boats (60 wood) and galleys (140 wood, 60 gold), and once finished lets your units row across water. Stores 200 more gold. Right click a fish site with fishing boats to send them fishing: each casts its nets at a site of its own (boats sent together spread over the nearby fish) and stays there, netting 24 food and 12 gold a minute.
+- **University** (one per city): trains scholars (40 food, 40 gold), who go inside and stay there, each producing 12 knowledge a minute, up to 6. Stores 300 more knowledge.
+- **Gold and knowledge** pay for later research: the second level of each research line needs knowledge, the third knowledge and gold, and so does the Castle Age.
+- **Storage:** each town center stores 500 each of food, wood and stone and 300 each of gold and knowledge, plus Commerce research. Whatever workers produce past the limit is lost. Refunds are always paid in full.
 - **Resource bar** (top left): each resource's stock, its limit, and what your workers produce per minute. It turns red when full. Hover an icon for its name and details.
 - **Empires panel** (top right): every empire's score. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
@@ -110,18 +119,18 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
-- **Right click**: move; on one of your buildings, build it or work in it. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. Arrows swoop down onto the spot you clicked
+- **Right click**: move; on one of your buildings, build it or work in it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. Arrows swoop down onto the spot you clicked
 - **S**: stop
 - **Esc**: pause
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
-- **Right click** with only a town center or barracks selected: set its rally point. On the ground, new units walk there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it
+- **Right click** with only a town center, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
 - **F3**: show or hide the debug readout
 
 **Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings. **Play Game** lets you choose your empire, leader, colour (eight to pick from; computer players take the others), map, opponents and difficulty; the match settings screen scrolls on small windows.
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
+**Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each bottom panel (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
 ### Headless simulation
 
@@ -167,7 +176,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. Its only source of chance is a generator of its own, seeded from the match seed and its player id.
 
-Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of; a hard opponent founds more cities (up to three town centers) once its army is at strength. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains soldiers and musters them by its town center. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of, and research the upgrades there once nothing else is wanted; a hard opponent founds more cities (up to three town centers) once its army is at strength. No level gets free resources.
 
 Opponents at one level do not play alike. Each has a temperament, drawn from the match seed and its player id and kept within what its level means: how quickly and how steadily it decides, one citizen more or not, a somewhat larger or smaller army, its own split of the workforce between food, wood and stone, whether it raises its barracks early, founds its next city before its army is complete, or improves its city before training its army. It also sends some citizens to the second most needed job on a whim, and pauses for a different while after each purchase. The opening minute still looks alike, since everyone starts with the same base and is held back by the same food; after that their scores pull apart. Every match starts from a new seed, so the map and the opponents' temperaments differ from one match to the next; the debug overlay shows the seed.
 
@@ -188,15 +197,15 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 
 ### Technologies
 
-Edit `assets/data/techs.roe`. Effects go through the modifier system.
+Edit `assets/data/techs.roe`. Each technology names the building it is researched at (`researched_at`, a library by default) and may belong to a `line`, a ladder of levels each needing the one before. Effects are summed per player by `Modifiers::from_techs` (`sim/src/data/game_data.rs`); the client uses the same function for its prices and tooltips.
 
 ## Limits
 
-- Building construction and tech research commands are accepted and not yet applied
 - Empire bonuses chosen in the menu are not yet applied to the sim skirmish
 - Save writes a snapshot file. Loading that file does not restore `SimRuntime`
 - Pathfinding is direct steering
-- Combat is not implemented, so computer opponents grow their empires and muster soldiers and do not attack
+- Combat is not implemented, so computer opponents grow their empires and muster soldiers and do not attack, and galleys can't fight
+- Computer opponents don't build dockyards or universities yet
 - Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
 
 ## License

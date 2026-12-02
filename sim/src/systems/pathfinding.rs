@@ -1,7 +1,9 @@
 //! Walking around buildings and water.
 //!
 //! The map is divided into cells half a tile across (the placement grid). A
-//! cell is blocked by water, or by a building, tree or mountain peak whose
+//! cell is blocked by terrain the unit can't cross (water for a land unit
+//! whose owner has no dockyard, land for a ship; see [`Domain`]), or by a
+//! building, tree or mountain peak whose
 //! solid square, grown by [`UNIT_RADIUS`], covers the cell's centre. Farms
 //! are fields and never block. A unit is never blocked by the building it is building or working
 //! in, nor by one it is standing inside (so it can walk out).
@@ -21,7 +23,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, EntityId, GameMap, GRID_STEPS};
+use shared::{BuildingType, Domain, EntityId, GameMap, GRID_STEPS};
 
 use crate::components::*;
 use crate::world::WorldMap;
@@ -108,6 +110,8 @@ pub struct Walker {
     /// The cell they were hemmed in at, if they were: nothing within
     /// [`ESCAPE_REACH`] of it blocks them (see [`hemmed_in`]).
     pub escape: Option<Cell>,
+    /// Land, sea, or both.
+    pub domain: Domain,
 }
 
 impl Walker {
@@ -116,7 +120,13 @@ impl Walker {
             own,
             inside: obstacles.building_at(cell_of(x, z)),
             escape: None,
+            domain: Domain::Land,
         }
+    }
+
+    /// The same walker, going where `domain` allows.
+    pub fn on(self, domain: Domain) -> Self {
+        Self { domain, ..self }
     }
 
     /// Whether `cell` is near enough to where they were hemmed in for them
@@ -141,18 +151,18 @@ fn unobstructed(obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
             .is_none_or(|building| walker.passes(building))
 }
 
-/// Whether `walker` may stand on `cell`: its centre is on land and nothing
-/// solid is in the way.
+/// Whether `walker` may stand on `cell`: its centre is on terrain it can
+/// cross and nothing solid is in the way.
 pub fn cell_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
     let (x, z) = cell_centre(cell);
-    map.is_land(x, z) && unobstructed(obstacles, walker, cell)
+    walker.domain.allows(map, x, z) && unobstructed(obstacles, walker, cell)
 }
 
-/// Whether `walker` may stand at (x, z): the point itself is on land (its
-/// cell's centre may lie just over the shoreline) and nothing solid is in
-/// the way.
+/// Whether `walker` may stand at (x, z): the point itself is on terrain it
+/// can cross (its cell's centre may lie just over the shoreline) and nothing
+/// solid is in the way.
 pub fn point_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, x: f32, z: f32) -> bool {
-    map.is_land(x, z) && unobstructed(obstacles, walker, cell_of(x, z))
+    walker.domain.allows(map, x, z) && unobstructed(obstacles, walker, cell_of(x, z))
 }
 
 /// Keep [`Obstacles`] in step with the buildings, trees and mountains on
@@ -169,6 +179,8 @@ pub fn obstacle_system(
         .chain(
             nodes
                 .iter()
+                // Fish sites are not solid.
+                .filter(|(.., node)| node.resource_type.solid_half() > 0.0)
                 .map(|(sim, pos, node)| (sim.id, pos.x, pos.z, node.resource_type.solid_half())),
         )
         .collect();
@@ -185,6 +197,7 @@ type PathQuery<'w, 's> = Query<
         &'static mut MoveTarget,
         Option<&'static mut CitizenTask>,
         Option<&'static Repath>,
+        Option<&'static Mobility>,
     ),
     Or<(Changed<MoveTarget>, With<Repath>)>,
 >;
@@ -202,9 +215,10 @@ pub fn pathfinding_system(
     obstacles: Res<Obstacles>,
     mut units: PathQuery,
 ) {
-    for (entity, pos, mut target, mut task, repath) in units.iter_mut() {
+    for (entity, pos, mut target, mut task, repath, mobility) in units.iter_mut() {
         let own = task.as_ref().and_then(|t| t.building());
-        let mut walker = Walker::new(&obstacles, own, pos.x, pos.z);
+        let domain = mobility.map_or(Domain::Land, |m| m.0);
+        let mut walker = Walker::new(&obstacles, own, pos.x, pos.z).on(domain);
         if repath.is_some() {
             commands.entity(entity).remove::<Repath>();
         }

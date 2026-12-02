@@ -95,7 +95,8 @@ pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
 
 /// Spawn a base for each of `players`, in order: the first at the map's
 /// first start position, the second at its second, and so on. Then scatter
-/// more forests and deposits over the continents.
+/// more forests and deposits over the continents, and fish sites over the
+/// water (spawned last, so everything else keeps its ids).
 ///
 /// Every base is the same: a finished town center, three citizens, and a
 /// forest and a mountain inside the starting borders. Players must
@@ -112,6 +113,7 @@ pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayou
         })
         .collect();
     scatter_wilds(world, &map);
+    scatter_fish(world, &map);
     bases
 }
 
@@ -223,6 +225,126 @@ fn scatter_wilds(world: &mut World, map: &GameMap) {
             }
         }
         z += SCATTER_STEP;
+    }
+}
+
+/// Fish sites off each start's nearest shores.
+const START_FISH: usize = 4;
+/// Spacing of the grid fish sites are scattered on, in tiles.
+const FISH_STEP: i32 = 14;
+/// Fish sites keep at least this far apart, in tiles.
+const FISH_SPACING: f32 = 2.5;
+
+/// The eight compass directions as whole-tile steps.
+const STEPS: [(i32, i32); 8] = [
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+];
+
+/// Whether (x, z) is open water: water, and water a tile and two tiles
+/// around it, so a fish site never hugs the shore.
+fn open_water(map: &GameMap, x: f32, z: f32) -> bool {
+    map.on_map(x, z)
+        && !map.is_land(x, z)
+        && [1.0, 2.0].iter().all(|&r| {
+            STEPS.iter().all(|&(dx, dz)| {
+                let (px, pz) = (x + dx as f32 * r, z + dz as f32 * r);
+                map.on_map(px, pz) && !map.is_land(px, pz)
+            })
+        })
+}
+
+/// Fish sites (food nodes in the water) scattered over coastal waters, more
+/// thinly out at sea, and a few off every start's nearest shore so each
+/// player has some within reach of a first dockyard.
+fn scatter_fish(world: &mut World, map: &GameMap) {
+    let mut rng = SplitMix(map.digest() ^ 0xf154_5175_0000);
+    let mut placed: Vec<(f32, f32)> = Vec::new();
+    let place = |world: &mut World, placed: &mut Vec<(f32, f32)>, x: f32, z: f32| {
+        let (x, z) = (x.round(), z.round());
+        if !open_water(map, x, z)
+            || placed
+                .iter()
+                .any(|&(px, pz)| shared::distance(x, z, px, pz) < FISH_SPACING)
+        {
+            return false;
+        }
+        placed.push((x, z));
+        spawn_resource(world, ResourceType::Food, x, z);
+        true
+    };
+
+    // Off each start: walk out in every direction to the shore, and fish
+    // off the nearest shores first.
+    for &(sx, sz) in map.starts() {
+        let mut shores: Vec<(i32, (i32, i32))> = STEPS
+            .iter()
+            .filter_map(|&(dx, dz)| {
+                (1..40)
+                    .find(|&r| !map.is_land(sx + (dx * r) as f32, sz + (dz * r) as f32))
+                    .map(|r| (r * if dx != 0 && dz != 0 { 14 } else { 10 }, (dx, dz)))
+            })
+            .collect();
+        shores.sort();
+        let mut count = 0;
+        'shores: for (_, (dx, dz)) in shores {
+            let shore = (1..40)
+                .find(|&r| !map.is_land(sx + (dx * r) as f32, sz + (dz * r) as f32))
+                .unwrap_or(1);
+            for out in [3, 5, 7] {
+                for side in [0, 2, -2] {
+                    let r = (shore + out) as f32;
+                    // Sideways: the perpendicular step.
+                    let (px, pz) = (-dz as f32 * side as f32, dx as f32 * side as f32);
+                    let (x, z) = (sx + dx as f32 * r + px, sz + dz as f32 * r + pz);
+                    if place(world, &mut placed, x, z) {
+                        count += 1;
+                        if count >= START_FISH {
+                            break 'shores;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Everywhere else: often near a coast, now and then far out.
+    let half = map.half();
+    let mut z = -half + FISH_STEP / 2;
+    while z < half {
+        let mut x = -half + FISH_STEP / 2;
+        while x < half {
+            let jx = (rng.next() % 9) as i32 - 4;
+            let jz = (rng.next() % 9) as i32 - 4;
+            let roll = rng.next() % 100;
+            let (cx, cz) = ((x + jx) as f32, (z + jz) as f32);
+            x += FISH_STEP;
+            let coastal = STEPS.iter().any(|&(dx, dz)| {
+                (3..12).any(|r| map.is_land(cx + (dx * r) as f32, cz + (dz * r) as f32))
+            });
+            let chance = if coastal { 45 } else { 6 };
+            if roll >= chance {
+                continue;
+            }
+            // A small school: one to three sites.
+            let size = 1 + (rng.next() % 3) as i32;
+            for i in 0..size {
+                let (ox, oz) = STEPS[((rng.next() % 8) as usize + i as usize) % 8];
+                place(
+                    world,
+                    &mut placed,
+                    cx + (ox * 3 * i) as f32,
+                    cz + (oz * 3 * i) as f32,
+                );
+            }
+        }
+        z += FISH_STEP;
     }
 }
 

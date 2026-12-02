@@ -17,7 +17,7 @@ use bevy::ecs::system::NonSend;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::sprite_render::AlphaMode2d;
-use shared::{Claim, PlayerId, Territory, BORDER_RADIUS, CITY_RADIUS};
+use shared::{Claim, PlayerId, Territory, CITY_RADIUS};
 
 use super::layers;
 use crate::input::{BuildingPlacementState, SelectionState};
@@ -39,9 +39,16 @@ pub struct DrawnCities(Vec<Claim>);
 
 /// Points per border circle.
 const SEGMENTS: usize = 128;
-/// The territory edge: tiles are claimed out to `BORDER_RADIUS`, and a tile
-/// reaches half a tile beyond its centre.
-const EDGE: f32 = BORDER_RADIUS + 0.5;
+/// The usual territory edge: tiles are claimed out to `BORDER_RADIUS`, and a
+/// tile reaches half a tile beyond its centre. See [`edge`].
+#[cfg(test)]
+const EDGE: f32 = shared::BORDER_RADIUS + 0.5;
+
+/// Where a claim's border is drawn: its radius (wider with Civic research)
+/// plus half a tile.
+fn edge(claim: &Claim) -> f32 {
+    claim.radius + 0.5
+}
 
 /// The colour of a player's border, rally lines and flags: their team
 /// colour, a little brighter so it reads against the grass.
@@ -71,14 +78,15 @@ pub fn border_segments(territory: &Territory) -> Vec<(PlayerId, Vec<[Vec2; 2]>)>
             let mut segments = Vec::new();
             for claim in &mine {
                 let center = Vec2::new(claim.x, claim.z);
-                let point =
-                    |i: usize| center + Vec2::from_angle(TAU * i as f32 / SEGMENTS as f32) * EDGE;
+                let point = |i: usize| {
+                    center + Vec2::from_angle(TAU * i as f32 / SEGMENTS as f32) * edge(claim)
+                };
                 for i in 0..SEGMENTS {
                     let (a, b) = (point(i), point(i + 1));
                     let mid = (a + b) * 0.5;
                     let inside_another = mine.iter().any(|other| {
                         other.id != claim.id
-                            && Vec2::new(other.x, other.z).distance(mid) < EDGE - 0.01
+                            && Vec2::new(other.x, other.z).distance(mid) < edge(other) - 0.01
                     });
                     if !inside_another {
                         segments.push([a, b]);
@@ -264,12 +272,7 @@ mod tests {
     use super::*;
 
     fn claim(id: u64, owner: u8, x: f32) -> Claim {
-        Claim {
-            id,
-            owner: PlayerId(owner),
-            x,
-            z: 0.0,
-        }
+        Claim::new(id, PlayerId(owner), x, 0.0)
     }
 
     #[test]
@@ -281,6 +284,19 @@ mod tests {
                 let r = p.distance(Vec2::new(5.0, 0.0));
                 assert!((r - CITY_EDGE).abs() < 0.01 && r < EDGE);
             }
+        }
+    }
+
+    #[test]
+    fn a_wider_border_is_drawn_wider() {
+        let wide = Claim {
+            radius: shared::BORDER_RADIUS + 4.0,
+            ..claim(1, 1, 0.0)
+        };
+        let territory = Territory::compute(60, &[wide]);
+        let borders = border_segments(&territory);
+        for [a, _] in &borders[0].1 {
+            assert!((a.length() - (EDGE + 4.0)).abs() < 0.01);
         }
     }
 

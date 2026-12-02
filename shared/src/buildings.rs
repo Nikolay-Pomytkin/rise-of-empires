@@ -30,7 +30,8 @@ pub struct BuildingDef {
     /// Units the building trains.
     #[serde(default)]
     pub trains: Vec<UnitType>,
-    /// Whether technologies and ages are researched here.
+    /// Whether technologies (and, at a library, ages) are researched here;
+    /// each technology names its building (`techs.roe`).
     #[serde(default)]
     pub researches: bool,
     /// Citizens work here to produce a resource.
@@ -51,6 +52,16 @@ pub struct BuildingDef {
     /// Resources the player can store, added to their limit once finished.
     #[serde(default)]
     pub storage: ResourceBundle,
+}
+
+impl BuildingDef {
+    /// Whether some unit it trains comes out onto the map, so a rally point
+    /// means something. A university's scholars stay inside it.
+    pub fn sends_units_out(&self) -> bool {
+        self.trains
+            .iter()
+            .any(|&unit| self.work.is_none_or(|work| work.workers != unit))
+    }
 }
 
 /// A city-wide bonus to one resource (a granary for farms).
@@ -74,6 +85,14 @@ pub struct WorkDef {
     /// and has one slot per node it claimed.
     #[serde(default)]
     pub per_node: bool,
+    /// Who works here: citizens, or the units the building trains and
+    /// keeps inside (scholars at a university).
+    #[serde(default = "citizens")]
+    pub workers: UnitType,
+}
+
+fn citizens() -> UnitType {
+    UnitType::Citizen
 }
 
 /// Where a building may stand, beyond being on clear dry land.
@@ -91,4 +110,7 @@ pub enum Placement {
     /// Next to a node of `resource` (within `radius` tiles) that no other
     /// building of the same type already uses (a mine at a stone deposit).
     NextToDeposit { resource: ResourceType, radius: f32 },
+    /// On dry land at the shore, with open water along one side (a
+    /// dockyard). See [`crate::coast_side`].
+    Coast,
 }

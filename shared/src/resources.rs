@@ -1,38 +1,64 @@
 //! Resource types and bundles
 //!
-//! Resources are the core economy types: food, wood, stone.
+//! Resources are the core economy types: food, wood, stone, gold and
+//! knowledge.
 
 use serde::{Deserialize, Serialize};
 
 /// The resource types in the game. Farms produce food, lumber camps wood,
-/// and mines stone.
+/// mines stone, fishing boats food and gold, and scholars at a university
+/// knowledge.
+///
+/// As a map node (`EntityType::ResourceNode`), `Wood` is a tree, `Stone` a
+/// mountain peak and `Food` a fish site in the water. There are no gold or
+/// knowledge nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ResourceType {
     Food,
     Wood,
     Stone,
+    Gold,
+    Knowledge,
 }
 
 impl ResourceType {
     /// All resource types for iteration
-    pub const ALL: [ResourceType; 3] =
-        [ResourceType::Food, ResourceType::Wood, ResourceType::Stone];
+    pub const ALL: [ResourceType; 5] = [
+        ResourceType::Food,
+        ResourceType::Wood,
+        ResourceType::Stone,
+        ResourceType::Gold,
+        ResourceType::Knowledge,
+    ];
 
-    /// Side of one of its nodes' square footprint, in tiles: a tree takes
-    /// one, a mountain peak two.
+    /// Side of one of its nodes' square footprint, in tiles: a tree or a
+    /// fish site takes one, a mountain peak two.
     pub fn footprint(self) -> u32 {
         match self {
             ResourceType::Stone => 2,
-            ResourceType::Food | ResourceType::Wood => 1,
+            _ => 1,
         }
     }
 
     /// Half the side of the solid part of a node, which units walk around,
     /// in tiles. Less than its footprint: workers stand close beside it.
+    /// Fish sites are not solid: boats sail over them.
     pub fn solid_half(self) -> f32 {
         match self {
             ResourceType::Stone => 0.85,
-            ResourceType::Food | ResourceType::Wood => 0.3,
+            ResourceType::Wood => 0.3,
+            _ => 0.0,
+        }
+    }
+
+    /// Lower-case name ("food", "knowledge").
+    pub fn word(self) -> &'static str {
+        match self {
+            ResourceType::Food => "food",
+            ResourceType::Wood => "wood",
+            ResourceType::Stone => "stone",
+            ResourceType::Gold => "gold",
+            ResourceType::Knowledge => "knowledge",
         }
     }
 }
@@ -46,6 +72,10 @@ pub struct ResourceBundle {
     pub wood: u32,
     #[serde(default)]
     pub stone: u32,
+    #[serde(default)]
+    pub gold: u32,
+    #[serde(default)]
+    pub knowledge: u32,
 }
 
 impl ResourceBundle {
@@ -53,10 +83,39 @@ impl ResourceBundle {
         food: 0,
         wood: 0,
         stone: 0,
+        gold: 0,
+        knowledge: 0,
     };
 
+    /// Food, wood and stone, with no gold or knowledge.
     pub fn new(food: u32, wood: u32, stone: u32) -> Self {
-        Self { food, wood, stone }
+        Self {
+            food,
+            wood,
+            stone,
+            ..Self::ZERO
+        }
+    }
+
+    /// The same amount of every resource.
+    pub fn splat(amount: u32) -> Self {
+        Self {
+            food: amount,
+            wood: amount,
+            stone: amount,
+            gold: amount,
+            knowledge: amount,
+        }
+    }
+
+    /// This bundle with `gold` gold.
+    pub fn with_gold(self, gold: u32) -> Self {
+        Self { gold, ..self }
+    }
+
+    /// This bundle with `knowledge` knowledge.
+    pub fn with_knowledge(self, knowledge: u32) -> Self {
+        Self { knowledge, ..self }
     }
 
     /// Get the amount of a specific resource type
@@ -65,6 +124,8 @@ impl ResourceBundle {
             ResourceType::Food => self.food,
             ResourceType::Wood => self.wood,
             ResourceType::Stone => self.stone,
+            ResourceType::Gold => self.gold,
+            ResourceType::Knowledge => self.knowledge,
         }
     }
 
@@ -74,48 +135,65 @@ impl ResourceBundle {
             ResourceType::Food => self.food = amount,
             ResourceType::Wood => self.wood = amount,
             ResourceType::Stone => self.stone = amount,
+            ResourceType::Gold => self.gold = amount,
+            ResourceType::Knowledge => self.knowledge = amount,
         }
+    }
+
+    /// Each resource scaled by `numerator / denominator`, rounded down.
+    pub fn scaled(&self, numerator: u32, denominator: u32) -> Self {
+        let mut out = Self::ZERO;
+        for resource in ResourceType::ALL {
+            let amount = u64::from(self.get(resource)) * u64::from(numerator)
+                / u64::from(denominator.max(1));
+            out.set(resource, amount.min(u64::from(u32::MAX)) as u32);
+        }
+        out
     }
 
     /// Add resources from another bundle
     pub fn add(&mut self, other: &ResourceBundle) {
-        self.food = self.food.saturating_add(other.food);
-        self.wood = self.wood.saturating_add(other.wood);
-        self.stone = self.stone.saturating_add(other.stone);
+        for resource in ResourceType::ALL {
+            self.set(
+                resource,
+                self.get(resource).saturating_add(other.get(resource)),
+            );
+        }
     }
 
     /// Subtract resources, returning true if successful (had enough)
     pub fn subtract(&mut self, other: &ResourceBundle) -> bool {
-        if self.can_afford(other) {
-            self.food -= other.food;
-            self.wood -= other.wood;
-            self.stone -= other.stone;
-            true
-        } else {
-            false
+        if !self.can_afford(other) {
+            return false;
         }
+        for resource in ResourceType::ALL {
+            self.set(resource, self.get(resource) - other.get(resource));
+        }
+        true
     }
 
     /// Check if we have at least as much as the other bundle
     pub fn can_afford(&self, cost: &ResourceBundle) -> bool {
-        self.food >= cost.food && self.wood >= cost.wood && self.stone >= cost.stone
+        ResourceType::ALL
+            .iter()
+            .all(|&resource| self.get(resource) >= cost.get(resource))
     }
 
     /// Get total resources
     pub fn total(&self) -> u32 {
-        self.food + self.wood + self.stone
+        ResourceType::ALL
+            .iter()
+            .map(|&resource| self.get(resource))
+            .sum()
     }
 }
 
 impl std::ops::Add for ResourceBundle {
     type Output = Self;
 
-    fn add(self, other: Self) -> Self {
-        Self {
-            food: self.food.saturating_add(other.food),
-            wood: self.wood.saturating_add(other.wood),
-            stone: self.stone.saturating_add(other.stone),
-        }
+    fn add(mut self, other: Self) -> Self {
+        ResourceBundle::add(&mut self, &other);
+        self
     }
 }
 

@@ -18,10 +18,16 @@
 // - city_only: must stand inside one of the player's city borders (a smaller
 //   disc around each town center). Others go anywhere in the national borders.
 // - per_city: at most this many in each city.
+// - researches: technologies (and, at a library, ages) are researched here;
+//   techs.roe says which where.
 // - boost: raises the output of every workplace of `resource` in the same
-//   city by `percent`.
+//   city by `percent`, plus what the owner has researched (techs.roe).
 // - storage: how much of each resource the player can hold, added once the
 //   building is finished. Income past the total is lost.
+// - placement Coast: on dry land at the shore, with open water along one
+//   side (a dockyard).
+// - work.workers: who works there, citizens by default; Scholar for a
+//   university, whose scholars are trained there and stay inside.
 
 BuildingDefs(
     buildings: [
@@ -35,7 +41,7 @@ BuildingDefs(
             footprint: 4,
             sight: 10.0,
             trains: [Citizen],
-            storage: (food: 500, wood: 500, stone: 500),
+            storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300),
         ),
         (
             building_type: Farm,
@@ -89,7 +95,7 @@ BuildingDefs(
         (
             building_type: Library,
             name: "Library",
-            description: "Research technologies and advance to the next age",
+            description: "Advance to the next age, and research the Military, Civic, Commerce and Science lines",
             cost: (wood: 120, stone: 80),
             build_ticks: 400,
             hp: 1200,
@@ -101,7 +107,7 @@ BuildingDefs(
         (
             building_type: Granary,
             name: "Granary",
-            description: "Farms in this city produce 25% more food, and it stores 300 more. One per city",
+            description: "Farms in this city produce 25% more food, and it stores 300 more. Researches farming upgrades. One per city",
             cost: (wood: 120),
             build_ticks: 300,
             hp: 800,
@@ -109,13 +115,14 @@ BuildingDefs(
             sight: 5.0,
             city_only: true,
             per_city: Some(1),
+            researches: true,
             boost: Some((resource: Food, percent: 25)),
             storage: (food: 300),
         ),
         (
             building_type: LumberMill,
             name: "Lumber Mill",
-            description: "Lumber camps in this city cut 25% more wood, and it stores 300 more. One per city",
+            description: "Lumber camps in this city cut 25% more wood, and it stores 300 more. Researches woodcutting upgrades. One per city",
             cost: (wood: 100, stone: 20),
             build_ticks: 300,
             hp: 800,
@@ -123,13 +130,14 @@ BuildingDefs(
             sight: 5.0,
             city_only: true,
             per_city: Some(1),
+            researches: true,
             boost: Some((resource: Wood, percent: 25)),
             storage: (wood: 300),
         ),
         (
             building_type: Smelter,
             name: "Smelter",
-            description: "Mines in this city quarry 25% more stone, and it stores 300 more. One per city",
+            description: "Mines in this city quarry 25% more stone, and it stores 300 more. Researches quarrying upgrades. One per city",
             cost: (wood: 80, stone: 60),
             build_ticks: 300,
             hp: 900,
@@ -137,8 +145,37 @@ BuildingDefs(
             sight: 5.0,
             city_only: true,
             per_city: Some(1),
+            researches: true,
             boost: Some((resource: Stone, percent: 25)),
             storage: (stone: 300),
+        ),
+        (
+            building_type: Dockyard,
+            name: "Dockyard",
+            description: "On the shore. Trains fishing boats and galleys, and once finished your units can cross water in little boats. Stores 200 more gold",
+            cost: (wood: 150, stone: 50),
+            build_ticks: 500,
+            hp: 1500,
+            footprint: 3,
+            sight: 8.0,
+            trains: [FishingBoat, Warship],
+            placement: Coast,
+            storage: (gold: 200),
+        ),
+        (
+            building_type: University,
+            name: "University",
+            description: "Trains scholars, who work inside it for knowledge (12 a minute each, up to 6). Stores 300 more knowledge. One per city",
+            cost: (wood: 175, stone: 125),
+            build_ticks: 600,
+            hp: 1400,
+            footprint: 3,
+            sight: 6.0,
+            trains: [Scholar],
+            city_only: true,
+            per_city: Some(1),
+            work: Some((resource: Knowledge, slots: 6, per_minute: 12, workers: Scholar)),
+            storage: (knowledge: 300),
         ),
     ],
 )

@@ -52,10 +52,12 @@ pub fn ui_resources_panel(
             .collect();
         // The resource's own storehouse before the town center.
         defs.sort_by_key(|def| def.building_type == BuildingType::TownCenter);
-        defs.iter()
+        let mut parts: Vec<String> = defs
+            .iter()
             .map(|def| format!("{} +{}", def.name, def.storage.get(resource)))
-            .collect::<Vec<_>>()
-            .join(", ")
+            .collect();
+        parts.push("Commerce research".to_owned());
+        parts.join(", ")
     };
 
     let at_cap = player.population >= player.population_cap;
@@ -124,7 +126,7 @@ pub fn ui_resources_panel(
                     if at_cap {
                         ui.label(
                             egui::RichText::new(
-                                "Population cap reached. Advance to the next age to raise it.",
+                                "Population cap reached. Advance to the next age, or research Military at a library, to raise it.",
                             )
                             .color(palette::DANGER)
                             .size(12.0),
@@ -143,6 +145,8 @@ fn resource_name(resource: ResourceType) -> &'static str {
         ResourceType::Food => "Food",
         ResourceType::Wood => "Wood",
         ResourceType::Stone => "Stone",
+        ResourceType::Gold => "Gold",
+        ResourceType::Knowledge => "Knowledge",
     }
 }
 
