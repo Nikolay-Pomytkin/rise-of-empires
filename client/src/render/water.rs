@@ -1,7 +1,8 @@
-//! Moving water: the material the terrain's water meshes are drawn with
-//! (`assets/shaders/water.wgsl`). Two copies of the ripple texture drift
-//! across each other, so the sea rolls and glints; the terrain's vertex
-//! colours still give it its depth and biome tint.
+//! The terrain's shader materials. Moving water (`assets/shaders/water.wgsl`):
+//! two copies of the ripple texture drift across each other, so the sea
+//! rolls and glints; the terrain's vertex colours still give it its depth
+//! and biome tint. And land layers cut smoothly at the coast
+//! (`assets/shaders/land.wgsl`).
 
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
@@ -12,7 +13,37 @@ pub struct WaterPlugin;
 
 impl Plugin for WaterPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(Material2dPlugin::<WaterMaterial>::default());
+        app.add_plugins((
+            Material2dPlugin::<WaterMaterial>::default(),
+            Material2dPlugin::<LandMaterial>::default(),
+        ));
+    }
+}
+
+/// A land layer (sand or grass) cut against the coast field per pixel
+/// (`assets/shaders/land.wgsl`), so coasts are smooth curves.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct LandMaterial {
+    /// (texture repeat in tiles, map half side in tiles, coast-field value
+    /// where the layer starts to show, value where it is fully shown).
+    #[uniform(0)]
+    pub params: Vec4,
+    #[texture(1)]
+    #[sampler(2)]
+    pub ground: Handle<Image>,
+    /// The coast field, one texel per tile ([`super::CoastField::image`]).
+    #[texture(3)]
+    #[sampler(4)]
+    pub coast: Handle<Image>,
+}
+
+impl Material2d for LandMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/land.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
     }
 }
 

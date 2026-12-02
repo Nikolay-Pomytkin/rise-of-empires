@@ -24,7 +24,7 @@ use crate::overlays::{
 };
 use crate::render::{
     layers, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim, HealthBar,
-    HealthBarArt, HealthFill, PlacementGhost, TerrainChunk, SQUARE_RING_LINE,
+    HealthBarArt, HealthFill, PlacementGhost, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
 };
 use crate::session::SimSession;
 
@@ -184,6 +184,7 @@ fn spawn_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut water_materials: ResMut<Assets<crate::render::WaterMaterial>>,
+    mut land_materials: ResMut<Assets<crate::render::LandMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     if !existing.is_empty() {
@@ -208,9 +209,13 @@ fn spawn_terrain(
     );
     let chunks = spawn_terrain_chunks(
         &mut commands,
-        &mut meshes,
-        &mut materials,
-        &mut water_materials,
+        TerrainAssets {
+            meshes: &mut meshes,
+            materials: &mut materials,
+            land_materials: &mut land_materials,
+            water_materials: &mut water_materials,
+            images: &mut images,
+        },
         art.as_deref(),
         map,
     );

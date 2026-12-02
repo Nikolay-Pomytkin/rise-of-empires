@@ -6,10 +6,12 @@
 //! with shared corners and a seamless texture mapped in grid space, so
 //! nothing seams between tiles. Bevy culls off-screen chunks.
 //!
-//! Land that touches water is drawn as sand, and land layers fade out over
-//! about a tile at their edges, which softens the tile staircase along
-//! coasts. Water is one near-white texture tinted per vertex by how far it is
-//! from land, so shallows fade smoothly into deep sea.
+//! Coasts are smooth curves, not the tiles' staircase: [`CoastField`] blurs
+//! the land/water layout over a few tiles, and the land layers are cut
+//! against it per pixel (`render::LandMaterial`): sand from just inside the
+//! coast, grass a tile or two further in. Water is one near-white texture
+//! tinted per vertex by how far it is from land, so shallows fade smoothly
+//! into deep sea.
 //!
 //! Biomes (temperate, winter, desert; [`shared::Biome`]) blend into each
 //! other over a few tiles. [`BiomeField`] blurs which biome each tile is in
@@ -20,8 +22,10 @@
 //! ([`stand_in`]): snow is the pale water texture, dunes are the sand.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite_render::AlphaMode2d;
 use shared::{Biome, GameMap, Terrain};
 
@@ -36,6 +40,25 @@ const DEPTH_TILES: f32 = 7.0;
 /// side. Biomes blend over about `2 * BLEND_PASSES * BLEND_RADIUS + 1` tiles.
 const BLEND_RADIUS: i64 = 2;
 const BLEND_PASSES: usize = 2;
+/// The coast blur's weights (binomial, close to a Gaussian about 1.4 tiles
+/// wide), applied along each axis.
+const COAST_BLUR: [f32; 9] = [
+    1.0 / 256.0,
+    8.0 / 256.0,
+    28.0 / 256.0,
+    56.0 / 256.0,
+    70.0 / 256.0,
+    56.0 / 256.0,
+    28.0 / 256.0,
+    8.0 / 256.0,
+    1.0 / 256.0,
+];
+/// Where each land layer shows, in coast-field values (how much of the land
+/// round a spot is land): starting to, and fully. 0.5 is the coast itself on
+/// a straight shore; 0.75 is a tile in, 0.9 two.
+const SAND_SHOWS: (f32, f32) = (0.38, 0.6);
+const GRASS_SHOWS: (f32, f32) = (0.78, 0.92);
+
 /// Draw-order step from one biome's copy of a layer to the next.
 const BIOME_Z: f32 = 0.002;
 
@@ -101,6 +124,106 @@ pub fn layer_of(map: &GameMap, x: i32, z: i32) -> TerrainLayer {
         }
     }
     TerrainLayer::Grass
+}
+
+/// How much of the land round each tile is land: 1 for land, 0 for water,
+/// blurred over a few tiles ([`COAST_BLUR`]). Off the map is water. Read
+/// with linear filtering between tile centres and cut at a threshold, it
+/// draws the coast as smooth curves.
+pub struct CoastField {
+    half: i32,
+    side: usize,
+    land: Vec<f32>,
+}
+
+impl CoastField {
+    pub fn new(map: &GameMap) -> Self {
+        let half = map.half();
+        let side = (half * 2 + 1) as usize;
+        let mut land: Vec<f32> = (0..side * side)
+            .map(|i| {
+                let (x, z) = ((i % side) as i32 - half, (i / side) as i32 - half);
+                if map.terrain(x, z) == Terrain::Land {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        blur(&mut land, side, 1, side); // along x
+        blur(&mut land, side, side, 1); // along z
+        Self { half, side, land }
+    }
+
+    /// The field at tile (x, z); off the map, 0.
+    pub fn tile(&self, x: i32, z: i32) -> f32 {
+        let (col, row) = (x + self.half, z + self.half);
+        let side = self.side as i32;
+        if col < 0 || row < 0 || col >= side || row >= side {
+            return 0.0;
+        }
+        self.land[row as usize * self.side + col as usize]
+    }
+
+    /// The field at corner (x, z), between tiles x-1..=x and z-1..=z: what
+    /// linear filtering gives there.
+    pub fn corner(&self, x: i32, z: i32) -> f32 {
+        (self.tile(x - 1, z - 1) + self.tile(x, z - 1) + self.tile(x - 1, z) + self.tile(x, z))
+            / 4.0
+    }
+
+    /// The field as a one-channel texture, one texel per tile (row by z),
+    /// filtered linearly, for `land.wgsl`.
+    pub fn image(&self) -> Image {
+        let data: Vec<u8> = self
+            .land
+            .iter()
+            .map(|&v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect();
+        let mut image = Image::new(
+            Extent3d {
+                width: self.side as u32,
+                height: self.side as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::R8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::linear();
+        image
+    }
+}
+
+/// Blur `side` lines of `side` values with [`COAST_BLUR`]: value `k` of line
+/// `l` at `l * stride + k * step`. Beyond the edge counts as 0 (water).
+fn blur(values: &mut [f32], side: usize, step: usize, stride: usize) {
+    let spread = COAST_BLUR.len() / 2;
+    let mut line = vec![0.0; side];
+    for l in 0..side {
+        let at = |k: usize| l * stride + k * step;
+        for (k, out) in line.iter_mut().enumerate() {
+            *out = COAST_BLUR
+                .iter()
+                .enumerate()
+                .filter_map(|(j, w)| {
+                    let k = (k + j).checked_sub(spread).filter(|&k| k < side)?;
+                    Some(w * values[at(k)])
+                })
+                .sum();
+        }
+        for (k, &v) in line.iter().enumerate() {
+            values[at(k)] = v;
+        }
+    }
+}
+
+/// How much a land layer shows at coast-field value `land`: smoothly from
+/// `shows.0` to `shows.1`, as `land.wgsl` does per pixel.
+fn shows(land: f32, shows: (f32, f32)) -> f32 {
+    let t = ((land - shows.0) / (shows.1 - shows.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Distance from each tile to the nearest land, in tiles (Chebyshev),
@@ -285,18 +408,6 @@ fn water_color(biome: Biome, depth: f32) -> [f32; 3] {
     ]
 }
 
-/// Coverage of one layer at a tile corner: the share of the four tiles
-/// around the corner that belong to the layer, sharpened so the transition
-/// takes about one tile. `inside(x, z)` says whether a tile counts.
-fn corner_alpha(x: i32, z: i32, inside: impl Fn(i32, i32) -> bool) -> f32 {
-    // Corner (x, z) sits between tiles x-1..=x and z-1..=z.
-    let count = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)]
-        .into_iter()
-        .filter(|&(tx, tz)| inside(tx, tz))
-        .count();
-    ((count as f32 / 4.0 - 0.25) / 0.5).clamp(0.0, 1.0)
-}
-
 /// Draw order within the ground layer: land fades out over the water, and
 /// each biome's copy of a layer goes over the one before it. This goes on
 /// the entity's transform, because 2D transparent meshes are sorted by
@@ -317,28 +428,45 @@ struct Look {
     tint: [f32; 3],
 }
 
-/// Land draws with a plain textured material; water, when there is art,
-/// with the moving water material (`water.rs`).
+/// With art, land draws with the coast-cut land material and water with the
+/// moving water material (`water.rs`); without, plain colours.
 enum LookMaterial {
     Plain(Handle<ColorMaterial>),
+    Land(Handle<super::LandMaterial>),
     Water(Handle<super::WaterMaterial>),
+}
+
+/// The meshes and materials a terrain needs added.
+pub struct TerrainAssets<'a> {
+    pub meshes: &'a mut Assets<Mesh>,
+    pub materials: &'a mut Assets<ColorMaterial>,
+    pub land_materials: &'a mut Assets<super::LandMaterial>,
+    pub water_materials: &'a mut Assets<super::WaterMaterial>,
+    pub images: &'a mut Assets<Image>,
 }
 
 /// Spawn every terrain chunk for `map`. Returns the number of chunk meshes.
 ///
 /// Each layer of a chunk is a grid of quads with shared corner vertices, so
-/// texture and colour run continuously across tiles. Corner alpha fades land
-/// layers out at the coast: sand covers land and fades into the water, grass
-/// covers land away from the water and fades into the sand. Each layer has a
-/// copy per biome present in the chunk, faded by that biome's weight.
+/// texture and colour run continuously across tiles. The coast field cuts
+/// the land layers: sand covers land and gives way to the water, grass
+/// covers land away from the water and gives way to the sand. Each layer
+/// has a copy per biome present in the chunk, faded by that biome's weight.
 pub fn spawn_terrain_chunks(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<ColorMaterial>,
-    water_materials: &mut Assets<super::WaterMaterial>,
+    assets: TerrainAssets,
     art: Option<&ArtAssets>,
     map: &GameMap,
 ) -> usize {
+    let TerrainAssets {
+        meshes,
+        materials,
+        land_materials,
+        water_materials,
+        images,
+    } = assets;
+    let coast = CoastField::new(map);
+    let coast_image = images.add(coast.image());
     let looks: Vec<[Look; 3]> = TerrainLayer::ALL
         .iter()
         .map(|&layer| {
@@ -351,16 +479,22 @@ pub fn spawn_terrain_chunks(
                             (art.terrain.image(source), tint)
                         }
                     };
-                    let material = if layer == TerrainLayer::Water {
-                        LookMaterial::Water(
+                    let material = match layer {
+                        TerrainLayer::Water => LookMaterial::Water(
                             water_materials.add(super::WaterMaterial { ripples: texture }),
-                        )
-                    } else {
-                        LookMaterial::Plain(materials.add(ColorMaterial {
-                            texture: Some(texture),
-                            alpha_mode: AlphaMode2d::Blend,
-                            ..default()
-                        }))
+                        ),
+                        TerrainLayer::Sand | TerrainLayer::Grass => {
+                            let (from, to) = if layer == TerrainLayer::Sand {
+                                SAND_SHOWS
+                            } else {
+                                GRASS_SHOWS
+                            };
+                            LookMaterial::Land(land_materials.add(super::LandMaterial {
+                                params: Vec4::new(art.terrain.tiles, map.half() as f32, from, to),
+                                ground: texture,
+                                coast: coast_image.clone(),
+                            }))
+                        }
                     };
                     Look { material, tint }
                 }
@@ -379,10 +513,16 @@ pub fn spawn_terrain_chunks(
 
     let depth = DepthField::new(map);
     let biomes = BiomeField::new(map);
-    let land = |x: i32, z: i32| map.terrain(x, z) == Terrain::Land;
-    let grass = |x: i32, z: i32| layer_of(map, x, z) == TerrainLayer::Grass;
     // Water runs under the whole coast so fading land never shows a gap.
     let wet = |x: i32, z: i32| layer_of(map, x, z) != TerrainLayer::Grass;
+    // The most a quad's coast field reaches: at a corner, or at its tile's
+    // centre.
+    let quad_land = |x: i32, z: i32| {
+        [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)]
+            .into_iter()
+            .map(|(cx, cz)| coast.corner(cx, cz))
+            .fold(coast.tile(x, z), f32::max)
+    };
 
     let h = map.half();
     let mut spawned = 0;
@@ -417,16 +557,18 @@ pub fn spawn_terrain_chunks(
                 .collect();
 
             for layer in TerrainLayer::ALL {
-                let tile_in = |x: i32, z: i32| match layer {
-                    TerrainLayer::Grass => grass(x, z),
-                    TerrainLayer::Sand => land(x, z),
-                    TerrainLayer::Water => wet(x, z),
+                let showing = match layer {
+                    TerrainLayer::Sand => Some(SAND_SHOWS),
+                    TerrainLayer::Grass => Some(GRASS_SHOWS),
+                    TerrainLayer::Water => None,
                 };
+                // Vertex alpha: with art, the land material cuts the coast
+                // per pixel; without, the coast is cut at the corners.
                 let coverage: Vec<f32> = corners
                     .iter()
-                    .map(|&(cx, cz)| match layer {
-                        TerrainLayer::Water => 1.0,
-                        _ => corner_alpha(cx, cz, tile_in),
+                    .map(|&(cx, cz)| match showing {
+                        Some(range) if art.is_none() => shows(coast.corner(cx, cz), range),
+                        _ => 1.0,
                     })
                     .collect();
                 // The quads this layer shows on, by their corners.
@@ -435,9 +577,11 @@ pub fn spawn_terrain_chunks(
                     for x in x0..=x1 {
                         let quad = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)]
                             .map(|(cx, cz)| corner_index(cx, cz));
-                        let any_tile =
-                            (-1..=1).any(|dz| (-1..=1).any(|dx| tile_in(x + dx, z + dz)));
-                        if any_tile && quad.iter().any(|&i| coverage[i] > 0.0) {
+                        let needed = match showing {
+                            Some((from, _)) => quad_land(x, z) > from,
+                            None => (-1..=1).any(|dz| (-1..=1).any(|dx| wet(x + dx, z + dz))),
+                        };
+                        if needed && quad.iter().any(|&i| coverage[i] > 0.0) {
                             quads.push(quad);
                         }
                     }
@@ -490,6 +634,9 @@ pub fn spawn_terrain_chunks(
                     );
                     match &look.material {
                         LookMaterial::Plain(material) => {
+                            commands.spawn((chunk, MeshMaterial2d(material.clone())));
+                        }
+                        LookMaterial::Land(material) => {
                             commands.spawn((chunk, MeshMaterial2d(material.clone())));
                         }
                         LookMaterial::Water(material) => {
@@ -706,11 +853,98 @@ mod tests {
     }
 
     #[test]
-    fn corner_alpha_fades_over_one_tile() {
-        let left_half = |x: i32, _z: i32| x < 0;
-        // Corner 0 sits on the boundary: two of four tiles are inside.
-        assert_eq!(corner_alpha(0, 0, left_half), 0.5);
-        assert_eq!(corner_alpha(-1, 0, left_half), 1.0);
-        assert_eq!(corner_alpha(1, 0, left_half), 0.0);
+    fn the_coast_field_is_a_smooth_ramp_across_the_shore() {
+        let map = GameMap::generate(shared::MapKind::Islands, 7, 64);
+        let field = CoastField::new(&map);
+        // Deep inland 1, open sea 0, in between where land meets water.
+        let (sx, sz) = map.starts()[0];
+        let (sx, sz) = (sx as i32, sz as i32);
+        assert!(field.tile(sx, sz) > 0.99);
+        assert_eq!(field.tile(-64, -64), 0.0);
+        assert_eq!(field.tile(500, 0), 0.0);
+        let mut x = sx;
+        while map.terrain(x + 1, sz) == Terrain::Land {
+            x += 1;
+        }
+        // The last land tile and the first water tile straddle the middle.
+        assert!(field.tile(x, sz) > 0.5 && field.tile(x + 1, sz) < 0.5);
+        // Walking out from inland, it only falls, and never by a step.
+        let line: Vec<f32> = (sx..x + 6).map(|x| field.tile(x, sz)).collect();
+        for pair in line.windows(2) {
+            assert!(pair[1] <= pair[0] + 0.15, "{line:?}");
+            assert!(pair[0] - pair[1] < 0.3, "{line:?}");
+        }
+        // A corner is the average of the four tiles round it.
+        let c = field.corner(x + 1, sz);
+        let avg = (field.tile(x, sz - 1)
+            + field.tile(x + 1, sz - 1)
+            + field.tile(x, sz)
+            + field.tile(x + 1, sz))
+            / 4.0;
+        assert!((c - avg).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_staircase_coast_is_drawn_as_a_straight_line() {
+        // Land below the diagonal x + z < 0, in tile steps. Where the coast
+        // field crosses the sand's middle along a line across it, measured
+        // at many points along the diagonal, should hardly move.
+        let half = 20;
+        let field = CoastField {
+            half,
+            side: (2 * half + 1) as usize,
+            land: (0..(2 * half + 1).pow(2))
+                .map(|i| {
+                    let side = 2 * half + 1;
+                    let (x, z) = (i % side - half, i / side - half);
+                    if x + z < 0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                })
+                .collect(),
+        };
+        let mut field = field;
+        let side = field.side;
+        blur(&mut field.land, side, 1, side);
+        blur(&mut field.land, side, side, 1);
+        // Bilinear, as the GPU filters it.
+        let sample = |x: f32, z: f32| {
+            let (x0, z0) = (x.floor(), z.floor());
+            let (tx, tz) = (x - x0, z - z0);
+            let (x0, z0) = (x0 as i32, z0 as i32);
+            let a = field.tile(x0, z0) * (1.0 - tx) + field.tile(x0 + 1, z0) * tx;
+            let b = field.tile(x0, z0 + 1) * (1.0 - tx) + field.tile(x0 + 1, z0 + 1) * tx;
+            a * (1.0 - tz) + b * tz
+        };
+        let mid = (SAND_SHOWS.0 + SAND_SHOWS.1) / 2.0;
+        let crossings: Vec<f32> = (0..40)
+            .map(|k| {
+                // Along the line perpendicular to the coast through
+                // (s, -s), find where the field passes `mid`.
+                let s = -5.0 + k as f32 * 0.25;
+                let mut t = -4.0;
+                while sample(s + t, -s + t) > mid {
+                    t += 0.01;
+                }
+                t
+            })
+            .collect();
+        let (lo, hi) = crossings
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+        assert!(hi - lo < 0.12, "the coast wobbles by {}", hi - lo);
+    }
+
+    #[test]
+    fn sand_shows_before_grass_and_both_ramp_smoothly() {
+        assert_eq!(shows(0.0, SAND_SHOWS), 0.0);
+        assert_eq!(shows(1.0, SAND_SHOWS), 1.0);
+        assert_eq!(shows(SAND_SHOWS.1, GRASS_SHOWS), 0.0);
+        assert!(SAND_SHOWS.1 < GRASS_SHOWS.0);
+        let a = shows(0.49, SAND_SHOWS);
+        let b = shows(0.5, SAND_SHOWS);
+        assert!(b > a && b - a < 0.1);
     }
 }
