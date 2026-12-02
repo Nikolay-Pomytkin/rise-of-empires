@@ -11,7 +11,9 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use serde::Deserialize;
-use shared::{BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType, Side, UnitType};
+use shared::{
+    Biome, BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType, Side, UnitType,
+};
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
 
@@ -51,7 +53,9 @@ struct CitizenDef {
 
 #[derive(Deserialize)]
 struct TerrainDef {
-    /// One seamless square texture per terrain layer.
+    /// One seamless square texture per terrain layer (`grass`, `sand`,
+    /// `water`), and optionally per layer in another biome
+    /// (`grass_winter`, `water_desert`; see [`terrain_name`]).
     layers: HashMap<String, String>,
     /// Each texture repeats every `tiles` tiles along both grid axes.
     tiles: u32,
@@ -176,6 +180,8 @@ impl CitizenArt {
 }
 
 /// Terrain layers. Water is near-white and tinted per vertex by depth.
+/// Each layer has a texture per [`Biome`], or a stand-in for one (see
+/// `render::terrain`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TerrainLayer {
     Grass,
@@ -197,14 +203,22 @@ impl TerrainLayer {
 }
 
 pub struct TerrainArt {
-    images: Vec<Handle<Image>>,
+    /// By manifest name ([`terrain_name`]): every layer's temperate
+    /// texture, and whichever biome textures the manifest has.
+    images: HashMap<String, Handle<Image>>,
     /// Each texture repeats every `tiles` tiles along both grid axes.
     pub tiles: f32,
 }
 
 impl TerrainArt {
+    /// A layer's temperate texture (always in the manifest).
     pub fn image(&self, layer: TerrainLayer) -> Handle<Image> {
-        self.images[layer as usize].clone()
+        self.images[layer.key()].clone()
+    }
+
+    /// A layer's own texture in `biome`, if the manifest has one.
+    pub fn biome_image(&self, layer: TerrainLayer, biome: Biome) -> Option<Handle<Image>> {
+        self.images.get(&terrain_name(layer, biome)).cloned()
     }
 
     /// Texture coordinate of a grid position. The sampler repeats, so the
@@ -262,12 +276,14 @@ impl ArtAssets {
     }
 
     /// Static sprite for a building or resource node, in a culture's style
-    /// where the building has one.
+    /// where the building has one. Trees and mountains take the look of the
+    /// `biome` they stand in (`tree_1_winter`) where the art has it.
     pub fn for_entity(
         &self,
         kind: EntityType,
         id: EntityId,
         culture: Culture,
+        biome: Biome,
     ) -> Option<&ArtSprite> {
         if let EntityType::Building(building) = kind {
             if let Some(sprite) = self.sprites.get(&cultured(building_art(building), culture)) {
@@ -286,7 +302,12 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
             EntityType::Unit(_) => return None,
         };
-        self.sprites.get(name)
+        match kind {
+            EntityType::ResourceNode(ResourceType::Wood | ResourceType::Stone) => {
+                biome_variant(&self.sprites, name, biome)
+            }
+            _ => self.sprites.get(name),
+        }
     }
 
     /// Construction scaffolding for a building of `footprint` tiles.
@@ -324,6 +345,26 @@ impl ArtAssets {
             .get(&format!("leader_{}", leader.0))
             .map(|layers| layers.base.clone())
     }
+}
+
+/// Manifest name of a terrain layer's texture in a biome: `grass`,
+/// `grass_winter`, `water_desert`.
+pub fn terrain_name(layer: TerrainLayer, biome: Biome) -> String {
+    in_biome(layer.key(), biome)
+}
+
+/// Art name for a biome's version of `name`: temperate art has no suffix
+/// (`tree_0`, `tree_0_winter`, `mountain_2_desert`).
+fn in_biome(name: &str, biome: Biome) -> String {
+    match biome {
+        Biome::Temperate => name.to_owned(),
+        _ => format!("{name}_{}", biome.key()),
+    }
+}
+
+/// `name` in `biome`'s look if `art` has it, else the plain one.
+fn biome_variant<'a, T>(art: &'a HashMap<String, T>, name: &str, biome: Biome) -> Option<&'a T> {
+    art.get(&in_biome(name, biome)).or_else(|| art.get(name))
 }
 
 /// Art name for a culture's version of `name`: European art has no suffix.
@@ -582,20 +623,24 @@ pub fn load_art_assets(
         .collect();
 
     let t = &manifest.terrain;
+    // Every layer in every biome the manifest has a texture for; the rest
+    // are drawn with stand-ins.
+    let names = TerrainLayer::ALL
+        .iter()
+        .flat_map(|&layer| Biome::ALL.map(|biome| terrain_name(layer, biome)));
     let terrain = TerrainArt {
-        images: TerrainLayer::ALL
-            .iter()
-            .map(|layer| {
-                asset_server.load_with_settings(
-                    t.layers[layer.key()].clone(),
-                    |settings: &mut ImageLoaderSettings| {
+        images: names
+            .filter_map(|name| {
+                let path = t.layers.get(&name)?.clone();
+                let image =
+                    asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
                         settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                             address_mode_u: ImageAddressMode::Repeat,
                             address_mode_v: ImageAddressMode::Repeat,
                             ..ImageSamplerDescriptor::linear()
                         });
-                    },
-                )
+                    });
+                Some((name, image))
             })
             .collect(),
         tiles: t.tiles as f32,
@@ -811,9 +856,60 @@ mod tests {
     }
 
     #[test]
+    fn biome_art_falls_back_to_the_plain_look() {
+        let sprites: HashMap<String, u8> = [("tree_0", 0), ("tree_0_winter", 1), ("mountain_1", 2)]
+            .into_iter()
+            .map(|(name, i)| (name.to_owned(), i))
+            .collect();
+        assert_eq!(biome_variant(&sprites, "tree_0", Biome::Winter), Some(&1));
+        assert_eq!(
+            biome_variant(&sprites, "tree_0", Biome::Temperate),
+            Some(&0)
+        );
+        // No desert tree yet: the plain one.
+        assert_eq!(biome_variant(&sprites, "tree_0", Biome::Desert), Some(&0));
+        assert_eq!(
+            biome_variant(&sprites, "mountain_1", Biome::Winter),
+            Some(&2)
+        );
+        assert_eq!(biome_variant(&sprites, "mountain_0", Biome::Winter), None);
+        assert_eq!(terrain_name(TerrainLayer::Grass, Biome::Temperate), "grass");
+        assert_eq!(
+            terrain_name(TerrainLayer::Sand, Biome::Winter),
+            "sand_winter"
+        );
+        assert_eq!(
+            terrain_name(TerrainLayer::Water, Biome::Desert),
+            "water_desert"
+        );
+    }
+
+    #[test]
+    fn terrain_has_a_texture_per_biome_only_where_the_manifest_does() {
+        let mut images = Assets::<Image>::default();
+        let mut add = |name: &str| (name.to_owned(), images.add(Image::default()));
+        let art = TerrainArt {
+            images: [add("grass"), add("sand"), add("water"), add("grass_winter")]
+                .into_iter()
+                .collect(),
+            tiles: 12.0,
+        };
+        assert_eq!(
+            art.biome_image(TerrainLayer::Grass, Biome::Winter),
+            Some(art.images["grass_winter"].clone())
+        );
+        assert_eq!(art.biome_image(TerrainLayer::Grass, Biome::Desert), None);
+        assert_eq!(art.biome_image(TerrainLayer::Water, Biome::Winter), None);
+        assert_eq!(
+            art.biome_image(TerrainLayer::Sand, Biome::Temperate),
+            Some(art.image(TerrainLayer::Sand))
+        );
+    }
+
+    #[test]
     fn terrain_uv_repeats_every_tiles() {
         let art = TerrainArt {
-            images: Vec::new(),
+            images: HashMap::new(),
             tiles: 12.0,
         };
         assert_eq!(art.uv(Vec2::ZERO), Vec2::ZERO);

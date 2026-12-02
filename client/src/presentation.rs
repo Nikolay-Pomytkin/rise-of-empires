@@ -370,6 +370,13 @@ pub fn sync_presentation(
                 _ => None,
             };
             let culture = cultures.of(entity.owner);
+            // Trees and peaks dress for the climate they stand in.
+            let biome = session
+                .info
+                .as_ref()
+                .map_or(shared::Biome::Temperate, |info| {
+                    info.map().biome_at(current_grid.x, current_grid.y)
+                });
             // A dockyard turns its jetty toward the water.
             let waterside = match (entity.entity_type, session.info.as_ref(), tiles) {
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
@@ -386,6 +393,7 @@ pub fn sync_presentation(
                 screen,
                 tiles,
                 culture,
+                biome,
                 waterside,
             );
             if !revealed {
@@ -620,6 +628,7 @@ fn spawn_visual(
     screen: Vec2,
     footprint_tiles: Option<u32>,
     culture: Culture,
+    biome: shared::Biome,
     waterside: Option<shared::Side>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
@@ -651,7 +660,7 @@ fn spawn_visual(
     };
     let static_art = art.and_then(|art| match (entity.entity_type, waterside) {
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => art.dockyard(side, culture),
-        _ => art.for_entity(entity.entity_type, entity.id, culture),
+        _ => art.for_entity(entity.entity_type, entity.id, culture, biome),
     });
 
     let (root, top) = if let Some((kind, looks)) = unit_art {

@@ -87,6 +87,8 @@ Matches are played on a generated 513 × 513 tile map, chosen on the match setti
 - **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
 - **North–South**: the same, split by a channel running across the screen.
 
+Each map also has its climate, drawn from the match seed: wide stretches of temperate grassland, snowy winter and desert dunes, with their seas colder or more turquoise to match. Temperate land always lies between snow and desert, and on an islands map each island is all one climate. Climate is only looks: it never changes the land, the water, the starts or the resources.
+
 The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start, with dry land 14 tiles all round and a shore 15 or 16 tiles away in one direction, so a dockyard fits inside the starting borders. Fish sites are scattered through the water, thickest along the coasts, with a few off every start's nearest shore.
 
 Units find their way around buildings, trees, mountains and lakes (they cross farms). Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, their citizens and soldiers cross water too, each rowing a little boat of its own. Fishing boats and galleys sail the water only.
