@@ -15,7 +15,7 @@
 use crate::ids::PlayerId;
 
 /// How far a town center's border reaches, in tiles.
-pub const BORDER_RADIUS: f32 = 14.0;
+pub const BORDER_RADIUS: f32 = 18.0;
 
 /// How far a city's own border reaches from its town center, in tiles.
 pub const CITY_RADIUS: f32 = 9.0;
@@ -169,21 +169,22 @@ mod tests {
         let mut wide = claim(1, P1, 0.0, 0.0);
         wide.radius = BORDER_RADIUS + 3.0;
         let territory = Territory::compute(40, &[wide]);
-        assert_eq!(territory.owner(16, 0), Some(P1));
-        assert_eq!(territory.owner(18, 0), None);
+        let edge = BORDER_RADIUS as i32;
+        assert_eq!(territory.owner(edge + 2, 0), Some(P1));
+        assert_eq!(territory.owner(edge + 4, 0), None);
         let usual = Territory::compute(40, &[claim(1, P1, 0.0, 0.0)]);
-        assert_eq!(usual.owner(16, 0), None);
+        assert_eq!(usual.owner(edge + 2, 0), None);
     }
 
     #[test]
     fn a_town_center_claims_a_disc() {
         let territory = Territory::compute(40, &[claim(1, P1, 0.0, 0.0)]);
         assert_eq!(territory.owner(0, 0), Some(P1));
-        assert_eq!(territory.owner(14, 0), Some(P1));
-        assert_eq!(territory.owner(15, 0), None);
-        // A circle, not a square: (10, 10) is about 14.1 tiles away.
-        assert_eq!(territory.owner(9, 10), Some(P1));
-        assert_eq!(territory.owner(10, 10), None);
+        assert_eq!(territory.owner(18, 0), Some(P1));
+        assert_eq!(territory.owner(19, 0), None);
+        // A circle, not a square: (13, 13) is about 18.4 tiles away.
+        assert_eq!(territory.owner(12, 13), Some(P1));
+        assert_eq!(territory.owner(13, 13), None);
         assert_eq!(territory.owner_at(f32::NAN, 0.0), None);
     }
 

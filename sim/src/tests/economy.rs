@@ -6,9 +6,9 @@ use crate::components::{CitizenTask, Health};
 use crate::*;
 use shared::*;
 
-const ME: PlayerId = PlayerId::PLAYER_1;
+pub(super) const ME: PlayerId = PlayerId::PLAYER_1;
 
-fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
+pub(super) fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
     let mut runtime = SimRuntime::init(20, seed);
     let layout = runtime.bootstrap_skirmish();
     runtime
@@ -22,7 +22,7 @@ fn rich_runtime(seed: u64) -> (SimRuntime, SkirmishLayout) {
 
 /// Set one resource's stock, so gathering is measured below the storage
 /// limit (`rich_runtime` starts far over it).
-fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
+pub(super) fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
     runtime
         .sim_world_mut()
         .get_player_mut(ME)
@@ -32,11 +32,15 @@ fn set_stock(runtime: &mut SimRuntime, resource: ResourceType, amount: u32) {
     runtime.capture_snapshot();
 }
 
-fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
+pub(super) fn command(tick: u64, sequence: u64, command: GameCommand) -> StampedCommand {
     StampedCommand::new(tick, ME, sequence, command)
 }
 
-fn build(builders: &[EntityId], building_type: BuildingType, (x, z): (i32, i32)) -> GameCommand {
+pub(super) fn build(
+    builders: &[EntityId],
+    building_type: BuildingType,
+    (x, z): (i32, i32),
+) -> GameCommand {
     GameCommand::Build {
         builders: builders.to_vec(),
         building_type,
@@ -66,11 +70,11 @@ fn check_tile(
     )
 }
 
-fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
+pub(super) fn snapshot(runtime: &SimRuntime) -> &WorldSnapshot {
     runtime.get_snapshot().expect("snapshot")
 }
 
-fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapshot> {
+pub(super) fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapshot> {
     snapshot(runtime).entities.iter().find(|e| {
         matches!(e.entity_type, EntityType::Building(_))
             && e.position[0] == x as f32
@@ -78,7 +82,7 @@ fn building_at(runtime: &SimRuntime, (x, z): (i32, i32)) -> Option<&EntitySnapsh
     })
 }
 
-fn resources(runtime: &SimRuntime) -> ResourceBundle {
+pub(super) fn resources(runtime: &SimRuntime) -> ResourceBundle {
     snapshot(runtime)
         .players
         .iter()
@@ -119,7 +123,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
 }
 
 /// The valid site for `building_type` nearest the start that `accept` likes.
-fn find_site(
+pub(super) fn find_site(
     runtime: &SimRuntime,
     layout: &SkirmishLayout,
     building_type: BuildingType,
@@ -128,8 +132,8 @@ fn find_site(
     let def = runtime.building_def(building_type).unwrap();
     let occupants = occupants(runtime);
     let (sx, sz) = (layout.start.0 as i32, layout.start.1 as i32);
-    let mut sites: Vec<(i32, i32)> = (-14..=14)
-        .flat_map(|dz| (-14..=14).map(move |dx| (sx + dx, sz + dz)))
+    let mut sites: Vec<(i32, i32)> = (-20..=20)
+        .flat_map(|dz| (-20..=20).map(move |dx| (sx + dx, sz + dz)))
         .collect();
     sites.sort_by_key(|&(x, z)| (x - sx).pow(2) + (z - sz).pow(2));
     sites
@@ -150,7 +154,7 @@ fn find_site(
         .unwrap_or_else(|| panic!("no site for {building_type:?}"))
 }
 
-fn step(runtime: &mut SimRuntime, ticks: u32) {
+pub(super) fn step(runtime: &mut SimRuntime, ticks: u32) {
     for _ in 0..ticks {
         runtime.step();
     }
@@ -538,7 +542,7 @@ fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32))
 }
 
 /// Finish `building_type` on the nearest valid site and refresh the snapshot.
-fn finish_at_nearest_site(
+pub(super) fn finish_at_nearest_site(
     runtime: &mut SimRuntime,
     layout: &SkirmishLayout,
     building_type: BuildingType,
@@ -872,7 +876,7 @@ fn rally_points_on_the_ground_and_refused_ones() {
     assert!(second.position[0] < sx - 2.0 && second.position[2] < sz - 2.0);
 }
 
-fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
+pub(super) fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
     snapshot(runtime)
         .players
         .iter()
@@ -924,8 +928,14 @@ fn storage_limits_what_is_gathered() {
         },
     )]);
     step(&mut runtime, 200);
-    // The town center stores 500 of each.
-    assert_eq!(me(&runtime).storage, ResourceBundle::new(500, 500, 500));
+    // The town center stores 500 each of food, wood and stone, and 300 each
+    // of gold and knowledge.
+    assert_eq!(
+        me(&runtime).storage,
+        ResourceBundle::new(500, 500, 500)
+            .with_gold(300)
+            .with_knowledge(300)
+    );
     assert_eq!(me(&runtime).income, ResourceBundle::new(60, 0, 0));
 
     // Food stops at the limit, a stock over it is kept but does not grow.
@@ -939,7 +949,12 @@ fn storage_limits_what_is_gathered() {
     // A granary holds 300 more food.
     finish_at_nearest_site(&mut runtime, &layout, BuildingType::Granary);
     step(&mut runtime, 1200);
-    assert_eq!(me(&runtime).storage, ResourceBundle::new(800, 500, 500));
+    assert_eq!(
+        me(&runtime).storage,
+        ResourceBundle::new(800, 500, 500)
+            .with_gold(300)
+            .with_knowledge(300)
+    );
     assert!(me(&runtime).resources.food > 650);
 }
 

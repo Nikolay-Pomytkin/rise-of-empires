@@ -4,7 +4,9 @@
 // researched (`researched_at`, a Library unless it says otherwise) and may
 // belong to a `line`: a ladder of levels, each needing the one before, of
 // which the command card offers only the next. Times are in sim ticks (20 per
-// second). Science research discounts every cost and time here. Effects:
+// second). Costs may include gold and knowledge (from fishing boats and
+// scholars): the second level of each line needs knowledge, the third gold
+// too. Science research discounts every cost and time here. Effects:
 //   GatherRateBonus: workers of that resource produce `percent` more.
 //   BuildSpeedBonus: construction progresses `percent` faster.
 //   ProductionSpeedBonus: units train `percent` faster.
@@ -41,7 +43,7 @@ TechTree(
             id: "castle_age",
             name: "Castle Age",
             order: 3,
-            cost: (food: 800, wood: 400, stone: 200),
+            cost: (food: 800, wood: 400, stone: 200, gold: 100, knowledge: 100),
             advance_time_ticks: 800,
             requires: Some("feudal_age"),
             population_cap: 90,
@@ -67,7 +69,7 @@ TechTree(
             id: "military_2",
             name: "Professional Army",
             description: "Military II: the population cap rises by 15, and units train 10% faster",
-            cost: (food: 250, wood: 200),
+            cost: (food: 250, wood: 200, knowledge: 50),
             research_time_ticks: 600,
             effects: [
                 PopulationCapBonus(amount: 15),
@@ -81,7 +83,7 @@ TechTree(
             id: "military_3",
             name: "Grand Army",
             description: "Military III: the population cap rises by 20, and units train 15% faster",
-            cost: (food: 450, wood: 350, stone: 100),
+            cost: (food: 450, wood: 350, stone: 100, gold: 75, knowledge: 150),
             research_time_ticks: 800,
             effects: [
                 PopulationCapBonus(amount: 20),
@@ -109,7 +111,7 @@ TechTree(
             id: "civic_2",
             name: "Provincial Governors",
             description: "Civic II: one more city allowed, and borders reach 2 tiles further",
-            cost: (food: 300, stone: 150),
+            cost: (food: 300, stone: 150, knowledge: 50),
             research_time_ticks: 600,
             effects: [
                 CityLimitBonus(amount: 1),
@@ -123,7 +125,7 @@ TechTree(
             id: "civic_3",
             name: "Imperial Administration",
             description: "Civic III: one more city allowed, and borders reach 3 tiles further",
-            cost: (food: 450, stone: 300),
+            cost: (food: 450, stone: 300, gold: 75, knowledge: 150),
             research_time_ticks: 800,
             effects: [
                 CityLimitBonus(amount: 1),
@@ -150,7 +152,7 @@ TechTree(
             id: "commerce_2",
             name: "Merchant Guilds",
             description: "Commerce II: store 300 more of each resource",
-            cost: (food: 150, wood: 250, stone: 50),
+            cost: (food: 150, wood: 250, stone: 50, knowledge: 50),
             research_time_ticks: 600,
             effects: [
                 StorageBonus(amount: 300),
@@ -163,7 +165,7 @@ TechTree(
             id: "commerce_3",
             name: "Banking Houses",
             description: "Commerce III: store 500 more of each resource",
-            cost: (food: 250, wood: 400, stone: 150),
+            cost: (food: 250, wood: 400, stone: 150, gold: 75, knowledge: 150),
             research_time_ticks: 800,
             effects: [
                 StorageBonus(amount: 500),
@@ -189,7 +191,7 @@ TechTree(
             id: "science_2",
             name: "Academies",
             description: "Science II: all research costs and takes a further 10% less",
-            cost: (food: 200, wood: 200, stone: 50),
+            cost: (food: 200, wood: 200, stone: 50, knowledge: 50),
             research_time_ticks: 600,
             effects: [
                 ResearchDiscount(percent: 10),
@@ -202,7 +204,7 @@ TechTree(
             id: "science_3",
             name: "Observatories",
             description: "Science III: all research costs and takes a further 10% less",
-            cost: (food: 350, wood: 350, stone: 150),
+            cost: (food: 350, wood: 350, stone: 150, gold: 75, knowledge: 150),
             research_time_ticks: 800,
             effects: [
                 ResearchDiscount(percent: 10),
@@ -258,7 +260,7 @@ TechTree(
             id: "granary_2",
             name: "Three-Field Rotation",
             description: "Farms in a city with a granary produce 100% more (was 50%). Every granary you have gets it",
-            cost: (wood: 200, stone: 150),
+            cost: (wood: 200, stone: 150, knowledge: 40),
             research_time_ticks: 450,
             effects: [
                 BoostBonus(resource: Food, percent: 50),
@@ -272,7 +274,7 @@ TechTree(
             id: "granary_3",
             name: "Heavy Plough",
             description: "Farms in a city with a granary produce 150% more (was 100%). Every granary you have gets it",
-            cost: (wood: 350, stone: 250),
+            cost: (wood: 350, stone: 250, gold: 50, knowledge: 100),
             research_time_ticks: 600,
             effects: [
                 BoostBonus(resource: Food, percent: 50),
@@ -300,7 +302,7 @@ TechTree(
             id: "lumber_mill_2",
             name: "Pit Saws",
             description: "Lumber camps in a city with a lumber mill produce 100% more (was 50%). Every lumber mill you have gets it",
-            cost: (food: 200, stone: 150),
+            cost: (food: 200, stone: 150, knowledge: 40),
             research_time_ticks: 450,
             effects: [
                 BoostBonus(resource: Wood, percent: 50),
@@ -314,7 +316,7 @@ TechTree(
             id: "lumber_mill_3",
             name: "Water-Powered Saws",
             description: "Lumber camps in a city with a lumber mill produce 150% more (was 100%). Every lumber mill you have gets it",
-            cost: (food: 350, stone: 250),
+            cost: (food: 350, stone: 250, gold: 50, knowledge: 100),
             research_time_ticks: 600,
             effects: [
                 BoostBonus(resource: Wood, percent: 50),
@@ -342,7 +344,7 @@ TechTree(
             id: "smelter_2",
             name: "Treadwheel Cranes",
             description: "Mines in a city with a smelter produce 100% more (was 50%). Every smelter you have gets it",
-            cost: (food: 200, wood: 200),
+            cost: (food: 200, wood: 200, knowledge: 40),
             research_time_ticks: 450,
             effects: [
                 BoostBonus(resource: Stone, percent: 50),
@@ -356,7 +358,7 @@ TechTree(
             id: "smelter_3",
             name: "Blasting Powder",
             description: "Mines in a city with a smelter produce 150% more (was 100%). Every smelter you have gets it",
-            cost: (food: 350, wood: 350),
+            cost: (food: 350, wood: 350, gold: 50, knowledge: 100),
             research_time_ticks: 600,
             effects: [
                 BoostBonus(resource: Stone, percent: 50),

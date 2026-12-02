@@ -298,7 +298,13 @@ pub fn construction_system(
             .map(|(entity, task, _)| (entity.id, task))
             .collect();
         crew.sort_by_key(|(id, _)| *id);
-        let slots = workplace.as_ref().map_or(0, |w| w.slots);
+        // Only a workplace for citizens takes its builders on (scholars
+        // work in a university).
+        let for_citizens = def.work.is_some_and(|w| w.workers == UnitType::Citizen);
+        let slots = workplace
+            .as_ref()
+            .filter(|_| for_citizens)
+            .map_or(0, |w| w.slots);
         let work_nodes = workplace
             .as_ref()
             .map(|w| w.work_nodes(&node_list))
@@ -370,7 +376,7 @@ pub fn claim_nodes_system(
             Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
                 radius
             }
-            Placement::Anywhere => 0.0,
+            Placement::Anywhere | Placement::Coast => 0.0,
         };
         let max = def.work.map_or(0, |work| work.slots);
         let free = nodes
@@ -386,7 +392,9 @@ pub fn claim_nodes_system(
     }
 }
 
-/// Working citizens produce their workplace's resource.
+/// Working citizens (and scholars inside their university) produce their
+/// workplace's resource, and fishing boats casting their nets catch food and
+/// gold.
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 pub fn work_system(
@@ -401,12 +409,19 @@ pub fn work_system(
     >,
     buildings: Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
     citizens: Query<&CitizenTask>,
+    (scholars, mut fishers): (
+        Query<&Inside>,
+        Query<(&SimEntity, &Owner, &Unit, &mut Fisher)>,
+    ),
 ) {
     let mut working: BTreeMap<EntityId, u32> = BTreeMap::new();
     for task in citizens.iter() {
         if let (Task::Work { building, .. }, true) = (task.task, task.arrived) {
             *working.entry(building).or_default() += 1;
         }
+    }
+    for inside in scholars.iter() {
+        *working.entry(inside.0).or_default() += 1;
     }
     let boosts = city_boosts(&territory.0, &game_data, &modifiers, &buildings);
 
@@ -472,7 +487,44 @@ pub fn work_system(
         }
     }
 
+    // Fishing boats casting their nets, in id order.
     let ticks_per_minute = u64::from(tick.tick_rate.max(1)) * 60;
+    let mut boats: Vec<_> = fishers
+        .iter_mut()
+        .filter(|(.., fisher)| fisher.casting)
+        .collect();
+    boats.sort_by_key(|(sim, ..)| sim.id);
+    for (_, owner, unit, mut fisher) in boats {
+        let Some(catch) = game_data
+            .unit_defs
+            .for_type(unit.unit_type)
+            .and_then(|def| def.fishing)
+        else {
+            continue;
+        };
+        let per_tick = |per_minute: u32| (u64::from(per_minute) * 1000 / ticks_per_minute) as u32;
+        let (food, gold) = (
+            per_tick(catch.food_per_minute),
+            per_tick(catch.gold_per_minute),
+        );
+        let id = owner.player_id.0;
+        *income.entry((id, ResourceType::Food as u8)).or_default() += u64::from(food);
+        *income.entry((id, ResourceType::Gold as u8)).or_default() += u64::from(gold);
+        fisher.food_milli += food;
+        fisher.gold_milli += gold;
+        let mut gathered = shared::ResourceBundle::ZERO;
+        gathered.food = fisher.food_milli / 1000;
+        gathered.gold = fisher.gold_milli / 1000;
+        fisher.food_milli %= 1000;
+        fisher.gold_milli %= 1000;
+        if gathered.total() > 0 {
+            if let Some(player) = sim_world.get_player_mut(owner.player_id) {
+                player.storage = storage.get(&id).copied().unwrap_or_default();
+                player.gather(&gathered);
+            }
+        }
+    }
+
     for player in sim_world.players.values_mut() {
         let id = player.id.0;
         player.storage = storage.get(&id).copied().unwrap_or_default();
@@ -654,7 +706,8 @@ pub fn rally_system(
                 assign_build(&mut task, target, pos, def.footprint, at);
                 continue;
             }
-            if let Some(workplace) = workplace {
+            let for_citizens = def.work.is_some_and(|w| w.workers == UnitType::Citizen);
+            if let Some(workplace) = workplace.filter(|_| for_citizens) {
                 if let Some(slot) = free_slot(used.get(&target), workplace.slots) {
                     used.entry(target).or_default().push(slot);
                     let work_nodes = workplace.work_nodes(&node_list);

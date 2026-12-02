@@ -12,11 +12,23 @@ use serde::{Deserialize, Serialize};
 pub enum UnitType {
     Citizen,
     Soldier,
+    /// Trained at a dockyard; nets food and gold at a fish site.
+    FishingBoat,
+    /// Trained at a dockyard; a war galley.
+    Warship,
+    /// Trained at a university, and works inside it for knowledge.
+    Scholar,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 2] = [UnitType::Citizen, UnitType::Soldier];
+    pub const ALL: [UnitType; 5] = [
+        UnitType::Citizen,
+        UnitType::Soldier,
+        UnitType::FishingBoat,
+        UnitType::Warship,
+        UnitType::Scholar,
+    ];
 }
 
 /// Types of buildings that can be constructed. Their stats live in
@@ -32,6 +44,10 @@ pub enum BuildingType {
     Granary,
     LumberMill,
     Smelter,
+    /// On the coast: trains boats, and lets its owner's units cross water.
+    Dockyard,
+    /// Trains scholars, who work inside it for knowledge.
+    University,
 }
 
 /// Where a building sends the units it trains.
@@ -97,6 +113,14 @@ pub enum GameCommand {
 
     /// Stop current action for entities
     Stop { entities: Vec<EntityId> },
+
+    /// Send fishing boats to a fish site (a food node in the water), where
+    /// one of them casts its nets and stays. Boats beyond the first wait
+    /// nearby.
+    Fish {
+        boats: Vec<EntityId>,
+        node: EntityId,
+    },
 }
 
 /// A command stamped with tick and player information for determinism

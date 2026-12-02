@@ -291,9 +291,12 @@ fn paint_entities(
         match entity.entity_type {
             EntityType::ResourceNode(kind) => {
                 let color = match kind {
-                    ResourceType::Food => palette::FOOD,
+                    // Fish sites, out on the water.
+                    ResourceType::Food => egui::Color32::from_rgb(196, 232, 240),
                     ResourceType::Wood => TREE,
                     ResourceType::Stone => palette::STONE,
+                    ResourceType::Gold => palette::GOLD_COIN,
+                    ResourceType::Knowledge => palette::KNOWLEDGE,
                 };
                 let radius = if kind == ResourceType::Wood { 1.6 } else { 2.4 };
                 painter.circle_filled(at, radius, color);

@@ -51,7 +51,7 @@ const COLUMNS: usize = 4;
 const WELL_MARGIN: egui::Vec2 = egui::vec2(14.0, 10.0);
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 9] = [
+const BUILD_MENU: [BuildingType; 11] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -59,7 +59,9 @@ const BUILD_MENU: [BuildingType; 9] = [
     BuildingType::LumberMill,
     BuildingType::Smelter,
     BuildingType::Library,
+    BuildingType::University,
     BuildingType::Barracks,
+    BuildingType::Dockyard,
     BuildingType::TownCenter,
 ];
 
@@ -87,6 +89,8 @@ enum Card {
     Train {
         building: EntityId,
         units: Vec<UnitType>,
+        /// What the building does with them, under the tiles.
+        note: String,
     },
     Research {
         building: EntityId,
@@ -128,7 +132,9 @@ enum TileClick {
 fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
     match unit {
         UnitType::Citizen => Some((KeyCode::KeyC, "C")),
-        UnitType::Soldier => None,
+        UnitType::FishingBoat => Some((KeyCode::KeyF, "F")),
+        UnitType::Scholar => Some((KeyCode::KeyR, "R")),
+        UnitType::Soldier | UnitType::Warship => None,
     }
 }
 
@@ -240,7 +246,11 @@ pub fn ui_command_card(
                         };
                     }
                 }
-                Card::Train { building, units } => {
+                Card::Train {
+                    building,
+                    units,
+                    note,
+                } => {
                     heading(ui, "Train", width);
                     let queue = snapshot
                         .entities
@@ -332,10 +342,7 @@ pub fn ui_command_card(
                         }
                     }
                     ui.add_space(6.0);
-                    note_line(
-                        ui,
-                        "Right click the map or a farm, camp or mine to set a rally point.",
-                    );
+                    note_line(ui, note);
                 }
                 Card::Research {
                     building,
@@ -405,9 +412,21 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
         };
     };
     let EntityType::Building(building) = one.entity_type else {
+        let lines = match one.entity_type {
+            EntityType::Unit(UnitType::FishingBoat) => vec![
+                "Right click a fish site to cast nets there: 24 food and 12 gold a minute."
+                    .to_owned(),
+                "Right click the water to sail there.".to_owned(),
+            ],
+            EntityType::Unit(UnitType::Warship) => vec![
+                "Right click the water to sail there.".to_owned(),
+                "Galleys can't fight yet.".to_owned(),
+            ],
+            _ => vec!["Right click to move.".to_owned()],
+        };
         return Card::Note {
             title: "Commands".to_owned(),
-            lines: vec!["Right click to move.".to_owned()],
+            lines,
         };
     };
     let def: Option<&BuildingDef> = session
@@ -454,9 +473,24 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
         };
     }
     if !def.trains.is_empty() {
+        let note = match (def.work, one.workplace.as_ref()) {
+            // Units that work inside (scholars at a university).
+            (Some(work), Some(place)) if work.workers != UnitType::Citizen => format!(
+                "{} of {} scholars inside · {} {} a minute.",
+                place.workers,
+                place.slots,
+                place.workers * work.per_minute,
+                resource_word(work.resource)
+            ),
+            _ if building == BuildingType::Dockyard => {
+                "Right click the water to set a rally point.".to_owned()
+            }
+            _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
+        };
         return Card::Train {
             building: one.id,
             units: def.trains.clone(),
+            note,
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
@@ -492,6 +526,8 @@ fn workplaces_word(resource: shared::ResourceType) -> &'static str {
         shared::ResourceType::Food => "Farms",
         shared::ResourceType::Wood => "Lumber camps",
         shared::ResourceType::Stone => "Mines",
+        shared::ResourceType::Gold => "Fishing boats",
+        shared::ResourceType::Knowledge => "Scholars",
     }
 }
 
@@ -524,11 +560,7 @@ fn seconds_label(ticks: u32, tick_rate: u32) -> String {
 }
 
 fn resource_word(resource: shared::ResourceType) -> &'static str {
-    match resource {
-        shared::ResourceType::Food => "food",
-        shared::ResourceType::Wood => "wood",
-        shared::ResourceType::Stone => "stone",
-    }
+    resource.word()
 }
 
 fn build_tile(
@@ -947,6 +979,7 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
         shared::ResourceType::Wood => ("tree", "woodcutter"),
         shared::ResourceType::Stone => ("peak", "quarryman"),
         shared::ResourceType::Food => ("field", "farmer"),
+        shared::ResourceType::Gold | shared::ResourceType::Knowledge => ("site", "worker"),
     };
     let plural = |n: u32, word: &str| match (n, word) {
         (1, _) => format!("{n} {word}"),

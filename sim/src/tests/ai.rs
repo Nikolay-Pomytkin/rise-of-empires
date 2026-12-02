@@ -361,8 +361,13 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
     // The eight town centers, and at least a farm, camp and mine per opponent.
     assert!(built >= 8 + 7 * 3, "{built} buildings");
 
-    // Units stay on land, and nobody has wandered into foreign borders.
-    for entity in &snapshot.entities {
+    // Units stay on land (no one has a dockyard), and nobody has wandered
+    // into foreign borders. Fish sites are out on the water.
+    for entity in snapshot
+        .entities
+        .iter()
+        .filter(|e| e.entity_type != EntityType::ResourceNode(ResourceType::Food))
+    {
         let (x, z) = (entity.position[0], entity.position[2]);
         assert!(
             runtime.map().is_land(x, z),

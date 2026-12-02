@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, BuildingType, EntityId, GameCommand, Occupant, OccupantKind, PlayerId, QueueKind,
-    RallyPoint, ResourceType, UnitType,
+    check_site, BuildingType, Domain, EntityId, GameCommand, Occupant, OccupantKind, PlayerId,
+    QueueKind, RallyPoint, ResourceType, UnitType,
 };
 
 use crate::{
@@ -45,8 +45,13 @@ type Units<'w, 's> = Query<
         &'static SimPosition,
         Option<&'static mut CitizenTask>,
     ),
-    With<Unit>,
+    // A unit inside a building (a scholar at work) takes no orders.
+    (With<Unit>, Without<Inside>),
 >;
+
+/// How far from the fish site a player clicked the other boats sent with
+/// the first look for free fish sites of their own, in tiles.
+const FISH_SPREAD: f32 = 10.0;
 
 type Buildings<'w, 's> = Query<
     'w,
@@ -78,6 +83,7 @@ pub fn process_commands(
     mut units: Units,
     mut buildings: Buildings,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
+    (domains, mut fishers, inside): (Query<&Mobility>, Query<&mut Fisher>, Query<&Inside>),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -117,24 +123,31 @@ pub fn process_commands(
                     continue;
                 };
                 // A group spreads into a formation around the target, so
-                // its units don't all try to stand on one spot.
-                let mut group: Vec<(Entity, (f32, f32))> = Vec::new();
+                // its units don't all try to stand on one spot. Ships and
+                // land units each take spots they can stand on.
+                let mut group: Vec<(Entity, (f32, f32), Domain)> = Vec::new();
                 for_each_unit(
                     &sim_world,
                     &mut units,
                     &entities,
                     player,
                     |entity, pos, _| {
-                        if !group.iter().any(|(e, _)| *e == entity) {
-                            group.push((entity, pos));
+                        if !group.iter().any(|(e, ..)| *e == entity) {
+                            let domain = domains.get(entity).map_or(Domain::Land, |m| m.0);
+                            group.push((entity, pos, domain));
                         }
                     },
                 );
-                let positions: Vec<(f32, f32)> = group.iter().map(|(_, pos)| *pos).collect();
-                let spots = formation_spots(&map.0, (x, z), &positions);
                 // Looked up, never iterated.
-                let spot_of: HashMap<Entity, (f32, f32)> =
-                    group.iter().map(|(entity, _)| *entity).zip(spots).collect();
+                let mut spot_of: HashMap<Entity, (f32, f32)> = HashMap::new();
+                for domain in [Domain::Land, Domain::Amphibious, Domain::Sea] {
+                    let members: Vec<&(Entity, (f32, f32), Domain)> =
+                        group.iter().filter(|(.., d)| *d == domain).collect();
+                    let positions: Vec<(f32, f32)> =
+                        members.iter().map(|(_, pos, _)| *pos).collect();
+                    let spots = formation_spots(&map.0, domain, (x, z), &positions);
+                    spot_of.extend(members.iter().map(|(entity, ..)| *entity).zip(spots));
+                }
                 for_each_unit(
                     &sim_world,
                     &mut units,
@@ -143,6 +156,9 @@ pub fn process_commands(
                     |entity, _, task| {
                         if let Some(mut task) = task {
                             *task = CitizenTask::idle();
+                        }
+                        if let Ok(mut fisher) = fishers.get_mut(entity) {
+                            fisher.stop();
                         }
                         let (sx, sz) = spot_of.get(&entity).copied().unwrap_or((x, z));
                         commands.entity(entity).insert(MoveTarget::new(sx, sz));
@@ -160,9 +176,53 @@ pub fn process_commands(
                         if let Some(mut task) = task {
                             *task = CitizenTask::idle();
                         }
+                        if let Ok(mut fisher) = fishers.get_mut(entity) {
+                            fisher.stop();
+                        }
                         commands.entity(entity).remove::<MoveTarget>();
                     },
                 );
+            }
+
+            GameCommand::Fish { boats, node } => {
+                // Fish sites, in id order.
+                let mut fish: Vec<(EntityId, f32, f32)> = nodes
+                    .iter()
+                    .filter(|(.., n)| n.resource_type == ResourceType::Food)
+                    .map(|(sim, pos, _)| (sim.id, pos.x, pos.z))
+                    .collect();
+                fish.sort_by_key(|(id, ..)| *id);
+                let Some(&(_, nx, nz)) = fish.iter().find(|(id, ..)| *id == node) else {
+                    continue;
+                };
+                let mut taken: std::collections::BTreeSet<EntityId> =
+                    fishers.iter().filter_map(|f| f.node).collect();
+                for_each_unit(&sim_world, &mut units, &boats, player, |entity, _, _| {
+                    let Ok(mut fisher) = fishers.get_mut(entity) else {
+                        return; // only fishing boats fish
+                    };
+                    // The site clicked, or the nearest free one near it.
+                    let site = if !taken.contains(&node) {
+                        Some((node, nx, nz))
+                    } else {
+                        fish.iter()
+                            .filter(|(id, ..)| !taken.contains(id))
+                            .map(|&(id, x, z)| (shared::distance(x, z, nx, nz), id, x, z))
+                            .filter(|(d, ..)| *d <= FISH_SPREAD)
+                            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                            .map(|(_, id, x, z)| (id, x, z))
+                    };
+                    fisher.stop();
+                    let (tx, tz) = match site {
+                        Some((id, x, z)) => {
+                            taken.insert(id);
+                            fisher.node = Some(id);
+                            (x, z)
+                        }
+                        None => (nx, nz),
+                    };
+                    commands.entity(entity).insert(MoveTarget::new(tx, tz));
+                });
             }
 
             GameCommand::Work { entities, building } => {
@@ -184,7 +244,9 @@ pub fn process_commands(
                         assign_build(&mut task, building, pos, def.footprint, at);
                         return;
                     }
-                    if def.work.is_none() {
+                    // Citizens work only where citizens work (not in a
+                    // university: that is for its scholars).
+                    if def.work.is_none_or(|w| w.workers != UnitType::Citizen) {
                         return;
                     }
                     if matches!(task.task, Task::Work { building: b, .. } if b == building) {
@@ -305,14 +367,18 @@ pub fn process_commands(
             GameCommand::QueueUnit {
                 building,
                 unit_type,
-            } => queue_unit(
-                &mut sim_world,
-                &game_data,
-                &mut buildings,
-                building,
-                player,
-                unit_type,
-            ),
+            } => {
+                let inside_now = inside.iter().filter(|i| i.0 == building).count() as u32;
+                queue_unit(
+                    &mut sim_world,
+                    &game_data,
+                    &mut buildings,
+                    building,
+                    player,
+                    unit_type,
+                    inside_now,
+                )
+            }
 
             GameCommand::ResearchTech { building, tech_id } => research(
                 &mut sim_world,
@@ -421,6 +487,9 @@ fn own_building<'a, 'b>(
     Some(((pos.x, pos.z), def, site.is_some(), workplace))
 }
 
+/// Queue `unit_type` at a building that trains it, if the player can pay
+/// and has room. A unit that works inside the building that trains it (a
+/// scholar) also needs room there: `inside_now` are already in it.
 fn queue_unit(
     sim_world: &mut SimWorld,
     game_data: &GameData,
@@ -428,6 +497,7 @@ fn queue_unit(
     building_id: EntityId,
     player: PlayerId,
     unit_type: UnitType,
+    inside_now: u32,
 ) {
     let Some(def) = game_data.unit_defs.for_type(unit_type) else {
         return;
@@ -454,6 +524,22 @@ fn queue_unit(
             return;
         };
         if owner.player_id != player || site.is_some() || !trains || !queue.can_queue() {
+            return;
+        }
+        let room_inside = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .and_then(|b| b.work)
+            .filter(|work| work.workers == unit_type)
+            .is_none_or(|work| {
+                let queued = queue
+                    .items
+                    .iter()
+                    .filter(|item| item.kind == QueueKind::Unit(unit_type))
+                    .count() as u32;
+                inside_now + queued < work.slots
+            });
+        if !room_inside {
             return;
         }
         let room = sim_world.get_player(player).is_some_and(|state| {

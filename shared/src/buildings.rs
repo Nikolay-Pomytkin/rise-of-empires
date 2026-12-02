@@ -75,6 +75,14 @@ pub struct WorkDef {
     /// and has one slot per node it claimed.
     #[serde(default)]
     pub per_node: bool,
+    /// Who works here: citizens, or the units the building trains and
+    /// keeps inside (scholars at a university).
+    #[serde(default = "citizens")]
+    pub workers: UnitType,
+}
+
+fn citizens() -> UnitType {
+    UnitType::Citizen
 }
 
 /// Where a building may stand, beyond being on clear dry land.
@@ -92,4 +100,7 @@ pub enum Placement {
     /// Next to a node of `resource` (within `radius` tiles) that no other
     /// building of the same type already uses (a mine at a stone deposit).
     NextToDeposit { resource: ResourceType, radius: f32 },
+    /// On dry land at the shore, with open water along one side (a
+    /// dockyard). See [`crate::coast_side`].
+    Coast,
 }

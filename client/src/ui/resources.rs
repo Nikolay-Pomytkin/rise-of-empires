@@ -145,6 +145,8 @@ fn resource_name(resource: ResourceType) -> &'static str {
         ResourceType::Food => "Food",
         ResourceType::Wood => "Wood",
         ResourceType::Stone => "Stone",
+        ResourceType::Gold => "Gold",
+        ResourceType::Knowledge => "Knowledge",
     }
 }
 

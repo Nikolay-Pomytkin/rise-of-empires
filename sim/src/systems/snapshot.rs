@@ -4,8 +4,9 @@ use bevy_ecs::prelude::*;
 use std::collections::BTreeMap;
 
 use shared::{
-    CitizenActivity, CitizenState, EntityId, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot,
-    ProductionQueueState, QueueItem, ResourceType, StateHasher, WorkplaceState, WorldSnapshot,
+    CitizenActivity, CitizenState, EntityId, EntitySnapshot, EntityType, FishingState, PlayerId,
+    PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher, WorkplaceState,
+    WorldSnapshot,
 };
 
 use crate::{
@@ -30,6 +31,8 @@ type HiddenState<'a> = (
     Option<&'a ProductionQueue>,
     Option<&'a Path>,
     Option<&'a Repath>,
+    Option<&'a Mobility>,
+    Option<&'a Fisher>,
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -64,8 +67,15 @@ fn hidden_state_digest(
         queue,
         path,
         repath,
+        mobility,
+        fisher,
     ) in rows
     {
+        h.option(mobility, |h, mobility| h.u8(mobility.0 as u8));
+        h.option(fisher, |h, fisher| {
+            h.u32(fisher.food_milli);
+            h.u32(fisher.gold_milli);
+        });
         h.u64(sim_entity.id.0);
         h.option(move_target, |h, target| {
             h.f32(target.x);
@@ -126,9 +136,9 @@ fn hidden_state_digest(
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {
-                h.u32(item.cost.food);
-                h.u32(item.cost.wood);
-                h.u32(item.cost.stone);
+                for resource in ResourceType::ALL {
+                    h.u32(item.cost.get(resource));
+                }
                 h.u32(item.population);
                 h.u32(item.bonus_carry);
             }
@@ -189,6 +199,8 @@ pub fn generate_snapshot(
         Option<&ProductionQueue>,
         Option<&UnderConstruction>,
         Option<&Workplace>,
+        Option<&Fisher>,
+        Option<&Inside>,
     )>,
     hidden: Query<HiddenState>,
     rng: Res<SimRng>,
@@ -202,13 +214,17 @@ pub fn generate_snapshot(
 
     // Citizens assigned to each workplace, working or on their way.
     let mut workers: BTreeMap<EntityId, u32> = BTreeMap::new();
-    for (.., task, _, _, _) in entities.iter() {
+    for (.., task, _, _, _, _, inside) in entities.iter() {
         if let Some(CitizenTask {
             task: Task::Work { building, .. },
             ..
         }) = task
         {
             *workers.entry(*building).or_default() += 1;
+        }
+        // Scholars inside their university work there.
+        if let Some(inside) = inside {
+            *workers.entry(inside.0).or_default() += 1;
         }
     }
 
@@ -226,6 +242,8 @@ pub fn generate_snapshot(
         queue,
         site,
         workplace,
+        fisher,
+        inside,
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -277,6 +295,13 @@ pub fn generate_snapshot(
                 city_boost: workplace.city_boost,
                 nodes: workplace.nodes.iter().map(|node| node.0).collect(),
             }),
+            fishing: fisher.and_then(|fisher| {
+                fisher.node.map(|node| FishingState {
+                    node,
+                    casting: fisher.casting,
+                })
+            }),
+            inside: inside.map(|inside| inside.0),
         };
 
         snapshot.entities.push(entity_snapshot);

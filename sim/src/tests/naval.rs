@@ -1,0 +1,213 @@
+//! Water and learning: dockyards, units rowing across the sea, fishing, and
+//! scholars at a university.
+
+use super::economy::{
+    command, finish_at_nearest_site, me, rich_runtime, set_stock, snapshot, step, ME,
+};
+use crate::*;
+use shared::*;
+
+fn entity(runtime: &SimRuntime, id: EntityId) -> &EntitySnapshot {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == id)
+        .expect("entity in the snapshot")
+}
+
+fn units_of(runtime: &SimRuntime, unit_type: UnitType) -> Vec<&EntitySnapshot> {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(ME) && e.entity_type == EntityType::Unit(unit_type))
+        .collect()
+}
+
+fn queue(runtime: &mut SimRuntime, sequence: u64, building: EntityId, unit_type: UnitType) {
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        sequence,
+        GameCommand::QueueUnit {
+            building,
+            unit_type,
+        },
+    )]);
+    step(runtime, 1);
+}
+
+/// A finished dockyard on the shore near the start, and a point out on the
+/// water five tiles beyond its waterside.
+fn dockyard(runtime: &mut SimRuntime, layout: &SkirmishLayout) -> (EntityId, (f32, f32)) {
+    let (site, id) = finish_at_nearest_site(runtime, layout, BuildingType::Dockyard);
+    let side = coast_side(runtime.map(), 3, site.0 as f32, site.1 as f32).expect("on the coast");
+    let (dx, dz) = side.step();
+    let sea = ((site.0 + dx * 5) as f32, (site.1 + dz * 5) as f32);
+    assert!(!runtime.map().is_land(sea.0, sea.1), "{sea:?} is water");
+    (id, sea)
+}
+
+fn move_to(runtime: &mut SimRuntime, sequence: u64, units: Vec<EntityId>, (x, z): (f32, f32)) {
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        sequence,
+        GameCommand::Move {
+            entities: units,
+            target_x: x,
+            target_z: z,
+        },
+    )]);
+}
+
+#[test]
+fn citizens_row_across_water_once_their_owner_has_a_dockyard() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let citizen = layout.citizens[0];
+    // Find where a dockyard would go, and the water beyond it, first.
+    let (_, sea) = {
+        let (mut scratch, scratch_layout) = rich_runtime(12345);
+        dockyard(&mut scratch, &scratch_layout)
+    };
+
+    // No dockyard: the citizen stops at the shore.
+    move_to(&mut runtime, 0, vec![citizen], sea);
+    step(&mut runtime, 400);
+    let [x, _, z] = entity(&runtime, citizen).position;
+    assert!(runtime.map().is_land(x, z), "stayed ashore at ({x}, {z})");
+
+    // With a dockyard, it rows out.
+    dockyard(&mut runtime, &layout);
+    move_to(&mut runtime, 1, vec![citizen], sea);
+    step(&mut runtime, 400);
+    let [x, _, z] = entity(&runtime, citizen).position;
+    assert!(!runtime.map().is_land(x, z), "on the water at ({x}, {z})");
+    assert!(distance(x, z, sea.0, sea.1) < 1.0, "at {sea:?}: ({x}, {z})");
+}
+
+#[test]
+fn fishing_boats_spread_over_the_fish_and_net_food_and_gold() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, _) = dockyard(&mut runtime, &layout);
+    queue(&mut runtime, 0, yard, UnitType::FishingBoat);
+    queue(&mut runtime, 1, yard, UnitType::FishingBoat);
+    step(&mut runtime, 2 * 60 + 5);
+    let boats: Vec<EntityId> = units_of(&runtime, UnitType::FishingBoat)
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(boats.len(), 2);
+    for &boat in &boats {
+        let [x, _, z] = entity(&runtime, boat).position;
+        assert!(!runtime.map().is_land(x, z), "boats start on the water");
+    }
+
+    // Both sent to the fish site nearest the first boat.
+    let [bx, _, bz] = entity(&runtime, boats[0]).position;
+    let node = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::ResourceNode(ResourceType::Food))
+        .min_by(|a, b| {
+            let d = |e: &EntitySnapshot| distance(e.position[0], e.position[2], bx, bz);
+            d(a).total_cmp(&d(b))
+        })
+        .expect("fish near the dockyard")
+        .id;
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        10,
+        GameCommand::Fish {
+            boats: boats.clone(),
+            node,
+        },
+    )]);
+    step(&mut runtime, 1200);
+    let catches: Vec<FishingState> = boats
+        .iter()
+        .map(|&b| entity(&runtime, b).fishing.expect("fishing"))
+        .collect();
+    assert!(catches.iter().all(|c| c.casting), "{catches:?}");
+    assert_eq!(catches[0].node, node);
+    assert_ne!(catches[0].node, catches[1].node, "one boat per fish site");
+
+    // Each boat nets 24 food and 12 gold a minute.
+    let income = me(&runtime).income;
+    assert_eq!((income.food, income.gold), (48, 24));
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    step(&mut runtime, 1200);
+    let gold = me(&runtime).resources.gold;
+    assert!((22..=24).contains(&gold), "gold {gold}");
+
+    // A new order takes a boat off its site.
+    let [x, _, z] = entity(&runtime, boats[0]).position;
+    move_to(&mut runtime, 11, vec![boats[0]], (x, z));
+    step(&mut runtime, 2);
+    assert_eq!(entity(&runtime, boats[0]).fishing, None);
+}
+
+#[test]
+fn scholars_work_inside_their_university_for_knowledge() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    set_stock(&mut runtime, ResourceType::Gold, 500);
+    let (_, university) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::University);
+
+    // Citizens can't work there.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        0,
+        GameCommand::Work {
+            entities: layout.citizens.clone(),
+            building: university,
+        },
+    )]);
+    step(&mut runtime, 2);
+    for &citizen in &layout.citizens {
+        let task = entity(&runtime, citizen).citizen.as_ref().unwrap();
+        assert_eq!(task.building, None);
+    }
+
+    // Six places: the seventh scholar is refused.
+    for i in 0..5 {
+        queue(&mut runtime, 10 + i, university, UnitType::Scholar);
+    }
+    step(&mut runtime, 5 * 80 + 5);
+    for i in 0..2 {
+        queue(&mut runtime, 20 + i, university, UnitType::Scholar);
+    }
+    step(&mut runtime, 2 * 80 + 5);
+    let scholars = units_of(&runtime, UnitType::Scholar);
+    assert_eq!(scholars.len(), 6);
+    assert!(scholars.iter().all(|s| s.inside == Some(university)));
+    let workplace = entity(&runtime, university).workplace.clone().unwrap();
+    assert_eq!((workplace.workers, workplace.slots), (6, 6));
+    assert_eq!(me(&runtime).income.knowledge, 6 * 12);
+
+    // They take no orders: inside is where they stay.
+    let first = scholars[0].id;
+    let before = entity(&runtime, first).position;
+    move_to(&mut runtime, 30, vec![first], (before[0] + 6.0, before[2]));
+    step(&mut runtime, 100);
+    assert_eq!(entity(&runtime, first).position, before);
+    assert_eq!(entity(&runtime, first).inside, Some(university));
+}
+
+#[test]
+fn later_research_costs_knowledge() {
+    let tree = GameData::embedded().tech_tree;
+    let (castle, _) = tree.research_price("castle_age", 0).unwrap();
+    assert!(castle.knowledge > 0 && castle.gold > 0);
+    for line in ["military", "civic", "commerce", "science", "granary"] {
+        let (first, _) = tree.research_price(&format!("{line}_1"), 0).unwrap();
+        let (second, _) = tree.research_price(&format!("{line}_2"), 0).unwrap();
+        let (third, _) = tree.research_price(&format!("{line}_3"), 0).unwrap();
+        assert_eq!(first.knowledge, 0, "{line}");
+        assert!(second.knowledge > 0, "{line}");
+        assert!(
+            third.knowledge > second.knowledge && third.gold > 0,
+            "{line}"
+        );
+    }
+}

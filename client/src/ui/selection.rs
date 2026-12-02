@@ -394,6 +394,19 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
             resource_name(place.resource)
         ));
     }
+    if let Some(fishing) = entity.fishing {
+        return Some(
+            if fishing.casting {
+                "Casting nets · food and gold"
+            } else {
+                "Sailing to the fish"
+            }
+            .to_owned(),
+        );
+    }
+    if entity.inside.is_some() {
+        return Some("Studying · knowledge".to_owned());
+    }
     let citizen = entity.citizen.as_ref()?;
     Some(
         match citizen.activity {
@@ -423,17 +436,16 @@ fn unit_name(unit: UnitType) -> &'static str {
 }
 
 fn resource_name(resource: ResourceType) -> &'static str {
-    match resource {
-        ResourceType::Food => "food",
-        ResourceType::Wood => "wood",
-        ResourceType::Stone => "stone",
-    }
+    resource.word()
 }
 
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
         EntityType::Unit(UnitType::Soldier) => "Soldier",
+        EntityType::Unit(UnitType::FishingBoat) => "Fishing Boat",
+        EntityType::Unit(UnitType::Warship) => "Galley",
+        EntityType::Unit(UnitType::Scholar) => "Scholar",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
@@ -443,7 +455,11 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Granary) => "Granary",
         EntityType::Building(shared::BuildingType::LumberMill) => "Lumber Mill",
         EntityType::Building(shared::BuildingType::Smelter) => "Smelter",
-        EntityType::ResourceNode(ResourceType::Food) => "Food",
+        EntityType::Building(shared::BuildingType::Dockyard) => "Dockyard",
+        EntityType::Building(shared::BuildingType::University) => "University",
+        EntityType::ResourceNode(ResourceType::Food) => "Fish",
+        EntityType::ResourceNode(ResourceType::Gold) => "Gold",
+        EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
         EntityType::ResourceNode(ResourceType::Stone) => "Mountain",
     }
@@ -468,6 +484,8 @@ mod tests {
             production_queue: None,
             construction: None,
             workplace: None,
+            fishing: None,
+            inside: None,
         }
     }
 

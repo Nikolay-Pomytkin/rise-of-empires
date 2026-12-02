@@ -1363,7 +1363,7 @@ impl<'a> Turn<'a> {
             Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
                 radius
             }
-            Placement::Anywhere => 0.0,
+            Placement::Anywhere | Placement::Coast => 0.0,
         };
         let free = self
             .view

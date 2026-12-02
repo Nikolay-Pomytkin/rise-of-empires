@@ -70,9 +70,11 @@ fn sprite_pick_rect(size: Vec2, anchor: Anchor) -> Rect {
     Rect::from_center_size(full.center(), full.size() * Vec2::new(0.8, 0.95))
 }
 
-/// Per-citizen animation state, driven by observed movement and gathering.
+/// Animation state for a unit with sheets (citizens, boats, scholars),
+/// driven by observed movement and what the snapshot says it is doing.
 #[derive(Component)]
 pub(crate) struct CitizenVisual {
+    kind: UnitType,
     anim: CitizenAnim,
     direction: usize,
     clock: f32,
@@ -84,9 +86,15 @@ pub(crate) struct CitizenVisual {
 }
 
 impl CitizenVisual {
-    /// The sheet the citizen is playing.
+    /// The sheets for this unit.
+    fn looks<'a>(&self, art: &'a ArtAssets) -> &'a crate::render::CitizenArt {
+        art.unit(self.kind, self.culture)
+            .unwrap_or_else(|| art.citizen_for(self.culture))
+    }
+
+    /// The sheet the unit is playing.
     pub(crate) fn sheet<'a>(&self, art: &'a ArtAssets) -> &'a crate::render::SheetAnim {
-        art.citizen_for(self.culture).anim(self.anim)
+        self.looks(art).anim(self.anim)
     }
 }
 
@@ -332,10 +340,12 @@ pub fn sync_presentation(
         let shown = previous_grid.lerp(current_grid, alpha);
         let screen = grid_to_screen(shown.x, shown.y);
         let z = object_depth(entity.entity_type, shown);
-        // Fog of war: what this player may see of the entity right now.
-        let revealed = fog
-            .as_deref()
-            .is_none_or(|fog| fog.shows(selection.active_player, entity.owner, shown.x, shown.y));
+        // Fog of war: what this player may see of the entity right now. A
+        // unit inside a building (a scholar at work) is never drawn.
+        let revealed = entity.inside.is_none()
+            && fog.as_deref().is_none_or(|fog| {
+                fog.shows(selection.active_player, entity.owner, shown.x, shown.y)
+            });
         let shown_if = |show: bool| {
             if show {
                 Visibility::Inherited
@@ -354,6 +364,13 @@ pub fn sync_presentation(
                 _ => None,
             };
             let culture = cultures.of(entity.owner);
+            // A dockyard turns its jetty toward the water.
+            let waterside = match (entity.entity_type, session.runtime.as_ref(), tiles) {
+                (EntityType::Building(BuildingType::Dockyard), Some(runtime), Some(tiles)) => {
+                    shared::coast_side(runtime.map(), tiles, current_grid.x, current_grid.y)
+                }
+                _ => None,
+            };
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
@@ -363,6 +380,7 @@ pub fn sync_presentation(
                 screen,
                 tiles,
                 culture,
+                waterside,
             );
             if !revealed {
                 // Hidden from the first frame, so nothing flashes up in the fog.
@@ -382,7 +400,23 @@ pub fn sync_presentation(
             visual.revealed = revealed;
             visibility.set_if_neq(shown_if(revealed));
             if let (Some(mut citizen), Some(art)) = (citizen, art.as_deref()) {
-                animate_citizen(&mut citizen, &mut sprite, art, entity, shown, dt);
+                let on_water = session
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|runtime| !runtime.map().is_land(shown.x, shown.y));
+                // A fishing boat at its site faces the fish.
+                let fish = entity
+                    .fishing
+                    .filter(|f| f.casting)
+                    .and_then(|f| grid_of(current, f.node));
+                animate_citizen(
+                    &mut citizen,
+                    &mut sprite,
+                    art,
+                    entity,
+                    (shown, on_water, fish),
+                    dt,
+                );
             }
             if matches!(entity.entity_type, EntityType::ResourceNode(_)) {
                 let tint = if worked.contains(&entity.id) {
@@ -464,16 +498,18 @@ pub fn sync_presentation(
     }
 }
 
-/// Pick the citizen's animation and facing from what the snapshot shows.
+/// Pick a unit's animation and facing from what the snapshot shows. `at`
+/// is where it is drawn, whether that is on water, and the fish site it is
+/// netting (a fishing boat).
 fn animate_citizen(
     citizen: &mut CitizenVisual,
     sprite: &mut Sprite,
     art: &ArtAssets,
     entity: &EntitySnapshot,
-    shown: Vec2,
+    (shown, on_water, fish): (Vec2, bool, Option<Vec2>),
     dt: f32,
 ) {
-    let looks = art.citizen_for(citizen.culture);
+    let looks = citizen.looks(art);
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
@@ -489,19 +525,22 @@ fn animate_citizen(
     }
 
     let state = entity.citizen.as_ref();
-    let anim = match state.map(|c| c.activity) {
-        // The sim says what the citizen is doing; trust it over guesses.
-        Some(CitizenActivity::Building | CitizenActivity::Working) => {
-            if let Some([x, z]) = state.and_then(|c| c.facing) {
-                citizen.direction = direction_index(Vec2::new(x, z) - shown, directions);
+    let moving = citizen.still_for < 0.15;
+    let anim = match citizen.kind {
+        // Boats sail, and a fishing boat at its site casts its nets.
+        UnitType::FishingBoat | UnitType::Warship => {
+            if let Some(fish) = fish {
+                citizen.direction = direction_index(fish - shown, directions);
+                CitizenAnim::Fish
+            } else if moving {
+                CitizenAnim::Sail
+            } else {
+                CitizenAnim::Idle
             }
-            CitizenAnim::Gather
         }
-        Some(CitizenActivity::ToSite | CitizenActivity::ToWork) => CitizenAnim::Walk,
-        // Plain move orders: snapshots arrive at the sim rate, so a frame or
-        // two without movement is normal while walking.
-        Some(CitizenActivity::Idle) | None if citizen.still_for < 0.15 => CitizenAnim::Walk,
-        Some(CitizenActivity::Idle) | None => CitizenAnim::Idle,
+        // On the water, a land unit rows its little boat.
+        _ if on_water && looks.has(CitizenAnim::Row) => CitizenAnim::Row,
+        _ => citizen_anim(state, &mut citizen.direction, shown, directions, moving),
     };
     if anim != citizen.anim {
         citizen.anim = anim;
@@ -532,6 +571,31 @@ fn animate_citizen(
     }
 }
 
+/// A land unit's animation on land: what its task says, or walking while
+/// it moves.
+fn citizen_anim(
+    state: Option<&shared::CitizenState>,
+    direction: &mut usize,
+    shown: Vec2,
+    directions: usize,
+    moving: bool,
+) -> CitizenAnim {
+    match state.map(|c| c.activity) {
+        // The sim says what the citizen is doing; trust it over guesses.
+        Some(CitizenActivity::Building | CitizenActivity::Working) => {
+            if let Some([x, z]) = state.and_then(|c| c.facing) {
+                *direction = direction_index(Vec2::new(x, z) - shown, directions);
+            }
+            CitizenAnim::Gather
+        }
+        Some(CitizenActivity::ToSite | CitizenActivity::ToWork) => CitizenAnim::Walk,
+        // Plain move orders: snapshots arrive at the sim rate, so a frame or
+        // two without movement is normal while walking.
+        Some(CitizenActivity::Idle) | None if moving => CitizenAnim::Walk,
+        Some(CitizenActivity::Idle) | None => CitizenAnim::Idle,
+    }
+}
+
 /// Facing index for a grid-space vector: 0 = +x, counter-clockwise toward +z,
 /// in equal steps. Matches the order the art pipeline renders in.
 fn direction_index(v: Vec2, directions: usize) -> usize {
@@ -550,6 +614,7 @@ fn spawn_visual(
     screen: Vec2,
     footprint_tiles: Option<u32>,
     culture: Culture,
+    waterside: Option<shared::Side>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -574,11 +639,17 @@ fn spawn_visual(
     let mut silhouette = None;
     let position = screen.extend(object_depth(entity.entity_type, grid));
 
-    let citizen_art = art.filter(|_| entity.entity_type == EntityType::Unit(UnitType::Citizen));
-    let static_art = art.and_then(|art| art.for_entity(entity.entity_type, entity.id, culture));
+    let unit_art = match entity.entity_type {
+        EntityType::Unit(unit) => art.and_then(|art| Some((unit, art.unit(unit, culture)?))),
+        _ => None,
+    };
+    let static_art = art.and_then(|art| match (entity.entity_type, waterside) {
+        (EntityType::Building(BuildingType::Dockyard), Some(side)) => art.dockyard(side, culture),
+        _ => art.for_entity(entity.entity_type, entity.id, culture),
+    });
 
-    let (root, top) = if let Some(art) = citizen_art {
-        let looks = art.citizen_for(culture);
+    let (root, top) = if let Some((kind, looks)) = unit_art {
+        let walker = matches!(kind, UnitType::Citizen | UnitType::Scholar);
         let sheet = looks.anim(CitizenAnim::Idle);
         let facing = 6 % looks.directions; // toward the camera
         footprint = looks.footprint;
@@ -596,11 +667,17 @@ fn spawn_visual(
                 SimVisual {
                     sim_id: entity.id,
                     revealed: true,
-                    // The body, not the whole frame (which has room for the axe swing).
-                    pick: Rect::new(-15.0, -4.0, 15.0, 58.0),
+                    // The body, not the whole frame (which has room for the
+                    // axe swing); a boat, most of its frame.
+                    pick: if walker {
+                        Rect::new(-15.0, -4.0, 15.0, 58.0)
+                    } else {
+                        sprite_pick_rect(looks.size, looks.anchor)
+                    },
                     occludes: false,
                 },
                 CitizenVisual {
+                    kind,
                     anim: CitizenAnim::Idle,
                     direction: facing,
                     clock: 0.0,
@@ -640,7 +717,12 @@ fn spawn_visual(
                     .id(),
             );
         }
-        (root, 58.0)
+        let top = if walker {
+            58.0
+        } else {
+            looks.size.y * (0.5 - looks.anchor.0.y) * 0.8
+        };
+        (root, top)
     } else if let Some(sprite) = static_art {
         let top = sprite.top();
         footprint = sprite.footprint;
@@ -833,6 +915,7 @@ fn footprint_px(kind: EntityType) -> f32 {
         EntityType::ResourceNode(ResourceType::Wood) => 56.0,
         EntityType::ResourceNode(ResourceType::Food) => 60.0,
         EntityType::ResourceNode(ResourceType::Stone) => 120.0,
+        EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => 60.0,
     }
 }
 

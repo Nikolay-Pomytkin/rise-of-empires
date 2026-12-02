@@ -24,6 +24,10 @@
 //   city by `percent`, plus what the owner has researched (techs.roe).
 // - storage: how much of each resource the player can hold, added once the
 //   building is finished. Income past the total is lost.
+// - placement Coast: on dry land at the shore, with open water along one
+//   side (a dockyard).
+// - work.workers: who works there, citizens by default; Scholar for a
+//   university, whose scholars are trained there and stay inside.
 
 BuildingDefs(
     buildings: [
@@ -37,7 +41,7 @@ BuildingDefs(
             footprint: 4,
             sight: 10.0,
             trains: [Citizen],
-            storage: (food: 500, wood: 500, stone: 500),
+            storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300),
         ),
         (
             building_type: Farm,
@@ -144,6 +148,34 @@ BuildingDefs(
             researches: true,
             boost: Some((resource: Stone, percent: 25)),
             storage: (stone: 300),
+        ),
+        (
+            building_type: Dockyard,
+            name: "Dockyard",
+            description: "On the shore. Trains fishing boats and galleys, and once finished your units can cross water in little boats. Stores 200 more gold",
+            cost: (wood: 150, stone: 50),
+            build_ticks: 500,
+            hp: 1500,
+            footprint: 3,
+            sight: 8.0,
+            trains: [FishingBoat, Warship],
+            placement: Coast,
+            storage: (gold: 200),
+        ),
+        (
+            building_type: University,
+            name: "University",
+            description: "Trains scholars, who work inside it for knowledge (12 a minute each, up to 6). Stores 300 more knowledge. One per city",
+            cost: (wood: 175, stone: 125),
+            build_ticks: 600,
+            hp: 1400,
+            footprint: 3,
+            sight: 6.0,
+            trains: [Scholar],
+            city_only: true,
+            per_city: Some(1),
+            work: Some((resource: Knowledge, slots: 6, per_minute: 12, workers: Scholar)),
+            storage: (knowledge: 300),
         ),
     ],
 )

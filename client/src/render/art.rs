@@ -11,7 +11,7 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use serde::Deserialize;
-use shared::{BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType};
+use shared::{BuildingType, Culture, EntityId, EntityType, PlayerId, ResourceType, Side, UnitType};
 
 const MANIFEST: &str = include_str!("../../assets/data/art.roe");
 
@@ -60,6 +60,9 @@ struct Manifest {
     /// Citizen looks for the other cultures, by `Culture::key`.
     #[serde(default)]
     citizens: HashMap<String, CitizenDef>,
+    /// Other animated units, by name (`fishing_boat`, `scholar_asian`).
+    #[serde(default)]
+    units: HashMap<String, CitizenDef>,
     terrain: TerrainDef,
     /// HUD portrait per subject; `{layer}` in a path means a base image and
     /// a team layer.
@@ -97,22 +100,39 @@ impl ArtSprite {
     }
 }
 
-/// Citizen animations, in sheet order.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Animations a unit sheet may have. Citizens have the first three (and
+/// `Row`, in a boat on the water); boats `Sail` and fishing boats `Fish`.
+/// A sheet without one plays `Idle` instead.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum CitizenAnim {
     Idle,
     Walk,
     Gather,
+    Row,
+    Sail,
+    Fish,
 }
 
 impl CitizenAnim {
-    const ALL: [CitizenAnim; 3] = [CitizenAnim::Idle, CitizenAnim::Walk, CitizenAnim::Gather];
+    const ALL: [CitizenAnim; 6] = [
+        CitizenAnim::Idle,
+        CitizenAnim::Walk,
+        CitizenAnim::Gather,
+        CitizenAnim::Row,
+        CitizenAnim::Sail,
+        CitizenAnim::Fish,
+    ];
+    /// What every citizen sheet must have.
+    const CITIZEN: [CitizenAnim; 3] = [CitizenAnim::Idle, CitizenAnim::Walk, CitizenAnim::Gather];
 
     fn key(self) -> &'static str {
         match self {
             CitizenAnim::Idle => "idle",
             CitizenAnim::Walk => "walk",
             CitizenAnim::Gather => "gather",
+            CitizenAnim::Row => "row",
+            CitizenAnim::Sail => "sail",
+            CitizenAnim::Fish => "fish",
         }
     }
 }
@@ -124,8 +144,10 @@ pub struct SheetAnim {
     pub fps: f32,
 }
 
+/// An animated unit's sheets: citizens, boats, scholars.
 pub struct CitizenArt {
-    anims: Vec<SheetAnim>,
+    /// By animation; `Idle` is always there.
+    anims: HashMap<CitizenAnim, SheetAnim>,
     pub directions: usize,
     pub size: Vec2,
     pub anchor: Anchor,
@@ -134,8 +156,17 @@ pub struct CitizenArt {
 }
 
 impl CitizenArt {
+    /// The sheet for `anim`, or the idle one if this unit has no such
+    /// animation.
     pub fn anim(&self, anim: CitizenAnim) -> &SheetAnim {
-        &self.anims[anim as usize]
+        self.anims
+            .get(&anim)
+            .or_else(|| self.anims.get(&CitizenAnim::Idle))
+            .expect("every unit sheet has an idle animation")
+    }
+
+    pub fn has(&self, anim: CitizenAnim) -> bool {
+        self.anims.contains_key(&anim)
     }
 }
 
@@ -184,6 +215,8 @@ pub struct ArtAssets {
     /// European citizens; [`ArtAssets::citizen_for`] picks a culture's look.
     pub citizen: CitizenArt,
     citizen_variants: HashMap<Culture, CitizenArt>,
+    /// Other animated units, by manifest name.
+    units: HashMap<String, CitizenArt>,
     pub terrain: TerrainArt,
     portraits: HashMap<String, Layered>,
 }
@@ -197,6 +230,30 @@ impl ArtAssets {
     /// Citizens in a culture's dress, or the European look if it has none.
     pub fn citizen_for(&self, culture: Culture) -> &CitizenArt {
         self.citizen_variants.get(&culture).unwrap_or(&self.citizen)
+    }
+
+    /// The animated sheets for a unit type in a culture's look, if it has
+    /// any (soldiers have none yet).
+    pub fn unit(&self, unit: UnitType, culture: Culture) -> Option<&CitizenArt> {
+        let name = match unit {
+            UnitType::Citizen => return Some(self.citizen_for(culture)),
+            UnitType::Soldier => return None,
+            UnitType::FishingBoat => "fishing_boat",
+            UnitType::Warship => "warship",
+            UnitType::Scholar => "scholar",
+        };
+        self.units
+            .get(&cultured(name, culture))
+            .or_else(|| self.units.get(name))
+    }
+
+    /// A dockyard's sprite, turned so its jetty points at the water on
+    /// `side`.
+    pub fn dockyard(&self, side: Side, culture: Culture) -> Option<&ArtSprite> {
+        let name = dockyard_art(side);
+        self.sprites
+            .get(&cultured(name, culture))
+            .or_else(|| self.sprites.get(name))
     }
 
     /// Static sprite for a building or resource node, in a culture's style
@@ -219,8 +276,9 @@ impl ArtAssets {
             EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => TREES[(id.0 % 3) as usize],
             EntityType::ResourceNode(ResourceType::Stone) => PEAKS[(id.0 % 3) as usize],
-            // Food comes from farms; there are no food nodes on the map.
-            EntityType::ResourceNode(ResourceType::Food) => return None,
+            // Food nodes on the map are fish sites.
+            EntityType::ResourceNode(ResourceType::Food) => "fish",
+            EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
             EntityType::Unit(_) => return None,
         };
         self.sprites.get(name)
@@ -236,12 +294,18 @@ impl ArtAssets {
     /// team layer (if any) tinted with the owner's colour.
     pub fn portrait(&self, kind: EntityType, culture: Culture) -> Option<Layered> {
         let name = match kind {
-            EntityType::Unit(shared::UnitType::Citizen) => "citizen",
-            EntityType::Unit(_) => return None,
+            EntityType::Unit(UnitType::Citizen) => "citizen",
+            EntityType::Unit(UnitType::FishingBoat) => "fishing_boat",
+            EntityType::Unit(UnitType::Warship) => "warship",
+            EntityType::Unit(UnitType::Scholar) => "scholar",
+            EntityType::Unit(UnitType::Soldier) => return None,
+            // Portraits are named for the building itself, not its turns.
+            EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => "tree",
             EntityType::ResourceNode(ResourceType::Stone) => "mountain",
-            EntityType::ResourceNode(ResourceType::Food) => return None,
+            EntityType::ResourceNode(ResourceType::Food) => "fish",
+            EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
         };
         self.portraits
             .get(&cultured(name, culture))
@@ -277,6 +341,19 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Granary => "granary",
         BuildingType::LumberMill => "lumber_mill",
         BuildingType::Smelter => "smelter",
+        // The sprite with its jetty toward +x; see [`dockyard_art`].
+        BuildingType::Dockyard => "dockyard_px",
+        BuildingType::University => "university",
+    }
+}
+
+/// Sprite name for a dockyard whose waterside faces `side`.
+pub fn dockyard_art(side: Side) -> &'static str {
+    match side {
+        Side::PlusX => "dockyard_px",
+        Side::PlusZ => "dockyard_pz",
+        Side::MinusX => "dockyard_nx",
+        Side::MinusZ => "dockyard_nz",
     }
 }
 
@@ -361,14 +438,28 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         return Err("density must be positive".into());
     }
     for c in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
-        if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
-            return Err("citizen sheet has no frames or directions".into());
+        for anim in CitizenAnim::CITIZEN {
+            if !c.animations.contains_key(anim.key()) {
+                return Err(format!("missing citizen animation {}", anim.key()));
+            }
         }
-        for anim in CitizenAnim::ALL {
-            match c.animations.get(anim.key()) {
-                Some(def) if def.frames > 0 && def.fps > 0.0 => {}
-                Some(_) => return Err(format!("citizen animation {} is empty", anim.key())),
-                None => return Err(format!("missing citizen animation {}", anim.key())),
+    }
+    let sheets = std::iter::once(&manifest.citizen)
+        .chain(manifest.citizens.values())
+        .chain(manifest.units.values());
+    for c in sheets {
+        if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
+            return Err(format!(
+                "unit sheet {} has no frames or directions",
+                c.sheet
+            ));
+        }
+        if !c.animations.contains_key(CitizenAnim::Idle.key()) {
+            return Err(format!("unit sheet {} has no idle animation", c.sheet));
+        }
+        for (name, def) in &c.animations {
+            if def.frames == 0 || def.fps <= 0.0 {
+                return Err(format!("animation {name} of {} is empty", c.sheet));
             }
         }
     }
@@ -441,8 +532,8 @@ pub fn load_art_assets(
     let mut citizen_art = |c: &CitizenDef| {
         let anims = CitizenAnim::ALL
             .iter()
-            .map(|anim| {
-                let def = &c.animations[anim.key()];
+            .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
+            .map(|(anim, def)| {
                 let layout = TextureAtlasLayout::from_grid(
                     UVec2::new(c.frame.0, c.frame.1),
                     def.frames,
@@ -450,12 +541,13 @@ pub fn load_art_assets(
                     None,
                     None,
                 );
-                SheetAnim {
+                let sheet = SheetAnim {
                     layers: load(&c.sheet.replace("{anim}", anim.key()), c.silhouette),
                     layout: layouts.add(layout),
                     frames: def.frames as usize,
                     fps: def.fps,
-                }
+                };
+                (anim, sheet)
             })
             .collect();
         CitizenArt {
@@ -473,6 +565,11 @@ pub fn load_art_assets(
             let def = manifest.citizens.get(culture.key())?;
             Some((culture, citizen_art(def)))
         })
+        .collect();
+    let units = manifest
+        .units
+        .iter()
+        .map(|(name, def)| (name.clone(), citizen_art(def)))
         .collect();
 
     let t = &manifest.terrain;
@@ -506,6 +603,7 @@ pub fn load_art_assets(
         sprites,
         citizen,
         citizen_variants,
+        units,
         terrain,
         portraits,
     });
@@ -519,14 +617,29 @@ mod tests {
     fn manifest_parses_and_lists_every_animation() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         validate(&manifest).expect("art.roe is usable");
-        // Every building type has a sprite and a portrait.
+        // Every building type has a sprite and a portrait; a dockyard has a
+        // sprite for each way it can face the water.
+        let portrait_of = |building: BuildingType| match building {
+            BuildingType::Dockyard => "dockyard",
+            _ => building_art(building),
+        };
         for building in BuildingType::ALL {
             let name = building_art(building);
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
+            let portrait = portrait_of(building);
             assert!(
-                manifest.portraits.contains_key(name),
-                "missing portrait {name}"
+                manifest.portraits.contains_key(portrait),
+                "missing portrait {portrait}"
             );
+        }
+        for side in Side::ALL {
+            for culture in Culture::ALL {
+                let name = cultured(dockyard_art(side), culture);
+                assert!(
+                    manifest.sprites.contains_key(&name),
+                    "missing sprite {name}"
+                );
+            }
         }
         for name in [
             "tree_0",
@@ -540,8 +653,27 @@ mod tests {
             "scaffold_2",
             "scaffold_3",
             "scaffold_4",
+            "fish",
         ] {
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
+        }
+        // Boats and scholars have sheets, and citizens row on the water.
+        for name in ["fishing_boat", "warship", "scholar"] {
+            assert!(manifest.units.contains_key(name), "no {name} sheets");
+            assert!(
+                manifest.portraits.contains_key(name),
+                "missing portrait {name}"
+            );
+        }
+        assert!(manifest.units["fishing_boat"]
+            .animations
+            .contains_key("fish"));
+        for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
+            assert!(
+                sheet.animations.contains_key("row"),
+                "{} can't row",
+                sheet.sheet
+            );
         }
         // Every culture has its own buildings, citizens and portraits.
         for culture in Culture::ALL {
@@ -551,11 +683,14 @@ mod tests {
                     manifest.sprites.contains_key(&name),
                     "missing sprite {name}"
                 );
+                let portrait = cultured(portrait_of(building), culture);
                 assert!(
-                    manifest.portraits.contains_key(&name),
-                    "missing portrait {name}"
+                    manifest.portraits.contains_key(&portrait),
+                    "missing portrait {portrait}"
                 );
             }
+            let scholar = cultured("scholar", culture);
+            assert!(manifest.units.contains_key(&scholar), "no {scholar} sheets");
             let citizen = cultured("citizen", culture);
             assert!(
                 manifest.portraits.contains_key(&citizen),
@@ -592,9 +727,14 @@ mod tests {
             // Citizens are drawn in their owner's colour, and outlined when
             // they are behind something.
             assert!(citizen.sheet.contains("{layer}") && citizen.silhouette);
-            for anim in CitizenAnim::ALL {
-                let sheet = citizen.sheet.replace("{anim}", anim.key());
-                paths.extend(all(layer_paths(&sheet, citizen.silhouette)));
+        }
+        let sheets = std::iter::once(&manifest.citizen)
+            .chain(manifest.citizens.values())
+            .chain(manifest.units.values());
+        for unit in sheets {
+            for anim in unit.animations.keys() {
+                let sheet = unit.sheet.replace("{anim}", anim);
+                paths.extend(all(layer_paths(&sheet, unit.silhouette)));
             }
         }
         paths.extend(manifest.terrain.layers.values().cloned());

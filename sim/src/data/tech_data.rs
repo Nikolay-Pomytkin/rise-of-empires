@@ -72,22 +72,9 @@ pub struct TechDef {
     pub line: Option<String>,
 }
 
-/// Cost to research a technology
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct TechCost {
-    #[serde(default)]
-    pub food: u32,
-    #[serde(default)]
-    pub wood: u32,
-    #[serde(default)]
-    pub stone: u32,
-}
-
-impl From<TechCost> for ResourceBundle {
-    fn from(cost: TechCost) -> Self {
-        ResourceBundle::new(cost.food, cost.wood, cost.stone)
-    }
-}
+/// Cost to research a technology or advance an age: any resources,
+/// knowledge and gold included.
+pub type TechCost = ResourceBundle;
 
 /// An age in the tech tree
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,16 +138,14 @@ impl TechTree {
     /// `discount` percent off, or `None` if there is no such research.
     pub fn research_price(&self, id: &str, discount: u32) -> Option<(ResourceBundle, u32)> {
         let (cost, ticks) = if let Some(age) = self.get_age(id) {
-            (age.cost.clone(), age.advance_time_ticks)
+            (age.cost, age.advance_time_ticks)
         } else {
             let tech = self.get_tech(id)?;
-            (tech.cost.clone(), tech.research_time_ticks)
+            (tech.cost, tech.research_time_ticks)
         };
         let keep = 100 - discount.min(MAX_RESEARCH_DISCOUNT);
         // Rounded down, in integers, so every build agrees.
-        let off = |amount: u32| amount * keep / 100;
-        let cost = ResourceBundle::new(off(cost.food), off(cost.wood), off(cost.stone));
-        Some((cost, (ticks * keep / 100).max(1)))
+        Some((cost.scaled(keep, 100), (ticks * keep / 100).max(1)))
     }
 
     /// Where research `id` (a technology or an age) is done.
@@ -273,11 +258,7 @@ impl Default for TechTree {
                     id: "feudal_age".to_string(),
                     name: "Feudal Age".to_string(),
                     order: 2,
-                    cost: TechCost {
-                        food: 500,
-                        wood: 0,
-                        stone: 0,
-                    },
+                    cost: TechCost::new(500, 0, 0),
                     advance_time_ticks: 260, // 13 seconds at 20 Hz
                     requires: Some("dark_age".to_string()),
                     population_cap: 60,
@@ -289,11 +270,7 @@ impl Default for TechTree {
                     id: "loom".to_string(),
                     name: "Loom".to_string(),
                     description: "Citizens +15 HP".to_string(),
-                    cost: TechCost {
-                        food: 0,
-                        wood: 0,
-                        stone: 0,
-                    },
+                    cost: TechCost::ZERO,
                     research_time_ticks: 50,
                     effects: vec![TechEffect::UnitHpBonus { percent: 15 }],
                     requires: vec![],
@@ -305,11 +282,7 @@ impl Default for TechTree {
                     id: "wheelbarrow".to_string(),
                     name: "Wheelbarrow".to_string(),
                     description: "+10% gather rate".to_string(),
-                    cost: TechCost {
-                        food: 175,
-                        wood: 50,
-                        stone: 0,
-                    },
+                    cost: TechCost::new(175, 50, 0),
                     research_time_ticks: 150,
                     effects: vec![
                         TechEffect::GatherRateBonus {
@@ -334,11 +307,7 @@ impl Default for TechTree {
                     id: "double_bit_axe".to_string(),
                     name: "Double-Bit Axe".to_string(),
                     description: "+20% wood gathering".to_string(),
-                    cost: TechCost {
-                        food: 100,
-                        wood: 50,
-                        stone: 0,
-                    },
+                    cost: TechCost::new(100, 50, 0),
                     research_time_ticks: 50,
                     effects: vec![TechEffect::GatherRateBonus {
                         resource: ResourceType::Wood,
