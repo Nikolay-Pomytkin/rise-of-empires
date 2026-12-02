@@ -466,7 +466,10 @@ SQUARE_LINE = 0.9
 # -----------------------------------------------------------------------------
 
 TERRAIN_TILES = 12  # terrain textures repeat every 12 tiles
-TEXELS_PER_TILE = 80
+TEXELS_PER_TILE = 120
+# Sizes below are in texels, tuned at 80 texels per tile and scaled by this,
+# so the painted look stays the same if the density changes.
+TERRAIN_SCALE = TEXELS_PER_TILE / 80.0
 
 
 def tileable_noise(n, beta, rng):
@@ -482,12 +485,28 @@ def tileable_noise(n, beta, rng):
     return field / field.max()
 
 
+def band_noise(n, rng, shortest, longest):
+    """Periodic noise with features between `shortest` and `longest` texels
+    across, and nothing broader, so patches don't line up into a visible
+    repeat."""
+    white = rng.standard_normal((n, n))
+    freq = np.fft.fftfreq(n)
+    k = np.sqrt(freq[None, :] ** 2 + freq[:, None] ** 2)
+    lo, hi = 1.0 / longest, 1.0 / shortest
+    # Soft-edged band: no ringing from a hard cut-off.
+    band = np.clip((k - lo) / (0.3 * lo), 0, 1) * np.clip((hi - k) / (0.3 * hi), 0, 1)
+    field = np.real(np.fft.ifft2(np.fft.fft2(white) * band))
+    field -= field.min()
+    return field / field.max()
+
+
 def stroke_noise(n, rng, angle, length=9):
     """Noise smeared along one direction, like short brush strokes."""
     base = tileable_noise(n, 0.9, rng)
     dx, dy = math.cos(angle), math.sin(angle)
+    steps = int(round(length * TERRAIN_SCALE))
     acc = np.zeros_like(base)
-    for i in range(-length, length + 1):
+    for i in range(-steps, steps + 1):
         acc += np.roll(np.roll(base, int(round(i * dy)), 0), int(round(i * dx)), 1)
     acc -= acc.min()
     return acc / acc.max()
@@ -503,87 +522,227 @@ def palette_map(v, stops):
     return out
 
 
-def grass_texture(rng):
-    n = TERRAIN_TILES * TEXELS_PER_TILE
-    big = tileable_noise(n, 2.4, rng)
-    mid = tileable_noise(n, 1.6, rng)
-    strokes = stroke_noise(n, rng, math.radians(-30))
-    # Broad light and dark patches would repeat visibly every TERRAIN_TILES
-    # tiles; the client adds those as a non-repeating tint instead, so the
-    # texture keeps mostly mid and fine detail.
-    v = np.clip(0.25 * big + 0.42 * mid + 0.38 * strokes - 0.02, 0, 1)
-    rgb = palette_map(
-        v,
-        [
-            (0.0, (0.19, 0.33, 0.15)),
-            (0.35, (0.27, 0.45, 0.19)),
-            (0.6, (0.38, 0.56, 0.23)),
-            (0.8, (0.5, 0.62, 0.28)),
-            (1.0, (0.63, 0.66, 0.36)),
-        ],
-    )
-    # Sparse wildflowers and dry patches, placed on the periodic grid.
-    dry = tileable_noise(n, 2.0, rng)
-    rgb = np.where((dry > 0.9)[..., None], rgb * 0.85 + np.array([0.55, 0.48, 0.3]) * 0.15, rgb)
-    for color, count in (((0.95, 0.9, 0.55), 220), ((0.92, 0.92, 0.95), 140), ((0.78, 0.5, 0.75), 60)):
-        ys = rng.integers(0, n, count)
-        xs = rng.integers(0, n, count)
-        for y, x in zip(ys, xs):
-            for oy, ox in ((0, 0), (1, 0), (0, 1)):
-                rgb[(y + oy) % n, (x + ox) % n] = color
-    return paint_tileable(rgb, saturation=1.08)
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def soft_disc(radius, squash=1.0, soft=0.8):
+    """Anti-aliased disc (or ellipse, `squash` < 1 flattens it) as alpha."""
+    k = int(math.ceil(radius + 2 * soft))
+    yy, xx = np.mgrid[-k : k + 1, -k : k + 1].astype(float)
+    d = np.sqrt(xx**2 + (yy / squash) ** 2)
+    return np.clip((radius - d) / soft + 0.5, 0, 1)
+
+
+def gaussian_dot(radius, dy=0.0, dx=0.0):
+    k = int(math.ceil(radius * 2.5 + max(abs(dy), abs(dx))))
+    yy, xx = np.mgrid[-k : k + 1, -k : k + 1].astype(float)
+    return np.exp(-((xx - dx) ** 2 + (yy - dy) ** 2) / (2 * radius**2))
+
+
+def stamp(field, ys, xs, kernel):
+    """Add `kernel` centred on every (y, x), wrapping round the edges, so
+    stamped detail stays seamless."""
+    n0, n1 = field.shape
+    k0, k1 = kernel.shape[0] // 2, kernel.shape[1] // 2
+    for dy in range(-k0, k0 + 1):
+        for dx in range(-k1, k1 + 1):
+            v = kernel[dy + k0, dx + k1]
+            if v > 1e-3:
+                np.add.at(field, ((ys + dy) % n0, (xs + dx) % n1), v)
+    return field
+
+
+def dab(rgb, y, x, alpha, color):
+    """Paint one soft dab of `color` (alpha kernel) at (y, x), wrapping."""
+    n0, n1 = rgb.shape[:2]
+    k0, k1 = alpha.shape[0] // 2, alpha.shape[1] // 2
+    iy = (np.arange(-k0, k0 + 1) + y) % n0
+    ix = (np.arange(-k1, k1 + 1) + x) % n1
+    idx = np.ix_(iy, ix)
+    a = alpha[..., None]
+    rgb[idx] = rgb[idx] * (1 - a) + np.asarray(color) * a
+
+
+def scatter(n, rng, clusters, per_cluster, spread, singles=0):
+    """Wrapped positions: loose clusters plus scattered singles."""
+    cy, cx = rng.integers(0, n, clusters), rng.integers(0, n, clusters)
+    counts = rng.integers(per_cluster[0], per_cluster[1] + 1, clusters)
+    ys = np.concatenate([np.repeat(cy, counts) + rng.normal(0, spread, counts.sum()), rng.integers(0, n, singles)])
+    xs = np.concatenate([np.repeat(cx, counts) + rng.normal(0, spread, counts.sum()), rng.integers(0, n, singles)])
+    return np.round(ys).astype(int) % n, np.round(xs).astype(int) % n
 
 
 def paint_tileable(rgb, saturation=1.08):
     """Paint filter with wrap-around, so the texture stays seamless."""
     n = rgb.shape[0]
+    r = max(1, int(round(3 * TERRAIN_SCALE)))
+    m = r + 1
     img = np.concatenate([rgb, np.ones((n, n, 1))], axis=2)
-    tiled = np.tile(img, (3, 3, 1))
-    painted = kuwahara(tiled, 3)[n : 2 * n, n : 2 * n]
+    padded = np.pad(img, ((m, m), (m, m), (0, 0)), mode="wrap")
+    painted = kuwahara(padded, r)[m:-m, m:-m]
     return grade(painted, saturation=saturation)
 
 
-def sand_texture(rng):
-    """Beach sand: warm tans with wind-swept streaks and scattered pebbles."""
+def grass_texture(rng):
+    """Meadow grass: brushy tonal variation, darker lush patches and lighter
+    dry ones, tufts with a shaded foot and lit tips, and clusters of small
+    wildflowers painted on top."""
     n = TERRAIN_TILES * TEXELS_PER_TILE
-    big = tileable_noise(n, 2.2, rng)
-    strokes = stroke_noise(n, rng, math.radians(-20))
-    v = np.clip(0.6 * big + 0.4 * strokes, 0, 1)
+    s, tile = TERRAIN_SCALE, TEXELS_PER_TILE
+    big = tileable_noise(n, 2.4, rng)
+    mid = tileable_noise(n, 1.6, rng)
+    strokes = stroke_noise(n, rng, math.radians(-30))
+    # Broad light and dark patches would repeat visibly every TERRAIN_TILES
+    # tiles; the client adds those as a non-repeating tint instead, so the
+    # texture keeps patches of a tile or two and finer detail.
+    v = 0.22 * big + 0.42 * mid + 0.36 * strokes
+
+    # Tufts: a dark foot and a lit top per clump, clustered in places.
+    ys, xs = scatter(n, rng, clusters=220, per_cluster=(3, 8), spread=0.25 * tile, singles=800)
+    dark = stamp(np.zeros((n, n)), ys, xs, gaussian_dot(2.6 * s, dy=1.5 * s))
+    lit = stamp(np.zeros((n, n)), ys, xs, gaussian_dot(1.7 * s, dy=-1.2 * s))
+    v = v - 0.17 * np.clip(dark, 0, 1.0) + 0.22 * np.clip(lit, 0, 1.0)
+    v = np.clip((v - 0.02) / 0.98, 0, 1)
     rgb = palette_map(
         v,
         [
-            (0.0, (0.62, 0.52, 0.34)),
-            (0.45, (0.76, 0.66, 0.45)),
-            (0.8, (0.85, 0.77, 0.56)),
-            (1.0, (0.9, 0.84, 0.66)),
+            (0.0, (0.16, 0.29, 0.13)),
+            (0.3, (0.25, 0.43, 0.18)),
+            (0.55, (0.37, 0.55, 0.22)),
+            (0.78, (0.5, 0.62, 0.27)),
+            (1.0, (0.64, 0.67, 0.36)),
         ],
     )
-    for color, count in (((0.55, 0.5, 0.44), 160), ((0.95, 0.92, 0.84), 120)):
-        ys = rng.integers(0, n, count)
-        xs = rng.integers(0, n, count)
+    # Darker, lusher patches and dry, yellowed ones, a tile or two across.
+    lush = smoothstep(0.5, 0.8, band_noise(n, rng, 0.8 * tile, 3.0 * tile))[..., None]
+    rgb = rgb * (1 - 0.18 * lush) + np.array([0.1, 0.22, 0.1]) * 0.18 * lush
+    dry = smoothstep(0.66, 0.86, band_noise(n, rng, 0.5 * tile, 2.0 * tile))[..., None]
+    rgb = rgb * (1 - 0.3 * dry) + np.array([0.62, 0.58, 0.32]) * 0.3 * dry
+    painted = paint_tileable(rgb, saturation=1.08)
+
+    # Wildflowers after the paint filter, so they stay crisp: four petals
+    # round a centre, with a soft shadow, in single-colour clusters.
+    img = painted[..., :3].copy()
+    petal_r, petal_off = 1.25 * s, 1.5 * s
+    k = int(math.ceil(petal_off + petal_r + 2))
+    petals = np.zeros((2 * k + 1, 2 * k + 1))
+    disc = soft_disc(petal_r)
+    d = disc.shape[0] // 2
+    for oy, ox in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        cy, cx = k + int(round(oy * petal_off)), k + int(round(ox * petal_off))
+        petals[cy - d : cy + d + 1, cx - d : cx + d + 1] = np.maximum(
+            petals[cy - d : cy + d + 1, cx - d : cx + d + 1], disc
+        )
+    shade = 0.35 * gaussian_dot(2.2 * s, dy=1.2 * s, dx=0.6 * s)
+    centre = soft_disc(0.85 * s)
+    colours = (
+        ((0.97, 0.96, 0.9), (0.96, 0.82, 0.3), 14),  # daisies
+        ((0.98, 0.86, 0.3), (0.84, 0.6, 0.18), 12),  # buttercups
+        ((0.74, 0.55, 0.88), (0.98, 0.9, 0.5), 6),  # violets
+        ((0.96, 0.62, 0.72), (0.98, 0.9, 0.55), 5),  # pinks
+        ((0.56, 0.7, 0.96), (0.98, 0.94, 0.7), 4),  # cornflowers
+    )
+    for petal, middle, clusters in colours:
+        ys, xs = scatter(n, rng, clusters=clusters, per_cluster=(4, 9), spread=0.14 * tile, singles=clusters // 4)
         for y, x in zip(ys, xs):
-            for oy, ox in ((0, 0), (1, 0), (0, 1)):
-                rgb[(y + oy) % n, (x + ox) % n] = color
-    return paint_tileable(rgb, saturation=1.02)
+            dab(img, y, x, shade, (0.1, 0.2, 0.08))
+            dab(img, y, x, petals, petal)
+            dab(img, y, x, centre, middle)
+    painted[..., :3] = img
+    return painted
+
+
+def sand_texture(rng):
+    """Beach sand: warm tans, wind ripples that come and go, and pebbles
+    and shell bits with a lit top and a soft shadow."""
+    n = TERRAIN_TILES * TEXELS_PER_TILE
+    s, tile = TERRAIN_SCALE, TEXELS_PER_TILE
+    big = tileable_noise(n, 2.2, rng)
+    strokes = stroke_noise(n, rng, math.radians(-20))
+    v = 0.6 * big + 0.4 * strokes
+
+    # Ripples: periodic wave trains (whole cycles across the texture, so they
+    # wrap), wobbled by noise. A gentle lit rise and a short shaded drop.
+    yy, xx = np.mgrid[0:n, 0:n] / n
+    wobble = tileable_noise(n, 2.2, rng) - 0.5
+    phase = 12 * xx + 34 * yy + 3.0 * wobble  # about 0.33 tiles crest to crest
+    f = phase % 1.0
+    ripple = np.where(f < 0.7, f / 0.7, (1.0 - f) / 0.3)  # height, 0..1
+    light = np.where(f < 0.7, 0.45, -1.0)  # facing the light, or away
+    light = light * smoothstep(0.0, 0.12, f) * smoothstep(0.0, 0.12, 1.0 - f) + 0.3 * (ripple - 0.5)
+    where = 0.25 + 0.75 * smoothstep(0.35, 0.7, band_noise(n, rng, 1.0 * tile, 4.0 * tile))
+    v = np.clip(v + 0.11 * where * light, 0, 1)
+    rgb = palette_map(
+        v,
+        [
+            (0.0, (0.6, 0.5, 0.33)),
+            (0.42, (0.75, 0.65, 0.44)),
+            (0.78, (0.85, 0.77, 0.56)),
+            (1.0, (0.92, 0.86, 0.68)),
+        ],
+    )
+    painted = paint_tileable(rgb, saturation=1.02)
+
+    # Pebbles after the paint filter so they keep a clear shape.
+    img = painted[..., :3].copy()
+    stones = (
+        (0.5, 0.47, 0.43),
+        (0.42, 0.4, 0.38),
+        (0.6, 0.55, 0.47),
+        (0.55, 0.42, 0.32),
+        (0.7, 0.67, 0.6),
+    )
+    ys, xs = scatter(n, rng, clusters=60, per_cluster=(3, 8), spread=0.15 * tile, singles=500)
+    for y, x in zip(ys, xs):
+        r = rng.uniform(1.0, 2.6) * s
+        squash = rng.uniform(0.55, 0.9)
+        dab(img, y, x, 0.4 * gaussian_dot(r * 0.9, dy=0.6 * r, dx=0.3 * r), (0.4, 0.31, 0.2))
+        if rng.random() < 0.12:
+            color = (0.96, 0.93, 0.86)  # shell fragment
+        else:
+            color = np.array(stones[rng.integers(len(stones))]) * rng.uniform(0.9, 1.1)
+        dab(img, y, x, soft_disc(r, squash=squash), color)
+        hy, hx = y - int(round(0.3 * r * squash)), x - int(round(0.25 * r))
+        dab(img, hy, hx, 0.45 * soft_disc(0.45 * r, squash=squash), np.minimum(np.array(color) * 1.3 + 0.08, 1))
+    painted[..., :3] = img
+    return painted
 
 
 def water_texture(rng):
-    """Light, nearly neutral water with ripple strokes. The client tints it
+    """Light, nearly neutral water: soft interfering ripples, slightly
+    darker deep pools and bright glints on the crests. The client tints it
     per vertex: pale turquoise near the shore, deep blue offshore."""
     n = TERRAIN_TILES * TEXELS_PER_TILE
+    tile = TEXELS_PER_TILE
     big = tileable_noise(n, 2.0, rng)
-    ripples = stroke_noise(n, rng, math.radians(-12), length=13)
-    v = np.clip(0.45 * big + 0.55 * ripples, 0, 1)
+    strokes = stroke_noise(n, rng, math.radians(-12), length=13)
+    # Ripples: a few wave trains with whole cycles across the texture.
+    yy, xx = np.mgrid[0:n, 0:n] / n
+    wobble = tileable_noise(n, 2.4, rng) - 0.5
+    waves = np.zeros((n, n))
+    for kx, ky, amp in ((8, 30, 1.0), (-7, 25, 0.7), (15, 22, 0.5), (3, 43, 0.35)):
+        waves += amp * np.sin(2 * math.pi * (kx * xx + ky * yy + 1.6 * wobble) + rng.uniform(0, 2 * math.pi))
+    waves = (waves - waves.min()) / (waves.max() - waves.min())
+    depth = band_noise(n, rng, 1.5 * tile, 5.0 * tile)
+    v = 0.3 * big + 0.3 * strokes + 0.4 * waves - 0.2 * (depth - 0.5)
+    v = np.clip((v - 0.05) / 0.95, 0, 1)
     rgb = palette_map(
         v,
         [
-            (0.0, (0.74, 0.84, 0.9)),
-            (0.55, (0.86, 0.92, 0.95)),
-            (0.85, (0.95, 0.98, 0.99)),
-            (1.0, (1.0, 1.0, 1.0)),
+            (0.0, (0.68, 0.79, 0.86)),
+            (0.45, (0.82, 0.9, 0.94)),
+            (0.8, (0.93, 0.97, 0.99)),
+            (1.0, (0.98, 0.99, 1.0)),
         ],
     )
-    return paint_tileable(rgb, saturation=1.0)
+    painted = paint_tileable(rgb, saturation=1.0)
+    # Glints: the sharpest crests, only where a sparkle mask allows.
+    sparkle = band_noise(n, rng, 0.3 * tile, 1.2 * tile)
+    glint = smoothstep(0.8, 0.93, waves) * smoothstep(0.55, 0.78, sparkle)
+    painted[..., :3] = painted[..., :3] * (1 - 0.85 * glint[..., None]) + 0.85 * glint[..., None]
+    return painted
 
 
 # Terrain layers, in manifest order. Each gets its own atlas with the same layout.

@@ -153,6 +153,9 @@ impl Plugin for PresentationPlugin {
                 (sync_presentation, sync_team_layers, update_silhouettes)
                     .chain()
                     .after(crate::session::drive_sim)
+                    // Sprites take their owner's culture when they spawn, so
+                    // the first frame of a match must already know it.
+                    .after(crate::game_state::update_cultures)
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             );
     }
