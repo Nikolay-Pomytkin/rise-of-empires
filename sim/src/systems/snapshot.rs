@@ -117,6 +117,10 @@ fn hidden_state_digest(
                 h.f32(x);
                 h.f32(z);
             }
+            h.option(path.escape, |h, (x, z)| {
+                h.i32(x);
+                h.i32(z);
+            });
         });
         h.bool(repath.is_some());
         h.option(queue, |h, queue| {

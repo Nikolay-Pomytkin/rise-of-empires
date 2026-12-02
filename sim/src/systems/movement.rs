@@ -115,7 +115,9 @@ pub fn movement_system(
             }
             continue;
         }
-        let walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z);
+        let mut walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z);
+        // On a path planned to get it out of where it was hemmed in.
+        walker.escape = path.as_ref().and_then(|p| p.escape);
         if !point_free(&map.0, &obstacles, &walker, next_x, next_z) {
             commands.entity(entity).insert(Repath);
             if let Some(vel) = velocity.as_mut() {
@@ -270,7 +272,10 @@ fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obst
         if Some(building) == own {
             continue;
         }
-        let walker = Walker { own, inside: None };
+        let walker = Walker {
+            own,
+            ..Walker::default()
+        };
         if let Some(cell) = nearest_free_cell(map, obstacles, &walker, cell_of(pos.x, pos.z)) {
             let (x, z) = cell_centre(cell);
             pos.x = x;

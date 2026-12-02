@@ -119,6 +119,10 @@ impl MoveTarget {
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct Path {
     pub waypoints: Vec<(f32, f32)>,
+    /// The movement cell the unit was hemmed in at when the path was
+    /// planned, if it was: on this path it may push past whatever stands
+    /// near that cell (see `pathfinding::hemmed_in`).
+    pub escape: Option<(i32, i32)>,
 }
 
 /// Asks `pathfinding_system` for a new path: the old one ran into something
