@@ -1,0 +1,574 @@
+//! Multiplayer screen
+//!
+//! Three steps on one screen, following the connection (`crate::net`):
+//! connect to a server, find or host a lobby, then wait in it until the host
+//! starts the match.
+
+use bevy::ecs::system::{NonSend, NonSendMut};
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use protocol::{
+    ClientMessage, LobbyCode, LobbyInfo, LobbySettings, LOBBY_CODE_CHARS, MAX_NAME_CHARS,
+};
+use shared::{AiDifficulty, MapKind, MAX_PLAYERS};
+use sim::EmpireData;
+
+use super::theme::{self, palette};
+use crate::game_state::GameState;
+use crate::net::{NetClient, Status, DEFAULT_SERVER_URL};
+use crate::render::{TEAM_NAMES, TEAM_RGB};
+use crate::settings::Settings;
+
+const WIDTH: f32 = 560.0;
+const FIELD_HEIGHT: f32 = 30.0;
+const SMALL_BUTTON: egui::Vec2 = egui::vec2(110.0, 32.0);
+const WIDE_BUTTON: egui::Vec2 = egui::vec2(260.0, 46.0);
+const CHIP: egui::Vec2 = egui::vec2(40.0, 40.0);
+const GAP: f32 = 8.0;
+
+/// What the player has typed on this screen.
+#[derive(Resource, Default)]
+pub struct MultiplayerScreen {
+    name: String,
+    server: String,
+    code: String,
+    lobby_name: String,
+    public: bool,
+}
+
+/// Fill the form from what the player used last time.
+pub fn open_multiplayer_screen(mut screen: ResMut<MultiplayerScreen>, settings: Res<Settings>) {
+    if screen.name.is_empty() {
+        screen.name = settings.player_name.clone();
+    }
+    if screen.server.is_empty() {
+        screen.server = if settings.server_url.is_empty() {
+            DEFAULT_SERVER_URL.to_owned()
+        } else {
+            settings.server_url.clone()
+        };
+    }
+}
+
+pub fn ui_multiplayer(
+    mut contexts: EguiContexts,
+    mut next_state: ResMut<NextState<GameState>>,
+    mut net: NonSendMut<NetClient>,
+    mut screen: ResMut<MultiplayerScreen>,
+    mut settings: ResMut<Settings>,
+    empires: Option<Res<EmpireData>>,
+) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    theme::paint_atlas_backdrop(ctx);
+    let no_empires = EmpireData::default();
+    let empires = empires.as_deref().unwrap_or(&no_empires);
+
+    egui::Area::new(egui::Id::new("multiplayer"))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                let lobby = net.lobby.clone();
+                let (title, subtitle) = match (&lobby, net.status) {
+                    (Some(lobby), _) if net.is_host() => {
+                        (lobby.name.as_str(), "Begin when everyone is here")
+                    }
+                    (Some(lobby), _) => (lobby.name.as_str(), "Waiting for the host to begin"),
+                    (None, Status::Online) => ("Multiplayer", "Join a lobby or host your own"),
+                    (None, _) => ("Multiplayer", "Play with others on a shared server"),
+                };
+                theme::paint_heading(ui, title, subtitle);
+                ui.add_space(20.0);
+
+                let plaque = theme::plaque_frame().show(ui, |ui| {
+                    ui.set_width(WIDTH);
+                    ui.spacing_mut().item_spacing.y = GAP;
+                    // Rows read from the left, inside a centred plaque.
+                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        match (&lobby, net.status) {
+                            (Some(lobby), _) => lobby_view(ui, &mut net, lobby, empires),
+                            (None, Status::Online) => browser(ui, &mut net, &mut screen),
+                            (None, _) => connect_form(ui, &mut net, &mut screen, &mut settings),
+                        }
+                    });
+                    if let Some(notice) = net.notice.as_deref() {
+                        ui.add_space(4.0);
+                        ui.vertical_centered(|ui| ui.colored_label(palette::DANGER, notice));
+                    }
+                });
+                theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
+
+                ui.add_space(18.0);
+                if lobby.is_some() {
+                    if theme::atlas_button(ui, "Leave Lobby", egui::vec2(160.0, 38.0), true)
+                        .clicked()
+                    {
+                        net.notice = None;
+                        net.send(ClientMessage::LeaveLobby);
+                    }
+                } else if theme::atlas_button(ui, "Back", egui::vec2(160.0, 38.0), true).clicked() {
+                    // Entering the main menu closes the connection.
+                    next_state.set(GameState::MainMenu);
+                }
+            });
+        });
+}
+
+/// Step one: who you are and which server to play on.
+fn connect_form(
+    ui: &mut egui::Ui,
+    net: &mut NetClient,
+    screen: &mut MultiplayerScreen,
+    settings: &mut Settings,
+) {
+    let connecting = net.status == Status::Connecting;
+    field(ui, "Your name", &mut screen.name, MAX_NAME_CHARS, "Ada");
+    field(ui, "Server", &mut screen.server, 200, DEFAULT_SERVER_URL);
+    ui.add_space(6.0);
+    ui.vertical_centered(|ui| {
+        let ready = !connecting
+            && !screen.name.trim().is_empty()
+            && (screen.server.starts_with("ws://") || screen.server.starts_with("wss://"));
+        let label = if connecting {
+            "Connecting..."
+        } else {
+            "Connect"
+        };
+        if theme::atlas_button_primary(ui, label, WIDE_BUTTON, ready).clicked() {
+            // Remembered for next time; the default server is not pinned, so
+            // a later build can move it.
+            settings.player_name = screen.name.trim().to_owned();
+            settings.server_url = if screen.server.trim() == DEFAULT_SERVER_URL {
+                String::new()
+            } else {
+                screen.server.trim().to_owned()
+            };
+            net.connect(&screen.server, &screen.name);
+        }
+        if !connecting && !screen.server.is_empty() && !ready && !screen.name.trim().is_empty() {
+            caption(ui, "A server address starts with ws:// or wss://");
+        }
+    });
+}
+
+/// Step two: join by code, host, or pick from the public lobbies.
+fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScreen) {
+    section(ui, "Join with a code");
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut screen.code)
+                .char_limit(LOBBY_CODE_CHARS)
+                .hint_text("ABC23")
+                .vertical_align(egui::Align::Center)
+                .desired_width(120.0)
+                .min_size(egui::vec2(120.0, FIELD_HEIGHT)),
+        );
+        screen.code = screen.code.to_ascii_uppercase();
+        let code = LobbyCode::parse(&screen.code);
+        if theme::atlas_button(ui, "Join", SMALL_BUTTON, code.is_some()).clicked() {
+            if let Some(code) = code {
+                net.notice = None;
+                net.send(ClientMessage::JoinLobby { code });
+            }
+        }
+    });
+
+    ui.add_space(10.0);
+    section(ui, "Host a lobby");
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut screen.lobby_name)
+                .char_limit(MAX_NAME_CHARS)
+                .hint_text("Lobby name")
+                .vertical_align(egui::Align::Center)
+                .desired_width(220.0)
+                .min_size(egui::vec2(220.0, FIELD_HEIGHT)),
+        );
+        ui.checkbox(&mut screen.public, "Public")
+            .on_hover_text("Show this lobby in the list below, for anyone to join");
+        if theme::atlas_button(ui, "Create", SMALL_BUTTON, true).clicked() {
+            net.notice = None;
+            net.send(ClientMessage::CreateLobby {
+                name: screen.lobby_name.trim().to_owned(),
+                public: screen.public,
+                settings: LobbySettings {
+                    ai_opponents: 1,
+                    ..LobbySettings::default()
+                },
+            });
+        }
+    });
+
+    ui.add_space(10.0);
+    section(ui, "Public lobbies");
+    if net.lobbies.is_empty() {
+        caption(
+            ui,
+            "None open right now. Host one, or join a friend's by code.",
+        );
+    }
+    let mut join = None;
+    egui::ScrollArea::vertical()
+        .max_height(200.0)
+        .show(ui, |ui| {
+            for lobby in &net.lobbies {
+                ui.horizontal(|ui| {
+                    ui.set_width(WIDTH);
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&lobby.name).strong());
+                        caption(
+                            ui,
+                            &format!(
+                                "Hosted by {} · {} · {}",
+                                lobby.host_name,
+                                lobby.map.label(),
+                                seats_caption(lobby.humans, lobby.ai_opponents)
+                            ),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::atlas_button(ui, "Join", SMALL_BUTTON, true).clicked() {
+                            join = Some(lobby.code.clone());
+                        }
+                    });
+                });
+            }
+        });
+    if let Some(code) = join {
+        net.notice = None;
+        net.send(ClientMessage::JoinLobby { code });
+    }
+}
+
+/// Step three: the lobby. Everyone picks their own colour and empire; the
+/// host picks the map and the computer opponents, and starts the match.
+fn lobby_view(ui: &mut egui::Ui, net: &mut NetClient, lobby: &LobbyInfo, empires: &EmpireData) {
+    let host = net.is_host();
+    let mine = net
+        .seat()
+        .map(|seat| seat.choice.clone())
+        .unwrap_or_default();
+
+    ui.horizontal(|ui| {
+        section(ui, "Code");
+        ui.label(
+            egui::RichText::new(&lobby.code.0)
+                .monospace()
+                .size(22.0)
+                .color(palette::GOLD_BRIGHT),
+        );
+        if ui.small_button("Copy").clicked() {
+            ui.ctx().copy_text(lobby.code.0.clone());
+        }
+        caption(
+            ui,
+            if lobby.public {
+                "Listed publicly"
+            } else {
+                "Share it to invite players"
+            },
+        );
+    });
+
+    ui.add_space(6.0);
+    section(ui, "Players");
+    for seat in &lobby.seats {
+        ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(16.0, 18.0), egui::Sense::hover());
+            theme::paint_diamond(ui.painter(), dot.center(), 6.0, palette::INK_DEEP);
+            theme::paint_diamond(ui.painter(), dot.center(), 4.5, rgb(seat.choice.colour));
+            let mut name = seat.name.clone();
+            if seat.player == net.you {
+                name.push_str(" (you)");
+            }
+            ui.label(egui::RichText::new(name).strong());
+            let empire = seat
+                .choice
+                .empire
+                .as_ref()
+                .and_then(|id| empires.get_empire(id))
+                .map_or("No empire yet", |empire| empire.name.as_str());
+            caption(ui, empire);
+            if seat.player == lobby.host {
+                ui.colored_label(palette::GOLD, "Host");
+            }
+            if !seat.connected {
+                ui.colored_label(palette::DANGER, "Reconnecting");
+            }
+        });
+    }
+    let computers = lobby.settings.ai_opponents;
+    if computers > 0 {
+        caption(
+            ui,
+            &format!(
+                "and {computers} computer opponent{} ({})",
+                if computers == 1 { "" } else { "s" },
+                lobby.settings.difficulty.label()
+            ),
+        );
+    }
+
+    // Your own seat.
+    ui.add_space(6.0);
+    section(ui, "Your colour");
+    let mut choice = mine.clone();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for colour in 0..TEAM_RGB.len() as u8 {
+            let taken = lobby
+                .seats
+                .iter()
+                .any(|seat| seat.player != net.you && seat.choice.colour == colour);
+            let response = chip(ui, mine.colour == colour, !taken, |painter, rect| {
+                let fill = rgb(colour).gamma_multiply(if taken { 0.25 } else { 1.0 });
+                painter.rect_filled(rect.shrink(9.0), 3.0, fill);
+            })
+            .on_hover_text(TEAM_NAMES[usize::from(colour)]);
+            if response.clicked() {
+                choice.colour = colour;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        section(ui, "Your empire");
+        let current = mine.empire.as_ref().and_then(|id| empires.get_empire(id));
+        egui::ComboBox::from_id_salt("lobby_empire")
+            .width(170.0)
+            .selected_text(current.map_or("Choose...", |empire| empire.name.as_str()))
+            .show_ui(ui, |ui| {
+                for empire in empires.all_empires() {
+                    let selected = mine.empire.as_ref() == Some(&empire.id);
+                    if ui.selectable_label(selected, &empire.name).clicked() && !selected {
+                        choice.empire = Some(empire.id.clone());
+                        choice.leader = empire.leaders.first().map(|leader| leader.id.clone());
+                    }
+                }
+            });
+        if let Some(empire) = current {
+            let leader = empire
+                .leaders
+                .iter()
+                .find(|leader| Some(&leader.id) == mine.leader.as_ref());
+            egui::ComboBox::from_id_salt("lobby_leader")
+                .width(170.0)
+                .selected_text(leader.map_or("Leader...", |leader| leader.name.as_str()))
+                .show_ui(ui, |ui| {
+                    for leader in &empire.leaders {
+                        let selected = mine.leader.as_ref() == Some(&leader.id);
+                        if ui.selectable_label(selected, &leader.name).clicked() {
+                            choice.leader = Some(leader.id.clone());
+                        }
+                    }
+                });
+        }
+    });
+    if choice != mine {
+        net.send(ClientMessage::SetSeat(choice));
+    }
+
+    // The match, which only the host changes.
+    ui.add_space(6.0);
+    let mut settings = lobby.settings;
+    setting_row(ui, "Map", |ui| {
+        for map in MapKind::CHOICES {
+            if text_chip(ui, map.label(), settings.map == map, host).clicked() {
+                settings.map = map;
+            }
+        }
+    });
+    setting_row(ui, "Computers", |ui| {
+        let free = MAX_PLAYERS.saturating_sub(lobby.seats.len() as u8);
+        for count in 0..=free {
+            let label = count.to_string();
+            if text_chip(ui, &label, settings.ai_opponents == count, host).clicked() {
+                settings.ai_opponents = count;
+            }
+        }
+    });
+    setting_row(ui, "Difficulty", |ui| {
+        for difficulty in AiDifficulty::ALL {
+            let selected = settings.difficulty == difficulty;
+            if text_chip(ui, difficulty.label(), selected, host)
+                .on_hover_text(difficulty.describe())
+                .clicked()
+            {
+                settings.difficulty = difficulty;
+            }
+        }
+    });
+    if host && settings != lobby.settings {
+        net.send(ClientMessage::UpdateSettings(settings));
+    }
+
+    ui.add_space(8.0);
+    ui.vertical_centered(|ui| {
+        if lobby.in_match {
+            caption(ui, "The match is under way");
+        } else if host {
+            if theme::atlas_button_primary(ui, "Start Match", WIDE_BUTTON, true).clicked() {
+                net.notice = None;
+                net.send(ClientMessage::StartMatch);
+            }
+        } else {
+            caption(ui, "Only the host can change the match and start it");
+        }
+    });
+}
+
+/// A small banner over the game while the connection is down.
+pub fn ui_connection_banner(mut contexts: EguiContexts, net: NonSend<NetClient>) {
+    if !net.reconnecting() {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    egui::Area::new(egui::Id::new("connection_banner"))
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            theme::hud_frame().show(ui, |ui| {
+                ui.colored_label(
+                    palette::DANGER,
+                    "Connection lost. Reconnecting; the match goes on without you...",
+                );
+            });
+        });
+}
+
+fn rgb(colour: u8) -> egui::Color32 {
+    let [r, g, b] = TEAM_RGB[usize::from(colour).min(TEAM_RGB.len() - 1)];
+    egui::Color32::from_rgb(r, g, b)
+}
+
+fn seats_caption(humans: u8, computers: u8) -> String {
+    let players = format!("{humans} player{}", if humans == 1 { "" } else { "s" });
+    if computers == 0 {
+        players
+    } else {
+        format!(
+            "{players}, {computers} computer{}",
+            if computers == 1 { "" } else { "s" }
+        )
+    }
+}
+
+fn section(ui: &mut egui::Ui, text: &str) {
+    let galley = theme::display_galley(ui, text, 15.0, 1.5, palette::GOLD);
+    let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    ui.painter().galley(rect.min, galley, palette::GOLD);
+}
+
+fn caption(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(13.0)
+            .color(palette::PARCHMENT_DIM),
+    );
+}
+
+/// A labelled one-line text field, the label in a fixed column.
+fn field(ui: &mut egui::Ui, label: &str, text: &mut String, limit: usize, hint: &str) {
+    ui.horizontal(|ui| {
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(110.0, FIELD_HEIGHT), egui::Sense::hover());
+        let galley = theme::display_galley(ui, label, 15.0, 1.5, palette::GOLD);
+        ui.painter().galley(
+            egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+            galley,
+            palette::GOLD,
+        );
+        let width = ui.available_width();
+        ui.add(
+            egui::TextEdit::singleline(text)
+                .char_limit(limit)
+                .hint_text(hint)
+                .vertical_align(egui::Align::Center)
+                .desired_width(width)
+                .min_size(egui::vec2(0.0, FIELD_HEIGHT)),
+        );
+    });
+}
+
+/// A row of choices under a label in a fixed column.
+fn setting_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(110.0, CHIP.y), egui::Sense::hover());
+        let galley = theme::display_galley(ui, label, 15.0, 1.5, palette::GOLD);
+        ui.painter().galley(
+            egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+            galley,
+            palette::GOLD,
+        );
+        add(ui);
+    });
+}
+
+/// A square card to click; `paint` draws what it shows.
+fn chip(
+    ui: &mut egui::Ui,
+    selected: bool,
+    enabled: bool,
+    paint: impl FnOnce(&egui::Painter, egui::Rect),
+) -> egui::Response {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(CHIP, sense);
+    if ui.is_rect_visible(rect) {
+        theme::paint_card(ui.painter(), rect, enabled && response.hovered(), selected);
+        paint(ui.painter(), rect);
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// A card with a word or a number on it, as wide as the text needs. When
+/// not `enabled` it only shows the choice.
+fn text_chip(ui: &mut egui::Ui, text: &str, selected: bool, enabled: bool) -> egui::Response {
+    let color = if selected {
+        palette::GOLD_BRIGHT
+    } else if enabled {
+        palette::PARCHMENT
+    } else {
+        palette::PARCHMENT_DIM
+    };
+    let galley = theme::display_galley(ui, text, 15.0, 0.5, color);
+    let size = egui::vec2((galley.size().x + 22.0).max(CHIP.x), CHIP.y);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        theme::paint_card(ui.painter(), rect, enabled && response.hovered(), selected);
+        ui.painter()
+            .galley(rect.center() - galley.size() * 0.5, galley, color);
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lobby_is_summed_up_in_a_few_words() {
+        assert_eq!(seats_caption(1, 0), "1 player");
+        assert_eq!(seats_caption(2, 1), "2 players, 1 computer");
+        assert_eq!(seats_caption(3, 4), "3 players, 4 computers");
+    }
+}

@@ -41,6 +41,12 @@ cargo run -p client
 
 `cargo run -p client --features dev` enables Bevy dynamic linking for faster rebuilds. Do not use that feature for release or WASM builds.
 
+### Multiplayer
+
+Single-player needs no server. For multiplayer, the client connects to a [rise-of-empires-server](https://github.com/Nikolay-Pomytkin/rise-of-empires-server), which runs the match. Start one locally (`cargo run` in that repository), then choose **Multiplayer** on the main menu: the address defaults to `ws://127.0.0.1:8080/ws`. Host a lobby and share its code, or join one.
+
+To ship a build that points at a hosted server, set `RISE_SERVER_URL` when building (`RISE_SERVER_URL=wss://example.com/ws cargo build -p client`). A page served over HTTPS can only reach a `wss://` server.
+
 ### Browser client
 
 ```bash

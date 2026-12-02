@@ -69,6 +69,10 @@ pub struct Settings {
     pub fullscreen: bool,
     /// The developer readout in the top-right corner (F3).
     pub show_debug: bool,
+    /// The name other players see in multiplayer.
+    pub player_name: String,
+    /// The multiplayer server last connected to; empty for the default.
+    pub server_url: String,
 }
 
 impl Default for Settings {
@@ -80,6 +84,8 @@ impl Default for Settings {
             ui_scale: 1.0,
             fullscreen: false,
             show_debug: false,
+            player_name: String::new(),
+            server_url: String::new(),
         }
     }
 }
@@ -247,6 +253,8 @@ mod tests {
             ui_scale: 1.25,
             fullscreen: true,
             show_debug: true,
+            player_name: "Ada".to_owned(),
+            server_url: "wss://play.example/ws".to_owned(),
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));

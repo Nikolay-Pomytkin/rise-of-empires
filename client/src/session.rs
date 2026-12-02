@@ -1,8 +1,16 @@
-//! Owns `SimRuntime` and steps it on the fixed tick, independent of render FPS.
+//! The match the client is showing, and where its snapshots come from.
+//!
+//! In a single-player match the session owns a `SimRuntime` and steps it on
+//! the fixed tick, independent of render FPS. In a multiplayer match the
+//! server runs the sim: the session only holds the snapshots it is sent
+//! (see `crate::net`) and the orders waiting to go back.
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use shared::{AiDifficulty, GameCommand, PlayerId, SkirmishSetup, StampedCommand};
+use shared::{
+    AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId, SkirmishSetup,
+    StampedCommand, Territory, UnitType, WorldSnapshot,
+};
 use sim::EmpireData;
 
 use crate::game_state::{GameSetupData, GameState};
@@ -13,18 +21,106 @@ pub const DEFAULT_TICK_RATE: u32 = 20;
 #[cfg(test)]
 pub const DEFAULT_SEED: u64 = 12345;
 
+/// What the client knows about a match besides its snapshots: the map, the
+/// unit, building and technology definitions, and every player's borders.
+///
+/// The client works all of it out for itself, the same way the sim does, so
+/// it is the same whether the sim runs here or on a server.
+pub struct MatchInfo {
+    map: GameMap,
+    data: sim::GameData,
+    territory: Territory,
+}
+
+impl MatchInfo {
+    /// The match `setup` describes, on the map generated from `seed`.
+    pub fn new(seed: u64, setup: &SkirmishSetup) -> Self {
+        let map = GameMap::generate_for_players(
+            setup.map,
+            seed,
+            sim::WORLD_HALF_EXTENT as i32,
+            usize::from(setup.player_count()),
+        );
+        Self {
+            territory: Territory::compute(map.half(), &[]),
+            map,
+            data: sim::GameData::embedded(),
+        }
+    }
+
+    /// The match's terrain. It is fixed for the whole match.
+    pub fn map(&self) -> &GameMap {
+        &self.map
+    }
+
+    /// The definition for a building type (from `buildings.roe`).
+    pub fn building_def(&self, building: BuildingType) -> Option<&shared::BuildingDef> {
+        self.data.building_defs.for_type(building)
+    }
+
+    /// The definition for a unit type (stats from `units.roe`).
+    pub fn unit_def(&self, unit: UnitType) -> Option<&sim::UnitDef> {
+        self.data.unit_defs.for_type(unit)
+    }
+
+    /// Ages and technologies (from `techs.roe`).
+    pub fn tech_tree(&self) -> &sim::TechTree {
+        &self.data.tech_tree
+    }
+
+    /// Every player's borders, as of the last snapshot.
+    pub fn territory(&self) -> &Territory {
+        &self.territory
+    }
+
+    /// Bring the borders up to date with `snapshot`: every finished town
+    /// center claims land, as in the sim's `territory_system`.
+    fn observe(&mut self, snapshot: &WorldSnapshot) {
+        let mut claims: Vec<Claim> = snapshot
+            .entities
+            .iter()
+            .filter(|entity| {
+                entity.entity_type == EntityType::Building(BuildingType::TownCenter)
+                    && entity.construction.is_none()
+            })
+            .filter_map(|entity| {
+                Some(Claim {
+                    id: entity.id.0,
+                    owner: entity.owner?,
+                    x: entity.position[0],
+                    z: entity.position[2],
+                })
+            })
+            .collect();
+        claims.sort_by_key(|claim| claim.id);
+        if claims != self.territory.claims() {
+            self.territory = Territory::compute(self.map.half(), &claims);
+        }
+    }
+}
+
 /// Client-side view of the authoritative sim.
 ///
 /// `SimRuntime` owns a Bevy `App`, and that app is not `Send`. The session
 /// therefore lives in a non-send resource and is stepped on the main thread.
 pub struct SimSession {
+    /// The sim, in a single-player match. `None` in a multiplayer match,
+    /// where the server runs it.
     pub runtime: Option<sim::SimRuntime>,
+    /// The match's map, definitions and borders. `Some` while a match runs.
+    pub info: Option<MatchInfo>,
+    /// Whether a server runs this match.
+    pub remote: bool,
+    /// Orders waiting to go to the server (multiplayer only).
+    pub outgoing: Vec<GameCommand>,
     pub tick_rate: u32,
+    /// Single-player: frame time not yet spent on ticks. Multiplayer: time
+    /// since the last snapshot arrived.
     pub accumulator: f32,
     /// 0 at the previous snapshot, 1 at the current snapshot.
     pub alpha: f32,
-    pub previous: Option<shared::WorldSnapshot>,
-    pub current: Option<shared::WorldSnapshot>,
+    pub previous: Option<WorldSnapshot>,
+    pub current: Option<WorldSnapshot>,
     pub next_sequence: u64,
     pub player: PlayerId,
     pub started: bool,
@@ -37,6 +133,9 @@ impl Default for SimSession {
     fn default() -> Self {
         Self {
             runtime: None,
+            info: None,
+            remote: false,
+            outgoing: Vec::new(),
             tick_rate: DEFAULT_TICK_RATE,
             accumulator: 0.0,
             alpha: 1.0,
@@ -58,20 +157,95 @@ impl SimSession {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
-        self.tick_rate = tick_rate;
-        self.runtime = Some(runtime);
-        self.previous = snap.clone();
-        self.current = snap;
-        self.accumulator = 0.0;
-        self.alpha = 1.0;
-        self.next_sequence = 0;
-        self.player = PlayerId::PLAYER_1;
-        self.started = true;
-        self.seed = seed;
+        *self = Self {
+            runtime: Some(runtime),
+            info: Some(MatchInfo::new(seed, setup)),
+            tick_rate,
+            started: true,
+            seed,
+            ..Self::default()
+        };
+        if let Some(snap) = snap {
+            self.show(snap, true);
+        }
     }
 
-    /// Stamp a command for the next tick and queue it on the runtime.
+    /// Enter a match a server runs, as `player`. There is nothing to show
+    /// until the first [`Self::keyframe`].
+    pub fn start_remote(
+        &mut self,
+        tick_rate: u32,
+        seed: u64,
+        setup: &SkirmishSetup,
+        player: PlayerId,
+    ) {
+        *self = Self {
+            info: Some(MatchInfo::new(seed, setup)),
+            remote: true,
+            tick_rate: tick_rate.max(1),
+            player,
+            started: true,
+            seed,
+            ..Self::default()
+        };
+    }
+
+    /// The whole world, from the server. Shown at once, with nothing to
+    /// interpolate from.
+    pub fn keyframe(&mut self, snapshot: WorldSnapshot) {
+        if self.remote {
+            self.show(snapshot, true);
+        }
+    }
+
+    /// One tick's changes, from the server. Returns false if the result is
+    /// not the world the server has: an update was missed or misapplied, and
+    /// only a new keyframe puts it right.
+    pub fn apply_update(&mut self, delta: protocol::SnapshotDelta) -> bool {
+        let Some(mut next) = self.current.clone().filter(|_| self.remote) else {
+            // Updates sent before the keyframe, or after leaving the match.
+            return true;
+        };
+        if delta.tick <= next.tick {
+            return true;
+        }
+        let in_order = delta.tick == next.tick + 1;
+        let hash = delta.hash;
+        protocol::apply(&mut next, delta);
+        let matches = in_order && hash.is_none_or(|hash| hash == next.compute_hash());
+        self.show(next, false);
+        matches
+    }
+
+    /// Make `snapshot` the current one. `jump` shows it at once; otherwise
+    /// the picture moves to it from the one before.
+    fn show(&mut self, snapshot: WorldSnapshot, jump: bool) {
+        if let Some(info) = self.info.as_mut() {
+            info.observe(&snapshot);
+        }
+        self.previous = if jump {
+            Some(snapshot.clone())
+        } else {
+            self.current.take()
+        };
+        self.current = Some(snapshot);
+        if self.remote || jump {
+            self.accumulator = 0.0;
+        }
+        if jump {
+            self.alpha = 1.0;
+        }
+    }
+
+    /// Order `command` for the local player: stamped for the next tick of
+    /// the local sim, or queued for the server, which stamps it itself.
     pub fn enqueue(&mut self, command: GameCommand) {
+        if self.remote {
+            if self.started {
+                self.outgoing.push(command);
+            }
+            return;
+        }
         let Some(runtime) = self.runtime.as_mut() else {
             return;
         };
@@ -87,11 +261,16 @@ impl SimSession {
     }
 
     pub fn tick(&self) -> u64 {
-        self.runtime
-            .as_ref()
-            .map(|runtime| runtime.current_tick())
-            .unwrap_or(0)
+        self.current.as_ref().map_or(0, |snapshot| snapshot.tick)
     }
+}
+
+/// The computer opponents of the match `setup` describes: the players after
+/// the humans.
+pub fn computer_players(setup: &SkirmishSetup) -> Vec<(PlayerId, AiDifficulty)> {
+    (setup.human_count() + 1..=setup.player_count())
+        .map(|id| (PlayerId(id), setup.difficulty))
+        .collect()
 }
 
 /// Who sits in one seat of the match.
@@ -99,6 +278,8 @@ impl SimSession {
 pub enum SeatKind {
     /// The local player.
     Human,
+    /// Another human, in a multiplayer match.
+    Other,
     Computer(AiDifficulty),
 }
 
@@ -107,6 +288,8 @@ pub enum SeatKind {
 pub struct Seat {
     pub player: PlayerId,
     pub kind: SeatKind,
+    /// The player's name in a multiplayer match; empty otherwise.
+    pub name: String,
     /// Empire name, or a plain label when the player picked none.
     pub empire: String,
     /// Leader name; empty when there is none.
@@ -134,17 +317,13 @@ impl MatchRoster {
     ) -> Self {
         let all = empires.all_empires();
         let chosen = player.and_then(|setup| empires.get_empire(&setup.empire));
-        let leader = player
-            .and_then(|setup| empires.get_leader(&setup.leader))
-            .map(|(_, leader)| leader.name.clone());
-
-        let mut seats = vec![Seat {
-            player: PlayerId::PLAYER_1,
-            kind: SeatKind::Human,
-            empire: chosen.map_or_else(|| "Your Empire".to_owned(), |empire| empire.name.clone()),
-            leader: leader.unwrap_or_default(),
-            culture: chosen.map_or_else(shared::Culture::default, |empire| empire.culture),
-        }];
+        let mut seats = vec![human_seat(
+            PlayerId::PLAYER_1,
+            SeatKind::Human,
+            "",
+            player.map(|setup| (&setup.empire, &setup.leader)),
+            empires,
+        )];
 
         let first = chosen
             .and_then(|mine| all.iter().position(|empire| empire.id == mine.id))
@@ -154,28 +333,109 @@ impl MatchRoster {
             .map(|offset| all[(first + offset) % all.len()])
             .filter(|empire| chosen.is_none_or(|mine| mine.id != empire.id))
             .collect();
-        for (index, (id, difficulty)) in opponents.iter().enumerate() {
-            let empire = (!others.is_empty()).then(|| others[index % others.len()]);
-            // First time round the first leader, second time the second.
-            let round = index / others.len().max(1);
-            let leader = empire
-                .filter(|empire| !empire.leaders.is_empty())
-                .map(|empire| &empire.leaders[round % empire.leaders.len()]);
-            seats.push(Seat {
-                player: *id,
-                kind: SeatKind::Computer(*difficulty),
-                empire: empire
-                    .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
-                leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
-                culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
-            });
+        seats.extend(computer_seats(&others, opponents));
+        Self { seats }
+    }
+
+    /// Seat the humans of a multiplayer match as they chose in the lobby,
+    /// `you` being the local player, then give each computer opponent an
+    /// empire no human leads (any empire, if the humans lead them all).
+    pub fn multiplayer(
+        humans: &[protocol::SeatInfo],
+        you: PlayerId,
+        opponents: &[(PlayerId, AiDifficulty)],
+        empires: &EmpireData,
+    ) -> Self {
+        let mut seats: Vec<Seat> = humans
+            .iter()
+            .map(|seat| {
+                let kind = if seat.player == you {
+                    SeatKind::Human
+                } else {
+                    SeatKind::Other
+                };
+                let choice = seat.choice.empire.as_ref().zip(seat.choice.leader.as_ref());
+                human_seat(seat.player, kind, &seat.name, choice, empires)
+            })
+            .collect();
+
+        let all = empires.all_empires();
+        let taken = |empire: &&shared::EmpireDef| {
+            humans
+                .iter()
+                .any(|seat| seat.choice.empire.as_ref() == Some(&empire.id))
+        };
+        let mut others: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|empire| !taken(empire))
+            .collect();
+        if others.is_empty() {
+            others = all;
         }
+        seats.extend(computer_seats(&others, opponents));
         Self { seats }
     }
 
     pub fn seat(&self, player: PlayerId) -> Option<&Seat> {
         self.seats.iter().find(|seat| seat.player == player)
     }
+}
+
+/// A human's seat, leading the empire and leader they chose, if any.
+fn human_seat(
+    player: PlayerId,
+    kind: SeatKind,
+    name: &str,
+    choice: Option<(&shared::EmpireId, &shared::LeaderId)>,
+    empires: &EmpireData,
+) -> Seat {
+    let empire = choice.and_then(|(empire, _)| empires.get_empire(empire));
+    let leader = choice
+        .and_then(|(_, leader)| empires.get_leader(leader))
+        .map(|(_, leader)| leader.name.clone());
+    let unnamed = match kind {
+        SeatKind::Human => "Your Empire".to_owned(),
+        _ => format!("Empire {}", player.0),
+    };
+    Seat {
+        player,
+        kind,
+        name: name.to_owned(),
+        empire: empire.map_or(unnamed, |empire| empire.name.clone()),
+        leader: leader.unwrap_or_default(),
+        culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
+    }
+}
+
+/// Seats for the computer `opponents`, leading `others` in turn. With more
+/// opponents than empires, the empires come round again under their next
+/// leader.
+fn computer_seats(
+    others: &[&shared::EmpireDef],
+    opponents: &[(PlayerId, AiDifficulty)],
+) -> Vec<Seat> {
+    opponents
+        .iter()
+        .enumerate()
+        .map(|(index, (id, difficulty))| {
+            let empire = (!others.is_empty()).then(|| others[index % others.len()]);
+            // First time round the first leader, second time the second.
+            let round = index / others.len().max(1);
+            let leader = empire
+                .filter(|empire| !empire.leaders.is_empty())
+                .map(|empire| &empire.leaders[round % empire.leaders.len()]);
+            Seat {
+                player: *id,
+                kind: SeatKind::Computer(*difficulty),
+                name: String::new(),
+                empire: empire
+                    .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
+                leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
+                culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
+            }
+        })
+        .collect()
 }
 
 pub struct SessionPlugin;
@@ -187,9 +447,10 @@ impl Plugin for SessionPlugin {
             .add_systems(OnEnter(GameState::InGame), begin_match)
             .add_systems(
                 Update,
-                drive_sim
-                    .after(crate::input::handle_pointer)
-                    .run_if(in_state(GameState::InGame)),
+                drive_sim.after(crate::input::handle_pointer).run_if(
+                    in_state(GameState::InGame)
+                        .or(in_state(GameState::Paused).and(crate::net::in_remote_match)),
+                ),
             );
     }
 }
@@ -199,10 +460,13 @@ pub fn begin_match(
     setup: Res<GameSetupData>,
     empires: Option<Res<EmpireData>>,
     mut roster: ResMut<MatchRoster>,
+    mut selection: ResMut<crate::input::SelectionState>,
 ) {
+    // Resuming from pause, or a multiplayer match `crate::net` has set up.
     if session.started {
         return;
     }
+    selection.active_player = PlayerId::PLAYER_1;
     let skirmish = setup.skirmish_setup();
     crate::render::set_player_colors(crate::render::match_colors(setup.color));
     // Every match has a seed of its own, rolled during setup: the one the
@@ -210,11 +474,7 @@ pub fn begin_match(
     let seed = setup.seed;
     session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
 
-    let opponents = session
-        .runtime
-        .as_ref()
-        .map(|runtime| runtime.ai_players())
-        .unwrap_or_default();
+    let opponents = computer_players(&skirmish);
     let no_empires = EmpireData::default();
     *roster = MatchRoster::build(
         setup.player_setup.as_ref(),
@@ -230,12 +490,19 @@ pub fn begin_match(
     );
 }
 
-/// Spend accumulated frame time on whole sim ticks. Rendering never calls `step`.
+/// Spend accumulated frame time on whole sim ticks. Rendering never calls
+/// `step`. In a multiplayer match there is no sim to step: the picture just
+/// moves towards the last snapshot the server sent.
 pub fn drive_sim(time: Res<Time>, mut session: NonSendMut<SimSession>) {
     if !session.started {
         return;
     }
     let step = 1.0 / session.tick_rate as f32;
+    if session.remote {
+        session.accumulator += time.delta_secs();
+        session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
+        return;
+    }
     session.accumulator = (session.accumulator + time.delta_secs()).min(step * 5.0);
 
     let mut steps = 0;
@@ -253,14 +520,13 @@ pub fn drive_sim(time: Res<Time>, mut session: NonSendMut<SimSession>) {
             .as_ref()
             .and_then(|runtime| runtime.get_snapshot().cloned())
         {
+            // After a stall, don't sweep everything across the gap.
+            let accumulator = session.accumulator;
+            session.show(snap, steps > 1);
+            session.accumulator = accumulator;
             if steps > 1 {
-                session.previous = Some(snap.clone());
-                session.current = Some(snap);
-                session.alpha = 1.0;
                 return;
             }
-            session.previous = session.current.clone();
-            session.current = Some(snap);
         }
     }
 
@@ -290,6 +556,149 @@ mod tests {
         assert_eq!(session.current.as_ref().unwrap().players.len(), 4);
         assert_eq!(session.player, PlayerId::PLAYER_1);
         assert_eq!(session.seed, DEFAULT_SEED);
+    }
+
+    /// A match with two humans and a computer opponent, as a server runs
+    /// it, and the session of the second human watching it.
+    fn served_match() -> (sim::SimRuntime, SimSession) {
+        let setup = SkirmishSetup {
+            extra_humans: 1,
+            ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
+        };
+        let (mut server, _) = sim::SimRuntime::start_match(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup);
+        server.capture_snapshot();
+        let mut session = SimSession::default();
+        session.start_remote(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup, PlayerId(2));
+        (server, session)
+    }
+
+    /// Step the server once and return what it would send: the change since
+    /// `before`, through the wire encoding, with the hash to check against.
+    fn served_tick(server: &mut sim::SimRuntime) -> protocol::SnapshotDelta {
+        let before = server.get_snapshot().unwrap().clone();
+        server.step();
+        let after = server.get_snapshot().unwrap();
+        let mut delta = protocol::diff(&before, after);
+        delta.hash = Some(after.compute_hash());
+        protocol::decode(&protocol::encode(&delta)).unwrap()
+    }
+
+    #[test]
+    fn the_client_works_out_the_same_map_and_borders_as_the_sim() {
+        let mut session = SimSession::default();
+        let setup = SkirmishSetup::against_ai(2, AiDifficulty::Hard);
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &setup);
+        for _ in 0..400 {
+            session.runtime.as_mut().unwrap().step();
+        }
+        let snapshot = session.runtime.as_ref().unwrap().get_snapshot().cloned();
+        session.show(snapshot.unwrap(), false);
+
+        let (runtime, info) = (session.runtime.as_ref().unwrap(), session.info.as_ref());
+        let info = info.unwrap();
+        assert_eq!(info.map().digest(), runtime.map().digest());
+        assert_eq!(info.map().starts(), runtime.map().starts());
+        assert_eq!(info.territory(), runtime.territory());
+        assert_eq!(info.territory().claims().len(), 3);
+        assert_eq!(computer_players(&setup), runtime.ai_players());
+    }
+
+    #[test]
+    fn a_served_match_is_followed_from_a_keyframe_and_updates() {
+        let (mut server, mut session) = served_match();
+        assert!(session.remote && session.runtime.is_none());
+        assert_eq!(session.player, PlayerId(2));
+        // Nothing to show, and nothing to apply updates to, before the
+        // keyframe.
+        assert!(session.apply_update(served_tick(&mut server)));
+        assert!(session.current.is_none());
+
+        session.keyframe(server.get_snapshot().unwrap().clone());
+        assert_eq!(session.tick(), 1);
+        assert_eq!(session.alpha, 1.0);
+        for _ in 0..200 {
+            assert!(session.apply_update(served_tick(&mut server)));
+        }
+        let (theirs, ours) = (server.get_snapshot().unwrap(), session.current.as_ref());
+        assert_eq!(session.tick(), 201);
+        assert_eq!(ours.unwrap().compute_hash(), theirs.compute_hash());
+        assert_eq!(session.previous.as_ref().unwrap().tick, 200);
+        // The same map and borders as the server's sim, without being sent
+        // either.
+        let info = session.info.as_ref().unwrap();
+        assert_eq!(info.map().digest(), server.map().digest());
+        assert_eq!(info.territory(), server.territory());
+
+        // An update from before the keyframe changes nothing.
+        let mut stale = served_tick(&mut server);
+        let fresh = stale.clone();
+        stale.tick = 5;
+        assert!(session.apply_update(stale));
+        assert_eq!(session.tick(), 201);
+        assert!(session.apply_update(fresh));
+    }
+
+    #[test]
+    fn a_missed_update_is_noticed() {
+        let (mut server, mut session) = served_match();
+        session.keyframe(server.get_snapshot().unwrap().clone());
+        assert!(session.apply_update(served_tick(&mut server)));
+        let _missed = served_tick(&mut server);
+        assert!(!session.apply_update(served_tick(&mut server)));
+
+        // So is a world that no longer hashes like the server's.
+        session.keyframe(server.get_snapshot().unwrap().clone());
+        let mut wrong = served_tick(&mut server);
+        wrong.hash = wrong.hash.map(|hash| hash ^ 1);
+        assert!(!session.apply_update(wrong));
+        // A keyframe puts it right.
+        session.keyframe(server.get_snapshot().unwrap().clone());
+        assert!(session.apply_update(served_tick(&mut server)));
+    }
+
+    #[test]
+    fn orders_in_a_served_match_wait_for_the_server() {
+        let (_server, mut session) = served_match();
+        session.enqueue(GameCommand::Stop {
+            entities: Vec::new(),
+        });
+        assert_eq!(session.outgoing.len(), 1);
+        // No sequence numbers either: the server stamps the order.
+        assert_eq!(session.next_sequence, 0);
+    }
+
+    #[test]
+    fn a_multiplayer_roster_seats_humans_as_they_chose() {
+        let empires = sim::load_empire_data();
+        let human = |player, name: &str, empire: Option<(&str, &str)>| protocol::SeatInfo {
+            player: PlayerId(player),
+            name: name.to_owned(),
+            choice: protocol::SeatChoice {
+                empire: empire.map(|(empire, _)| shared::EmpireId::new(empire)),
+                leader: empire.map(|(_, leader)| shared::LeaderId::new(leader)),
+                colour: player,
+            },
+            connected: true,
+        };
+        let humans = [
+            human(1, "Ada", Some(("romans", "julius_caesar"))),
+            human(2, "Ben", None),
+        ];
+        let computers = [(PlayerId(3), AiDifficulty::Easy)];
+        let roster = MatchRoster::multiplayer(&humans, PlayerId(2), &computers, &empires);
+
+        assert_eq!(roster.seats.len(), 3);
+        let ada = roster.seat(PlayerId(1)).unwrap();
+        assert_eq!((ada.kind, ada.name.as_str()), (SeatKind::Other, "Ada"));
+        assert_eq!(ada.leader, "Julius Caesar");
+        let ben = roster.seat(PlayerId(2)).unwrap();
+        assert_eq!(ben.kind, SeatKind::Human);
+        assert_eq!(ben.empire, "Your Empire");
+        // The computer leads an empire, and not Ada's.
+        let computer = roster.seat(PlayerId(3)).unwrap();
+        assert_eq!(computer.kind, SeatKind::Computer(AiDifficulty::Easy));
+        assert_ne!(computer.empire, ada.empire);
+        assert!(!computer.leader.is_empty());
     }
 
     #[test]

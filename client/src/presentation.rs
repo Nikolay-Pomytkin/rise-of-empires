@@ -145,6 +145,10 @@ impl Plugin for PresentationPlugin {
             .add_systems(OnEnter(GameState::MainMenu), (teardown_match, teardown_fog))
             .add_systems(OnEnter(GameState::PlayMenu), (teardown_match, teardown_fog))
             .add_systems(
+                OnEnter(GameState::Multiplayer),
+                (teardown_match, teardown_fog),
+            )
+            .add_systems(
                 OnEnter(GameState::GameSetup),
                 (teardown_match, teardown_fog),
             )
@@ -162,7 +166,7 @@ impl Plugin for PresentationPlugin {
 }
 
 /// Build the terrain from the sim's map. Runs after the match starts, so
-/// the runtime and its map exist; skips if terrain is already up (resuming
+/// the session and its map exist; skips if terrain is already up (resuming
 /// from pause re-enters `InGame`).
 fn spawn_terrain(
     mut commands: Commands,
@@ -176,7 +180,7 @@ fn spawn_terrain(
     if !existing.is_empty() {
         return;
     }
-    let Some(runtime) = session.runtime.as_ref() else {
+    let Some(info) = session.info.as_ref() else {
         return;
     };
     let half = iso::map_half_extents();
@@ -185,7 +189,7 @@ fn spawn_terrain(
         half_y: half.y,
     });
 
-    let map = runtime.map();
+    let map = info.map();
     spawn_fog(
         &mut commands,
         &mut meshes,
@@ -211,6 +215,7 @@ fn teardown_match(
     mut session: NonSendMut<SimSession>,
     mut map: ResMut<VisualMap>,
     mut placement: ResMut<BuildingPlacementState>,
+    mut roster: ResMut<crate::session::MatchRoster>,
     visuals: Query<
         Entity,
         Or<(
@@ -230,6 +235,7 @@ fn teardown_match(
     map.entities.clear();
     placement.placing = None;
     *session = SimSession::default();
+    roster.seats.clear();
 }
 
 type BarQuery<'w, 's> = Query<
@@ -347,9 +353,9 @@ pub fn sync_presentation(
         let Some(link) = map.entities.get(&entity.id).copied() else {
             let tiles = match entity.entity_type {
                 EntityType::Building(building) => session
-                    .runtime
+                    .info
                     .as_ref()
-                    .and_then(|runtime| runtime.building_def(building))
+                    .and_then(|info| info.building_def(building))
                     .map(|def| def.footprint),
                 _ => None,
             };
