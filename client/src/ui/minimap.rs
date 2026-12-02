@@ -464,14 +464,14 @@ fn biome_colors(biome: Biome) -> BiomeColors {
             shallow: [0.42, 0.7, 0.74],
             deep: [0.1, 0.2, 0.36],
         },
-        // Snowfields, a grey shore and a cold, dark sea.
+        // Grass under patchy snow, a grey shore and a cold, dark sea.
         Biome::Winter => BiomeColors {
             land: [
-                (0.0, [0.7, 0.75, 0.8]),
-                (0.35, [0.79, 0.83, 0.87]),
-                (0.6, [0.86, 0.89, 0.92]),
-                (0.8, [0.91, 0.93, 0.95]),
-                (1.0, [0.95, 0.96, 0.98]),
+                (0.0, [0.4, 0.47, 0.36]),
+                (0.35, [0.52, 0.58, 0.5]),
+                (0.6, [0.64, 0.69, 0.64]),
+                (0.8, [0.76, 0.8, 0.78]),
+                (1.0, [0.88, 0.9, 0.91]),
             ],
             sand: [0.68, 0.68, 0.66],
             shallow: [0.46, 0.62, 0.7],

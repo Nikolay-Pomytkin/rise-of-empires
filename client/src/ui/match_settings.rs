@@ -314,7 +314,7 @@ fn preview_colors(biome: Biome) -> [egui::Color32; 3] {
     let rgb = egui::Color32::from_rgb;
     match biome {
         Biome::Temperate => [rgb(26, 52, 84), rgb(196, 178, 124), rgb(104, 140, 70)],
-        Biome::Winter => [rgb(20, 38, 64), rgb(170, 170, 166), rgb(224, 230, 236)],
+        Biome::Winter => [rgb(20, 38, 64), rgb(170, 170, 166), rgb(160, 174, 154)],
         Biome::Desert => [rgb(18, 76, 96), rgb(228, 206, 152), rgb(204, 160, 92)],
     }
 }
