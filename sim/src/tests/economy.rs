@@ -1231,7 +1231,9 @@ fn lumber_camps_claim_their_own_trees() {
     assert_eq!(other.slots as usize, other.nodes.len());
     assert!(other.nodes.iter().all(|node| !camp.nodes.contains(node)));
 
-    // Every woodcutter adds the same: 24 wood a minute each.
+    // Every woodcutter adds the same: 24 wood a minute each. (Citizens not
+    // ordered yet go to work by themselves once they have stood idle a
+    // while, so count everyone chopping.)
     let work = |runtime: &mut SimRuntime, sequence: u64, citizens: &[EntityId]| {
         let tick = snapshot(runtime).tick + 1;
         runtime.enqueue_commands(vec![command(
@@ -1243,17 +1245,25 @@ fn lumber_camps_claim_their_own_trees() {
             },
         )]);
         step(runtime, 300);
-        let player = snapshot(runtime)
-            .players
+        let chopping = snapshot(runtime)
+            .entities
             .iter()
-            .find(|p| p.id == ME)
-            .unwrap()
-            .clone();
-        player.income.wood
+            .filter(|e| e.owner == Some(ME))
+            .filter_map(|e| e.citizen.as_ref())
+            .filter(|c| c.activity == CitizenActivity::Working)
+            .filter(|c| c.building == Some(first) || c.building == Some(second))
+            .count() as u32;
+        (me(runtime).income.wood, chopping)
     };
-    assert_eq!(work(&mut runtime, 0, &layout.citizens[..1]), 24);
-    assert_eq!(work(&mut runtime, 1, &layout.citizens[1..2]), 48);
-    assert_eq!(work(&mut runtime, 2, &layout.citizens[2..]), 72);
+    for (sequence, ordered) in [0..1, 1..2, 2..3].into_iter().enumerate() {
+        let (wood, chopping) = work(
+            &mut runtime,
+            sequence as u64,
+            &layout.citizens[ordered.clone()],
+        );
+        assert!(chopping as usize >= ordered.end, "{chopping} chopping");
+        assert_eq!(wood, 24 * chopping);
+    }
     // Each stands by a tree of their own.
     let spots: Vec<[f32; 3]> = layout
         .citizens

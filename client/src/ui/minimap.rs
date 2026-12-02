@@ -1,8 +1,10 @@
-//! Minimap: the square map drawn as a diamond at the bottom centre.
+//! Minimap: the square map drawn as a diamond in its housing on the bottom
+//! bar, beside the commands.
 //!
 //! The map is square in grid space. The isometric camera shows it rotated
-//! 45°, so the minimap draws it the same way: grid +x runs to the upper right
-//! and grid +z to the upper left, matching the world view.
+//! 45° and squashed to half its height, so the minimap draws it the same
+//! way, a diamond twice as wide as it is tall: grid +x runs to the upper
+//! right and grid +z to the upper left, matching the world view.
 //!
 //! Left click or drag moves the camera. Right click orders the selection to
 //! move there. Everything is read from the latest snapshot.
@@ -24,32 +26,32 @@ use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
 use crate::render::{border_segments, layer_of, value_noise, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
-/// Width and height of the minimap diamond at its normal size, in logical
-/// pixels.
-const BASE_SIZE: f32 = 264.0;
+/// Width of the minimap diamond at its normal size, in logical pixels. It
+/// is half as tall.
+const BASE_WIDTH: f32 = 300.0;
 
-/// Width and height of the minimap diamond, in logical pixels, at `scale`
-/// times its normal size ([`crate::settings::Settings::minimap_size`]).
-pub fn minimap_size(scale: f32) -> f32 {
-    BASE_SIZE * scale
+/// Width of the minimap diamond, in logical pixels, at `scale` times its
+/// normal size ([`crate::settings::Settings::minimap_size`]).
+pub fn minimap_width(scale: f32) -> f32 {
+    BASE_WIDTH * scale
 }
-/// Frame around the diamond.
+/// Frame around the diamond, measured square to its edges.
 const FRAME: f32 = 7.0;
 /// Raised housing around the frame.
 const CREST: f32 = 12.0;
-/// Gap between the diamond's bottom point and the bottom of the screen.
-const BOTTOM_GAP: f32 = 8.0;
+/// Gap between the housing's bottom point and the bottom of the screen.
+const BOTTOM_GAP: f32 = 4.0;
 
-/// Distance from the minimap centre to the outer corners of its crest, at
-/// `scale` times its normal size.
-pub fn minimap_outer_radius(scale: f32) -> f32 {
-    minimap_size(scale) * 0.5 + FRAME + CREST
-}
-
-/// Height from the bottom of the screen to the top of the crest, so other
-/// bottom-centre panels can sit above it, at `scale` times its normal size.
-pub fn minimap_footprint(scale: f32) -> f32 {
-    BOTTOM_GAP + minimap_size(scale) * 0.5 + minimap_outer_radius(scale)
+/// Width and height of the minimap's housing, at `scale` times its normal
+/// size.
+pub fn minimap_extent(scale: f32) -> egui::Vec2 {
+    let width = minimap_width(scale);
+    let [bottom, right, top, left] = Diamond {
+        center: Pos2::ZERO,
+        width,
+    }
+    .corners(FRAME + CREST);
+    vec2(right.x - left.x, bottom.y - top.y)
 }
 
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
@@ -59,18 +61,28 @@ fn map_half_side() -> f32 {
     MAP_HALF as f32 + 0.5
 }
 
-/// The map's diamond as drawn this frame: where its centre is on screen, and
-/// its width and height.
+/// The map's diamond as drawn this frame: where its centre is on screen,
+/// and its width. It is half as tall as it is wide, like the world view.
 #[derive(Clone, Copy)]
 struct Diamond {
     center: Pos2,
-    size: f32,
+    width: f32,
 }
 
+/// How much further out a corner of a 2:1 diamond moves when its edges move
+/// out by one pixel: across (sqrt 5) and up and down (half that).
+const CORNER_OUT: egui::Vec2 = vec2(2.236_068, 1.118_034);
+
 impl Diamond {
-    /// Screen pixels per grid unit along each of the diamond's axes.
-    fn scale(self) -> f32 {
-        self.size * 0.5 / (2.0 * map_half_side())
+    /// Half the diamond's width and height.
+    fn half(self) -> egui::Vec2 {
+        vec2(self.width * 0.5, self.width * 0.25)
+    }
+
+    /// Screen pixels per grid unit along each of the diamond's axes, across
+    /// and up.
+    fn scale(self) -> egui::Vec2 {
+        self.half() / (2.0 * map_half_side())
     }
 
     /// Grid (x, z) to a point on the minimap.
@@ -78,34 +90,36 @@ impl Diamond {
         let scale = self.scale();
         self.center
             + vec2(
-                (grid.x - grid.y) * scale,
+                (grid.x - grid.y) * scale.x,
                 // Screen y grows downwards; grid x + z grows up the map.
-                -(grid.x + grid.y) * scale,
+                -(grid.x + grid.y) * scale.y,
             )
     }
 
     /// Inverse of [`Self::to_minimap`].
     fn to_grid(self, point: Pos2) -> Vec2 {
         let scale = self.scale();
-        let across = (point.x - self.center.x) / scale; // x - z
-        let up = -(point.y - self.center.y) / scale; // x + z
+        let across = (point.x - self.center.x) / scale.x; // x - z
+        let up = -(point.y - self.center.y) / scale.y; // x + z
         Vec2::new((across + up) * 0.5, (up - across) * 0.5)
     }
 
     /// Whether a point lies on the diamond (with a little slack for its edge).
     fn contains(self, point: Pos2) -> bool {
         let d = point - self.center;
-        d.x.abs() + d.y.abs() <= self.size * 0.5 + 1.0
+        let half = self.half();
+        d.x.abs() / half.x + d.y.abs() / half.y <= 1.0 + 1.0 / half.y
     }
 
-    /// The four corners, outset by `pad`: bottom, right, top, left.
+    /// The four corners, with the edges moved out by `pad`: bottom, right,
+    /// top, left.
     fn corners(self, pad: f32) -> [Pos2; 4] {
-        let r = self.size * 0.5 + pad;
+        let r = self.half() + CORNER_OUT * pad;
         [
-            self.center + vec2(0.0, r),
-            self.center + vec2(r, 0.0),
-            self.center + vec2(0.0, -r),
-            self.center + vec2(-r, 0.0),
+            self.center + vec2(0.0, r.y),
+            self.center + vec2(r.x, 0.0),
+            self.center + vec2(0.0, -r.y),
+            self.center + vec2(-r.x, 0.0),
         ]
     }
 }
@@ -144,22 +158,37 @@ pub fn ui_minimap(
     let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
 
     let interactive = *state.get() == GameState::InGame;
-    let size = minimap_size(settings.minimap_size);
-    let outer = 2.0 * minimap_outer_radius(settings.minimap_size);
-    // The crest's lower corner hangs below the bottom of the screen.
-    let below = outer * 0.5 - size * 0.5 - BOTTOM_GAP;
+    // In its section of the bar, its housing's bottom point just above the
+    // screen's edge; the top rises a little above the bar.
+    let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
+    let section = layout.minimap;
+    let extent = minimap_extent(layout.minimap_scale);
+    let d = Diamond {
+        center: pos2(
+            section.center().x,
+            section.bottom() - BOTTOM_GAP - extent.y * 0.5,
+        ),
+        width: minimap_width(layout.minimap_scale),
+    };
+    // Only the section is the area (and takes the pointer): the housing's
+    // top point, drawn above the bar, doesn't block clicks on the map
+    // either side of it. The diamond itself is inside the section.
+    let housing = Rect::from_center_size(d.center, extent);
     egui::Area::new(egui::Id::new("minimap"))
-        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, below])
+        .fixed_pos(section.min)
         .constrain(false)
         .show(ctx, |ui| {
             let (rect, response) =
-                ui.allocate_exact_size(vec2(outer, outer), egui::Sense::click_and_drag());
-            let d = Diamond {
-                center: rect.center(),
-                size,
-            };
-            let painter = ui.painter_at(rect);
+                ui.allocate_exact_size(section.size(), egui::Sense::click_and_drag());
+            // Room for the housing above the bar and its ornaments.
+            let painter = ui.painter_at(rect.union(housing).expand(6.0));
 
+            super::hud_bar::paint_section(&painter, rect);
+            // Just inside each edge, so the sections beside it never draw
+            // over them.
+            for x in [rect.left() + 4.0, rect.right() - 4.0] {
+                super::hud_bar::paint_divider(&painter, x, layout.bar);
+            }
             paint_crest(&painter, d);
             paint_frame(&painter, d);
             paint_map_layer(&painter, d, texture);
@@ -232,12 +261,7 @@ fn paint_crest(painter: &egui::Painter, d: Diamond) {
         d.corners(FRAME + CREST - 4.5).to_vec(),
         Stroke::new(1.0, palette::GOLD_DIM),
     ));
-    theme::paint_diamond(
-        painter,
-        d.center + vec2(0.0, -(d.size * 0.5 + FRAME + CREST - 0.5)),
-        4.0,
-        palette::GOLD,
-    );
+    theme::paint_diamond(painter, d.corners(FRAME + CREST)[2], 4.0, palette::GOLD);
 }
 
 fn paint_frame(painter: &egui::Painter, d: Diamond) {
@@ -389,7 +413,7 @@ fn paint_view(painter: &egui::Painter, d: Diamond, window: &Window, camera: &Tra
     let a = d.to_minimap(screen_to_grid(middle - half));
     let b = d.to_minimap(screen_to_grid(middle + half));
     let view = Rect::from_two_pos(a, b);
-    let clip = Rect::from_center_size(d.center, vec2(d.size, d.size));
+    let clip = Rect::from_center_size(d.center, d.half() * 2.0);
     painter.with_clip_rect(clip).rect_stroke(
         view,
         0.0,
@@ -460,7 +484,7 @@ mod tests {
     fn diamond_at(center: Pos2) -> Diamond {
         Diamond {
             center,
-            size: minimap_size(1.0),
+            width: minimap_width(1.0),
         }
     }
 
@@ -469,13 +493,32 @@ mod tests {
         let c = pos2(300.0, 200.0);
         let d = diamond_at(c);
         let l = map_half_side();
-        let r = d.size * 0.5;
         let near = |a: Pos2, b: Pos2| (a - b).length() < 1e-3;
         // Grid +x runs to the upper right, +z to the upper left, as on screen.
-        assert!(near(d.to_minimap(Vec2::new(-l, -l)), c + vec2(0.0, r)));
-        assert!(near(d.to_minimap(Vec2::new(l, -l)), c + vec2(r, 0.0)));
-        assert!(near(d.to_minimap(Vec2::new(l, l)), c + vec2(0.0, -r)));
-        assert!(near(d.to_minimap(Vec2::new(-l, l)), c + vec2(-r, 0.0)));
+        let [bottom, right, top, left] = d.corners(0.0);
+        assert!(near(d.to_minimap(Vec2::new(-l, -l)), bottom));
+        assert!(near(d.to_minimap(Vec2::new(l, -l)), right));
+        assert!(near(d.to_minimap(Vec2::new(l, l)), top));
+        assert!(near(d.to_minimap(Vec2::new(-l, l)), left));
+        // Twice as wide as it is tall.
+        assert!(((right.x - left.x) - 2.0 * (bottom.y - top.y)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn minimap_has_the_world_view_s_proportions() {
+        // Any step on the map points the same way on the minimap as on
+        // screen (screen y grows up, egui y down).
+        let d = diamond_at(pos2(0.0, 0.0));
+        for grid in [
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(3.0, -2.0),
+        ] {
+            let screen = grid_to_screen(grid.x, grid.y);
+            let mini = d.to_minimap(grid);
+            let ratio = (mini.x / screen.x, -mini.y / screen.y);
+            assert!((ratio.0 - ratio.1).abs() < 1e-5, "{grid:?}: {ratio:?}");
+        }
     }
 
     #[test]
@@ -500,14 +543,21 @@ mod tests {
     fn diamond_hit_test() {
         let c = pos2(0.0, 0.0);
         let d = diamond_at(c);
+        let half = d.half();
         assert!(d.contains(c));
-        assert!(d.contains(c + vec2(d.size * 0.25, d.size * 0.25)));
-        assert!(!d.contains(c + vec2(d.size * 0.4, d.size * 0.4)));
+        assert!(d.contains(c + half * 0.45));
+        assert!(!d.contains(c + half * 0.6));
+        // Wider than tall: a point well out to the side is still on it.
+        assert!(d.contains(c + vec2(half.x * 0.9, 0.0)));
+        assert!(!d.contains(c + vec2(0.0, half.y * 1.2)));
     }
 
     #[test]
     fn the_size_setting_scales_the_diamond() {
-        assert_eq!(minimap_size(0.5), minimap_size(1.0) * 0.5);
-        assert!(minimap_footprint(1.5) > minimap_footprint(1.0));
+        assert_eq!(minimap_width(0.5), minimap_width(1.0) * 0.5);
+        let (normal, large) = (minimap_extent(1.0), minimap_extent(1.2));
+        assert!(large.x > normal.x && large.y > normal.y);
+        // The housing is the diamond plus its frame and crest all round.
+        assert!(normal.x > minimap_width(1.0) && normal.y > minimap_width(1.0) / 2.0);
     }
 }

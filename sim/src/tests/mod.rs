@@ -4,6 +4,7 @@ mod ai;
 mod command_ordering;
 mod determinism;
 mod economy;
+mod idle;
 mod naval;
 mod runtime_flow;
 
@@ -17,6 +18,26 @@ fn spawn_finished(
     player: PlayerId,
     pos: (f32, f32),
 ) -> EntityId {
+    spawn_placed(runtime, def, player, pos, true)
+}
+
+/// Lay a construction site directly, with nobody building it.
+fn spawn_site(
+    runtime: &mut SimRuntime,
+    def: &BuildingDef,
+    player: PlayerId,
+    pos: (f32, f32),
+) -> EntityId {
+    spawn_placed(runtime, def, player, pos, false)
+}
+
+fn spawn_placed(
+    runtime: &mut SimRuntime,
+    def: &BuildingDef,
+    player: PlayerId,
+    pos: (f32, f32),
+    complete: bool,
+) -> EntityId {
     let world = runtime.world_mut();
     let id = world.resource_scope(|world, mut sim_world: Mut<SimWorld>| {
         world.resource_scope(|world, mut id_gen: Mut<EntityIdGenerator>| {
@@ -28,7 +49,7 @@ fn spawn_finished(
                 20,
                 player,
                 pos,
-                true,
+                complete,
             )
         })
     });
