@@ -10,15 +10,17 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use shared::{GameCommand, ResourceBundle, ResourceType};
 
-use super::hud_bar::left_well;
+use super::hud_bar::{bar_layout, BarLayout};
 use super::theme::{self, palette};
 use crate::session::SimSession;
 use crate::settings::Settings;
 
-/// The console is as wide as the command panel below it. On a small window
-/// it is no narrower than this, wide enough for most lines not to wrap, and
-/// covers a corner of the minimap instead.
+/// The console is as wide as the command section below it. On a small
+/// window, where that section shrinks, it is no narrower than this: wide
+/// enough for most lines not to wrap.
 const MIN_WIDTH: f32 = 420.0;
+/// Space between the console and what it stands on or beside.
+const GAP: f32 = 8.0;
 /// The log shows this many lines; older ones are dropped.
 const LOG_LINES: usize = 8;
 
@@ -201,6 +203,17 @@ fn open_after(open: bool, toggle: bool, escape: bool, multiplayer: bool) -> bool
     !multiplayer && !escape && (open != toggle)
 }
 
+/// Where the console goes: its bottom-left corner, and its width. It stands
+/// above the bar's tab (the pause button and the clock), over the command
+/// section, which keeps it clear of the minimap.
+fn placement(layout: &BarLayout) -> (egui::Pos2, f32) {
+    let commands = layout.commands;
+    (
+        egui::pos2(commands.left() + GAP, layout.tab.top() - GAP),
+        (commands.width() - 2.0 * GAP).max(MIN_WIDTH),
+    )
+}
+
 pub fn ui_console(
     mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -234,17 +247,15 @@ pub fn ui_console(
     });
 
     let console = &mut *console;
-    // Above the command panel and as wide, which keeps it clear of the
-    // minimap.
-    let below = left_well(ctx, &settings);
+    let (corner, width) = placement(&bar_layout(ctx.screen_rect(), &settings));
     egui::Area::new(egui::Id::new("dev_console"))
-        .fixed_pos(egui::pos2(below.left(), below.top() - 8.0))
+        .fixed_pos(corner)
         .pivot(egui::Align2::LEFT_BOTTOM)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
                 // Less the frame's margins and border.
-                let width = below.width().max(MIN_WIDTH) - 26.0;
+                let width = width - 26.0;
                 ui.set_width(width);
                 for line in &console.log {
                     ui.label(
@@ -301,6 +312,20 @@ pub fn ui_console(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_console_stands_above_the_bar_and_its_tab() {
+        let settings = Settings::default();
+        for size in [egui::vec2(1440.0, 900.0), egui::vec2(1024.0, 700.0)] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let layout = bar_layout(screen, &settings);
+            let (corner, width) = placement(&layout);
+            assert!(corner.y < layout.tab.top(), "{size:?}");
+            assert!(corner.x > screen.left(), "{size:?}");
+            assert!(corner.x + width < screen.right(), "{size:?}");
+            assert!(width >= MIN_WIDTH, "{size:?}");
+        }
+    }
 
     #[test]
     fn give_names_a_resource_or_all_of_them() {
