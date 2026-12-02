@@ -28,7 +28,7 @@ ROCK = {
     "desert": ((0.6, 0.34, 0.19), (0.24, 0.11, 0.06)),
 }
 # Snow from this height up (world units), or never.
-SNOW_LINE = {"temperate": 2.6, "winter": 0.1, "desert": None}
+SNOW_LINE = {"temperate": 1.75, "winter": 1.25, "desert": None}
 
 
 def rock_material(biome):
@@ -98,24 +98,29 @@ def rock_material(biome):
         height.inputs["From Max"].default_value = line + 0.3
         links.new(pos.outputs["Z"], height.inputs["Value"])
         slope = nodes.new("ShaderNodeMapRange")
-        slope.inputs["From Min"].default_value = 0.05
-        slope.inputs["From Max"].default_value = 0.45
+        slope.inputs["From Min"].default_value = -0.15
+        slope.inputs["From Max"].default_value = 0.3
         links.new(nrm.outputs["Z"], slope.inputs["Value"])
         ragged = nodes.new("ShaderNodeTexNoise")
-        ragged.inputs["Scale"].default_value = 6.0
-        ragged.inputs["Detail"].default_value = 4.0
+        # Fine, so the snow's edge is ragged without leaving big blotches.
+        ragged.inputs["Scale"].default_value = 16.0
+        ragged.inputs["Detail"].default_value = 5.0
         links.new(coord.outputs["Object"], ragged.inputs["Vector"])
         both = nodes.new("ShaderNodeMath")
         both.operation = "MULTIPLY"
         links.new(height.outputs["Result"], both.inputs[0])
         links.new(slope.outputs["Result"], both.inputs[1])
+        weak = nodes.new("ShaderNodeMath")
+        weak.operation = "MULTIPLY"
+        weak.inputs[1].default_value = 0.5
+        links.new(ragged.outputs["Fac"], weak.inputs[0])
         rough = nodes.new("ShaderNodeMath")
         rough.operation = "ADD"
         links.new(both.outputs[0], rough.inputs[0])
-        links.new(ragged.outputs["Fac"], rough.inputs[1])
+        links.new(weak.outputs[0], rough.inputs[1])
         cover = nodes.new("ShaderNodeMapRange")
-        cover.inputs["From Min"].default_value = 0.75
-        cover.inputs["From Max"].default_value = 0.95
+        cover.inputs["From Min"].default_value = 0.5
+        cover.inputs["From Max"].default_value = 0.7
         links.new(rough.outputs[0], cover.inputs["Value"])
         mix = nodes.new("ShaderNodeMix")
         mix.data_type = "RGBA"
@@ -172,11 +177,11 @@ def rock(base_r, height, loc, mat, seed=0, profile=1.0, lean=(0.0, 0.0), sides=4
             a = math.tau * i / sides
             d = Vector((math.cos(a), math.sin(a), 0.0))
             p = Vector((d.x * base_r, d.y * base_r, t * height)) * 0.9 + offset
-            bulge = noise.fractal(p * 1.3, 0.6, 2.1, 5)  # about -1..1
-            detail = noise.fractal(p * 4.5, 0.7, 2.0, 4)
-            gully = noise.ridged_multi_fractal(p * Vector((2.6, 2.6, 0.7)), 0.8, 2.0, 4, 0.9, 2.0)
-            rr = r_ring * (1.0 + 0.3 * bulge + 0.1 * detail - 0.22 * gully)
-            z = t * height + (0.07 * height * noise.noise(p * 2.0) if 0 < k < rings else 0.0)
+            bulge = noise.fractal(p * 1.1, 0.6, 2.1, 4)  # about -1..1
+            detail = noise.fractal(p * 3.5, 0.7, 2.0, 3)
+            gully = noise.ridged_multi_fractal(p * Vector((2.2, 2.2, 0.7)), 0.8, 2.0, 3, 0.9, 2.0)
+            rr = r_ring * (1.0 + 0.2 * bulge + 0.04 * detail - 0.08 * gully)
+            z = t * height + (0.04 * height * noise.noise(p * 2.0) if 0 < k < rings else 0.0)
             row.append(bm.verts.new((cx + d.x * rr, cy + d.y * rr, max(z, 0.0))))
         grid.append(row)
     for k in range(rings):
@@ -210,16 +215,18 @@ def mountain(variant, biome="temperate"):
     crags = models._MOUNTAINS[variant] + models._MOUNTAIN_SPURS[variant] + models._MOUNTAIN_CORNERS
     for i, (x, y, r, h, profile, lean, _snow) in enumerate(crags):
         big = h > 1.5
+        # Rounded massifs rather than spires: lower, broader and domed (a
+        # profile under 1 bulges out before it closes over the top).
         rock(
-            r,
-            h,
+            r * 1.18,
+            min(h * 0.6, 2.3),
             (x, y, 0),
             mat,
             seed=200 + variant * 20 + i,
-            profile=profile,
-            lean=lean,
+            profile=min(profile, 1.0) * 0.55,
+            lean=(lean[0] * 0.4, lean[1] * 0.4),
             sides=48 if big else 28,
-            rings=28 if big else 10,
+            rings=28 if big else 12,
         )
     # Boulders and scree around the foot.
     for k in range(14):

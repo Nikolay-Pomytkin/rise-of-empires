@@ -335,10 +335,10 @@ def conifer(rng, name, height=2.5, width=0.7, droop=0.35, tiers=14, snow=0.0, sp
     """A conifer: a straight trunk with whorls of drooping branches, each
     clothed in sprays of needles, narrowing to a spire. `snow` lays snow on
     every upward face."""
-    b = bark(f"{name}_bark", (0.22, 0.15, 0.1), (0.08, 0.05, 0.03), snow=snow * 0.8)
+    b = bark(f"{name}_bark", (0.22, 0.15, 0.1), (0.08, 0.05, 0.03), snow=snow * 0.45)
     kit.cylinder(0.1, height * 0.98, (0, 0, height * 0.49), b, verts=10, radius_top=0.02)
     roots(rng, 0.1, b, count=4, length=0.22)
-    cards = Cards(f"{name}_needles", leaves(f"{name}_needle", *NEEDLES, kind="needle", snow=snow * 0.75))
+    cards = Cards(f"{name}_needles", leaves(f"{name}_needle", *NEEDLES, kind="needle", snow=snow * 0.4))
     base = 0.45
     for tier in range(tiers):
         t = tier / (tiers - 1)

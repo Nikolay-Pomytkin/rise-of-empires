@@ -722,37 +722,36 @@ TEMPERATE_GRASS = [
     (1.0, (0.45, 0.5, 0.24)),
 ]
 WINTER_GRASS = [
-    (0.0, (0.1, 0.11, 0.07)),
-    (0.4, (0.2, 0.22, 0.13)),
-    (0.75, (0.32, 0.32, 0.2)),
-    (1.0, (0.44, 0.42, 0.3)),
+    (0.0, (0.2, 0.25, 0.14)),
+    (0.4, (0.3, 0.36, 0.21)),
+    (0.75, (0.4, 0.45, 0.29)),
+    (1.0, (0.5, 0.53, 0.38)),
 ]
 
 
 def snow_ground(rng):
-    """Winter grassland: snow lying over dull winter grass, thin and patchy
-    so the grass shows through in places, with blue shading in the hollows
-    and the odd sparkle."""
+    """Winter grassland: snow lying in the grass, deep in drifts and thin
+    elsewhere, where the blades poke through, with greener ground showing in
+    patches of every size. Kept soft: the client draws the map small, and
+    hard dark specks on white would shimmer."""
     n = TERRAIN_TILES * TEXELS_PER_TILE
     tile = TEXELS_PER_TILE
-    grass = grass_ground(rng, WINTER_GRASS, lush=(0.12, 0.14, 0.09), dry=(0.4, 0.37, 0.27))[..., :3]
-    drifts = band_noise(n, rng, 0.15 * tile, 1.2 * tile)
-    fine = tileable_noise(n, 0.9, rng)
-    grain = rng.random((n, n))
-    cover = 0.55 * drifts + 0.35 * fine + 0.1 * grain
-    # Mostly snow; grass shows through in small ragged patches.
-    snow_mask = smoothstep(0.37, 0.47, cover)[..., None]
+    grass = grass_ground(rng, WINTER_GRASS, lush=(0.2, 0.26, 0.15), dry=(0.48, 0.46, 0.36))[..., :3]
+    # Snow depth, varying at several scales.
+    broad = band_noise(n, rng, 1.5 * tile, 6.0 * tile)
+    drifts = band_noise(n, rng, 0.4 * tile, 1.5 * tile)
+    fine = tileable_noise(n, 1.3, rng)
+    depth = 0.45 * broad + 0.35 * drifts + 0.2 * fine
+    # Blade tips stand up through shallow snow.
+    tips = blades(n, rng)
+    cover = smoothstep(0.0, 0.22, depth - 0.37 - 0.18 * tips)[..., None]
     # Snow: bright, with soft blue shading in the hollows of the drifts.
     shade = tileable_noise(n, 1.8, rng)
     snow = palette_map(
         0.6 * shade + 0.4 * drifts,
-        [(0.0, (0.66, 0.72, 0.82)), (0.5, (0.84, 0.88, 0.94)), (1.0, (0.95, 0.96, 0.98))],
+        [(0.0, (0.72, 0.77, 0.86)), (0.5, (0.85, 0.88, 0.93)), (1.0, (0.94, 0.95, 0.97))],
     )
-    sparkle = (rng.random((n, n)) > 0.9985)[..., None] * 0.08
-    rgb = grass * (1 - snow_mask) + np.clip(snow + sparkle, 0, 1) * snow_mask
-    # A thin darker rim where snow thins to grass.
-    rim = (smoothstep(0.34, 0.39, cover) * (1 - smoothstep(0.41, 0.49, cover)))[..., None]
-    rgb = rgb * (1 - 0.15 * rim)
+    rgb = grass * (1 - cover) + snow * cover
     return paint_tileable(rgb)
 
 
