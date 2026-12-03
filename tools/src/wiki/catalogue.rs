@@ -1,0 +1,1003 @@
+//! The wiki's catalogue: a page for every unit, building and empire, and
+//! one for the ages and technologies, all made from the game's data.
+
+use std::fmt::Write as _;
+
+use shared::{BuildingType, Culture, Domain, Placement, UnitType};
+
+use super::{
+    building_art, building_page, cost, culture_name, esc, in_culture, infobox, navbox,
+    plain_portrait, portrait, resource_name, seconds, tiles, unit_art, unit_page, Data, Page, Wiki,
+};
+
+pub(super) fn add(wiki: &mut Wiki, data: &Data) {
+    wiki.add("units.html", units_index(data));
+    for unit in UnitType::ALL {
+        wiki.add(unit_page(unit), unit_article(data, unit));
+    }
+    wiki.add("buildings.html", buildings_index(data));
+    for building in BuildingType::ALL {
+        wiki.add(building_page(building), building_article(data, building));
+    }
+    wiki.add("technologies.html", technologies(data));
+    wiki.add("empires.html", empires_index(data));
+    for empire in &data.empires {
+        wiki.add(&empire_page(empire), empire_article(data, empire));
+    }
+}
+
+pub(super) fn empire_page(empire: &shared::EmpireDef) -> String {
+    format!("{}.html", empire.id.0.replace('_', "-"))
+}
+
+// ---------------------------------------------------------------------------
+// Units
+// ---------------------------------------------------------------------------
+
+/// What a unit is for, in a line. The stats say the rest.
+fn role(unit: UnitType) -> &'static str {
+    match unit {
+        UnitType::Citizen => {
+            "Builds and repairs, and works farms, lumber camps and mines. Strikes back with its tools when hit."
+        }
+        UnitType::Infantry => "Spearmen. The answer to horsemen, and the best at bringing down buildings.",
+        UnitType::FishingBoat => "Nets food and gold at a fish site, and stays there.",
+        UnitType::Warship => "A war galley. Shoots whatever comes within reach of the water.",
+        UnitType::Scholar => "Goes into a university and stays there, producing knowledge.",
+        UnitType::Scout => "Quick and far-sighted, and spared attrition. Can explore by itself.",
+        UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
+        UnitType::Cavalry => "Fast and hard-hitting. Rides down archers and anyone working the fields.",
+        UnitType::MountedArcher => "An archer on horseback: fast, and strong against infantry.",
+    }
+}
+
+fn unit_name(data: &Data, unit: UnitType) -> &str {
+    &data.unit(unit).name
+}
+
+fn unit_link(data: &Data, unit: UnitType) -> String {
+    format!(
+        r#"<a href="{}">{}</a>"#,
+        unit_page(unit),
+        esc(unit_name(data, unit))
+    )
+}
+
+fn building_link(data: &Data, building: BuildingType) -> String {
+    format!(
+        r#"<a href="{}">{}</a>"#,
+        building_page(building),
+        esc(&data.building(building).name)
+    )
+}
+
+/// Buildings that train a unit.
+fn trained_at(data: &Data, unit: UnitType) -> Vec<BuildingType> {
+    BuildingType::ALL
+        .into_iter()
+        .filter(|building| data.building(*building).trains.contains(&unit))
+        .collect()
+}
+
+fn unit_portrait(unit: UnitType, culture: Culture, name: &str, class: &str) -> String {
+    let (art, cultural) = unit_art(unit);
+    let art = if cultural {
+        in_culture(art, culture)
+    } else {
+        art.to_owned()
+    };
+    portrait(&art, name, class)
+}
+
+/// Attack, as the stat line reads it: "6 (melee)", "5 (range 5)".
+fn attack_line(def: &sim::UnitDef) -> String {
+    if !def.fights() {
+        return "None".to_owned();
+    }
+    if def.is_ranged() {
+        format!("{} (range {})", def.attack, tiles(def.attack_range))
+    } else {
+        format!("{} (melee)", def.attack)
+    }
+}
+
+/// Blows to bring down `hp` at `damage` a blow.
+fn blows(hp: u32, damage: u32) -> u32 {
+    hp.div_ceil(damage.max(1))
+}
+
+fn fighters(data: &Data) -> Vec<UnitType> {
+    UnitType::ALL
+        .into_iter()
+        .filter(|unit| data.unit(*unit).fights())
+        .collect()
+}
+
+fn units_index(data: &Data) -> Page {
+    let mut body = String::from("<p>Every unit and its stats. No research changes them.</p>\n");
+    body.push_str(
+        "<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Unit</th><th>Cost</th><th>Trained at</th><th>HP</th><th>Attack</th><th>Armour</th><th>Speed</th><th>Sight</th></tr></thead>\n<tbody>\n",
+    );
+    for unit in UnitType::ALL {
+        let def = data.unit(unit);
+        let at: Vec<String> = trained_at(data, unit)
+            .into_iter()
+            .map(|building| building_link(data, building))
+            .collect();
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{icon}{link}</td><td>{cost}</td><td>{at}</td><td>{hp}</td><td>{attack}</td><td>{armor}</td><td>{speed}</td><td>{sight}</td></tr>",
+            icon = unit_portrait(unit, Culture::European, "", "icon"),
+            link = unit_link(data, unit),
+            cost = cost(&def.cost),
+            at = at.join(", "),
+            hp = def.hp,
+            attack = attack_line(def),
+            armor = def.armor,
+            speed = tiles(def.speed),
+            sight = tiles(def.sight),
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+
+    body.push_str("<h2 id=\"counters\">Counters</h2>\n<p>Blows each unit (row) needs to bring down each other unit (column), Gold cells are where the attacker has a bonus.</p>\n");
+    body.push_str(&counter_chart(data));
+    Page {
+        body,
+        ..Page::new(
+            "Units",
+            "Every unit in Rise of Empires: costs, stats and counters.",
+        )
+    }
+}
+
+fn counter_chart(data: &Data) -> String {
+    let mut html =
+        String::from("<div class=\"table-wrap\"><table class=\"counters\">\n<thead><tr><th></th>");
+    for target in UnitType::ALL {
+        let _ = write!(
+            html,
+            "<th scope=\"col\"><a href=\"{}\" title=\"{name}\">{}</a></th>",
+            unit_page(target),
+            unit_portrait(target, Culture::European, unit_name(data, target), "icon"),
+            name = esc(unit_name(data, target)),
+        );
+    }
+    html.push_str("</tr></thead>\n<tbody>\n");
+    for attacker in fighters(data) {
+        let def = data.unit(attacker);
+        let _ = write!(
+            html,
+            "<tr><th scope=\"row\">{}</th>",
+            unit_link(data, attacker)
+        );
+        for target in UnitType::ALL {
+            let victim = data.unit(target);
+            let n = blows(victim.hp, def.damage_to_unit(target, victim.armor, 0));
+            let class = if def.bonus_vs.contains_key(&target) {
+                " class=\"bonus\""
+            } else {
+                ""
+            };
+            let _ = write!(html, "<td{class}>{n}</td>");
+        }
+        html.push_str("</tr>\n");
+    }
+    html.push_str("</tbody></table></div>\n");
+    html
+}
+
+fn unit_article(data: &Data, unit: UnitType) -> Page {
+    let def = data.unit(unit);
+    let name = def.name.clone();
+    let mut cost_line = cost(&def.cost);
+    if def.cost_step != shared::ResourceBundle::ZERO {
+        let _ = write!(
+            cost_line,
+            ", plus {} for each one ordered before",
+            cost(&def.cost_step)
+        );
+    }
+    let trained: Vec<String> = trained_at(data, unit)
+        .into_iter()
+        .map(|building| building_link(data, building))
+        .collect();
+    let moves = match def.domain {
+        Domain::Sea => "Water".to_owned(),
+        _ => "Land; rows across water once you have a <a href=\"dockyard.html\">dockyard</a>"
+            .to_owned(),
+    };
+    let rate = if def.fights() {
+        seconds(def.attack_cooldown_ticks)
+    } else {
+        String::new()
+    };
+    let rows = [
+        ("Cost", cost_line),
+        ("Trained at", trained.join(", ")),
+        ("Training", seconds(def.train_time_ticks)),
+        ("Hit points", def.hp.to_string()),
+        ("Attack", attack_line(def)),
+        ("Strikes every", rate),
+        ("Armour", def.armor.to_string()),
+        ("Speed", format!("{} tiles/s", tiles(def.speed))),
+        ("Sight", format!("{} tiles", tiles(def.sight))),
+        ("Population", def.population.to_string()),
+        ("Moves on", moves),
+    ];
+    let mut body = infobox(
+        &unit_portrait(unit, Culture::European, &name, "large"),
+        &rows,
+    );
+    let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(role(unit)));
+
+    let mut notes = Vec::new();
+    if let Some(fishing) = def.fishing {
+        notes.push(format!(
+            "At a fish site it nets {} food and {} gold a minute. Right click a fish site to send it; boats sent together spread over the nearby fish.",
+            fishing.food_per_minute, fishing.gold_per_minute
+        ));
+    }
+    if def.explores {
+        notes.push("Press <kbd>E</kbd> (or the Explore button) and it explores by itself, making for wherever it will see the most it hasn't, until you give it another order.".to_owned());
+    }
+    if def.attrition_immune {
+        notes.push("Takes no attrition inside other empires' borders.".to_owned());
+    }
+    for building in BuildingType::ALL {
+        if let Some(work) = &data.building(building).work {
+            if work.workers == unit && unit != UnitType::Citizen {
+                notes.push(format!(
+                    "Works inside a {}: {} {} a minute each, up to {}.",
+                    building_link(data, building),
+                    work.per_minute,
+                    work.resource.word(),
+                    work.slots
+                ));
+            }
+        }
+    }
+    if unit == UnitType::Citizen {
+        notes.push(
+            "See <a href=\"economy.html\">Economy</a> for building, working and finding work."
+                .to_owned(),
+        );
+    }
+    if !notes.is_empty() {
+        body.push_str("<ul class=\"notes\">\n");
+        for note in notes {
+            let _ = writeln!(body, "<li>{note}</li>");
+        }
+        body.push_str("</ul>\n");
+    }
+
+    // Who it beats, and who beats it.
+    let strong: Vec<String> = def
+        .bonus_vs
+        .iter()
+        .map(|(target, percent)| {
+            format!(
+                "{} (+{}%)",
+                unit_link(data, *target),
+                percent.saturating_sub(100)
+            )
+        })
+        .collect();
+    let weak: Vec<String> = fighters(data)
+        .into_iter()
+        .filter_map(|attacker| {
+            let percent = data.unit(attacker).bonus_vs.get(&unit)?;
+            Some(format!(
+                "{} (+{}%)",
+                unit_link(data, attacker),
+                percent.saturating_sub(100)
+            ))
+        })
+        .collect();
+    if !strong.is_empty() || !weak.is_empty() {
+        body.push_str("<h2 id=\"counters\">Counters</h2>\n<dl class=\"counters-list\">\n");
+        if !strong.is_empty() {
+            let _ = writeln!(
+                body,
+                "<dt>Strong against</dt><dd>{}</dd>",
+                strong.join(", ")
+            );
+        }
+        if !weak.is_empty() {
+            let _ = writeln!(body, "<dt>Weak against</dt><dd>{}</dd>", weak.join(", "));
+        }
+        body.push_str("</dl>\n");
+    }
+
+    // Blow by blow.
+    body.push_str("<h2 id=\"combat\">Blow by blow</h2>\n<p>Damage per blow, and blows to kill.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Unit</th>");
+    if def.fights() {
+        body.push_str("<th colspan=\"2\">It deals</th>");
+    }
+    body.push_str("<th colspan=\"2\">It takes</th></tr></thead>\n<tbody>\n");
+    for other in UnitType::ALL {
+        let them = data.unit(other);
+        let mut row = format!("<tr><td class=\"name\">{}</td>", unit_link(data, other));
+        if def.fights() {
+            let dealt = def.damage_to_unit(other, them.armor, 0);
+            let _ = write!(
+                row,
+                "<td>{dealt}</td><td>{} blows</td>",
+                blows(them.hp, dealt)
+            );
+        }
+        if them.fights() {
+            let taken = them.damage_to_unit(unit, def.armor, 0);
+            let _ = write!(
+                row,
+                "<td>{taken}</td><td>{} blows</td>",
+                blows(def.hp, taken)
+            );
+        } else {
+            row.push_str("<td colspan=\"2\" class=\"none\">Doesn't fight</td>");
+        }
+        row.push_str("</tr>\n");
+        body.push_str(&row);
+    }
+    body.push_str("</tbody></table></div>\n");
+
+    if def.fights() {
+        let _ = writeln!(
+            body,
+            "<h3 id=\"buildings\">Against buildings</h3>\n<p>{}% of its attack, less the building's armour.</p>",
+            def.vs_buildings
+        );
+        body.push_str("<div class=\"table-wrap\"><table class=\"stats compact\">\n<thead><tr><th>Building</th><th>Per blow</th><th>Blows to bring down</th></tr></thead>\n<tbody>\n");
+        for building in BuildingType::ALL {
+            let target = data.building(building);
+            let dealt = def.damage_to_building(target.armor, 0);
+            let _ = writeln!(
+                body,
+                "<tr><td class=\"name\">{}</td><td>{dealt}</td><td>{}</td></tr>",
+                building_link(data, building),
+                blows(target.hp, dealt)
+            );
+        }
+        body.push_str("</tbody></table></div>\n");
+    }
+
+    if unit_art(unit).1 {
+        body.push_str("<h2 id=\"looks\">Looks</h2>\n");
+        body.push_str(&culture_gallery(|culture| {
+            unit_portrait(
+                unit,
+                culture,
+                &format!("{name}, {}", culture_name(culture)),
+                "",
+            )
+        }));
+    }
+
+    body.push_str(&units_navbox(data, unit_page(unit)));
+    Page {
+        body,
+        ..Page::new(
+            name.clone(),
+            format!("{name}: cost, stats and counters in Rise of Empires."),
+        )
+        .under("units.html", "Units")
+    }
+}
+
+fn units_navbox(data: &Data, current: &str) -> String {
+    let links: Vec<(String, String)> = UnitType::ALL
+        .into_iter()
+        .map(|unit| (unit_page(unit).to_owned(), unit_name(data, unit).to_owned()))
+        .collect();
+    navbox("Units", "units.html", &links, current)
+}
+
+fn culture_gallery(picture: impl Fn(Culture) -> String) -> String {
+    let mut html = String::from("<div class=\"gallery-row\">\n");
+    for culture in Culture::ALL {
+        let _ = writeln!(
+            html,
+            "<figure>{}<figcaption>{}</figcaption></figure>",
+            picture(culture),
+            culture_name(culture)
+        );
+    }
+    html.push_str("</div>\n");
+    html
+}
+
+// ---------------------------------------------------------------------------
+// Buildings
+// ---------------------------------------------------------------------------
+
+fn building_portrait(building: BuildingType, culture: Culture, name: &str, class: &str) -> String {
+    portrait(&in_culture(building_art(building), culture), name, class)
+}
+
+/// Where it may stand, in a few words.
+fn placement_line(def: &shared::BuildingDef) -> String {
+    let near = match def.placement {
+        Placement::Anywhere => None,
+        Placement::NearResource {
+            resource, radius, ..
+        } => Some(match resource {
+            shared::ResourceType::Wood => format!("A forest within {} tiles", tiles(radius)),
+            shared::ResourceType::Stone => format!("A mountain within {} tiles", tiles(radius)),
+            other => format!("{} within {} tiles", resource_name(other), tiles(radius)),
+        }),
+        Placement::NextToDeposit { resource, radius } => Some(format!(
+            "An unused {} deposit within {} tiles",
+            resource.word(),
+            tiles(radius)
+        )),
+        Placement::Coast => Some("On the shore, with open water along one side".to_owned()),
+    };
+    let area = if def.city_only {
+        "Inside a <a href=\"economy.html#borders\">city's</a> borders"
+    } else {
+        "Inside your <a href=\"economy.html#borders\">borders</a>"
+    };
+    match near {
+        Some(near) => format!("{area}. {near}"),
+        None => area.to_owned(),
+    }
+}
+
+/// Technologies (and ages) researched at a building.
+fn researched_at(data: &Data, building: BuildingType) -> Vec<String> {
+    let tree = &data.game.tech_tree;
+    let mut links = Vec::new();
+    if tree
+        .ages
+        .iter()
+        .any(|age| age.researched_at == building && age.order > 1)
+    {
+        links.push("<a href=\"technologies.html#ages\">Ages</a>".to_owned());
+    }
+    for tech in &tree.techs {
+        if tech.researched_at == building {
+            links.push(format!(
+                "<a href=\"technologies.html#{}\">{}</a>",
+                tech.id,
+                esc(&tech.name)
+            ));
+        }
+    }
+    links
+}
+
+fn storage_line(bundle: &shared::ResourceBundle) -> String {
+    if *bundle == shared::ResourceBundle::ZERO {
+        String::new()
+    } else {
+        cost(bundle)
+    }
+}
+
+/// A building's own notes: what the data alone can't say.
+fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
+    match building {
+        BuildingType::TownCenter => vec![
+            format!(
+                "Founds a city. Its borders reach {} tiles and its city {} tiles (see <a href=\"economy.html#borders\">Borders and cities</a>).",
+                tiles(shared::BORDER_RADIUS),
+                tiles(shared::CITY_RADIUS)
+            ),
+            format!(
+                "At most {} town centers, more with Civic research.",
+                shared::BASE_CITY_LIMIT
+            ),
+            "Brought to nothing, it is <a href=\"combat.html#capture\">captured</a>, not destroyed.".to_owned(),
+        ],
+        BuildingType::Dockyard => vec![
+            "Once one is finished, your citizens, soldiers and scouts can row across water.".to_owned(),
+        ],
+        BuildingType::Library => {
+            vec!["Advances you to the next age. Research here counts for your whole empire.".to_owned()]
+        }
+        BuildingType::Granary | BuildingType::LumberMill | BuildingType::Smelter => vec![
+            "Its upgrades count for every one of its kind you have, but each city needs its own for the boost."
+                .to_owned(),
+        ],
+        BuildingType::LumberCamp | BuildingType::Mine => vec![
+            "When laid it claims the nearest free nodes in reach, one worker each; the nodes it would claim turn red while you place it. Resources never run out."
+                .to_owned(),
+        ],
+        BuildingType::Farm => {
+            let _ = data;
+            vec!["Its field grows through the seasons while it is worked. Units walk across farms.".to_owned()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn buildings_index(data: &Data) -> Page {
+    let mut body = String::from(
+        "<p>Citizens build everything. More builders build faster: each adds as much as the first.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Building</th><th>Cost</th><th>Build time</th><th>HP</th><th>Size</th><th>Does</th></tr></thead>\n<tbody>\n",
+    );
+    for building in BuildingType::ALL {
+        let def = data.building(building);
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{icon}{link}</td><td>{cost}</td><td>{time}</td><td>{hp}</td><td>{n}×{n}</td><td class=\"does\">{does}</td></tr>",
+            icon = building_portrait(building, Culture::European, "", "icon"),
+            link = building_link(data, building),
+            cost = cost(&def.cost),
+            time = seconds(def.build_ticks),
+            hp = def.hp,
+            n = def.footprint,
+            does = esc(&def.description),
+        );
+    }
+    body.push_str(
+        "</tbody></table></div>\n<p class=\"note\">Build times are for one builder.</p>\n",
+    );
+    Page {
+        body,
+        ..Page::new(
+            "Buildings",
+            "Every building in Rise of Empires: costs, build times and what each does.",
+        )
+    }
+}
+
+fn building_article(data: &Data, building: BuildingType) -> Page {
+    let def = data.building(building);
+    let name = def.name.clone();
+    let trains: Vec<String> = def
+        .trains
+        .iter()
+        .map(|unit| unit_link(data, *unit))
+        .collect();
+    let researches = researched_at(data, building);
+    let limit = def
+        .per_city
+        .map(|n| format!("{n} per city"))
+        .unwrap_or_default();
+    let work = def.work.as_ref().map_or(String::new(), |work| {
+        let who = if work.workers == UnitType::Citizen {
+            "workers".to_owned()
+        } else {
+            format!("{}s", esc(&unit_name(data, work.workers).to_lowercase()))
+        };
+        format!(
+            "Up to {} {who}, {} {} a minute each",
+            work.slots,
+            work.per_minute,
+            work.resource.word()
+        )
+    });
+    let first_load = def.work.as_ref().map_or(String::new(), |work| {
+        if work.on_completion > 0 {
+            format!("{} {}", work.on_completion, work.resource.word())
+        } else {
+            String::new()
+        }
+    });
+    let boost = def.boost.as_ref().map_or(String::new(), |boost| {
+        let of = match boost.resource {
+            shared::ResourceType::Food => "farms",
+            shared::ResourceType::Wood => "lumber camps",
+            shared::ResourceType::Stone => "mines",
+            _ => "workplaces",
+        };
+        format!("+{}% from {of} in its city", boost.percent)
+    });
+    let rows = [
+        ("Cost", cost(&def.cost)),
+        ("Build time", seconds(def.build_ticks)),
+        ("Hit points", def.hp.to_string()),
+        ("Armour", def.armor.to_string()),
+        ("Size", format!("{n}×{n} tiles", n = def.footprint)),
+        ("Sight", format!("{} tiles", tiles(def.sight))),
+        ("Placement", placement_line(def)),
+        ("Limit", limit),
+        ("Work", work),
+        ("First load", first_load),
+        ("Boost", boost),
+        ("Stores", storage_line(&def.storage)),
+        ("Trains", trains.join(", ")),
+        ("Researches", researches.join(", ")),
+    ];
+    let mut body = infobox(
+        &building_portrait(building, Culture::European, &name, "large"),
+        &rows,
+    );
+    let _ = writeln!(body, "<p class=\"lead\">{}.</p>", esc(&def.description));
+    let notes = building_notes(data, building);
+    if !notes.is_empty() {
+        body.push_str("<ul class=\"notes\">\n");
+        for note in notes {
+            let _ = writeln!(body, "<li>{note}</li>");
+        }
+        body.push_str("</ul>\n");
+    }
+
+    if def.researches {
+        let tree = &data.game.tech_tree;
+        let techs: Vec<&sim::TechDef> = tree
+            .techs
+            .iter()
+            .filter(|tech| tech.researched_at == building)
+            .collect();
+        if !techs.is_empty() {
+            body.push_str("<h2 id=\"research\">Research</h2>\n");
+            body.push_str(&tech_table(data, &techs));
+        }
+    }
+
+    body.push_str("<h2 id=\"looks\">Looks</h2>\n");
+    body.push_str(&culture_gallery(|culture| {
+        building_portrait(
+            building,
+            culture,
+            &format!("{name}, {}", culture_name(culture)),
+            "",
+        )
+    }));
+
+    let links: Vec<(String, String)> = BuildingType::ALL
+        .into_iter()
+        .map(|b| (building_page(b).to_owned(), data.building(b).name.clone()))
+        .collect();
+    body.push_str(&navbox(
+        "Buildings",
+        "buildings.html",
+        &links,
+        building_page(building),
+    ));
+    Page {
+        body,
+        ..Page::new(
+            name.clone(),
+            format!("{name}: cost, build time and what it does in Rise of Empires."),
+        )
+        .under("buildings.html", "Buildings")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ages and technologies
+// ---------------------------------------------------------------------------
+
+fn age_name(data: &Data, id: &str) -> String {
+    data.game
+        .tech_tree
+        .get_age(id)
+        .map_or_else(|| id.to_owned(), |age| age.name.clone())
+}
+
+/// A tech's description, less what its row already says: the "Military I: "
+/// in front of a library level, and the "Every granary you have gets it"
+/// after a city upgrade (the section says that once).
+fn effect_text(tech: &sim::TechDef) -> String {
+    let mut text = tech.description.as_str();
+    if let Some((head, rest)) = text.split_once(": ") {
+        if head.ends_with(" I") || head.ends_with(" II") || head.ends_with(" III") {
+            text = rest;
+        }
+    }
+    if let Some((effect, _)) = text.split_once(". Every ") {
+        text = effect;
+    }
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn tech_table(data: &Data, techs: &[&sim::TechDef]) -> String {
+    let mut html = String::from("<div class=\"table-wrap\"><table class=\"stats techs\">\n<thead><tr><th>Technology</th><th>Effect</th><th>Cost</th><th>Time</th><th>Needs</th></tr></thead>\n<tbody>\n");
+    for tech in techs {
+        let mut needs: Vec<String> = Vec::new();
+        if let Some(age) = &tech.required_age {
+            needs.push(esc(&age_name(data, age)));
+        }
+        for required in &tech.requires {
+            if let Some(other) = data.game.tech_tree.get_tech(required) {
+                needs.push(format!(
+                    "<a href=\"technologies.html#{}\">{}</a>",
+                    other.id,
+                    esc(&other.name)
+                ));
+            }
+        }
+        let _ = writeln!(
+            html,
+            "<tr><td class=\"name\"><a href=\"technologies.html#{id}\">{name}</a></td><td>{effect}</td><td>{cost}</td><td>{time}</td><td>{needs}</td></tr>",
+            id = tech.id,
+            name = esc(&tech.name),
+            effect = esc(&effect_text(tech)),
+            cost = cost(&tech.cost),
+            time = seconds(tech.research_time_ticks),
+            needs = if needs.is_empty() { "—".to_owned() } else { needs.join(", ") },
+        );
+    }
+    html.push_str("</tbody></table></div>\n");
+    html
+}
+
+/// The lines, in the order the library's card shows them, then the city
+/// buildings' upgrade lines.
+const LINES: [(&str, &str); 7] = [
+    ("military", "Military"),
+    ("civic", "Civic"),
+    ("commerce", "Commerce"),
+    ("science", "Science"),
+    ("granary", "Granary"),
+    ("lumber_mill", "Lumber Mill"),
+    ("smelter", "Smelter"),
+];
+
+fn technologies(data: &Data) -> Page {
+    let tree = &data.game.tech_tree;
+    let mut body = String::from(
+        "<p>Ages and the Library's research count for your whole empire. Prices here are before <a href=\"#science\">Science</a> discounts.</p>\n",
+    );
+
+    body.push_str("<h2 id=\"ages\">Ages</h2>\n<p>Advanced at a <a href=\"library.html\">Library</a>. Each age raises the population cap and opens the next level of every research line.</p>\n");
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Age</th><th>Cost</th><th>Time</th><th>Population cap</th></tr></thead>\n<tbody>\n");
+    let mut ages: Vec<&sim::AgeDef> = tree.ages.iter().collect();
+    ages.sort_by_key(|age| age.order);
+    for age in ages {
+        let (price, time) = if age.order == 1 {
+            ("Where everyone starts".to_owned(), "—".to_owned())
+        } else {
+            (cost(&age.cost), seconds(age.advance_time_ticks))
+        };
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\" id=\"{}\">{}</td><td>{price}</td><td>{time}</td><td>{}</td></tr>",
+            age.id,
+            esc(&age.name),
+            age.population_cap
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+
+    // The library's lines as the game shows them: a row per line, a
+    // column per level.
+    body.push_str("<h2 id=\"library\">Library research</h2>\n<p>Four lines of three levels. Each level needs the one before; the second needs the Feudal Age, the third the Castle Age.</p>\n");
+    body.push_str("<div class=\"table-wrap\"><table class=\"tech-grid\">\n<thead><tr><th>Line</th><th>I</th><th>II</th><th>III</th></tr></thead>\n<tbody>\n");
+    for (line, label) in &LINES[..4] {
+        let _ = write!(body, "<tr><th scope=\"row\" id=\"{line}\">{label}</th>");
+        for tech in line_levels(data, line) {
+            let _ = write!(
+                body,
+                "<td id=\"{id}\"><strong>{name}</strong><span class=\"effect\">{effect}</span><span class=\"price\">{cost} · {time}</span></td>",
+                id = tech.id,
+                name = esc(&tech.name),
+                effect = esc(&effect_text(tech)),
+                cost = cost(&tech.cost),
+                time = seconds(tech.research_time_ticks),
+            );
+        }
+        body.push_str("</tr>\n");
+    }
+    body.push_str("</tbody></table></div>\n");
+
+    let others: Vec<&sim::TechDef> = tree
+        .techs
+        .iter()
+        .filter(|tech| tech.line.is_none())
+        .collect();
+    if !others.is_empty() {
+        body.push_str("<h3 id=\"other\">Other library research</h3>\n");
+        for tech in &others {
+            let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
+        }
+        body.push_str(&tech_table(data, &others));
+    }
+
+    body.push_str("<h2 id=\"upgrades\">City upgrades</h2>\n<p>Each raises the boost of every granary, lumber mill or smelter you have.</p>\n");
+    for (line, label) in &LINES[4..] {
+        let building = match *line {
+            "granary" => BuildingType::Granary,
+            "lumber_mill" => BuildingType::LumberMill,
+            _ => BuildingType::Smelter,
+        };
+        let _ = writeln!(
+            body,
+            "<h3 id=\"{line}\">{label}</h3>\n<p>At the {}.</p>",
+            building_link(data, building)
+        );
+        let levels = line_levels(data, line);
+        for tech in &levels {
+            let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
+        }
+        body.push_str(&tech_table(data, &levels));
+    }
+    Page {
+        body,
+        ..Page::new(
+            "Ages and technologies",
+            "Every age and technology in Rise of Empires, with costs and effects.",
+        )
+    }
+}
+
+fn line_levels<'a>(data: &'a Data, line: &str) -> Vec<&'a sim::TechDef> {
+    let mut levels: Vec<&sim::TechDef> = data
+        .game
+        .tech_tree
+        .techs
+        .iter()
+        .filter(|tech| tech.line.as_deref() == Some(line))
+        .collect();
+    // Each level requires the one before: order by how deep that goes.
+    levels.sort_by_key(|tech| depth(data, tech));
+    levels
+}
+
+fn depth(data: &Data, tech: &sim::TechDef) -> usize {
+    tech.requires
+        .iter()
+        .filter_map(|id| data.game.tech_tree.get_tech(id))
+        .map(|before| depth(data, before) + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// Empires
+// ---------------------------------------------------------------------------
+
+fn leader_portrait(leader: &shared::LeaderDef, class: &str) -> String {
+    plain_portrait(&format!("leader_{}", leader.id.0), &leader.name, class)
+}
+
+fn empires_index(data: &Data) -> Page {
+    let mut body = String::from(
+        "<p>An empire sets the look of your buildings and citizens, your leader, and your cities' names. For now every empire plays by the same rules.</p>\n<div class=\"empire-cards\">\n",
+    );
+    for empire in &data.empires {
+        let leaders: String = empire
+            .leaders
+            .iter()
+            .map(|leader| leader_portrait(leader, "medallion"))
+            .collect();
+        let names: Vec<String> = empire.leaders.iter().map(|l| esc(&l.name)).collect();
+        let _ = writeln!(
+            body,
+            "<a class=\"empire-card\" href=\"{page}\"><span class=\"medallions\">{leaders}</span><span class=\"card-title\">{name}</span><span class=\"card-sub\">{culture} · {names}</span></a>",
+            page = empire_page(empire),
+            name = esc(&empire.name),
+            culture = culture_name(empire.culture),
+            names = names.join(", "),
+        );
+    }
+    body.push_str("</div>\n");
+
+    body.push_str("<h2 id=\"cultures\">Cultures</h2>\n<p>Empires of one culture share their buildings' and citizens' look.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Culture</th><th>Empires</th><th>Town center</th></tr></thead>\n<tbody>\n");
+    for culture in Culture::ALL {
+        let members: Vec<String> = data
+            .empires
+            .iter()
+            .filter(|e| e.culture == culture)
+            .map(|e| format!("<a href=\"{}\">{}</a>", empire_page(e), esc(&e.name)))
+            .collect();
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{}</td><td>{}</td><td>{}</td></tr>",
+            culture_name(culture),
+            members.join(", "),
+            building_portrait(BuildingType::TownCenter, culture, "", "icon wide")
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Empires",
+            "The six empires of Rise of Empires and their leaders.",
+        )
+    }
+}
+
+fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
+    let leaders: Vec<String> = empire.leaders.iter().map(|l| esc(&l.name)).collect();
+    let rows = [
+        (
+            "Culture",
+            format!(
+                "<a href=\"empires.html#cultures\">{}</a>",
+                culture_name(empire.culture)
+            ),
+        ),
+        ("Leaders", leaders.join("<br>")),
+        (
+            "Capital",
+            esc(empire.capitals.first().map_or("", String::as_str)),
+        ),
+    ];
+    let picture = building_portrait(
+        BuildingType::TownCenter,
+        empire.culture,
+        &empire.name,
+        "large",
+    );
+    let mut body = infobox(&picture, &rows);
+    let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(&empire.description));
+
+    body.push_str("<h2 id=\"leaders\">Leaders</h2>\n<div class=\"leaders-row\">\n");
+    for leader in &empire.leaders {
+        let _ = writeln!(
+            body,
+            "<figure>{}<figcaption><strong>{}</strong><span>{}</span></figcaption></figure>",
+            leader_portrait(leader, "medallion large"),
+            esc(&leader.name),
+            esc(&leader.title)
+        );
+    }
+    body.push_str("</div>\n");
+
+    body.push_str("<h2 id=\"cities\">Cities</h2>\n<p>The first city takes one of the capitals; every later one a city name, drawn at random and never repeated.</p>\n<dl class=\"counters-list\">\n");
+    let capitals: Vec<String> = empire.capitals.iter().map(|c| esc(c)).collect();
+    let cities: Vec<String> = empire.cities.iter().map(|c| esc(c)).collect();
+    let _ = writeln!(body, "<dt>Capitals</dt><dd>{}</dd>", capitals.join(", "));
+    let _ = writeln!(body, "<dt>Cities</dt><dd>{}</dd>", cities.join(", "));
+    body.push_str("</dl>\n");
+
+    let _ = writeln!(
+        body,
+        "<h2 id=\"buildings\">Buildings</h2>\n<p>{} style, shared with {}.</p>",
+        culture_name(empire.culture),
+        {
+            let others: Vec<String> = data
+                .empires
+                .iter()
+                .filter(|e| e.culture == empire.culture && e.id != empire.id)
+                .map(|e| format!("<a href=\"{}\">{}</a>", empire_page(e), esc(&e.name)))
+                .collect();
+            if others.is_empty() {
+                "no other empire".to_owned()
+            } else {
+                others.join(", ")
+            }
+        }
+    );
+    body.push_str("<div class=\"gallery-grid\">\n");
+    for building in BuildingType::ALL {
+        let name = &data.building(building).name;
+        let _ = writeln!(
+            body,
+            "<figure><a href=\"{}\">{}</a><figcaption>{}</figcaption></figure>",
+            building_page(building),
+            building_portrait(building, empire.culture, name, ""),
+            esc(name)
+        );
+    }
+    let citizen = unit_name(data, UnitType::Citizen);
+    let _ = writeln!(
+        body,
+        "<figure><a href=\"{}\">{}</a><figcaption>{}</figcaption></figure>",
+        unit_page(UnitType::Citizen),
+        unit_portrait(UnitType::Citizen, empire.culture, citizen, ""),
+        esc(citizen)
+    );
+    body.push_str("</div>\n");
+
+    let links: Vec<(String, String)> = data
+        .empires
+        .iter()
+        .map(|e| (empire_page(e), e.name.clone()))
+        .collect();
+    body.push_str(&navbox(
+        "Empires",
+        "empires.html",
+        &links,
+        &empire_page(empire),
+    ));
+    Page {
+        body,
+        ..Page::new(
+            empire.name.clone(),
+            format!(
+                "The {} in Rise of Empires: leaders, cities and buildings.",
+                empire.name
+            ),
+        )
+        .under("empires.html", "Empires")
+    }
+}

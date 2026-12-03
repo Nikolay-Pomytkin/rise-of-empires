@@ -43,9 +43,9 @@ const UNIT_RADIUS: f32 = 0.3;
 const SCAN_EVERY: u64 = 5;
 /// A unit that took on an enemy by itself gives up once the chase has drawn
 /// it this far from where it stood, in tiles.
-const LEASH: f32 = 12.0;
+pub const LEASH: f32 = 12.0;
 /// The same for a citizen, who has work to go back to.
-const CITIZEN_LEASH: f32 = 6.0;
+pub const CITIZEN_LEASH: f32 = 6.0;
 /// A chase that lost its way gives up unless it was this close to where
 /// it was making for.
 const CHASE_SLACK: f32 = 1.5;

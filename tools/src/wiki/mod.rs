@@ -1,0 +1,594 @@
+//! The website's wiki, generated from the game's own data.
+//!
+//! Stats, costs, research and empires come from the same `.roe` files and
+//! constants the sim uses, so the wiki cannot fall out of step with the
+//! game. The rules pages are written here, with their numbers taken from
+//! the code wherever the code has them.
+//!
+//! `scripts/build-site.sh` runs the `wiki` binary into `client/dist/wiki`.
+//! Pages are flat (`wiki/<page>.html`), use `../style.css` and
+//! `../wiki.css` from `site/`, and borrow portraits from the game build
+//! under `../play/assets/`.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use shared::{BuildingType, Culture, ResourceBundle, ResourceType, UnitType};
+
+mod catalogue;
+mod rules;
+
+/// Sim ticks per second: the rate every client and server runs at, and the
+/// one the data files' tick counts assume.
+pub const TICKS_PER_SECOND: u32 = 20;
+
+/// Team colour the wiki's portraits wear: player 1's default blue
+/// (`render::TEAM_RGB[0]` in the client).
+const PORTRAIT_TEAM: &str = "#5c92f0";
+
+/// The generated wiki: file name (inside `wiki/`) to page.
+pub struct Wiki {
+    pub pages: BTreeMap<String, String>,
+}
+
+impl Wiki {
+    /// Every page, from the data compiled into this build.
+    pub fn build() -> Self {
+        let data = Data::load();
+        let mut wiki = Self {
+            pages: BTreeMap::new(),
+        };
+        rules::add(&mut wiki, &data);
+        catalogue::add(&mut wiki, &data);
+        wiki
+    }
+
+    /// Write every page into `dir`, which is created if need be.
+    pub fn write_to(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        for (name, html) in &self.pages {
+            std::fs::write(dir.join(name), html)?;
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, file: &str, page: Page) {
+        let previous = self.pages.insert(file.to_owned(), page.render(file));
+        assert!(previous.is_none(), "two wiki pages are called {file}");
+    }
+}
+
+/// Everything the pages are made from.
+pub(crate) struct Data {
+    pub game: sim::GameData,
+    pub empires: Vec<shared::EmpireDef>,
+    /// What a player starts a match with.
+    pub start: Start,
+}
+
+pub(crate) struct Start {
+    pub resources: ResourceBundle,
+    pub citizens: usize,
+    pub forest: usize,
+    pub peaks: usize,
+}
+
+impl Data {
+    fn load() -> Self {
+        let empire_data = sim::load_empire_data();
+        let mut empires: Vec<shared::EmpireDef> =
+            empire_data.all_empires().into_iter().cloned().collect();
+        empires.sort_by(|a, b| a.name.cmp(&b.name));
+
+        // Start a real match to see what a player gets.
+        let setup = shared::SkirmishSetup::default();
+        let (mut runtime, layout) = sim::SimRuntime::start_skirmish(TICKS_PER_SECOND, 1, &setup);
+        runtime.step();
+        let resources = runtime
+            .get_snapshot()
+            .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == layout.player))
+            .map(|player| player.resources)
+            .expect("a new match has player 1");
+        Self {
+            game: sim::GameData::embedded(),
+            empires,
+            start: Start {
+                resources,
+                citizens: layout.citizens.len(),
+                forest: layout.forest.len(),
+                peaks: layout.stone.len(),
+            },
+        }
+    }
+
+    pub fn unit(&self, unit: UnitType) -> &sim::UnitDef {
+        self.game
+            .unit_defs
+            .for_type(unit)
+            .expect("validated game data defines every unit type")
+    }
+
+    pub fn building(&self, building: BuildingType) -> &shared::BuildingDef {
+        self.game
+            .building_defs
+            .for_type(building)
+            .expect("validated game data defines every building type")
+    }
+}
+
+/// One page before it is wrapped in the site's frame.
+pub(crate) struct Page {
+    pub title: String,
+    /// One line for search engines and link previews.
+    pub summary: String,
+    /// Where it sits: the section page above it, if any (file, title).
+    pub parent: Option<(&'static str, &'static str)>,
+    /// Shown in place of the plain title, if set (a title with a picture).
+    pub heading: Option<String>,
+    pub body: String,
+}
+
+impl Page {
+    pub fn new(title: impl Into<String>, summary: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            summary: summary.into(),
+            parent: None,
+            heading: None,
+            body: String::new(),
+        }
+    }
+
+    pub fn under(mut self, file: &'static str, title: &'static str) -> Self {
+        self.parent = Some((file, title));
+        self
+    }
+
+    fn render(&self, file: &str) -> String {
+        let mut crumbs = String::from(r#"<a href="index.html">Wiki</a>"#);
+        if let Some((parent, title)) = self.parent {
+            let _ = write!(crumbs, r#" / <a href="{parent}">{}</a>"#, esc(title));
+        }
+        let heading = self
+            .heading
+            .clone()
+            .unwrap_or_else(|| format!("<h1>{}</h1>", esc(&self.title)));
+        let crumbs = if file == "index.html" {
+            String::new()
+        } else {
+            format!(r#"<p class="crumbs">{crumbs}</p>"#)
+        };
+        let side = side_nav(file, self.parent.map(|(parent, _)| parent));
+        let title = if file == "index.html" {
+            "Rise of Empires wiki".to_owned()
+        } else {
+            format!("{} · Rise of Empires wiki", self.title)
+        };
+        format!(
+            r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{title}</title>
+    <meta name="description" content="{summary}">
+    <link rel="icon" href="../play/assets/favicon.ico">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../wiki.css">
+</head>
+<body class="wiki">
+    <header class="topbar">
+        <a class="brand" href="../" aria-label="Rise of Empires, home">
+            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <span>Rise <small>of</small> Empires</span>
+        </a>
+        <nav aria-label="Site">
+            <a href="index.html" aria-current="page">Wiki</a>
+            <a href="../#download">Download</a>
+            <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">GitHub</a>
+            <a class="nav-play" href="../play/">Play</a>
+        </nav>
+    </header>
+    <div class="wiki-layout">
+        <nav class="wiki-side" aria-label="Wiki">
+{side}        </nav>
+        <main class="wiki-main">
+            {crumbs}
+            {heading}
+{body}
+        </main>
+    </div>
+    <footer>
+        <p>Generated from the game's data files. <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Open source on GitHub</a></p>
+    </footer>
+{ROSE}
+</body>
+</html>
+"##,
+            title = esc(&title),
+            summary = esc(&self.summary),
+            body = self.body,
+        )
+    }
+}
+
+/// The wiki's sections, in the side bar and on the main page.
+pub(crate) const SECTIONS: [(&str, &str); 10] = [
+    ("economy.html", "Economy"),
+    ("combat.html", "Combat"),
+    ("victory.html", "Victory"),
+    ("maps.html", "Maps"),
+    ("units.html", "Units"),
+    ("buildings.html", "Buildings"),
+    ("technologies.html", "Ages and technologies"),
+    ("empires.html", "Empires"),
+    ("opponents.html", "Opponents"),
+    ("controls.html", "Controls"),
+];
+
+fn side_nav(file: &str, parent: Option<&str>) -> String {
+    let mut html = String::from("            <ul>\n");
+    let mut item = |href: &str, title: &str| {
+        let current = if href == file || Some(href) == parent {
+            r#" aria-current="page""#
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            html,
+            r#"                <li><a href="{href}"{current}>{}</a></li>"#,
+            esc(title)
+        );
+    };
+    item("index.html", "Main page");
+    for (href, title) in SECTIONS {
+        item(href, title);
+    }
+    html.push_str("            </ul>\n");
+    html
+}
+
+/// HTML-escape text.
+pub(crate) fn esc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Ticks as seconds: "21 s", "2.5 s", "1 min 15 s".
+pub(crate) fn seconds(ticks: u32) -> String {
+    let tenths = (ticks * 10 + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND;
+    if tenths >= 600 {
+        let whole = tenths / 10;
+        let (minutes, rest) = (whole / 60, whole % 60);
+        return if rest == 0 {
+            format!("{minutes} min")
+        } else {
+            format!("{minutes} min {rest} s")
+        };
+    }
+    if tenths.is_multiple_of(10) {
+        format!("{} s", tenths / 10)
+    } else {
+        format!("{}.{} s", tenths / 10, tenths % 10)
+    }
+}
+
+/// A tile count from the data: "7", "2.5".
+pub(crate) fn tiles(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+/// Capitalised resource name.
+pub(crate) fn resource_name(resource: ResourceType) -> &'static str {
+    match resource {
+        ResourceType::Food => "Food",
+        ResourceType::Wood => "Wood",
+        ResourceType::Stone => "Stone",
+        ResourceType::Gold => "Gold",
+        ResourceType::Knowledge => "Knowledge",
+    }
+}
+
+/// A price, each resource with its icon colour: "60 food 20 wood", or
+/// "Free".
+pub(crate) fn cost(bundle: &ResourceBundle) -> String {
+    let parts: Vec<String> = ResourceType::ALL
+        .into_iter()
+        .filter(|resource| bundle.get(*resource) > 0)
+        .map(|resource| {
+            format!(
+                r#"<span class="res res-{word}">{amount}&nbsp;{word}</span>"#,
+                word = resource.word(),
+                amount = bundle.get(resource)
+            )
+        })
+        .collect();
+    if parts.is_empty() {
+        "Free".to_owned()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// Wiki file name for a unit.
+pub(crate) fn unit_page(unit: UnitType) -> &'static str {
+    match unit {
+        UnitType::Citizen => "citizen.html",
+        UnitType::Infantry => "infantry.html",
+        UnitType::FishingBoat => "fishing-boat.html",
+        UnitType::Warship => "galley.html",
+        UnitType::Scholar => "scholar.html",
+        UnitType::Scout => "scout.html",
+        UnitType::Archer => "archer.html",
+        UnitType::Cavalry => "cavalry.html",
+        UnitType::MountedArcher => "mounted-archer.html",
+    }
+}
+
+/// Wiki file name for a building.
+pub(crate) fn building_page(building: BuildingType) -> &'static str {
+    match building {
+        BuildingType::TownCenter => "town-center.html",
+        BuildingType::Barracks => "barracks.html",
+        BuildingType::Farm => "farm.html",
+        BuildingType::LumberCamp => "lumber-camp.html",
+        BuildingType::Mine => "mine.html",
+        BuildingType::Library => "library.html",
+        BuildingType::Granary => "granary.html",
+        BuildingType::LumberMill => "lumber-mill.html",
+        BuildingType::Smelter => "smelter.html",
+        BuildingType::Dockyard => "dockyard.html",
+        BuildingType::University => "university.html",
+        BuildingType::Stable => "stable.html",
+    }
+}
+
+/// Portrait name for a unit (`client/src/render/art.rs`), and whether each
+/// culture has its own.
+pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
+    match unit {
+        UnitType::Citizen => ("citizen", true),
+        UnitType::Scholar => ("scholar", true),
+        UnitType::Infantry => ("infantry", false),
+        UnitType::FishingBoat => ("fishing_boat", false),
+        UnitType::Warship => ("warship", false),
+        UnitType::Scout => ("scout", false),
+        UnitType::Archer => ("archer", false),
+        UnitType::Cavalry => ("cavalry", false),
+        UnitType::MountedArcher => ("mounted_archer", false),
+    }
+}
+
+/// Portrait name for a building (`building_art` in the client, whose
+/// dockyard sprite names a side; its portrait does not).
+pub(crate) fn building_art(building: BuildingType) -> &'static str {
+    match building {
+        BuildingType::TownCenter => "town_center",
+        BuildingType::Barracks => "barracks",
+        BuildingType::Farm => "farm",
+        BuildingType::LumberCamp => "lumber_camp",
+        BuildingType::Mine => "mine",
+        BuildingType::Library => "library",
+        BuildingType::Granary => "granary",
+        BuildingType::LumberMill => "lumber_mill",
+        BuildingType::Smelter => "smelter",
+        BuildingType::Dockyard => "dockyard",
+        BuildingType::University => "university",
+        BuildingType::Stable => "stable",
+    }
+}
+
+/// An art name in one culture: European art has none of a suffix.
+pub(crate) fn in_culture(name: &str, culture: Culture) -> String {
+    match culture {
+        Culture::European => name.to_owned(),
+        other => format!("{name}_{}", other.key()),
+    }
+}
+
+pub(crate) fn culture_name(culture: Culture) -> &'static str {
+    match culture {
+        Culture::European => "European",
+        Culture::Mediterranean => "Mediterranean",
+        Culture::Asian => "Asian",
+    }
+}
+
+/// Where the game build keeps its portraits, from a wiki page.
+const PORTRAITS: &str = "../play/assets/sprites/portraits";
+
+/// A portrait in the team colour: the base layer, and the grey team layer
+/// tinted by multiplying, as the game draws it.
+pub(crate) fn portrait(art: &str, alt: &str, class: &str) -> String {
+    let base = format!("{PORTRAITS}/{art}_base.png");
+    let team = format!("{PORTRAITS}/{art}_team.png");
+    format!(
+        r#"<span class="portrait {class}" style="--team:{PORTRAIT_TEAM}"><img src="{base}" alt="{alt}" width="192" height="192" loading="lazy"><img class="team" src="{team}" alt="" loading="lazy"><span class="tint" style="--mask:url('{team}')"></span></span>"#,
+        alt = esc(alt),
+    )
+}
+
+/// A plain portrait (a leader's), which has no team layer.
+pub(crate) fn plain_portrait(art: &str, alt: &str, class: &str) -> String {
+    format!(
+        r#"<img class="{class}" src="{PORTRAITS}/{art}.png" alt="{alt}" width="192" height="192" loading="lazy">"#,
+        alt = esc(alt),
+    )
+}
+
+/// Every portrait file a page refers to, relative to the portraits folder.
+#[cfg(test)]
+fn portraits_used(html: &str) -> Vec<String> {
+    let marker = format!("{PORTRAITS}/");
+    html.match_indices(&marker)
+        .map(|(at, _)| {
+            let rest = &html[at + marker.len()..];
+            rest[..rest.find(['"', '\'']).unwrap_or(rest.len())].to_owned()
+        })
+        .collect()
+}
+
+/// An infobox: a picture, then label and value rows.
+pub(crate) fn infobox(picture: &str, rows: &[(&str, String)]) -> String {
+    let mut html = format!("<aside class=\"infobox\">\n{picture}\n<table>\n");
+    for (label, value) in rows {
+        if value.is_empty() {
+            continue;
+        }
+        let _ = writeln!(html, "<tr><th>{label}</th><td>{value}</td></tr>");
+    }
+    html.push_str("</table>\n</aside>\n");
+    html
+}
+
+/// A navbox at the foot of a page: every page of a kind, as links.
+pub(crate) fn navbox(title: &str, href: &str, links: &[(String, String)], current: &str) -> String {
+    let mut html = format!(
+        "<nav class=\"navbox\" aria-label=\"{0}\">\n<p class=\"navbox-title\"><a href=\"{href}\">{0}</a></p>\n<ul>\n",
+        esc(title)
+    );
+    for (file, name) in links {
+        if file == current {
+            let _ = writeln!(html, "<li><strong>{}</strong></li>", esc(name));
+        } else {
+            let _ = writeln!(html, "<li><a href=\"{file}\">{}</a></li>", esc(name));
+        }
+    }
+    html.push_str("</ul>\n</nav>\n");
+    html
+}
+
+/// The compass rose the site's header uses (`site/index.html`).
+const ROSE: &str = r##"    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <g id="rose-minor">
+                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
+                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
+            </g>
+            <g id="rose-major">
+                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
+                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
+            </g>
+            <symbol id="rose" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
+                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
+                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
+                <use href="#rose-minor" transform="rotate(45 60 60)"/>
+                <use href="#rose-minor" transform="rotate(135 60 60)"/>
+                <use href="#rose-minor" transform="rotate(225 60 60)"/>
+                <use href="#rose-minor" transform="rotate(315 60 60)"/>
+                <use href="#rose-major"/>
+                <use href="#rose-major" transform="rotate(90 60 60)"/>
+                <use href="#rose-major" transform="rotate(180 60 60)"/>
+                <use href="#rose-major" transform="rotate(270 60 60)"/>
+                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
+            </symbol>
+        </defs>
+    </svg>"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wiki() -> &'static Wiki {
+        static WIKI: std::sync::OnceLock<Wiki> = std::sync::OnceLock::new();
+        WIKI.get_or_init(Wiki::build)
+    }
+
+    fn hrefs(html: &str) -> Vec<&str> {
+        html.match_indices("href=\"")
+            .map(|(at, _)| {
+                let rest = &html[at + 6..];
+                &rest[..rest.find('"').unwrap()]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_link_inside_the_wiki_leads_to_a_page_and_anchor() {
+        let wiki = wiki();
+        for (file, html) in &wiki.pages {
+            for href in hrefs(html) {
+                if href.starts_with("http") || href.starts_with("../") || href == "#rose" {
+                    continue;
+                }
+                let (target, anchor) = href.split_once('#').unwrap_or((href, ""));
+                let target = if target.is_empty() {
+                    file.as_str()
+                } else {
+                    target
+                };
+                let page = wiki
+                    .pages
+                    .get(target)
+                    .unwrap_or_else(|| panic!("{file} links to {href}, which is no page"));
+                if !anchor.is_empty() {
+                    assert!(
+                        page.contains(&format!("id=\"{anchor}\"")),
+                        "{file} links to {href}, which has no such anchor"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_portrait_a_page_shows_is_in_the_game_build() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/assets/sprites/portraits");
+        for (file, html) in &wiki().pages {
+            for art in portraits_used(html) {
+                assert!(
+                    dir.join(&art).is_file(),
+                    "{file} shows {art}, which is missing"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_unit_building_and_empire_has_a_page() {
+        let pages = &wiki().pages;
+        for unit in UnitType::ALL {
+            assert!(pages.contains_key(unit_page(unit)), "{unit:?}");
+        }
+        for building in BuildingType::ALL {
+            assert!(pages.contains_key(building_page(building)), "{building:?}");
+        }
+        for empire in &Data::load().empires {
+            assert!(
+                pages.contains_key(&catalogue::empire_page(empire)),
+                "{}",
+                empire.name
+            );
+        }
+        for (file, _) in SECTIONS {
+            assert!(pages.contains_key(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn times_read_as_people_say_them() {
+        assert_eq!(seconds(50), "2.5 s");
+        assert_eq!(seconds(400), "20 s");
+        assert_eq!(seconds(1200), "1 min");
+        assert_eq!(seconds(1500), "1 min 15 s");
+        assert_eq!(tiles(7.0), "7");
+        assert_eq!(tiles(0.5), "0.5");
+    }
+}
