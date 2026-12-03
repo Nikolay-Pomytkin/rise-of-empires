@@ -1,12 +1,15 @@
 //! UI systems using bevy_egui
 
 mod battle;
+mod city_labels;
 mod command_card;
 mod console;
 mod debug_overlay;
 mod empire_select;
 mod empires_panel;
+mod event_log;
 mod hud_bar;
+mod idle_buttons;
 mod leader_medallion;
 mod leader_select;
 mod main_menu;
@@ -66,6 +69,15 @@ impl Plugin for UiPlugin {
                 ui_match_end.run_if(in_state(GameState::InGame)),
             )
             .init_resource::<DevConsole>()
+            .init_resource::<event_log::EventLog>()
+            // What happened since the last snapshot, for the event log.
+            .add_systems(
+                Update,
+                event_log::track_events
+                    .after(crate::session::drive_sim)
+                    .after(crate::cities::update_city_names)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
             .init_resource::<MultiplayerScreen>()
@@ -119,12 +131,15 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 (
                     ui_resources_panel,
+                    event_log::ui_event_log,
                     ui_leader_medallion,
                     ui_empires_panel,
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
+                    city_labels::ui_city_labels,
                     ui_command_card,
                     ui_minimap,
+                    idle_buttons::ui_idle_buttons,
                     ui_bar_tab,
                     ui_connection_banner,
                     ui_battle_news,

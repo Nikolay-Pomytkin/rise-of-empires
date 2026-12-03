@@ -9,9 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use shared::{
-    AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, UnitType, MAX_AI_OPPONENTS,
-};
+use shared::{AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, MAX_AI_OPPONENTS};
 use tools::simulate_skirmish;
 
 /// Split `--ai`, `--difficulty` and `--map` out of the arguments, leaving the

@@ -55,9 +55,16 @@ const COAST_BLUR: [f32; 9] = [
 ];
 /// Where each land layer shows, in coast-field values (how much of the land
 /// round a spot is land): starting to, and fully. 0.5 is the coast itself on
-/// a straight shore; 0.75 is a tile in, 0.9 two.
-const SAND_SHOWS: (f32, f32) = (0.38, 0.6);
-const GRASS_SHOWS: (f32, f32) = (0.78, 0.92);
+/// a straight shore; 0.6 is a third of a tile in, 0.66 half a tile, 0.73
+/// most of one.
+const SAND_SHOWS: (f32, f32) = (0.44, 0.56);
+const GRASS_SHOWS: (f32, f32) = (0.63, 0.69);
+/// How far the grass's edge wanders either way (coast-field units), over
+/// patches about this many tiles across, plus a finer raggedness: a strip of
+/// sand about a third to most of a tile wide that swells and narrows.
+const GRASS_WANDER: f32 = 0.06;
+const GRASS_WANDER_TILES: f32 = 5.0;
+const GRASS_RAGGED: f32 = 0.012;
 
 /// Draw-order step from one biome's copy of a layer to the next.
 const BIOME_Z: f32 = 0.002;
@@ -489,10 +496,16 @@ pub fn spawn_terrain_chunks(
                             } else {
                                 GRASS_SHOWS
                             };
+                            let wander = if layer == TerrainLayer::Grass {
+                                Vec4::new(GRASS_WANDER, GRASS_WANDER_TILES, GRASS_RAGGED, 0.0)
+                            } else {
+                                Vec4::new(0.0, 1.0, 0.0, 0.0)
+                            };
                             LookMaterial::Land(land_materials.add(super::LandMaterial {
                                 params: Vec4::new(art.terrain.tiles, map.half() as f32, from, to),
                                 ground: texture,
                                 coast: coast_image.clone(),
+                                wander,
                             }))
                         }
                     };
@@ -562,6 +575,11 @@ pub fn spawn_terrain_chunks(
                     TerrainLayer::Grass => Some(GRASS_SHOWS),
                     TerrainLayer::Water => None,
                 };
+                // As far toward the shore as the grass's edge can wander.
+                let reach = match layer {
+                    TerrainLayer::Grass => GRASS_WANDER + GRASS_RAGGED,
+                    _ => 0.0,
+                };
                 // Vertex alpha: with art, the land material cuts the coast
                 // per pixel; without, the coast is cut at the corners.
                 let coverage: Vec<f32> = corners
@@ -578,7 +596,7 @@ pub fn spawn_terrain_chunks(
                         let quad = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)]
                             .map(|(cx, cz)| corner_index(cx, cz));
                         let needed = match showing {
-                            Some((from, _)) => quad_land(x, z) > from,
+                            Some((from, _)) => quad_land(x, z) > from - reach,
                             None => (-1..=1).any(|dz| (-1..=1).any(|dx| wet(x + dx, z + dz))),
                         };
                         if needed && quad.iter().any(|&i| coverage[i] > 0.0) {
@@ -945,6 +963,14 @@ mod tests {
         assert!(SAND_SHOWS.1 < GRASS_SHOWS.0);
         let a = shows(0.49, SAND_SHOWS);
         let b = shows(0.5, SAND_SHOWS);
-        assert!(b > a && b - a < 0.1);
+        assert!(b > a && b - a < 0.2);
+        // Wandered as far toward the shore as it goes, the grass still
+        // starts inland of the waterline (0.5) and over sand, never water.
+        let lowest = GRASS_SHOWS.0 - GRASS_WANDER - GRASS_RAGGED;
+        assert!(lowest > 0.5, "{lowest}");
+        assert!(shows(lowest, SAND_SHOWS) > 0.9);
+        // And the strip stays narrow: grass is fully shown within a tile of
+        // a straight shore (where the field is about 0.75).
+        assert!(GRASS_SHOWS.1 + GRASS_WANDER + GRASS_RAGGED < 0.78);
     }
 }

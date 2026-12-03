@@ -5,6 +5,28 @@
     description: "The vast motherland breeds warriors of unmatched endurance and determination. Russian forces grow stronger in adversity, and their winters have broken countless invaders.",
     theme: "Infantry, Endurance",
     culture: European,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Moscow",
+        "Vladimir",
+        "Saint Petersburg",
+    ],
+    cities: [
+        "Novgorod",
+        "Pskov",
+        "Tver",
+        "Smolensk",
+        "Yaroslavl",
+        "Rostov",
+        "Suzdal",
+        "Ryazan",
+        "Tula",
+        "Kazan",
+        "Nizhny Novgorod",
+        "Kostroma",
+        "Arkhangelsk",
+        "Astrakhan",
+    ],
     leaders: [
         (
             id: LeaderId("ivan_the_terrible"),

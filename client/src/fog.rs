@@ -177,10 +177,12 @@ impl FogOfWar {
 
     /// Whether the player may see an entity: their own always; neutral ones
     /// (resources) once explored; other players' only while in sight.
+    /// Snapshots give resources the neutral player as their owner.
     pub fn shows(&self, viewer: PlayerId, owner: Option<PlayerId>, x: f32, z: f32) -> bool {
         match owner {
             Some(owner) if owner == viewer => true,
             None => self.at(x, z) != Knowledge::Unexplored,
+            Some(owner) if owner.is_neutral() => self.at(x, z) != Knowledge::Unexplored,
             Some(_) => self.at(x, z) == Knowledge::InSight,
         }
     }
@@ -476,6 +478,10 @@ mod tests {
         assert!(fog.shows(me, Some(me), -14.0, -14.0));
         assert!(fog.shows(me, None, 0.0, 0.0));
         assert!(!fog.shows(me, None, -14.0, -14.0));
+        // As snapshots send them: owned by the neutral player.
+        let neutral = Some(PlayerId::NEUTRAL);
+        assert!(fog.shows(me, neutral, 0.0, 0.0));
+        assert!(!fog.shows(me, neutral, -14.0, -14.0));
         assert!(!fog.shows(me, enemy, 0.0, 0.0));
         assert!(fog.shows(me, enemy, 12.0, 0.0));
 

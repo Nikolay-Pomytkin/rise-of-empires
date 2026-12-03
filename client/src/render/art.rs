@@ -804,19 +804,21 @@ mod tests {
         assert!(manifest.units["fishing_boat"]
             .animations
             .contains_key("fish"));
-        // The scout has sheets and a portrait, one look for every culture.
-        // It walks, and rows on the water like a citizen.
-        let scout = manifest.units.get("scout").expect("no scout sheets");
-        for anim in ["idle", "walk", "row"] {
+        // The scout and the soldiers have sheets and a portrait, one look
+        // for every culture. They walk, and row on the water like a citizen.
+        for name in ["scout", "infantry", "archer", "cavalry", "mounted_archer"] {
+            let sheets = manifest
+                .units
+                .get(name)
+                .unwrap_or_else(|| panic!("no {name} sheets"));
+            for anim in ["idle", "walk", "row"] {
+                assert!(sheets.animations.contains_key(anim), "{name} can't {anim}");
+            }
             assert!(
-                scout.animations.contains_key(anim),
-                "the scout can't {anim}"
+                manifest.portraits.contains_key(name),
+                "missing portrait {name}"
             );
         }
-        assert!(
-            manifest.portraits.contains_key("scout"),
-            "missing portrait scout"
-        );
         for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             assert!(
                 sheet.animations.contains_key("row"),

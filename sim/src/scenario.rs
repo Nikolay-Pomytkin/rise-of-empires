@@ -31,7 +31,7 @@ const START_FOREST: usize = 12;
 const START_MOUNTAIN: usize = 6;
 /// Tree spacing in a forest, and peak spacing in a mountain, in tiles.
 const TREE_SPACING: f32 = 1.4;
-const PEAK_SPACING: f32 = 1.9;
+const PEAK_SPACING: f32 = 2.85;
 
 /// Where the `count` trees of a forest stand around its centre: points of a
 /// jittered grid, the nearest to the centre first, so a forest of any size
@@ -148,7 +148,7 @@ fn spawn_base(
     // enough that a camp or mine beside them stands inside the city (where a
     // granary-style building helps it).
     let forest = spawn_forest(world, map, (sx - 8.0, sz - 7.0), START_FOREST, &mut rng);
-    let stone = spawn_mountain(world, map, (sx + 7.0, sz + 7.0), START_MOUNTAIN, &mut rng);
+    let stone = spawn_mountain(world, map, (sx + 8.0, sz + 8.0), START_MOUNTAIN, &mut rng);
 
     SkirmishLayout {
         player,
@@ -175,7 +175,7 @@ fn spawn_forest(
         .collect()
 }
 
-/// A mountain: `peaks` stone nodes, each two tiles across, in a cluster.
+/// A mountain: `peaks` stone nodes, each three tiles across, in a cluster.
 fn spawn_mountain(
     world: &mut World,
     map: &GameMap,
@@ -188,7 +188,7 @@ fn spawn_mountain(
         .map(|(dx, dz)| (cx + dx, cz + dz))
         // The whole peak on land.
         .filter(|&(x, z)| {
-            [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)]
+            [(-1.4, -1.4), (1.4, -1.4), (1.4, 1.4), (-1.4, 1.4)]
                 .iter()
                 .all(|(dx, dz)| map.is_land(x + dx, z + dz))
         })

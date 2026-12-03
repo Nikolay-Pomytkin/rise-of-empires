@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingDef, BuildingType, Claim, Domain, EntityId, LandRegions, Placement, PlayerId,
-    QueueKind, RallyPoint, ResourceType, Territory, UnitType,
+    QueueKind, RallyPoint, ResourceBundle, ResourceType, Territory, UnitType,
 };
 
 use crate::components::*;
@@ -363,6 +363,14 @@ pub fn construction_system(
         if def.population > 0 && !mended {
             if let Some(state) = sim_world.get_player_mut(player) {
                 state.population_cap += def.population;
+            }
+        }
+        // A workplace's first load: some of its resource, up to storage.
+        if let Some(work) = def.work.filter(|work| work.on_completion > 0) {
+            if let Some(state) = sim_world.get_player_mut(player) {
+                let mut bonus = ResourceBundle::default();
+                bonus.set(work.resource, work.on_completion);
+                state.gather(&bonus);
             }
         }
         // Builders become its workers if it has work slots; the rest go idle.

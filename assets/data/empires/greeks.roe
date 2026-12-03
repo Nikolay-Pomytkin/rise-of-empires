@@ -5,6 +5,29 @@
     description: "Birthplace of democracy and philosophy. Greek hoplites form impenetrable phalanxes, while their scholars advance technology faster than any other civilization.",
     theme: "Infantry, Philosophy",
     culture: Mediterranean,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Athens",
+        "Sparta",
+        "Thebes",
+        "Corinth",
+    ],
+    cities: [
+        "Argos",
+        "Delphi",
+        "Olympia",
+        "Megara",
+        "Eretria",
+        "Chalcis",
+        "Miletus",
+        "Ephesus",
+        "Rhodes",
+        "Syracuse",
+        "Massalia",
+        "Byzantion",
+        "Knossos",
+        "Pella",
+    ],
     leaders: [
         (
             id: LeaderId("alexander"),

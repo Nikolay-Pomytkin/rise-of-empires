@@ -247,6 +247,7 @@ mod tests {
             kind: SeatKind::Human,
             name: "Ada".to_owned(),
             empire: "Romans".to_owned(),
+            empire_id: None,
             leader: String::new(),
             culture: shared::Culture::default(),
         };

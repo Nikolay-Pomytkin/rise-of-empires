@@ -1,0 +1,378 @@
+//! What has been happening, in a light see-through list at the top left
+//! under the resources: citizens and soldiers trained or lost, buildings
+//! finished or destroyed, a workplace's first load of its resource, cities
+//! founded, research done and ages reached. Each line fades after a while.
+//!
+//! Presentation only: the client tells what happened by comparing each new
+//! snapshot with the last one it looked at, for the local player.
+
+use std::collections::{HashMap, VecDeque};
+
+use bevy::ecs::system::NonSend;
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use egui::{pos2, Color32};
+use shared::{BuildingType, EntityId, EntityType, PlayerId, WorldSnapshot};
+
+use super::theme::palette;
+use crate::cities::CityNames;
+use crate::session::SimSession;
+
+/// The most lines shown at once.
+const LINES: usize = 6;
+/// Seconds a line stays before it is gone.
+const SHOWN: f32 = 14.0;
+/// Seconds it takes to fade at the end.
+const FADE: f32 = 3.0;
+
+/// What kind of thing happened: it picks the line's colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happening {
+    Built,
+    Trained,
+    Gain,
+    Research,
+    Loss,
+}
+
+impl Happening {
+    fn color(self) -> Color32 {
+        match self {
+            Happening::Built => palette::GOLD_BRIGHT,
+            Happening::Trained => palette::PARCHMENT,
+            Happening::Gain => palette::BONUS,
+            Happening::Research => Color32::from_rgb(160, 196, 236),
+            Happening::Loss => palette::DANGER,
+        }
+    }
+}
+
+/// What the log last saw of the local player's things.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    /// Units, by id, with their type.
+    units: HashMap<EntityId, EntityType>,
+    /// Buildings, by id: their type, and whether they were finished.
+    buildings: HashMap<EntityId, (BuildingType, bool)>,
+    techs: Vec<String>,
+    age: String,
+}
+
+impl Seen {
+    /// `player`'s things in `snapshot`.
+    pub fn of(snapshot: &WorldSnapshot, player: PlayerId) -> Self {
+        let mut seen = Seen::default();
+        for entity in snapshot.entities.iter().filter(|e| e.owner == Some(player)) {
+            match entity.entity_type {
+                EntityType::Unit(_) => {
+                    seen.units.insert(entity.id, entity.entity_type);
+                }
+                EntityType::Building(building) => {
+                    seen.buildings
+                        .insert(entity.id, (building, entity.construction.is_none()));
+                }
+                EntityType::ResourceNode(_) => {}
+            }
+        }
+        if let Some(me) = snapshot.players.iter().find(|p| p.id == player) {
+            seen.techs = me.researched_techs.clone();
+            seen.age = me.current_age.0.clone();
+        }
+        seen
+    }
+}
+
+/// How to name things in the log lines.
+pub struct Names<'a> {
+    pub unit: &'a dyn Fn(shared::UnitType) -> String,
+    pub building: &'a dyn Fn(BuildingType) -> String,
+    /// A finished building's first load: (resource, amount).
+    pub first_load: &'a dyn Fn(BuildingType) -> Option<(shared::ResourceType, u32)>,
+    pub tech: &'a dyn Fn(&str) -> String,
+    pub age: &'a dyn Fn(&str) -> String,
+    pub city: &'a dyn Fn(EntityId) -> Option<String>,
+}
+
+/// What happened between `before` and `now`, in the order it is logged.
+pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happening)> {
+    let mut out = Vec::new();
+    let mut ids: Vec<&EntityId> = now.buildings.keys().collect();
+    ids.sort();
+    for id in ids {
+        let (building, finished) = now.buildings[id];
+        let was_finished = before.buildings.get(id).is_some_and(|(_, done)| *done);
+        if finished && !was_finished {
+            match (building, (names.city)(*id)) {
+                (BuildingType::TownCenter, Some(city)) => {
+                    out.push((format!("{city} founded"), Happening::Built));
+                }
+                _ => out.push((
+                    format!("{} completed", (names.building)(building)),
+                    Happening::Built,
+                )),
+            }
+            if let Some((resource, amount)) = (names.first_load)(building) {
+                out.push((
+                    format!(
+                        "{}: +{amount} {}",
+                        (names.building)(building),
+                        resource.word()
+                    ),
+                    Happening::Gain,
+                ));
+            }
+        }
+    }
+    let mut lost: Vec<(&EntityId, &(BuildingType, bool))> = before
+        .buildings
+        .iter()
+        .filter(|(id, _)| !now.buildings.contains_key(id))
+        .collect();
+    lost.sort_by_key(|(id, _)| **id);
+    for (_, (building, finished)) in lost {
+        let what = (names.building)(*building);
+        let line = if *finished {
+            format!("{what} destroyed")
+        } else {
+            format!("{what} foundation removed")
+        };
+        out.push((line, Happening::Loss));
+    }
+    let mut ids: Vec<&EntityId> = now.units.keys().collect();
+    ids.sort();
+    for id in ids {
+        if let (EntityType::Unit(unit), false) = (now.units[id], before.units.contains_key(id)) {
+            out.push((
+                format!("{} trained", (names.unit)(unit)),
+                Happening::Trained,
+            ));
+        }
+    }
+    let mut gone: Vec<(&EntityId, &EntityType)> = before
+        .units
+        .iter()
+        .filter(|(id, _)| !now.units.contains_key(id))
+        .collect();
+    gone.sort_by_key(|(id, _)| **id);
+    for (_, kind) in gone {
+        if let EntityType::Unit(unit) = kind {
+            out.push((format!("{} lost", (names.unit)(*unit)), Happening::Loss));
+        }
+    }
+    for tech in now.techs.iter().filter(|t| !before.techs.contains(t)) {
+        out.push((
+            format!("Researched {}", (names.tech)(tech)),
+            Happening::Research,
+        ));
+    }
+    if now.age != before.age && !now.age.is_empty() {
+        out.push((
+            format!("{} reached", (names.age)(&now.age)),
+            Happening::Research,
+        ));
+    }
+    out
+}
+
+/// The log: its lines, and what it last saw.
+#[derive(Resource, Default)]
+pub struct EventLog {
+    lines: VecDeque<(String, Happening, f64)>,
+    /// The match (seed), tick and things last looked at.
+    seen: Option<(u64, u64, Seen)>,
+}
+
+/// Add a line for whatever happened since the last snapshot looked at.
+pub fn track_events(
+    time: Res<Time<Real>>,
+    session: NonSend<SimSession>,
+    cities: Res<CityNames>,
+    mut log: ResMut<EventLog>,
+) {
+    let (Some(snapshot), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
+        return;
+    };
+    let now = Seen::of(snapshot, session.player);
+    let key = (session.seed, snapshot.tick);
+    let before = match &log.seen {
+        // A new match, or the same snapshot: start over or wait.
+        Some((seed, tick, _)) if *seed == key.0 && *tick == key.1 => return,
+        Some((seed, tick, before)) if *seed == key.0 && *tick < key.1 => before.clone(),
+        _ => {
+            log.lines.clear();
+            log.seen = Some((key.0, key.1, now));
+            return;
+        }
+    };
+    let unit = |unit: shared::UnitType| {
+        info.unit_def(unit)
+            .map_or_else(|| format!("{unit:?}"), |def| def.name.clone())
+    };
+    let building = |building: BuildingType| {
+        info.building_def(building)
+            .map_or_else(|| format!("{building:?}"), |def| def.name.clone())
+    };
+    let first_load = |building: BuildingType| {
+        let work = info.building_def(building)?.work?;
+        (work.on_completion > 0).then_some((work.resource, work.on_completion))
+    };
+    let tech = |id: &str| {
+        info.tech_tree()
+            .get_tech(id)
+            .map_or_else(|| id.to_owned(), |tech| tech.name.clone())
+    };
+    let age = |id: &str| {
+        info.tech_tree()
+            .get_age(id)
+            .map_or_else(|| id.to_owned(), |age| age.name.clone())
+    };
+    let city = |id: EntityId| cities.of(id).map(str::to_owned);
+    let names = Names {
+        unit: &unit,
+        building: &building,
+        first_load: &first_load,
+        tech: &tech,
+        age: &age,
+        city: &city,
+    };
+    let at = time.elapsed_secs_f64();
+    for (text, kind) in happenings(&before, &now, &names) {
+        log.lines.push_back((text, kind, at));
+    }
+    while log.lines.len() > LINES {
+        log.lines.pop_front();
+    }
+    log.seen = Some((key.0, key.1, now));
+}
+
+/// Show the log's lines under the resources, fading as they age.
+pub fn ui_event_log(mut contexts: EguiContexts, time: Res<Time<Real>>, log: Res<EventLog>) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let shown: Vec<(&String, Happening, f32)> = log
+        .lines
+        .iter()
+        .filter_map(|(text, kind, at)| {
+            let age = (now - at) as f32;
+            let alpha = ((SHOWN - age) / FADE).clamp(0.0, 1.0);
+            (alpha > 0.0).then_some((text, *kind, alpha))
+        })
+        .collect();
+    if shown.is_empty() {
+        return;
+    }
+    let top = ctx
+        .data(|data| data.get_temp::<f32>(egui::Id::new(super::resources::PANEL_BOTTOM)))
+        .unwrap_or(220.0)
+        + 8.0;
+    let strongest = shown.iter().map(|(_, _, a)| *a).fold(0.0, f32::max);
+    egui::Area::new(egui::Id::new("event_log"))
+        .order(egui::Order::Background)
+        .interactable(false)
+        .fixed_pos(pos2(10.0, top))
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_black_alpha((95.0 * strongest) as u8))
+                .corner_radius(3.0)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for (text, kind, alpha) in shown {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(text.as_str())
+                                    .size(12.5)
+                                    .color(kind.color().gamma_multiply(alpha)),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                    }
+                });
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::{ResourceType, UnitType};
+
+    fn names_for_tests<'a>() -> Names<'a> {
+        Names {
+            unit: &|unit| format!("{unit:?}"),
+            building: &|building| format!("{building:?}"),
+            first_load: &|building| {
+                (building == BuildingType::Farm).then_some((ResourceType::Food, 30))
+            },
+            tech: &|id| format!("tech {id}"),
+            age: &|id| format!("age {id}"),
+            city: &|id| (id == EntityId::new(1)).then(|| "Moscow".to_owned()),
+        }
+    }
+
+    fn seen(units: &[(u64, UnitType)], buildings: &[(u64, BuildingType, bool)]) -> Seen {
+        Seen {
+            units: units
+                .iter()
+                .map(|&(id, unit)| (EntityId::new(id), EntityType::Unit(unit)))
+                .collect(),
+            buildings: buildings
+                .iter()
+                .map(|&(id, building, done)| (EntityId::new(id), (building, done)))
+                .collect(),
+            techs: Vec::new(),
+            age: "dark".to_owned(),
+        }
+    }
+
+    #[test]
+    fn finished_buildings_trained_units_and_losses_are_logged() {
+        let names = names_for_tests();
+        let before = seen(
+            &[(10, UnitType::Citizen), (11, UnitType::Citizen)],
+            &[
+                (5, BuildingType::Farm, false),
+                (6, BuildingType::Barracks, true),
+            ],
+        );
+        let now = seen(
+            &[(10, UnitType::Citizen), (12, UnitType::Infantry)],
+            &[(5, BuildingType::Farm, true)],
+        );
+        let lines: Vec<String> = happenings(&before, &now, &names)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "Farm completed",
+                "Farm: +30 food",
+                "Barracks destroyed",
+                "Infantry trained",
+                "Citizen lost",
+            ]
+        );
+        // Nothing changed: nothing logged.
+        assert!(happenings(&now, &now, &names).is_empty());
+    }
+
+    #[test]
+    fn a_new_city_research_and_a_new_age_are_logged() {
+        let names = names_for_tests();
+        let before = seen(&[], &[(1, BuildingType::TownCenter, false)]);
+        let mut now = seen(&[], &[(1, BuildingType::TownCenter, true)]);
+        now.techs = vec!["masonry".to_owned()];
+        now.age = "feudal".to_owned();
+        let lines: Vec<(String, Happening)> = happenings(&before, &now, &names);
+        assert_eq!(
+            lines,
+            [
+                ("Moscow founded".to_owned(), Happening::Built),
+                ("Researched tech masonry".to_owned(), Happening::Research),
+                ("age feudal reached".to_owned(), Happening::Research),
+            ]
+        );
+    }
+}

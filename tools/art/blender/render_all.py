@@ -40,12 +40,12 @@ STATIC = {
     # `tree_<n>_<biome>` for the others.
     **{
         f"tree_{n}{'' if biome == 'temperate' else '_' + biome}": (
-            lambda n=n, biome=biome: flora.tree(n, biome),
+            lambda n=n, biome=biome: flora.grove(n, biome),
             (-lo, -lo, 0),
             (lo, lo, hi),
             False,
         )
-        for biome, (lo, hi) in (("temperate", (1.25, 2.8)), ("winter", (1.05, 3.0)), ("desert", (1.6, 2.8)))
+        for biome, (lo, hi) in (("temperate", (1.75, 2.8)), ("winter", (1.55, 3.0)), ("desert", (2.0, 2.8)))
         for n in range(3)
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
@@ -55,8 +55,8 @@ STATIC = {
     **{
         f"mountain_{n}{'' if biome == 'temperate' else '_' + biome}": (
             lambda n=n, biome=biome: terra.mountain(n, biome),
-            (-1.35, -1.35, 0),
-            (1.35, 1.35, 3.95),
+            (-2.05, -2.05, 0),
+            (2.05, 2.05, 5.0),
             False,
         )
         for biome in ("temperate", "winter", "desert")
@@ -263,7 +263,7 @@ PORTRAITS = {
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
     "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
-    "mountain": (lambda: terra.mountain(0), (0, 0, 1.9), 4.9, 12, False),
+    "mountain": (lambda: terra.mountain(0), (0, 0, 2.4), 6.8, 12, False),
     "fish": (models.fish, (0.05, -0.03, 0.13), 1.3, 26, False),
     "university": (models.university, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),

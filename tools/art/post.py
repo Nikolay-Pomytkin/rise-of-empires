@@ -60,7 +60,7 @@ ASSETS_CFG = {
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
     **{
-        f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.0)
+        f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.5)
         for suffix in ("", "_winter", "_desert")
         for n in range(3)
     },

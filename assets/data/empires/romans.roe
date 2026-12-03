@@ -5,6 +5,29 @@
     description: "Masters of infantry tactics and engineering. Roman legions are among the most disciplined soldiers in history, and their roads and aqueducts stand as testaments to their engineering prowess.",
     theme: "Infantry, Engineering",
     culture: Mediterranean,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Roma",
+        "Constantinopolis",
+        "Mediolanum",
+        "Ravenna",
+    ],
+    cities: [
+        "Ostia",
+        "Capua",
+        "Neapolis",
+        "Aquileia",
+        "Massilia",
+        "Lugdunum",
+        "Lutetia",
+        "Londinium",
+        "Carthago",
+        "Alexandria",
+        "Antiochia",
+        "Corduba",
+        "Tarraco",
+        "Treveri",
+    ],
     leaders: [
         (
             id: LeaderId("julius_caesar"),

@@ -5,6 +5,31 @@
     description: "Ancient civilization with unmatched technological advancement. Chinese inventions and fortifications have shaped history.",
     theme: "Tech, Defense",
     culture: Asian,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Chang'an",
+        "Luoyang",
+        "Kaifeng",
+        "Hangzhou",
+        "Nanjing",
+        "Beijing",
+    ],
+    cities: [
+        "Xianyang",
+        "Chengdu",
+        "Guangzhou",
+        "Suzhou",
+        "Yangzhou",
+        "Quanzhou",
+        "Dunhuang",
+        "Datong",
+        "Jinan",
+        "Taiyuan",
+        "Fuzhou",
+        "Wuchang",
+        "Handan",
+        "Linzi",
+    ],
     leaders: [
         (
             id: LeaderId("qin_shi_huang"),

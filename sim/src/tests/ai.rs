@@ -145,10 +145,19 @@ fn opponents_build_an_economy_and_an_army() {
             );
         }
         for entity in snapshot.entities.iter().filter(|e| e.owner == Some(id)) {
-            // Everything laid has been finished, and every citizen has work.
+            // Everything laid has been finished, and every citizen has work
+            // (one that has just finished building may still be walking to
+            // it).
             assert_eq!(entity.construction, None, "{who}: {:?}", entity.entity_type);
             if let Some(citizen) = &entity.citizen {
-                assert_eq!(citizen.activity, CitizenActivity::Working, "{who}");
+                assert!(
+                    matches!(
+                        citizen.activity,
+                        CitizenActivity::Working | CitizenActivity::ToWork
+                    ),
+                    "{who}: {:?}",
+                    citizen.activity
+                );
             }
         }
         let state = player(&snapshot, id);
@@ -465,11 +474,6 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
     let mut runtime = SimRuntime::start_skirmish(20, 3503074255122127410, &setup).0;
     let snapshot = run(&mut runtime, 12000);
     for id in (2..=8).map(PlayerId) {
-        let barracks: Vec<&EntitySnapshot> = snapshot
-            .entities
-            .iter()
-            .filter(|e| e.owner == Some(id) && e.entity_type == BARRACKS)
-            .collect();
         // A player knocked out early has nothing left, and one may have
         // lost its barracks in battle or taken a rival's: what matters is
         // that it had one, so trained soldiers (some may have fallen since).

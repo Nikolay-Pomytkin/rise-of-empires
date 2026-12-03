@@ -31,6 +31,7 @@ pub fn ui_selection_panel(
     art: Option<Res<ArtAssets>>,
     cultures: Res<crate::game_state::PlayerCultures>,
     settings: Res<crate::settings::Settings>,
+    cities: Res<crate::cities::CityNames>,
 ) {
     let selected: Vec<EntitySnapshot> = session
         .current
@@ -60,6 +61,11 @@ pub fn ui_selection_panel(
 
     let city = match selected.as_slice() {
         [one] => city_summary(&session, one),
+        _ => None,
+    };
+    // A town center goes by its city's name.
+    let city_name = match selected.as_slice() {
+        [one] => cities.of(one.id).map(str::to_owned),
         _ => None,
     };
     let me = selection.active_player;
@@ -107,6 +113,7 @@ pub fn ui_selection_panel(
                 &tech_name,
                 Lines {
                     city: city.as_deref(),
+                    city_name: city_name.as_deref(),
                     stats: stats.as_deref(),
                     fight: fight.as_deref(),
                     rival: rival(one).as_deref(),
@@ -149,8 +156,10 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
 
 /// Lines under a single selection's name, where they apply.
 struct Lines<'a> {
-    /// A town center's city.
+    /// A town center's city: its farms and improvements.
     city: Option<&'a str>,
+    /// A town center's city: its name, which titles the panel.
+    city_name: Option<&'a str>,
     /// Attack, armour and range.
     stats: Option<&'a str>,
     /// Fighting, or settling in after capture.
@@ -175,15 +184,22 @@ fn single(
     let painter = ui.painter();
     let left = frame.right() + 14.0;
     let text_width = rect.right() - left;
-    let name = kind_label(entity.entity_type);
-    let galley = theme::display_galley(ui, name, 16.0, 1.0, palette::GOLD_BRIGHT);
+    let kind = kind_label(entity.entity_type);
+    let galley = theme::display_galley(
+        ui,
+        lines.city_name.unwrap_or(kind),
+        16.0,
+        1.0,
+        palette::GOLD_BRIGHT,
+    );
     painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
+    let id = match lines.city_name {
+        Some(_) => format!("{kind} · #{}", entity.id.0),
+        None => format!("#{}", entity.id.0),
+    };
     let (tag, tag_colour) = match lines.rival {
-        Some(owner) => (
-            format!("{owner}'s · #{}", entity.id.0),
-            theme::team_color(entity.owner),
-        ),
-        None => (format!("#{}", entity.id.0), palette::PARCHMENT_DIM),
+        Some(owner) => (format!("{owner}'s · {id}"), theme::team_color(entity.owner)),
+        None => (id, palette::PARCHMENT_DIM),
     };
     painter.text(
         pos2(left, frame.top() + 24.0),
