@@ -1,8 +1,9 @@
 name: Release
 
 # Push a tag like v0.2.0 (see scripts/release.sh) to build the desktop apps
-# and publish them as a GitHub Release. The website's download buttons point
-# at the latest release's files, so their names must stay stable.
+# (Windows, macOS, Linux) and publish them as a GitHub Release. The website's
+# download buttons point at the latest release's files, so their names must
+# stay stable.
 #
 # Run it by hand (Actions → Release → Run workflow) to build the packages
 # without publishing; they are attached to the run as artifacts.
@@ -24,7 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.read.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read the workspace version
         id: read
@@ -41,13 +42,13 @@ jobs:
     needs: version
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -68,7 +69,7 @@ jobs:
           Copy-Item client/assets -Destination "$dir/assets" -Recurse
           Compress-Archive -Path $dir -DestinationPath dist/RiseOfEmpires-windows-x64.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/RiseOfEmpires-windows-x64.zip
@@ -76,11 +77,15 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-14
+    # The newest macOS image (Apple silicon), as `windows-latest` is for
+    # Windows. A numbered image is withdrawn after a couple of years, and a
+    # job that asks for one that is gone fails before it starts: `macos-14`
+    # did, in November 2026.
+    runs-on: macos-latest
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -88,7 +93,7 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -108,18 +113,86 @@ jobs:
       - name: Package
         run: bash scripts/package-macos.sh target/client-universal "${{ needs.version.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/RiseOfEmpires-macos-universal.zip
           if-no-files-found: error
 
+  linux:
+    needs: version
+    strategy:
+      # One architecture failing still shows whether the other builds.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          # Arm runners have no `-latest` label: move this on when it is
+          # withdrawn.
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Built inside Ubuntu 22.04 whatever the runner is. A program needs a C
+    # library at least as new as the one it was built against, and 22.04's
+    # (glibc 2.35) is old enough for Ubuntu 22.04, Debian 12, Fedora 36 and
+    # everything newer.
+    container: ubuntu:22.04
+    steps:
+      # The container starts bare: a compiler, what the actions below need
+      # (git, curl, zstd for the cache), and the libraries the game is built
+      # against, the same ones CI installs.
+      - name: Install build tools and libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            curl \
+            git \
+            pkg-config \
+            zstd \
+            libasound2-dev \
+            libudev-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev
+
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-linux-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-linux-${{ matrix.arch }}-
+
+      - name: Build
+        run: cargo build -p client --profile native-release
+
+      - name: Package
+        run: bash scripts/package-linux.sh target/native-release/client dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [version, windows, macos]
+    needs: [version, windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -128,7 +201,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz \
             --repo "$GITHUB_REPOSITORY" \
             --title "Rise of Empires $GITHUB_REF_NAME" \
             --generate-notes

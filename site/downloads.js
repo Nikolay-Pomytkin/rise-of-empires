@@ -7,26 +7,42 @@
 
 (() => {
     const REPO = 'Nikolay-Pomytkin/rise-of-empires';
+    // Each file's link on the page is marked `data-download="<key>"`.
     const FILES = {
         windows: 'RiseOfEmpires-windows-x64.zip',
         macos: 'RiseOfEmpires-macos-universal.zip',
+        linux: 'RiseOfEmpires-linux-x64.tar.gz',
+        // A second Linux build, offered as a link in the Linux card's hint.
+        'linux-arm64': 'RiseOfEmpires-linux-arm64.tar.gz',
     };
-    const NAMES = { windows: 'Windows', macos: 'macOS' };
+    // The platforms with a card and a button of their own.
+    const NAMES = { windows: 'Windows', macos: 'macOS', linux: 'Linux' };
 
     function detectPlatform() {
         const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
         const agent = navigator.userAgent || '';
-        // Phones and tablets can't run the desktop builds.
-        if (/Android|iPhone|iPad|iPod/i.test(agent) || (navigator.maxTouchPoints > 1 && /Mac/i.test(platform))) {
+        // Phones, tablets and Chromebooks can't run the desktop builds.
+        if (/Android|iPhone|iPad|iPod|CrOS/i.test(agent) || (navigator.maxTouchPoints > 1 && /Mac/i.test(platform))) {
             return null;
         }
         if (/Win/i.test(platform) || /Windows/i.test(agent)) return 'windows';
         if (/Mac/i.test(platform) || /Mac OS X/i.test(agent)) return 'macos';
+        if (/Linux/i.test(platform) || /Linux/i.test(agent)) return 'linux';
         return null;
     }
 
     function megabytes(bytes) {
         return `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
+    }
+
+    // '.zip' or '.tar.gz': everything from the name's first dot.
+    function extension(file) {
+        return file.slice(file.indexOf('.'));
+    }
+
+    function switchOff(link) {
+        link.setAttribute('aria-disabled', 'true');
+        link.removeAttribute('href');
     }
 
     const platform = detectPlatform();
@@ -39,14 +55,16 @@
     function noReleaseYet() {
         document.getElementById('download-status').textContent =
             'The first desktop release is on its way. Until then, play in the browser: same game, nothing to install.';
-        document.getElementById('release-line').textContent = 'Play now in your browser · Windows and macOS coming soon';
+        document.getElementById('release-line').textContent =
+            'Play now in your browser · Windows, macOS and Linux coming soon';
         heroButton.textContent = 'Desktop downloads';
         for (const key of Object.keys(FILES)) {
-            const button = document.querySelector(`[data-download="${key}"]`);
-            button.setAttribute('aria-disabled', 'true');
-            button.removeAttribute('href');
-            button.textContent = `${NAMES[key]}: coming soon`;
-            document.querySelector(`[data-meta="${key}"]`).textContent = '';
+            const link = document.querySelector(`[data-download="${key}"]`);
+            switchOff(link);
+            // A link inside a sentence keeps its words.
+            if (NAMES[key]) link.textContent = `${NAMES[key]}: coming soon`;
+            const meta = document.querySelector(`[data-meta="${key}"]`);
+            if (meta) meta.textContent = '';
         }
     }
 
@@ -63,19 +81,23 @@
         .then((release) => {
             if (!release) return;
             const version = release.tag_name || release.name || '';
-            document.getElementById('release-line').textContent = `${version} · Windows · macOS · Browser`;
+            const assets = release.assets || [];
+            // Only the platforms this release was built for.
+            const built = Object.keys(NAMES)
+                .filter((key) => assets.some((a) => a.name === FILES[key]))
+                .map((key) => NAMES[key]);
+            document.getElementById('release-line').textContent = [version, ...built, 'Browser'].join(' · ');
             for (const [key, file] of Object.entries(FILES)) {
-                const asset = (release.assets || []).find((a) => a.name === file);
-                const button = document.querySelector(`[data-download="${key}"]`);
+                const asset = assets.find((a) => a.name === file);
+                const link = document.querySelector(`[data-download="${key}"]`);
                 const meta = document.querySelector(`[data-meta="${key}"]`);
                 if (!asset) {
-                    button.setAttribute('aria-disabled', 'true');
-                    button.removeAttribute('href');
-                    meta.textContent = `Not in ${version}`;
+                    switchOff(link);
+                    if (meta) meta.textContent = `Not in ${version}`;
                     continue;
                 }
-                button.href = asset.browser_download_url;
-                meta.textContent = `${version} · ${megabytes(asset.size)} · .zip`;
+                link.href = asset.browser_download_url;
+                if (meta) meta.textContent = `${version} · ${megabytes(asset.size)} · ${extension(file)}`;
             }
         })
         // Offline or rate-limited: keep the static links.
