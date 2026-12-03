@@ -383,14 +383,23 @@ pub fn exploration_system(
     game_data: Res<GameData>,
     mut exploration: ResMut<Exploration>,
     moved: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>), Changed<SimPosition>>,
+    everyone: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>)>,
 ) {
-    if exploration.half != map.0.half() {
+    // A map of another size: start over, and look again from everything
+    // there is, moved or not.
+    let fresh = exploration.half != map.0.half();
+    if fresh {
         *exploration = Exploration::new(map.0.half());
     }
-    if territory.is_changed() {
+    if fresh || territory.is_changed() {
         exploration.see_territory(&territory.0);
     }
-    for (owner, pos, unit, building) in moved.iter() {
+    let lookers: Vec<_> = if fresh {
+        everyone.iter().collect()
+    } else {
+        moved.iter().collect()
+    };
+    for (owner, pos, unit, building) in lookers {
         let sight = match (unit, building) {
             (Some(unit), _) => game_data
                 .unit_defs
@@ -441,6 +450,43 @@ struct Plan {
     steps: u32,
 }
 
+/// The planner's working space, kept from one plan to the next so that a
+/// plan doesn't allocate a map's worth of memory (a megabyte on the big
+/// map). Only scratch: no plan depends on what was in it before.
+#[derive(Default)]
+pub struct PlanScratch {
+    /// The tile each reached tile was reached from, valid where `stamp`
+    /// holds this plan's mark.
+    from: Vec<u32>,
+    stamp: Vec<u32>,
+    mark: u32,
+    /// Tiles in the order reached, with how many steps away.
+    reached: Vec<(u32, u32)>,
+}
+
+impl PlanScratch {
+    /// Ready for a plan over `tiles` tiles, with nothing reached yet.
+    fn begin(&mut self, tiles: usize) {
+        if self.stamp.len() != tiles || self.mark == u32::MAX {
+            self.from = vec![0; tiles];
+            self.stamp = vec![0; tiles];
+            self.mark = 0;
+        }
+        self.mark += 1;
+        self.reached.clear();
+    }
+
+    fn reached(&self, index: usize) -> bool {
+        self.stamp[index] == self.mark
+    }
+
+    fn reach(&mut self, index: usize, from: usize, steps: u32) {
+        self.stamp[index] = self.mark;
+        self.from[index] = from as u32;
+        self.reached.push((index as u32, steps));
+    }
+}
+
 /// Choose where a scout standing on `start` goes to look next, and the way
 /// there.
 ///
@@ -453,6 +499,7 @@ struct Plan {
 /// not made for. `None` if there is no such tile.
 #[allow(clippy::too_many_arguments)]
 fn plan(
+    scratch: &mut PlanScratch,
     map: &GameMap,
     solid: &[u64],
     seen: &Seen,
@@ -466,21 +513,19 @@ fn plan(
         return None;
     }
     let near = seen.near_unseen(reach);
-    // The tile each reached tile was reached from, the start from itself.
-    const UNREACHED: u32 = u32::MAX;
-    let mut from = vec![UNREACHED; seen.side * seen.side];
+    // The tile each reached tile was reached from (the start from itself),
+    // and the tiles in the order reached, with how many steps away: nearest
+    // first, ties in a fixed order.
+    scratch.begin(seen.side * seen.side);
     let first = seen.index(start);
-    from[first] = first as u32;
-    // Tiles in the order reached, with how many steps away: nearest first,
-    // ties in a fixed order.
-    let mut reached = vec![(first as u32, 0u32)];
+    scratch.reach(first, first, 0);
     let mut next = 0;
     // How far away the nearest tile with anything new in view is.
     let mut nearest: Option<u32> = None;
     // The best view so far: (what it shows, steps to it, tile).
     let mut best: Option<(u32, u32, usize)> = None;
-    while next < reached.len() {
-        let (index, steps) = reached[next];
+    while next < scratch.reached.len() {
+        let (index, steps) = scratch.reached[next];
         let index = index as usize;
         next += 1;
         if nearest.is_some_and(|nearest| steps > nearest + LOOK_FURTHER) {
@@ -510,21 +555,20 @@ fn plan(
                 continue;
             }
             let there = seen.index(beside);
-            if from[there] != UNREACHED
+            if scratch.reached(there)
                 || bit(solid, there)
                 || !domain.allows(map, beside.0 as f32, beside.1 as f32)
             {
                 continue;
             }
-            from[there] = index as u32;
-            reached.push((there as u32, steps + 1));
+            scratch.reach(there, index, steps + 1);
         }
     }
     let (_, steps, goal) = best?;
     // The way there, start first.
     let mut way = vec![goal];
     while let Some(&at) = way.last() {
-        let before = from[at] as usize;
+        let before = scratch.from[at] as usize;
         if before == at {
             break;
         }
@@ -568,6 +612,7 @@ pub fn explore_system(
     exploration: Res<Exploration>,
     game_data: Res<GameData>,
     mut scouts: Scouts,
+    mut scratch: Local<PlanScratch>,
 ) {
     let sight_of = |unit: &Unit| {
         game_data
@@ -631,8 +676,9 @@ pub fn explore_system(
         let solid = solid.get_or_insert_with(|| solid_tiles(&obstacles, map.0.half()));
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let start = tile_of(pos.x, pos.z);
-        let look = |claimed: &[((i32, i32), f32)]| {
+        let mut look = |claimed: &[((i32, i32), f32)]| {
             plan(
+                &mut scratch,
                 &map.0,
                 solid,
                 seen,
@@ -822,8 +868,18 @@ mod tests {
         let mut seen = Seen::new(60);
         seen.see(home.0 as f32, home.1 as f32, 12.0);
         let none = BTreeSet::new();
-        let found = plan(&map, &solid, &seen, home, Domain::Land, 11.0, &[], &none)
-            .expect("somewhere to go");
+        let found = plan(
+            &mut PlanScratch::default(),
+            &map,
+            &solid,
+            &seen,
+            home,
+            Domain::Land,
+            11.0,
+            &[],
+            &none,
+        )
+        .expect("somewhere to go");
         // Two tiles on, a look would reach past the 12 already seen. It
         // goes farther than that, for a wider view, but not far.
         assert!(seen.reveals(found.goal, 11.0, &[]));
@@ -833,13 +889,33 @@ mod tests {
         assert!(seen.gain(found.goal, 11.0, &[]) > 4 * seen.gain(two_on, 11.0, &[]));
         assert!(found.steps as usize <= LEG && found.leg == found.goal);
         // The same question has the same answer.
-        let again = plan(&map, &solid, &seen, home, Domain::Land, 11.0, &[], &none);
+        let again = plan(
+            &mut PlanScratch::default(),
+            &map,
+            &solid,
+            &seen,
+            home,
+            Domain::Land,
+            11.0,
+            &[],
+            &none,
+        );
         assert_eq!(again, Some(found));
 
         // With everything seen there is nowhere to go.
         seen.see(0.0, 0.0, 200.0);
         assert_eq!(
-            plan(&map, &solid, &seen, home, Domain::Land, 11.0, &[], &none),
+            plan(
+                &mut PlanScratch::default(),
+                &map,
+                &solid,
+                &seen,
+                home,
+                Domain::Land,
+                11.0,
+                &[],
+                &none
+            ),
             None
         );
     }
@@ -866,18 +942,69 @@ mod tests {
             }
         }
         let none = BTreeSet::new();
-        let found = plan(&map, &solid, &seen, home, Domain::Land, 5.0, &[], &none)
-            .expect("the patch can be reached");
+        let found = plan(
+            &mut PlanScratch::default(),
+            &map,
+            &solid,
+            &seen,
+            home,
+            Domain::Land,
+            5.0,
+            &[],
+            &none,
+        )
+        .expect("the patch can be reached");
         assert!(found.steps as usize > LEG, "{found:?}");
         assert_ne!(found.leg, found.goal);
         let walked = (found.leg.0 - home.0).abs() + (found.leg.1 - home.1).abs();
         assert!(walked as usize <= LEG, "{found:?}");
         assert!(map.is_land(found.leg.0 as f32, found.leg.1 as f32));
 
+        // The planner's buffers, kept from plan to plan, change nothing:
+        // the same plans as with fresh ones, whatever came before.
+        let mut kept = PlanScratch::default();
+        for _ in 0..3 {
+            for start in [home, found.leg, (home.0 + 3, home.1 - 2)] {
+                let fresh = plan(
+                    &mut PlanScratch::default(),
+                    &map,
+                    &solid,
+                    &seen,
+                    start,
+                    Domain::Land,
+                    5.0,
+                    &[],
+                    &none,
+                );
+                let again = plan(
+                    &mut kept,
+                    &map,
+                    &solid,
+                    &seen,
+                    start,
+                    Domain::Land,
+                    5.0,
+                    &[],
+                    &none,
+                );
+                assert_eq!(fresh, again, "{start:?}");
+            }
+        }
+
         // Not from a cell the scout has given up standing in.
         let skipped = BTreeSet::from([seen.cell_of(found.goal)]);
-        let elsewhere = plan(&map, &solid, &seen, home, Domain::Land, 5.0, &[], &skipped)
-            .expect("another place to stand");
+        let elsewhere = plan(
+            &mut PlanScratch::default(),
+            &map,
+            &solid,
+            &seen,
+            home,
+            Domain::Land,
+            5.0,
+            &[],
+            &skipped,
+        )
+        .expect("another place to stand");
         assert_ne!(seen.cell_of(elsewhere.goal), seen.cell_of(found.goal));
     }
 
@@ -888,7 +1015,18 @@ mod tests {
         seen.see(home.0 as f32, home.1 as f32, 4.0);
         let none = BTreeSet::new();
         let open = vec![0u64; (121usize * 121).div_ceil(64)];
-        assert!(plan(&map, &open, &seen, home, Domain::Land, 3.0, &[], &none).is_some());
+        assert!(plan(
+            &mut PlanScratch::default(),
+            &map,
+            &open,
+            &seen,
+            home,
+            Domain::Land,
+            3.0,
+            &[],
+            &none
+        )
+        .is_some());
         // Wall the scout in: every tile around it is solid.
         let mut walled = open.clone();
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -896,13 +1034,34 @@ mod tests {
             walled[index / 64] |= 1 << (index % 64);
         }
         assert_eq!(
-            plan(&map, &walled, &seen, home, Domain::Land, 3.0, &[], &none),
+            plan(
+                &mut PlanScratch::default(),
+                &map,
+                &walled,
+                &seen,
+                home,
+                Domain::Land,
+                3.0,
+                &[],
+                &none
+            ),
             None
         );
         // One gap, and the way out is through it.
         let gap = seen.index((home.0, home.1 - 1));
         walled[gap / 64] &= !(1 << (gap % 64));
-        let around = plan(&map, &walled, &seen, home, Domain::Land, 3.0, &[], &none).unwrap();
+        let around = plan(
+            &mut PlanScratch::default(),
+            &map,
+            &walled,
+            &seen,
+            home,
+            Domain::Land,
+            3.0,
+            &[],
+            &none,
+        )
+        .unwrap();
         // Any way out starts through the gap, so nowhere above it is as
         // near as it looks.
         assert!(around.goal.1 < home.1 || around.steps >= 3, "{around:?}");
@@ -917,6 +1076,7 @@ mod tests {
             }
         }
         if let Some(found) = plan(
+            &mut PlanScratch::default(),
             &map,
             &open,
             &all_land_seen,
@@ -929,6 +1089,7 @@ mod tests {
             assert!(map.is_land(found.goal.0 as f32, found.goal.1 as f32));
         }
         let rowing = plan(
+            &mut PlanScratch::default(),
             &map,
             &open,
             &all_land_seen,
