@@ -19,7 +19,7 @@ rise/
 ├── sim/        # Deterministic simulation and SimRuntime
 ├── protocol/   # Multiplayer wire protocol (the server is a separate repo)
 ├── client/     # Bevy 0.17 client (native and WASM)
-├── tools/      # headless_sim and replay_runner
+├── tools/      # headless_sim, replay_runner and the website's wiki
 ├── assets/     # Game data (.roe) and replay fixtures
 └── docs/       # Packaging notes and the retired Pixi plan
 ```
@@ -62,7 +62,9 @@ trunk serve
 bash scripts/build-site.sh
 ```
 
-This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, and the web game at `/play/`. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons.
+This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, the web game at `/play/`, and the wiki at `/wiki/`. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons.
+
+The wiki is generated from the game's data files and constants (`tools/src/wiki/`), so its numbers can't drift from the game. To write it on its own: `cargo run -p tools --bin wiki -- <dir>`. Its pages borrow portraits from the game build (`../play/assets/`) and styles from `site/style.css` and `site/wiki.css`.
 
 ### Desktop releases (Windows, macOS, Linux)
 
