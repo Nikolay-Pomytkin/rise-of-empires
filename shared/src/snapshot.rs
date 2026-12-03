@@ -118,6 +118,9 @@ pub struct EntitySnapshot {
     /// not drawn on the map.
     #[serde(default)]
     pub inside: Option<EntityId>,
+    /// A scout exploring by itself (`GameCommand::Explore`).
+    #[serde(default)]
+    pub exploring: bool,
 }
 
 /// Snapshot of a player's state
@@ -268,6 +271,7 @@ impl WorldSnapshot {
                 h.u8(fishing.casting as u8);
             });
             h.option(entity.inside, |h, building| h.u64(building.0));
+            h.bool(entity.exploring);
         }
 
         h.len(self.players.len());

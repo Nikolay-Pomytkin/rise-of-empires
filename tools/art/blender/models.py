@@ -921,6 +921,67 @@ class Scholar(ToyCitizen):
             self._reach(side, self._body_point(grip))
 
 
+class Scout(Citizen):
+    """A scout, on the citizen's rig, dressed for the road: a hooded cape in
+    the team colour over a green jerkin, a bedroll across the back and a
+    spyglass at the belt. Citizens wear hats and team-coloured tunics; the
+    hood, the cape and the plain jerkin tell a scout from them at a glance.
+    It rows like a citizen and carries no tool."""
+
+    def __init__(self, culture="european"):
+        self.jerkin = paint("scout_jerkin", (0.34, 0.42, 0.25), (0.2, 0.27, 0.14), scale=8)
+        super().__init__(culture)
+
+    def _torso(self, m):
+        b, trim, jerkin, team = self.body, self.trim, self.jerkin, m["team"]
+        cylinder(0.14, 0.15, (0, 0, 0.675), jerkin, verts=20, radius_top=0.12, parent=b)  # skirt of the jerkin
+        cylinder(0.122, 0.34, (0, 0, 0.91), jerkin, verts=20, radius_top=0.112, parent=b)  # jerkin
+        sphere(0.118, (0, 0, 1.055), jerkin, scale=(0.82, 1.42, 0.42), parent=b)  # shoulders
+        cylinder(0.034, 0.08, (0, 0, 1.14), m["skin"], verts=12, parent=b)  # neck
+        ring(0.14, 0.011, (0, 0, 0.606), trim, parent=b)  # hem band
+        cylinder(0.126, 0.04, (0, 0, 0.8), m["leather"], verts=20, parent=b)  # belt
+        box((0.012, 0.05, 0.044), (0.126, 0.0, 0.8), m["gold"], parent=b)  # buckle
+        box((0.014, 0.024, 0.022), (0.128, 0.0, 0.8), m["leather"], parent=b)
+        # Lacing down the front of the jerkin.
+        for z in (0.87, 0.92, 0.97, 1.02):
+            box((0.01, 0.036, 0.009), (0.122 - (z - 0.74) * 0.03, 0.0, z), m["leather"], parent=b)
+        # A brass spyglass through the belt on the left hip.
+        glass = empty("spyglass", (0.04, 0.138, 0.79), parent=b)
+        glass.rotation_euler = (0, math.radians(62), 0)
+        cylinder(0.016, 0.11, (0, 0, 0), m["gold"], verts=10, radius_top=0.012, parent=glass)
+        cylinder(0.018, 0.015, (0, 0, -0.058), m["leather"], verts=10, parent=glass)
+        cylinder(0.014, 0.015, (0, 0, 0.058), m["leather"], verts=10, parent=glass)
+        # The cape: a mantle over the shoulders, pinned at the throat, and a
+        # length of it down the back to the hips.
+        sphere(0.128, (-0.012, 0, 1.068), team, scale=(0.9, 1.5, 0.45), parent=b)
+        sphere(0.14, (-0.086, 0, 0.9), team, scale=(0.36, 1.05, 1.3), parent=b)
+        sphere(0.1, (-0.102, 0, 0.735), team, scale=(0.3, 1.14, 0.7), parent=b)  # its hem, flaring a little
+        sphere(0.019, (0.097, 0.0, 1.088), m["gold"], parent=b)  # clasp
+        # A bedroll across the back, over the cape, on two straps.
+        cylinder(0.04, 0.25, (-0.152, 0, 0.985), m["sack"], verts=12, rot=(math.pi / 2, 0, 0), parent=b)
+        for y in (-0.075, 0.075):
+            ring(0.042, 0.006, (-0.152, y, 0.985), m["leather"], rot=(math.pi / 2, 0, 0), parent=b, segments=12)
+
+    def _hat(self, m):
+        # The hood, up, and running to a point behind. It sits well back,
+        # like a cowl, so the face and the fringe show from the game's high
+        # camera.
+        b, team = self.body, m["team"]
+        H, R = self._hz, (lambda r: r * self._HAT)
+        sphere(0.106, (-0.066, 0, self.HEAD + 0.018), team, scale=(1.0, 1.04, 1.06), parent=b)
+        # Its rim, behind the ears and under the chin.
+        ring(0.102, 0.011, (-0.012, 0, self.HEAD - 0.006), team, rot=(0, math.pi / 2, 0), parent=b)
+        cylinder(R(0.075), R(0.2), (R(-0.17), 0, H(1.11)), team, verts=10, radius_top=R(0.012), rot=(0, math.radians(-112), 0), parent=b)
+        sphere(0.07, (-0.04, 0, 1.122), team, scale=(1.0, 1.25, 0.5), parent=b)  # where it meets the mantle
+
+    def _arms(self, m):
+        # Sleeves of the jerkin, not the team colour.
+        super()._arms({**m, "team": self.jerkin})
+
+    def _tool(self, m):
+        self.tool = []
+
+
 # Buildings -------------------------------------------------------------------
 #
 # Building detail helpers. The camera looks from the -X/-Y side, so wall

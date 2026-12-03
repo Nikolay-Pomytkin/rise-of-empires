@@ -111,6 +111,12 @@ impl Obstacles {
     pub fn building_at(&self, cell: Cell) -> Option<EntityId> {
         self.cells.get(&cell).copied()
     }
+
+    /// Everything that blocks, in id order: (id, x, z, half the side of
+    /// its solid square).
+    pub fn solids(&self) -> &[(EntityId, f32, f32, f32)] {
+        &self.buildings
+    }
 }
 
 /// Who is walking, for deciding what blocks them.

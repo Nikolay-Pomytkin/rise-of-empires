@@ -406,6 +406,9 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
     if entity.inside.is_some() {
         return Some("Studying · knowledge".to_owned());
     }
+    if entity.exploring {
+        return Some("Exploring".to_owned());
+    }
     let citizen = entity.citizen.as_ref()?;
     Some(
         match citizen.activity {
@@ -445,6 +448,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::FishingBoat) => "Fishing Boat",
         EntityType::Unit(UnitType::Warship) => "Galley",
         EntityType::Unit(UnitType::Scholar) => "Scholar",
+        EntityType::Unit(UnitType::Scout) => "Scout",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
@@ -485,6 +489,7 @@ mod tests {
             workplace: None,
             fishing: None,
             inside: None,
+            exploring: false,
         }
     }
 

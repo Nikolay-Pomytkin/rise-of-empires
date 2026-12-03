@@ -164,6 +164,19 @@
                 "sail": (frames: 8, fps: 8.0),
             },
         ),
+        "scout": (
+            sheet: "sprites/units/scout_{anim}_{layer}.png",
+            silhouette: true,
+            frame: (242, 210),
+            anchor: (121.00, 61.00),
+            footprint: 92.3,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 6.0),
+                "row": (frames: 8, fps: 10.0),
+                "walk": (frames: 8, fps: 12.0),
+            },
+        ),
     },
     terrain: (
         layers: {
@@ -223,6 +236,7 @@
         "scholar": "sprites/portraits/scholar_{layer}.png",
         "scholar_asian": "sprites/portraits/scholar_asian_{layer}.png",
         "scholar_mediterranean": "sprites/portraits/scholar_mediterranean_{layer}.png",
+        "scout": "sprites/portraits/scout_{layer}.png",
         "smelter": "sprites/portraits/smelter_{layer}.png",
         "smelter_asian": "sprites/portraits/smelter_asian_{layer}.png",
         "smelter_mediterranean": "sprites/portraits/smelter_mediterranean_{layer}.png",

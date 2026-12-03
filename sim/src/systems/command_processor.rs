@@ -84,7 +84,12 @@ pub fn process_commands(
     mut units: Units,
     mut buildings: Buildings,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
-    (domains, mut fishers, inside): (Query<&Mobility>, Query<&mut Fisher>, Query<&Inside>),
+    (domains, mut fishers, inside, mut explorers): (
+        Query<&Mobility>,
+        Query<&mut Fisher>,
+        Query<&Inside>,
+        Query<&mut Explorer>,
+    ),
 ) {
     // Advance tick
     tick_scheduler.advance();
@@ -161,6 +166,9 @@ pub fn process_commands(
                         if let Ok(mut fisher) = fishers.get_mut(entity) {
                             fisher.stop();
                         }
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
+                        }
                         let (sx, sz) = spot_of.get(&entity).copied().unwrap_or((x, z));
                         commands.entity(entity).insert(MoveTarget::new(sx, sz));
                     },
@@ -179,6 +187,9 @@ pub fn process_commands(
                         }
                         if let Ok(mut fisher) = fishers.get_mut(entity) {
                             fisher.stop();
+                        }
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
                         }
                         commands.entity(entity).remove::<MoveTarget>();
                     },
@@ -424,6 +435,16 @@ pub fn process_commands(
                 if let Ok((.., Some(mut queue), _, _, _)) = buildings.get_mut(entity) {
                     queue.rally = rally;
                 }
+            }
+
+            GameCommand::Explore { scouts } => {
+                for_each_unit(&sim_world, &mut units, &scouts, player, |entity, _, _| {
+                    // Only units that can explore do. `explore_system` gives
+                    // it somewhere to go this same tick.
+                    if let Ok(mut explorer) = explorers.get_mut(entity) {
+                        explorer.start();
+                    }
+                });
             }
 
             GameCommand::GrantResources { resources } => {

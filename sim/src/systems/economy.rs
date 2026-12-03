@@ -7,8 +7,9 @@
 //!   working there produces a steady share of the resource.
 //! - Every finished town center claims the land around it ([`TerritoryMap`]);
 //!   players build only inside their borders, and enemy units inside them
-//!   suffer attrition. Each town center is also a city with a smaller border;
-//!   a city's granary or lumber mill boosts the farms or lumber camps in it.
+//!   suffer attrition (scouts are immune). Each town center is also a city
+//!   with a smaller border; a city's granary or lumber mill boosts the farms
+//!   or lumber camps in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -583,11 +584,12 @@ fn city_boosts(
     boosts
 }
 
-/// Enemy units inside a player's borders lose health over time.
+/// Enemy units inside a player's borders lose health over time, except
+/// those that are immune (scouts).
 pub fn attrition_system(
     tick: Res<TickScheduler>,
     territory: Res<TerritoryMap>,
-    mut units: Query<(&Owner, &SimPosition, &mut Health), With<Unit>>,
+    mut units: Query<(&Owner, &SimPosition, &mut Health), (With<Unit>, Without<AttritionImmune>)>,
 ) {
     if tick.tick() % u64::from(tick.tick_rate.max(1)) != 0 {
         return;

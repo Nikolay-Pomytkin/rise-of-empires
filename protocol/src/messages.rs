@@ -181,6 +181,13 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::GrantResources {
             resources: shared::ResourceBundle::new(1, 2, 3).with_gold(u32::MAX),
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Explore {
+            scouts: vec![EntityId(7), EntityId(u64::MAX)],
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::QueueUnit {
+            building: EntityId(3),
+            unit_type: shared::UnitType::Scout,
+        }));
     }
 
     #[test]

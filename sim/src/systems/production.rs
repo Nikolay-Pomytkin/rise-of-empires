@@ -277,6 +277,12 @@ pub(crate) fn spawn_unit(
     if def.fishing.is_some() {
         entity_commands.insert(Fisher::default());
     }
+    if def.explores {
+        entity_commands.insert(Explorer::default());
+    }
+    if def.attrition_immune {
+        entity_commands.insert(AttritionImmune);
+    }
 
     match def.unit_type {
         UnitType::Citizen => {
@@ -285,7 +291,7 @@ pub(crate) fn spawn_unit(
         UnitType::Soldier => {
             entity_commands.insert(Soldier);
         }
-        UnitType::FishingBoat | UnitType::Warship | UnitType::Scholar => {}
+        UnitType::FishingBoat | UnitType::Warship | UnitType::Scholar | UnitType::Scout => {}
     }
 
     let bevy_entity = entity_commands.id();
