@@ -8,9 +8,10 @@ mod idle;
 mod naval;
 mod roads;
 mod runtime_flow;
+mod scout;
 
 use crate::*;
-use shared::{BuildingDef, EntityId, PlayerId};
+use shared::{BuildingDef, EntityId, PlayerId, UnitType};
 
 /// Spawn a finished building directly, outside the command flow.
 fn spawn_finished(
@@ -51,6 +52,32 @@ fn spawn_placed(
                 player,
                 pos,
                 complete,
+            )
+        })
+    });
+    world.flush();
+    id
+}
+
+/// Spawn a unit directly, outside the command flow.
+fn spawn_unit_at(
+    runtime: &mut SimRuntime,
+    unit_type: UnitType,
+    player: PlayerId,
+    (x, z): (f32, f32),
+) -> EntityId {
+    let def = runtime.unit_def(unit_type).expect("a definition").clone();
+    let world = runtime.world_mut();
+    let id = world.resource_scope(|world, mut sim_world: Mut<SimWorld>| {
+        world.resource_scope(|world, mut id_gen: Mut<EntityIdGenerator>| {
+            crate::systems::spawn_unit(
+                &mut world.commands(),
+                &mut sim_world,
+                &mut id_gen,
+                &def,
+                player,
+                x,
+                z,
             )
         })
     });

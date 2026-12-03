@@ -1,5 +1,7 @@
 //! Unit components
 
+use std::collections::BTreeSet;
+
 use bevy_ecs::prelude::*;
 use shared::{Domain, EntityId, UnitType};
 
@@ -58,3 +60,45 @@ impl Fisher {
 /// university). It takes no orders and doesn't move.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inside(pub EntityId);
+
+/// A unit spared attrition inside other players' borders
+/// (`attrition_immune` in units.roe): a scout.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct AttritionImmune;
+
+/// A unit that can explore by itself (`explores` in units.roe): a scout.
+/// `explore_system` steers it while `exploring`.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Explorer {
+    pub exploring: bool,
+    /// The tile it is making for: the nearest it can reach from which it
+    /// would see something new.
+    pub goal: Option<(i32, i32)>,
+    /// The tile on the way there that it is walking to now. A long way is
+    /// walked a stretch at a time.
+    pub leg: Option<(i32, i32)>,
+    /// How many tiles of walking the goal was away when last planned.
+    pub steps: u32,
+    /// Plans in a row that brought it no nearer a goal it still has not
+    /// reached.
+    pub stalls: u8,
+    /// Exploration cells it could not get to, which it no longer makes for.
+    pub skipped: BTreeSet<(i32, i32)>,
+    /// It ran out of places to go and is trying the skipped ones once more.
+    pub retried: bool,
+}
+
+impl Explorer {
+    /// Start exploring afresh (the Explore order).
+    pub fn start(&mut self) {
+        *self = Self {
+            exploring: true,
+            ..Self::default()
+        };
+    }
+
+    /// Stop exploring (any other order, or nothing left to find).
+    pub fn stop(&mut self) {
+        *self = Self::default();
+    }
+}

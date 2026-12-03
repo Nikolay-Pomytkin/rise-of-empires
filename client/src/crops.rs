@@ -280,6 +280,7 @@ mod tests {
             workplace: None,
             fishing: None,
             inside: None,
+            exploring: false,
         };
         let working = at_work(&[
             citizen(1, CitizenActivity::Working, Some(9)),

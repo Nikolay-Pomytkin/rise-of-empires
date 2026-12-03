@@ -18,16 +18,20 @@ pub enum UnitType {
     Warship,
     /// Trained at a university, and works inside it for knowledge.
     Scholar,
+    /// Trained at a barracks; quick and far-sighted. It can explore by
+    /// itself (`GameCommand::Explore`).
+    Scout,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 5] = [
+    pub const ALL: [UnitType; 6] = [
         UnitType::Citizen,
         UnitType::Soldier,
         UnitType::FishingBoat,
         UnitType::Warship,
         UnitType::Scholar,
+        UnitType::Scout,
     ];
 }
 
@@ -127,6 +131,13 @@ pub enum GameCommand {
     /// computer opponents never do. The sim ignores it in a match with
     /// more than one human (see `SkirmishSetup::allows_cheats`).
     GrantResources { resources: ResourceBundle },
+
+    /// Send scouts off to explore by themselves. Each keeps heading for the
+    /// nearest place it can reach from which it would see something its
+    /// owner has not, until it gets another order or there is nothing left
+    /// to find. Units that can't explore (`explores` in units.roe) ignore
+    /// it.
+    Explore { scouts: Vec<EntityId> },
 }
 
 /// A command stamped with tick and player information for determinism

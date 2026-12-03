@@ -11,6 +11,7 @@ mod naval;
 mod pathfinding;
 mod production;
 mod roads;
+mod scouting;
 mod snapshot;
 
 pub use ai::*;
@@ -22,4 +23,5 @@ pub use naval::*;
 pub use pathfinding::*;
 pub use production::*;
 pub use roads::*;
+pub use scouting::*;
 pub use snapshot::*;

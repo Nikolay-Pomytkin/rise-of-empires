@@ -10,6 +10,8 @@
 // - domain: Land (the default) or Sea. Land units cross water in little
 //   boats while their owner has a finished dockyard.
 // - fishing: what a fishing boat catches each minute at a fish site.
+// - explores: it can be sent to explore by itself (the Explore order).
+// - attrition_immune: it loses no health inside other players' borders.
 
 UnitDefs(
     units: [
@@ -92,6 +94,23 @@ UnitDefs(
             attack_cooldown_ticks: 30,
             armor: 0,
             population: 1,
+        ),
+        (
+            id: "scout",
+            name: "Scout",
+            unit_type: Scout,
+            cost: (food: 50),
+            train_time_ticks: 40,
+            hp: 30,
+            speed: 5.5,
+            sight: 12.0,
+            attack: 0,
+            attack_range: 0.5,
+            attack_cooldown_ticks: 30,
+            armor: 0,
+            population: 1,
+            explores: true,
+            attrition_immune: true,
         ),
     ],
 )

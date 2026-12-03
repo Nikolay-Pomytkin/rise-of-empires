@@ -31,6 +31,12 @@ pub struct UnitDef {
     /// What it catches each minute at a fish site (fishing boats).
     #[serde(default)]
     pub fishing: Option<FishingDef>,
+    /// Whether it can be sent to explore by itself (`GameCommand::Explore`).
+    #[serde(default)]
+    pub explores: bool,
+    /// Whether it is spared attrition inside other players' borders.
+    #[serde(default)]
+    pub attrition_immune: bool,
 }
 
 /// A fishing boat's catch per minute while casting its nets at a fish site.
@@ -133,12 +139,22 @@ mod tests {
         train_time_ticks: 80, hp: 20, speed: 3.0, sight: 5.0, attack: 0, attack_range: 0.5,
         attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
 
+    const SCOUT: &str = r#"(id: "scout", name: "Scout", unit_type: Scout, cost: (food: 50),
+        train_time_ticks: 40, hp: 30, speed: 5.5, sight: 12.0, attack: 0, attack_range: 0.5,
+        attack_cooldown_ticks: 30, armor: 0, population: 1, explores: true,
+        attrition_immune: true)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
         let defs = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}])"
         ))
         .expect("valid defs");
+        // Only the scout explores and is spared attrition.
+        for def in &defs.units {
+            let scout = def.unit_type == UnitType::Scout;
+            assert_eq!((def.explores, def.attrition_immune), (scout, scout));
+        }
         let galley = defs.for_type(UnitType::Warship).unwrap();
         assert_eq!(galley.cost, ResourceBundle::new(0, 140, 0).with_gold(60));
         assert_eq!(galley.domain, Domain::Sea);

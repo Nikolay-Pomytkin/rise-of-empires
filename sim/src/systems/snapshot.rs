@@ -13,7 +13,7 @@ use crate::{
     components::*,
     data::PlayerModifiers,
     rng::SimRng,
-    systems::{AiPlayers, Roads},
+    systems::{AiPlayers, Exploration, Roads},
     world::{EntityIdGenerator, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
@@ -34,6 +34,7 @@ type HiddenState<'a> = (
     Option<&'a Mobility>,
     Option<&'a Fisher>,
     Option<&'a IdleTicks>,
+    Option<&'a Explorer>,
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -49,6 +50,7 @@ fn hidden_state_digest(
     modifiers: &PlayerModifiers,
     map: &WorldMap,
     ai: &AiPlayers,
+    exploration: &Exploration,
     roads: &Roads,
 ) -> u64 {
     let mut h = StateHasher::new();
@@ -75,9 +77,26 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
+        explorer,
     ) in rows
     {
         h.option(idle, |h, idle| h.u32(idle.0));
+        h.option(explorer, |h, explorer| {
+            let tile = |h: &mut StateHasher, (x, z): (i32, i32)| {
+                h.i32(x);
+                h.i32(z);
+            };
+            h.bool(explorer.exploring);
+            h.option(explorer.goal, tile);
+            h.option(explorer.leg, tile);
+            h.u32(explorer.steps);
+            h.u8(explorer.stalls);
+            h.len(explorer.skipped.len());
+            for &cell in &explorer.skipped {
+                tile(h, cell);
+            }
+            h.bool(explorer.retried);
+        });
         h.option(mobility, |h, mobility| h.u8(mobility.0 as u8));
         h.option(fisher, |h, fisher| {
             h.u32(fisher.food_milli);
@@ -185,6 +204,13 @@ fn hidden_state_digest(
         }
     }
 
+    // What each player has seen of the map: exploring scouts go by it.
+    for player in exploration.fingerprint() {
+        for value in player {
+            h.u64(value);
+        }
+    }
+
     h.finish()
 }
 
@@ -208,6 +234,7 @@ pub fn generate_snapshot(
         Option<&Workplace>,
         Option<&Fisher>,
         Option<&Inside>,
+        Option<&Explorer>,
     )>,
     hidden: Query<HiddenState>,
     rng: Res<SimRng>,
@@ -215,6 +242,7 @@ pub fn generate_snapshot(
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
     ai: Res<AiPlayers>,
+    exploration: Res<Exploration>,
     roads: Res<Roads>,
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
@@ -222,7 +250,7 @@ pub fn generate_snapshot(
 
     // Citizens assigned to each workplace, working or on their way.
     let mut workers: BTreeMap<EntityId, u32> = BTreeMap::new();
-    for (.., task, _, _, _, _, inside) in entities.iter() {
+    for (.., task, _, _, _, _, inside, _) in entities.iter() {
         if let Some(CitizenTask {
             task: Task::Work { building, .. },
             ..
@@ -252,6 +280,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
+        explorer,
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -310,6 +339,7 @@ pub fn generate_snapshot(
                 })
             }),
             inside: inside.map(|inside| inside.0),
+            exploring: explorer.is_some_and(|explorer| explorer.exploring),
         };
 
         snapshot.entities.push(entity_snapshot);
@@ -340,7 +370,15 @@ pub fn generate_snapshot(
     snapshot.players.sort_by_key(|p| p.id.0);
 
     snapshot.sim_digest = hidden_state_digest(
-        &hidden, &sim_world, &rng, &id_gen, &modifiers, &map, &ai, &roads,
+        &hidden,
+        &sim_world,
+        &rng,
+        &id_gen,
+        &modifiers,
+        &map,
+        &ai,
+        &exploration,
+        &roads,
     );
 
     snapshot_events.write(SnapshotEvent { snapshot });

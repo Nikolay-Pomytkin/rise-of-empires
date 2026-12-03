@@ -102,6 +102,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(systems::TerritoryMap::default())
             .insert_resource(systems::Roads::default())
             .insert_resource(systems::Obstacles::default())
+            .insert_resource(systems::Exploration::default())
             .add_message::<SnapshotEvent>()
             // One fixed order per tick. Deferred commands apply between
             // steps, so each system sees what the previous one spawned.
@@ -123,9 +124,16 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::production_system,
                     systems::rally_system,
                     systems::find_work_system,
-                    systems::attrition_system,
-                    systems::death_system,
-                    systems::combat_system,
+                    // What everyone sees from where they now stand, then
+                    // where the exploring scouts go next.
+                    (systems::exploration_system, systems::explore_system).chain(),
+                    // (Grouped only because a list holds twenty at most.)
+                    (
+                        systems::attrition_system,
+                        systems::death_system,
+                        systems::combat_system,
+                    )
+                        .chain(),
                     // Computer players decide on the settled world and queue
                     // their commands for the next tick.
                     systems::ai_system,

@@ -106,6 +106,7 @@ mod tests {
             workplace: None,
             fishing: None,
             inside: None,
+            exploring: false,
         }
     }
 

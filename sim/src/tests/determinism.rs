@@ -165,6 +165,7 @@ fn test_snapshot_hash_consistency() {
             workplace: None,
             fishing: None,
             inside: None,
+            exploring: false,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -286,6 +287,7 @@ fn full_snapshot() -> WorldSnapshot {
                 workplace: None,
                 fishing: None,
                 inside: None,
+                exploring: false,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -313,6 +315,7 @@ fn full_snapshot() -> WorldSnapshot {
                 }),
                 fishing: None,
                 inside: None,
+                exploring: false,
             },
         ],
         players: vec![PlayerSnapshot {
