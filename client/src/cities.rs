@@ -6,8 +6,9 @@
 //!
 //! Presentation only, like the fog: the sim knows no names. Each client
 //! works them out the same way from what every client knows (the match
-//! seed, the town centers' ids and who leads which empire), so everyone sees
-//! the same names, and a city founded later never renames an older one.
+//! seed, the town centers' ids as they appear and who leads which empire),
+//! so everyone sees the same names. A city keeps its name for the rest of
+//! the match: one founded later, or one lost, never renames another.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -29,15 +30,76 @@ impl Plugin for CitiesPlugin {
                 .after(crate::session::drive_sim)
                 .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
         );
+        // Out of a match, nothing is named.
+        for state in [
+            GameState::MainMenu,
+            GameState::PlayMenu,
+            GameState::Multiplayer,
+            GameState::GameSetup,
+        ] {
+            app.add_systems(OnEnter(state), reset_city_names);
+        }
     }
 }
 
-/// Every town center's city name.
+/// Every town center's city name, for the match.
 #[derive(Resource, Default)]
 pub struct CityNames {
+    /// Every town center named this match, lost ones too (an id is never
+    /// used twice).
     by_town_center: HashMap<EntityId, String>,
-    /// What the names were worked out from.
+    /// Each player's names still to give.
+    pools: BTreeMap<PlayerId, CityPool>,
+    /// The match the names belong to: its seed, and who leads which empire.
     key: Option<u64>,
+}
+
+fn reset_city_names(mut names: ResMut<CityNames>) {
+    *names = CityNames::default();
+}
+
+/// One player's names: the capitals and other cities not given yet, and
+/// those given, oldest first.
+#[derive(Clone, Debug, Default)]
+pub struct CityPool {
+    capitals: Vec<String>,
+    cities: Vec<String>,
+    given: Vec<String>,
+}
+
+impl CityPool {
+    pub fn new(capitals: &[String], cities: &[String]) -> Self {
+        Self {
+            capitals: capitals.to_vec(),
+            cities: cities.to_vec(),
+            given: Vec::new(),
+        }
+    }
+
+    /// The name for `player`'s next city, at town center `id`: their first
+    /// one of the capitals, the rest drawn from the other cities without
+    /// repeats; then any capitals left over; then the first city's name
+    /// numbered ("Moscow 5").
+    pub fn next(&mut self, seed: u64, player: PlayerId, id: EntityId) -> String {
+        let k = self.given.len();
+        let roll = mix(seed ^ mix(u64::from(player.0)) ^ mix(id.0.wrapping_add(1)));
+        let draw = |from: &mut Vec<String>| {
+            let i = (roll % from.len() as u64) as usize;
+            from.remove(i)
+        };
+        let name = if k == 0 && !self.capitals.is_empty() {
+            draw(&mut self.capitals)
+        } else if !self.cities.is_empty() {
+            draw(&mut self.cities)
+        } else if !self.capitals.is_empty() {
+            draw(&mut self.capitals)
+        } else {
+            let first = self.given.first().map_or("City", String::as_str);
+            format!("{first} {}", k + 1)
+        };
+        self.given.push(name.clone());
+        name
+    }
 }
 
 impl CityNames {
@@ -55,39 +117,21 @@ fn mix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// The names of one player's cities, given their town centers oldest first
-/// (lowest id first): the first one of `capitals`, the rest drawn from
-/// `cities` without repeats; then any capitals left over; then the first
-/// city's name numbered ("Moscow 5").
-pub fn name_cities(
+/// The names of one player's cities, given their town centers in the order
+/// they were founded ([`CityPool::next`] for each).
+#[cfg(test)]
+fn name_cities(
     seed: u64,
     player: PlayerId,
     capitals: &[String],
     cities: &[String],
     town_centers: &[EntityId],
 ) -> Vec<String> {
-    let mut capitals: Vec<&String> = capitals.iter().collect();
-    let mut cities: Vec<&String> = cities.iter().collect();
-    let mut names: Vec<String> = Vec::with_capacity(town_centers.len());
-    for (k, id) in town_centers.iter().enumerate() {
-        let roll = mix(seed ^ mix(u64::from(player.0)) ^ mix(id.0.wrapping_add(1)));
-        let draw = |from: &mut Vec<&String>| {
-            let i = (roll % from.len() as u64) as usize;
-            from.remove(i).clone()
-        };
-        let name = if k == 0 && !capitals.is_empty() {
-            draw(&mut capitals)
-        } else if !cities.is_empty() {
-            draw(&mut cities)
-        } else if !capitals.is_empty() {
-            draw(&mut capitals)
-        } else {
-            let first = names.first().map_or("City", String::as_str);
-            format!("{first} {}", k + 1)
-        };
-        names.push(name);
-    }
-    names
+    let mut pool = CityPool::new(capitals, cities);
+    town_centers
+        .iter()
+        .map(|&id| pool.next(seed, player, id))
+        .collect()
 }
 
 /// The lists a player's cities are named from: their empire's, or, for a
@@ -104,7 +148,8 @@ fn lists_for<'a>(
     })
 }
 
-/// Keep [`CityNames`] up to date with the town centers in the snapshot.
+/// Name each town center the first time it appears in a snapshot (in id
+/// order, so the oldest first), and keep the names for the match.
 pub fn update_city_names(
     session: NonSend<SimSession>,
     roster: Res<MatchRoster>,
@@ -114,48 +159,50 @@ pub fn update_city_names(
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
-    // Each player's town centers, oldest first (snapshots are sorted by id).
-    let mut by_player: BTreeMap<PlayerId, Vec<EntityId>> = BTreeMap::new();
-    for entity in &snapshot.entities {
-        if let (EntityType::Building(BuildingType::TownCenter), Some(owner)) =
-            (entity.entity_type, entity.owner)
-        {
-            if !owner.is_neutral() {
-                by_player.entry(owner).or_default().push(entity.id);
-            }
-        }
-    }
+    // A new match, or the empires settled after the first snapshot: start
+    // over.
     let mut hasher = StateHasher::default();
     hasher.u64(session.seed);
-    for (player, town_centers) in &by_player {
-        hasher.u64(u64::from(player.0));
-        for id in town_centers {
-            hasher.u64(id.0);
-        }
+    for seat in &roster.seats {
+        hasher.u8(seat.player.0);
+        hasher.option(seat.empire_id.as_ref(), |h, id| h.str(&id.0));
+        hasher.str(seat.culture.key());
     }
     let key = hasher.finish();
-    if names.key == Some(key) {
-        return;
+    if names.key != Some(key) {
+        *names = CityNames {
+            key: Some(key),
+            ..CityNames::default()
+        };
     }
-    names.key = Some(key);
-    names.by_town_center.clear();
-    for (player, town_centers) in by_player {
-        let seat = roster.seat(player);
-        let culture = seat.map_or(Culture::default(), |seat| seat.culture);
-        let Some(empire) = lists_for(seat.and_then(|s| s.empire_id.as_ref()), culture, &empires)
+    for entity in &snapshot.entities {
+        let (EntityType::Building(BuildingType::TownCenter), Some(owner)) =
+            (entity.entity_type, entity.owner)
         else {
             continue;
         };
-        let named = name_cities(
-            session.seed,
-            player,
-            &empire.capitals,
-            &empire.cities,
-            &town_centers,
-        );
-        names
-            .by_town_center
-            .extend(town_centers.into_iter().zip(named));
+        if owner.is_neutral() || names.by_town_center.contains_key(&entity.id) {
+            continue;
+        }
+        let names = &mut *names;
+        let pool = match names.pools.get_mut(&owner) {
+            Some(pool) => pool,
+            None => {
+                let seat = roster.seat(owner);
+                let culture = seat.map_or(Culture::default(), |seat| seat.culture);
+                let Some(empire) =
+                    lists_for(seat.and_then(|s| s.empire_id.as_ref()), culture, &empires)
+                else {
+                    continue;
+                };
+                names
+                    .pools
+                    .entry(owner)
+                    .or_insert_with(|| CityPool::new(&empire.capitals, &empire.cities))
+            }
+        };
+        let name = pool.next(session.seed, owner, entity.id);
+        names.by_town_center.insert(entity.id, name);
     }
 }
 
@@ -201,6 +248,29 @@ mod tests {
             .map(|seed| name_cities(seed, PlayerId(2), &capitals, &cities, &ids(&[5]))[0].clone())
             .collect();
         assert!(firsts.len() > 1, "{firsts:?}");
+    }
+
+    #[test]
+    fn losing_a_city_renames_no_other() {
+        let capitals = strings(&["Moscow", "Vladimir"]);
+        let cities = strings(&["Novgorod", "Pskov", "Tver", "Kazan"]);
+        let mut pool = CityPool::new(&capitals, &cities);
+        let first: Vec<String> = [3, 40, 77]
+            .map(|id| pool.next(7, PlayerId(1), EntityId::new(id)))
+            .to_vec();
+        // Whatever becomes of those three (the capital may fall), the next
+        // city takes a name not given yet: names are only ever given, never
+        // handed back or moved, so the others keep theirs.
+        let later = pool.next(7, PlayerId(1), EntityId::new(91));
+        assert!(!first.contains(&later), "{first:?} {later}");
+        assert!(
+            cities.contains(&later),
+            "a later city is never a capital: {later}"
+        );
+        assert_eq!(
+            name_cities(7, PlayerId(1), &capitals, &cities, &ids(&[3, 40, 77])),
+            first
+        );
     }
 
     #[test]
