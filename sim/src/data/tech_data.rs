@@ -10,44 +10,8 @@ fn library() -> BuildingType {
     BuildingType::Library
 }
 
-/// Effect that a technology can apply
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum TechEffect {
-    /// Bonus to gather rate for a resource type (percentage)
-    GatherRateBonus {
-        resource: ResourceType,
-        percent: i32,
-    },
-    /// Bonus to build speed (percentage)
-    BuildSpeedBonus { percent: i32 },
-    /// Bonus to unit production speed (percentage)
-    ProductionSpeedBonus { percent: i32 },
-    /// Bonus to unit HP (percentage)
-    UnitHpBonus { percent: i32 },
-    /// Bonus to unit attack (flat amount)
-    UnitAttackBonus { amount: i32 },
-    /// Every city building that boosts `resource` (a granary for food)
-    /// boosts it `percent` more.
-    BoostBonus {
-        resource: ResourceType,
-        percent: u32,
-    },
-    /// The population cap rises by `amount`, once.
-    PopulationCapBonus { amount: u32 },
-    /// The player may found `amount` more cities (town centers).
-    CityLimitBonus { amount: u32 },
-    /// Every town center's border reaches `tiles` further.
-    BorderBonus { tiles: u32 },
-    /// The player can store `amount` more of each resource.
-    StorageBonus { amount: u32 },
-    /// Research (technologies and ages) costs `percent` less and takes
-    /// `percent` less time.
-    ResearchDiscount { percent: u32 },
-    /// Unlock a unit type
-    UnlockUnit { unit_id: String },
-    /// Unlock a building type
-    UnlockBuilding { building_id: String },
-}
+/// What a technology (or a wonder) does: see [`shared::Effect`].
+pub use shared::Effect as TechEffect;
 
 /// A single technology definition
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,8 +83,18 @@ impl TechTree {
         self.ages.iter().find(|a| a.id == id)
     }
 
+    /// Whether a player in age `current` has reached age `required` (an
+    /// unknown age is never reached).
+    pub fn age_reached(&self, current: &str, required: &str) -> bool {
+        match (self.get_age(current), self.get_age(required)) {
+            (Some(current), Some(required)) => current.order >= required.order,
+            _ => false,
+        }
+    }
+
     /// The discount, in percent, on research for a player who has
-    /// researched `researched`.
+    /// researched `researched` (research alone; a wonder's discount is in
+    /// their [`crate::Modifiers`]).
     pub fn research_discount(&self, researched: &[String]) -> u32 {
         let total: u32 = researched
             .iter()

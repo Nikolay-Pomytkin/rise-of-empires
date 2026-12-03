@@ -37,12 +37,14 @@ type HiddenState<'a> = (
     Option<&'a Explorer>,
 );
 
-/// Fighting state that the snapshot carries only in part.
+/// Fighting state that the snapshot carries only in part, and the
+/// countdowns of wonders that send out soldiers.
 type FightState<'a> = (
     &'a SimEntity,
     Option<&'a Combatant>,
     Option<&'a LastHit>,
     Option<&'a Assimilating>,
+    Option<&'a Levy>,
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -185,14 +187,17 @@ fn hidden_state_digest(
     }
 
     // Who is fighting whom and under what orders, who last struck each
-    // building, and whom each captured building was taken from.
+    // building, whom each captured building was taken from, and when each
+    // wonder that raises soldiers sends out the next.
     let mut fighting: Vec<_> = fights
         .iter()
-        .filter(|(_, c, hit, a)| c.is_some() || hit.is_some() || a.is_some())
+        .filter(|(_, c, hit, a, levy)| {
+            c.is_some() || hit.is_some() || a.is_some() || levy.is_some()
+        })
         .collect();
     fighting.sort_by_key(|row| row.0.id);
     h.len(fighting.len());
-    for (sim_entity, combatant, last_hit, assimilating) in fighting {
+    for (sim_entity, combatant, last_hit, assimilating, levy) in fighting {
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
             match c.order {
@@ -220,6 +225,10 @@ fn hidden_state_digest(
         });
         h.option(last_hit, |h, hit| h.u8(hit.0 .0));
         h.option(assimilating, |h, a| h.u8(a.from.0));
+        h.option(levy, |h, levy| {
+            h.u32(levy.every);
+            h.u32(levy.ticks_left);
+        });
     }
 
     for value in rng.fingerprint() {
@@ -245,6 +254,10 @@ fn hidden_state_digest(
         h.u32(mods.border_bonus);
         h.u32(mods.storage_bonus);
         h.u32(mods.research_discount);
+        for resource in ResourceType::ALL {
+            h.u32(mods.tribute.get(resource));
+        }
+        h.u32(mods.attrition_bonus);
     }
     // Matches won and lost are in the snapshot's player list.
 

@@ -387,6 +387,8 @@ pub fn exploration_system(
         Or<(Changed<SimPosition>, Changed<Owner>)>,
     >,
     everyone: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>)>,
+    sim_world: Res<crate::world::SimWorld>,
+    wonders: Query<(&SimPosition, &Building), (With<Wonder>, Without<UnderConstruction>)>,
 ) {
     // A map of another size: start over, and look again from everything
     // there is, moved or not.
@@ -416,6 +418,20 @@ pub fn exploration_system(
         };
         if let Some(sight) = sight {
             exploration.see(owner.player_id, pos.x, pos.z, sight);
+        }
+    }
+    // A finished wonder, and the land right around it, is seen by everyone.
+    // (Seeing is idempotent, so query order does not matter.)
+    for (pos, building) in &wonders {
+        let Some(radius) = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .and_then(|def| def.revealed_radius())
+        else {
+            continue;
+        };
+        for &id in sim_world.players.keys() {
+            exploration.see(PlayerId(id), pos.x, pos.z, radius);
         }
     }
 }

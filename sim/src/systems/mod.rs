@@ -13,6 +13,7 @@ mod production;
 mod roads;
 mod scouting;
 mod snapshot;
+mod wonders;
 
 pub use ai::*;
 pub use combat::*;
@@ -25,3 +26,4 @@ pub use production::*;
 pub use roads::*;
 pub use scouting::*;
 pub use snapshot::*;
+pub use wonders::*;

@@ -12,7 +12,7 @@ use shared::{
 
 use crate::{
     components::*,
-    data::{GameData, Modifiers},
+    data::{GameData, PlayerModifiers},
     systems::{
         assign_build, formation_spots, free_slot, occupied_slots, spawn_building, work_spot,
         TerritoryMap,
@@ -81,6 +81,7 @@ pub fn process_commands(
     game_data: Res<GameData>,
     map: Res<WorldMap>,
     territory: Res<TerritoryMap>,
+    modifiers: Res<PlayerModifiers>,
     mut id_gen: ResMut<EntityIdGenerator>,
     mut units: Units,
     mut buildings: Buildings,
@@ -91,7 +92,7 @@ pub fn process_commands(
         Query<&Inside>,
         Query<&mut Explorer>,
         Query<&mut Combatant>,
-        Query<(&Owner, Has<Unit>, Has<Building>), Without<Inside>>,
+        Query<(&Owner, Has<Unit>, Has<Building>, Has<Wonder>, Has<UnderConstruction>), Without<Inside>>,
     ),
 ) {
     // Advance tick
@@ -342,6 +343,33 @@ pub fn process_commands(
                 let Some(def) = game_data.building_defs.for_type(building_type) else {
                     continue;
                 };
+                // Some buildings (wonders) wait for an age.
+                if let Some(age) = &def.required_age {
+                    let reached = sim_world.get_player(player).is_some_and(|state| {
+                        game_data.tech_tree.age_reached(&state.current_age.0, age)
+                    });
+                    if !reached {
+                        continue;
+                    }
+                }
+                if def.is_wonder() {
+                    let standing = buildings.iter().map(|(_, owner, b, _, _, site, ..)| {
+                        (b.building_type, Some(owner.player_id), site.is_none())
+                    });
+                    let laid = laid_this_tick.iter().map(|o| match o.kind {
+                        OccupantKind::Building(kind) => (kind, o.owner, false),
+                        OccupantKind::Resource(_) => (BuildingType::TownCenter, None, false),
+                    });
+                    if let Some(problem) =
+                        shared::wonder_problem(building_type, player, standing.chain(laid))
+                    {
+                        bevy_log::debug!(
+                            "player {} can't lay {building_type:?}: {problem:?}",
+                            player.0
+                        );
+                        continue;
+                    }
+                }
                 let mut occupants: Vec<Occupant> = buildings
                     .iter()
                     .map(|(_, owner, b, pos, ..)| Occupant {
@@ -372,10 +400,7 @@ pub fn process_commands(
                                 && o.kind == OccupantKind::Building(BuildingType::TownCenter)
                         })
                         .count() as u32;
-                    let limit = sim_world.get_player(player).map_or(0, |state| {
-                        Modifiers::from_techs(&state.researched_techs, &game_data.tech_tree)
-                            .city_limit()
-                    });
+                    let limit = modifiers.get(player).city_limit();
                     if towns >= limit {
                         bevy_log::debug!(
                             "player {} is at its city limit ({limit}); no town center",
@@ -454,6 +479,7 @@ pub fn process_commands(
                 building,
                 player,
                 &tech_id.0,
+                modifiers.get(player).research_discount(),
             ),
 
             GameCommand::SetRally { building, rally } => {
@@ -496,12 +522,16 @@ pub fn process_commands(
             }
 
             GameCommand::Attack { entities, target } => {
-                // Only an enemy's unit or building, not something inside one.
+                // Only an enemy's unit or building, not something inside one
+                // nor a finished wonder.
                 let enemy = sim_world
                     .get_bevy_entity(target)
                     .and_then(|entity| targets.get(entity).ok())
-                    .is_some_and(|(owner, unit, building)| {
-                        (unit || building) && !owner.is_neutral() && owner.player_id != player
+                    .is_some_and(|(owner, unit, building, wonder, site)| {
+                        (unit || building)
+                            && !(wonder && !site)
+                            && !owner.is_neutral()
+                            && owner.player_id != player
                     });
                 if !enemy {
                     continue;
@@ -754,6 +784,7 @@ fn research(
     building_id: EntityId,
     player: PlayerId,
     id: &str,
+    discount: u32,
 ) {
     let Some(state) = sim_world.get_player(player) else {
         return;
@@ -779,7 +810,7 @@ fn research(
     }
     let (Some(place), Some((cost, ticks))) = (
         tree.researched_at(id),
-        tree.research_price(id, tree.research_discount(&state.researched_techs)),
+        tree.research_price(id, discount),
     ) else {
         return;
     };

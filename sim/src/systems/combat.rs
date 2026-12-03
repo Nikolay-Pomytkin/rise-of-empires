@@ -34,8 +34,9 @@ use crate::TickScheduler;
 /// Grid buckets for finding who is near whom, in tiles.
 const BUCKET: f32 = 8.0;
 /// How much further a building's centre can be than its edge: half the
-/// widest footprint (4 tiles) out to a corner, plus a unit's room.
-const WIDEST: f32 = 3.2;
+/// widest footprint ([`shared::MAX_FOOTPRINT`], 6 tiles, a wonder's
+/// foundation) out to a corner, plus a unit's room.
+const WIDEST: f32 = 4.6;
 /// How much room a unit takes, in tiles from its centre.
 const UNIT_RADIUS: f32 = 0.3;
 /// A soldier standing idle looks for enemies every this many ticks (each
@@ -212,6 +213,7 @@ type Targets<'w, 's> = Query<
         &'static SimPosition,
         Option<&'static Unit>,
         Option<&'static Building>,
+        (Has<Wonder>, Has<UnderConstruction>),
     ),
     (With<Health>, Without<Inside>),
 >;
@@ -238,7 +240,9 @@ pub fn combat_system(
         targets
             .iter()
             .filter(|(_, _, owner, ..)| !owner.is_neutral())
-            .filter_map(|(entity, sim, owner, pos, unit, building)| {
+            // A finished wonder can't be attacked.
+            .filter(|(.., (wonder, site))| !wonder || *site)
+            .filter_map(|(entity, sim, owner, pos, unit, building, _)| {
                 let (kind, radius) = match (unit, building) {
                     (Some(unit), _) => (MarkKind::Unit(unit.unit_type), UNIT_RADIUS),
                     (None, Some(b)) => (
@@ -753,7 +757,9 @@ fn holds_a_city(world: &mut World, player: PlayerId) -> bool {
 }
 
 /// Put `player` out of the match: their cities, with what stands on their
-/// land, go to `conqueror`; everything else of theirs is removed.
+/// land, go to `conqueror`, as does any finished wonder no city of theirs
+/// still held (a finished wonder is never lost); everything else of theirs
+/// is removed.
 fn defeat(world: &mut World, player: PlayerId, conqueror: PlayerId) {
     if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
         if !state.playing() {
@@ -773,6 +779,37 @@ fn defeat(world: &mut World, player: PlayerId, conqueror: PlayerId) {
     cities.sort_by_key(|(id, _)| *id);
     for (_, city) in cities {
         transfer_city(world, city, conqueror);
+    }
+
+    let ticks = ASSIMILATION_SECONDS * world.resource::<TickScheduler>().tick_rate.max(1);
+    let mut wonders = world.query_filtered::<
+        (Entity, &SimEntity, &Owner, &Building),
+        (With<Wonder>, Without<UnderConstruction>),
+    >();
+    let mut stray: Vec<(EntityId, Entity, BuildingType)> = wonders
+        .iter(world)
+        .filter(|(_, _, owner, _)| owner.player_id == player)
+        .map(|(entity, sim, _, building)| (sim.id, entity, building.building_type))
+        .collect();
+    stray.sort_by_key(|(id, ..)| *id);
+    for (_, entity, kind) in stray {
+        let mut e = world.entity_mut(entity);
+        if let Some(mut owner) = e.get_mut::<Owner>() {
+            owner.player_id = conqueror;
+        }
+        e.remove::<LastHit>();
+        e.insert(Assimilating {
+            ticks_left: ticks,
+            from: player,
+        });
+        let population = world
+            .resource::<GameData>()
+            .building_defs
+            .for_type(kind)
+            .map_or(0, |def| def.population);
+        if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(conqueror) {
+            state.population_cap += population;
+        }
     }
 
     let mut theirs =

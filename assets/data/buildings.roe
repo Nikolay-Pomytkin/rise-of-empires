@@ -29,11 +29,29 @@
 //   side (a dockyard).
 // - work.workers: who works there, citizens by default; Scholar for a
 //   university, whose scholars are trained there and stay inside.
+// - category: Civilian, Military or Wonder, the build menu's sections.
+// - Wonders (category Wonder) are one of a kind in the world: once anyone
+//   finishes one, nobody else may lay it, and every other foundation of it
+//   is lost (no refund). A finished wonder can't be attacked; it changes
+//   hands only with its city. Wonders aren't drawn per culture.
+// - required_age: the age (techs.roe id) its owner must have reached.
+// - max_builders: at most this many builders count; more add nothing.
+// - effects: what it does for its owner while held, finished and not
+//   assimilating, in techs.roe's terms (GatherRateBonus, BuildSpeedBonus,
+//   ProductionSpeedBonus, UnitAttackBonus, BoostBonus, CityLimitBonus,
+//   BorderBonus, StorageBonus, ResearchDiscount), plus:
+//     Tribute(resource, per_minute): paid every minute, up to storage.
+//     AttritionBonus(per_second): enemies on the holder's land lose this
+//       much more a second.
+//     FreeUnit(unit, every_seconds): a unit steps out of it this often
+//       while its owner has room under the population cap.
+//   A wonder's extra population is `population`, as for any building.
 
 BuildingDefs(
     buildings: [
         (
             building_type: TownCenter,
+            category: Civilian,
             name: "Town Center",
             description: "Trains citizens, and founds a city with borders around it",
             cost: (wood: 300, stone: 150),
@@ -47,6 +65,7 @@ BuildingDefs(
         ),
         (
             building_type: Farm,
+            category: Civilian,
             name: "Farm",
             description: "A field. Citizens working it produce food",
             cost: (wood: 60),
@@ -60,6 +79,7 @@ BuildingDefs(
         ),
         (
             building_type: LumberCamp,
+            category: Civilian,
             name: "Lumber Camp",
             description: "Build by a forest. One woodcutter per tree it claims, up to 9; each cuts 24 wood a minute",
             cost: (food: 80),
@@ -72,6 +92,7 @@ BuildingDefs(
         ),
         (
             building_type: Mine,
+            category: Civilian,
             name: "Mine",
             description: "Build by a mountain. One quarryman per peak it claims, up to 9; each quarries 18 stone a minute",
             cost: (wood: 100),
@@ -84,6 +105,7 @@ BuildingDefs(
         ),
         (
             building_type: Barracks,
+            category: Military,
             name: "Barracks",
             description: "Trains infantry, archers and scouts",
             cost: (wood: 150, stone: 50),
@@ -96,6 +118,7 @@ BuildingDefs(
         ),
         (
             building_type: Library,
+            category: Civilian,
             name: "Library",
             description: "Advance to the next age, and research the Military, Civic, Commerce and Science lines",
             cost: (wood: 120, stone: 80),
@@ -108,6 +131,7 @@ BuildingDefs(
         ),
         (
             building_type: Granary,
+            category: Civilian,
             name: "Granary",
             description: "Farms in this city produce 25% more food, and it stores 300 more. Researches farming upgrades. One per city",
             cost: (wood: 120),
@@ -123,6 +147,7 @@ BuildingDefs(
         ),
         (
             building_type: LumberMill,
+            category: Civilian,
             name: "Lumber Mill",
             description: "Lumber camps in this city cut 25% more wood, and it stores 300 more. Researches woodcutting upgrades. One per city",
             cost: (wood: 100, stone: 20),
@@ -138,6 +163,7 @@ BuildingDefs(
         ),
         (
             building_type: Smelter,
+            category: Civilian,
             name: "Smelter",
             description: "Mines in this city quarry 25% more stone, and it stores 300 more. Researches quarrying upgrades. One per city",
             cost: (wood: 80, stone: 60),
@@ -153,6 +179,7 @@ BuildingDefs(
         ),
         (
             building_type: Dockyard,
+            category: Military,
             name: "Dockyard",
             description: "On the shore. Trains fishing boats and galleys, and once finished your units can cross water in little boats. Stores 200 more gold",
             cost: (wood: 150, stone: 50),
@@ -166,6 +193,7 @@ BuildingDefs(
         ),
         (
             building_type: University,
+            category: Civilian,
             name: "University",
             description: "Trains scholars, who work inside it for knowledge (12 a minute each, up to 6). Stores 300 more knowledge. One per city",
             cost: (wood: 175, stone: 125),
@@ -181,6 +209,7 @@ BuildingDefs(
         ),
         (
             building_type: Stable,
+            category: Military,
             name: "Stable",
             description: "Trains cavalry and mounted archers",
             cost: (wood: 175, stone: 75),
@@ -193,6 +222,7 @@ BuildingDefs(
         ),
         (
             building_type: SiegeFactory,
+            category: Military,
             name: "Siege Factory",
             description: "Builds catapults and trebuchets, to knock down buildings from afar",
             cost: (wood: 200, stone: 150),
@@ -202,6 +232,138 @@ BuildingDefs(
             sight: 7.0,
             trains: [Catapult, Trebuchet],
             armor: 2,
+        ),
+        // Wonders. Feudal ones take 2.5 minutes with a full crew of 10, Castle
+        // ones 4; prices fit what a city can store with its storehouses
+        // (Feudal) or with Commerce research or a second town center (Castle).
+        (
+            building_type: HangingGardens,
+            category: Wonder,
+            name: "Hanging Gardens",
+            description: "Terraces of gardens over the city. Farms and fishing boats bring in 25% more food, and the population cap rises by 10",
+            cost: (food: 500, wood: 600, stone: 400),
+            build_ticks: 30000,
+            hp: 5000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("feudal_age"),
+            max_builders: Some(10),
+            population: 10,
+            effects: [
+                GatherRateBonus(resource: Food, percent: 25),
+            ],
+        ),
+        (
+            building_type: GreatLibrary,
+            category: Wonder,
+            name: "Great Library",
+            description: "Every scroll in the world under one roof. Research costs 25% less and takes 25% less time, and it brings in 20 knowledge a minute",
+            cost: (wood: 400, stone: 700, knowledge: 200),
+            build_ticks: 30000,
+            hp: 5000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("feudal_age"),
+            max_builders: Some(10),
+            effects: [
+                ResearchDiscount(percent: 25),
+                Tribute(resource: Knowledge, per_minute: 20),
+            ],
+        ),
+        (
+            building_type: Colossus,
+            category: Wonder,
+            name: "Colossus",
+            description: "A bronze giant over the harbour, drawing trade from far and wide. Brings in 40 gold a minute",
+            cost: (wood: 600, stone: 700, gold: 100),
+            build_ticks: 30000,
+            hp: 5000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("feudal_age"),
+            max_builders: Some(10),
+            effects: [
+                Tribute(resource: Gold, per_minute: 40),
+            ],
+        ),
+        (
+            building_type: GreatPyramid,
+            category: Wonder,
+            name: "Great Pyramid",
+            description: "A mountain raised by hand. The population cap rises by 40",
+            cost: (food: 800, wood: 600, stone: 1000, gold: 150),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("castle_age"),
+            max_builders: Some(10),
+            population: 40,
+        ),
+        (
+            building_type: TerracottaArmy,
+            category: Wonder,
+            name: "Terracotta Army",
+            description: "An army of clay to guard an emperor. An infantryman steps out of it every 30 seconds while you have room under the population cap, and units train 25% faster",
+            cost: (food: 600, wood: 800, stone: 800, gold: 300),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("castle_age"),
+            max_builders: Some(10),
+            effects: [
+                FreeUnit(unit: Infantry, every_seconds: 30),
+                ProductionSpeedBonus(percent: 25),
+            ],
+        ),
+        (
+            building_type: GreatWall,
+            category: Wonder,
+            name: "Great Wall",
+            description: "A wall across the frontier. Your borders reach 5 tiles further, and enemies on your land lose 3 hit points a second instead of 1",
+            cost: (food: 400, wood: 500, stone: 1000, gold: 200),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("castle_age"),
+            max_builders: Some(10),
+            effects: [
+                BorderBonus(tiles: 5),
+                AttritionBonus(per_second: 2),
+            ],
+        ),
+        (
+            building_type: HagiaSophia,
+            category: Wonder,
+            name: "Hagia Sophia",
+            description: "A dome that seems to hang from heaven. You may found 2 more cities, and buildings go up 30% faster",
+            cost: (food: 600, wood: 700, stone: 900, gold: 200),
+            build_ticks: 48000,
+            hp: 7000,
+            footprint: 6,
+            sight: 8.0,
+            armor: 4,
+            city_only: true,
+            required_age: Some("castle_age"),
+            max_builders: Some(10),
+            effects: [
+                CityLimitBonus(amount: 2),
+                BuildSpeedBonus(percent: 30),
+            ],
         ),
     ],
 )

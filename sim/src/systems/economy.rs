@@ -297,15 +297,49 @@ pub fn construction_system(
     // Buildings mended to full this tick: their population was counted
     // when they were first finished.
     let mut repaired: Vec<EntityId> = Vec::new();
+    // Wonders that would be finished this tick, by type: only the first laid
+    // (lowest id) of each is. The others stop a step short, and
+    // `wonder_system` takes them down.
+    // What each site gains this tick: its builders, up to the most it takes
+    // (more add nothing), at its owner's building speed.
+    let gain = |id: EntityId, kind: BuildingType, owner: PlayerId| -> u32 {
+        let most = game_data
+            .building_defs
+            .for_type(kind)
+            .and_then(|def| def.max_builders)
+            .unwrap_or(u32::MAX);
+        let count = builders.get(&id).copied().unwrap_or(0).min(most);
+        let bonus = modifiers.get(owner).build_speed_bonus.max(0) as u32;
+        count * (100 + bonus)
+    };
+    let mut wonders_done: BTreeMap<BuildingType, EntityId> = BTreeMap::new();
+    for (_, sim_entity, owner, building, _, site, ..) in sites.iter() {
+        let kind = building.building_type;
+        let wonder = game_data
+            .building_defs
+            .for_type(kind)
+            .is_some_and(|def| def.is_wonder());
+        let step = gain(sim_entity.id, kind, owner.player_id);
+        if wonder && step > 0 && site.progress + step >= site.total {
+            let first = wonders_done.entry(kind).or_insert(sim_entity.id);
+            *first = (*first).min(sim_entity.id);
+        }
+    }
     for (entity, sim_entity, owner, building, pos, mut site, mut health, workplace) in
         sites.iter_mut()
     {
-        let count = builders.get(&sim_entity.id).copied().unwrap_or(0);
-        if count == 0 {
+        let step = gain(sim_entity.id, building.building_type, owner.player_id);
+        if step == 0 {
             continue;
         }
-        let bonus = modifiers.get(owner.player_id).build_speed_bonus.max(0) as u32;
-        site.progress = (site.progress + count * (100 + bonus)).min(site.total);
+        site.progress = (site.progress + step).min(site.total);
+        if site.progress >= site.total
+            && wonders_done
+                .get(&building.building_type)
+                .is_some_and(|first| *first != sim_entity.id)
+        {
+            site.progress = site.total - 1;
+        }
         // Hit points grow with the building, from a tenth to full.
         let built = site.progress as u64 * 90 / site.total as u64;
         health.current = (health.max as u64 * (10 + built) / 100).max(1) as u32;
@@ -635,13 +669,30 @@ pub fn work_system(
         }
     }
 
+    // Tribute (a wonder's): each tick pays what brings the minute's total
+    // to `per_minute * t / ticks_per_minute`, so a minute pays exactly
+    // `per_minute` with nothing carried between ticks.
+    let now = tick.tick();
     for player in sim_world.players.values_mut() {
         let id = player.id.0;
         player.storage = storage.get(&id).copied().unwrap_or_default();
+        let tribute = modifiers.get(player.id).tribute;
+        let mut paid = shared::ResourceBundle::ZERO;
+        for resource in shared::ResourceType::ALL {
+            let rate = u64::from(tribute.get(resource));
+            let due = rate * now / ticks_per_minute - rate * now.saturating_sub(1) / ticks_per_minute;
+            paid.set(resource, due as u32);
+        }
+        if paid.total() > 0 {
+            player.gather(&paid);
+        }
         let mut per_minute = shared::ResourceBundle::ZERO;
         for resource in shared::ResourceType::ALL {
             let milli = income.get(&(id, resource as u8)).copied().unwrap_or(0);
-            per_minute.set(resource, (milli * ticks_per_minute / 1000) as u32);
+            per_minute.set(
+                resource,
+                (milli * ticks_per_minute / 1000) as u32 + tribute.get(resource),
+            );
         }
         player.income = per_minute;
     }
@@ -681,6 +732,7 @@ fn city_boosts(
 pub fn attrition_system(
     tick: Res<TickScheduler>,
     territory: Res<TerritoryMap>,
+    modifiers: Res<PlayerModifiers>,
     mut units: Query<
         (&Owner, &SimPosition, &mut Health, Option<&Combatant>),
         (With<Unit>, Without<AttritionImmune>),
@@ -694,7 +746,10 @@ pub fn attrition_system(
             continue;
         }
         match territory.0.owner_at(pos.x, pos.z) {
-            Some(land) if land != owner.player_id => health.damage(ATTRITION_PER_SECOND),
+            // The land's owner may make it worse (the Great Wall).
+            Some(land) if land != owner.player_id => {
+                health.damage(ATTRITION_PER_SECOND + modifiers.get(land).attrition_bonus)
+            }
             _ => {}
         }
     }
@@ -719,6 +774,7 @@ pub fn death_system(
             &Health,
             Option<&ProductionQueue>,
             Has<UnderConstruction>,
+            Has<Wonder>,
         ),
         Without<Unit>,
     >,
@@ -732,10 +788,13 @@ pub fn death_system(
         Vec<QueueKind>,
     )> = buildings
         .iter()
-        .filter(|(.., building, health, _, site)| {
-            health.is_dead() && (*site || building.building_type != BuildingType::TownCenter)
+        // A finished town center is captured instead (`capture_system`), and
+        // a finished wonder can't fall at all.
+        .filter(|(_, _, _, building, health, _, site, wonder)| {
+            health.is_dead()
+                && (*site || (building.building_type != BuildingType::TownCenter && !*wonder))
         })
-        .map(|(entity, sim_entity, owner, building, _, queue, site)| {
+        .map(|(entity, sim_entity, owner, building, _, queue, site, _)| {
             let queued = queue
                 .map(|q| q.items.iter().map(|item| item.kind.clone()).collect())
                 .unwrap_or_default();
@@ -1030,6 +1089,14 @@ pub fn find_work_system(
         .collect();
     openings.sort_by_key(|opening| opening.id);
     let mut used = occupied_slots(citizens.iter().map(|(_, _, _, task, ..)| task));
+    // Builders bound for each site, so none goes to one that has as many as
+    // it takes (a wonder's crew).
+    let mut crews: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for (_, _, _, task, ..) in citizens.iter() {
+        if let Task::Build(site) = task.task {
+            *crews.entry(site).or_default() += 1;
+        }
+    }
     let node_list: Vec<(f32, f32, ResourceType)> = nodes
         .iter()
         .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
@@ -1047,7 +1114,13 @@ pub fn find_work_system(
             .filter(|o| home.is_none_or(|home| regions.at(o.pos.0, o.pos.1) == Some(home)))
             .filter_map(|o| {
                 let slot = match o.workplace {
-                    None => None,
+                    None => {
+                        let crew = crews.get(&o.id).copied().unwrap_or(0);
+                        if o.def.max_builders.is_some_and(|most| crew >= most) {
+                            return None;
+                        }
+                        None
+                    }
                     Some(workplace) => Some(free_slot(used.get(&o.id), workplace.slots)?),
                 };
                 Some((shared::distance(at.0, at.1, o.pos.0, o.pos.1), o, slot))
@@ -1078,13 +1151,16 @@ pub fn find_work_system(
                     arrived: false,
                 };
             }
-            _ => assign_build(
-                &mut task,
-                opening.id,
-                opening.pos,
-                opening.def.footprint,
-                at,
-            ),
+            _ => {
+                *crews.entry(opening.id).or_default() += 1;
+                assign_build(
+                    &mut task,
+                    opening.id,
+                    opening.pos,
+                    opening.def.footprint,
+                    at,
+                );
+            }
         }
     }
 }

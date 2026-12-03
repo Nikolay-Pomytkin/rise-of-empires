@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{BuildingType, UnitType};
+use crate::effects::Effect;
 use crate::resources::{ResourceBundle, ResourceType};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,9 +56,79 @@ pub struct BuildingDef {
     /// Taken off every blow it suffers, down to a minimum of 1.
     #[serde(default)]
     pub armor: u32,
+    /// Which part of the build menu it is in.
+    #[serde(default)]
+    pub category: BuildingCategory,
+    /// The age (`techs.roe` id) its owner must have reached to lay it.
+    #[serde(default)]
+    pub required_age: Option<String>,
+    /// At most this many builders raise it at once; more add nothing.
+    #[serde(default)]
+    pub max_builders: Option<u32>,
+    /// What it does for its owner while they hold it finished (a wonder's
+    /// bonus), in the same terms as research.
+    #[serde(default)]
+    pub effects: Vec<Effect>,
 }
 
+/// The build menu's sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum BuildingCategory {
+    /// Homes of the economy and learning: town centers, workplaces,
+    /// storehouses, the library and university.
+    #[default]
+    Civilian,
+    /// Where armies (and fleets) are raised.
+    Military,
+    /// One of a kind in the whole world: once one empire finishes it, nobody
+    /// else may build it, and it can't be attacked.
+    Wonder,
+}
+
+impl BuildingCategory {
+    pub const ALL: [BuildingCategory; 3] = [
+        BuildingCategory::Civilian,
+        BuildingCategory::Military,
+        BuildingCategory::Wonder,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BuildingCategory::Civilian => "Civilian",
+            BuildingCategory::Military => "Military",
+            BuildingCategory::Wonder => "Wonders",
+        }
+    }
+}
+
+/// Tiles around a finished wonder that everyone sees.
+pub const WONDER_REVEAL_MARGIN: f32 = 2.0;
+
 impl BuildingDef {
+    /// One of a kind in the world (see [`BuildingCategory::Wonder`]).
+    pub fn is_wonder(&self) -> bool {
+        self.category == BuildingCategory::Wonder
+    }
+
+    /// How far from its centre everyone sees once it is finished, if it is a
+    /// wonder: the building and the tiles right around it. The sim's
+    /// exploration and the client's fog both go by this.
+    pub fn revealed_radius(&self) -> Option<f32> {
+        self.is_wonder()
+            .then(|| self.footprint as f32 / 2.0 + WONDER_REVEAL_MARGIN)
+    }
+
+    /// The unit it sends out by itself, and how often (seconds), if any.
+    pub fn free_unit(&self) -> Option<(UnitType, u32)> {
+        self.effects.iter().find_map(|effect| match effect {
+            Effect::FreeUnit {
+                unit,
+                every_seconds,
+            } => Some((*unit, *every_seconds)),
+            _ => None,
+        })
+    }
+
     /// Whether some unit it trains comes out onto the map, so a rally point
     /// means something. A university's scholars stay inside it.
     pub fn sends_units_out(&self) -> bool {

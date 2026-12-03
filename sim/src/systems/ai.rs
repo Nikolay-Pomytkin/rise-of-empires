@@ -376,6 +376,8 @@ struct BuildingView {
     building_type: BuildingType,
     footprint: u32,
     under_construction: bool,
+    /// Taken with its city a moment ago and not yet settled.
+    assimilating: bool,
     /// What the building's queue holds, with each entry's population.
     /// Empty for buildings without a queue.
     queue: Vec<(QueueKind, u32)>,
@@ -438,6 +440,7 @@ type AiBuildings<'w, 's> = Query<
         Option<&'static ProductionQueue>,
         Option<&'static UnderConstruction>,
         Option<&'static Workplace>,
+        Has<Assimilating>,
     ),
 >;
 
@@ -536,10 +539,10 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
-        .filter_map(|(.., workplace)| workplace)
+        .filter_map(|(.., workplace, _)| workplace)
         .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
         .collect();
-    for (sim, owner, pos, building, queue, site, workplace) in buildings.iter() {
+    for (sim, owner, pos, building, queue, site, workplace, assimilating) in buildings.iter() {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -548,6 +551,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             building_type: building.building_type,
             footprint: building.footprint,
             under_construction: site.is_some(),
+            assimilating,
             queue: queue.map_or_else(Vec::new, |queue| {
                 queue
                     .items
@@ -679,6 +683,18 @@ fn decide(
 }
 
 impl<'a> Turn<'a> {
+    /// This player's modifiers: research, and the wonders they hold
+    /// finished and settled (as `modifiers_system` works them out).
+    fn modifiers(&self) -> Modifiers {
+        let wonders: Vec<BuildingType> = self
+            .own_buildings()
+            .filter(|b| !b.under_construction && !b.assimilating)
+            .filter(|b| self.def(b.building_type).is_some_and(|def| def.is_wonder()))
+            .map(|b| b.building_type)
+            .collect();
+        Modifiers::compute(&self.state.researched_techs, &wonders, self.rules.data)
+    }
+
     fn own_buildings(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
         let player = self.player;
         self.view
@@ -1294,8 +1310,7 @@ impl<'a> Turn<'a> {
         let growing = self
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        let limit = Modifiers::from_techs(&self.state.researched_techs, &self.rules.data.tech_tree)
-            .city_limit() as usize;
+        let limit = self.modifiers().city_limit() as usize;
         let may_found = self.profile.expands && !growing && towns < MAX_TOWNS.min(limit);
         // A profile that looks ahead founds its next city a few soldiers
         // early, if it can pay for it now; otherwise it carries on with its
@@ -1346,7 +1361,7 @@ impl<'a> Turn<'a> {
         }
         let tree = &self.rules.data.tech_tree;
         let researched = &self.state.researched_techs;
-        let discount = tree.research_discount(researched);
+        let discount = self.modifiers().research_discount();
         let places: Vec<&'a BuildingView> = self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.queue_full)
@@ -1690,6 +1705,7 @@ mod tests {
                 building_type: kind,
                 footprint,
                 under_construction: site,
+                assimilating: false,
                 queue: Vec::new(),
                 queue_full: false,
                 slots: None,

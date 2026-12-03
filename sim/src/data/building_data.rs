@@ -52,6 +52,37 @@ impl BuildingDefs {
             if b.per_city == Some(0) {
                 return Err(format!("building '{name}' has a per-city limit of 0"));
             }
+            if b.max_builders == Some(0) {
+                return Err(format!("building '{name}' allows no builders"));
+            }
+            if b.footprint > shared::MAX_FOOTPRINT {
+                return Err(format!(
+                    "building '{name}' is wider than {} tiles",
+                    shared::MAX_FOOTPRINT
+                ));
+            }
+            // A wonder changes hands only with its city, so it stands in one.
+            if b.is_wonder() && !b.city_only {
+                return Err(format!("wonder '{name}' must be city_only"));
+            }
+            for effect in &b.effects {
+                // Research's once-only and unlock effects mean nothing on a
+                // building; unit hit points aren't applied anywhere yet.
+                if matches!(
+                    effect,
+                    shared::Effect::PopulationCapBonus { .. }
+                        | shared::Effect::UnlockUnit { .. }
+                        | shared::Effect::UnlockBuilding { .. }
+                        | shared::Effect::UnitHpBonus { .. }
+                ) {
+                    return Err(format!(
+                        "building '{name}' has an effect buildings can't have: {effect:?}"
+                    ));
+                }
+                if let shared::Effect::FreeUnit { every_seconds: 0, .. } = effect {
+                    return Err(format!("building '{name}' sends out units with no wait"));
+                }
+            }
             if let Some(boost) = b.boost {
                 if boost.percent == 0 || boost.percent > 500 {
                     return Err(format!("building '{name}' has a boost outside 1-500%"));

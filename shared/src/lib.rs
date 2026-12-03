@@ -12,6 +12,7 @@
 
 pub mod buildings;
 pub mod commands;
+pub mod effects;
 pub mod empires;
 pub mod hash;
 pub mod ids;
@@ -25,6 +26,7 @@ pub mod territory;
 
 pub use buildings::*;
 pub use commands::*;
+pub use effects::*;
 pub use empires::*;
 pub use hash::*;
 pub use ids::*;
