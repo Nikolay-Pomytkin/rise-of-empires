@@ -8,8 +8,9 @@
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId, SkirmishSetup,
-    StampedCommand, Territory, UnitType, WorldSnapshot,
+    AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId, RoadFingerprint,
+    RoadInputs, RoadNetwork, RoadSite, SkirmishSetup, StampedCommand, Territory, UnitType,
+    WorldSnapshot,
 };
 use sim::EmpireData;
 
@@ -22,7 +23,8 @@ pub const DEFAULT_TICK_RATE: u32 = 20;
 pub const DEFAULT_SEED: u64 = 12345;
 
 /// What the client knows about a match besides its snapshots: the map, the
-/// unit, building and technology definitions, and every player's borders.
+/// unit, building and technology definitions, every player's borders and
+/// the roads.
 ///
 /// The client works all of it out for itself, the same way the sim does, so
 /// it is the same whether the sim runs here or on a server.
@@ -30,6 +32,9 @@ pub struct MatchInfo {
     map: GameMap,
     data: sim::GameData,
     territory: Territory,
+    roads: RoadNetwork,
+    /// What `roads` were worked out from.
+    road_print: Option<RoadFingerprint>,
 }
 
 impl MatchInfo {
@@ -43,6 +48,8 @@ impl MatchInfo {
         );
         Self {
             territory: Territory::compute(map.half(), &[]),
+            roads: RoadNetwork::default(),
+            road_print: None,
             map,
             data: sim::GameData::embedded(),
         }
@@ -71,6 +78,12 @@ impl MatchInfo {
     /// Every player's borders, as of the last snapshot.
     pub fn territory(&self) -> &Territory {
         &self.territory
+    }
+
+    /// Every road on the map, as of the last snapshot. The sim walks units
+    /// along the same roads on the next tick.
+    pub fn roads(&self) -> &RoadNetwork {
+        &self.roads
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
@@ -106,6 +119,52 @@ impl MatchInfo {
         if claims != self.territory.claims() {
             self.territory = Territory::compute(self.map.half(), &claims);
         }
+        self.lay_roads(snapshot);
+    }
+
+    /// Bring the roads up to date with `snapshot` and the borders, as the
+    /// sim's `road_system` does.
+    fn lay_roads(&mut self, snapshot: &WorldSnapshot) {
+        let sites = || {
+            snapshot.entities.iter().filter_map(|entity| {
+                let EntityType::Building(building) = entity.entity_type else {
+                    return None;
+                };
+                Some(RoadSite {
+                    id: entity.id.0,
+                    owner: entity.owner,
+                    town_center: building == BuildingType::TownCenter,
+                    x: entity.position[0],
+                    z: entity.position[2],
+                    footprint: self.building_def(building)?.footprint,
+                    finished: entity.construction.is_none(),
+                })
+            })
+        };
+        let nodes = || {
+            snapshot
+                .entities
+                .iter()
+                .filter_map(|entity| match entity.entity_type {
+                    EntityType::ResourceNode(resource) => {
+                        Some((resource, entity.position[0], entity.position[2]))
+                    }
+                    _ => None,
+                })
+        };
+        let mut print = RoadFingerprint::new(&self.map, &self.territory);
+        for site in sites() {
+            print.site(&site);
+        }
+        for (resource, x, z) in nodes() {
+            print.node(resource, x, z);
+        }
+        if self.road_print == Some(print) {
+            return;
+        }
+        let inputs = RoadInputs::new(sites(), nodes());
+        self.roads = RoadNetwork::compute(&self.map, &self.territory, inputs);
+        self.road_print = Some(print);
     }
 }
 
@@ -611,6 +670,18 @@ mod tests {
         assert_eq!(info.territory(), runtime.territory());
         assert_eq!(info.territory().claims().len(), 3);
         assert_eq!(computer_players(&setup), runtime.ai_players());
+
+        // The roads the sim walks units along on the next tick are the ones
+        // the client worked out from this snapshot.
+        let roads = info.roads().clone();
+        assert!(roads.len() > 3 * 20, "{}", roads.len());
+        let runtime = session.runtime.as_mut().unwrap();
+        runtime.step();
+        assert_eq!(roads.digest(), runtime.roads().digest());
+        assert_eq!(
+            roads.tiles().collect::<Vec<_>>(),
+            runtime.roads().tiles().collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -646,6 +717,12 @@ mod tests {
         assert!(session.apply_update(stale));
         assert_eq!(session.tick(), 201);
         assert!(session.apply_update(fresh));
+
+        // The roads too, which the server lays out from this world on its
+        // next tick.
+        let roads = session.info.as_ref().unwrap().roads().digest();
+        server.step();
+        assert_eq!(roads, server.roads().digest());
     }
 
     #[test]

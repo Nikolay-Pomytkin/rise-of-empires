@@ -1,9 +1,13 @@
-//! Generated terrain: which tiles are land and which are water.
+//! Generated terrain: which tiles are land and which are water, and the
+//! climate (biome) each is drawn in.
 //!
 //! The map is generated from the match seed, so the sim and anything that
 //! replays it get the same tiles. Generation uses only integer hashing and
 //! basic float arithmetic (`+ - * /`, `sqrt`, `floor`), which give the same
 //! results on every platform, native or WebAssembly.
+//!
+//! Biomes are looks only: they never change land, water, starts or
+//! resources, so every player gets as fair a map in the snow as on grass.
 
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +43,37 @@ impl Domain {
 pub enum Terrain {
     Water = 0,
     Land = 1,
+}
+
+/// The climate a tile is drawn in. Presentation only: the sim gives every
+/// biome the same rules.
+///
+/// Winter and desert never touch; temperate land or sea always lies between
+/// them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Biome {
+    /// Grass, sandy coasts and blue sea.
+    #[default]
+    Temperate = 0,
+    /// Snow, frozen shores and cold, dark sea.
+    Winter = 1,
+    /// Dunes, pale shores and turquoise sea.
+    Desert = 2,
+}
+
+impl Biome {
+    pub const ALL: [Biome; 3] = [Biome::Temperate, Biome::Winter, Biome::Desert];
+
+    /// Lower-case name, as art names use it (`grass_winter`,
+    /// `tree_0_desert`). Temperate art has no suffix.
+    pub fn key(self) -> &'static str {
+        match self {
+            Biome::Temperate => "temperate",
+            Biome::Winter => "winter",
+            Biome::Desert => "desert",
+        }
+    }
 }
 
 /// Map layouts the generator knows.
@@ -227,6 +262,13 @@ pub struct GameMap {
     /// Player start positions (grid x, z), on land, one per player in
     /// player order.
     starts: Vec<(f32, f32)>,
+    /// Climate of each tile, row-major like `tiles`. Looks only.
+    #[serde(default)]
+    biomes: Vec<Biome>,
+    /// Fingerprint of the land, water and starts alone.
+    #[serde(default)]
+    terrain_digest: u64,
+    /// Fingerprint of everything, biomes too.
     digest: u64,
 }
 
@@ -249,27 +291,42 @@ impl GameMap {
             MapKind::EastWest => split(seed, half, players, Split::EastWest),
             MapKind::NorthSouth => split(seed, half, players, Split::NorthSouth),
         };
-
-        let mut h = StateHasher::new();
-        h.u8(kind as u8);
-        h.u64(half as u64);
-        for tile in &tiles {
-            h.u8(*tile as u8);
-        }
-        for (x, z) in &starts {
-            h.f32(*x);
-            h.f32(*z);
-        }
-        let digest = h.finish();
-
-        Self {
+        let mut map = Self {
             kind,
             half,
             side,
             tiles,
             starts,
-            digest,
+            biomes: Vec::new(),
+            terrain_digest: 0,
+            digest: 0,
+        };
+        // Climate comes last and reads only the finished land and water, so
+        // it never moves a coast or a start; and resources are placed from
+        // the terrain's fingerprint, which leaves it out.
+        map.biomes = biomes(&map, seed);
+        (map.terrain_digest, map.digest) = map.compute_digests();
+        map
+    }
+
+    /// The terrain's fingerprint ([`Self::terrain_digest`]), and the whole
+    /// map's ([`Self::digest`]): the same, carried on over the biomes.
+    fn compute_digests(&self) -> (u64, u64) {
+        let mut h = StateHasher::new();
+        h.u8(self.kind as u8);
+        h.u64(self.half as u64);
+        for tile in &self.tiles {
+            h.u8(*tile as u8);
         }
+        for (x, z) in &self.starts {
+            h.f32(*x);
+            h.f32(*z);
+        }
+        let terrain = h.finish();
+        for biome in &self.biomes {
+            h.u8(*biome as u8);
+        }
+        (terrain, h.finish())
     }
 
     pub fn kind(&self) -> MapKind {
@@ -289,6 +346,27 @@ impl GameMap {
         let col = (x + self.half) as usize;
         let row = (z + self.half) as usize;
         self.tiles[row * self.side + col]
+    }
+
+    /// Climate of the tile at integer grid coordinates. Off the map, that of
+    /// the nearest tile on its edge, so anything drawn past the edge
+    /// matches it.
+    pub fn biome(&self, x: i32, z: i32) -> Biome {
+        if self.biomes.is_empty() {
+            return Biome::Temperate;
+        }
+        let col = (x.clamp(-self.half, self.half) + self.half) as usize;
+        let row = (z.clamp(-self.half, self.half) + self.half) as usize;
+        self.biomes[row * self.side + col]
+    }
+
+    /// Climate under grid position (x, z), on the tile [`Self::is_land`]
+    /// would read.
+    pub fn biome_at(&self, x: f32, z: f32) -> Biome {
+        if !x.is_finite() || !z.is_finite() {
+            return Biome::Temperate;
+        }
+        self.biome((x + 0.5).floor() as i32, (z + 0.5).floor() as i32)
     }
 
     /// Whether a unit may stand at grid position (x, z). Tiles are centred on
@@ -362,9 +440,17 @@ impl GameMap {
         &self.starts
     }
 
-    /// Stable fingerprint of the whole map, for state hashing.
+    /// Stable fingerprint of the whole map, biomes included, for state
+    /// hashing.
     pub fn digest(&self) -> u64 {
         self.digest
+    }
+
+    /// Stable fingerprint of the land, water and starts, without the
+    /// biomes. Anything generated from the map that matters to play (where
+    /// resources go) is seeded from this, so the climate can't move it.
+    pub fn terrain_digest(&self) -> u64 {
+        self.terrain_digest
     }
 
     /// The map's separate stretches of dry land: which one each land tile
@@ -787,6 +873,340 @@ fn continent_tile(
     }
 }
 
+/// Directions a map's climate may warm toward: the grid axes and the
+/// diagonals, as whole steps so no trigonometry is needed.
+const WARMWARD: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (1.0, 1.0),
+    (0.0, 1.0),
+    (-1.0, 1.0),
+    (-1.0, 0.0),
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+];
+/// Temperatures below this are winter.
+const COLD: f32 = -0.25;
+/// Temperatures above this are desert. Between the two is temperate, so a
+/// smooth temperature never puts winter beside desert.
+const HOT: f32 = 0.25;
+/// How much warmer than the middle the warm edge of the map is, at least
+/// and at most.
+const SLOPE: (f32, f32) = (0.1, 1.0);
+/// How far the whole map may be warmer or colder than usual.
+const BIAS: f32 = 0.4;
+/// How much the broad swells and dips move the temperature, either way.
+const SWELL: f32 = 0.25;
+/// Swells per half the map's width: each about a third of the map across.
+const SWELL_FREQ: f32 = 1.3;
+/// Islands sample the climate at only a few points, their middles, so it
+/// varies this much more steeply across an islands map, or most islands
+/// would share a biome.
+const ISLAND_CONTRAST: f32 = 1.6;
+/// A patch of one biome smaller than one of this many parts of the map,
+/// wholly surrounded by another, takes the biome around it.
+const SMALLEST_PATCH: usize = 40;
+
+/// A map's climate, chosen from its seed: warmer toward one side (or
+/// corner), with very broad swells and dips on top.
+struct Climate {
+    /// Grid direction the temperature rises toward.
+    toward: (f32, f32),
+    /// Temperature at the warm edge, above the middle.
+    slope: f32,
+    /// Temperature at the middle of the map.
+    bias: f32,
+    /// How strongly the slope and swells count.
+    contrast: f32,
+    noise_seed: u32,
+    half: f32,
+}
+
+impl Climate {
+    fn new(seed: u64, half: i32, contrast: f32) -> Self {
+        let mut rng = Rng(seed ^ 0x636c_696d_6174);
+        Self {
+            toward: WARMWARD[(rng.next() % WARMWARD.len() as u64) as usize],
+            slope: rng.range(SLOPE.0, SLOPE.1),
+            bias: rng.range(-BIAS, BIAS),
+            contrast,
+            noise_seed: rng.next() as u32,
+            half: half.max(1) as f32,
+        }
+    }
+
+    /// Temperature at grid position (x, z): around -1 (bitter) to 1 (hot).
+    fn temperature(&self, x: f32, z: f32) -> f32 {
+        // Measured across the map, -1 edge to 1 edge, so the climate is as
+        // broad on a small map as on a big one.
+        let (u, v) = (x / self.half, z / self.half);
+        let (dx, dz) = self.toward;
+        let along = (dx * u + dz * v) / (dx.abs() + dz.abs());
+        let (fu, fv) = (u * SWELL_FREQ, v * SWELL_FREQ);
+        let swell = 0.7 * value_noise(fu, fv, self.noise_seed)
+            + 0.3 * value_noise(fu * 2.0, fv * 2.0, self.noise_seed ^ 0x5bd1);
+        self.bias + self.contrast * (self.slope * along + SWELL * (swell * 2.0 - 1.0))
+    }
+
+    fn biome(&self, x: f32, z: f32) -> Biome {
+        band(self.temperature(x, z))
+    }
+}
+
+/// The biome of a temperature.
+fn band(t: f32) -> Biome {
+    if t < COLD {
+        Biome::Winter
+    } else if t > HOT {
+        Biome::Desert
+    } else {
+        Biome::Temperate
+    }
+}
+
+/// Every tile's biome. Most maps band a smooth temperature into winter,
+/// temperate and desert. On an islands map each island takes the climate at
+/// its middle instead, and the sea that of the nearest land. Small enclosed
+/// patches then take the biome around them, and a last pass makes sure
+/// winter never touches desert.
+fn biomes(map: &GameMap, seed: u64) -> Vec<Biome> {
+    let contrast = match map.kind {
+        MapKind::Islands => ISLAND_CONTRAST,
+        _ => 1.0,
+    };
+    let climate = Climate::new(seed, map.half, contrast);
+    let (side, half) = (map.side, map.half);
+    let field = || -> Vec<Biome> {
+        (0..side * side)
+            .map(|i| {
+                let (x, z) = ((i % side) as i32 - half, (i / side) as i32 - half);
+                climate.biome(x as f32, z as f32)
+            })
+            .collect()
+    };
+    let mut biomes = match map.kind {
+        MapKind::Islands => island_biomes(map, &climate).unwrap_or_else(field),
+        _ => field(),
+    };
+    let smallest = side * side / SMALLEST_PATCH;
+    for _ in 0..3 {
+        if !absorb_enclaves(&mut biomes, side, smallest) {
+            break;
+        }
+    }
+    part_winter_from_desert(&mut biomes, side);
+    biomes
+}
+
+/// Each land mass in the climate at its middle, and each stretch of sea in
+/// that of the land nearest it, so an island is all one biome and the sea
+/// between two islands changes halfway across. Two islands whose seas meet
+/// are never winter and desert. `None` on a map without land.
+fn island_biomes(map: &GameMap, climate: &Climate) -> Option<Vec<Biome>> {
+    let regions = map.land_regions();
+    let count = regions.count as usize;
+    if count == 0 {
+        return None;
+    }
+    let (side, half) = (map.side, map.half as i64);
+
+    // The middle of each land mass, from whole-tile sums.
+    let mut sums = vec![(0i64, 0i64, 0i64); count];
+    for (i, &region) in regions.regions.iter().enumerate() {
+        if region != 0 {
+            let sum = &mut sums[region as usize - 1];
+            sum.0 += (i % side) as i64 - half;
+            sum.1 += (i / side) as i64 - half;
+            sum.2 += 1;
+        }
+    }
+    let temperature: Vec<f32> = sums
+        .iter()
+        .map(|&(x, z, n)| climate.temperature(x as f32 / n as f32, z as f32 / n as f32))
+        .collect();
+    let mut biome: Vec<Biome> = temperature.iter().map(|&t| band(t)).collect();
+
+    // The sea belongs to the nearest land as the crow flies, so where two
+    // islands' seas meet follows their coasts.
+    let nearest = nearest_land(&regions.regions, side);
+    let owner: Vec<u32> = nearest.iter().map(|&i| regions.regions[i]).collect();
+
+    // Lands whose stretches meet, even at a corner.
+    let mut meeting = std::collections::BTreeSet::new();
+    for i in 0..owner.len() {
+        for j in around(i, side) {
+            if owner[i] != owner[j] {
+                meeting.insert((owner[i].min(owner[j]), owner[i].max(owner[j])));
+            }
+        }
+    }
+    // Winter beside desert: the one nearer temperate gives way, until no
+    // such pair is left. Each round turns one land temperate.
+    let clashing = |a: Biome, b: Biome| {
+        matches!(
+            (a, b),
+            (Biome::Winter, Biome::Desert) | (Biome::Desert, Biome::Winter)
+        )
+    };
+    let margin = |biome: Biome, t: f32| match biome {
+        Biome::Winter => COLD - t,
+        Biome::Desert => t - HOT,
+        Biome::Temperate => 0.0,
+    };
+    while let Some(&(a, b)) = meeting
+        .iter()
+        .find(|&&(a, b)| clashing(biome[a as usize - 1], biome[b as usize - 1]))
+    {
+        let (a, b) = (a as usize - 1, b as usize - 1);
+        let softer = if margin(biome[a], temperature[a]) <= margin(biome[b], temperature[b]) {
+            a
+        } else {
+            b
+        };
+        biome[softer] = Biome::Temperate;
+    }
+    Some(
+        owner
+            .iter()
+            .map(|&region| biome[region as usize - 1])
+            .collect(),
+    )
+}
+
+/// For every tile, the nearest tile of land (`regions` non-zero) in a
+/// straight line: land tiles are their own. Two sweeps over the map, down
+/// and then up, each hand a tile's nearest land on to its neighbours
+/// (8SSEDT), which is exact or within a fraction of a tile. Distances are
+/// whole-tile squares, and ties keep the land found first, so the result is
+/// the same everywhere. `regions` must have some land.
+fn nearest_land(regions: &[u32], side: usize) -> Vec<usize> {
+    let mut nearest: Vec<Option<usize>> = (0..regions.len())
+        .map(|i| (regions[i] != 0).then_some(i))
+        .collect();
+    let far = |i: usize, site: Option<usize>| -> i64 {
+        site.map_or(i64::MAX, |site| {
+            let dx = (i % side) as i64 - (site % side) as i64;
+            let dz = (i / side) as i64 - (site / side) as i64;
+            dx * dx + dz * dz
+        })
+    };
+    // Offer tile (row, col) the nearest land of its neighbour at (dr, dc).
+    let mut offer = |row: usize, col: usize, (dr, dc): (i64, i64)| {
+        let (r, c) = (row as i64 + dr, col as i64 + dc);
+        if r < 0 || c < 0 || r >= side as i64 || c >= side as i64 {
+            return;
+        }
+        let (i, j) = (row * side + col, r as usize * side + c as usize);
+        if far(i, nearest[j]) < far(i, nearest[i]) {
+            nearest[i] = nearest[j];
+        }
+    };
+    for row in 0..side {
+        for col in 0..side {
+            for step in [(0, -1), (-1, -1), (-1, 0), (-1, 1)] {
+                offer(row, col, step);
+            }
+        }
+        for col in (0..side).rev() {
+            offer(row, col, (0, 1));
+        }
+    }
+    for row in (0..side).rev() {
+        for col in (0..side).rev() {
+            for step in [(0, 1), (1, 1), (1, 0), (1, -1)] {
+                offer(row, col, step);
+            }
+        }
+        for col in 0..side {
+            offer(row, col, (0, -1));
+        }
+    }
+    nearest
+        .into_iter()
+        .map(|site| site.expect("some land reaches every tile"))
+        .collect()
+}
+
+/// Give each patch of one biome smaller than `smallest` tiles, wholly
+/// surrounded by a single other biome, to the biome around it. Returns
+/// whether anything changed.
+fn absorb_enclaves(biomes: &mut [Biome], side: usize, smallest: usize) -> bool {
+    let mut seen = vec![false; biomes.len()];
+    let mut patch = Vec::new();
+    let mut changed = false;
+    for start in 0..biomes.len() {
+        if seen[start] {
+            continue;
+        }
+        let biome = biomes[start];
+        seen[start] = true;
+        patch.clear();
+        patch.push(start);
+        let mut bordering = [false; 3];
+        let mut next = 0;
+        while next < patch.len() {
+            let i = patch[next];
+            next += 1;
+            for j in beside(i, side) {
+                if biomes[j] != biome {
+                    bordering[biomes[j] as usize] = true;
+                } else if !seen[j] {
+                    seen[j] = true;
+                    patch.push(j);
+                }
+            }
+        }
+        let mut others = Biome::ALL.into_iter().filter(|b| bordering[*b as usize]);
+        if let (true, Some(around), None) = (patch.len() < smallest, others.next(), others.next()) {
+            for &i in &patch {
+                biomes[i] = around;
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The last word on winter never touching desert: any desert tile beside a
+/// winter one, along a side or at a corner, turns temperate. The climate
+/// already keeps them apart, so this seldom finds anything.
+fn part_winter_from_desert(biomes: &mut [Biome], side: usize) {
+    let thaw: Vec<usize> = (0..biomes.len())
+        .filter(|&i| {
+            biomes[i] == Biome::Desert && around(i, side).any(|j| biomes[j] == Biome::Winter)
+        })
+        .collect();
+    for i in thaw {
+        biomes[i] = Biome::Temperate;
+    }
+}
+
+/// The tiles beside tile `i` along its sides, on a square map `side` tiles
+/// across (row-major).
+fn beside(i: usize, side: usize) -> impl Iterator<Item = usize> {
+    let (row, col) = (i / side, i % side);
+    [
+        (row > 0).then(|| i - side),
+        (row + 1 < side).then(|| i + side),
+        (col > 0).then(|| i - 1),
+        (col + 1 < side).then(|| i + 1),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The up to eight tiles around tile `i`, at its sides and corners.
+fn around(i: usize, side: usize) -> impl Iterator<Item = usize> {
+    let (row, col) = ((i / side) as i64, (i % side) as i64);
+    let side = side as i64;
+    (-1..=1)
+        .flat_map(move |dr| (-1..=1).map(move |dc| (row + dr, col + dc)))
+        .filter(move |&(r, c)| {
+            (r, c) != (row, col) && (0..side).contains(&r) && (0..side).contains(&c)
+        })
+        .map(move |(r, c)| (r * side + c) as usize)
+}
+
 /// Four octaves of value noise, in [0, 1].
 fn fbm(x: f32, z: f32, seed: u32) -> f32 {
     let mut sum = 0.0;
@@ -873,6 +1293,8 @@ mod tests {
             side,
             tiles,
             starts: Vec::new(),
+            biomes: vec![Biome::Temperate; side * side],
+            terrain_digest: 0,
             digest: 0,
         }
     }
@@ -1200,6 +1622,194 @@ mod tests {
         );
         // Far out at sea there may be nothing within reach.
         assert_eq!(map.nearest_land(0.0, HALF as f32, 3), None);
+    }
+
+    /// Every map kind for a few seeds and player counts.
+    fn climate_samples() -> impl Iterator<Item = (MapKind, u64, usize)> {
+        [
+            MapKind::Islands,
+            MapKind::EastWest,
+            MapKind::NorthSouth,
+            MapKind::Open,
+        ]
+        .into_iter()
+        .flat_map(|kind| {
+            [2, 5, MAX_STARTS].into_iter().flat_map(move |players| {
+                [3, 7922, 15841, 23760, 31679, 99].map(|seed| (kind, seed, players))
+            })
+        })
+    }
+
+    /// Each connected patch of one biome (tiles joined along their sides):
+    /// its biome and size.
+    fn biome_patches(map: &GameMap) -> Vec<(Biome, usize)> {
+        let mut seen = vec![false; map.biomes.len()];
+        let mut patches = Vec::new();
+        for start in 0..map.biomes.len() {
+            if seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            let biome = map.biomes[start];
+            let (mut stack, mut size) = (vec![start], 0);
+            while let Some(i) = stack.pop() {
+                size += 1;
+                for j in beside(i, map.side) {
+                    if !seen[j] && map.biomes[j] == biome {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+            patches.push((biome, size));
+        }
+        patches
+    }
+
+    #[test]
+    fn winter_never_touches_desert() {
+        for (kind, seed, players) in climate_samples() {
+            let map = GameMap::generate_for_players(kind, seed, HALF, players);
+            for z in -HALF..=HALF {
+                for x in -HALF..=HALF {
+                    if map.biome(x, z) != Biome::Winter {
+                        continue;
+                    }
+                    // Not along a side, nor even at a corner.
+                    for (dx, dz) in COMPASS {
+                        let (nx, nz) = (x + dx.round() as i32, z + dz.round() as i32);
+                        assert_ne!(
+                            map.biome(nx, nz),
+                            Biome::Desert,
+                            "{kind:?}, seed {seed}, {players} players: ({x}, {z}) and ({nx}, {nz})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn biomes_come_in_broad_regions() {
+        let mut kinds_of_map = [0; 4];
+        for (kind, seed, players) in climate_samples() {
+            let map = GameMap::generate_for_players(kind, seed, HALF, players);
+            let tiles = map.biomes.len();
+            let patches = biome_patches(&map);
+            // No speckles: every patch is a sizeable stretch of the map.
+            for &(biome, size) in &patches {
+                assert!(
+                    size * 100 >= tiles,
+                    "{kind:?}, seed {seed}, {players} players: a {biome:?} patch of {size} tiles"
+                );
+            }
+            let present = Biome::ALL
+                .iter()
+                .filter(|&&b| patches.iter().any(|&(pb, _)| pb == b))
+                .count();
+            kinds_of_map[present] += 1;
+        }
+        // Most maps show more than one climate, and some all three.
+        let samples: usize = kinds_of_map.iter().sum();
+        assert!(
+            kinds_of_map[1] * 4 <= samples,
+            "1/2/3 biomes: {kinds_of_map:?}"
+        );
+        assert!(
+            kinds_of_map[3] * 5 >= samples,
+            "1/2/3 biomes: {kinds_of_map:?}"
+        );
+    }
+
+    #[test]
+    fn each_island_is_one_biome() {
+        for players in 2..=MAX_STARTS {
+            for seed in [1, 99, 2024, 12345, 31679] {
+                let map = GameMap::generate_for_players(MapKind::Islands, seed, HALF, players);
+                let regions = map.land_regions();
+                let mut counts = vec![[0usize; 3]; regions.sizes().len()];
+                for (i, &region) in regions.regions.iter().enumerate() {
+                    if region != 0 {
+                        counts[region as usize - 1][map.biomes[i] as usize] += 1;
+                    }
+                }
+                for (region, count) in counts.iter().enumerate() {
+                    let size: usize = count.iter().sum();
+                    if size < 2_000 {
+                        continue; // a rock off the coast
+                    }
+                    let most = *count.iter().max().unwrap();
+                    assert!(
+                        most * 10 >= size * 9,
+                        "seed {seed}, {players} players: island {region} is {count:?}"
+                    );
+                }
+            }
+        }
+        // Across seeds the islands of one map differ often enough.
+        let varied = (0..20)
+            .filter(|&seed| {
+                let map = GameMap::generate_for_players(MapKind::Islands, seed, HALF, 4);
+                let starts = map.starts().iter();
+                let biomes: std::collections::BTreeSet<u8> =
+                    starts.map(|&(x, z)| map.biome_at(x, z) as u8).collect();
+                biomes.len() > 1
+            })
+            .count();
+        assert!(varied >= 12, "{varied} of 20 maps mix biomes");
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_biomes() {
+        for kind in MapKind::CHOICES {
+            let a = GameMap::generate_for_players(kind, 4242, HALF, 4);
+            let b = GameMap::generate_for_players(kind, 4242, HALF, 4);
+            assert_eq!(a.biomes, b.biomes, "{kind:?}");
+            assert_eq!(a.digest(), b.digest());
+        }
+        // The layout moves with the seed.
+        let layouts: std::collections::BTreeSet<Vec<u8>> = (0..8)
+            .map(|seed| {
+                let map = GameMap::generate(MapKind::EastWest, seed, 64);
+                map.biomes.iter().step_by(97).map(|&b| b as u8).collect()
+            })
+            .collect();
+        assert!(layouts.len() >= 6, "{} layouts", layouts.len());
+    }
+
+    #[test]
+    fn the_digest_covers_biomes_and_the_terrain_digest_does_not() {
+        let map = GameMap::generate(MapKind::EastWest, 12345, 64);
+        assert_eq!(map.compute_digests(), (map.terrain_digest(), map.digest()));
+        assert_ne!(map.terrain_digest(), map.digest());
+        let mut thawed = map.clone();
+        let i = thawed
+            .biomes
+            .iter()
+            .position(|&b| b != Biome::Temperate)
+            .unwrap_or(0);
+        thawed.biomes[i] = if thawed.biomes[i] == Biome::Temperate {
+            Biome::Winter
+        } else {
+            Biome::Temperate
+        };
+        let (terrain, whole) = thawed.compute_digests();
+        assert_ne!(whole, map.digest());
+        assert_eq!(terrain, map.terrain_digest());
+    }
+
+    #[test]
+    fn biomes_are_read_by_tile_and_clamp_at_the_edge() {
+        let mut map = sketch(&["...", "...", "..."]);
+        map.biomes[0] = Biome::Winter; // tile (-1, -1)
+        map.biomes[8] = Biome::Desert; // tile (1, 1)
+        assert_eq!(map.biome(-1, -1), Biome::Winter);
+        assert_eq!(map.biome_at(-1.4, -0.6), Biome::Winter);
+        assert_eq!(map.biome_at(0.0, 0.0), Biome::Temperate);
+        // Past the edge is the nearest edge tile.
+        assert_eq!(map.biome(-9, -4), Biome::Winter);
+        assert_eq!(map.biome(5, 30), Biome::Desert);
+        assert_eq!(map.biome_at(f32::NAN, 0.0), Biome::Temperate);
     }
 
     #[test]

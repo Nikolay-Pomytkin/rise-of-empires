@@ -24,7 +24,7 @@ use crate::overlays::{
 };
 use crate::render::{
     layers, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim, HealthBar,
-    HealthBarArt, HealthFill, PlacementGhost, TerrainChunk, SQUARE_RING_LINE,
+    HealthBarArt, HealthFill, PlacementGhost, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
 };
 use crate::session::SimSession;
 
@@ -183,6 +183,8 @@ fn spawn_terrain(
     art: Option<Res<ArtAssets>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut water_materials: ResMut<Assets<crate::render::WaterMaterial>>,
+    mut land_materials: ResMut<Assets<crate::render::LandMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
     if !existing.is_empty() {
@@ -207,8 +209,13 @@ fn spawn_terrain(
     );
     let chunks = spawn_terrain_chunks(
         &mut commands,
-        &mut meshes,
-        &mut materials,
+        TerrainAssets {
+            meshes: &mut meshes,
+            materials: &mut materials,
+            land_materials: &mut land_materials,
+            water_materials: &mut water_materials,
+            images: &mut images,
+        },
         art.as_deref(),
         map,
     );
@@ -370,6 +377,13 @@ pub fn sync_presentation(
                 _ => None,
             };
             let culture = cultures.of(entity.owner);
+            // Trees and peaks dress for the climate they stand in.
+            let biome = session
+                .info
+                .as_ref()
+                .map_or(shared::Biome::Temperate, |info| {
+                    info.map().biome_at(current_grid.x, current_grid.y)
+                });
             // A dockyard turns its jetty toward the water.
             let waterside = match (entity.entity_type, session.info.as_ref(), tiles) {
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
@@ -386,6 +400,7 @@ pub fn sync_presentation(
                 screen,
                 tiles,
                 culture,
+                biome,
                 waterside,
             );
             if !revealed {
@@ -620,6 +635,7 @@ fn spawn_visual(
     screen: Vec2,
     footprint_tiles: Option<u32>,
     culture: Culture,
+    biome: shared::Biome,
     waterside: Option<shared::Side>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
@@ -651,7 +667,7 @@ fn spawn_visual(
     };
     let static_art = art.and_then(|art| match (entity.entity_type, waterside) {
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => art.dockyard(side, culture),
-        _ => art.for_entity(entity.entity_type, entity.id, culture),
+        _ => art.for_entity(entity.entity_type, entity.id, culture, biome),
     });
 
     let (root, top) = if let Some((kind, looks)) = unit_art {
@@ -742,7 +758,11 @@ fn spawn_visual(
                 SimVisual {
                     sim_id: entity.id,
                     revealed: true,
-                    pick: sprite_pick_rect(sprite.size, sprite.anchor),
+                    // The subject itself, not its shadow, when the art says
+                    // where that is.
+                    pick: sprite
+                        .pick
+                        .unwrap_or_else(|| sprite_pick_rect(sprite.size, sprite.anchor)),
                     occludes: occludes(entity.entity_type),
                 },
                 root_sprite.clone(),

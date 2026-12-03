@@ -7,6 +7,8 @@
 /// Z-layer constants for consistent ordering.
 pub mod layers {
     pub const GROUND: f32 = 0.0;
+    /// Roads lie on the terrain, under fields and everything else.
+    pub const ROADS: f32 = 0.25;
     /// Farm fields lie flat on the ground: above the terrain, under borders,
     /// selection rings and everything standing up (so farmers in the back
     /// of a field still show).

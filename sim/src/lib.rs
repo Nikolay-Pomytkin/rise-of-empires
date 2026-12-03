@@ -100,6 +100,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(PlayerModifiers::default())
             .insert_resource(systems::AiPlayers::default())
             .insert_resource(systems::TerritoryMap::default())
+            .insert_resource(systems::Roads::default())
             .insert_resource(systems::Obstacles::default())
             .add_message::<SnapshotEvent>()
             // One fixed order per tick. Deferred commands apply between
@@ -108,6 +109,7 @@ impl bevy_app::Plugin for SimPlugin {
                 FixedUpdate,
                 (
                     systems::territory_system,
+                    systems::road_system,
                     systems::process_commands,
                     systems::claim_nodes_system,
                     systems::dispatch_citizens,

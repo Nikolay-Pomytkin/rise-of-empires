@@ -2,20 +2,32 @@
 //!
 //! A map is hundreds of thousands of tiles, too many for one sprite each. The
 //! map is split into square chunks, and each chunk gets one mesh per terrain
-//! layer (grass, sand, water). Each mesh is a grid of tile quads with shared
-//! corners and a seamless texture mapped in grid space, so nothing seams
-//! between tiles. Bevy culls off-screen chunks.
+//! layer (grass, sand, water) and biome. Each mesh is a grid of tile quads
+//! with shared corners and a seamless texture mapped in grid space, so
+//! nothing seams between tiles. Bevy culls off-screen chunks.
 //!
-//! Land that touches water is drawn as sand, and land layers fade out over
-//! about a tile at their edges, which softens the tile staircase along
-//! coasts. Water is one near-white texture tinted per vertex by how far it is
-//! from land, so shallows fade smoothly into deep sea.
+//! Coasts are smooth curves, not the tiles' staircase: [`CoastField`] blurs
+//! the land/water layout over a few tiles, and the land layers are cut
+//! against it per pixel (`render::LandMaterial`): sand from just inside the
+//! coast, grass a tile or two further in. Water is one near-white texture
+//! tinted per vertex by how far it is from land, so shallows fade smoothly
+//! into deep sea.
+//!
+//! Biomes (temperate, winter, desert; [`shared::Biome`]) blend into each
+//! other over a few tiles. [`BiomeField`] blurs which biome each tile is in
+//! into a smooth weight per biome, and each layer of a chunk gets a mesh for
+//! every biome present there, drawn one over another with vertex alpha from
+//! those weights ([`biome_opacity`]). A biome whose texture the art manifest
+//! doesn't have yet borrows a temperate texture close in colour, tinted
+//! ([`stand_in`]): snow is the pale water texture, dunes are the sand.
 
 use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite_render::AlphaMode2d;
-use shared::{GameMap, Terrain};
+use shared::{Biome, GameMap, Terrain};
 
 use super::{layers, ArtAssets, TerrainLayer};
 use crate::iso::grid_to_screen;
@@ -24,10 +36,76 @@ use crate::iso::grid_to_screen;
 const CHUNK: i32 = 32;
 /// Water this many tiles or more from land is drawn at full depth.
 const DEPTH_TILES: f32 = 7.0;
+/// Each blur pass of the biome weights reaches this many tiles to either
+/// side. Biomes blend over about `2 * BLEND_PASSES * BLEND_RADIUS + 1` tiles.
+const BLEND_RADIUS: i64 = 2;
+const BLEND_PASSES: usize = 2;
+/// The coast blur's weights (binomial, close to a Gaussian about 1.4 tiles
+/// wide), applied along each axis.
+const COAST_BLUR: [f32; 9] = [
+    1.0 / 256.0,
+    8.0 / 256.0,
+    28.0 / 256.0,
+    56.0 / 256.0,
+    70.0 / 256.0,
+    56.0 / 256.0,
+    28.0 / 256.0,
+    8.0 / 256.0,
+    1.0 / 256.0,
+];
+/// Where each land layer shows, in coast-field values (how much of the land
+/// round a spot is land): starting to, and fully. 0.5 is the coast itself on
+/// a straight shore; 0.75 is a tile in, 0.9 two.
+const SAND_SHOWS: (f32, f32) = (0.38, 0.6);
+const GRASS_SHOWS: (f32, f32) = (0.78, 0.92);
 
-/// Water colours, multiplied with the water texture.
-const SHALLOW: Color = Color::srgb(0.62, 0.9, 0.86);
-const DEEP: Color = Color::srgb(0.2, 0.36, 0.58);
+/// Draw-order step from one biome's copy of a layer to the next.
+const BIOME_Z: f32 = 0.002;
+
+/// Water colours in a biome, multiplied with the water texture: the
+/// shallows, then the open sea.
+fn water_depths(biome: Biome) -> (Color, Color) {
+    match biome {
+        Biome::Temperate => (Color::srgb(0.62, 0.9, 0.86), Color::srgb(0.2, 0.36, 0.58)),
+        // Colder and darker.
+        Biome::Winter => (Color::srgb(0.6, 0.77, 0.84), Color::srgb(0.13, 0.22, 0.38)),
+        // Turquoise.
+        Biome::Desert => (Color::srgb(0.5, 0.96, 0.88), Color::srgb(0.07, 0.47, 0.6)),
+    }
+}
+
+/// How `layer` looks in `biome` while the art has no texture of its own for
+/// it: the temperate layer whose texture stands in, and a linear colour to
+/// multiply it by. Snow is the near-white water texture; dunes and cold
+/// shores are the sand. Water is the same texture everywhere, tinted by
+/// depth per biome ([`water_depths`]).
+pub fn stand_in(layer: TerrainLayer, biome: Biome) -> (TerrainLayer, [f32; 3]) {
+    match (layer, biome) {
+        // Snow, faintly blue.
+        (TerrainLayer::Grass, Biome::Winter) => (TerrainLayer::Water, [1.08, 1.07, 1.04]),
+        // A cold, grey shore.
+        (TerrainLayer::Sand, Biome::Winter) => (TerrainLayer::Sand, [0.9, 1.15, 2.2]),
+        // Warm dunes.
+        (TerrainLayer::Grass, Biome::Desert) => (TerrainLayer::Sand, [1.1, 0.95, 0.72]),
+        // A pale shore.
+        (TerrainLayer::Sand, Biome::Desert) => (TerrainLayer::Sand, [1.3, 1.4, 1.8]),
+        _ => (layer, [1.0; 3]),
+    }
+}
+
+/// Plain colours for each layer and biome, if the art manifest failed to
+/// load. Water is tinted by depth.
+fn plain_color(layer: TerrainLayer, biome: Biome) -> Color {
+    match (layer, biome) {
+        (TerrainLayer::Water, _) => Color::WHITE,
+        (TerrainLayer::Grass, Biome::Temperate) => Color::srgb(0.24, 0.45, 0.19),
+        (TerrainLayer::Grass, Biome::Winter) => Color::srgb(0.86, 0.9, 0.94),
+        (TerrainLayer::Grass, Biome::Desert) => Color::srgb(0.8, 0.64, 0.4),
+        (TerrainLayer::Sand, Biome::Temperate) => Color::srgb(0.78, 0.68, 0.47),
+        (TerrainLayer::Sand, Biome::Winter) => Color::srgb(0.7, 0.7, 0.68),
+        (TerrainLayer::Sand, Biome::Desert) => Color::srgb(0.88, 0.78, 0.58),
+    }
+}
 
 /// Marker for terrain chunk meshes, so a match teardown can remove them.
 #[derive(Component)]
@@ -46,6 +124,106 @@ pub fn layer_of(map: &GameMap, x: i32, z: i32) -> TerrainLayer {
         }
     }
     TerrainLayer::Grass
+}
+
+/// How much of the land round each tile is land: 1 for land, 0 for water,
+/// blurred over a few tiles ([`COAST_BLUR`]). Off the map is water. Read
+/// with linear filtering between tile centres and cut at a threshold, it
+/// draws the coast as smooth curves.
+pub struct CoastField {
+    half: i32,
+    side: usize,
+    land: Vec<f32>,
+}
+
+impl CoastField {
+    pub fn new(map: &GameMap) -> Self {
+        let half = map.half();
+        let side = (half * 2 + 1) as usize;
+        let mut land: Vec<f32> = (0..side * side)
+            .map(|i| {
+                let (x, z) = ((i % side) as i32 - half, (i / side) as i32 - half);
+                if map.terrain(x, z) == Terrain::Land {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        blur(&mut land, side, 1, side); // along x
+        blur(&mut land, side, side, 1); // along z
+        Self { half, side, land }
+    }
+
+    /// The field at tile (x, z); off the map, 0.
+    pub fn tile(&self, x: i32, z: i32) -> f32 {
+        let (col, row) = (x + self.half, z + self.half);
+        let side = self.side as i32;
+        if col < 0 || row < 0 || col >= side || row >= side {
+            return 0.0;
+        }
+        self.land[row as usize * self.side + col as usize]
+    }
+
+    /// The field at corner (x, z), between tiles x-1..=x and z-1..=z: what
+    /// linear filtering gives there.
+    pub fn corner(&self, x: i32, z: i32) -> f32 {
+        (self.tile(x - 1, z - 1) + self.tile(x, z - 1) + self.tile(x - 1, z) + self.tile(x, z))
+            / 4.0
+    }
+
+    /// The field as a one-channel texture, one texel per tile (row by z),
+    /// filtered linearly, for `land.wgsl`.
+    pub fn image(&self) -> Image {
+        let data: Vec<u8> = self
+            .land
+            .iter()
+            .map(|&v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect();
+        let mut image = Image::new(
+            Extent3d {
+                width: self.side as u32,
+                height: self.side as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::R8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::linear();
+        image
+    }
+}
+
+/// Blur `side` lines of `side` values with [`COAST_BLUR`]: value `k` of line
+/// `l` at `l * stride + k * step`. Beyond the edge counts as 0 (water).
+fn blur(values: &mut [f32], side: usize, step: usize, stride: usize) {
+    let spread = COAST_BLUR.len() / 2;
+    let mut line = vec![0.0; side];
+    for l in 0..side {
+        let at = |k: usize| l * stride + k * step;
+        for (k, out) in line.iter_mut().enumerate() {
+            *out = COAST_BLUR
+                .iter()
+                .enumerate()
+                .filter_map(|(j, w)| {
+                    let k = (k + j).checked_sub(spread).filter(|&k| k < side)?;
+                    Some(w * values[at(k)])
+                })
+                .sum();
+        }
+        for (k, &v) in line.iter().enumerate() {
+            values[at(k)] = v;
+        }
+    }
+}
+
+/// How much a land layer shows at coast-field value `land`: smoothly from
+/// `shows.0` to `shows.1`, as `land.wgsl` does per pixel.
+fn shows(land: f32, shows: (f32, f32)) -> f32 {
+    let t = ((land - shows.0) / (shows.1 - shows.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Distance from each tile to the nearest land, in tiles (Chebyshev),
@@ -119,82 +297,232 @@ impl DepthField {
     }
 }
 
-fn water_color(depth: f32) -> [f32; 4] {
+/// How much of each biome there is around every tile: which biome each tile
+/// is in, blurred over a few tiles so climates blend instead of meeting at a
+/// line (or a staircase of tiles). Row-major by z, then x.
+pub struct BiomeField {
+    half: i32,
+    side: usize,
+    /// Per tile, a weight for each biome (by `Biome as usize`), summing
+    /// to 1.
+    weights: Vec<[f32; 3]>,
+}
+
+impl BiomeField {
+    pub fn new(map: &GameMap) -> Self {
+        let half = map.half();
+        let side = (half * 2 + 1) as usize;
+        let mut weights: Vec<[f32; 3]> = (0..side * side)
+            .map(|i| {
+                let (x, z) = ((i % side) as i32 - half, (i / side) as i32 - half);
+                let mut weight = [0.0; 3];
+                weight[map.biome(x, z) as usize] = 1.0;
+                weight
+            })
+            .collect();
+        // A map all in one climate has nothing to blend.
+        if weights.iter().any(|w| *w != weights[0]) {
+            for _ in 0..BLEND_PASSES {
+                weights = box_blur(&weights, side, true);
+                weights = box_blur(&weights, side, false);
+            }
+        }
+        Self {
+            half,
+            side,
+            weights,
+        }
+    }
+
+    /// The biome weights of the tile at (x, z); past the edge, of the
+    /// nearest edge tile.
+    pub fn tile(&self, x: i32, z: i32) -> [f32; 3] {
+        let col = (x + self.half).clamp(0, self.side as i32 - 1) as usize;
+        let row = (z + self.half).clamp(0, self.side as i32 - 1) as usize;
+        self.weights[row * self.side + col]
+    }
+
+    /// The biome weights at tile corner (x, z), which lies at grid
+    /// (x - 0.5, z - 0.5): the mean of the four tiles around it.
+    pub fn corner(&self, x: i32, z: i32) -> [f32; 3] {
+        let tiles =
+            [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)].map(|(tx, tz)| self.tile(tx, tz));
+        std::array::from_fn(|b| tiles.iter().map(|w| w[b]).sum::<f32>() / 4.0)
+    }
+}
+
+/// One box blur pass over per-tile biome weights, along x (`along_x`) or z,
+/// [`BLEND_RADIUS`] tiles to either side. Past the map's edge the edge tile
+/// repeats, so weights still sum to 1 there.
+fn box_blur(weights: &[[f32; 3]], side: usize, along_x: bool) -> Vec<[f32; 3]> {
+    let scale = 1.0 / (2 * BLEND_RADIUS + 1) as f32;
+    let last = side as i64 - 1;
+    let mut out = vec![[0.0; 3]; weights.len()];
+    for line in 0..side {
+        let at = |i: usize| {
+            if along_x {
+                line * side + i
+            } else {
+                i * side + line
+            }
+        };
+        for i in 0..side {
+            let mut sum = [0.0f32; 3];
+            for k in -BLEND_RADIUS..=BLEND_RADIUS {
+                let w = weights[at((i as i64 + k).clamp(0, last) as usize)];
+                for (total, weight) in sum.iter_mut().zip(w) {
+                    *total += weight;
+                }
+            }
+            out[at(i)] = sum.map(|total| total * scale);
+        }
+    }
+    out
+}
+
+/// How opaque to draw each biome's copy of a layer, given the biomes'
+/// weights at a vertex. The copies are drawn one over another in
+/// [`Biome::ALL`] order; each covers its own share of the biomes drawn so
+/// far, so together they show every biome by its weight.
+pub fn biome_opacity(weights: [f32; 3]) -> [f32; 3] {
+    let mut drawn = 0.0;
+    weights.map(|weight| {
+        drawn += weight;
+        if weight > 0.0 {
+            (weight / drawn).min(1.0)
+        } else {
+            0.0
+        }
+    })
+}
+
+fn water_color(biome: Biome, depth: f32) -> [f32; 3] {
     let t = depth.clamp(0.0, 1.0);
     let t = t * t * (3.0 - 2.0 * t);
-    let (a, b) = (SHALLOW.to_linear(), DEEP.to_linear());
+    let (shallow, deep) = water_depths(biome);
+    let (a, b) = (shallow.to_linear(), deep.to_linear());
     [
         a.red + (b.red - a.red) * t,
         a.green + (b.green - a.green) * t,
         a.blue + (b.blue - a.blue) * t,
-        1.0,
     ]
 }
 
-/// Coverage of one layer at a tile corner: the share of the four tiles
-/// around the corner that belong to the layer, sharpened so the transition
-/// takes about one tile. `inside(x, z)` says whether a tile counts.
-fn corner_alpha(x: i32, z: i32, inside: impl Fn(i32, i32) -> bool) -> f32 {
-    // Corner (x, z) sits between tiles x-1..=x and z-1..=z.
-    let count = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)]
-        .into_iter()
-        .filter(|&(tx, tz)| inside(tx, tz))
-        .count();
-    ((count as f32 / 4.0 - 0.25) / 0.5).clamp(0.0, 1.0)
-}
-
-/// Draw order within the ground layer: land fades out over the water. This
-/// goes on the entity's transform, because 2D transparent meshes are sorted
-/// by entity depth, not by vertex depth.
-fn layer_z(layer: TerrainLayer) -> f32 {
-    match layer {
+/// Draw order within the ground layer: land fades out over the water, and
+/// each biome's copy of a layer goes over the one before it. This goes on
+/// the entity's transform, because 2D transparent meshes are sorted by
+/// entity depth, not by vertex depth.
+fn layer_z(layer: TerrainLayer, biome: Biome) -> f32 {
+    let base = match layer {
         TerrainLayer::Water => layers::GROUND - 0.02,
         TerrainLayer::Sand => layers::GROUND - 0.01,
         TerrainLayer::Grass => layers::GROUND,
-    }
+    };
+    base + BIOME_Z * biome as usize as f32
+}
+
+/// What one layer is drawn with in one biome.
+struct Look {
+    material: LookMaterial,
+    /// Multiplies the vertex colour: a stand-in's tint, otherwise white.
+    tint: [f32; 3],
+}
+
+/// With art, land draws with the coast-cut land material and water with the
+/// moving water material (`water.rs`); without, plain colours.
+enum LookMaterial {
+    Plain(Handle<ColorMaterial>),
+    Land(Handle<super::LandMaterial>),
+    Water(Handle<super::WaterMaterial>),
+}
+
+/// The meshes and materials a terrain needs added.
+pub struct TerrainAssets<'a> {
+    pub meshes: &'a mut Assets<Mesh>,
+    pub materials: &'a mut Assets<ColorMaterial>,
+    pub land_materials: &'a mut Assets<super::LandMaterial>,
+    pub water_materials: &'a mut Assets<super::WaterMaterial>,
+    pub images: &'a mut Assets<Image>,
 }
 
 /// Spawn every terrain chunk for `map`. Returns the number of chunk meshes.
 ///
 /// Each layer of a chunk is a grid of quads with shared corner vertices, so
-/// texture and colour run continuously across tiles. Corner alpha fades land
-/// layers out at the coast: sand covers land and fades into the water, grass
-/// covers land away from the water and fades into the sand.
+/// texture and colour run continuously across tiles. The coast field cuts
+/// the land layers: sand covers land and gives way to the water, grass
+/// covers land away from the water and gives way to the sand. Each layer
+/// has a copy per biome present in the chunk, faded by that biome's weight.
 pub fn spawn_terrain_chunks(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<ColorMaterial>,
+    assets: TerrainAssets,
     art: Option<&ArtAssets>,
     map: &GameMap,
 ) -> usize {
-    let layer_materials: Vec<Handle<ColorMaterial>> = TerrainLayer::ALL
+    let TerrainAssets {
+        meshes,
+        materials,
+        land_materials,
+        water_materials,
+        images,
+    } = assets;
+    let coast = CoastField::new(map);
+    let coast_image = images.add(coast.image());
+    let looks: Vec<[Look; 3]> = TerrainLayer::ALL
         .iter()
         .map(|&layer| {
-            materials.add(match art {
-                Some(art) => ColorMaterial {
-                    texture: Some(art.terrain.image(layer)),
-                    alpha_mode: AlphaMode2d::Blend,
-                    ..default()
-                },
+            Biome::ALL.map(|biome| match art {
+                Some(art) => {
+                    let (texture, tint) = match art.terrain.biome_image(layer, biome) {
+                        Some(own) => (own, [1.0; 3]),
+                        None => {
+                            let (source, tint) = stand_in(layer, biome);
+                            (art.terrain.image(source), tint)
+                        }
+                    };
+                    let material = match layer {
+                        TerrainLayer::Water => LookMaterial::Water(
+                            water_materials.add(super::WaterMaterial { ripples: texture }),
+                        ),
+                        TerrainLayer::Sand | TerrainLayer::Grass => {
+                            let (from, to) = if layer == TerrainLayer::Sand {
+                                SAND_SHOWS
+                            } else {
+                                GRASS_SHOWS
+                            };
+                            LookMaterial::Land(land_materials.add(super::LandMaterial {
+                                params: Vec4::new(art.terrain.tiles, map.half() as f32, from, to),
+                                ground: texture,
+                                coast: coast_image.clone(),
+                            }))
+                        }
+                    };
+                    Look { material, tint }
+                }
                 // Plain colours if the art manifest failed to load.
-                None => ColorMaterial {
-                    color: match layer {
-                        TerrainLayer::Grass => Color::srgb(0.24, 0.45, 0.19),
-                        TerrainLayer::Sand => Color::srgb(0.78, 0.68, 0.47),
-                        TerrainLayer::Water => Color::WHITE,
-                    },
-                    alpha_mode: AlphaMode2d::Blend,
-                    ..default()
+                None => Look {
+                    material: LookMaterial::Plain(materials.add(ColorMaterial {
+                        color: plain_color(layer, biome),
+                        alpha_mode: AlphaMode2d::Blend,
+                        ..default()
+                    })),
+                    tint: [1.0; 3],
                 },
             })
         })
         .collect();
 
     let depth = DepthField::new(map);
-    let land = |x: i32, z: i32| map.terrain(x, z) == Terrain::Land;
-    let grass = |x: i32, z: i32| layer_of(map, x, z) == TerrainLayer::Grass;
+    let biomes = BiomeField::new(map);
     // Water runs under the whole coast so fading land never shows a gap.
     let wet = |x: i32, z: i32| layer_of(map, x, z) != TerrainLayer::Grass;
+    // The most a quad's coast field reaches: at a corner, or at its tile's
+    // centre.
+    let quad_land = |x: i32, z: i32| {
+        [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)]
+            .into_iter()
+            .map(|(cx, cz)| coast.corner(cx, cz))
+            .fold(coast.tile(x, z), f32::max)
+    };
 
     let h = map.half();
     let mut spawned = 0;
@@ -204,70 +532,119 @@ pub fn spawn_terrain_chunks(
         let mut x0 = -h;
         while x0 <= h {
             let x1 = (x0 + CHUNK - 1).min(h);
-            for layer in TerrainLayer::ALL {
-                let tile_in = |x: i32, z: i32| match layer {
-                    TerrainLayer::Grass => grass(x, z),
-                    TerrainLayer::Sand => land(x, z),
-                    TerrainLayer::Water => wet(x, z),
-                };
-                // Corner (cx, cz) lies at grid (cx - 0.5, cz - 0.5).
-                let cols = (x1 - x0 + 2) as usize;
-                let corner_index =
-                    |cx: i32, cz: i32| ((cz - z0) as usize * cols + (cx - x0) as usize) as u32;
-                let alpha = |cx: i32, cz: i32| match layer {
-                    TerrainLayer::Water => 1.0,
-                    _ => corner_alpha(cx, cz, tile_in),
-                };
+            // Corner (cx, cz) lies at grid (cx - 0.5, cz - 0.5). Every mesh of
+            // the chunk shares the same corners.
+            let cols = (x1 - x0 + 2) as usize;
+            let corner_index = |cx: i32, cz: i32| (cz - z0) as usize * cols + (cx - x0) as usize;
+            let corners: Vec<(i32, i32)> = (z0..=z1 + 1)
+                .flat_map(|cz| (x0..=x1 + 1).map(move |cx| (cx, cz)))
+                .collect();
+            let grids: Vec<Vec2> = corners
+                .iter()
+                .map(|&(cx, cz)| Vec2::new(cx as f32 - 0.5, cz as f32 - 0.5))
+                .collect();
+            let positions: Vec<[f32; 3]> = grids
+                .iter()
+                .map(|grid| grid_to_screen(grid.x, grid.y).extend(0.0).to_array())
+                .collect();
+            let uvs: Vec<[f32; 2]> = grids
+                .iter()
+                .map(|&grid| art.map_or(grid, |art| art.terrain.uv(grid)).to_array())
+                .collect();
+            let opacity: Vec<[f32; 3]> = corners
+                .iter()
+                .map(|&(cx, cz)| biome_opacity(biomes.corner(cx, cz)))
+                .collect();
 
-                let mut indices = Vec::new();
+            for layer in TerrainLayer::ALL {
+                let showing = match layer {
+                    TerrainLayer::Sand => Some(SAND_SHOWS),
+                    TerrainLayer::Grass => Some(GRASS_SHOWS),
+                    TerrainLayer::Water => None,
+                };
+                // Vertex alpha: with art, the land material cuts the coast
+                // per pixel; without, the coast is cut at the corners.
+                let coverage: Vec<f32> = corners
+                    .iter()
+                    .map(|&(cx, cz)| match showing {
+                        Some(range) if art.is_none() => shows(coast.corner(cx, cz), range),
+                        _ => 1.0,
+                    })
+                    .collect();
+                // The quads this layer shows on, by their corners.
+                let mut quads = Vec::new();
                 for z in z0..=z1 {
                     for x in x0..=x1 {
-                        // Skip quads this layer leaves fully transparent.
-                        let corners = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)];
-                        let any_tile =
-                            (-1..=1).any(|dz| (-1..=1).any(|dx| tile_in(x + dx, z + dz)));
-                        if !any_tile || corners.iter().all(|&(cx, cz)| alpha(cx, cz) <= 0.0) {
-                            continue;
+                        let quad = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)]
+                            .map(|(cx, cz)| corner_index(cx, cz));
+                        let needed = match showing {
+                            Some((from, _)) => quad_land(x, z) > from,
+                            None => (-1..=1).any(|dz| (-1..=1).any(|dx| wet(x + dx, z + dz))),
+                        };
+                        if needed && quad.iter().any(|&i| coverage[i] > 0.0) {
+                            quads.push(quad);
                         }
-                        let [a, b, c, d] = corners.map(|(cx, cz)| corner_index(cx, cz));
-                        indices.extend_from_slice(&[a, b, c, a, c, d]);
                     }
                 }
-                if indices.is_empty() {
+                if quads.is_empty() {
                     continue;
                 }
 
-                let mut positions = Vec::new();
-                let mut uvs = Vec::new();
-                let mut colors = Vec::new();
-                for cz in z0..=z1 + 1 {
-                    for cx in x0..=x1 + 1 {
-                        let grid = Vec2::new(cx as f32 - 0.5, cz as f32 - 0.5);
-                        positions.push(grid_to_screen(grid.x, grid.y).extend(0.0).to_array());
-                        uvs.push(art.map_or(grid, |art| art.terrain.uv(grid)).to_array());
-                        colors.push(match layer {
-                            TerrainLayer::Water => water_color(depth.sample(grid)),
-                            _ => ground_tint(grid, alpha(cx, cz)),
-                        });
+                for biome in Biome::ALL {
+                    let alpha = |i: usize| coverage[i] * opacity[i][biome as usize];
+                    // Skip quads this biome leaves fully transparent.
+                    let mut indices = Vec::new();
+                    for quad in &quads {
+                        if quad.iter().all(|&i| alpha(i) <= 0.0) {
+                            continue;
+                        }
+                        let [a, b, c, d] = quad.map(|i| i as u32);
+                        indices.extend_from_slice(&[a, b, c, a, c, d]);
                     }
+                    if indices.is_empty() {
+                        continue;
+                    }
+                    let look = &looks[layer as usize][biome as usize];
+                    let colors: Vec<[f32; 4]> = grids
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &grid)| {
+                            let [r, g, b] = match layer {
+                                TerrainLayer::Water => water_color(biome, depth.sample(grid)),
+                                _ => ground_tint(grid),
+                            };
+                            let [tr, tg, tb] = look.tint;
+                            [r * tr, g * tg, b * tb, alpha(i)]
+                        })
+                        .collect();
+                    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
+                    let mesh = Mesh::new(
+                        PrimitiveTopology::TriangleList,
+                        RenderAssetUsages::RENDER_WORLD,
+                    )
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs.clone())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+                    .with_inserted_indices(Indices::U32(indices));
+                    let chunk = (
+                        TerrainChunk,
+                        Mesh2d(meshes.add(mesh)),
+                        Transform::from_xyz(0.0, 0.0, layer_z(layer, biome)),
+                    );
+                    match &look.material {
+                        LookMaterial::Plain(material) => {
+                            commands.spawn((chunk, MeshMaterial2d(material.clone())));
+                        }
+                        LookMaterial::Land(material) => {
+                            commands.spawn((chunk, MeshMaterial2d(material.clone())));
+                        }
+                        LookMaterial::Water(material) => {
+                            commands.spawn((chunk, MeshMaterial2d(material.clone())));
+                        }
+                    }
+                    spawned += 1;
                 }
-                let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
-                let mesh = Mesh::new(
-                    PrimitiveTopology::TriangleList,
-                    RenderAssetUsages::RENDER_WORLD,
-                )
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-                .with_inserted_indices(Indices::U32(indices));
-                commands.spawn((
-                    TerrainChunk,
-                    Mesh2d(meshes.add(mesh)),
-                    MeshMaterial2d(layer_materials[layer as usize].clone()),
-                    Transform::from_xyz(0.0, 0.0, layer_z(layer)),
-                ));
-                spawned += 1;
             }
             x0 += CHUNK;
         }
@@ -278,7 +655,7 @@ pub fn spawn_terrain_chunks(
 
 /// Large, soft variation in brightness and hue across the land, so the
 /// texture's repeat every few tiles doesn't read as a grid when zoomed out.
-fn ground_tint(grid: Vec2, alpha: f32) -> [f32; 4] {
+fn ground_tint(grid: Vec2) -> [f32; 3] {
     let broad = value_noise(grid.x / 29.0, grid.y / 29.0, 11);
     let mid = value_noise(grid.x / 11.0, grid.y / 11.0, 12);
     let dry = value_noise(grid.x / 37.0, grid.y / 37.0, 13);
@@ -289,7 +666,6 @@ fn ground_tint(grid: Vec2, alpha: f32) -> [f32; 4] {
         light * (1.0 + warm),
         light * (1.0 + warm * 0.25),
         light * (1.0 - warm),
-        alpha,
     ]
 }
 
@@ -343,12 +719,232 @@ mod tests {
         assert_eq!(depth.at(64, 64), DEPTH_TILES);
     }
 
+    /// A small map with more than one biome.
+    fn mixed_map() -> GameMap {
+        (0..64)
+            .map(|seed| GameMap::generate(MapKind::EastWest, seed, 64))
+            .find(|map| {
+                let biomes: std::collections::BTreeSet<u8> = (-64..=64)
+                    .flat_map(|z| (-64..=64).map(move |x| (x, z)))
+                    .map(|(x, z)| map.biome(x, z) as u8)
+                    .collect();
+                biomes.len() == 3
+            })
+            .expect("some seed mixes all three biomes")
+    }
+
     #[test]
-    fn corner_alpha_fades_over_one_tile() {
-        let left_half = |x: i32, _z: i32| x < 0;
-        // Corner 0 sits on the boundary: two of four tiles are inside.
-        assert_eq!(corner_alpha(0, 0, left_half), 0.5);
-        assert_eq!(corner_alpha(-1, 0, left_half), 1.0);
-        assert_eq!(corner_alpha(1, 0, left_half), 0.0);
+    fn biome_weights_sum_to_one_and_change_gently() {
+        let map = mixed_map();
+        let field = BiomeField::new(&map);
+        // One blur pass moves a weight at most one share of its window per
+        // tile; a second can't make it steeper.
+        let steepest = 1.0 / (2 * BLEND_RADIUS + 1) as f32 + 1e-4;
+        let mut blended = 0;
+        for z in -65..=66 {
+            for x in -65..=66 {
+                let w = field.corner(x, z);
+                assert!(
+                    (w.iter().sum::<f32>() - 1.0).abs() < 1e-4,
+                    "{w:?} at ({x}, {z})"
+                );
+                assert!(w.iter().all(|&v| (0.0..=1.0 + 1e-5).contains(&v)));
+                for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                    let n = field.corner(nx, nz);
+                    for b in 0..3 {
+                        assert!(
+                            (w[b] - n[b]).abs() <= steepest,
+                            "{w:?} to {n:?} at ({x}, {z})"
+                        );
+                    }
+                }
+                if w.iter().all(|&v| v < 0.99) {
+                    blended += 1;
+                }
+            }
+        }
+        // Biomes do blend, over a band some tiles wide.
+        assert!(blended > 100, "{blended} blended corners");
+        // Away from any border a tile is wholly its own biome.
+        let reach = BLEND_RADIUS as i32 * BLEND_PASSES as i32 + 1;
+        for z in -64..=64 {
+            for x in -64..=64 {
+                let biome = map.biome(x, z);
+                let settled = (-reach..=reach)
+                    .all(|dz| (-reach..=reach).all(|dx| map.biome(x + dx, z + dz) == biome));
+                if settled {
+                    assert!((field.tile(x, z)[biome as usize] - 1.0).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn biome_copies_drawn_in_order_mix_by_weight() {
+        // Draw each biome's colour over a background with its opacity, as
+        // the chunk meshes are drawn, and compare with the weighted mix.
+        let colors = [[0.2, 0.5, 0.1], [0.9, 0.95, 1.0], [0.8, 0.6, 0.3]];
+        for weights in [
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.5, 0.5, 0.0],
+            [0.0, 0.3, 0.7],
+            [0.2, 0.5, 0.3],
+            [0.6, 0.0, 0.4],
+        ] {
+            let opacity = biome_opacity(weights);
+            let mut shown = [0.05, 0.05, 0.05]; // whatever lies under
+            for b in 0..3 {
+                for c in 0..3 {
+                    shown[c] = shown[c] * (1.0 - opacity[b]) + colors[b][c] * opacity[b];
+                }
+            }
+            for c in 0..3 {
+                let mix: f32 = (0..3).map(|b| weights[b] * colors[b][c]).sum();
+                assert!((shown[c] - mix).abs() < 1e-5, "{weights:?}: {shown:?}");
+            }
+            // A biome with no weight is not drawn at all.
+            for b in 0..3 {
+                assert_eq!(opacity[b] == 0.0, weights[b] == 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn biomes_without_their_own_texture_borrow_a_tinted_temperate_one() {
+        // Temperate is always its own texture, untinted.
+        for layer in TerrainLayer::ALL {
+            assert_eq!(stand_in(layer, Biome::Temperate), (layer, [1.0; 3]));
+        }
+        // Snow is the pale water texture, a little brighter; dunes are sand.
+        let (snow, tint) = stand_in(TerrainLayer::Grass, Biome::Winter);
+        assert_eq!(snow, TerrainLayer::Water);
+        assert!(tint.iter().all(|&c| c >= 1.0));
+        assert_eq!(
+            stand_in(TerrainLayer::Grass, Biome::Desert).0,
+            TerrainLayer::Sand
+        );
+        // Water keeps its texture; its colour comes from the depth tint,
+        // colder in winter and more turquoise in the desert.
+        for biome in Biome::ALL {
+            assert_eq!(
+                stand_in(TerrainLayer::Water, biome),
+                (TerrainLayer::Water, [1.0; 3])
+            );
+        }
+        let [tr, tg, tb] = water_color(Biome::Temperate, 1.0);
+        let [wr, wg, wb] = water_color(Biome::Winter, 1.0);
+        let [_, dg, db] = water_color(Biome::Desert, 1.0);
+        assert!(wr + wg + wb < tr + tg + tb, "winter sea is darker");
+        assert!(dg > tg && dg / db > tg / tb, "desert sea is greener");
+    }
+
+    #[test]
+    fn layer_copies_stack_in_biome_order_within_their_layer() {
+        let mut order: Vec<f32> = Vec::new();
+        for layer in [TerrainLayer::Water, TerrainLayer::Sand, TerrainLayer::Grass] {
+            for biome in Biome::ALL {
+                order.push(layer_z(layer, biome));
+            }
+        }
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+        assert!(order[order.len() - 1] < layers::FIELDS);
+    }
+
+    #[test]
+    fn the_coast_field_is_a_smooth_ramp_across_the_shore() {
+        let map = GameMap::generate(shared::MapKind::Islands, 7, 64);
+        let field = CoastField::new(&map);
+        // Deep inland 1, open sea 0, in between where land meets water.
+        let (sx, sz) = map.starts()[0];
+        let (sx, sz) = (sx as i32, sz as i32);
+        assert!(field.tile(sx, sz) > 0.99);
+        assert_eq!(field.tile(-64, -64), 0.0);
+        assert_eq!(field.tile(500, 0), 0.0);
+        let mut x = sx;
+        while map.terrain(x + 1, sz) == Terrain::Land {
+            x += 1;
+        }
+        // The last land tile and the first water tile straddle the middle.
+        assert!(field.tile(x, sz) > 0.5 && field.tile(x + 1, sz) < 0.5);
+        // Walking out from inland, it only falls, and never by a step.
+        let line: Vec<f32> = (sx..x + 6).map(|x| field.tile(x, sz)).collect();
+        for pair in line.windows(2) {
+            assert!(pair[1] <= pair[0] + 0.15, "{line:?}");
+            assert!(pair[0] - pair[1] < 0.3, "{line:?}");
+        }
+        // A corner is the average of the four tiles round it.
+        let c = field.corner(x + 1, sz);
+        let avg = (field.tile(x, sz - 1)
+            + field.tile(x + 1, sz - 1)
+            + field.tile(x, sz)
+            + field.tile(x + 1, sz))
+            / 4.0;
+        assert!((c - avg).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_staircase_coast_is_drawn_as_a_straight_line() {
+        // Land below the diagonal x + z < 0, in tile steps. Where the coast
+        // field crosses the sand's middle along a line across it, measured
+        // at many points along the diagonal, should hardly move.
+        let half = 20;
+        let field = CoastField {
+            half,
+            side: (2 * half + 1) as usize,
+            land: (0..(2 * half + 1).pow(2))
+                .map(|i| {
+                    let side = 2 * half + 1;
+                    let (x, z) = (i % side - half, i / side - half);
+                    if x + z < 0 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                })
+                .collect(),
+        };
+        let mut field = field;
+        let side = field.side;
+        blur(&mut field.land, side, 1, side);
+        blur(&mut field.land, side, side, 1);
+        // Bilinear, as the GPU filters it.
+        let sample = |x: f32, z: f32| {
+            let (x0, z0) = (x.floor(), z.floor());
+            let (tx, tz) = (x - x0, z - z0);
+            let (x0, z0) = (x0 as i32, z0 as i32);
+            let a = field.tile(x0, z0) * (1.0 - tx) + field.tile(x0 + 1, z0) * tx;
+            let b = field.tile(x0, z0 + 1) * (1.0 - tx) + field.tile(x0 + 1, z0 + 1) * tx;
+            a * (1.0 - tz) + b * tz
+        };
+        let mid = (SAND_SHOWS.0 + SAND_SHOWS.1) / 2.0;
+        let crossings: Vec<f32> = (0..40)
+            .map(|k| {
+                // Along the line perpendicular to the coast through
+                // (s, -s), find where the field passes `mid`.
+                let s = -5.0 + k as f32 * 0.25;
+                let mut t = -4.0;
+                while sample(s + t, -s + t) > mid {
+                    t += 0.01;
+                }
+                t
+            })
+            .collect();
+        let (lo, hi) = crossings
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+        assert!(hi - lo < 0.12, "the coast wobbles by {}", hi - lo);
+    }
+
+    #[test]
+    fn sand_shows_before_grass_and_both_ramp_smoothly() {
+        assert_eq!(shows(0.0, SAND_SHOWS), 0.0);
+        assert_eq!(shows(1.0, SAND_SHOWS), 1.0);
+        assert_eq!(shows(SAND_SHOWS.1, GRASS_SHOWS), 0.0);
+        assert!(SAND_SHOWS.1 < GRASS_SHOWS.0);
+        let a = shows(0.49, SAND_SHOWS);
+        let b = shows(0.5, SAND_SHOWS);
+        assert!(b > a && b - a < 0.1);
     }
 }

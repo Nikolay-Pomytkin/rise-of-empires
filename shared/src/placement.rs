@@ -586,7 +586,7 @@ mod tests {
         assert_eq!(check_tile(&map, &land, ME, &farm, 5, 5, &[]), Ok(()));
         // Straddling the border, and well outside it.
         assert_eq!(
-            check_tile(&map, &land, ME, &farm, 18, 0, &[]),
+            check_tile(&map, &land, ME, &farm, 22, 0, &[]),
             Err(SiteProblem::OutsideBorders)
         );
         assert_eq!(
@@ -710,19 +710,19 @@ mod tests {
         assert_eq!(check_tile(&map, &land, ME, &library, 5, 0, &[]), Ok(()));
         // Inside the national borders but past the city's.
         assert_eq!(
-            check_tile(&map, &land, ME, &library, 0, 11, &[]),
+            check_tile(&map, &land, ME, &library, 0, 15, &[]),
             Err(SiteProblem::OutsideCity)
         );
-        // Only the centre has to be in the city: 8.5 tiles out, the library
-        // reaches 10 but still fits; at 9.5 it doesn't.
-        assert_eq!(check_site(&map, &land, ME, &library, 17, 0, &[]), Ok(()));
+        // Only the centre has to be in the city: 12.5 tiles out, the
+        // library reaches 14 but still fits; at 13.5 it doesn't.
+        assert_eq!(check_site(&map, &land, ME, &library, 25, 0, &[]), Ok(()));
         assert_eq!(
-            check_site(&map, &land, ME, &library, 19, 0, &[]),
+            check_site(&map, &land, ME, &library, 27, 0, &[]),
             Err(SiteProblem::OutsideCity)
         );
         // Mines and lumber camps aren't city buildings.
         let camp = def(BuildingType::LumberCamp, 2, Placement::Anywhere);
-        assert_eq!(check_tile(&map, &land, ME, &camp, 0, 11, &[]), Ok(()));
+        assert_eq!(check_tile(&map, &land, ME, &camp, 0, 15, &[]), Ok(()));
     }
 
     #[test]
