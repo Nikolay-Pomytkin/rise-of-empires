@@ -89,15 +89,14 @@ pub(crate) struct CitizenVisual {
 }
 
 impl CitizenVisual {
-    /// The sheets for this unit.
-    fn looks<'a>(&self, art: &'a ArtAssets) -> &'a crate::render::CitizenArt {
+    /// The sheets for this unit, while its culture's art is loaded.
+    fn looks<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::CitizenArt> {
         art.unit(self.kind, self.culture)
-            .unwrap_or_else(|| art.citizen_for(self.culture))
     }
 
     /// The sheet the unit is playing.
-    pub(crate) fn sheet<'a>(&self, art: &'a ArtAssets) -> &'a crate::render::SheetAnim {
-        self.looks(art).anim(self.anim)
+    pub(crate) fn sheet<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::SheetAnim> {
+        Some(self.looks(art)?.anim(self.anim))
     }
 }
 
@@ -572,7 +571,9 @@ fn animate_citizen(
     works: CitizenAnim,
     dt: f32,
 ) {
-    let looks = citizen.looks(art);
+    let Some(looks) = citizen.looks(art) else {
+        return;
+    };
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;

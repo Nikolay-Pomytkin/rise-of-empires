@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{LoadState, RenderAssetUsages, UntypedAssetId};
+use bevy::ecs::system::NonSend;
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -98,6 +99,16 @@ pub struct Layered {
     /// A flat cut-out of the image, light inside with a dark rim, tinted
     /// with the owner's colour to show a unit behind a building or tree.
     pub silhouette: Option<Handle<Image>>,
+}
+
+impl Layered {
+    /// Every layer's image.
+    fn ids(&self) -> impl Iterator<Item = UntypedAssetId> + '_ {
+        std::iter::once(&self.base)
+            .chain(&self.team)
+            .chain(&self.silhouette)
+            .map(|handle| handle.id().untyped())
+    }
 }
 
 /// One static sprite.
@@ -275,27 +286,130 @@ impl TerrainArt {
     }
 }
 
+/// The art, as the client has it loaded. Everything every match needs
+/// (terrain, trees, rock, units that look alike in every culture,
+/// portraits) loads at startup; each culture's buildings and citizens load
+/// only while a match has a player of that culture ([`load_match_cultures`]),
+/// as they are most of the art and a match seldom has every culture.
 #[derive(Resource)]
 pub struct ArtAssets {
     sprites: HashMap<String, ArtSprite>,
-    /// European citizens; [`ArtAssets::citizen_for`] picks a culture's look.
-    pub citizen: CitizenArt,
-    citizen_variants: HashMap<Culture, CitizenArt>,
+    /// Citizens in each loaded culture's dress.
+    citizens: HashMap<Culture, CitizenArt>,
     /// Other animated units, by manifest name.
     units: HashMap<String, CitizenArt>,
     pub terrain: TerrainArt,
     portraits: HashMap<String, Layered>,
+    /// What each culture's art is made from, to load it when it's needed.
+    cultures: HashMap<Culture, CultureDefs>,
+    density: f32,
+    /// The cultures loaded, in [`Culture::ALL`] order, and the images of
+    /// theirs still on their way.
+    loaded: Vec<Culture>,
+    pending: HashMap<Culture, Vec<UntypedAssetId>>,
+}
+
+/// A culture's art in the manifest: its sprites (buildings, a farm's
+/// stages, dockyards) and its citizens.
+#[derive(Default)]
+struct CultureDefs {
+    sprites: Vec<(String, SpriteDef)>,
+    citizen: Option<CitizenDef>,
+}
+
+/// Which culture a sprite in the manifest belongs to, if any: one ending in
+/// another culture's key is that culture's (`barracks_asian`); one that has
+/// such a variant is the European look (`barracks`); the rest (trees,
+/// peaks, scaffolding) belong to every match.
+fn culture_of(name: &str, has: impl Fn(&str) -> bool) -> Option<Culture> {
+    let others = Culture::ALL.into_iter().filter(|&c| c != Culture::European);
+    for culture in others.clone() {
+        if name.ends_with(&format!("_{}", culture.key())) {
+            return Some(culture);
+        }
+    }
+    others
+        .into_iter()
+        .any(|culture| has(&cultured(name, culture)))
+        .then_some(Culture::European)
 }
 
 impl ArtAssets {
+    /// The cultures whose art is loaded.
+    pub fn loaded_cultures(&self) -> &[Culture] {
+        &self.loaded
+    }
+
+    /// Load the art of `wanted` cultures that isn't loaded, and let go of
+    /// the cultures not wanted (their images are freed once nothing draws
+    /// them). The handles exist at once; the images arrive over the next
+    /// frames ([`ArtAssets::cultures_ready`]).
+    pub fn load_cultures(
+        &mut self,
+        wanted: &[Culture],
+        asset_server: &AssetServer,
+        layouts: &mut Assets<TextureAtlasLayout>,
+    ) {
+        for culture in self.loaded.clone() {
+            if wanted.contains(&culture) {
+                continue;
+            }
+            if let Some(defs) = self.cultures.get(&culture) {
+                for (name, _) in &defs.sprites {
+                    self.sprites.remove(name);
+                }
+            }
+            self.citizens.remove(&culture);
+            self.pending.remove(&culture);
+        }
+        for culture in Culture::ALL {
+            if !wanted.contains(&culture) || self.loaded.contains(&culture) {
+                continue;
+            }
+            let Some(defs) = self.cultures.get(&culture) else {
+                continue;
+            };
+            let mut images = Vec::new();
+            for (name, def) in &defs.sprites {
+                let sprite = sprite_art(asset_server, def, self.density);
+                images.extend(sprite.layers.ids());
+                self.sprites.insert(name.clone(), sprite);
+            }
+            if let Some(def) = &defs.citizen {
+                let citizen = citizen_art(asset_server, layouts, def, self.density);
+                images.extend(citizen.anims.values().flat_map(|sheet| sheet.layers.ids()));
+                self.citizens.insert(culture, citizen);
+            }
+            self.pending.insert(culture, images);
+        }
+        self.loaded = Culture::ALL
+            .into_iter()
+            .filter(|culture| wanted.contains(culture))
+            .collect();
+    }
+
+    /// Whether every image of the loaded cultures has arrived (or failed to,
+    /// so a missing file can't hold a match up for ever).
+    pub fn cultures_ready(&mut self, asset_server: &AssetServer) -> bool {
+        for images in self.pending.values_mut() {
+            images.retain(|&id| {
+                !matches!(
+                    asset_server.load_state(id),
+                    LoadState::Loaded | LoadState::Failed(_)
+                )
+            });
+        }
+        self.pending.values().all(Vec::is_empty)
+    }
+
     pub fn sprite(&self, name: &str) -> Option<&ArtSprite> {
         self.sprites.get(name)
     }
 
     /// Static sprite for a building or resource node, if one exists.
-    /// Citizens in a culture's dress, or the European look if it has none.
-    pub fn citizen_for(&self, culture: Culture) -> &CitizenArt {
-        self.citizen_variants.get(&culture).unwrap_or(&self.citizen)
+    /// Citizens in a culture's dress, if that culture is loaded.
+    pub fn citizen_for(&self, culture: Culture) -> Option<&CitizenArt> {
+        self.citizens.get(&culture)
     }
 
     /// The animated sheets for a unit type in a culture's look, if it has
@@ -303,7 +417,7 @@ impl ArtAssets {
     /// culture (the scout and the soldiers) has it under its plain name.
     pub fn unit(&self, unit: UnitType, culture: Culture) -> Option<&CitizenArt> {
         let name = match unit {
-            UnitType::Citizen => return Some(self.citizen_for(culture)),
+            UnitType::Citizen => return self.citizen_for(culture),
             // Scholars work inside their university, never on the map.
             UnitType::Scholar => return None,
             UnitType::FishingBoat => "fishing_boat",
@@ -648,90 +762,39 @@ pub fn load_art_assets(
         return;
     }
     let density = manifest.density;
-    let load = |path: &str, silhouette: bool| -> Layered {
-        let (base, team, outline) = layer_paths(path, silhouette);
-        Layered {
-            base: asset_server.load(base),
-            team: team.map(|path| asset_server.load(path)),
-            silhouette: outline.map(|path| asset_server.load(path)),
-        }
-    };
+    let load = |path: &str| load_layers(&asset_server, path, false, false);
 
-    let sprites = manifest
-        .sprites
-        .iter()
-        .map(|(name, def)| {
-            let sprite = ArtSprite {
-                layers: load(&def.path, false),
-                size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
-                anchor: anchor(def.size, def.anchor),
-                footprint: def.footprint / density,
-                pick: def.pick.map(|pick| pick_rect(pick, def.anchor, density)),
-            };
-            (name.clone(), sprite)
-        })
-        .collect();
-
-    // Unit sheets are only ever drawn, never read on the CPU (units are
-    // picked by box, not by pixel), so once on the GPU their copies in main
-    // memory are dropped: there are dozens of them, megabytes each.
-    let load_sheet = |path: &str, silhouette: bool| -> Layered {
-        let (base, team, outline) = layer_paths(path, silhouette);
-        let drawn_only = |settings: &mut ImageLoaderSettings| {
-            settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
-        };
-        Layered {
-            base: asset_server.load_with_settings(base, drawn_only),
-            team: team.map(|path| asset_server.load_with_settings(path, drawn_only)),
-            silhouette: outline.map(|path| asset_server.load_with_settings(path, drawn_only)),
+    // Each culture's sprites wait for a match that needs them; the rest
+    // load now.
+    let mut cultures: HashMap<Culture, CultureDefs> = HashMap::new();
+    let mut sprites = HashMap::new();
+    let names: std::collections::HashSet<String> = manifest.sprites.keys().cloned().collect();
+    let mut manifest = manifest;
+    for (name, def) in std::mem::take(&mut manifest.sprites) {
+        match culture_of(&name, |n| names.contains(n)) {
+            Some(culture) => cultures
+                .entry(culture)
+                .or_default()
+                .sprites
+                .push((name, def)),
+            None => {
+                sprites.insert(name, sprite_art(&asset_server, &def, density));
+            }
         }
-    };
-    let mut citizen_art = |c: &CitizenDef| {
-        let density = c.density.unwrap_or(density);
-        let anims: HashMap<CitizenAnim, SheetAnim> = CitizenAnim::ALL
-            .iter()
-            .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
-            .map(|(anim, def)| {
-                let layout = TextureAtlasLayout::from_grid(
-                    UVec2::new(def.frame.0, def.frame.1),
-                    def.frames,
-                    c.directions,
-                    None,
-                    None,
-                );
-                let sheet = SheetAnim {
-                    layers: load_sheet(&c.sheet.replace("{anim}", anim.key()), c.silhouette),
-                    layout: layouts.add(layout),
-                    frames: def.frames as usize,
-                    fps: def.fps,
-                    size: Vec2::new(def.frame.0 as f32, def.frame.1 as f32) / density,
-                    anchor: anchor(def.frame, def.anchor),
-                };
-                (anim, sheet)
-            })
-            .collect();
-        let idle = &anims[&CitizenAnim::Idle];
-        let (size, idle_anchor) = (idle.size, idle.anchor);
-        CitizenArt {
-            anims,
-            directions: c.directions as usize,
-            size,
-            anchor: idle_anchor,
-            footprint: c.footprint / density,
+    }
+    cultures.entry(Culture::European).or_default().citizen = Some(manifest.citizen);
+    for (key, def) in manifest.citizens {
+        if let Some(culture) = Culture::ALL.into_iter().find(|c| c.key() == key) {
+            cultures.entry(culture).or_default().citizen = Some(def);
         }
-    };
-    let citizen = citizen_art(&manifest.citizen);
-    let citizen_variants = Culture::ALL
-        .iter()
-        .filter_map(|&culture| {
-            let def = manifest.citizens.get(culture.key())?;
-            Some((culture, citizen_art(def)))
-        })
-        .collect();
+    }
     let units = manifest
         .units
         .iter()
-        .map(|(name, def)| (name.clone(), citizen_art(def)))
+        .map(|(name, def)| {
+            let art = citizen_art(&asset_server, &mut layouts, def, density);
+            (name.clone(), art)
+        })
         .collect();
 
     let t = &manifest.terrain;
@@ -761,18 +824,147 @@ pub fn load_art_assets(
     let portraits = manifest
         .portraits
         .iter()
-        .map(|(name, path)| (name.clone(), load(path, false)))
+        .map(|(name, path)| (name.clone(), load(path)))
         .collect();
 
-    info!("Loaded art manifest: {} sprites", manifest.sprites.len());
+    info!(
+        "Loaded art manifest: {} sprites now, the rest with each culture",
+        sprites.len()
+    );
     commands.insert_resource(ArtAssets {
         sprites,
-        citizen,
-        citizen_variants,
+        citizens: HashMap::new(),
         units,
         terrain,
         portraits,
+        cultures,
+        density,
+        loaded: Vec::new(),
+        pending: HashMap::new(),
     });
+}
+
+/// Whether the match's art is still arriving. A match the client runs
+/// waits for it (`session::drive_sim`), so nobody plays with half the map
+/// unseen; one a server runs goes on, and its sprites appear as they load.
+#[derive(Resource, Default)]
+pub struct MatchArtLoading(pub bool);
+
+/// The cultures of a match's players, each once, in [`Culture::ALL`] order.
+fn match_cultures(players: impl IntoIterator<Item = Culture>) -> Vec<Culture> {
+    let players: Vec<Culture> = players.into_iter().collect();
+    Culture::ALL
+        .into_iter()
+        .filter(|culture| players.contains(culture))
+        .collect()
+}
+
+/// Load the art of the cultures in the match, and let go of the others,
+/// before anything of theirs is drawn; then watch it arrive.
+pub fn load_match_cultures(
+    session: NonSend<crate::session::SimSession>,
+    cultures: Res<crate::game_state::PlayerCultures>,
+    asset_server: Res<AssetServer>,
+    mut layouts: ResMut<Assets<TextureAtlasLayout>>,
+    art: Option<ResMut<ArtAssets>>,
+    mut loading: ResMut<MatchArtLoading>,
+) {
+    let (Some(mut art), Some(snapshot)) = (art, session.current.as_ref()) else {
+        return;
+    };
+    let wanted = match_cultures(
+        snapshot
+            .players
+            .iter()
+            .filter(|player| !player.id.is_neutral())
+            .map(|player| cultures.of(Some(player.id))),
+    );
+    if art.loaded_cultures() != wanted.as_slice() {
+        art.load_cultures(&wanted, &asset_server, &mut layouts);
+    }
+    // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
+    let ready = art.bypass_change_detection().cultures_ready(&asset_server);
+    if loading.0 == ready {
+        loading.0 = !ready;
+    }
+}
+
+/// An image's layers (`{layer}` in `path`). Unit sheets are only ever
+/// drawn, never read on the CPU (units are picked by box, not by pixel), so
+/// once on the GPU their copies in main memory are dropped (`drawn_only`):
+/// there are dozens of them, megabytes each.
+fn load_layers(
+    asset_server: &AssetServer,
+    path: &str,
+    silhouette: bool,
+    drawn_only: bool,
+) -> Layered {
+    let (base, team, outline) = layer_paths(path, silhouette);
+    let load = |path: String| -> Handle<Image> {
+        if drawn_only {
+            asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
+                settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
+            })
+        } else {
+            asset_server.load(path)
+        }
+    };
+    Layered {
+        base: load(base),
+        team: team.map(load),
+        silhouette: outline.map(load),
+    }
+}
+
+fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
+    ArtSprite {
+        layers: load_layers(asset_server, &def.path, false, false),
+        size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
+        anchor: anchor(def.size, def.anchor),
+        footprint: def.footprint / density,
+        pick: def.pick.map(|pick| pick_rect(pick, def.anchor, density)),
+    }
+}
+
+fn citizen_art(
+    asset_server: &AssetServer,
+    layouts: &mut Assets<TextureAtlasLayout>,
+    c: &CitizenDef,
+    density: f32,
+) -> CitizenArt {
+    let density = c.density.unwrap_or(density);
+    let anims: HashMap<CitizenAnim, SheetAnim> = CitizenAnim::ALL
+        .iter()
+        .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
+        .map(|(anim, def)| {
+            let layout = TextureAtlasLayout::from_grid(
+                UVec2::new(def.frame.0, def.frame.1),
+                def.frames,
+                c.directions,
+                None,
+                None,
+            );
+            let path = c.sheet.replace("{anim}", anim.key());
+            let sheet = SheetAnim {
+                layers: load_layers(asset_server, &path, c.silhouette, true),
+                layout: layouts.add(layout),
+                frames: def.frames as usize,
+                fps: def.fps,
+                size: Vec2::new(def.frame.0 as f32, def.frame.1 as f32) / density,
+                anchor: anchor(def.frame, def.anchor),
+            };
+            (anim, sheet)
+        })
+        .collect();
+    let idle = &anims[&CitizenAnim::Idle];
+    let (size, idle_anchor) = (idle.size, idle.anchor);
+    CitizenArt {
+        anims,
+        directions: c.directions as usize,
+        size,
+        anchor: idle_anchor,
+        footprint: c.footprint / density,
+    }
 }
 
 #[cfg(test)]
@@ -998,6 +1190,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn each_cultures_art_is_told_apart_from_what_every_match_needs() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let has = |name: &str| manifest.sprites.contains_key(name);
+        // Every building, and every stage of a farm, belongs to its culture.
+        for culture in Culture::ALL {
+            for building in BuildingType::ALL {
+                let name = cultured(building_art(building), culture);
+                assert_eq!(culture_of(&name, has), Some(culture), "{name}");
+            }
+            for stage in FARM_STAGE_ART {
+                let name = cultured(stage, culture);
+                assert_eq!(culture_of(&name, has), Some(culture), "{name}");
+            }
+        }
+        // Trees, peaks (in any biome) and scaffolding belong to every match.
+        for name in ["tree_0", "tree_1_winter", "mountain_2_desert", "scaffold_3"] {
+            assert!(has(name), "{name} missing from the manifest");
+            assert_eq!(culture_of(name, has), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_match_loads_each_of_its_players_cultures_once() {
+        use Culture::*;
+        assert_eq!(match_cultures([Asian, European, Asian]), [European, Asian]);
+        assert_eq!(match_cultures([Mediterranean]), [Mediterranean]);
+        assert!(match_cultures([]).is_empty());
     }
 
     #[test]

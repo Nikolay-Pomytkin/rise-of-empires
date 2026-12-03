@@ -12,6 +12,7 @@ mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
 mod leader_select;
+mod loading_note;
 mod main_menu;
 mod match_settings;
 mod minimap;
@@ -140,6 +141,7 @@ impl Plugin for UiPlugin {
                     ui_command_card,
                     ui_minimap,
                     idle_buttons::ui_idle_buttons,
+                    loading_note::ui_loading_note,
                     ui_bar_tab,
                     ui_connection_banner,
                     ui_battle_news,
