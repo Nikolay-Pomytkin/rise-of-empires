@@ -444,7 +444,7 @@ fn resource_name(resource: ResourceType) -> &'static str {
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
-        EntityType::Unit(UnitType::Soldier) => "Soldier",
+        EntityType::Unit(UnitType::Soldier) => "Militia",
         EntityType::Unit(UnitType::FishingBoat) => "Fishing Boat",
         EntityType::Unit(UnitType::Warship) => "Galley",
         EntityType::Unit(UnitType::Scholar) => "Scholar",

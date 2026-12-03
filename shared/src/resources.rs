@@ -35,7 +35,7 @@ impl ResourceType {
     /// fish site takes one, a mountain peak two.
     pub fn footprint(self) -> u32 {
         match self {
-            ResourceType::Stone => 2,
+            ResourceType::Stone => 3,
             _ => 1,
         }
     }
@@ -45,7 +45,7 @@ impl ResourceType {
     /// Fish sites are not solid: boats sail over them.
     pub fn solid_half(self) -> f32 {
         match self {
-            ResourceType::Stone => 0.85,
+            ResourceType::Stone => 1.3,
             ResourceType::Wood => 0.3,
             _ => 0.0,
         }
