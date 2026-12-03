@@ -51,6 +51,7 @@ default-features = false
 features = [
     "bevy_asset",
     "bevy_winit",
+    "custom_cursor",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
@@ -73,6 +74,7 @@ default-features = false
 features = [
     "bevy_asset",
     "bevy_winit",
+    "custom_cursor",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",
@@ -99,6 +101,7 @@ default-features = false
 features = [
     "bevy_asset",
     "bevy_winit",
+    "custom_cursor",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_sprite",

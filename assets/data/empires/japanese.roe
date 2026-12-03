@@ -5,6 +5,29 @@
     description: "Island warlords bound by a code of honour. Samurai fight to the last, and terraced paddies feed armies that never break.",
     theme: "Infantry, Discipline",
     culture: Asian,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Kyoto",
+        "Nara",
+        "Kamakura",
+        "Edo",
+    ],
+    cities: [
+        "Osaka",
+        "Sakai",
+        "Nagoya",
+        "Sendai",
+        "Kanazawa",
+        "Hiroshima",
+        "Hakata",
+        "Nagasaki",
+        "Himeji",
+        "Kagoshima",
+        "Odawara",
+        "Kumamoto",
+        "Matsue",
+        "Niigata",
+    ],
     leaders: [
         (
             id: LeaderId("nobunaga"),

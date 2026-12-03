@@ -1,9 +1,9 @@
 //! The chosen leader, in a medallion at the top centre of the screen, over a
 //! plaque with their name, and their empire and the age it has reached.
 //!
-//! Hovering shows the leader's title, empire, description and bonuses. A
-//! quick battle has no chosen leader, so the medallion shows the compass
-//! rose.
+//! Hovering the medallion shows the leader's title, empire, description and
+//! bonuses. A quick battle has no chosen leader, so the medallion shows the
+//! compass rose. It takes no clicks: a building can be placed under it.
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -67,11 +67,17 @@ pub fn ui_leader_medallion(
 
     let rim = RADIUS + 6.0;
     let size = vec2(PLAQUE.x, 2.0 * rim + PLAQUE.y - OVERLAP);
-    egui::Area::new(egui::Id::new("leader_medallion"))
+    theme::map_label("leader_medallion")
         .anchor(Align2::CENTER_TOP, [0.0, 6.0])
         .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let center = pos2(rect.center().x, rect.top() + rim);
+            // The area takes no pointer input, so hovering is worked out
+            // from where the pointer is.
+            let hovered = ui
+                .ctx()
+                .pointer_hover_pos()
+                .is_some_and(|pointer| pointer.distance(center) <= rim);
             let painter = ui.painter();
 
             // Name plaque first, so the medallion overlaps its top edge.
@@ -103,10 +109,17 @@ pub fn ui_leader_medallion(
                 palette::PARCHMENT_DIM,
             );
 
-            theme::paint_medallion(painter, center, RADIUS, texture, response.hovered());
+            theme::paint_medallion(painter, center, RADIUS, texture, hovered);
 
-            if let Some((empire, leader)) = chosen {
-                response.on_hover_ui(|ui| {
+            if let (true, Some((empire, leader))) = (hovered, chosen) {
+                egui::Tooltip::always_open(
+                    ui.ctx().clone(),
+                    ui.layer_id(),
+                    egui::Id::new("leader_medallion_tooltip"),
+                    egui::PopupAnchor::Pointer,
+                )
+                .gap(12.0)
+                .show(|ui| {
                     ui.set_max_width(280.0);
                     ui.label(
                         egui::RichText::new(format!("{} {}", leader.name, leader.title))

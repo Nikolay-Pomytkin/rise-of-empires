@@ -31,6 +31,7 @@ pub fn ui_selection_panel(
     art: Option<Res<ArtAssets>>,
     cultures: Res<crate::game_state::PlayerCultures>,
     settings: Res<crate::settings::Settings>,
+    cities: Res<crate::cities::CityNames>,
 ) {
     let selected: Vec<EntitySnapshot> = session
         .current
@@ -62,6 +63,11 @@ pub fn ui_selection_panel(
         [one] => city_summary(&session, one),
         _ => None,
     };
+    // A town center goes by its city's name.
+    let city_name = match selected.as_slice() {
+        [one] => cities.of(one.id).map(str::to_owned),
+        _ => None,
+    };
 
     // Research ids to display names, from the tech tree.
     let tech_name = |id: &str| -> String {
@@ -85,7 +91,15 @@ pub fn ui_selection_panel(
     super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
         match selected.as_slice() {
             [] => empty_state(ui, width),
-            [one] => single(ui, one, portraits[0], width, &tech_name, city.as_deref()),
+            [one] => single(
+                ui,
+                one,
+                portraits[0],
+                width,
+                &tech_name,
+                city.as_deref(),
+                city_name.as_deref(),
+            ),
             many => {
                 if let Some(index) = grid(ui, many, &portraits, width) {
                     selection.select(vec![many[index].id]);
@@ -129,6 +143,7 @@ fn single(
     width: f32,
     tech_name: &dyn Fn(&str) -> String,
     city: Option<&str>,
+    city_name: Option<&str>,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
@@ -137,13 +152,22 @@ fn single(
     let painter = ui.painter();
     let left = frame.right() + 14.0;
     let text_width = rect.right() - left;
-    let name = kind_label(entity.entity_type);
-    let galley = theme::display_galley(ui, name, 16.0, 1.0, palette::GOLD_BRIGHT);
+    let kind = kind_label(entity.entity_type);
+    let galley = theme::display_galley(
+        ui,
+        city_name.unwrap_or(kind),
+        16.0,
+        1.0,
+        palette::GOLD_BRIGHT,
+    );
     painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
     painter.text(
         pos2(left, frame.top() + 24.0),
         Align2::LEFT_TOP,
-        format!("#{}", entity.id.0),
+        match city_name {
+            Some(_) => format!("{kind} · #{}", entity.id.0),
+            None => format!("#{}", entity.id.0),
+        },
         FontId::proportional(11.0),
         palette::PARCHMENT_DIM,
     );
@@ -444,7 +468,7 @@ fn resource_name(resource: ResourceType) -> &'static str {
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
-        EntityType::Unit(UnitType::Soldier) => "Soldier",
+        EntityType::Unit(UnitType::Soldier) => "Militia",
         EntityType::Unit(UnitType::FishingBoat) => "Fishing Boat",
         EntityType::Unit(UnitType::Warship) => "Galley",
         EntityType::Unit(UnitType::Scholar) => "Scholar",

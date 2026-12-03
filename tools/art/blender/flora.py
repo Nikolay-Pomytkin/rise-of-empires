@@ -474,6 +474,43 @@ SPECIES = {
 
 
 def tree(variant, biome="temperate"):
-    """Tree `variant` (0, 1 or 2) of a biome."""
+    """A single tree: `variant` (0, 1 or 2) is the biome's species."""
     rng = random.Random(1000 + 17 * variant + {"temperate": 0, "winter": 1, "desert": 2}[biome])
     SPECIES[biome][variant % 3](rng)
+
+
+# A forest tile's trees: (species index, offset x, offset y, scale) in
+# tiles, the biggest at the back (+x, +y, away from the camera) and smaller
+# ones in front, so a forest reads as one canopy, not a tree per tile.
+GROVES = {
+    "temperate": (
+        ((0, 0.12, 0.16, 0.95), (1, -0.42, -0.2, 0.78), (0, 0.42, -0.42, 0.62)),
+        ((1, 0.05, 0.2, 1.0), (1, 0.42, -0.22, 0.82), (2, -0.4, -0.32, 0.7)),
+        ((2, 0.1, 0.18, 1.0), (2, -0.38, -0.12, 0.8), (2, 0.36, -0.4, 0.66)),
+    ),
+    "winter": (
+        ((0, 0.1, 0.16, 1.0), (1, -0.4, -0.18, 0.8), (2, 0.38, -0.4, 0.68)),
+        ((1, 0.05, 0.2, 1.0), (0, 0.42, -0.2, 0.78), (1, -0.38, -0.34, 0.66)),
+        ((2, 0.1, 0.16, 1.0), (2, -0.4, -0.14, 0.82), (0, 0.36, -0.42, 0.64)),
+    ),
+    "desert": (
+        ((0, 0.1, 0.15, 1.0), (0, -0.4, -0.25, 0.72)),
+        ((1, 0.05, 0.12, 1.0), (0, 0.42, -0.36, 0.66)),
+        ((2, 0.08, 0.12, 0.95), (1, -0.42, -0.38, 0.55)),
+    ),
+}
+
+
+def grove(variant, biome="temperate"):
+    """Grove `variant` (0, 1 or 2) of a biome: two or three trees standing
+    close together on one forest tile, their crowns reaching into the
+    neighbours' so a forest closes into a canopy."""
+    scene = bpy.context.scene
+    for k, (species, dx, dy, scale) in enumerate(GROVES[biome][variant % 3]):
+        before = set(scene.objects)
+        rng = random.Random(1000 + 17 * variant + 101 * k + {"temperate": 0, "winter": 1, "desert": 2}[biome])
+        SPECIES[biome][species](rng)
+        for obj in set(scene.objects) - before:
+            if obj.parent is None:
+                obj.location = obj.location * scale + Vector((dx, dy, 0.0))
+                obj.scale = obj.scale * scale

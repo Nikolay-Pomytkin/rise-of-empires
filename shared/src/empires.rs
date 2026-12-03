@@ -63,6 +63,14 @@ pub struct EmpireDef {
     /// Technology research bonuses
     #[serde(default)]
     pub tech_bonuses: TechBonuses,
+    /// Cities that were the empire's capital at some time: its first city
+    /// takes one of these names.
+    #[serde(default)]
+    pub capitals: Vec<String>,
+    /// Other cities of the empire: each city founded after the first takes
+    /// one of these names.
+    #[serde(default)]
+    pub cities: Vec<String>,
 }
 
 impl Default for EmpireDef {
@@ -78,6 +86,8 @@ impl Default for EmpireDef {
             unique_buildings: vec![],
             resource_bonuses: ResourceBonuses::default(),
             tech_bonuses: TechBonuses::default(),
+            capitals: vec![],
+            cities: vec![],
         }
     }
 }

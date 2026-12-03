@@ -683,7 +683,10 @@ fn spawn_visual(
 
     let (root, top) = if let Some((kind, looks)) = unit_art {
         // People on foot, as opposed to boats.
-        let walker = matches!(kind, UnitType::Citizen | UnitType::Scout);
+        let walker = matches!(
+            kind,
+            UnitType::Citizen | UnitType::Scout | UnitType::Soldier
+        );
         let sheet = looks.anim(CitizenAnim::Idle);
         let facing = 6 % looks.directions; // toward the camera
         footprint = looks.footprint;

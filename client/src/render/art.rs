@@ -260,14 +260,14 @@ impl ArtAssets {
     }
 
     /// The animated sheets for a unit type in a culture's look, if it has
-    /// any (soldiers have none yet, and scholars are never drawn). A unit
-    /// with one look for every culture (the scout) has it under its plain
-    /// name.
+    /// any (scholars are never drawn). A unit with one look for every
+    /// culture (militia, the scout) has it under its plain name.
     pub fn unit(&self, unit: UnitType, culture: Culture) -> Option<&CitizenArt> {
         let name = match unit {
             UnitType::Citizen => return Some(self.citizen_for(culture)),
             // Scholars work inside their university, never on the map.
-            UnitType::Soldier | UnitType::Scholar => return None,
+            UnitType::Scholar => return None,
+            UnitType::Soldier => "militia",
             UnitType::FishingBoat => "fishing_boat",
             UnitType::Warship => "warship",
             UnitType::Scout => "scout",
@@ -343,7 +343,7 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Warship) => "warship",
             EntityType::Unit(UnitType::Scholar) => "scholar",
             EntityType::Unit(UnitType::Scout) => "scout",
-            EntityType::Unit(UnitType::Soldier) => return None,
+            EntityType::Unit(UnitType::Soldier) => "militia",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(building) => building_art(building),
@@ -793,19 +793,21 @@ mod tests {
         assert!(manifest.units["fishing_boat"]
             .animations
             .contains_key("fish"));
-        // The scout has sheets and a portrait, one look for every culture.
-        // It walks, and rows on the water like a citizen.
-        let scout = manifest.units.get("scout").expect("no scout sheets");
-        for anim in ["idle", "walk", "row"] {
+        // The scout and militia have sheets and a portrait, one look for
+        // every culture. They walk, and row on the water like a citizen.
+        for name in ["scout", "militia"] {
+            let sheets = manifest
+                .units
+                .get(name)
+                .unwrap_or_else(|| panic!("no {name} sheets"));
+            for anim in ["idle", "walk", "row"] {
+                assert!(sheets.animations.contains_key(anim), "{name} can't {anim}");
+            }
             assert!(
-                scout.animations.contains_key(anim),
-                "the scout can't {anim}"
+                manifest.portraits.contains_key(name),
+                "missing portrait {name}"
             );
         }
-        assert!(
-            manifest.portraits.contains_key("scout"),
-            "missing portrait scout"
-        );
         for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             assert!(
                 sheet.animations.contains_key("row"),

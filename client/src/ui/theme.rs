@@ -138,6 +138,13 @@ pub fn install_menu_fonts(mut contexts: EguiContexts, mut step: Local<u8>) {
 
 /// Restyle egui's built-in widgets (windows, buttons, tooltips, text fields,
 /// checkboxes) to match the atlas palette.
+/// An area for a label shown over the map (the leader's plaque, the
+/// placement prompt): it takes no pointer input, so clicks, scrolls and the
+/// cursor go through it to the map beneath.
+pub fn map_label(id: impl std::hash::Hash) -> egui::Area {
+    egui::Area::new(egui::Id::new(id)).interactable(false)
+}
+
 fn apply_atlas_style(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.text_styles.insert(
@@ -164,6 +171,9 @@ fn apply_atlas_style(ctx: &egui::Context) {
     v.selection.bg_fill = with_alpha(GOLD, 90);
     v.selection.stroke = Stroke::new(1.0, GOLD_BRIGHT);
     v.hyperlink_color = GOLD;
+    // Text in the interface is to be read, not selected: no text cursor over
+    // labels, and no dragging a selection across them.
+    style.interaction.selectable_labels = false;
 
     let w = &mut v.widgets;
     let radius = egui::CornerRadius::same(2);
@@ -857,5 +867,58 @@ pub fn backdrop_behind_settings(
     }
     if let Ok(ctx) = contexts.ctx_mut() {
         paint_atlas_backdrop(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, vec2, Align2, Rect};
+
+    /// One pass with the pointer at `pointer`: a map label and, beside it, an
+    /// ordinary panel, both in the HUD's style.
+    fn frame(ctx: &egui::Context, pointer: egui::Pos2) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, 900.0))),
+            events: vec![egui::Event::PointerMoved(pointer)],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            apply_atlas_style(ctx);
+            map_label("label")
+                .anchor(Align2::CENTER_TOP, [0.0, 100.0])
+                .show(ctx, |ui| {
+                    ui.label("Placing Lumber Mill");
+                    ui.allocate_exact_size(vec2(300.0, 60.0), egui::Sense::hover());
+                });
+            egui::Area::new(egui::Id::new("panel"))
+                .fixed_pos(pos2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.allocate_exact_size(vec2(200.0, 200.0), egui::Sense::click());
+                });
+        });
+    }
+
+    #[test]
+    fn clicks_go_through_labels_over_the_map() {
+        let ctx = egui::Context::default();
+        // On the label: the map gets the pointer.
+        for _ in 0..2 {
+            frame(&ctx, pos2(720.0, 120.0));
+        }
+        assert!(!ctx.is_pointer_over_area());
+        assert!(!ctx.wants_pointer_input());
+        // On an ordinary panel: the interface does.
+        for _ in 0..2 {
+            frame(&ctx, pos2(50.0, 50.0));
+        }
+        assert!(ctx.is_pointer_over_area());
+    }
+
+    #[test]
+    fn interface_text_is_not_selectable() {
+        let ctx = egui::Context::default();
+        frame(&ctx, pos2(720.0, 120.0));
+        assert!(!ctx.style().interaction.selectable_labels);
     }
 }

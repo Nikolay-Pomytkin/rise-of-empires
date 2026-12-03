@@ -59,7 +59,7 @@ ASSETS_CFG = {
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
     **{
-        f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.0)
+        f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.5)
         for suffix in ("", "_winter", "_desert")
         for n in range(3)
     },
@@ -124,6 +124,7 @@ UNIT_CFG = {
     "warship": (3, 0.0, 0.95, {"idle": 4.0}),
     # On foot, like a citizen: the same filter, shadow and ring.
     "scout": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
+    "militia": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])

@@ -5,6 +5,29 @@
     description: "An island nation that ruled the waves. British longbowmen held the line while merchants and shipwrights carried the empire across every ocean.",
     theme: "Ranged, Economy",
     culture: European,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "London",
+        "Winchester",
+    ],
+    cities: [
+        "York",
+        "Canterbury",
+        "Bristol",
+        "Norwich",
+        "Oxford",
+        "Cambridge",
+        "Lincoln",
+        "Chester",
+        "Durham",
+        "Exeter",
+        "Bath",
+        "Plymouth",
+        "Edinburgh",
+        "Dublin",
+        "Manchester",
+        "Liverpool",
+    ],
     leaders: [
         (
             id: LeaderId("elizabeth"),

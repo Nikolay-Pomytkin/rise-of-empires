@@ -35,6 +35,11 @@ pub struct LandMaterial {
     #[texture(3)]
     #[sampler(4)]
     pub coast: Handle<Image>,
+    /// How the cut-off wanders: (reach either way in coast-field units, the
+    /// size of its broad wander in tiles, the reach of its fine raggedness,
+    /// unused). Zero reach keeps it still.
+    #[uniform(5)]
+    pub wander: Vec4,
 }
 
 impl Material2d for LandMaterial {

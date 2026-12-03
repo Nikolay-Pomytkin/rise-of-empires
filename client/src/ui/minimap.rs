@@ -26,9 +26,12 @@ use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
 use crate::render::{border_segments, layer_of, value_noise, BiomeField, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
-/// Width of the minimap diamond at its normal size, in logical pixels. It
-/// is half as tall.
-const BASE_WIDTH: f32 = 300.0;
+/// Width of the minimap diamond at its normal size, in logical pixels.
+const BASE_WIDTH: f32 = 230.0;
+/// The diamond's height over its width: 1, the map's square turned on its
+/// corner, so north and south read as far as east and west (the world view
+/// squashes it to half that).
+const ASPECT: f32 = 1.0;
 
 /// Width of the minimap diamond, in logical pixels, at `scale` times its
 /// normal size ([`crate::settings::Settings::minimap_size`]).
@@ -62,21 +65,25 @@ fn map_half_side() -> f32 {
 }
 
 /// The map's diamond as drawn this frame: where its centre is on screen,
-/// and its width. It is half as tall as it is wide, like the world view.
+/// and its width. It is [`ASPECT`] times as tall as it is wide.
 #[derive(Clone, Copy)]
 struct Diamond {
     center: Pos2,
     width: f32,
 }
 
-/// How much further out a corner of a 2:1 diamond moves when its edges move
-/// out by one pixel: across (sqrt 5) and up and down (half that).
-const CORNER_OUT: egui::Vec2 = vec2(2.236_068, 1.118_034);
+/// How much further out a corner of the diamond moves when its edges move
+/// out by one pixel: across and up and down. (A diamond with half-axes 1
+/// and `ASPECT`: its edge's normal tilts by sqrt(1 + ASPECT^2).)
+fn corner_out() -> egui::Vec2 {
+    let tilt = (1.0 + ASPECT * ASPECT).sqrt();
+    vec2(tilt / ASPECT, tilt)
+}
 
 impl Diamond {
     /// Half the diamond's width and height.
     fn half(self) -> egui::Vec2 {
-        vec2(self.width * 0.5, self.width * 0.25)
+        vec2(self.width * 0.5, self.width * 0.5 * ASPECT)
     }
 
     /// Screen pixels per grid unit along each of the diamond's axes, across
@@ -114,7 +121,7 @@ impl Diamond {
     /// The four corners, with the edges moved out by `pad`: bottom, right,
     /// top, left.
     fn corners(self, pad: f32) -> [Pos2; 4] {
-        let r = self.half() + CORNER_OUT * pad;
+        let r = self.half() + corner_out() * pad;
         [
             self.center + vec2(0.0, r.y),
             self.center + vec2(r.x, 0.0),
@@ -122,6 +129,25 @@ impl Diamond {
             self.center + vec2(-r.x, 0.0),
         ]
     }
+}
+
+/// The minimap's diamond in its section of the bar: its housing's bottom
+/// point just above the screen's edge.
+fn diamond_in(layout: &super::hud_bar::BarLayout) -> Diamond {
+    let extent = minimap_extent(layout.minimap_scale);
+    Diamond {
+        center: pos2(
+            layout.minimap.center().x,
+            layout.minimap.bottom() - BOTTOM_GAP - extent.y * 0.5,
+        ),
+        width: minimap_width(layout.minimap_scale),
+    }
+}
+
+/// The minimap housing's corners as laid out in `layout`: bottom, right,
+/// top, left.
+pub fn housing_corners(layout: &super::hud_bar::BarLayout) -> [Pos2; 4] {
+    diamond_in(layout).corners(FRAME + CREST)
 }
 
 pub fn ui_minimap(
@@ -179,13 +205,7 @@ pub fn ui_minimap(
     let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
     let section = layout.minimap;
     let extent = minimap_extent(layout.minimap_scale);
-    let d = Diamond {
-        center: pos2(
-            section.center().x,
-            section.bottom() - BOTTOM_GAP - extent.y * 0.5,
-        ),
-        width: minimap_width(layout.minimap_scale),
-    };
+    let d = diamond_in(&layout);
     // Only the section is the area (and takes the pointer): the housing's
     // top point, drawn above the bar, doesn't block clicks on the map
     // either side of it. The diamond itself is inside the section.
@@ -590,25 +610,24 @@ mod tests {
         assert!(near(d.to_minimap(Vec2::new(l, -l)), right));
         assert!(near(d.to_minimap(Vec2::new(l, l)), top));
         assert!(near(d.to_minimap(Vec2::new(-l, l)), left));
-        // Twice as wide as it is tall.
-        assert!(((right.x - left.x) - 2.0 * (bottom.y - top.y)).abs() < 1e-3);
+        // A square on its corner: as tall as it is wide.
+        assert!(((right.x - left.x) - (bottom.y - top.y) / ASPECT).abs() < 1e-3);
     }
 
     #[test]
-    fn minimap_has_the_world_view_s_proportions() {
-        // Any step on the map points the same way on the minimap as on
-        // screen (screen y grows up, egui y down).
+    fn minimap_is_the_map_square_turned_on_its_corner() {
+        // A step along grid x is as long as one along z, at right angles:
+        // the map isn't squashed as the world view squashes it.
         let d = diamond_at(pos2(0.0, 0.0));
-        for grid in [
-            Vec2::new(1.0, 0.0),
-            Vec2::new(0.0, 1.0),
-            Vec2::new(3.0, -2.0),
-        ] {
-            let screen = grid_to_screen(grid.x, grid.y);
-            let mini = d.to_minimap(grid);
-            let ratio = (mini.x / screen.x, -mini.y / screen.y);
-            assert!((ratio.0 - ratio.1).abs() < 1e-5, "{grid:?}: {ratio:?}");
-        }
+        let x = d.to_minimap(Vec2::new(1.0, 0.0)) - d.to_minimap(Vec2::ZERO);
+        let z = d.to_minimap(Vec2::new(0.0, 1.0)) - d.to_minimap(Vec2::ZERO);
+        assert!((x.length() - z.length()).abs() < 1e-4, "{x:?} {z:?}");
+        assert!(x.dot(z).abs() < 1e-4, "{x:?} {z:?}");
+        // Still pointing the way the world view does: grid x up and right,
+        // grid z up and left.
+        let screen = grid_to_screen(1.0, 0.0);
+        assert!(screen.x > 0.0 && x.x > 0.0 && x.y < 0.0);
+        assert!(z.x < 0.0 && z.y < 0.0);
     }
 
     #[test]

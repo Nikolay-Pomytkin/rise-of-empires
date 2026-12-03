@@ -34,7 +34,9 @@ SCREE = {
     "desert": ((0.45, 0.29, 0.17), (0.32, 0.2, 0.12)),
 }
 # Snow from this height up (world units), or never.
-SNOW_LINE = {"temperate": 1.75, "winter": 1.25, "desert": None}
+SNOW_LINE = {"temperate": 3.1, "winter": 2.1, "desert": None}
+# A peak node is three tiles across; the layouts in models are for two.
+SCALE = 1.5
 
 
 def rock_material(biome):
@@ -221,11 +223,14 @@ def mountain(variant, biome="temperate"):
     crags = models._MOUNTAINS[variant] + models._MOUNTAIN_SPURS[variant] + models._MOUNTAIN_CORNERS
     for i, (x, y, r, h, profile, lean, _snow) in enumerate(crags):
         big = h > 1.5
-        # Rounded massifs rather than spires: lower, broader and domed (a
-        # profile under 1 bulges out before it closes over the top).
+        x, y, r = x * SCALE, y * SCALE, r * SCALE
+        # Rounded massifs rather than spires: broad and domed (a profile
+        # under 1 bulges out before it closes over the top), and tall
+        # enough to stand over a town center.
+        # The lesser crags gain the most, so a peak keeps several heads.
         rock(
-            r * 1.18,
-            min(h * 0.6, 2.3),
+            r,
+            min(0.9 * h + 0.55, 4.0),
             (x, y, 0),
             mat,
             seed=200 + variant * 20 + i,
@@ -236,9 +241,9 @@ def mountain(variant, biome="temperate"):
         )
     # Scree and bare earth round the foot, fading into the terrain.
     apron = kit.paint(f"scree_{biome}", *SCREE[biome], scale=9)
-    kit.fading_pad(1.55, 1.55, apron, fade=0.7, opacity=0.9, round_=True, name="scree")
+    kit.fading_pad(2.3, 2.3, apron, fade=0.9, opacity=0.9, round_=True, name="scree")
     # Boulders and scree around the foot.
-    for k in range(14):
+    for k in range(20):
         a = rng.uniform(0, math.tau)
-        d = rng.uniform(0.75, 1.05)
-        boulder(rng.uniform(0.06, 0.14), (d * math.cos(a), d * math.sin(a), 0.03), mat, seed=900 + variant * 50 + k)
+        d = rng.uniform(0.75, 1.05) * SCALE
+        boulder(rng.uniform(0.07, 0.18), (d * math.cos(a), d * math.sin(a), 0.03), mat, seed=900 + variant * 50 + k)

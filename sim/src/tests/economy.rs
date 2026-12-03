@@ -600,8 +600,8 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
         finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
     }
     // A free spot in the city, as big as a farm: the farm is refused there
-    // (a barracks, as big and as bound to the city, isn't).
-    let free = find_site(&runtime, &layout, BuildingType::Barracks, |_, _| true);
+    // (a library, as big and as bound to the city, isn't).
+    let free = find_site(&runtime, &layout, BuildingType::Library, |_, _| true);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
     assert_eq!(
         check_tile(
@@ -618,7 +618,8 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
             limit: 6
         })
     );
-    // A barracks inside the borders but outside the city is refused too.
+    // A library inside the borders but outside the city is refused too; a
+    // barracks may stand anywhere inside them.
     let (sx, sz) = (layout.start.0, layout.start.1);
     let far = |x: i32, z: i32| {
         runtime
@@ -650,25 +651,26 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
         })
         .find(|&(x, z)| far(x, z) && dry(x, z))
         .expect("dry ground between the city and the border");
-    let barracks = runtime
-        .building_def(BuildingType::Barracks)
-        .unwrap()
-        .clone();
-    assert_eq!(
+    let site_check = |building: BuildingType| {
+        let def = runtime.building_def(building).unwrap().clone();
         check_tile(
             runtime.map(),
             runtime.territory(),
             ME,
-            &barracks,
+            &def,
             wilds.0,
             wilds.1,
             &occupants(&runtime),
-        ),
+        )
+    };
+    assert_eq!(
+        site_check(BuildingType::Library),
         Err(SiteProblem::OutsideCity)
     );
+    assert_eq!(site_check(BuildingType::Barracks), Ok(()));
     runtime.enqueue_commands(vec![
         command(1, 0, build(&layout.citizens, BuildingType::Farm, free)),
-        command(1, 1, build(&layout.citizens, BuildingType::Barracks, wilds)),
+        command(1, 1, build(&layout.citizens, BuildingType::Library, wilds)),
     ]);
     step(&mut runtime, 2);
     assert!(building_at(&runtime, free).is_none());
