@@ -1,5 +1,6 @@
-//! The empires in the match: a compact list at the top right, each in its
-//! team colour with who plays it and its score.
+//! The empires in the match: a list at the bottom right, just above the
+//! bar, one row each on a band of its team colour: the empire, its age and
+//! its score, with who plays it (or how it stands) beside the name.
 //!
 //! Opponents often start across the sea, out of sight; this is where the
 //! player sees that they are there and how they are doing.
@@ -7,16 +8,22 @@
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use egui::{pos2, vec2, Align2, Color32, FontId, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Rect, Stroke};
 use shared::PlayerStatus;
 
+use super::hud_bar::bar_height;
 use super::score::Score;
 use super::theme::{self, palette};
 use crate::session::{MatchRoster, Seat, SeatKind, SimSession};
 
-const ROW: egui::Vec2 = egui::vec2(252.0, 22.0);
-/// Right edge of the "who plays it" column, measured from the row's right.
-const SCORE_COLUMN: f32 = 40.0;
+/// One row: wide enough for a long empire name, its note, age and score.
+const ROW: egui::Vec2 = egui::vec2(320.0, 22.0);
+/// The score's column, from the row's right edge.
+const SCORE_WIDTH: f32 = 40.0;
+/// The age's column, left of the score.
+const AGE_WIDTH: f32 = 30.0;
+/// Space between the list and the top of the bar.
+const ABOVE_BAR: f32 = 12.0;
 
 pub fn ui_empires_panel(
     mut contexts: EguiContexts,
@@ -36,63 +43,40 @@ pub fn ui_empires_panel(
     };
 
     egui::Area::new(egui::Id::new("empires_panel"))
-        // Top right; below the debug window's title bar when that is shown.
         .anchor(
-            Align2::RIGHT_TOP,
-            [-10.0, if settings.show_debug { 46.0 } else { 10.0 }],
+            Align2::RIGHT_BOTTOM,
+            [0.0, -(bar_height(&settings) + ABOVE_BAR)],
         )
         .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                header(ui);
-                let territory = session
-                    .info
-                    .as_ref()
-                    .is_some_and(|info| info.victory() == shared::VictoryCondition::Territory);
-                for seat in &roster.seats {
-                    let player = snapshot
-                        .players
-                        .iter()
-                        .find(|player| player.id == seat.player);
-                    let standing = Standing {
-                        status: player.map_or(PlayerStatus::Playing, |p| p.status),
-                        land: territory.then(|| player.map_or(0, |p| p.land_share)),
-                    };
-                    let score = player.map(|player| {
-                        let info = session.info.as_ref();
-                        let age = info
-                            .and_then(|r| r.tech_tree().get_age(&player.current_age.0))
-                            .map_or(1, |age| age.order);
-                        Score::of(
-                            player,
-                            &snapshot.entities,
-                            |building| Some(info?.building_def(building)?.cost),
-                            age,
-                        )
-                    });
-                    seat_row(ui, seat, score, standing);
-                }
-            });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let territory = session
+                .info
+                .as_ref()
+                .is_some_and(|info| info.victory() == shared::VictoryCondition::Territory);
+            for seat in &roster.seats {
+                let player = snapshot
+                    .players
+                    .iter()
+                    .find(|player| player.id == seat.player);
+                let standing = Standing {
+                    status: player.map_or(PlayerStatus::Playing, |p| p.status),
+                    land: territory.then(|| player.map_or(0, |p| p.land_share)),
+                };
+                let info = session.info.as_ref();
+                let age = player
+                    .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
+                    .map_or(1, |age| age.order);
+                let score = player.map(|player| {
+                    Score::of(
+                        player,
+                        &snapshot.entities,
+                        |building| Some(info?.building_def(building)?.cost),
+                        age,
+                    )
+                });
+                seat_row(ui, seat, score, age, standing);
+            }
         });
-}
-
-fn header(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(ROW, egui::Sense::hover());
-    let title = theme::display_galley(ui, "Empires", 13.0, 1.5, palette::GOLD);
-    let painter = ui.painter();
-    painter.galley(
-        pos2(rect.left(), rect.center().y - title.size().y / 2.0),
-        title,
-        palette::GOLD,
-    );
-    painter.text(
-        pos2(rect.right(), rect.center().y),
-        Align2::RIGHT_CENTER,
-        "Score",
-        FontId::proportional(11.0),
-        palette::PARCHMENT_DIM,
-    );
 }
 
 /// Who plays a seat, in a word or two.
@@ -104,6 +88,30 @@ fn role(seat: &Seat) -> String {
     }
 }
 
+/// An age's number as a numeral: I, II, III, IV...
+fn numeral(order: u32) -> String {
+    const NUMERALS: [(u32, &str); 9] = [
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut left = order.max(1);
+    let mut out = String::new();
+    for (value, letters) in NUMERALS {
+        while left >= value {
+            out.push_str(letters);
+            left -= value;
+        }
+    }
+    out
+}
+
 /// How a player stands in the match.
 struct Standing {
     status: PlayerStatus,
@@ -112,8 +120,8 @@ struct Standing {
 }
 
 impl Standing {
-    /// What goes in the role column besides who plays: out of the match,
-    /// the winner, or (in a territory match) the share of the land held.
+    /// What goes beside the name besides who plays: out of the match, the
+    /// winner, or (in a territory match) the share of the land held.
     fn note(&self, role: String) -> (String, Color32) {
         match (self.status, self.land) {
             (PlayerStatus::Defeated, _) => ("Defeated".to_owned(), palette::DANGER),
@@ -127,32 +135,102 @@ impl Standing {
     }
 }
 
-fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>, standing: Standing) {
-    let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
+/// A band of `colour` across `rect`, strongest at the right edge and fading
+/// out to nothing at the left.
+fn paint_band(painter: &egui::Painter, rect: Rect, colour: Color32) {
+    let strong = colour.gamma_multiply(0.85);
+    let faint = Color32::TRANSPARENT;
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.left_top(), faint);
+    mesh.colored_vertex(rect.right_top(), strong);
+    mesh.colored_vertex(rect.right_bottom(), strong);
+    mesh.colored_vertex(rect.left_bottom(), faint);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+    // A darker wash under the text so a light team colour stays readable.
+    let mut shade = Mesh::default();
+    let dark = Color32::from_black_alpha(90);
+    shade.colored_vertex(rect.left_top(), faint);
+    shade.colored_vertex(rect.right_top(), dark);
+    shade.colored_vertex(rect.right_bottom(), dark);
+    shade.colored_vertex(rect.left_bottom(), faint);
+    shade.add_triangle(0, 1, 2);
+    shade.add_triangle(0, 2, 3);
+    painter.add(shade);
+}
+
+/// Text with a one-pixel shadow, laid out from `anchor` by `align`; returns
+/// where it went.
+fn shadowed(
+    ui: &egui::Ui,
+    galley: std::sync::Arc<egui::Galley>,
+    anchor: egui::Pos2,
+    align: Align2,
+    colour: Color32,
+) -> Rect {
+    let rect = align.anchor_size(anchor, galley.size());
     let painter = ui.painter();
+    painter.galley_with_override_text_color(
+        rect.min + vec2(1.0, 1.0),
+        galley.clone(),
+        Color32::from_black_alpha(200),
+    );
+    painter.galley(rect.min, galley, colour);
+    rect
+}
+
+fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>, age: u32, standing: Standing) {
+    let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
     let y = rect.center().y;
     let human = seat.kind == SeatKind::Human;
     let out = standing.status == PlayerStatus::Defeated;
+    let team = theme::team_color(Some(seat.player));
+    paint_band(
+        ui.painter(),
+        rect,
+        if out { team.gamma_multiply(0.4) } else { team },
+    );
 
-    let swatch = pos2(rect.left() + 6.0, y);
-    theme::paint_diamond(painter, swatch, 6.0, palette::INK_DEEP);
-    theme::paint_diamond(painter, swatch, 4.5, theme::team_color(Some(seat.player)));
+    let score_text = score.map_or_else(|| "-".to_owned(), |score| score.total().to_string());
+    let right = rect.right() - 8.0;
+    let galley = theme::display_galley(ui, &score_text, 13.5, 1.0, palette::PARCHMENT);
+    shadowed(
+        ui,
+        galley,
+        pos2(right, y),
+        Align2::RIGHT_CENTER,
+        palette::PARCHMENT,
+    );
+    let age_galley = theme::display_galley(ui, &numeral(age), 12.5, 1.0, palette::GOLD);
+    shadowed(
+        ui,
+        age_galley,
+        pos2(right - SCORE_WIDTH, y),
+        Align2::RIGHT_CENTER,
+        palette::GOLD,
+    );
+    // A pointer in the team colour between the name and the age.
+    let pointer = pos2(right - SCORE_WIDTH - AGE_WIDTH + 2.0, y);
+    theme::paint_diamond(ui.painter(), pointer, 5.0, palette::INK_DEEP);
+    theme::paint_diamond(ui.painter(), pointer, 3.5, team);
 
     let name_colour = match (human, out) {
         (_, true) => palette::PARCHMENT_DIM,
         (true, false) => palette::GOLD_BRIGHT,
         (false, false) => palette::PARCHMENT,
     };
-    let name = painter.text(
-        pos2(rect.left() + 20.0, y),
-        Align2::LEFT_CENTER,
-        &seat.empire,
-        FontId::proportional(13.0),
+    let name_galley = theme::display_galley(ui, &seat.empire, 13.5, 1.5, name_colour);
+    let name = shadowed(
+        ui,
+        name_galley,
+        pos2(pointer.x - 10.0, y),
+        Align2::RIGHT_CENTER,
         name_colour,
     );
     if out {
         // Struck through.
-        painter.line_segment(
+        ui.painter().line_segment(
             [
                 pos2(name.left() - 1.0, name.center().y),
                 pos2(name.right() + 1.0, name.center().y),
@@ -161,19 +239,15 @@ fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>, standing: Stan
         );
     }
     let (note, note_colour) = standing.note(role(seat));
-    painter.text(
-        pos2(rect.right() - SCORE_COLUMN, y),
+    let note_galley = ui
+        .painter()
+        .layout_no_wrap(note, FontId::proportional(11.0), note_colour);
+    shadowed(
+        ui,
+        note_galley,
+        pos2(name.left() - 8.0, y + 1.0),
         Align2::RIGHT_CENTER,
-        note,
-        FontId::proportional(11.0),
         note_colour,
-    );
-    painter.text(
-        pos2(rect.right(), y),
-        Align2::RIGHT_CENTER,
-        score.map_or_else(|| "-".to_owned(), |score| score.total().to_string()),
-        FontId::proportional(13.0),
-        palette::PARCHMENT,
     );
 
     response.on_hover_ui(|ui| {
@@ -256,6 +330,14 @@ mod tests {
         assert_eq!(role(&seat), "Ada");
         seat.kind = SeatKind::Computer(AiDifficulty::Hard);
         assert_eq!(role(&seat), "Hard AI");
+    }
+
+    #[test]
+    fn ages_are_numbered_in_numerals() {
+        let numerals: Vec<String> = [1, 2, 3, 4, 5, 9, 14].into_iter().map(numeral).collect();
+        assert_eq!(numerals, ["I", "II", "III", "IV", "V", "IX", "XIV"]);
+        // An age without an order still reads as the first.
+        assert_eq!(numeral(0), "I");
     }
 
     #[test]

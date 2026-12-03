@@ -787,6 +787,22 @@ pub fn paint_population_glyph(painter: &Painter, center: Pos2, color: Color32) {
     painter.add(Shape::convex_polygon(shoulders, color, Stroke::NONE));
 }
 
+/// A small keep with three merlons, for cities.
+pub fn paint_city_glyph(painter: &Painter, center: Pos2, color: Color32) {
+    // The keep's body, with a dark doorway.
+    let body = Rect::from_center_size(center + vec2(0.0, 2.5), vec2(12.0, 9.0));
+    painter.rect_filled(body, 0.0, color);
+    for dx in [-4.5, 0.0, 4.5] {
+        let merlon = Rect::from_center_size(pos2(center.x + dx, body.top() - 1.5), vec2(3.0, 3.0));
+        painter.rect_filled(merlon, 0.0, color);
+    }
+    let door = Rect::from_min_max(
+        pos2(center.x - 1.6, body.bottom() - 4.5),
+        pos2(center.x + 1.6, body.bottom()),
+    );
+    painter.rect_filled(door, 1.5, palette::INK_DEEP);
+}
+
 /// Horizontal health or progress bar; colour runs from DANGER to BONUS.
 pub fn paint_meter(painter: &Painter, rect: Rect, fraction: f32) {
     let fraction = fraction.clamp(0.0, 1.0);

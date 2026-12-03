@@ -755,17 +755,7 @@ fn city_limit_reached(
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
 ) -> Option<String> {
-    let info = session.info.as_ref()?;
-    let limit = sim::Modifiers::from_techs(&player.researched_techs, info.tech_tree()).city_limit()
-        as usize;
-    let towns = snapshot
-        .entities
-        .iter()
-        .filter(|e| {
-            e.owner == Some(player.id)
-                && e.entity_type == EntityType::Building(BuildingType::TownCenter)
-        })
-        .count();
+    let (towns, limit) = super::limits::cities(session, snapshot, player)?;
     (towns >= limit).then(|| {
         format!("At the city limit ({towns} of {limit}). Civic research at a library raises it")
     })
