@@ -1,4 +1,5 @@
-//! Resource bar driven by the latest sim snapshot.
+//! Resource bar driven by the latest sim snapshot. Population is with the
+//! city count at the top right (`limits`).
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -60,7 +61,6 @@ pub fn ui_resources_panel(
         parts.join(", ")
     };
 
-    let at_cap = player.population >= player.population_cap;
     egui::Area::new(egui::Id::new("resources_area"))
         .fixed_pos(egui::pos2(10.0, 10.0))
         .show(ctx, |ui| {
@@ -105,34 +105,6 @@ pub fn ui_resources_panel(
                         }
                     });
                 }
-                row(
-                    ui,
-                    |painter, at| theme::paint_population_glyph(painter, at, palette::PARCHMENT),
-                    &player.population.to_string(),
-                    &format!("/{}", player.population_cap),
-                    "",
-                    if at_cap {
-                        palette::DANGER
-                    } else {
-                        palette::PARCHMENT
-                    },
-                )
-                .on_hover_ui(|ui| {
-                    tooltip_title(ui, "Population");
-                    tooltip_line(
-                        ui,
-                        &format!("{} of {}", player.population, player.population_cap),
-                    );
-                    if at_cap {
-                        ui.label(
-                            egui::RichText::new(
-                                "Population cap reached. Advance to the next age, or research Military at a library, to raise it.",
-                            )
-                            .color(palette::DANGER)
-                            .size(12.0),
-                        );
-                    }
-                });
             });
             theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
             // Where the panel ends, for the event log under it.
