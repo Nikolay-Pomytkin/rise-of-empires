@@ -493,8 +493,8 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                 tiles(shared::CITY_RADIUS)
             ),
             format!(
-                "At most {} town centers, more with Civic research.",
-                shared::BASE_CITY_LIMIT
+                "At most {} at first, more with Civic research.",
+                super::base_city_limit()
             ),
             "Brought to nothing, it is <a href=\"combat.html#capture\">captured</a>, not destroyed.".to_owned(),
         ],
