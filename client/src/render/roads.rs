@@ -289,6 +289,15 @@ fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance(a + ab * t)
 }
 
+/// Where the road's line crosses a road tile ([`RoadShape::anchor`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Anchor {
+    at: Vec2,
+    /// In an inside corner between two walls, where the walls meet: the
+    /// road is paved from there out to `at`.
+    corner: Option<Vec2>,
+}
+
 /// Whether `p` lies inside the convex quad `q` (its corners in order, either
 /// way round).
 fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
@@ -308,9 +317,11 @@ fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
 /// joining the lines' points on neighbouring road tiles (a block of four
 /// road tiles is filled between them). A road tile's point is its middle,
 /// or beside a building just under half a road's width from the building's
-/// wall, so a ring of road runs right along the wall. The ground between two
-/// finished buildings whose walls face each other at most [`ALLEY`] apart is
-/// paved from one wall to the other.
+/// wall, so a ring of road runs right along the wall; in the inside corner
+/// where two walls meet, that far from both, so the road turns the corner
+/// square and is paved right into it. The ground between two finished
+/// buildings whose walls face each other at most [`ALLEY`] apart is paved
+/// from one wall to the other.
 pub struct RoadShape<'a> {
     pub roads: &'a RoadNetwork,
     pub buildings: &'a Buildings,
@@ -414,10 +425,16 @@ impl<'a> RoadShape<'a> {
 
     /// Where the road's line crosses road tile (x, z): its middle, or beside
     /// a building, just under half a road's width out from the nearest
-    /// wall.
-    fn anchor(&self, x: i32, z: i32) -> Vec2 {
+    /// wall. With a wall straight across on each axis (the inside corner of
+    /// an L of buildings), that far out from both, so the runs along the two
+    /// walls meet square rather than cutting across.
+    fn anchor(&self, x: i32, z: i32) -> Anchor {
         let centre = Vec2::new(x as f32, z as f32);
+        let out = ROAD_WIDTH / 2.0 - UNDER_WALL;
         let mut nearest: Option<(f32, Vec2)> = None;
+        // The nearest wall straight across on x and on z (the tile's middle
+        // within the wall's span): its distance and where it is.
+        let mut across: [Option<(f32, f32)>; 2] = [None, None];
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let Some((c, half)) = self.building(x + dx, z + dz) else {
@@ -428,20 +445,38 @@ impl<'a> RoadShape<'a> {
                 if nearest.is_none_or(|(best, _)| d < best) {
                     nearest = Some((d, q));
                 }
+                let off = centre - q;
+                let axis = match (off.x.abs() > 1e-4, off.y.abs() > 1e-4) {
+                    (true, false) => 0,
+                    (false, true) => 1,
+                    _ => continue,
+                };
+                if across[axis].is_none_or(|(best, _)| d < best) {
+                    across[axis] = Some((d, q[axis]));
+                }
             }
         }
-        match nearest {
-            Some((d, q)) if d > 1e-4 => q + (centre - q) / d * (ROAD_WIDTH / 2.0 - UNDER_WALL),
-            _ => centre,
+        if let [Some((_, wall_x)), Some((_, wall_z))] = across {
+            let corner = Vec2::new(wall_x, wall_z);
+            let side = (centre - corner).signum();
+            return Anchor {
+                at: corner + side * out,
+                corner: Some(corner),
+            };
         }
+        let at = match nearest {
+            Some((d, q)) if d > 1e-4 => q + (centre - q) / d * out,
+            _ => centre,
+        };
+        Anchor { at, corner: None }
     }
 
     /// Signed distance from grid point `p` to the road's edge, in tiles:
     /// negative on the road.
-    pub fn distance(&self, p: Vec2, anchors: &mut HashMap<(i32, i32), Vec2>) -> f32 {
+    fn distance(&self, p: Vec2, anchors: &mut HashMap<(i32, i32), Anchor>) -> f32 {
         let half = ROAD_WIDTH / 2.0;
         let (tx, tz) = (p.x.round() as i32, p.y.round() as i32);
-        let mut anchor =
+        let mut anchor_of =
             |x: i32, z: i32| *anchors.entry((x, z)).or_insert_with(|| self.anchor(x, z));
         let mut best = f32::MAX;
         for z in tz - 2..=tz + 2 {
@@ -449,18 +484,31 @@ impl<'a> RoadShape<'a> {
                 if !self.roads.is_road(x, z) {
                     continue;
                 }
-                let a = anchor(x, z);
+                let here = anchor_of(x, z);
+                let a = here.at;
                 best = best.min(p.distance(a) - half);
+                if let Some(corner) = here.corner {
+                    // Into the corner: from just under both walls out to the
+                    // line's point.
+                    let reach = (a - corner).abs() / 2.0;
+                    let centre = (a + corner) / 2.0;
+                    best = best.min(box_distance(p, centre, reach + Vec2::splat(UNDER_WALL)));
+                }
                 let east = self.roads.is_road(x + 1, z);
                 let north = self.roads.is_road(x, z + 1);
                 if east {
-                    best = best.min(segment_distance(p, a, anchor(x + 1, z)) - half);
+                    best = best.min(segment_distance(p, a, anchor_of(x + 1, z).at) - half);
                 }
                 if north {
-                    best = best.min(segment_distance(p, a, anchor(x, z + 1)) - half);
+                    best = best.min(segment_distance(p, a, anchor_of(x, z + 1).at) - half);
                 }
                 if east && north && self.roads.is_road(x + 1, z + 1) {
-                    let quad = [a, anchor(x + 1, z), anchor(x + 1, z + 1), anchor(x, z + 1)];
+                    let quad = [
+                        a,
+                        anchor_of(x + 1, z).at,
+                        anchor_of(x + 1, z + 1).at,
+                        anchor_of(x, z + 1).at,
+                    ];
                     if inside_quad(p, quad) {
                         best = best.min(-half);
                     }
@@ -837,6 +885,39 @@ mod tests {
             assert!(distance(&shape, wall - 0.15, wall - 0.15) < 0.0, "{size}");
             // Not out in the middle of the building.
             assert!(distance(&shape, 0.0, 0.0) > 0.0, "{size}");
+        }
+    }
+
+    #[test]
+    fn a_road_turns_an_inside_corner_square() {
+        // Three farms (3 tiles) in an L, touching, their walls on tile edges
+        // or across the middle of tiles: the inside corner, where the walls
+        // meet at (c, c), has road along both walls and right into the
+        // corner, and the road's outer edge turns square there too rather
+        // than cutting across.
+        for offset in [0.0, 0.5] {
+            let mut buildings = building(3, offset, offset);
+            buildings.extend(building(3, 3.0 + offset, offset));
+            buildings.extend(building(3, offset, 3.0 + offset));
+            let ring = ring_of(&buildings);
+            let shape = RoadShape::new(&ring, &buildings, |_, _| false);
+            let c = 1.5 + offset;
+            let road = |dx: f32, dz: f32| distance(&shape, c + dx, c + dz) < 0.0;
+            // Along each wall, from the wall to most of a tile out, all the
+            // way into the corner.
+            for along in [0.02, 0.3, 0.6, 1.0, 2.0] {
+                for out in [0.02, 0.3, 0.6] {
+                    assert!(road(along, out), "{offset}: along {along}, out {out}");
+                    assert!(road(out, along), "{offset}: out {out}, along {along}");
+                }
+            }
+            // The outer edge's corner is square: grass just beyond it, and
+            // past each run's edge.
+            assert!(road(0.6, 0.6), "{offset}");
+            assert!(!road(0.75, 0.9), "{offset}");
+            assert!(!road(0.9, 0.75), "{offset}");
+            assert!(!road(0.8, 2.0), "{offset}");
+            assert!(!road(2.0, 0.8), "{offset}");
         }
     }
 
