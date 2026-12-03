@@ -113,9 +113,25 @@ CITIZEN_GROUND = 0.32
 # margin puts it just outside the ground radius.
 RING_MARGIN = 1.25
 
-# Playback speed per animation. One chop takes 0.5 s, the same as a gather
-# trip's harvesting time at 20 ticks per second.
-ANIM_FPS = {"idle": 6.0, "walk": 12.0, "gather": 16.0, "row": 10.0, "sail": 8.0, "fish": 5.0, "attack": 12.0}
+# Playback speed per animation, for its 8 frames: an axe blow takes 0.67 s,
+# a pickaxe blow 0.73 s, a throw of seed or a saw stroke (push and pull) a
+# second, a scythe stroke 0.9 s, a hammer blow 0.8 s and a soldier's blow
+# 0.67 s. The walk's stride is drawn for 12 fps (models.Citizen.JOG_GROUND).
+ANIM_FPS = {
+    "idle": 6.0,
+    "walk": 12.0,
+    "chop": 12.0,
+    "mine": 11.0,
+    "sow": 8.0,
+    "reap": 9.0,
+    "saw": 8.0,
+    "hammer": 10.0,
+    "row": 10.0,
+    "sail": 8.0,
+    "fish": 5.0,
+    # A soldier's blow: one loop is one strike.
+    "attack": 12.0,
+}
 
 # Animated units other than citizens (render_all.UNITS), with the citizen's
 # sheet layout: Kuwahara radius, ground shadow radius and ground radius in
@@ -541,15 +557,24 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
             for f in range(count):
                 stem = os.path.join(key, f"{anim}_{d}_{f}")
                 frames[(anim, d, f)] = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True, outline_cut=True)
-    all_imgs = [img for per_team in frames.values() for img in per_team.values()]
-    box, anchor = crop(all_imgs, info["anchor"])
-    cw, ch = box[2] - box[0], box[3] - box[1]
-    # Shrink the frames if the longest animation's sheet would be too big.
-    longest = max(info["animations"].values())
-    fit = min(1.0, MAX_SHEET / (cw * longest), MAX_SHEET / (ch * info["directions"]))
-    fw, fh = (cw, ch) if fit == 1.0 else (int(cw * fit), int(ch * fit))
-    anchor = (anchor[0] * fw / cw, anchor[1] * fh / ch)
+    # Each animation is cropped to its own bounds: a jog needs far less
+    # room than a scythe's sweep or the rowboat, and every pixel of every
+    # sheet is held in texture memory.
+    crops = {}
+    for anim in info["animations"]:
+        imgs = [img for (a, _, _), per_team in frames.items() if a == anim for img in per_team.values()]
+        crops[anim] = crop(imgs, info["anchor"])
+    # One scale for all of them, so the unit keeps its size whatever it
+    # does: shrink every frame if any animation's sheet would be too big.
+    fit = 1.0
     for anim, count in info["animations"].items():
+        (x0, y0, x1, y1), _ = crops[anim]
+        fit = min(fit, MAX_SHEET / ((x1 - x0) * count), MAX_SHEET / ((y1 - y0) * info["directions"]))
+    sheets = {}
+    for anim, count in info["animations"].items():
+        box, anchor = crops[anim]
+        cw, ch = box[2] - box[0], box[3] - box[1]
+        fw, fh = (cw, ch) if fit == 1.0 else (max(1, int(cw * fit)), max(1, int(ch * fit)))
         for layer in ("base", "team", "silhouette"):
             sheet = np.zeros((fh * info["directions"], fw * count, 4))
             for d in range(info["directions"]):
@@ -559,15 +584,19 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
                         img = resize(img, (fw, fh))
                     sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = finalize(img)
             write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"{key}_{anim}_{layer}.png"))
-    print(f"[post] {key}: frame {fw}x{fh}" + (f" (shrunk to {fit:.3f} to fit {MAX_SHEET} px sheets)" if fit < 1.0 else ""))
+        sheets[anim] = {
+            "frames": count,
+            "fps": (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0)),
+            "frame": (fw, fh),
+            "anchor": (anchor[0] * fw / cw, anchor[1] * fh / ch),
+        }
+    frames_note = ", ".join(f"{anim} {s['frame'][0]}x{s['frame'][1]}" for anim, s in sheets.items())
+    print(f"[post] {key}: {frames_note}" + (f" (shrunk to {fit:.3f} to fit {MAX_SHEET} px sheets)" if fit < 1.0 else ""))
     unit = {
         "sheet": f"sprites/units/{key}_{{anim}}_{{layer}}.png",
-        "frame": (fw, fh),
-        "anchor": anchor,
         "footprint": ring_width(ground * scale, density * fit),
         "directions": info["directions"],
-        "animations": info["animations"],
-        "fps": {anim: (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0)) for anim in info["animations"]},
+        "animations": sheets,
     }
     if fit < 1.0:
         unit["density"] = density * fit
@@ -1100,15 +1129,16 @@ def citizen_block(citizen, indent):
     lines = [
         f"{pad}sheet: {ron_str(citizen['sheet'])},",
         f"{pad}silhouette: true,",
-        f"{pad}frame: ({citizen['frame'][0]}, {citizen['frame'][1]}),",
         *([f"{pad}density: Some({citizen['density']:.4f}),"] if "density" in citizen else []),
-        f"{pad}anchor: ({citizen['anchor'][0]:.2f}, {citizen['anchor'][1]:.2f}),",
         f"{pad}footprint: {citizen['footprint']:.1f},",
         f"{pad}directions: {citizen['directions']},",
         f"{pad}animations: {{",
     ]
-    for anim, count in citizen["animations"].items():
-        lines.append(f"{pad}    {ron_str(anim)}: (frames: {count}, fps: {citizen['fps'][anim]:.1f}),")
+    for anim, s in citizen["animations"].items():
+        lines.append(
+            f"{pad}    {ron_str(anim)}: (frames: {s['frames']}, fps: {s['fps']:.1f}, "
+            f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f})),"
+        )
     lines.append(f"{pad}}},")
     return lines
 

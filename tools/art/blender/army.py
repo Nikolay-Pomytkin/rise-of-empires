@@ -170,6 +170,12 @@ class _Armed(Citizen):
             e.rotation_euler = (0, 0, 0)
         self._set_legs(0.0, 0.0)
 
+    def _unbend_knees(self):
+        """The citizen's jog bends the knees; a soldier's own poses swing
+        straight legs from the hip (and sit them astride a saddle)."""
+        for knee in getattr(self, "knees", ()):
+            knee.rotation_euler = (0, 0, 0)
+
     def _set_body(self, z=0.0, lean=0.0, yaw=0.0, x=0.0):
         self.body.location = (x, 0, z)
         self.body.rotation_euler = (0, lean, yaw)
@@ -179,7 +185,7 @@ class _Armed(Citizen):
             leg.location = (0, (0.062 + spread) * side, self.HIP_Z - drop)
             leg.rotation_euler = (roll * side, angle, 0)
 
-    def _sit(self, lean=0.0, yaw=0.0, bob=0.0):
+    def _astride(self, lean=0.0, yaw=0.0, bob=0.0):
         """Astride a saddle: legs apart, down the horse's flanks."""
         self._set_legs(-0.2, -0.2, spread=0.08, roll=0.4)
         self._set_body(bob, lean, yaw)
@@ -332,6 +338,7 @@ class Infantry(_Armed):
         self._weapons(anim != "row")
         if anim == "row":
             return
+        self._unbend_knees()
         s = math.sin(2 * math.pi * t)
         if self.mounted:
             return self._ride(anim, t)
@@ -395,13 +402,13 @@ class Swordsman(Infantry):
             strike = {"hand": (0.44, -0.24, 1.08), "pitch": -0.5, "lean": 0.2, "turn": 0.28}
             follow = {"hand": (0.38, -0.27, 0.7), "pitch": 0.75, "lean": 0.24, "turn": 0.3}
             k = _keys([(0.0, ready), (0.3, raised), (0.4, raised), (0.5, strike), (0.6, follow), (0.72, follow)], t)
-            self._sit(k["lean"], k["turn"])
+            self._astride(k["lean"], k["turn"])
             h = self._ik(-1, k["hand"], (-0.2, -0.6, 0.8))
             self._hold(self.sword, h, (0, k["pitch"], 0.0))
             self._shield_at((0.18, 0.3, 0.95), 0.75)
             return
         bob = 0.004 * s if anim == "idle" else 0.012 * math.cos(4 * math.pi * t)
-        self._sit(0.04 if anim == "idle" else 0.08, 0.0, bob)
+        self._astride(0.04 if anim == "idle" else 0.08, 0.0, bob)
         h = self._ik(-1, (0.16, -0.24, 0.9 + bob), (-0.2, -0.6, 0.6))
         self._hold(self.sword, h, (0, -1.25, 0.0))
         self._shield_at((0.14, 0.3, 0.95 + bob), 1.0)
@@ -525,6 +532,7 @@ class Archer(_Armed):
         if anim == "row":
             _show(self.arrow, False)
             return
+        self._unbend_knees()
         s = math.sin(2 * math.pi * t)
         if self.mounted:
             return self._ride(anim, t)
@@ -575,11 +583,11 @@ class Archer(_Armed):
     def _ride(self, anim, t):
         s = math.sin(2 * math.pi * t)
         if anim == "attack":
-            self._sit(0.0, -0.5)
+            self._astride(0.0, -0.5)
             self._shoot(t, (0.48, 0.12, 1.2), (-0.15, 0.0, 0.15))
             return
         bob = 0.004 * s if anim == "idle" else 0.012 * math.cos(4 * math.pi * t)
-        self._sit(0.04 if anim == "idle" else 0.08, 0.0, bob)
+        self._astride(0.04 if anim == "idle" else 0.08, 0.0, bob)
         self._ik(-1, (0.12, -0.2, 0.78 + bob), (-0.3, -0.5, 0.8))
         h = self._ik(1, (0.24, 0.12, 0.86 + bob), (-0.3, 0.5, 0.6))
         self._bow_at(h, (0.3, -0.5, 0.0))

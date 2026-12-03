@@ -154,8 +154,20 @@ for _culture in ("european", *CULTURES):
             True,
         )
 
-# Citizen animations: name -> frame count
-CITIZEN_ANIMS = {"idle": 6, "walk": 8, "gather": 8, "row": 8}
+# Citizen animations: name -> frame count. `walk` is a jog; builders
+# `saw` (kneeling) or `hammer` (standing); workers `chop` wood, `mine` stone,
+# and `sow` or `reap` a farm, by its season.
+CITIZEN_ANIMS = {
+    "idle": 6,
+    "walk": 8,
+    "chop": 8,
+    "mine": 8,
+    "sow": 8,
+    "reap": 8,
+    "saw": 8,
+    "hammer": 8,
+    "row": 8,
+}
 CITIZEN_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.85))
 # Map citizens are drawn at this size relative to the model (portraits use the
 # full-size model). post.py shrinks their selection ring and shadow to match.

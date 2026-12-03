@@ -64,14 +64,16 @@ bash scripts/build-site.sh
 
 This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, and the web game at `/play/`. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons.
 
-### Desktop releases (Windows, macOS)
+### Desktop releases (Windows, macOS, Linux)
 
 The version lives in `Cargo.toml` (`[workspace.package] version`) and follows semver. To ship a release:
 
 1. `scripts/release.sh bump 0.2.0`, then commit `Cargo.toml` and `Cargo.lock` and merge as usual.
 2. On an up-to-date `main`: `scripts/release.sh tag`, then `git push origin v0.2.0`.
 
-The tag runs `.github/workflows/release.yml`. It builds `RiseOfEmpires-windows-x64.zip` and `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and publishes them as a GitHub Release, which the website links to. The workflow refuses a tag that doesn't match `Cargo.toml`. Run it by hand from the Actions tab to build the packages without publishing.
+The tag runs `.github/workflows/release.yml`. It builds `RiseOfEmpires-windows-x64.zip`, `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and `RiseOfEmpires-linux-x64.tar.gz` and `-linux-arm64.tar.gz`, and publishes them as a GitHub Release, which the website links to. The workflow refuses a tag that doesn't match `Cargo.toml`. Run it by hand from the Actions tab to build the packages without publishing; a run from a branch tries that branch's workflow.
+
+The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build.
 
 The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
 
@@ -98,9 +100,9 @@ Units find their way around buildings, trees, mountains and lakes (they cross fa
 
 Citizens build everything and work in what they build:
 
-- **Building:** select citizens, pick a building from the command bar (hover a picture for its name, what it does and its cost), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
+- **Building:** select citizens, pick a building from the command bar (hover a picture for its name, what it does and its cost), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders: some kneel and saw planks, sawdust falling, others hammer at a trestle.
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps, barracks, stables and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
-- **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers, and finishing one gives you its first load: 30 food, wood or stone (up to your storage). Right click a building with citizens to send them to build or work there. Resources never run out.
+- **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers (woodcutters swing axes, miners pickaxes, and farmers sow the field while it grows and mow it with scythes once it is ripe), and finishing one gives you its first load: 30 food, wood or stone (up to your storage). Right click a building with citizens to send them to build or work there. Resources never run out.
   - **Farm** (3 by 3 tiles, in a city, at most 6 per city, paid in wood): food, 2 workers. While it is worked, its field goes through the seasons: bare earth, shoots, a green crop, ripe, harvested and round again, faster with both workers (wheat in European and Mediterranean fields, with vines at the back of a Mediterranean one; rice paddies in Asian ones).
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
