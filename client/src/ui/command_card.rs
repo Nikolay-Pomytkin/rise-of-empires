@@ -1317,7 +1317,8 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
         .as_ref()
         .and_then(|info| info.building_def(building))
         .map_or("building".to_owned(), |def| def.name.clone());
-    egui::Area::new(egui::Id::new("placement_indicator"))
+    // A building may go under it: clicks go through to the map.
+    theme::map_label("placement_indicator")
         .anchor(Align2::CENTER_TOP, [0.0, PROMPT_TOP])
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
