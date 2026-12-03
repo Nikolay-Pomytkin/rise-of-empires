@@ -839,6 +839,10 @@ pub fn load_art_assets(
 #[derive(Resource, Default)]
 pub struct MatchArtLoading(pub bool);
 
+pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>) {
+    loading.0 = false;
+}
+
 /// The cultures of a match's players, each once, in [`Culture::ALL`] order.
 fn match_cultures(players: impl IntoIterator<Item = Culture>) -> Vec<Culture> {
     let players: Vec<Culture> = players.into_iter().collect();

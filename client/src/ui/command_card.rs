@@ -208,6 +208,7 @@ pub fn ui_command_card(
     art: Option<Res<ArtAssets>>,
     settings: Res<crate::settings::Settings>,
     cultures: Res<crate::game_state::PlayerCultures>,
+    art_loading: Res<crate::render::MatchArtLoading>,
 ) {
     // Units to train, in the player's own look and colour.
     let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
@@ -484,8 +485,10 @@ pub fn ui_command_card(
     });
     // The card stays visible behind the pause menu, but takes no orders
     // there: the snapshot doesn't move while paused, so repeated presses
-    // would all look affordable and pile up for when the game resumes.
-    let running = *state.get() == crate::game_state::GameState::InGame;
+    // would all look affordable and pile up for when the game resumes. The
+    // same while a local match waits for its art.
+    let waiting = art_loading.0 && !session.remote;
+    let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }

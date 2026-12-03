@@ -652,7 +652,10 @@ pub fn drive_sim(
         .current
         .as_ref()
         .is_some_and(|snapshot| snapshot.tick > 0);
-    if art_loading.0 && !session.remote && begun {
+    let waiting = art_loading.0 && !session.remote;
+    if waiting && begun {
+        // And doesn't make up the time when it comes.
+        session.accumulator = 0.0;
         return;
     }
     // A local match stops while the menu is open; one a server runs goes on.
@@ -667,8 +670,10 @@ pub fn drive_sim(
     }
     session.accumulator = (session.accumulator + time.delta_secs()).min(step * 5.0);
 
+    // Waiting for the art, only that first tick.
+    let most = if waiting { 1 } else { 5 };
     let mut steps = 0;
-    while session.accumulator >= step && steps < 5 {
+    while session.accumulator >= step && steps < most {
         session.accumulator -= step;
         if let Some(runtime) = session.runtime.as_mut() {
             runtime.step();
