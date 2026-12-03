@@ -2848,6 +2848,302 @@ def barracks_asian():
     _stone_lantern(m, -0.4, -1.3, s=0.8)
 
 
+# Stables ---------------------------------------------------------------------
+#
+# A long, low row of stalls along the back of the plot, facing the yard
+# (-Y), with a fenced paddock in front: horses looking out over their half
+# doors, one in the paddock, a water trough, hay and tack. The stalls' lower
+# leaves are painted in the team colour. The horses are `army.Horse`, the
+# mounted units' horse, shrunk to the buildings' scale.
+
+STABLE_HORSE = 0.5  # a horse's size by the stable, relative to the mounted units' horse
+
+
+def _stall_door(m, wall, u, w=0.34, h=0.56, z0=0.0, open_top=True, frame="timber", arch=False, leaf="team"):
+    """A stall's stable door in `wall` at u: the lower leaf shut, painted
+    `leaf` and braced with a timber X; the upper leaf swung open at right
+    angles (dark inside, for a horse to look out) or shut."""
+    lower = h * 0.56
+    rect = h - (w / 2 if arch else 0.0)
+    wall.box(u, z0 + rect / 2, w + 0.01, rect, 0.02, m["window"], out=-0.014, bevel=False)
+    if arch:
+        _arch(wall, u, z0 + rect, 0.003, w / 2 + 0.005, 0.02, m["window"], out=-0.014)
+    wall.box(u, z0 + lower / 2, w - 0.01, lower, 0.03, m[leaf], out=-0.006)
+    bw, bh = w - 0.07, lower - 0.08
+    for s in (-1, 1):
+        wall.box(u, z0 + lower / 2, math.hypot(bw, bh), 0.026, 0.012, m["timber"], out=0.022, tilt=s * math.atan2(bh, bw))
+    for zz in (0.035, lower - 0.035):
+        wall.box(u, z0 + zz, w - 0.02, 0.034, 0.014, m["timber"], out=0.022, bevel=False)
+    top_h = rect - lower - 0.015
+    if open_top:
+        wall.box(u - w / 2 - 0.035, z0 + lower + top_h / 2, 0.022, top_h, w * 0.8, m["wood"], out=0.0)
+    else:
+        wall.box(u, z0 + lower + top_h / 2 + 0.008, w - 0.01, top_h, 0.03, m["wood"], out=-0.006)
+        wall.box(u, z0 + lower + top_h / 2 + 0.008, 0.02, top_h, 0.012, m["timber"], out=0.022, bevel=False)
+    fm = m[frame]
+    for s in (-1, 1):
+        wall.box(u + s * (w / 2 + 0.022), z0 + rect / 2, 0.045, rect, 0.05, fm)
+    if arch:
+        _arch(wall, u, z0 + rect, w / 2, w / 2 + 0.045, 0.05, fm)
+    else:
+        wall.box(u, z0 + h + 0.025, w + 0.1, 0.05, 0.055, fm)
+
+
+def _horse_peek(wall, u, z, coat="bay", s=STABLE_HORSE, turn=0.0):
+    """A horse looking out of a stall over its half door: its neck runs
+    back into the stall, its head (poll at height z) out of the doorway."""
+    import army
+
+    k = army.kit_mats()
+    hide = k[f"coat_{coat}"]
+    root = empty("peek", wall.pt(u, z, 0.0))
+    root.rotation_euler = (0, 0, (-math.pi / 2 if wall.axis == "y" else math.pi) + turn)
+    root.scale = (s, s, s)
+    army._seg((-0.5, 0, -0.42), (0.02, 0, 0.0), 0.15, 0.08, hide, parent=root, verts=14, flat=0.72)
+    for j in range(5):  # mane
+        box((0.08, 0.035, 0.07), (-0.36 + 0.08 * j, 0, -0.22 + 0.07 * j), k["mane"], rot=(0, -0.65, 0), parent=root)
+    head = empty("head", (0.02, 0, 0.0), parent=root)
+    head.rotation_euler = (0, 0.3, 0)
+    army.horse_head(head, hide, k)
+    return root
+
+
+def _paddock_horse(x, y, rot=0.0, coat="bay", t=0.3, graze=False, s=STABLE_HORSE):
+    """A horse standing loose, turned `rot`; grazing with its head down."""
+    import army
+
+    root = _root(x, y, 0.0, rot)
+    root.scale = (s, s, s)
+    horse = army.Horse(parent=root, coat=coat, saddle=False)
+    horse.pose("idle", t)
+    if graze:
+        horse.neck.rotation_euler = (0, 1.25, 0)
+        horse.head.rotation_euler = (0, 0.5, 0)
+    return root
+
+
+def _trough(m, x, y, rot=0.0, length=0.5, mat="wood"):
+    """A water trough of boards (or stone) on the ground, full."""
+    root = _root(x, y, 0.0, rot)
+    for s in (-1, 1):
+        box((length, 0.026, 0.14), (0, s * 0.072, 0.07), m[mat], parent=root)
+        box((0.026, 0.17, 0.14), (s * (length / 2 - 0.013), 0, 0.07), m[mat], parent=root)
+    box((length, 0.16, 0.03), (0, 0, 0.015), m[mat], parent=root)
+    box((length - 0.05, 0.12, 0.01), (0, 0, 0.115), m["water"], parent=root, bevel=False)
+    if mat == "wood":
+        for s in (-1, 1):
+            box((0.03, 0.2, 0.025), (s * (length / 2 - 0.08), 0, 0.13), m["iron"], parent=root, bevel=False)
+    return root
+
+
+def _hay_pile(m, x, y, r=0.18, seed=0):
+    """Loose hay heaped on the ground."""
+    pile = sphere(r, (x, y, r * 0.2), m["straw"], scale=(1.15, 1.0, 0.55), subdiv=3)
+    lumpy(pile, strength=r * 0.25, size=r * 0.6, seed=seed)
+    rng = random.Random(seed)
+    for _ in range(7):
+        a = rng.uniform(0, 2 * math.pi)
+        d = r * rng.uniform(1.0, 1.4)
+        box((0.09, 0.008, 0.006), (x + d * math.cos(a), y + d * math.sin(a), 0.01), m["straw"], rot=(0, 0, rng.uniform(0, 3)), bevel=False)
+
+
+def _saddle_rack(m, x, y, rot=0.0):
+    """A trestle with a saddle and its team saddle cloth over it."""
+    import army
+
+    k = army.kit_mats()
+    root = _root(x, y, 0.0, rot)
+    for dx in (-0.14, 0.14):
+        for s in (-1, 1):
+            box((0.035, 0.035, 0.36), (dx, s * 0.05, 0.17), m["timber"], rot=(s * 0.28, 0, 0), parent=root)
+    box((0.38, 0.05, 0.05), (0, 0, 0.33), m["timber"], parent=root)
+    for s in (-1, 1):
+        box((0.3, 0.014, 0.17), (0, s * 0.07, 0.29), m["team"], rot=(s * 0.45, 0, 0), parent=root)
+    sphere(0.11, (0, 0, 0.38), k["saddle"], scale=(1.3, 0.85, 0.42), parent=root)
+    sphere(0.04, (0.11, 0, 0.41), k["saddle"], parent=root)
+    sphere(0.05, (-0.12, 0, 0.42), k["saddle"], scale=(0.6, 1.4, 1.0), parent=root)
+    for s in (-1, 1):  # stirrups
+        cylinder(0.006, 0.16, (0.0, s * 0.1, 0.29), k["strap"], verts=4, parent=root)
+        ring(0.025, 0.006, (0.0, s * 0.1, 0.2), m["iron"], rot=(math.pi / 2, 0, 0), parent=root, segments=10)
+    return root
+
+
+def _bucket(m, x, y, rot=0.0):
+    cylinder(0.05, 0.1, (x, y, 0.05), m["wood"], verts=12, radius_top=0.06)
+    ring(0.058, 0.006, (x, y, 0.085), m["iron"], segments=12)
+    cylinder(0.05, 0.005, (x, y, 0.095), m["water"], verts=12)
+    ring(0.055, 0.004, (x, y, 0.1), m["iron"], rot=(math.pi / 2, 0, rot), segments=12)
+
+
+def stable():
+    """A long, low timber stable under thatch: a row of stalls with half
+    doors (the lower leaves in the team colour) and horses looking out, a
+    hay loft in the gable, a fenced paddock with a horse and a trough, a
+    hay cart, a saddle on its rack and a team flag on the ridge."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=41)
+    x0, x1, y0, y1 = -1.3, 1.3, -0.05, 1.1
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    H = 0.76
+    box((x1 - x0 + 0.06, y1 - y0 + 0.06, 0.14), (cx, cy, 0.07), tint(m["stone"], 0.72))
+    front, left = Wall("-y", y0), Wall("-x", x0)
+    for wall, a, b in ((Wall("-y", y0 - 0.03), x0 - 0.03, x1 + 0.03), (Wall("-x", x0 - 0.03), y0 - 0.03, y1 + 0.03)):
+        masonry(wall, a, b, 0.0, 0.14, m["stone"], block=(0.22, 0.07), seed=41)
+    box((x1 - x0, y1 - y0, H - 0.14), (cx, cy, (0.14 + H) / 2), m["wood"])
+    for wall, a, b in ((front, x0, x1), (left, y0, y1)):
+        n = int((b - a) / 0.09)
+        for k in range(n + 1):
+            wall.box(a + (b - a) * k / n, (0.14 + H) / 2, 0.02, H - 0.14, 0.01, m["timber"], bevel=False)
+        wall.box((a + b) / 2, H - 0.03, b - a + 0.05, 0.06, 0.04, m["timber"])  # wall plate
+        wall.box((a + b) / 2, 0.165, b - a + 0.05, 0.05, 0.04, m["timber"])  # sill
+    for u in (x0, x1, -0.64, 0.0, 0.64):
+        front.box(u, (0.14 + H) / 2, 0.07, H - 0.14, 0.05, m["timber"])
+    for u in (y0, y1):
+        left.box(u, (0.14 + H) / 2, 0.07, H - 0.14, 0.05, m["timber"])
+    stalls = (-0.97, -0.32, 0.32, 0.97)
+    for i, u in enumerate(stalls):
+        _stall_door(m, front, u, z0=0.14, h=0.54, open_top=i != 3)
+    _horse_peek(front, stalls[0], 0.58, "bay", turn=-0.25)
+    _horse_peek(front, stalls[2], 0.58, "grey", turn=0.3)
+    _wall_lantern(m, front, 0.0, 0.58)
+    tiled_gable(x1 - x0, y1 - y0, 0.55, (cx, cy, H), m["thatch"], style="thatch", overhang=0.16, end_mat=m["wood"], trim=m["timber"], seed=41)
+    # The hay loft in the gable end: an open door with hay spilling out, a
+    # hoist beam above it, and the colours below.
+    gable = Wall("-x", x0)
+    gable.box(cy, H + 0.17, 0.26, 0.24, 0.02, m["window"], out=-0.012, bevel=False)
+    for s in (-1, 1):
+        gable.box(cy + s * 0.15, H + 0.17, 0.04, 0.28, 0.04, m["timber"])
+    gable.box(cy, H + 0.05, 0.34, 0.04, 0.05, m["timber"])
+    hay = sphere(0.12, gable.pt(cy, H + 0.1, 0.02), m["straw"], scale=(0.7, 1.2, 0.7), subdiv=3)
+    lumpy(hay, strength=0.03, size=0.06, seed=41)
+    gable.box(cy, H + 0.42, 0.06, 0.06, 0.32, m["timber"])  # hoist beam
+    cylinder(0.006, 0.22, gable.pt(cy, H + 0.29, 0.3), m["rope"], verts=4)
+    _wall_banner(m, left, 0.16, 0.66, w=0.22, h=0.42)
+    _window(m, left, 0.82, 0.46, w=0.16, h=0.16, sill="timber")
+    _flag(m, x0 + 0.12, cy, H + 0.5, pole=0.5)
+    # The paddock: a rail fence round the front left, open toward the
+    # stalls, a gate swung open on the right.
+    px0, px1, py0, py1 = -1.45, 0.36, -1.45, -0.32
+    _fence(m, (px0, py0), (px1, py0), posts=7)
+    _fence(m, (px0, py0), (px0, py1), posts=5)
+    _fence(m, (px0, py1), (-0.7, py1), posts=4)
+    _fence(m, (px1, py1), (px1, -0.82), posts=3)
+    gate = _root(px1, -0.84, 0.0, math.radians(-40))
+    box((0.05, 0.05, 0.3), (0, 0, 0.15), m["timber"], parent=gate)
+    for z in (0.12, 0.25):
+        box((0.52, 0.025, 0.035), (0.27, 0, z), m["wood"], parent=gate)
+    box((0.58, 0.025, 0.035), (0.27, 0, 0.185), m["wood"], rot=(0, -0.24, 0), parent=gate)
+    _paddock_horse(-0.7, -0.95, math.radians(25), "bay", graze=True)
+    _trough(m, -1.27, -0.68, rot=math.pi / 2)
+    _hay_pile(m, 0.05, -1.18, seed=41)
+    # The yard on the right: a hay cart, bales, a saddle on its rack, a
+    # bucket and a pitchfork.
+    _cart(m, 1.05, -1.05, rot=math.radians(205), load="hay", seed=42)
+    for (x, y, z, r) in ((1.2, -0.32, 0.0, 0.2), (1.2, -0.52, 0.0, -0.1), (1.2, -0.42, 0.14, 0.05)):
+        _hay_bale(m, x, y, z, rot=math.pi / 2 + r)
+    _saddle_rack(m, 0.68, -0.5, rot=0.25)
+    _bucket(m, -0.6, -0.22)
+    _lean_tool(m, front, 0.66, "fork", out=0.02, h=0.45)
+    _sack(m, 0.45, -0.25)
+
+
+def stable_mediterranean():
+    """A whitewashed stable under barrel tiles: arched stalls with team
+    half doors, a grey looking out, a paddock walled in dry stone with a
+    stone trough and a horse, an olive tree, amphorae and the standard."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=42)
+    x0, x1, y0, y1 = -1.3, 1.3, -0.05, 1.1
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    H = 0.8
+    stalls = (-0.97, -0.32, 0.32, 0.97)
+    holes = tuple((u - 0.2, u + 0.2, 0.0, 0.66) for u in stalls)
+    front, left = _med_walls(m, cx, cy, x1 - x0, y1 - y0, 0.0, H, mat="plaster", seed=42, holes_front=holes, holes_left=((0.55, 0.95, 0.3, 0.6),))
+    for i, u in enumerate(stalls):
+        _stall_door(m, front, u, w=0.32, h=0.6, z0=0.12, open_top=i != 1, frame="cut_stone", arch=True)
+    _horse_peek(front, stalls[0], 0.55, "grey", turn=-0.2)
+    _horse_peek(front, stalls[3], 0.55, "chestnut", turn=0.25)
+    for u in (-0.645, 0.645):
+        _wall_banner(m, front, u, 0.74, w=0.16, h=0.4)
+    _window(m, left, 0.75, 0.47, w=0.08, h=0.2, frame="cut_stone", shutters=False, mullion=False, sill="cut_stone")
+    _round_shield(m, left, 0.2, 0.5, r=0.1, boss="gold")
+    tiled_gable(x1 - x0, y1 - y0, 0.4, (cx, cy, H + 0.03), m["roof_tile"], style="barrel", overhang=0.14, end_mat=m["plaster"], trim=m["team"], seed=42)
+    # A walled paddock with a stone trough, a grey horse and a gap to the
+    # stalls.
+    _dry_stone_wall(m, (-1.45, -1.45), (0.36, -1.45), seed=42)
+    _dry_stone_wall(m, (-1.45, -1.39), (-1.45, -0.34), seed=43)
+    _dry_stone_wall(m, (0.36, -1.39), (0.36, -1.0), seed=44)
+    _dry_stone_wall(m, (-1.39, -0.34), (-0.8, -0.34), seed=45)
+    _paddock_horse(-0.62, -0.92, math.radians(-20), "grey", t=0.6)
+    _trough(m, -1.25, -0.72, rot=math.pi / 2, mat="cut_stone", length=0.46)
+    _hay_pile(m, 0.0, -1.2, r=0.15, seed=42)
+    # The yard: the standard (a gilt disc over a team cloth), an olive tree,
+    # amphorae, bales and a saddle.
+    cylinder(0.022, 1.4, (0.62, -1.2, 0.7), m["wood"], verts=8)
+    box((0.3, 0.03, 0.03), (0.62, -1.22, 1.24), m["wood"])
+    Wall("-y", -1.23).box(0.62, 1.07, 0.27, 0.3, 0.016, m["team"])
+    cylinder(0.07, 0.02, (0.62, -1.2, 1.36), m["gold"], verts=16, rot=(math.radians(90), 0, 0))
+    sphere(0.045, (0.62, -1.2, 1.45), m["gold"], subdiv=2)
+    _olive_tree(m, 1.15, -1.0, s=0.95, seed=42)
+    for k, (x, y) in enumerate(((1.42, -0.3), (1.3, -0.22), (1.44, -0.14))):
+        _amphora(m, x, y, h=0.26 - 0.03 * (k % 2))
+    _hay_bale(m, 0.95, -0.35, rot=0.2)
+    _hay_bale(m, 0.95, -0.35, z=0.14, rot=-0.1)
+    _saddle_rack(m, 0.45, -0.5, rot=-0.2)
+    _cypress(m, 1.45, 0.4, h=0.95, seed=42)
+
+
+def stable_asian():
+    """A timber stable on a stone base under a curved tile roof with team
+    eaves: stalls with team half doors and a horse looking out, a paddock
+    fenced in bamboo with a horse and a trough, straw bales, banners and a
+    stone lantern."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=43)
+    x0, x1, y0, y1 = -1.3, 1.3, -0.05, 1.1
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    z0, H = 0.16, 0.8
+    _platform(m, cx, cy, x1 - x0 + 0.14, y1 - y0 + 0.14, z0, seed=43)
+    box((x1 - x0, y1 - y0, H - z0), (cx, cy, (z0 + H) / 2), m["wood"])
+    front, left = Wall("-y", y0), Wall("-x", x0)
+    for wall, a, b in ((front, x0, x1), (left, y0, y1)):
+        n = int((b - a) / 0.11)
+        for k in range(n + 1):
+            wall.box(a + (b - a) * k / n, (z0 + H) / 2, 0.018, H - z0, 0.01, tint(m["timber"], 1.2), bevel=False)
+        wall.box((a + b) / 2, H - 0.06, b - a + 0.08, 0.06, 0.05, m["lacquer"], out=0.02)  # tie beam
+        wall.box((a + b) / 2, z0 + 0.03, b - a + 0.06, 0.06, 0.05, m["wood"])
+    for wall, us in ((front, (x0, -0.645, 0.0, 0.645, x1)), (left, (y0, cy, y1))):
+        for u in us:
+            p = wall.pt(u, 0.0, 0.035)
+            cylinder(0.045, H - z0, (p[0], p[1], (z0 + H) / 2), m["lacquer"], verts=10)
+            box((0.09, 0.09, 0.04), (p[0], p[1], H - 0.02), m["wood"])
+    stalls = (-0.97, -0.32, 0.32, 0.97)
+    for i, u in enumerate(stalls):
+        _stall_door(m, front, u, w=0.32, h=0.52, z0=z0, open_top=i != 2, frame="lacquer")
+    _horse_peek(front, stalls[1], z0 + 0.44, "chestnut", turn=-0.2)
+    _shoji(m, left, 0.35, 0.8, z0 + 0.2, H - 0.12, cols=3, rows=3)
+    tiled_pagoda(x1 - x0, y1 - y0, 0.3, (cx, cy, H), m["tile_dark"], overhang=0.2, flare=0.12, ridge=1.6, trim=m["team"], seed=43)
+    for x in (-1.0, 0.0, 1.0):
+        cylinder(0.004, 0.1, (x, y0 - 0.22, H - 0.06), m["iron"], verts=4)
+        _paper_lantern(m, x, y0 - 0.22, H - 0.16, r=0.05)
+    # A paddock fenced in bamboo, a horse and a trough.
+    _bamboo_fence(m, (-1.45, -1.45), (0.36, -1.45))
+    _bamboo_fence(m, (-1.45, -1.45), (-1.45, -0.32))
+    _bamboo_fence(m, (0.36, -1.45), (0.36, -0.95))
+    _bamboo_fence(m, (-1.45, -0.32), (-0.8, -0.32))
+    _paddock_horse(-0.65, -0.9, math.radians(35), "bay", t=0.1, graze=True)
+    _trough(m, -1.27, -0.7, rot=math.pi / 2, length=0.44)
+    _bucket(m, -1.2, -1.2)
+    # The yard: straw bales, a saddle, banners and a stone lantern.
+    _rice_bales(m, 1.15, -0.45, rot=math.pi / 2)
+    _hay_pile(m, 0.05, -1.15, r=0.15, seed=43)
+    _saddle_rack(m, 0.7, -0.55, rot=0.15)
+    _nobori(m, 0.62, -1.3, 1.5)
+    _nobori(m, -1.42, 0.95, 1.5)
+    _stone_lantern(m, 1.2, -1.15, s=0.85)
+    _pine(m, 1.45, 0.5, seed=43)
+
+
 def farm_mediterranean(stage="ripe"):
     """A walled plot at one stage of its season: grapevines on wires at the
     back, wheat at the front, an olive tree and amphorae."""
