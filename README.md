@@ -133,6 +133,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
+- **Idle units**: the round buttons under the minimap's left and right corners find your idle citizens and your idle military (militia, scouts and galleys standing still; a scout exploring isn't idle). Click one to select the idle unit nearest the middle of the screen, double-click it to select them all; each shows how many there are.
 - **Right click**: move; on one of your buildings, build it or work in it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. A red ring marks the spot you clicked, and four red arrows swoop down onto its edge.
 - **S**: stop
 - **E** (scouts selected): explore. Press it again, or give any other order, to call them off

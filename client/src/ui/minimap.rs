@@ -131,6 +131,25 @@ impl Diamond {
     }
 }
 
+/// The minimap's diamond in its section of the bar: its housing's bottom
+/// point just above the screen's edge.
+fn diamond_in(layout: &super::hud_bar::BarLayout) -> Diamond {
+    let extent = minimap_extent(layout.minimap_scale);
+    Diamond {
+        center: pos2(
+            layout.minimap.center().x,
+            layout.minimap.bottom() - BOTTOM_GAP - extent.y * 0.5,
+        ),
+        width: minimap_width(layout.minimap_scale),
+    }
+}
+
+/// The minimap housing's corners as laid out in `layout`: bottom, right,
+/// top, left.
+pub fn housing_corners(layout: &super::hud_bar::BarLayout) -> [Pos2; 4] {
+    diamond_in(layout).corners(FRAME + CREST)
+}
+
 pub fn ui_minimap(
     mut contexts: EguiContexts,
     // Rebuilt when the map changes (keyed by its digest).
@@ -186,13 +205,7 @@ pub fn ui_minimap(
     let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
     let section = layout.minimap;
     let extent = minimap_extent(layout.minimap_scale);
-    let d = Diamond {
-        center: pos2(
-            section.center().x,
-            section.bottom() - BOTTOM_GAP - extent.y * 0.5,
-        ),
-        width: minimap_width(layout.minimap_scale),
-    };
+    let d = diamond_in(&layout);
     // Only the section is the area (and takes the pointer): the housing's
     // top point, drawn above the bar, doesn't block clicks on the map
     // either side of it. The diamond itself is inside the section.
