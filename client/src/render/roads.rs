@@ -41,7 +41,7 @@ const TEXTURE_TILES: f32 = 6.0;
 const TEXTURE_SIZE: usize = 256;
 /// How wide a road is drawn, in tiles: a track across the grass, not a row
 /// of paved squares. Units still walk the whole road tile.
-pub const ROAD_WIDTH: f32 = 0.5;
+pub const ROAD_WIDTH: f32 = 0.75;
 /// Lattice points per tile, along each axis.
 const STEPS: i32 = 4;
 /// How far either way the signed distance a vertex carries reaches, in
@@ -688,30 +688,31 @@ mod tests {
     }
 
     #[test]
-    fn a_road_is_half_a_tile_wide_with_round_ends() {
+    fn a_road_is_three_quarters_of_a_tile_wide_with_round_ends() {
         let roads = line((0..10).map(|x| (x, 0)));
         let none = Buildings::new();
         let shape = RoadShape {
             roads: &roads,
             buildings: &none,
         };
-        // Along the middle of the road, deep inside; its edges a quarter of
-        // a tile to either side.
-        assert!((distance(&shape, 4.5, 0.0) + 0.25).abs() < 1e-5);
-        assert!(distance(&shape, 4.5, 0.24) < 0.0);
-        assert!(distance(&shape, 4.5, 0.26) > 0.0);
-        assert!(distance(&shape, 4.5, -0.3) > 0.0);
-        // Its end is round, a quarter of a tile past the last tile's middle.
-        assert!(distance(&shape, 9.24, 0.0) < 0.0);
-        assert!(distance(&shape, 9.2, 0.2) > 0.0);
-        assert!(distance(&shape, 9.3, 0.0) > 0.0);
+        // Along the middle of the road, deep inside; its edges three eighths
+        // of a tile to either side.
+        assert!((distance(&shape, 4.5, 0.0) + 0.375).abs() < 1e-5);
+        assert!(distance(&shape, 4.5, 0.37) < 0.0);
+        assert!(distance(&shape, 4.5, 0.38) > 0.0);
+        assert!(distance(&shape, 4.5, -0.4) > 0.0);
+        // Its end is round, three eighths of a tile past the last tile's
+        // middle.
+        assert!(distance(&shape, 9.37, 0.0) < 0.0);
+        assert!(distance(&shape, 9.3, 0.3) > 0.0);
+        assert!(distance(&shape, 9.4, 0.0) > 0.0);
     }
 
     #[test]
     fn a_ring_road_hugs_the_buildings_wall() {
         // A barracks (3 tiles) whose walls lie on tile edges, and a town
         // center (4 tiles) whose walls cross the middle of tiles: either
-        // way the ring runs from the wall to half a tile out.
+        // way the ring runs from the wall to most of a tile out.
         for (size, wall) in [(3, -1.5), (4, -2.0)] {
             let buildings = building(size, 0.0, 0.0);
             let ring = ring_of(&buildings);
@@ -719,10 +720,10 @@ mod tests {
                 roads: &ring,
                 buildings: &buildings,
             };
-            for out in [0.0, 0.05, 0.2, 0.35, 0.4] {
+            for out in [0.0, 0.05, 0.2, 0.4, 0.6, 0.65] {
                 assert!(distance(&shape, 0.0, wall - out) < 0.0, "{size}: {out}");
             }
-            assert!(distance(&shape, 0.0, wall - 0.5) > 0.0, "{size}");
+            assert!(distance(&shape, 0.0, wall - 0.75) > 0.0, "{size}");
             // Round the corner too.
             assert!(distance(&shape, wall - 0.15, wall - 0.15) < 0.0, "{size}");
             // Not out in the middle of the building.
@@ -778,8 +779,8 @@ mod tests {
         assert!(chunk_mesh(&shape, (5, 5)).is_none());
         let mesh = chunk_mesh(&shape, (0, 0)).expect("roads in the first chunk");
         let count = mesh.count_vertices();
-        // Five tiles of road, half a tile wide plus its margin: a strip of
-        // quarter-tile cells about 22 long and 3 to 4 across.
+        // Five tiles of road, three quarters of a tile wide plus its margin:
+        // a strip of quarter-tile cells about 23 long and 4 to 5 across.
         assert!((60..=160).contains(&count), "{count}");
         // A road along the chunk's edge reaches into the next chunk too.
         let edge = line([(-1, 5), (0, 5)]);
