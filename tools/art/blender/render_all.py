@@ -21,6 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import army  # noqa: E402
+import siege  # noqa: E402
 import fields  # noqa: E402
 import flora  # noqa: E402
 import kit  # noqa: E402
@@ -36,6 +37,7 @@ STATIC = {
     "town_center": (models.town_center, (-2.1, -2.1, 0), (2.1, 2.1, 4.45), True),
     "barracks": (models.barracks, (-1.9, -1.45, 0), (1.9, 1.45, 2.3), True),
     "stable": (models.stable, (-1.9, -1.9, 0), (1.9, 1.9, 1.9), True),
+    "siege_factory": (models.siege_factory, (-1.9, -1.9, 0), (1.9, 1.9, 2.1), True),
     # Trees: three species per biome (flora.py), `tree_<n>` temperate and
     # `tree_<n>_<biome>` for the others.
     **{
@@ -84,6 +86,7 @@ CULTURE_BUILDINGS = (
     "town_center",
     "barracks",
     "stable",
+    "siege_factory",
     "farm",
     "lumber_camp",
     "mine",
@@ -97,6 +100,7 @@ for _culture in CULTURES:
         ("town_center", 3.6),
         ("barracks", 2.2),
         ("stable", 1.9),
+        ("siege_factory", 2.1),
         ("farm", 1.15),
         ("lumber_camp", 1.2),
         ("mine", 1.6),
@@ -176,6 +180,12 @@ CITIZEN_SCALE = 0.85
 SOLDIER_ANIMS = {"idle": 6, "walk": 8, "attack": 8, "row": 8}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
+# Siege engines (siege.py) roll and throw; they don't row. One loop of
+# `attack` is one shot.
+SIEGE_ANIMS = {"idle": 6, "walk": 8, "attack": 8}
+CATAPULT_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.35))
+# The beam swings high and the sling whips out well past the frame.
+TREBUCHET_BOUNDS = ((-1.7, -1.7, 0.0), (1.7, 1.7, 2.7))
 
 # Other animated units: name -> (rig factory, animations {name: frames},
 # world bounds (lo, hi), scale). Each gets the citizen's sheet layout.
@@ -195,6 +205,8 @@ UNITS = {
     # bigger. Rowing, the rider sits in the boat without the horse.
     "cavalry": (army.Cavalry, SOLDIER_ANIMS, MOUNTED_BOUNDS, CITIZEN_SCALE),
     "mounted_archer": (army.MountedArcher, SOLDIER_ANIMS, MOUNTED_BOUNDS, CITIZEN_SCALE),
+    "catapult": (siege.Catapult, SIEGE_ANIMS, CATAPULT_BOUNDS, CITIZEN_SCALE),
+    "trebuchet": (siege.Trebuchet, SIEGE_ANIMS, TREBUCHET_BOUNDS, CITIZEN_SCALE),
 }
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
@@ -227,6 +239,13 @@ def _soldier_bust(rig_type, heading=200):
 
 def _rider(rig_type, heading=290):
     """A horseman in a three-quarter view."""
+    rig = rig_type()
+    rig.root.rotation_euler = (0, 0, math.radians(heading))
+    rig.pose("idle", 0.0)
+
+
+def _engine(rig_type, heading=160):
+    """A siege engine in a three-quarter view, wound back and loaded."""
     rig = rig_type()
     rig.root.rotation_euler = (0, 0, math.radians(heading))
     rig.pose("idle", 0.0)
@@ -266,6 +285,7 @@ PORTRAITS = {
     "town_center": (models.town_center, (0, 0, 1.75), 5.6, 20, True),
     "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
     "stable": (models.stable, (0, 0, 0.6), 4.0, 20, True),
+    "siege_factory": (models.siege_factory, (0, 0, 0.7), 4.0, 20, True),
     "tree": (lambda: flora.tree(0), (0, 0, 1.45), 3.1, 12, False),
     "farm": (models.farm, (0, 0, 0.25), 3.6, 32, True),
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
@@ -291,6 +311,8 @@ PORTRAITS = {
     "archer": (lambda: _soldier_bust(army.Archer), (0, 0, 1.2), 0.84, 6, True),
     "cavalry": (lambda: _rider(army.Cavalry), (0.08, 0, 1.3), 1.75, 10, True),
     "mounted_archer": (lambda: _rider(army.MountedArcher), (0.08, 0, 1.3), 1.75, 10, True),
+    "catapult": (lambda: _engine(siege.Catapult), (0.0, 0, 0.6), 2.5, 14, True),
+    "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
 }
 # Portraits on water instead of grass.
 WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}

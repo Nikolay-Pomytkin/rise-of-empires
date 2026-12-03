@@ -191,5 +191,17 @@ BuildingDefs(
             trains: [Cavalry, MountedArcher],
             armor: 2,
         ),
+        (
+            building_type: SiegeFactory,
+            name: "Siege Factory",
+            description: "Builds catapults and trebuchets, to knock down buildings from afar",
+            cost: (wood: 200, stone: 150),
+            build_ticks: 500,
+            hp: 1800,
+            footprint: 3,
+            sight: 7.0,
+            trains: [Catapult, Trebuchet],
+            armor: 2,
+        ),
     ],
 )

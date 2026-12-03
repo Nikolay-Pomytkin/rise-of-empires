@@ -1,7 +1,7 @@
 //! Fighting, capture, and winning and losing a match.
 
 use super::economy::{
-    command, finish_at_nearest_site, rich_runtime, set_stock, snapshot, step, ME,
+    command, finish_at_nearest_site, me, rich_runtime, set_stock, snapshot, step, ME,
 };
 use super::{spawn_finished, spawn_unit_at};
 use crate::*;
@@ -587,6 +587,109 @@ fn a_territory_match_keeps_land_shares() {
     let (mut runtime, _) = two_player_match(VictoryCondition::Capital);
     step(&mut runtime, 21);
     assert!(snapshot(&runtime).players.iter().all(|p| p.land_share == 0));
+}
+
+#[test]
+fn a_siege_factory_builds_catapults_and_trebuchets() {
+    let (mut runtime, layout) = rich_runtime(39);
+    let (_, factory) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::SiegeFactory);
+    let before = me(&runtime).population;
+    for unit_type in [UnitType::Catapult, UnitType::Trebuchet] {
+        order(
+            &mut runtime,
+            ME,
+            GameCommand::QueueUnit {
+                building: factory,
+                unit_type,
+            },
+        );
+    }
+    let catapult = runtime.unit_def(UnitType::Catapult).unwrap().clone();
+    let trebuchet = runtime.unit_def(UnitType::Trebuchet).unwrap().clone();
+    step(
+        &mut runtime,
+        catapult.train_time_ticks + trebuchet.train_time_ticks + 4,
+    );
+    let made = |unit_type| {
+        snapshot(&runtime)
+            .entities
+            .iter()
+            .filter(|e| e.owner == Some(ME) && e.entity_type == EntityType::Unit(unit_type))
+            .count()
+    };
+    assert_eq!(made(UnitType::Catapult), 1);
+    assert_eq!(made(UnitType::Trebuchet), 1);
+    assert_eq!(
+        me(&runtime).population,
+        before + catapult.population + trebuchet.population
+    );
+
+    // A barracks builds none.
+    let (_, barracks) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Barracks);
+    let (ordered, stock) = (
+        me(&runtime).ordered(UnitType::Catapult),
+        me(&runtime).resources,
+    );
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::QueueUnit {
+            building: barracks,
+            unit_type: UnitType::Catapult,
+        },
+    );
+    assert_eq!(me(&runtime).ordered(UnitType::Catapult), ordered);
+    assert_eq!(me(&runtime).resources, stock);
+}
+
+#[test]
+fn a_catapult_batters_buildings_from_afar_and_barely_scratches_people() {
+    let (mut runtime, layout) = rich_runtime(38);
+    let def = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    let site = no_mans_land(&runtime, &layout, 0.0);
+    let barracks = spawn_finished(&mut runtime, &def, RIVAL, site);
+    // Six tiles off its wall: within reach, so it shoots from where it is.
+    let from = no_mans_land(&runtime, &layout, def.footprint as f32 / 2.0 + 6.0);
+    let catapult = spawn_unit_at(&mut runtime, UnitType::Catapult, ME, from);
+    runtime.capture_snapshot();
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![catapult],
+            target: barracks,
+        },
+    );
+    let full = hp(&runtime, barracks).unwrap();
+    until(&mut runtime, 20 * 10, |r| hp(r, barracks) < Some(full));
+    let on_a_wall = full - hp(&runtime, barracks).unwrap();
+    let (x, z) = at(&runtime, catapult);
+    assert!(shared::distance(x, z, from.0, from.1) < 0.01);
+    // A barracks falls to one catapult in a couple of minutes.
+    until(&mut runtime, 20 * 150, |r| entity(r, barracks).is_none());
+
+    // The same stones hardly hurt a person.
+    let near = no_mans_land(&runtime, &layout, def.footprint as f32 / 2.0 + 1.0);
+    let scout = spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, near);
+    runtime.capture_snapshot();
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![catapult],
+            target: scout,
+        },
+    );
+    let whole = hp(&runtime, scout).unwrap();
+    until(&mut runtime, 20 * 10, |r| hp(r, scout) < Some(whole));
+    let on_a_scout = whole - hp(&runtime, scout).unwrap();
+    assert!(
+        on_a_scout * 4 < on_a_wall,
+        "{on_a_scout} to a scout, {on_a_wall} to a wall"
+    );
 }
 
 #[test]

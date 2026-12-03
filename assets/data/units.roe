@@ -18,7 +18,10 @@
 //   (50 by default), less the target's `armor`, and never less than 1.
 //   `attack_range` is in tiles from the target's edge; up to 1 is melee,
 //   anything longer is a missile that always hits. A unit with attack 0
-//   never fights.
+//   never fights. `vs_units` (100 by default) scales its attack against
+//   units it has no `bonus_vs` for.
+// - crosses_water: false keeps it off the little boats land units cross
+//   water in (siege engines).
 
 UnitDefs(
     units: [
@@ -53,8 +56,9 @@ UnitDefs(
             attack_cooldown_ticks: 20,
             armor: 1,
             population: 1,
-            // Spears hold off horses; infantry take cities.
-            bonus_vs: {Cavalry: 250, MountedArcher: 200},
+            // Spears hold off horses, and hack siege engines apart;
+            // infantry take cities.
+            bonus_vs: {Cavalry: 250, MountedArcher: 200, Catapult: 200, Trebuchet: 200},
             vs_buildings: 200,
         ),
         (
@@ -154,8 +158,9 @@ UnitDefs(
             attack_cooldown_ticks: 20,
             armor: 1,
             population: 1,
-            // Rides down archers and anyone working the fields.
-            bonus_vs: {Archer: 175, MountedArcher: 125, Citizen: 150},
+            // Rides down archers, siege engines and anyone working the
+            // fields.
+            bonus_vs: {Archer: 175, MountedArcher: 125, Citizen: 150, Catapult: 250, Trebuchet: 250},
             vs_buildings: 100,
         ),
         (
@@ -174,6 +179,46 @@ UnitDefs(
             population: 1,
             bonus_vs: {Infantry: 150},
             vs_buildings: 25,
+        ),
+        // Siege engines, built at a siege factory: slow, far-reaching and
+        // slow to load. They fight like any other unit, but their stones are
+        // made for walls: heavy against buildings, light against soldiers.
+        // They shrug off arrows, and fall to a charge.
+        (
+            id: "catapult",
+            name: "Catapult",
+            unit_type: Catapult,
+            cost: (wood: 160, stone: 80),
+            train_time_ticks: 140,
+            hp: 140,
+            speed: 2.0,
+            sight: 9.0,
+            attack: 18,
+            attack_range: 7.0,
+            attack_cooldown_ticks: 80,
+            armor: 3,
+            population: 3,
+            vs_buildings: 300,
+            vs_units: 60,
+            crosses_water: false,
+        ),
+        (
+            id: "trebuchet",
+            name: "Trebuchet",
+            unit_type: Trebuchet,
+            cost: (wood: 260, stone: 160),
+            train_time_ticks: 200,
+            hp: 200,
+            speed: 1.4,
+            sight: 11.0,
+            attack: 40,
+            attack_range: 11.0,
+            attack_cooldown_ticks: 130,
+            armor: 4,
+            population: 4,
+            vs_buildings: 400,
+            vs_units: 25,
+            crosses_water: false,
         ),
     ],
 )

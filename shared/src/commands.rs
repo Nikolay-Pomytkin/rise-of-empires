@@ -28,11 +28,17 @@ pub enum UnitType {
     Cavalry,
     /// Trained at a stable; shoots from the saddle.
     MountedArcher,
+    /// Built at a siege factory; flings stones from afar, heavy against
+    /// buildings.
+    Catapult,
+    /// Built at a siege factory; the longest reach of all, and the heaviest
+    /// stones, for knocking down buildings.
+    Trebuchet,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 9] = [
+    pub const ALL: [UnitType; 11] = [
         UnitType::Citizen,
         UnitType::Infantry,
         UnitType::FishingBoat,
@@ -42,16 +48,20 @@ impl UnitType {
         UnitType::Archer,
         UnitType::Cavalry,
         UnitType::MountedArcher,
+        UnitType::Catapult,
+        UnitType::Trebuchet,
     ];
 
     /// The units that make up an army: those trained to fight. Citizens
     /// fight back too, but are not soldiers.
-    pub const MILITARY: [UnitType; 5] = [
+    pub const MILITARY: [UnitType; 7] = [
         UnitType::Infantry,
         UnitType::Archer,
         UnitType::Cavalry,
         UnitType::MountedArcher,
         UnitType::Warship,
+        UnitType::Catapult,
+        UnitType::Trebuchet,
     ];
 
     pub fn is_military(self) -> bool {
@@ -78,6 +88,8 @@ pub enum BuildingType {
     University,
     /// Trains cavalry and mounted archers.
     Stable,
+    /// Builds catapults and trebuchets.
+    SiegeFactory,
 }
 
 /// Where a building sends the units it trains.

@@ -1,15 +1,17 @@
-//! Arrows in flight: each blow an archer, mounted archer or galley strikes
-//! looses one from the shooter to its target.
+//! Missiles in flight: each blow an archer, mounted archer or galley strikes
+//! looses an arrow from the shooter to its target, and each a siege engine
+//! strikes flings a stone, higher and slower, that raises a puff of dust
+//! where it lands.
 //!
 //! Presentation only. The sim lands a ranged blow the moment it is struck
-//! (arrows always hit); a new blow shows as a rise in the shooter's
-//! `CombatState::strikes`, and the arrow flies after it.
+//! (missiles always hit); a new blow shows as a rise in the shooter's
+//! `CombatState::strikes`, and the missile flies after it.
 
 use std::collections::HashMap;
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{EntityId, EntityType};
+use shared::{EntityId, EntityType, UnitType};
 
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
@@ -30,28 +32,67 @@ const COLOR: Color = Color::srgb(0.32, 0.22, 0.12);
 const LOOSE_HEIGHT: f32 = 24.0;
 const STRIKE_HEIGHT: f32 = 18.0;
 
-/// One arrow, from `from` to `to` in world px.
+/// Tiles a stone covers in a second: slower than an arrow.
+const STONE_SPEED: f32 = 8.0;
+/// A stone's colour, and its dust's.
+const STONE_COLOR: Color = Color::srgb(0.36, 0.33, 0.3);
+const DUST_COLOR: Color = Color::srgba(0.62, 0.55, 0.45, 0.7);
+/// Seconds a puff of dust takes to spread and settle, and how wide it
+/// spreads, in world px.
+const DUST_LIFE: f32 = 0.45;
+const DUST_REACH: f32 = 14.0;
+
+/// What a unit looses: arrows, or (a siege engine) a stone of this radius
+/// in world px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Missile {
+    Arrow,
+    Stone(f32),
+}
+
+impl Missile {
+    pub fn of(unit: UnitType) -> Self {
+        match unit {
+            UnitType::Catapult => Missile::Stone(4.5),
+            UnitType::Trebuchet => Missile::Stone(6.0),
+            _ => Missile::Arrow,
+        }
+    }
+}
+
+/// One missile, from `from` to `to` in world px.
 #[derive(Component)]
 pub struct Arrow {
     from: Vec2,
     to: Vec2,
     age: f32,
     flight: f32,
+    missile: Missile,
 }
 
 impl Arrow {
-    fn new(from: Vec2, to: Vec2, tiles: f32) -> Self {
+    fn new(from: Vec2, to: Vec2, tiles: f32, missile: Missile) -> Self {
+        let speed = match missile {
+            Missile::Arrow => SPEED,
+            Missile::Stone(_) => STONE_SPEED,
+        };
         Self {
             from,
             to,
             age: 0.0,
-            flight: (tiles / SPEED).max(SHORTEST),
+            flight: (tiles / speed).max(SHORTEST),
+            missile,
         }
     }
 
-    /// Height of the arc at its top, in world px: higher for longer shots.
+    /// Height of the arc at its top, in world px: higher for longer shots,
+    /// and a stone is lobbed high.
     fn arc(&self) -> f32 {
-        (self.from.distance(self.to) * 0.25).min(40.0)
+        let span = self.from.distance(self.to);
+        match self.missile {
+            Missile::Arrow => (span * 0.25).min(40.0),
+            Missile::Stone(_) => (span * 0.45).clamp(30.0, 120.0),
+        }
     }
 
     /// Where it is, and which way it points, `t` of the way along (0..=1).
@@ -63,18 +104,42 @@ impl Arrow {
     }
 }
 
-/// Loose an arrow for every new blow by a unit that shoots, where the local
-/// player can see either end.
+/// A puff of dust where a stone came down.
+#[derive(Component)]
+pub struct Dust {
+    age: f32,
+    material: Handle<ColorMaterial>,
+}
+
+/// The shapes stones and dust are drawn with, made once.
+#[derive(Clone)]
+pub struct StoneArt {
+    circle: Handle<Mesh>,
+    stone: Handle<ColorMaterial>,
+}
+
+/// Loose a missile for every new blow by a unit that shoots, where the
+/// local player can see either end.
+#[allow(clippy::too_many_arguments)]
 pub fn loose_arrows(
     mut commands: Commands,
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut stone_art: Local<Option<StoneArt>>,
     // Blows each ranged unit had struck when last seen fighting (zero for
     // one not yet seen to fight), kept between fights.
     mut seen: Local<HashMap<EntityId, u32>>,
 ) {
+    let stone_art = stone_art
+        .get_or_insert_with(|| StoneArt {
+            circle: meshes.add(Circle::new(1.0)),
+            stone: materials.add(ColorMaterial::from(STONE_COLOR)),
+        })
+        .clone();
     if *state.get() != GameState::InGame {
         return;
     }
@@ -125,47 +190,93 @@ pub fn loose_arrows(
         if !shown(shooter.owner, from) && !shown(target.owner, to) {
             continue;
         }
+        let missile = Missile::of(unit);
         let arrow = Arrow::new(
             grid_to_screen(from.x, from.y) + Vec2::Y * LOOSE_HEIGHT,
             grid_to_screen(to.x, to.y) + Vec2::Y * STRIKE_HEIGHT,
             from.distance(to),
+            missile,
         );
         let (place, angle) = arrow.at(0.0);
-        commands.spawn((
-            Sprite {
-                color: COLOR,
-                custom_size: Some(SHAFT),
-                ..default()
-            },
-            Transform::from_translation(place.extend(layers::OVERLAY - 0.5))
-                .with_rotation(Quat::from_rotation_z(angle)),
-            arrow,
-        ));
+        let at = Transform::from_translation(place.extend(layers::OVERLAY - 0.5));
+        match missile {
+            Missile::Arrow => {
+                commands.spawn((
+                    Sprite {
+                        color: COLOR,
+                        custom_size: Some(SHAFT),
+                        ..default()
+                    },
+                    at.with_rotation(Quat::from_rotation_z(angle)),
+                    arrow,
+                ));
+            }
+            Missile::Stone(radius) => {
+                commands.spawn((
+                    Mesh2d(stone_art.circle.clone()),
+                    MeshMaterial2d(stone_art.stone.clone()),
+                    at.with_scale(Vec3::splat(radius)),
+                    arrow,
+                ));
+            }
+        }
     }
     *seen = now;
 }
 
-/// Move arrows along their arcs and remove those that have landed. They
-/// hang in the air while the game is paused.
+/// Move missiles along their arcs and remove those that have landed, a
+/// stone leaving a puff of dust. They hang in the air while the game is
+/// paused.
+#[allow(clippy::type_complexity)]
 pub fn fly_arrows(
     mut commands: Commands,
     time: Res<Time>,
     state: Res<State<GameState>>,
-    mut arrows: Query<(Entity, &mut Arrow, &mut Transform)>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut arrows: Query<(Entity, &mut Arrow, &mut Transform, Option<&Mesh2d>), Without<Dust>>,
+    mut dust: Query<(Entity, &mut Dust, &mut Transform), Without<Arrow>>,
 ) {
     if *state.get() != GameState::InGame {
         return;
     }
-    for (entity, mut arrow, mut transform) in arrows.iter_mut() {
+    for (entity, mut arrow, mut transform, mesh) in arrows.iter_mut() {
         arrow.age += time.delta_secs();
         let t = arrow.age / arrow.flight;
         if t >= 1.0 {
             commands.entity(entity).despawn();
+            if let (Missile::Stone(_), Some(mesh)) = (arrow.missile, mesh) {
+                let material = materials.add(ColorMaterial::from(DUST_COLOR));
+                commands.spawn((
+                    Mesh2d(mesh.0.clone()),
+                    MeshMaterial2d(material.clone()),
+                    Transform::from_translation(arrow.to.extend(layers::OVERLAY - 0.6))
+                        .with_scale(Vec3::new(2.0, 1.0, 1.0)),
+                    Dust { age: 0.0, material },
+                ));
+            }
             continue;
         }
         let (place, angle) = arrow.at(t);
         transform.translation = place.extend(transform.translation.z);
-        transform.rotation = Quat::from_rotation_z(angle);
+        if arrow.missile == Missile::Arrow {
+            transform.rotation = Quat::from_rotation_z(angle);
+        }
+    }
+    // Dust spreads flat over the ground (twice as wide as it is deep, as
+    // the camera sees the ground) and fades.
+    for (entity, mut puff, mut transform) in dust.iter_mut() {
+        puff.age += time.delta_secs();
+        let k = puff.age / DUST_LIFE;
+        if k >= 1.0 {
+            materials.remove(&puff.material);
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let spread = DUST_REACH * (0.35 + 0.65 * (1.0 - (1.0 - k) * (1.0 - k)));
+        transform.scale = Vec3::new(spread, spread * 0.5, 1.0);
+        if let Some(material) = materials.get_mut(&puff.material) {
+            material.color = DUST_COLOR.with_alpha(0.7 * (1.0 - k));
+        }
     }
 }
 
@@ -175,7 +286,7 @@ mod tests {
 
     #[test]
     fn an_arrow_arcs_from_shooter_to_target() {
-        let arrow = Arrow::new(Vec2::ZERO, Vec2::new(100.0, 0.0), 5.0);
+        let arrow = Arrow::new(Vec2::ZERO, Vec2::new(100.0, 0.0), 5.0, Missile::Arrow);
         let (start, rising) = arrow.at(0.0);
         let (top, level) = arrow.at(0.5);
         let (end, falling) = arrow.at(1.0);
@@ -184,5 +295,22 @@ mod tests {
         assert!((top.y - arrow.arc()).abs() < 0.01);
         assert!(rising > 0.0 && falling < 0.0 && level.abs() < 0.05);
         assert!((arrow.flight - 5.0 / SPEED).abs() < 1e-6);
+    }
+
+    #[test]
+    fn siege_engines_lob_stones_high_and_slow() {
+        assert_eq!(Missile::of(UnitType::Archer), Missile::Arrow);
+        assert!(matches!(Missile::of(UnitType::Catapult), Missile::Stone(_)));
+        assert!(matches!(
+            Missile::of(UnitType::Trebuchet),
+            Missile::Stone(_)
+        ));
+        let to = Vec2::new(100.0, 0.0);
+        let arrow = Arrow::new(Vec2::ZERO, to, 5.0, Missile::Arrow);
+        let stone = Arrow::new(Vec2::ZERO, to, 5.0, Missile::of(UnitType::Catapult));
+        assert!(stone.arc() > arrow.arc());
+        assert!(stone.flight > arrow.flight);
+        let (end, _) = stone.at(1.0);
+        assert!(end.distance(to) < 0.01);
     }
 }

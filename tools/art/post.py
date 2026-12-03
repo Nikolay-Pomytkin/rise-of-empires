@@ -52,6 +52,7 @@ ASSETS_CFG = {
     "town_center": ("buildings", 6, 0.0, 2.0),
     "barracks": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
+    "siege_factory": ("buildings", 6, 0.0, 1.75),
     **{
         f"tree_{n}{suffix}": ("resources", 0, 0.0, 0.45)
         for suffix in ("", "_winter", "_desert")
@@ -83,6 +84,7 @@ for _culture in CULTURES:
         "town_center",
         "barracks",
         "stable",
+        "siege_factory",
         "farm",
         "lumber_camp",
         "mine",
@@ -148,6 +150,10 @@ UNIT_CFG = {
     # Mounted: a horse is about a tile long, so a wider shadow and ring.
     "cavalry": (CITIZEN_KUWAHARA, 0.5, 0.62, None),
     "mounted_archer": (CITIZEN_KUWAHARA, 0.5, 0.62, None),
+    # Siege engines: a cart's footprint, and a slow throw then a long wind
+    # back (the game holds the last frame until the next shot).
+    "catapult": (CITIZEN_KUWAHARA, 0.55, 0.68, {"attack": 9.0, "walk": 10.0}),
+    "trebuchet": (CITIZEN_KUWAHARA, 0.8, 0.95, {"attack": 7.0, "walk": 9.0}),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])

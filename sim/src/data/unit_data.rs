@@ -46,10 +46,26 @@ pub struct UnitDef {
     /// Attack against buildings, in percent of its usual attack.
     #[serde(default = "half")]
     pub vs_buildings: u32,
+    /// Attack against units it has no `bonus_vs` for, in percent of its
+    /// usual attack (a siege engine's stones are made for walls).
+    #[serde(default = "whole")]
+    pub vs_units: u32,
+    /// Whether it crosses water in a little boat while its owner has a
+    /// finished dockyard (a siege engine doesn't fit in one).
+    #[serde(default = "yes")]
+    pub crosses_water: bool,
 }
 
 fn half() -> u32 {
     50
+}
+
+fn whole() -> u32 {
+    100
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Attacks with a longer reach than this, in tiles, are missiles.
@@ -76,7 +92,7 @@ impl UnitDef {
     /// Damage one blow does to a unit of `target` with `armor`, with
     /// `bonus` added to the attack (from techs).
     pub fn damage_to_unit(&self, target: UnitType, armor: u32, bonus: i32) -> u32 {
-        let percent = self.bonus_vs.get(&target).copied().unwrap_or(100);
+        let percent = self.bonus_vs.get(&target).copied().unwrap_or(self.vs_units);
         blow(self.attack, bonus, percent, armor)
     }
 
@@ -200,10 +216,19 @@ mod tests {
         cost: (food: 80), train_time_ticks: 60, hp: 55, speed: 5.5, sight: 10.0, attack: 5,
         attack_range: 4.0, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
 
+    const SIEGE: &str = r#"(id: "catapult", name: "Catapult", unit_type: Catapult,
+        cost: (wood: 160, stone: 80), train_time_ticks: 140, hp: 140, speed: 2.0, sight: 9.0,
+        attack: 18, attack_range: 7.0, attack_cooldown_ticks: 80, armor: 3, population: 3,
+        vs_buildings: 300, vs_units: 60, crosses_water: false),
+        (id: "trebuchet", name: "Trebuchet", unit_type: Trebuchet, cost: (wood: 260),
+        train_time_ticks: 200, hp: 200, speed: 1.4, sight: 11.0, attack: 40, attack_range: 11.0,
+        attack_cooldown_ticks: 130, armor: 4, population: 4, vs_buildings: 400, vs_units: 25,
+        crosses_water: false)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
         let defs = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}])"
         ))
         .expect("valid defs");
         // Only the scout explores and is spared attrition.
@@ -231,6 +256,18 @@ mod tests {
         assert_eq!(cavalry.vs_buildings, 50);
         assert_eq!(cavalry.damage_to_building(0, 2), 5);
         assert!(!defs.for_type(UnitType::Scout).unwrap().fights());
+        // Siege engines: heavy against buildings, light against soldiers,
+        // and they stay off the boats; everyone else boards by default.
+        let catapult = defs.for_type(UnitType::Catapult).unwrap();
+        assert!(catapult.is_ranged());
+        assert_eq!(catapult.damage_to_building(2, 0), 52);
+        assert_eq!(catapult.damage_to_unit(UnitType::Infantry, 1, 0), 9);
+        assert!(!catapult.crosses_water);
+        assert!(cavalry.crosses_water);
+        assert_eq!(cavalry.vs_units, 100);
+        let trebuchet = defs.for_type(UnitType::Trebuchet).unwrap();
+        assert_eq!(trebuchet.damage_to_building(2, 0), 158);
+        assert_eq!(trebuchet.damage_to_unit(UnitType::Infantry, 1, 0), 9);
     }
 
     #[test]

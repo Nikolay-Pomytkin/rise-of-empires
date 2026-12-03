@@ -12,25 +12,33 @@ use shared::{BuildingType, Domain};
 
 use crate::components::*;
 use crate::world::SimWorld;
+use crate::GameData;
 
 /// How near its fish site a boat casts its nets, in tiles.
 pub const CASTING_REACH: f32 = 1.0;
 
-/// Land units may cross water while their owner has a finished dockyard.
+/// Land units may cross water while their owner has a finished dockyard,
+/// unless they don't fit in a boat (`crosses_water` in units.roe).
 /// Ships are always at sea.
 pub fn sailing_system(
+    game_data: Res<GameData>,
     buildings: Query<(&Owner, &Building), Without<UnderConstruction>>,
-    mut units: Query<(&Owner, &mut Mobility)>,
+    mut units: Query<(&Owner, &Unit, &mut Mobility)>,
 ) {
     let seafarers: BTreeSet<u8> = buildings
         .iter()
         .filter(|(_, building)| building.building_type == BuildingType::Dockyard)
         .map(|(owner, _)| owner.player_id.0)
         .collect();
-    for (owner, mut mobility) in units.iter_mut() {
+    for (owner, unit, mut mobility) in units.iter_mut() {
+        // Some don't fit in a boat (siege engines).
+        let boards = game_data
+            .unit_defs
+            .for_type(unit.unit_type)
+            .is_none_or(|def| def.crosses_water);
         let want = match mobility.0 {
             Domain::Sea => continue,
-            _ if seafarers.contains(&owner.player_id.0) => Domain::Amphibious,
+            _ if boards && seafarers.contains(&owner.player_id.0) => Domain::Amphibious,
             _ => Domain::Land,
         };
         if mobility.0 != want {

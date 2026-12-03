@@ -427,6 +427,8 @@ impl ArtAssets {
             UnitType::Archer => "archer",
             UnitType::Cavalry => "cavalry",
             UnitType::MountedArcher => "mounted_archer",
+            UnitType::Catapult => "catapult",
+            UnitType::Trebuchet => "trebuchet",
         };
         self.units
             .get(&cultured(name, culture))
@@ -503,6 +505,8 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Archer) => "archer",
             EntityType::Unit(UnitType::Cavalry) => "cavalry",
             EntityType::Unit(UnitType::MountedArcher) => "mounted_archer",
+            EntityType::Unit(UnitType::Catapult) => "catapult",
+            EntityType::Unit(UnitType::Trebuchet) => "trebuchet",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(building) => building_art(building),
@@ -581,6 +585,7 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Dockyard => "dockyard_px",
         BuildingType::University => "university",
         BuildingType::Stable => "stable",
+        BuildingType::SiegeFactory => "siege_factory",
     }
 }
 
