@@ -17,6 +17,10 @@ bevy_ecs = "0.17.0"
 bevy_state = "0.17.0"
 bevy_time = "0.17.0"
 bevy_log = "0.17.0"
+bevy_render = { version = "0.17.0", default-features = false }
+bevy_asset = { version = "0.17.0", default-features = false }
+bevy_image = { version = "0.17.0", default-features = false }
+bevy_reflect = { version = "0.17.0", default-features = false }
 bevy_egui = "0.37.0"
 
 # Serialization

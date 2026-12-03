@@ -100,6 +100,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(PlayerModifiers::default())
             .insert_resource(systems::AiPlayers::default())
             .insert_resource(systems::TerritoryMap::default())
+            .insert_resource(systems::Roads::default())
             .insert_resource(systems::Obstacles::default())
             .insert_resource(systems::Exploration::default())
             .add_message::<SnapshotEvent>()
@@ -109,6 +110,7 @@ impl bevy_app::Plugin for SimPlugin {
                 FixedUpdate,
                 (
                     systems::territory_system,
+                    systems::road_system,
                     systems::process_commands,
                     systems::claim_nodes_system,
                     systems::dispatch_citizens,
@@ -125,9 +127,13 @@ impl bevy_app::Plugin for SimPlugin {
                     // What everyone sees from where they now stand, then
                     // where the exploring scouts go next.
                     (systems::exploration_system, systems::explore_system).chain(),
-                    systems::attrition_system,
-                    systems::death_system,
-                    systems::combat_system,
+                    // (Grouped only because a list holds twenty at most.)
+                    (
+                        systems::attrition_system,
+                        systems::death_system,
+                        systems::combat_system,
+                    )
+                        .chain(),
                     // Computer players decide on the settled world and queue
                     // their commands for the next tick.
                     systems::ai_system,

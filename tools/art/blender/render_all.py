@@ -20,9 +20,11 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import flora  # noqa: E402
 import kit  # noqa: E402
 import leaders  # noqa: E402
 import models  # noqa: E402
+import terra  # noqa: E402
 
 SUPERSAMPLE = 2  # rendered at 2x the final size; post.py filters and downsamples
 DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoomed in)
@@ -31,15 +33,32 @@ DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoo
 STATIC = {
     "town_center": (models.town_center, (-2.1, -2.1, 0), (2.1, 2.1, 4.45), True),
     "barracks": (models.barracks, (-1.9, -1.45, 0), (1.9, 1.45, 2.3), True),
-    "tree_0": (lambda: models.tree(0), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
-    "tree_1": (lambda: models.tree(1), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
-    "tree_2": (lambda: models.tree(2), (-0.8, -0.8, 0), (0.8, 0.8, 2.6), False),
+    # Trees: three species per biome (flora.py), `tree_<n>` temperate and
+    # `tree_<n>_<biome>` for the others.
+    **{
+        f"tree_{n}{'' if biome == 'temperate' else '_' + biome}": (
+            lambda n=n, biome=biome: flora.tree(n, biome),
+            (-lo, -lo, 0),
+            (lo, lo, hi),
+            False,
+        )
+        for biome, (lo, hi) in (("temperate", (1.25, 2.8)), ("winter", (1.05, 3.0)), ("desert", (1.6, 2.8)))
+        for n in range(3)
+    },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
-    # Mountain peaks: 2x2-tile resource nodes, clustered into ranges.
-    "mountain_0": (lambda: models.mountain(0), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
-    "mountain_1": (lambda: models.mountain(1), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
-    "mountain_2": (lambda: models.mountain(2), (-1.25, -1.25, 0), (1.25, 1.25, 3.85), False),
+    # Mountain peaks: 2x2-tile resource nodes, clustered into ranges; one
+    # rock per biome (terra.py), named like the trees.
+    **{
+        f"mountain_{n}{'' if biome == 'temperate' else '_' + biome}": (
+            lambda n=n, biome=biome: terra.mountain(n, biome),
+            (-1.35, -1.35, 0),
+            (1.35, 1.35, 3.95),
+            False,
+        )
+        for biome in ("temperate", "winter", "desert")
+        for n in range(3)
+    },
     "farm": (models.farm, (-1.1, -1.1, 0), (1.1, 1.1, 0.95), True),
     "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
     "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
@@ -184,10 +203,10 @@ def _dockyard_scene(suffix):
 
 # name -> (builder, look-at target, framed size in tiles, camera elevation in degrees, team colour)
 PORTRAITS = {
-    "citizen": (_citizen_bust, (0, 0, 1.0), 0.72, 6, True),
+    "citizen": (_citizen_bust, (0, 0, 1.12), 0.72, 6, True),
     "town_center": (models.town_center, (0, 0, 1.75), 5.6, 20, True),
     "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
-    "tree": (lambda: models.tree(0), (0, 0, 1.3), 2.9, 12, False),
+    "tree": (lambda: flora.tree(0), (0, 0, 1.45), 3.1, 12, False),
     "farm": (models.farm, (0, 0, 0.25), 2.5, 32, True),
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
     "mine": (models.mine, (0, 0, 0.45), 2.4, 22, True),
@@ -196,7 +215,7 @@ PORTRAITS = {
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
     "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
-    "mountain": (lambda: models.mountain(0), (0, 0, 1.9), 4.9, 12, False),
+    "mountain": (lambda: terra.mountain(0), (0, 0, 1.9), 4.9, 12, False),
     "fish": (models.fish, (0.05, -0.03, 0.13), 1.3, 26, False),
     "university": (models.university, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),
@@ -207,7 +226,7 @@ PORTRAITS = {
     "fishing_boat": (lambda: _boat_scene(models.FishingBoat, "idle", 0.0, 155), (0.14, -0.06, 0.5), 2.15, 14, True),
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
-    "scout": (_scout_bust, (0, 0, 1.0), 0.76, 6, True),
+    "scout": (_scout_bust, (0, 0, 1.12), 0.76, 6, True),
 }
 # Portraits on water instead of grass.
 WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}
@@ -240,15 +259,25 @@ for _leader in leaders.LEADERS:
     PORTRAITS[f"leader_{_leader}"] = (lambda lid=_leader: leaders.bust(lid), (0, 0, _z), _size, 6, False)
 
 
+# Things on the water cast no shadow on the ground (the game draws foam
+# where they meet the water instead).
+NO_SHADOW = {"fish", "fishing_boat", "warship"}
+
+
 def render_static(out, name, meta):
     builder, lo, hi, team = STATIC[name]
     scene = kit.reset_scene()
     builder()
+    shadow = name not in NO_SHADOW
+    ground = kit.shadow_ground() if shadow else None
     anchor, size = kit.frame_bounds(scene, lo, hi, SUPERSAMPLE, DENSITY)
     kit.render_to(os.path.join(out, f"{name}.png"))
-    if team:
+    # The mask marks team colour and pads (see kit.render_mask_to).
+    if team or kit.has_pads():
         kit.render_mask_to(os.path.join(out, f"{name}_mask.png"))
-    meta[name] = {"anchor": anchor, "size": size, "team": team}
+    if shadow:
+        kit.render_shadow_to(os.path.join(out, f"{name}_shadow.png"), ground)
+    meta[name] = {"anchor": anchor, "size": size, "team": team, "shadow": shadow}
 
 
 def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
@@ -256,8 +285,10 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     scene = kit.reset_scene()
     rig = make_rig()
     rig.root.scale = (scale,) * 3
+    shadow = key not in NO_SHADOW
+    ground = kit.shadow_ground() if shadow else None
     anchor, size = kit.frame_bounds(scene, *bounds, SUPERSAMPLE, DENSITY)
-    scene.eevee.taa_render_samples = 16
+    scene.eevee.taa_render_samples = 24
     frames_dir = os.path.join(out, key)
     os.makedirs(frames_dir, exist_ok=True)
     for anim, count in anims.items():
@@ -268,10 +299,13 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
                 stem = os.path.join(frames_dir, f"{anim}_{direction}_{frame}")
                 kit.render_to(stem + ".png")
                 kit.render_mask_to(stem + "_mask.png")
+                if shadow:
+                    kit.render_shadow_to(stem + "_shadow.png", ground)
     meta[key] = {
         "anchor": anchor,
         "size": size,
         "team": True,
+        "shadow": shadow,
         "directions": 8,
         "animations": anims,
         "scale": scale,

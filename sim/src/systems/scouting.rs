@@ -798,7 +798,8 @@ mod tests {
         assert!(exploration.has_seen(ME, 10.0, 5.0));
         // Not the other player's side of the border, nor past the reach.
         assert!(!exploration.has_seen(ME, 20.0, 0.0));
-        assert!(!exploration.has_seen(ME, -19.0, 0.0));
+        assert!(exploration.has_seen(ME, 1.0 - shared::BORDER_RADIUS, 0.0));
+        assert!(!exploration.has_seen(ME, -1.0 - shared::BORDER_RADIUS, 0.0));
         assert!(exploration.has_seen(PlayerId(2), 20.0, 0.0));
         assert!(!exploration.has_seen(PlayerId(2), 10.0, 5.0));
         // Each player's record is their own.

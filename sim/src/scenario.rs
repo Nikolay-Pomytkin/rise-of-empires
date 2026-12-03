@@ -136,7 +136,7 @@ fn spawn_base(
         ));
     }
 
-    let mut rng = SplitMix(map.digest() ^ (u64::from(player.0) << 40) ^ 0xba5e);
+    let mut rng = SplitMix(map.terrain_digest() ^ (u64::from(player.0) << 40) ^ 0xba5e);
     // Both well inside the borders, so they start out explored, and close
     // enough that a camp or mine beside them stands inside the city (where a
     // granary-style building helps it).
@@ -191,9 +191,10 @@ fn spawn_mountain(
 
 /// Forests of 4 to 16 trees and mountains of 3 to 9 peaks across the land,
 /// away from the starts.
-/// Positions come from a hash of the map, so every run of a seed agrees.
+/// Positions come from a hash of the map's terrain (not its biomes), so
+/// every run of a seed agrees.
 fn scatter_wilds(world: &mut World, map: &GameMap) {
-    let mut rng = SplitMix(map.digest() ^ 0x5eed_f0e5_7000);
+    let mut rng = SplitMix(map.terrain_digest() ^ 0x5eed_f0e5_7000);
     let half = map.half();
     let starts = map.starts().to_vec();
     let mut z = -half + SCATTER_STEP / 2;
@@ -264,7 +265,7 @@ fn open_water(map: &GameMap, x: f32, z: f32) -> bool {
 /// thinly out at sea, and a few off every start's nearest shore so each
 /// player has some within reach of a first dockyard.
 fn scatter_fish(world: &mut World, map: &GameMap) {
-    let mut rng = SplitMix(map.digest() ^ 0xf154_5175_0000);
+    let mut rng = SplitMix(map.terrain_digest() ^ 0xf154_5175_0000);
     let mut placed: Vec<(f32, f32)> = Vec::new();
     let place = |world: &mut World, placed: &mut Vec<(f32, f32)>, x: f32, z: f32| {
         let (x, z) = (x.round(), z.round());

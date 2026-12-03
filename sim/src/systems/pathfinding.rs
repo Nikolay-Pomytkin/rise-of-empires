@@ -15,17 +15,30 @@
 //! where it started.
 //!
 //! [`pathfinding_system`] plans a path with A* whenever a unit's
-//! [`MoveTarget`] changes and smooths it to a few waypoints. Everything is
-//! deterministic: integer costs, ordered ties, and lookups (never
-//! iteration) in hash maps.
+//! [`MoveTarget`] changes and smooths it to a few waypoints. A step onto a
+//! cell whose tile is road costs two thirds of one off the road, as units
+//! walk half as fast again there (see [`ROAD_SPEED_PERCENT`]), so a unit
+//! takes the road when the detour is small. Smoothing never cuts a corner off
+//! a road it follows.
+//!
+//! The estimate A* is guided by never exceeds the real cost, so paths are
+//! the cheapest there are. Scaling it down to road prices everywhere would
+//! make A* search a wide area on every long walk, so it counts at off-road
+//! prices the steps no road can help with: those to reach the nearest road,
+//! between stretches of road, and from the last road to the goal
+//! ([`RoadReach`]). Everything is deterministic: integer costs, ordered
+//! ties, and lookups (never iteration) in hash maps.
+//!
+//! [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
 use shared::{BuildingType, Domain, EntityId, GameMap, GRID_STEPS};
 
 use crate::components::*;
+use crate::systems::roads::Roads;
 use crate::world::WorldMap;
 
 /// How far a unit's centre keeps from a building's edge, in tiles.
@@ -219,6 +232,7 @@ pub fn pathfinding_system(
     mut commands: Commands,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
+    roads: Res<Roads>,
     mut units: PathQuery,
 ) {
     for (entity, pos, mut target, mut task, repath, mobility) in units.iter_mut() {
@@ -256,7 +270,7 @@ pub fn pathfinding_system(
                 None => goal,
             }
         };
-        let mut found = find_path(&map.0, &obstacles, &walker, start, goal);
+        let mut found = find_path(&map.0, &obstacles, &roads, &walker, start, goal);
         // Nowhere to go, or not all the way: if that is because the unit is
         // shut in where it stands, let it push past what is around it. The
         // destination was settled above by the usual rules, so it never
@@ -268,7 +282,7 @@ pub fn pathfinding_system(
         };
         if !reaches(&found) && hemmed_in(&map.0, &obstacles, &walker, start) {
             walker.escape = Some(start);
-            found = find_path(&map.0, &obstacles, &walker, start, goal);
+            found = find_path(&map.0, &obstacles, &roads, &walker, start, goal);
         }
         match found {
             Some(cells) => {
@@ -283,10 +297,17 @@ pub fn pathfinding_system(
                     // own cell, and the rest is smoothed from there.
                     let first = cell_centre(cells[0]);
                     let mut waypoints = vec![first];
-                    waypoints.extend(smooth(&map.0, &obstacles, &walker, first, &cells[1..]));
+                    waypoints.extend(smooth(
+                        &map.0,
+                        &obstacles,
+                        &roads,
+                        &walker,
+                        first,
+                        &cells[1..],
+                    ));
                     waypoints
                 } else {
-                    smooth(&map.0, &obstacles, &walker, (pos.x, pos.z), &cells)
+                    smooth(&map.0, &obstacles, &roads, &walker, (pos.x, pos.z), &cells)
                 };
                 // The last cell is the target's own; the unit walks to the
                 // exact target after the waypoints. Out of reach, the path
@@ -387,21 +408,235 @@ pub fn nearest_free_cell(
     best.map(|(_, cell)| cell)
 }
 
-const STRAIGHT: u32 = 10;
-const DIAGONAL: u32 = 14;
+/// Cost of a straight step onto a cell off the road.
+const STRAIGHT: u32 = 30;
+/// Cost of a diagonal step onto a cell off the road (about √2 straight ones).
+const DIAGONAL: u32 = 42;
+/// Cost of a straight step onto a road: two thirds, as units walk half as
+/// fast again there.
+const ROAD_STRAIGHT: u32 = 20;
+/// Cost of a diagonal step onto a road.
+const ROAD_DIAGONAL: u32 = 28;
 
-fn estimate(a: Cell, b: Cell) -> u32 {
+/// What a step off the road costs beyond the same step onto one, at least.
+const OFF_ROAD_EXTRA: u32 = STRAIGHT - ROAD_STRAIGHT;
+/// Road tiles are gathered into blocks this many tiles square before the
+/// blocks are grouped into [`RoadReach`] boxes.
+const REACH_BLOCK: i32 = 16;
+/// Blocks of road at most this many tiles apart share a box.
+const REACH_JOIN: i32 = 4;
+/// Most boxes [`RoadReach`] keeps; beyond that the nearest are merged.
+const REACH_BOXES: usize = 32;
+
+/// Whether the tile under `cell`'s centre is road.
+fn on_road(roads: &Roads, cell: Cell) -> bool {
+    let (x, z) = cell_centre(cell);
+    roads.at(x, z)
+}
+
+/// The cost of walking from `a` to `b` over open ground, with steps of
+/// `straight` and `diagonal`.
+fn octile(a: Cell, b: Cell, straight: u32, diagonal: u32) -> u32 {
     let (dx, dz) = ((a.0 - b.0).unsigned_abs(), (a.1 - b.1).unsigned_abs());
-    STRAIGHT * dx.max(dz) + (DIAGONAL - STRAIGHT) * dx.min(dz)
+    straight * dx.max(dz) + (diagonal - straight) * dx.min(dz)
+}
+
+/// A rectangle of cells, inclusive on every side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CellBox {
+    x0: i32,
+    z0: i32,
+    x1: i32,
+    z1: i32,
+}
+
+impl CellBox {
+    fn union(self, other: CellBox) -> CellBox {
+        CellBox {
+            x0: self.x0.min(other.x0),
+            z0: self.z0.min(other.z0),
+            x1: self.x1.max(other.x1),
+            z1: self.z1.max(other.z1),
+        }
+    }
+
+    /// Steps (eight ways) from `cell` to the nearest cell inside.
+    fn steps_from(self, cell: Cell) -> u32 {
+        let dx = (self.x0 - cell.0).max(cell.0 - self.x1).max(0);
+        let dz = (self.z0 - cell.1).max(cell.1 - self.z1).max(0);
+        dx.max(dz) as u32
+    }
+
+    /// Steps (eight ways) between the nearest cells of two boxes.
+    fn gap(self, other: CellBox) -> u32 {
+        let dx = (other.x0 - self.x1).max(self.x0 - other.x1).max(0);
+        let dz = (other.z0 - self.z1).max(self.z0 - other.z1).max(0);
+        dx.max(dz) as u32
+    }
+}
+
+/// Where the roads are, coarsely, so A* can tell how much of a walk could
+/// be on road: boxes of cells that hold every road cell between them, and
+/// the fewest steps off the road a walk from one box to another must take.
+#[derive(Debug, Clone, Default)]
+pub struct RoadReach {
+    boxes: Vec<CellBox>,
+    /// `chain[a * boxes + b]`: the fewest off-road steps between leaving a
+    /// road in box `a` and reaching one in box `b`, by way of any others.
+    chain: Vec<u32>,
+}
+
+impl RoadReach {
+    pub fn new(roads: &shared::RoadNetwork) -> Self {
+        // Road tiles in blocks, each the box round its own road.
+        let mut blocks: BTreeMap<(i32, i32), CellBox> = BTreeMap::new();
+        let steps = GRID_STEPS;
+        for (x, z) in roads.tiles() {
+            // The cells whose centres lie on tile (x, z).
+            let cells = CellBox {
+                x0: x * steps - steps / 2,
+                z0: z * steps - steps / 2,
+                x1: x * steps + steps / 2 - 1,
+                z1: z * steps + steps / 2 - 1,
+            };
+            blocks
+                .entry((x.div_euclid(REACH_BLOCK), z.div_euclid(REACH_BLOCK)))
+                .and_modify(|b| *b = b.union(cells))
+                .or_insert(cells);
+        }
+        let blocks: Vec<CellBox> = blocks.into_values().collect();
+
+        // Group blocks that are near each other: the parts of one town.
+        fn root(group: &mut [usize], mut i: usize) -> usize {
+            while group[i] != i {
+                group[i] = group[group[i]];
+                i = group[i];
+            }
+            i
+        }
+        let mut group: Vec<usize> = (0..blocks.len()).collect();
+        let join = (REACH_JOIN * GRID_STEPS) as u32;
+        for a in 0..blocks.len() {
+            for b in a + 1..blocks.len() {
+                if blocks[a].gap(blocks[b]) <= join {
+                    let (ra, rb) = (root(&mut group, a), root(&mut group, b));
+                    group[ra.max(rb)] = ra.min(rb);
+                }
+            }
+        }
+        let mut boxes: Vec<CellBox> = Vec::new();
+        let mut slot: Vec<Option<usize>> = vec![None; blocks.len()];
+        for (i, block) in blocks.iter().enumerate() {
+            let r = root(&mut group, i);
+            match slot[r] {
+                Some(at) => boxes[at] = boxes[at].union(*block),
+                None => {
+                    slot[r] = Some(boxes.len());
+                    boxes.push(*block);
+                }
+            }
+        }
+        // Too many: merge the nearest two (the first pair on a tie).
+        while boxes.len() > REACH_BOXES {
+            let mut nearest = (u32::MAX, 0, 1);
+            for a in 0..boxes.len() {
+                for b in a + 1..boxes.len() {
+                    let gap = boxes[a].gap(boxes[b]);
+                    if gap < nearest.0 {
+                        nearest = (gap, a, b);
+                    }
+                }
+            }
+            let (_, a, b) = nearest;
+            boxes[a] = boxes[a].union(boxes[b]);
+            boxes.remove(b);
+        }
+
+        // Off-road steps from one box to another: at least the gap, less
+        // the step onto the road at the far end. Then the fewest by way of
+        // any others.
+        let n = boxes.len();
+        let mut chain = vec![0u32; n * n];
+        for a in 0..n {
+            for b in 0..n {
+                if a != b {
+                    chain[a * n + b] = boxes[a].gap(boxes[b]).saturating_sub(1);
+                }
+            }
+        }
+        for k in 0..n {
+            for a in 0..n {
+                for b in 0..n {
+                    let via = chain[a * n + k] + chain[k * n + b];
+                    if via < chain[a * n + b] {
+                        chain[a * n + b] = via;
+                    }
+                }
+            }
+        }
+        Self { boxes, chain }
+    }
+}
+
+/// A* estimates for the walk to `goal`: the cheapest it could be, never
+/// more than the real cost.
+///
+/// A walk costs at least its length at road prices, plus
+/// [`OFF_ROAD_EXTRA`] for each step that is not onto a road. There are at
+/// least as many of those as the steps to the first road (less the step
+/// onto it), from road to road wherever the walk leaves one (see
+/// [`RoadReach`]), and from the last road to the goal. A walk that never
+/// touches a road costs at least its length at off-road prices.
+struct Estimate<'a> {
+    goal: Cell,
+    reach: &'a RoadReach,
+    /// Per box: the fewest off-road steps from a road in it to the goal.
+    to_goal: Vec<u32>,
+}
+
+impl<'a> Estimate<'a> {
+    fn new(reach: &'a RoadReach, goal: Cell) -> Self {
+        let n = reach.boxes.len();
+        let to_goal = (0..n)
+            .map(|a| {
+                (0..n)
+                    .map(|b| reach.chain[a * n + b] + reach.boxes[b].steps_from(goal))
+                    .min()
+                    .unwrap_or(u32::MAX)
+            })
+            .collect();
+        Self {
+            goal,
+            reach,
+            to_goal,
+        }
+    }
+
+    fn from(&self, cell: Cell) -> u32 {
+        let off_road = octile(cell, self.goal, STRAIGHT, DIAGONAL);
+        let Some(fewest) = self
+            .reach
+            .boxes
+            .iter()
+            .zip(&self.to_goal)
+            .map(|(b, to_goal)| b.steps_from(cell).saturating_sub(1) + to_goal)
+            .min()
+        else {
+            return off_road;
+        };
+        let on_road = octile(cell, self.goal, ROAD_STRAIGHT, ROAD_DIAGONAL);
+        off_road.min(on_road.saturating_add(fewest.saturating_mul(OFF_ROAD_EXTRA)))
+    }
 }
 
 /// A* from `start` to `goal` over free cells, eight ways, without cutting
-/// corners. Returns the cells after `start`, ending with `goal`, or, if the
-/// goal can't be reached, with the reachable cell nearest it. `None` if the
-/// unit can't get any nearer than it is.
+/// corners, preferring roads. Returns the cells after `start`, ending with
+/// `goal`, or, if the goal can't be reached, with the reachable cell nearest
+/// it. `None` if the unit can't get any nearer than it is.
 pub fn find_path(
     map: &GameMap,
     obstacles: &Obstacles,
+    roads: &Roads,
     walker: &Walker,
     start: Cell,
     goal: Cell,
@@ -410,17 +645,17 @@ pub fn find_path(
         return Some(vec![goal]);
     }
     let free = |cell: Cell| cell == start || cell_free(map, obstacles, walker, cell);
+    let estimate = Estimate::new(roads.reach(), goal);
+    // How far from the goal a cell is, roads aside.
+    let distance = |cell: Cell| octile(cell, goal, STRAIGHT, DIAGONAL);
     // (estimated total, estimate to go, cell): ties go to the cell nearer
     // the goal, then the lowest cell.
     let mut open = BinaryHeap::new();
     let mut cost: HashMap<Cell, u32> = HashMap::new();
     let mut came_from: HashMap<Cell, Cell> = HashMap::new();
     cost.insert(start, 0);
-    open.push(Reverse((
-        estimate(start, goal),
-        estimate(start, goal),
-        start,
-    )));
+    let to_go = estimate.from(start);
+    open.push(Reverse((to_go, to_go, start)));
     let walk_back = |to: Cell, came_from: &HashMap<Cell, Cell>| {
         let mut cells = vec![to];
         let mut at = to;
@@ -436,14 +671,19 @@ pub fn find_path(
     };
     // The cell reached so far that is nearest the goal (first found on a
     // tie), for when the goal can't be reached.
-    let mut closest = (estimate(start, goal), start);
+    let mut closest = (distance(start), start);
     let mut expanded = 0;
-    while let Some(Reverse((_, to_go, cell))) = open.pop() {
+    while let Some(Reverse((total, to_go, cell))) = open.pop() {
+        // A cell queued again since, at a lower cost: done already.
+        if total - to_go > cost[&cell] {
+            continue;
+        }
         if cell == goal {
             return Some(walk_back(goal, &came_from));
         }
-        if to_go < closest.0 {
-            closest = (to_go, cell);
+        let away = distance(cell);
+        if away < closest.0 {
+            closest = (away, cell);
         }
         expanded += 1;
         if expanded > MAX_EXPANSIONS {
@@ -456,10 +696,11 @@ pub fn find_path(
             if !may_step(free, cell, (dx, dz)) {
                 continue;
             }
-            let step = if dx != 0 && dz != 0 {
-                DIAGONAL
-            } else {
-                STRAIGHT
+            let step = match (dx != 0 && dz != 0, on_road(roads, next)) {
+                (false, false) => STRAIGHT,
+                (true, false) => DIAGONAL,
+                (false, true) => ROAD_STRAIGHT,
+                (true, true) => ROAD_DIAGONAL,
             };
             let through = here + step;
             if cost.get(&next).is_some_and(|&known| known <= through) {
@@ -467,12 +708,23 @@ pub fn find_path(
             }
             cost.insert(next, through);
             came_from.insert(next, cell);
-            let to_go = estimate(next, goal);
+            let to_go = estimate.from(next);
             open.push(Reverse((through + to_go, to_go, next)));
         }
     }
     // Out of reach (across water, or walled in): as near as it gets.
     (closest.1 != start).then(|| walk_back(closest.1, &came_from))
+}
+
+/// The points checked along a straight line from `a` to `b`: every
+/// [`SIGHT_STEP`] or so, ending at `b`.
+fn line_points(a: (f32, f32), b: (f32, f32)) -> impl Iterator<Item = (f32, f32)> {
+    let length = shared::distance(a.0, a.1, b.0, b.1);
+    let steps = (length / SIGHT_STEP).ceil().max(1.0) as i32;
+    (1..=steps).map(move |i| {
+        let t = i as f32 / steps as f32;
+        (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+    })
 }
 
 /// Whether `walker` can walk straight from `a` to `b`.
@@ -483,25 +735,25 @@ pub fn clear_line(
     a: (f32, f32),
     b: (f32, f32),
 ) -> bool {
-    let length = shared::distance(a.0, a.1, b.0, b.1);
-    let steps = (length / SIGHT_STEP).ceil().max(1.0) as i32;
-    (1..=steps).all(|i| {
-        let t = i as f32 / steps as f32;
-        point_free(
-            map,
-            obstacles,
-            walker,
-            a.0 + (b.0 - a.0) * t,
-            a.1 + (b.1 - a.1) * t,
-        )
-    })
+    line_points(a, b).all(|(x, z)| point_free(map, obstacles, walker, x, z))
+}
+
+/// Whether a straight line from `a` to `b` stays on road all the way.
+fn keeps_to_road(roads: &Roads, a: (f32, f32), b: (f32, f32)) -> bool {
+    line_points(a, b).all(|(x, z)| roads.at(x, z))
 }
 
 /// Cut a cell path down to the corners that matter: from each point, skip
 /// ahead to the furthest cell in a straight, clear line.
+///
+/// The path is smoothed a stretch at a time, a stretch being cells all on
+/// road or all off it, so the waypoints still join and leave a road where
+/// the path does. Along a road, a line must stay on the road, so a unit
+/// follows a road round its corners instead of cutting across.
 fn smooth(
     map: &GameMap,
     obstacles: &Obstacles,
+    roads: &Roads,
     walker: &Walker,
     from: (f32, f32),
     cells: &[Cell],
@@ -510,9 +762,17 @@ fn smooth(
     let mut at = from;
     let mut i = 0;
     while i < cells.len() {
+        let road = on_road(roads, cells[i]);
+        let mut end = i;
+        while end + 1 < cells.len() && on_road(roads, cells[end + 1]) == road {
+            end += 1;
+        }
         let mut furthest = i;
-        for j in (i + 1..cells.len()).rev() {
-            if clear_line(map, obstacles, walker, at, cell_centre(cells[j])) {
+        for j in (i + 1..=end).rev() {
+            let next = cell_centre(cells[j]);
+            if clear_line(map, obstacles, walker, at, next)
+                && (!road || keeps_to_road(roads, at, next))
+            {
                 furthest = j;
                 break;
             }
@@ -556,12 +816,13 @@ mod tests {
         let cells = find_path(
             &map,
             &obstacles,
+            &Roads::default(),
             &walker,
             cell_of(from.0, from.1),
             cell_of(to.0, to.1),
         )
         .expect("a way round");
-        let path = smooth(&map, &obstacles, &walker, from, &cells);
+        let path = smooth(&map, &obstacles, &Roads::default(), &walker, from, &cells);
         assert!(path.len() >= 2, "{path:?}");
         assert_eq!(*path.last().unwrap(), to);
         walk_is_clear(&map, &obstacles, from, &path);
@@ -578,6 +839,7 @@ mod tests {
         assert!(find_path(
             &map,
             &obstacles,
+            &Roads::default(),
             &inside,
             cell_of(0.5, 0.0),
             cell_of(5.0, 0.0)
@@ -625,7 +887,10 @@ mod tests {
             ));
         }
         // Planned the usual way there is nowhere to go.
-        assert_eq!(find_path(&map, &obstacles, &walker, start, goal), None);
+        assert_eq!(
+            find_path(&map, &obstacles, &Roads::default(), &walker, start, goal),
+            None
+        );
         assert!(hemmed_in(&map, &obstacles, &walker, start));
 
         // Hemmed in, it may push past what stands right around it.
@@ -633,7 +898,8 @@ mod tests {
             escape: Some(start),
             ..walker
         };
-        let cells = find_path(&map, &obstacles, &escaping, start, goal).expect("a way out");
+        let cells = find_path(&map, &obstacles, &Roads::default(), &escaping, start, goal)
+            .expect("a way out");
         assert_eq!(cells.last(), Some(&goal));
         // Beyond its reach the usual rules hold: it goes round a building
         // in the way further on.
@@ -647,7 +913,8 @@ mod tests {
             (EntityId(5), 8.0, 0.0, 1.5),
         ]);
         let far = cell_of(12.0, 0.0);
-        let cells = find_path(&map, &walled, &escaping, start, far).expect("a way round");
+        let cells = find_path(&map, &walled, &Roads::default(), &escaping, start, far)
+            .expect("a way round");
         assert_eq!(cells.last(), Some(&far));
         assert!(cells
             .iter()
@@ -674,7 +941,8 @@ mod tests {
         let (start, goal) = (cell_of(0.0, 0.0), cell_of(12.0, 0.0));
         // There is room to walk about inside, and no way out.
         assert!(cell_free(&map, &obstacles, &walker, cell_of(1.0, 1.0)));
-        let cells = find_path(&map, &obstacles, &walker, start, goal).expect("to the wall");
+        let cells = find_path(&map, &obstacles, &Roads::default(), &walker, start, goal)
+            .expect("to the wall");
         assert_ne!(cells.last(), Some(&goal));
         assert!(hemmed_in(&map, &obstacles, &walker, start));
 
@@ -685,7 +953,8 @@ mod tests {
             escape: Some(start),
             ..walker
         };
-        let cells = find_path(&map, &obstacles, &escaping, start, goal).expect("further");
+        let cells = find_path(&map, &obstacles, &Roads::default(), &escaping, start, goal)
+            .expect("further");
         let (nearest, _) = *cells.last().unwrap();
         assert!(nearest > start.0 && nearest <= start.0 + ESCAPE_REACH);
         let at_the_wall = *cells.last().unwrap();
@@ -693,7 +962,15 @@ mod tests {
             escape: Some(at_the_wall),
             ..walker
         };
-        let cells = find_path(&map, &obstacles, &escaping, at_the_wall, goal).expect("out");
+        let cells = find_path(
+            &map,
+            &obstacles,
+            &Roads::default(),
+            &escaping,
+            at_the_wall,
+            goal,
+        )
+        .expect("out");
         assert_eq!(cells.last(), Some(&goal));
     }
 
@@ -787,5 +1064,186 @@ mod tests {
         assert!(obstacles.building_at(free).is_none());
         let (x, z) = cell_centre(free);
         assert!(x.abs().max(z.abs()) <= 2.5 + 0.01, "{free:?}");
+    }
+
+    /// Road laid by hand on these tiles.
+    fn roads_on(map: &GameMap, tiles: impl IntoIterator<Item = (i32, i32)>) -> Roads {
+        Roads::new(shared::RoadNetwork::from_tiles(map.half(), tiles))
+    }
+
+    /// What walking `cells` from `start` costs.
+    fn path_cost(roads: &Roads, start: Cell, cells: &[Cell]) -> u32 {
+        let mut at = start;
+        let mut total = 0;
+        for &cell in cells {
+            let diagonal = cell.0 != at.0 && cell.1 != at.1;
+            total += match (diagonal, on_road(roads, cell)) {
+                (false, false) => STRAIGHT,
+                (true, false) => DIAGONAL,
+                (false, true) => ROAD_STRAIGHT,
+                (true, true) => ROAD_DIAGONAL,
+            };
+            at = cell;
+        }
+        total
+    }
+
+    /// The cheapest cost from `start` to `goal`, by Dijkstra's search with
+    /// no estimate at all.
+    fn cheapest(
+        map: &GameMap,
+        obstacles: &Obstacles,
+        roads: &Roads,
+        start: Cell,
+        goal: Cell,
+    ) -> u32 {
+        let walker = Walker::default();
+        let free = |cell: Cell| cell == start || cell_free(map, obstacles, &walker, cell);
+        let mut best: HashMap<Cell, u32> = HashMap::from([(start, 0)]);
+        let mut open = BinaryHeap::from([Reverse((0u32, start))]);
+        while let Some(Reverse((cost, cell))) = open.pop() {
+            if cell == goal {
+                return cost;
+            }
+            if cost > best[&cell] {
+                continue;
+            }
+            for (dx, dz) in STEPS {
+                if !may_step(free, cell, (dx, dz)) {
+                    continue;
+                }
+                let next = (cell.0 + dx, cell.1 + dz);
+                let through = cost + path_cost(roads, cell, &[next]);
+                if best.get(&next).is_none_or(|&known| through < known) {
+                    best.insert(next, through);
+                    open.push(Reverse((through, next)));
+                }
+            }
+        }
+        u32::MAX
+    }
+
+    #[test]
+    fn paths_take_a_road_when_the_detour_is_small() {
+        let map = open_map();
+        let obstacles = Obstacles::default();
+        let walker = Walker::default();
+        let roads = roads_on(&map, (-12..=12).map(|x| (x, 0)));
+        let on = |cells: &[Cell]| cells.iter().filter(|&&c| on_road(&roads, c)).count();
+
+        // A tile and a half off the road at both ends: down to it, along
+        // it and back up beats the straight line.
+        let (from, to) = ((-10.0, 1.5), (10.0, 1.5));
+        let (start, goal) = (cell_of(from.0, from.1), cell_of(to.0, to.1));
+        let near = find_path(&map, &obstacles, &roads, &walker, start, goal).unwrap();
+        assert_eq!(near.last(), Some(&goal));
+        assert!(on(&near) * 4 >= near.len() * 3, "{near:?}");
+        let straight = find_path(&map, &obstacles, &Roads::default(), &walker, start, goal);
+        assert!(path_cost(&roads, start, &near) < path_cost(&roads, start, &straight.unwrap()));
+
+        // Smoothed, it still follows the road rather than cutting across.
+        let waypoints = smooth(&map, &obstacles, &roads, &walker, from, &near);
+        assert!(
+            waypoints.iter().any(|&(x, z)| z == 0.0 && x > 0.0),
+            "{waypoints:?}"
+        );
+        let mut at = from;
+        for &next in &waypoints {
+            if roads.at(at.0, at.1) && roads.at(next.0, next.1) {
+                assert!(keeps_to_road(&roads, at, next), "{at:?} -> {next:?}");
+            }
+            at = next;
+        }
+
+        // Six tiles off, the detour doesn't pay: straight across.
+        let (start, goal) = (cell_of(-10.0, 6.0), cell_of(10.0, 6.0));
+        let far = find_path(&map, &obstacles, &roads, &walker, start, goal).unwrap();
+        assert_eq!(on(&far), 0, "{far:?}");
+        assert!(far.iter().all(|c| c.1 == start.1));
+    }
+
+    #[test]
+    fn paths_with_roads_about_are_still_the_cheapest() {
+        let map = open_map();
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![
+            (EntityId(1), 4.0, 4.0, 2.0),
+            (EntityId(2), -6.0, 2.0, 1.5),
+            (EntityId(3), 12.0, -8.0, 2.0),
+        ]);
+        // Two towns' worth of road: a ring and a spur, and a road far off.
+        let mut tiles: Vec<(i32, i32)> = Vec::new();
+        for i in -3..=3 {
+            tiles.extend([(i, -3), (i, 3), (-3, i), (3, i)]);
+        }
+        tiles.extend((3..=18).map(|x| (x, -1)));
+        tiles.extend((-30..=-20).flat_map(|x| [(x, 20), (x, 21)]));
+        let roads = roads_on(&map, tiles);
+        let walker = Walker::default();
+        for (from, to) in [
+            ((-8.0, -8.0), (16.0, 2.0)),
+            ((0.0, 9.0), (18.0, -1.0)),
+            ((-25.0, 15.0), (8.0, -12.0)),
+            ((-35.0, 21.0), (-15.0, 19.0)),
+            ((6.5, 0.5), (-2.0, 7.0)),
+        ] {
+            let (start, goal) = (cell_of(from.0, from.1), cell_of(to.0, to.1));
+            let cells = find_path(&map, &obstacles, &roads, &walker, start, goal).unwrap();
+            assert_eq!(cells.last(), Some(&goal));
+            assert_eq!(
+                path_cost(&roads, start, &cells),
+                cheapest(&map, &obstacles, &roads, start, goal),
+                "{from:?} -> {to:?}"
+            );
+        }
+        // And a spread of other walks, from a fixed sequence.
+        let mut seed = 12345u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as i32 % 81 - 40
+        };
+        for _ in 0..40 {
+            let (start, goal) = ((next(), next()), (next(), next()));
+            if !cell_free(&map, &obstacles, &walker, start)
+                || !cell_free(&map, &obstacles, &walker, goal)
+            {
+                continue;
+            }
+            let cells = find_path(&map, &obstacles, &roads, &walker, start, goal).unwrap();
+            assert_eq!(
+                path_cost(&roads, start, &cells),
+                cheapest(&map, &obstacles, &roads, start, goal),
+                "{start:?} -> {goal:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_walks_stay_quick_with_roads_about() {
+        // Across a big map from one town to another: the estimate counts the
+        // open ground between them at off-road prices, so A* doesn't search
+        // a wide band round the way (it would run out of expansions).
+        let map = GameMap::generate(MapKind::Open, 1, 256);
+        let mut tiles: Vec<(i32, i32)> = Vec::new();
+        for (cx, cz) in [(-200, 0), (200, 0)] {
+            for i in -6..=6 {
+                tiles.extend([(cx + i, cz - 6), (cx + i, cz + 6), (cx - 6, cz + i)]);
+                tiles.extend([(cx + 6, cz + i), (cx + i, cz)]);
+            }
+        }
+        let roads = roads_on(&map, tiles);
+        let (start, goal) = (cell_of(-200.0, 1.0), cell_of(200.0, 2.0));
+        let cells = find_path(
+            &map,
+            &Obstacles::default(),
+            &roads,
+            &Walker::default(),
+            start,
+            goal,
+        )
+        .unwrap();
+        assert_eq!(cells.last(), Some(&goal));
+        // Along the road out of town, across, and along the road in.
+        assert!(cells.iter().filter(|&&c| on_road(&roads, c)).count() > 20);
     }
 }

@@ -216,6 +216,7 @@ pub fn update_placement_ghost(
                     kind,
                     shared::EntityId(0),
                     cultures.of(Some(selection.active_player)),
+                    shared::Biome::Temperate,
                 )
             }) {
                 Some(art_sprite) => (

@@ -15,10 +15,10 @@
 use crate::ids::PlayerId;
 
 /// How far a town center's border reaches, in tiles.
-pub const BORDER_RADIUS: f32 = 18.0;
+pub const BORDER_RADIUS: f32 = 22.0;
 
 /// How far a city's own border reaches from its town center, in tiles.
-pub const CITY_RADIUS: f32 = 9.0;
+pub const CITY_RADIUS: f32 = 13.0;
 
 /// How many cities (town centers) a player may have before any research
 /// raises the limit.
@@ -180,11 +180,11 @@ mod tests {
     fn a_town_center_claims_a_disc() {
         let territory = Territory::compute(40, &[claim(1, P1, 0.0, 0.0)]);
         assert_eq!(territory.owner(0, 0), Some(P1));
-        assert_eq!(territory.owner(18, 0), Some(P1));
-        assert_eq!(territory.owner(19, 0), None);
-        // A circle, not a square: (13, 13) is about 18.4 tiles away.
-        assert_eq!(territory.owner(12, 13), Some(P1));
-        assert_eq!(territory.owner(13, 13), None);
+        assert_eq!(territory.owner(22, 0), Some(P1));
+        assert_eq!(territory.owner(23, 0), None);
+        // A circle, not a square: (16, 16) is about 22.6 tiles away.
+        assert_eq!(territory.owner(15, 16), Some(P1));
+        assert_eq!(territory.owner(16, 16), None);
         assert_eq!(territory.owner_at(f32::NAN, 0.0), None);
     }
 
@@ -192,7 +192,7 @@ mod tests {
     fn cities_are_smaller_discs_inside_the_borders() {
         let territory = Territory::compute(60, &[claim(1, P1, 0.0, 0.0), claim(2, P1, 15.0, 0.0)]);
         assert_eq!(territory.city_at(P1, -9.0, 0.0).map(|c| c.id), Some(1));
-        assert_eq!(territory.city_at(P1, 0.0, 10.0), None);
+        assert_eq!(territory.city_at(P1, 0.0, 14.0), None);
         // Nearer city wins; exactly between them, the older one.
         assert_eq!(territory.city_at(P1, 8.0, 0.0).map(|c| c.id), Some(2));
         assert_eq!(territory.city_at(P1, 7.5, 0.0).map(|c| c.id), Some(1));
@@ -200,8 +200,8 @@ mod tests {
         assert!(territory.city_at(P1, 9.0, 0.0).is_some());
         assert!(territory.city_at(P1, 24.0, 0.0).is_some());
         // National land, but outside every city.
-        assert_eq!(territory.owner(0, 12), Some(P1));
-        assert_eq!(territory.city_at(P1, 0.0, 12.0), None);
+        assert_eq!(territory.owner(0, 16), Some(P1));
+        assert_eq!(territory.city_at(P1, 0.0, 16.0), None);
     }
 
     #[test]
