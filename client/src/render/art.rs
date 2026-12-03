@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
@@ -31,10 +32,14 @@ struct SpriteDef {
     pick: Option<(f32, f32, f32, f32)>,
 }
 
+/// One animation's sheet: its frames, their size (each animation is
+/// cropped to its own bounds) and where the ground point is in them.
 #[derive(Deserialize)]
 struct AnimDef {
     frames: u32,
     fps: f32,
+    frame: (u32, u32),
+    anchor: (f32, f32),
 }
 
 #[derive(Deserialize)]
@@ -44,13 +49,11 @@ struct CitizenDef {
     /// is behind something).
     #[serde(default)]
     silhouette: bool,
-    frame: (u32, u32),
     /// Texture pixels per world pixel for these sheets, where it isn't the
     /// manifest's: a big unit's frames are shrunk to keep its sheets within
     /// the texture size WebGL2 guarantees.
     #[serde(default)]
     density: Option<f32>,
-    anchor: (f32, f32),
     footprint: f32,
     directions: u32,
     animations: HashMap<String, AnimDef>,
@@ -117,36 +120,62 @@ impl ArtSprite {
     }
 }
 
-/// Animations a unit sheet may have. Citizens have the first three (and
-/// `Row`, in a boat on the water); boats `Sail` and fishing boats `Fish`.
-/// A sheet without one plays `Idle` instead.
+/// Animations a unit sheet may have. Citizens idle, walk (a jog), work
+/// (`Chop` wood, `Mine` stone, `Sow` a growing field and `Reap` a ripe one),
+/// build (kneeling to `Saw` or standing to `Hammer`) and `Row` in a boat on
+/// the water; boats `Sail` and fishing boats `Fish`. A sheet without one
+/// plays `Idle` instead.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum CitizenAnim {
     Idle,
     Walk,
-    Gather,
+    Chop,
+    Mine,
+    Sow,
+    Reap,
+    Saw,
+    Hammer,
     Row,
     Sail,
     Fish,
 }
 
 impl CitizenAnim {
-    const ALL: [CitizenAnim; 6] = [
+    const ALL: [CitizenAnim; 11] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
-        CitizenAnim::Gather,
+        CitizenAnim::Chop,
+        CitizenAnim::Mine,
+        CitizenAnim::Sow,
+        CitizenAnim::Reap,
+        CitizenAnim::Saw,
+        CitizenAnim::Hammer,
         CitizenAnim::Row,
         CitizenAnim::Sail,
         CitizenAnim::Fish,
     ];
     /// What every citizen sheet must have.
-    const CITIZEN: [CitizenAnim; 3] = [CitizenAnim::Idle, CitizenAnim::Walk, CitizenAnim::Gather];
+    const CITIZEN: [CitizenAnim; 8] = [
+        CitizenAnim::Idle,
+        CitizenAnim::Walk,
+        CitizenAnim::Chop,
+        CitizenAnim::Mine,
+        CitizenAnim::Sow,
+        CitizenAnim::Reap,
+        CitizenAnim::Saw,
+        CitizenAnim::Hammer,
+    ];
 
     fn key(self) -> &'static str {
         match self {
             CitizenAnim::Idle => "idle",
             CitizenAnim::Walk => "walk",
-            CitizenAnim::Gather => "gather",
+            CitizenAnim::Chop => "chop",
+            CitizenAnim::Mine => "mine",
+            CitizenAnim::Sow => "sow",
+            CitizenAnim::Reap => "reap",
+            CitizenAnim::Saw => "saw",
+            CitizenAnim::Hammer => "hammer",
             CitizenAnim::Row => "row",
             CitizenAnim::Sail => "sail",
             CitizenAnim::Fish => "fish",
@@ -159,6 +188,10 @@ pub struct SheetAnim {
     pub layout: Handle<TextureAtlasLayout>,
     pub frames: usize,
     pub fps: f32,
+    /// A frame's size in world px, and the ground point in it: each
+    /// animation's frames are cropped to their own bounds.
+    pub size: Vec2,
+    pub anchor: Anchor,
 }
 
 /// An animated unit's sheets: citizens, boats, scholars.
@@ -166,6 +199,8 @@ pub struct CitizenArt {
     /// By animation; `Idle` is always there.
     anims: HashMap<CitizenAnim, SheetAnim>,
     pub directions: usize,
+    /// The idle frame's size and anchor: the unit standing (its click box
+    /// and the height of its health bar).
     pub size: Vec2,
     pub anchor: Anchor,
     /// Ground contact width in world pixels.
@@ -537,7 +572,11 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         .chain(manifest.citizens.values())
         .chain(manifest.units.values());
     for c in sheets {
-        if c.directions == 0 || c.frame.0 == 0 || c.frame.1 == 0 {
+        if c.directions == 0
+            || c.animations
+                .values()
+                .any(|a| a.frame.0 == 0 || a.frame.1 == 0)
+        {
             return Err(format!(
                 "unit sheet {} has no frames or directions",
                 c.sheet
@@ -622,33 +661,51 @@ pub fn load_art_assets(
         })
         .collect();
 
+    // Unit sheets are only ever drawn, never read on the CPU (units are
+    // picked by box, not by pixel), so once on the GPU their copies in main
+    // memory are dropped: there are dozens of them, megabytes each.
+    let load_sheet = |path: &str, silhouette: bool| -> Layered {
+        let (base, team, outline) = layer_paths(path, silhouette);
+        let drawn_only = |settings: &mut ImageLoaderSettings| {
+            settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        };
+        Layered {
+            base: asset_server.load_with_settings(base, drawn_only),
+            team: team.map(|path| asset_server.load_with_settings(path, drawn_only)),
+            silhouette: outline.map(|path| asset_server.load_with_settings(path, drawn_only)),
+        }
+    };
     let mut citizen_art = |c: &CitizenDef| {
         let density = c.density.unwrap_or(density);
-        let anims = CitizenAnim::ALL
+        let anims: HashMap<CitizenAnim, SheetAnim> = CitizenAnim::ALL
             .iter()
             .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
             .map(|(anim, def)| {
                 let layout = TextureAtlasLayout::from_grid(
-                    UVec2::new(c.frame.0, c.frame.1),
+                    UVec2::new(def.frame.0, def.frame.1),
                     def.frames,
                     c.directions,
                     None,
                     None,
                 );
                 let sheet = SheetAnim {
-                    layers: load(&c.sheet.replace("{anim}", anim.key()), c.silhouette),
+                    layers: load_sheet(&c.sheet.replace("{anim}", anim.key()), c.silhouette),
                     layout: layouts.add(layout),
                     frames: def.frames as usize,
                     fps: def.fps,
+                    size: Vec2::new(def.frame.0 as f32, def.frame.1 as f32) / density,
+                    anchor: anchor(def.frame, def.anchor),
                 };
                 (anim, sheet)
             })
             .collect();
+        let idle = &anims[&CitizenAnim::Idle];
+        let (size, idle_anchor) = (idle.size, idle.anchor);
         CitizenArt {
             anims,
             directions: c.directions as usize,
-            size: Vec2::new(c.frame.0 as f32, c.frame.1 as f32) / density,
-            anchor: anchor(c.frame, c.anchor),
+            size,
+            anchor: idle_anchor,
             footprint: c.footprint / density,
         }
     };
@@ -809,11 +866,14 @@ mod tests {
             );
         }
         for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
-            assert!(
-                sheet.animations.contains_key("row"),
-                "{} can't row",
-                sheet.sheet
-            );
+            // They row on the water, work four ways and build two.
+            for anim in ["row", "chop", "mine", "sow", "reap", "saw", "hammer"] {
+                assert!(
+                    sheet.animations.contains_key(anim),
+                    "{} can't {anim}",
+                    sheet.sheet
+                );
+            }
         }
         // Every culture has its own buildings, citizens and portraits.
         for culture in Culture::ALL {
@@ -903,7 +963,7 @@ mod tests {
             .chain(manifest.units.values());
         for unit in sheets {
             for (anim, def) in &unit.animations {
-                let (w, h) = (unit.frame.0 * def.frames, unit.frame.1 * unit.directions);
+                let (w, h) = (def.frame.0 * def.frames, def.frame.1 * unit.directions);
                 assert!(
                     w <= MAX_TEXTURE && h <= MAX_TEXTURE,
                     "{} ({anim}) is {w}x{h}",
@@ -932,11 +992,15 @@ mod tests {
     #[test]
     fn validate_rejects_unusable_manifests() {
         let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
-        manifest.citizen.animations.remove("gather");
+        manifest.citizen.animations.remove("chop");
         assert!(validate(&manifest).is_err());
 
         let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         manifest.citizen.directions = 0;
+        assert!(validate(&manifest).is_err());
+
+        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        manifest.citizen.animations.get_mut("walk").unwrap().frame = (0, 40);
         assert!(validate(&manifest).is_err());
     }
 
