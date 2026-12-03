@@ -1,0 +1,694 @@
+//! The wiki's rules pages: the main page, and how the game plays. Prose is
+//! written here; numbers come from the data and the sim's constants.
+
+use std::fmt::Write as _;
+
+use shared::{AiDifficulty, BuildingType, MapKind, UnitType, VictoryCondition};
+
+use super::{
+    building_page, cost, esc, seconds, tiles, unit_page, Data, Page, Wiki, SECTIONS,
+    TICKS_PER_SECOND,
+};
+
+pub(super) fn add(wiki: &mut Wiki, data: &Data) {
+    wiki.add("index.html", main_page(data));
+    wiki.add("economy.html", economy(data));
+    wiki.add("combat.html", combat(data));
+    wiki.add("victory.html", victory());
+    wiki.add("maps.html", maps(data));
+    wiki.add("opponents.html", opponents());
+    wiki.add("controls.html", controls());
+}
+
+fn name_of(data: &Data, building: BuildingType) -> String {
+    format!(
+        "<a href=\"{}\">{}</a>",
+        building_page(building),
+        esc(&data.building(building).name)
+    )
+}
+
+fn unit_of(data: &Data, unit: UnitType) -> String {
+    format!(
+        "<a href=\"{}\">{}</a>",
+        unit_page(unit),
+        esc(&data.unit(unit).name)
+    )
+}
+
+fn list(items: &[String]) -> String {
+    let mut html = String::from("<ul>\n");
+    for item in items {
+        let _ = writeln!(html, "<li>{item}</li>");
+    }
+    html.push_str("</ul>\n");
+    html
+}
+
+/// Ages in order.
+fn ages(data: &Data) -> Vec<&sim::AgeDef> {
+    let mut ages: Vec<&sim::AgeDef> = data.game.tech_tree.ages.iter().collect();
+    ages.sort_by_key(|age| age.order);
+    ages
+}
+
+/// The buildings that must stand in a city, as a sentence's subject.
+fn city_buildings(data: &Data) -> String {
+    let names: Vec<String> = BuildingType::ALL
+        .into_iter()
+        .filter(|building| data.building(*building).city_only)
+        .map(|building| plural(&data.building(building).name))
+        .collect();
+    let mut sentence = match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    if let Some(first) = sentence.get(..1) {
+        sentence.replace_range(..1, &first.to_uppercase());
+    }
+    sentence
+}
+
+/// "Library" to "libraries", "Lumber Mill" to "lumber mills".
+fn plural(name: &str) -> String {
+    let lower = name.to_lowercase();
+    match lower.strip_suffix('y') {
+        Some(stem) => format!("{stem}ies"),
+        None => format!("{lower}s"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Main page
+// ---------------------------------------------------------------------------
+
+/// One line under each section on the main page.
+fn blurb(file: &str) -> &'static str {
+    match file {
+        "economy.html" => "Citizens, workplaces, borders, cities, storage and roads",
+        "combat.html" => "Damage, counters, siege and capturing cities",
+        "victory.html" => "Capital, Conquest and Territory, and the score",
+        "maps.html" => "Islands, East–West, North–South, climates and starts",
+        "units.html" => "Every unit's cost and stats, and who beats whom",
+        "buildings.html" => "Every building, what it does and where it goes",
+        "technologies.html" => "The three ages and every research line",
+        "empires.html" => "Six empires, their leaders and their cities",
+        "opponents.html" => "Computer opponents and multiplayer",
+        "controls.html" => "Mouse, hotkeys and the interface",
+        _ => "",
+    }
+}
+
+fn main_page(data: &Data) -> Page {
+    let mut body = String::from(
+        "<div class=\"wiki-banner\">\n<h1>Rise of Empires wiki</h1>\n<p>Rules, units, buildings, research and empires, generated from the game's own data files.</p>\n</div>\n",
+    );
+
+    body.push_str("<div class=\"portals\">\n");
+    for (file, title) in SECTIONS {
+        let _ = writeln!(
+            body,
+            "<a class=\"portal\" href=\"{file}\"><span class=\"portal-title\">{}</span><span class=\"portal-sub\">{}</span></a>",
+            esc(title),
+            blurb(file)
+        );
+    }
+    body.push_str("</div>\n");
+
+    let start = &data.start;
+    let ages = ages(data);
+    let age_names: Vec<String> = ages
+        .iter()
+        .map(|age| {
+            format!(
+                "<a href=\"technologies.html#{}\">{}</a>",
+                age.id,
+                esc(&age.name)
+            )
+        })
+        .collect();
+    let facts = [
+        format!(
+            "You start with a {}, {} citizens and {}, a forest of {} trees and a mountain of {} peaks close by.",
+            name_of(data, BuildingType::TownCenter),
+            start.citizens,
+            cost(&start.resources),
+            start.forest,
+            start.peaks
+        ),
+        "Five resources: food, wood, stone, gold and knowledge. None of them runs out.".to_owned(),
+        format!("Three ages: {}.", age_names.join(", ")),
+        format!(
+            "{} units and {} buildings.",
+            UnitType::ALL.len(),
+            BuildingType::ALL.len()
+        ),
+        format!(
+            "Up to {} players: you and as many as {} computer opponents, or other people online.",
+            shared::MAX_PLAYERS,
+            shared::MAX_AI_OPPONENTS
+        ),
+        "Town centers are captured, never destroyed.".to_owned(),
+    ];
+    body.push_str("<h2 id=\"glance\">At a glance</h2>\n");
+    body.push_str(&list(&facts));
+
+    body.push_str("<h2 id=\"start\">First minutes</h2>\n<ol class=\"steps\">\n");
+    let steps = [
+        format!(
+            "Put citizens on a {} or two and a {}. Keep the {} training more.",
+            name_of(data, BuildingType::Farm),
+            name_of(data, BuildingType::LumberCamp),
+            name_of(data, BuildingType::TownCenter)
+        ),
+        format!(
+            "Add a {} by the mountain once you have the wood.",
+            name_of(data, BuildingType::Mine)
+        ),
+        format!(
+            "Build a {} and a {}. Send a {} exploring (<kbd>E</kbd>).",
+            name_of(data, BuildingType::Barracks),
+            name_of(data, BuildingType::Library),
+            unit_of(data, UnitType::Scout)
+        ),
+        format!(
+            "Advance to the {} for a higher population cap and the next research.",
+            esc(ages.get(1).map_or("next age", |age| age.name.as_str()))
+        ),
+        "Found more cities to claim land, then go and take theirs.".to_owned(),
+    ];
+    for step in steps {
+        let _ = writeln!(body, "<li>{step}</li>");
+    }
+    body.push_str("</ol>\n");
+
+    Page {
+        heading: Some(String::new()),
+        body,
+        ..Page::new(
+            "Rise of Empires wiki",
+            "The Rise of Empires wiki: rules, units, buildings, research and empires, from the game's own data.",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Economy
+// ---------------------------------------------------------------------------
+
+fn economy(data: &Data) -> Page {
+    let mut body = String::new();
+    let citizen = data.unit(UnitType::Citizen);
+    let town_center = data.building(BuildingType::TownCenter);
+
+    let _ = writeln!(
+        body,
+        "<p>Citizens build everything and then work in it. A {} costs {}, plus {} for every one ordered before it.</p>",
+        unit_of(data, UnitType::Citizen),
+        cost(&citizen.cost),
+        cost(&citizen.cost_step)
+    );
+
+    body.push_str("<h2 id=\"resources\">Resources</h2>\n");
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Resource</th><th>From</th><th>Per worker a minute</th></tr></thead>\n<tbody>\n");
+    let mut rows: Vec<(shared::ResourceType, String, String)> = Vec::new();
+    for building in BuildingType::ALL {
+        let def = data.building(building);
+        if let Some(work) = &def.work {
+            let who = if work.workers == UnitType::Citizen {
+                name_of(data, building)
+            } else {
+                format!(
+                    "{} in a {}",
+                    unit_of(data, work.workers),
+                    name_of(data, building)
+                )
+            };
+            rows.push((work.resource, who, work.per_minute.to_string()));
+        }
+    }
+    if let Some(fishing) = data.unit(UnitType::FishingBoat).fishing {
+        let boat = unit_of(data, UnitType::FishingBoat);
+        rows.push((
+            shared::ResourceType::Food,
+            format!("{boat} at a fish site"),
+            fishing.food_per_minute.to_string(),
+        ));
+        rows.push((
+            shared::ResourceType::Gold,
+            format!("{boat} at a fish site"),
+            fishing.gold_per_minute.to_string(),
+        ));
+    }
+    rows.sort_by_key(|(resource, ..)| *resource as u8);
+    for (resource, from, rate) in rows {
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\"><span class=\"res res-{w}\">{}</span></td><td>{from}</td><td>{rate}</td></tr>",
+            super::resource_name(resource),
+            w = resource.word()
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    body.push_str("<p>Rates are before boosts and research. Nothing runs out.</p>\n");
+
+    body.push_str("<h2 id=\"building\">Building</h2>\n");
+    body.push_str(&list(&[
+        "Select citizens, pick a building and click the map. The cost is paid when the foundation is laid.".to_owned(),
+        "Every builder adds as much as the first: two build twice as fast.".to_owned(),
+        "On dry land inside your borders, clear of other buildings and resources. Most buildings must have their centre inside a city as well; see each building's placement.".to_owned(),
+        "Citizens who finish a farm, lumber camp or mine stay on as its workers, and the first load (30 of its resource) goes straight into store.".to_owned(),
+        "Right click one of your buildings with citizens to build, work in or repair it.".to_owned(),
+    ]));
+
+    body.push_str("<h2 id=\"work\">Finding work</h2>\n");
+    let _ = writeln!(
+        body,
+        "<p>A citizen idle for {} seconds goes to the nearest building that can use it: a site under construction, or a workplace with a free place. Without a {} it looks only on its own stretch of land.</p>",
+        sim::systems::FIND_WORK_AFTER_SECONDS,
+        name_of(data, BuildingType::Dockyard)
+    );
+
+    body.push_str("<h2 id=\"borders\">Borders and cities</h2>\n");
+    body.push_str(&list(&[
+        format!(
+            "Each {} claims the land within {} tiles. Civic research pushes that out.",
+            name_of(data, BuildingType::TownCenter),
+            tiles(shared::BORDER_RADIUS)
+        ),
+        format!(
+            "Its city is the disc {} tiles out. {} must have their centre in a city.",
+            tiles(shared::CITY_RADIUS),
+            city_buildings(data)
+        ),
+        format!(
+            "At most {} town centers, plus one per level of <a href=\"technologies.html#civic\">Civic</a> research.",
+            shared::BASE_CITY_LIMIT
+        ),
+        format!(
+            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, and except while they are fighting.",
+            sim::systems::ATTRITION_PER_SECOND
+        ),
+        "Every city gets a name from its empire's list: the first a capital, later ones a city, never repeated.".to_owned(),
+    ]));
+
+    body.push_str("<h2 id=\"boosts\">Boosts</h2>\n");
+    let boosters: Vec<String> = [
+        BuildingType::Granary,
+        BuildingType::LumberMill,
+        BuildingType::Smelter,
+    ]
+    .into_iter()
+    .filter_map(|building| {
+        let boost = data.building(building).boost.as_ref()?;
+        Some(format!(
+            "{}: +{}% {} in its city",
+            name_of(data, building),
+            boost.percent,
+            boost.resource.word()
+        ))
+    })
+    .collect();
+    body.push_str(&list(&boosters));
+    body.push_str("<p>One of each per city. Their upgrades count everywhere, but a city without its own gets no boost.</p>\n");
+
+    body.push_str("<h2 id=\"storage\">Storage</h2>\n");
+    let _ = writeln!(
+        body,
+        "<p>Each town center stores {}. Granaries, lumber mills, smelters, dockyards and universities add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research adds to every resource. Income past the limit is lost; refunds are paid in full.</p>",
+        cost(&town_center.storage)
+    );
+
+    body.push_str("<h2 id=\"population\">Population</h2>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<thead><tr><th>Age</th><th>Cap</th></tr></thead>\n<tbody>\n");
+    for age in ages(data) {
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\"><a href=\"technologies.html#{}\">{}</a></td><td>{}</td></tr>",
+            age.id,
+            esc(&age.name),
+            age.population_cap
+        );
+    }
+    body.push_str("</tbody></table></div>\n<p><a href=\"technologies.html#military\">Military</a> research raises it further. Every unit takes one place.</p>\n");
+
+    body.push_str("<h2 id=\"roads\">Roads</h2>\n");
+    let _ = writeln!(
+        body,
+        "<p>Roads lay themselves: a ring round every finished building, and a way from each building in your borders to your nearest town center. Units on foot and horseback move {}% faster on them. Roads never block anything.</p>",
+        sim::systems::ROAD_SPEED_PERCENT - 100
+    );
+
+    body.push_str("<h2 id=\"water\">Water</h2>\n");
+    let _ = writeln!(
+        body,
+        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your citizens, soldiers and scouts row across water. A {boat} fishes and a {galley} fights; both only sail.</p>",
+        dock = name_of(data, BuildingType::Dockyard),
+        boat = unit_of(data, UnitType::FishingBoat),
+        galley = unit_of(data, UnitType::Warship),
+    );
+
+    Page {
+        body,
+        ..Page::new(
+            "Economy",
+            "How the economy works in Rise of Empires: resources, building, borders, storage and roads.",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Combat
+// ---------------------------------------------------------------------------
+
+fn combat(data: &Data) -> Page {
+    let mut body = String::new();
+    let soldiers: Vec<String> = UnitType::MILITARY
+        .into_iter()
+        .map(|unit| unit_of(data, unit))
+        .collect();
+    let _ = writeln!(
+        body,
+        "<p>Soldiers: {}. Galleys shoot too, and citizens fight back with their tools. Buildings don't shoot.</p>",
+        soldiers.join(", ")
+    );
+
+    body.push_str("<h2 id=\"counters\">Counters</h2>\n");
+    let mut counters = Vec::new();
+    for unit in UnitType::ALL {
+        let def = data.unit(unit);
+        if def.bonus_vs.is_empty() {
+            continue;
+        }
+        let targets: Vec<String> = def
+            .bonus_vs
+            .iter()
+            .map(|(target, percent)| {
+                format!(
+                    "{} (+{}%)",
+                    unit_of(data, *target),
+                    percent.saturating_sub(100)
+                )
+            })
+            .collect();
+        counters.push(format!(
+            "{} beat {}",
+            unit_of(data, unit),
+            targets.join(", ")
+        ));
+    }
+    body.push_str(&list(&counters));
+    body.push_str("<p>The full chart is on <a href=\"units.html#counters\">Units</a>.</p>\n");
+
+    body.push_str("<h2 id=\"damage\">Damage</h2>\n");
+    body.push_str(&list(&[
+        "A blow does its attack, times its bonus against that kind of unit, less the target's armour. Never less than 1.".to_owned(),
+        "Against a unit it has no bonus for, it does its full attack, except a siege engine, which does a fraction.".to_owned(),
+        "Against a building, it does its own share of its attack: infantry hit buildings hard, cavalry fully, arrows barely, siege engines several times over. Each unit's page lists it.".to_owned(),
+        "Arrows always hit.".to_owned(),
+    ]));
+
+    body.push_str("<h2 id=\"fighting\">Fighting</h2>\n");
+    body.push_str(&list(&[
+        format!(
+            "Idle soldiers take on enemies they see, and return to their spot once the fight is over or has drawn them {} tiles away.",
+            tiles(sim::systems::LEASH)
+        ),
+        "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way. A right click on an enemy fights that one until it falls.".to_owned(),
+        format!(
+            "Citizens strike back at whoever hits them, chase at most {} tiles, then go back to work.",
+            tiles(sim::systems::CITIZEN_LEASH)
+        ),
+        "Fighters in an enemy's borders take no attrition while their enemy is within reach, so a siege doesn't wear away.".to_owned(),
+    ]));
+
+    body.push_str("<h2 id=\"siege\">Siege</h2>\n");
+    let engines: Vec<String> = data
+        .building(BuildingType::SiegeFactory)
+        .trains
+        .iter()
+        .map(|unit| {
+            let def = data.unit(*unit);
+            format!(
+                "{}: reach {} tiles, {}% of its attack against buildings",
+                unit_of(data, *unit),
+                tiles(def.attack_range),
+                def.vs_buildings
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        body,
+        "<p>Built at a {}. Slow, slow to reload and light against people, so they belong behind an army. Infantry and cavalry make short work of them, and they never board boats.</p>",
+        name_of(data, BuildingType::SiegeFactory)
+    );
+    body.push_str(&list(&engines));
+
+    body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
+    body.push_str(&list(&[
+        "A building brought to nothing is gone, with whatever it was training.".to_owned(),
+        "Right click a damaged building of yours with citizens to repair it, free, at the pace of construction.".to_owned(),
+    ]));
+
+    body.push_str("<h2 id=\"capture\">Capturing cities</h2>\n");
+    let assimilation = sim::ASSIMILATION_SECONDS;
+    body.push_str(&list(&[
+        format!(
+            "A finished {} brought to nothing passes to whoever struck the last blow, at a third of its health.",
+            name_of(data, BuildingType::TownCenter)
+        ),
+        "The buildings in its city go with it, and the units inside them. What they were training is refunded to the old owner. The borders follow.".to_owned(),
+        format!(
+            "It then assimilates for {}: it trains and researches nothing and can't be repaired, and the old owner can still take it back.",
+            seconds(assimilation * TICKS_PER_SECOND)
+        ),
+    ]));
+
+    Page {
+        body,
+        ..Page::new(
+            "Combat",
+            "How fighting works in Rise of Empires: counters, damage, attrition and capturing cities.",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Victory
+// ---------------------------------------------------------------------------
+
+fn victory() -> Page {
+    let mut body = String::from(
+        "<p>Chosen on the match settings screen or in the lobby. The last empire standing always wins, and the match carries on afterwards if you want to play on.</p>\n",
+    );
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Condition</th><th>Rule</th></tr></thead>\n<tbody>\n");
+    for condition in VictoryCondition::ALL {
+        let detail = match condition {
+            VictoryCondition::Capital => format!(
+                "{}. You are out once your captured capital has finished assimilating, so you have {} seconds to take it back. The default.",
+                condition.describe(),
+                sim::ASSIMILATION_SECONDS
+            ),
+            VictoryCondition::Conquest => format!(
+                "{}: once a city you lost has finished assimilating and you hold no other.",
+                condition.describe()
+            ),
+            VictoryCondition::Territory => format!(
+                "The first empire to hold {}% of the land wins. Losing every city still puts you out.",
+                shared::TERRITORY_WIN_PERMILLE / 10
+            ),
+        };
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\" id=\"{}\">{}</td><td>{detail}</td></tr>",
+            condition.label().to_lowercase(),
+            condition.label()
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    body.push_str("<p>A player who is out loses their remaining cities to whoever took the last one, and everything else of theirs is removed.</p>\n");
+
+    body.push_str("<h2 id=\"score\">Score</h2>\n<p>Shown in the empires panel. Hover a row for the breakdown.</p>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<tbody>\n");
+    for (what, points) in [
+        ("Each unit of population", "10"),
+        ("Each soldier or galley, on top", "5"),
+        ("Resources spent on finished buildings", "1 per 10"),
+        ("Income, per minute", "1 per 2"),
+        ("Resources in store", "1 per 10"),
+        ("Each age advanced", "150"),
+        ("Each technology", "30"),
+    ] {
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{what}</td><td>{points}</td></tr>"
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Victory",
+            "How a Rise of Empires match is won, and how the score is counted.",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Maps
+// ---------------------------------------------------------------------------
+
+fn maps(data: &Data) -> Page {
+    let side = 2 * sim::WORLD_HALF_EXTENT as u32 + 1;
+    let mut body = format!(
+        "<p>Every match is a new {side} × {side} tile map from the match seed. Each map card on the match settings screen previews the real map with every start marked.</p>\n"
+    );
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Map</th><th>Layout</th></tr></thead>\n<tbody>\n");
+    for kind in MapKind::CHOICES {
+        let extra = match kind {
+            MapKind::Islands => " The default.",
+            MapKind::EastWest | MapKind::NorthSouth => " Players alternate sides.",
+            MapKind::Open => "",
+        };
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{}</td><td>{}.{extra}</td></tr>",
+            esc(kind.label()),
+            esc(kind.describe())
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+
+    body.push_str("<h2 id=\"starts\">Starts</h2>\n");
+    body.push_str(&list(&[
+        format!(
+            "Every start has a forest of {} trees and a mountain of {} peaks nearby, and a shore inside its borders, so a dockyard fits from the start.",
+            data.start.forest, data.start.peaks
+        ),
+        "Starts are placed at random, at least 50 tiles apart.".to_owned(),
+        "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
+        "Fish sites are scattered through the water, thickest along the coasts, with a few off every start.".to_owned(),
+    ]));
+
+    body.push_str("<h2 id=\"climate\">Climate</h2>\n<p>Each map has temperate grassland, snow and desert, laid out from the seed. Temperate land always lies between snow and desert, and on an islands map each island is one climate. Climate is only looks: it never changes land, water, starts or resources.</p>\n");
+
+    body.push_str("<h2 id=\"fog\">Fog of war</h2>\n<p>Ground you have never seen is black. Ground you have seen, and your own territory, stays dimmed: terrain and resources show, enemy units and buildings don't. Scouts are the quick way to uncover it.</p>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Maps",
+            "Rise of Empires maps: Islands, East–West and North–South, starts, climate and fog.",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Opponents
+// ---------------------------------------------------------------------------
+
+fn opponents() -> Page {
+    let mut body = format!(
+        "<p>Up to {} computer opponents, at one difficulty. They play by the same rules as you, through the same orders, and get no free resources.</p>\n",
+        shared::MAX_AI_OPPONENTS
+    );
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Difficulty</th><th>Plays</th><th>First attack after</th></tr></thead>\n<tbody>\n");
+    for difficulty in AiDifficulty::ALL {
+        let profile = sim::systems::AiProfile::for_difficulty(difficulty);
+        let mut extras = Vec::new();
+        if profile.rides {
+            extras.push("adds cavalry");
+        }
+        if profile.improves {
+            extras.push("builds granaries, lumber mills and smelters");
+        }
+        let extras = if extras.is_empty() {
+            String::new()
+        } else {
+            format!(" Also {}.", extras.join(", "))
+        };
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{}</td><td>{}.{extras}</td><td>{}</td></tr>",
+            difficulty.label(),
+            difficulty.describe(),
+            seconds(profile.first_attack as u32)
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    body.push_str("<p>Opponents at one level don't play alike: each has a temperament from the match seed, which sets its pace, army size, workforce split and build order. A patient one attacks a little later.</p>\n");
+
+    body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. The server runs the match; the developer console is off.</p>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Opponents",
+            "Computer opponents and multiplayer in Rise of Empires.",
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------
+
+fn keys(rows: &[(&str, &str)]) -> String {
+    let mut html =
+        String::from("<div class=\"table-wrap\"><table class=\"stats keys\">\n<tbody>\n");
+    for (key, what) in rows {
+        let _ = writeln!(html, "<tr><th scope=\"row\">{key}</th><td>{what}</td></tr>");
+    }
+    html.push_str("</tbody></table></div>\n");
+    html
+}
+
+fn controls() -> Page {
+    let mut body = String::new();
+    body.push_str("<h2 id=\"mouse\">Mouse</h2>\n");
+    body.push_str(&keys(&[
+        ("Left click", "Select. A rival's unit or building can be selected to look at"),
+        ("Drag", "Box select"),
+        ("<kbd>Shift</kbd> + click", "Add to the selection"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair. On a fish site with fishing boats, fish"),
+        ("Right click, building selected", "Set the rally point of a town center, barracks or dockyard; on the building itself, clear it"),
+        ("Wheel", "Zoom"),
+        ("Screen edge", "Pan"),
+        ("Minimap", "Click or drag to move the camera; right click to move the selection"),
+    ]));
+
+    body.push_str("<h2 id=\"orders\">Orders</h2>\n");
+    body.push_str(&keys(&[
+        (
+            "<kbd>A</kbd>, then click",
+            "Attack-move: fight whatever you meet on the way",
+        ),
+        ("<kbd>S</kbd>", "Stop"),
+        ("<kbd>E</kbd>", "Explore (scouts)"),
+        ("<kbd>Esc</kbd>", "Cancel, or pause"),
+    ]));
+
+    body.push_str("<h2 id=\"training\">Training</h2>\n");
+    body.push_str(&keys(&[
+        ("<kbd>C</kbd>", "Citizen (town center)"),
+        ("<kbd>I</kbd> <kbd>H</kbd>", "Infantry, archer (barracks)"),
+        (
+            "<kbd>V</kbd> <kbd>M</kbd>",
+            "Cavalry, mounted archer (stable)",
+        ),
+        (
+            "Right click a unit's button",
+            "Cancel one; its cost comes back",
+        ),
+    ]));
+
+    body.push_str("<h2 id=\"interface\">Interface</h2>\n");
+    body.push_str(&keys(&[
+        ("<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, arrows", "Pan"),
+        ("Idle buttons", "Under the minimap: click for the nearest idle unit, double-click for all of them"),
+        ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
+        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>help</code>"),
+    ]));
+    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition.</p>\n");
+    Page {
+        body,
+        ..Page::new("Controls", "Rise of Empires controls and hotkeys.")
+    }
+}

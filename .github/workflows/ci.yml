@@ -98,6 +98,9 @@ jobs:
           test -s client/dist/index.html
           grep -q "Rise RTS" client/dist/index.html
           grep -q 'href="play/"' client/dist/index.html
+          grep -q 'href="wiki/"' client/dist/index.html
+          grep -q "Rise of Empires wiki" client/dist/wiki/index.html
+          test -s client/dist/wiki.css
           test -s client/dist/play/index.html
           grep -q "/play/client-" client/dist/play/index.html
           if grep -qi pixi client/dist/play/index.html; then
