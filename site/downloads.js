@@ -54,7 +54,7 @@
 
     function noReleaseYet() {
         document.getElementById('download-status').textContent =
-            'The first desktop release is on its way. Until then, play in the browser: same game, nothing to install.';
+            'No desktop release yet. The browser version is the same game.';
         document.getElementById('release-line').textContent =
             'Play now in your browser · Windows, macOS and Linux coming soon';
         heroButton.textContent = 'Desktop downloads';
