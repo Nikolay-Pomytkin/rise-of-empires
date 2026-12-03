@@ -238,7 +238,9 @@ impl ArtAssets {
     }
 
     /// The animated sheets for a unit type in a culture's look, if it has
-    /// any (soldiers have none yet, and scholars are never drawn).
+    /// any (soldiers have none yet, and scholars are never drawn). A unit
+    /// with one look for every culture (the scout) has it under its plain
+    /// name.
     pub fn unit(&self, unit: UnitType, culture: Culture) -> Option<&CitizenArt> {
         let name = match unit {
             UnitType::Citizen => return Some(self.citizen_for(culture)),
@@ -680,6 +682,19 @@ mod tests {
         assert!(manifest.units["fishing_boat"]
             .animations
             .contains_key("fish"));
+        // The scout has sheets and a portrait, one look for every culture.
+        // It walks, and rows on the water like a citizen.
+        let scout = manifest.units.get("scout").expect("no scout sheets");
+        for anim in ["idle", "walk", "row"] {
+            assert!(
+                scout.animations.contains_key(anim),
+                "the scout can't {anim}"
+            );
+        }
+        assert!(
+            manifest.portraits.contains_key("scout"),
+            "missing portrait scout"
+        );
         for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             assert!(
                 sheet.animations.contains_key("row"),
