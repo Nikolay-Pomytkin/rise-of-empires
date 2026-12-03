@@ -1,17 +1,35 @@
 name: Release
 
-# Push a tag like v0.2.0 (see scripts/release.sh) to build the desktop apps
-# (Windows, macOS, Linux) and publish them as a GitHub Release. The website's
-# download buttons point at the latest release's files, so their names must
-# stay stable.
+# Builds the desktop apps (Windows, macOS, Linux) and publishes them as a
+# GitHub Release. The website's download buttons point at the latest release's
+# files, so their names must stay stable.
+#
+# A release is made when the version in Cargo.toml goes up on main
+# (scripts/release.sh bump, merged as usual): this runs the tests, builds the
+# packages, tags that commit (v0.2.0) and publishes. Pushing such a tag by
+# hand does the same.
 #
 # Run it by hand (Actions → Release → Run workflow) to build the packages
-# without publishing; they are attached to the run as artifacts.
+# without publishing; they are attached to the run as artifacts. Tick
+# "publish" there to release main's version when no push did: the first
+# version, or after a release that failed.
+#
+# `scripts/release.sh plan` decides which of these a run is; its cases are
+# tested by scripts/test-release.sh.
 
 on:
   push:
     tags: ['v*']
+    # A version bump is a push to main that changes Cargo.toml. (Tags are
+    # not held to `paths`.)
+    branches: [main]
+    paths: ['Cargo.toml']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release (from main, if this version has none yet)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,26 +38,67 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  version:
+  # What this run is for: nothing, a trial build, or a release.
+  plan:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.read.outputs.version }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Read the workspace version
-        id: read
+      - name: Decide what to do
+        id: plan
+        env:
+          RELEASE_BEFORE: ${{ github.event.before }}
+          RELEASE_PUBLISH: ${{ inputs.publish }}
+        run: bash scripts/release.sh plan
+
+  # Nobody looks at main before a bump is released, so the tests must pass
+  # on the very commit: main can break when two changes that each passed
+  # meet. Trial runs skip this.
+  test:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Workspace version: $version"
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the Cargo.toml version ($version). Run scripts/release.sh bump first."
-            exit 1
-          fi
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libudev-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            pkg-config
+
+      # CI's cache (ci.yml, fmt-test-native), which every push to main fills.
+      # Read and not written, so CI's own runs keep what they saved.
+      - name: Restore CI's cargo cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test workspace
+        run: cargo test --workspace
 
   windows:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,7 +135,8 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     # The newest macOS image (Apple silicon), as `windows-latest` is for
     # Windows. A numbered image is withdrawn after a couple of years, and a
     # job that asks for one that is gone fails before it starts: `macos-14`
@@ -111,7 +171,7 @@ jobs:
             target/x86_64-apple-darwin/native-release/client
 
       - name: Package
-        run: bash scripts/package-macos.sh target/client-universal "${{ needs.version.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip
+        run: bash scripts/package-macos.sh target/client-universal "${{ needs.plan.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip
 
       - uses: actions/upload-artifact@v7
         with:
@@ -120,7 +180,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: version
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     strategy:
       # One architecture failing still shows whether the other builds.
       fail-fast: false
@@ -188,8 +249,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: [version, windows, macos, linux]
+    needs: [plan, test, windows, macos, linux]
+    if: needs.plan.outputs.publish == 'true'
+    # Two runs releasing one version (a bump, and its tag pushed by hand)
+    # publish one after the other, and the second finds it done.
+    concurrency:
+      group: release-${{ needs.plan.outputs.tag }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -200,8 +266,17 @@ jobs:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.tar.gz \
+          # A tag pushed by hand while a bump was being released, say.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::notice::$TAG is released already; nothing to publish."
+            exit 0
+          fi
+          # Makes the tag too, on the commit these packages were built from,
+          # unless it was pushed by hand and exists.
+          gh release create "$TAG" dist/*.zip dist/*.tar.gz \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Rise of Empires $GITHUB_REF_NAME" \
+            --target "$GITHUB_SHA" \
+            --title "Rise of Empires $TAG" \
             --generate-notes
