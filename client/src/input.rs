@@ -41,6 +41,9 @@ pub struct InputState {
     /// The visible unit or building under the cursor, if any (not while the
     /// cursor is over the HUD).
     pub hovered: Option<EntityId>,
+    /// Armed by A (or the command card): the next left click on the map
+    /// sends the selected units there, fighting what they meet.
+    pub attack_move: bool,
 }
 
 #[derive(Resource)]
@@ -133,14 +136,37 @@ pub fn handle_pointer(
         _ => None,
     };
 
+    // What has died or been destroyed drops out of the selection.
+    if let Some(snapshot) = session.current.as_ref() {
+        selection.selected.retain(|id| {
+            snapshot
+                .entities
+                .binary_search_by_key(id, |entity| entity.id)
+                .is_ok()
+        });
+    }
+    let me = selection.active_player;
+    let fighters = fighters_selected(&session, &selection);
+    if fighters.is_empty() {
+        input_state.attack_move = false;
+    }
+
     if keyboard_blocked {
         // The UI owns the keys.
+    } else if keyboard.just_pressed(KeyCode::Escape) && input_state.attack_move {
+        input_state.attack_move = false;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
         placement.placing = None;
     } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
+        input_state.attack_move = false;
         session.enqueue(GameCommand::Stop {
             entities: selection.selected.clone(),
         });
+    } else if keyboard.just_pressed(KeyCode::KeyA)
+        && !fighters.is_empty()
+        && placement.placing.is_none()
+    {
+        input_state.attack_move = true;
     }
 
     // A box drag that started on the map may end over the command bar.
@@ -148,6 +174,19 @@ pub fn handle_pointer(
         input_state.left_held = false;
         input_state.dragging = false;
         input_state.drag_start = None;
+        return;
+    }
+
+    if mouse.just_pressed(MouseButton::Left) && input_state.attack_move {
+        input_state.attack_move = false;
+        if let Some(grid) = input_state.mouse_grid {
+            session.enqueue(GameCommand::AttackMove {
+                entities: selection.selected.clone(),
+                target_x: grid.x,
+                target_z: grid.y,
+            });
+            move_markers.0.push(grid);
+        }
         return;
     }
 
@@ -227,11 +266,18 @@ pub fn handle_pointer(
             if let Some(id) =
                 pick_closest(&visuals, snapshot.as_ref(), selection.active_player, world)
             {
-                if shift {
+                if shift && mine_only(snapshot.as_ref(), &selection) {
                     selection.add(id);
                 } else {
                     selection.select(vec![id]);
                 }
+            } else if let Some(enemy) = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
+            })
+            .filter(|id| enemy_of(snapshot.as_ref(), *id, me))
+            {
+                // A rival's, to look at: it takes no orders.
+                selection.select(vec![enemy]);
             } else if !shift {
                 selection.clear();
             }
@@ -241,7 +287,16 @@ pub fn handle_pointer(
         input_state.drag_start = None;
     }
 
-    if mouse.just_pressed(MouseButton::Right) && !selection.is_empty() {
+    if mouse.just_pressed(MouseButton::Right) && input_state.attack_move {
+        // Right click puts an armed attack-move away.
+        input_state.attack_move = false;
+        return;
+    }
+    // Only what is the player's own takes orders.
+    if mouse.just_pressed(MouseButton::Right)
+        && !selection.is_empty()
+        && mine_only(session.current.as_ref(), &selection)
+    {
         let snapshot = session.current.clone();
         // Only buildings that train units selected: right click sets their
         // rally point instead of ordering anyone.
@@ -296,8 +351,22 @@ pub fn handle_pointer(
                 }
                 return;
             }
+            // Right click a rival's unit or building: attack it. Those that
+            // can't fight stay where they are.
+            let enemy = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
+            })
+            .filter(|id| enemy_of(snapshot.as_ref(), *id, me));
+            if let Some(target) = enemy {
+                session.enqueue(GameCommand::Attack {
+                    entities: selection.selected.clone(),
+                    target,
+                });
+                return;
+            }
             // Right click on one of your buildings: build it if unfinished,
-            // otherwise work in it. Anywhere else: move there.
+            // otherwise work in it (or repair it, if damaged). Anywhere else:
+            // move there.
             let own_building = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
                 matches!(kind, EntityType::Building(_))
             })
@@ -320,6 +389,9 @@ pub fn handle_pointer(
 }
 
 fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
+    if input.attack_move {
+        draw_attack_cursor(&mut contexts, &input);
+    }
     if !input.dragging {
         return;
     }
@@ -344,6 +416,39 @@ fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
                 rect,
                 2.0,
                 egui::Color32::from_rgba_premultiplied(80, 200, 100, 40),
+            );
+        });
+}
+
+/// A red ring at the cursor while an attack-move is armed.
+fn draw_attack_cursor(contexts: &mut EguiContexts, input: &InputState) {
+    let (Some(at), Ok(ctx)) = (input.mouse_screen, contexts.ctx_mut()) else {
+        return;
+    };
+    let centre = egui::pos2(at.x, at.y);
+    let red = egui::Color32::from_rgb(230, 70, 60);
+    egui::Area::new(egui::Id::new("attack_move_cursor"))
+        .fixed_pos(egui::pos2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .show(ctx, |ui| {
+            let painter = ui.painter();
+            painter.circle_stroke(centre, 11.0, egui::Stroke::new(2.0, red));
+            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                painter.line_segment(
+                    [
+                        centre + egui::vec2(dx * 6.0, dy * 6.0),
+                        centre + egui::vec2(dx * 15.0, dy * 15.0),
+                    ],
+                    egui::Stroke::new(2.0, red),
+                );
+            }
+            painter.text(
+                centre + egui::vec2(18.0, 14.0),
+                egui::Align2::LEFT_TOP,
+                "Attack-move",
+                egui::FontId::proportional(13.0),
+                red,
             );
         });
 }
@@ -384,6 +489,41 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         })
         .map(|e| e.id)
         .collect()
+}
+
+/// The selected units of the player's own that can fight.
+pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return Vec::new();
+    };
+    selection
+        .selected
+        .iter()
+        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter(|e| e.owner == Some(selection.active_player))
+        .filter(|e| match e.entity_type {
+            EntityType::Unit(unit) => info.unit_def(unit).is_some_and(|def| def.fights()),
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// Whether everything selected is the player's own (a rival's unit or
+/// building is selected only to look at).
+fn mine_only(snapshot: Option<&shared::WorldSnapshot>, selection: &SelectionState) -> bool {
+    selection
+        .selected
+        .iter()
+        .all(|id| owned(snapshot, *id, selection.active_player))
+}
+
+/// Whether `id` belongs to another player (not to nature, nor to `player`).
+fn enemy_of(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
+    snapshot
+        .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
+        .and_then(|entity| entity.owner)
+        .is_some_and(|owner| owner != player && !owner.is_neutral())
 }
 
 fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {

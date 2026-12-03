@@ -10,7 +10,7 @@ use bevy_egui::{egui, EguiContexts};
 use protocol::{
     ClientMessage, LobbyCode, LobbyInfo, LobbySettings, LOBBY_CODE_CHARS, MAX_NAME_CHARS,
 };
-use shared::{AiDifficulty, MapKind, MAX_PLAYERS};
+use shared::{AiDifficulty, MapKind, VictoryCondition, MAX_PLAYERS};
 use sim::EmpireData;
 
 use super::theme::{self, palette};
@@ -395,6 +395,17 @@ fn lobby_view(ui: &mut egui::Ui, net: &mut NetClient, lobby: &LobbyInfo, empires
                 .clicked()
             {
                 settings.difficulty = difficulty;
+            }
+        }
+    });
+    setting_row(ui, "Victory", |ui| {
+        for victory in VictoryCondition::ALL {
+            let selected = settings.victory == victory;
+            if text_chip(ui, victory.label(), selected, host)
+                .on_hover_text(victory.describe())
+                .clicked()
+            {
+                settings.victory = victory;
             }
         }
     });

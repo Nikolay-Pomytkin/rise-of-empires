@@ -84,6 +84,8 @@ pub(crate) struct CitizenVisual {
     /// Smoothed ground speed in tiles per second, for pacing the walk cycle.
     pace: f32,
     culture: Culture,
+    /// Blows struck, as last seen: a new one starts the attack over.
+    strikes: u32,
 }
 
 impl CitizenVisual {
@@ -120,7 +122,21 @@ struct VisualLink {
     bar_height: f32,
     /// A citizen's silhouette, shown when it is behind something.
     silhouette: Option<Entity>,
+    /// Whose colours and culture it was drawn in: a building that changes
+    /// hands is drawn again.
+    owner: Option<PlayerId>,
+    /// A unit or building, which fades out when it is gone.
+    fades: bool,
 }
+
+/// A unit or building that has died or been destroyed, fading out.
+#[derive(Component)]
+pub(crate) struct Fading {
+    left: f32,
+}
+
+/// How long the dead take to fade, in seconds.
+const FADE_SECONDS: f32 = 0.6;
 
 /// Construction scaffolding in front of an unfinished building.
 #[derive(Component)]
@@ -168,6 +184,9 @@ impl Plugin for PresentationPlugin {
                     crate::crops::grow_crops,
                     sync_team_layers,
                     update_silhouettes,
+                    fade_the_dead,
+                    crate::arrows::loose_arrows,
+                    crate::arrows::fly_arrows,
                 )
                     .chain()
                     .after(crate::session::drive_sim)
@@ -247,6 +266,8 @@ fn teardown_match(
             With<PlacementGhost>,
             With<Scaffold>,
             With<Silhouette>,
+            With<Fading>,
+            With<crate::arrows::Arrow>,
         )>,
     >,
 ) {
@@ -373,6 +394,17 @@ pub fn sync_presentation(
             }
         };
 
+        // A building that changed hands is drawn again in its new owner's
+        // colours and culture.
+        if map
+            .entities
+            .get(&entity.id)
+            .is_some_and(|link| link.owner != entity.owner)
+        {
+            if let Some(link) = map.entities.remove(&entity.id) {
+                despawn_link(&mut commands, link, false);
+            }
+        }
         let Some(link) = map.entities.get(&entity.id).copied() else {
             let tiles = match entity.entity_type {
                 EntityType::Building(building) => session
@@ -436,12 +468,17 @@ pub fn sync_presentation(
                     .fishing
                     .filter(|f| f.casting)
                     .and_then(|f| grid_of(current, f.node));
+                // A unit fighting within reach faces what it fights.
+                let foe = entity
+                    .combat
+                    .filter(|c| c.in_range)
+                    .and_then(|c| grid_of(current, c.target));
                 animate_citizen(
                     &mut citizen,
                     &mut sprite,
                     art,
                     entity,
-                    (shown, on_water, fish),
+                    (shown, on_water, fish, foe),
                     dt,
                 );
             }
@@ -510,30 +547,23 @@ pub fn sync_presentation(
         .collect();
     for id in stale {
         if let Some(link) = map.entities.remove(&id) {
-            commands.entity(link.root).despawn();
-            commands.entity(link.ring).despawn();
-            if let Some(scaffold) = link.scaffold {
-                commands.entity(scaffold).despawn();
-            }
-            if let Some(bar) = link.bar {
-                commands.entity(bar).despawn();
-            }
-            if let Some(silhouette) = link.silhouette {
-                commands.entity(silhouette).despawn();
-            }
+            let seen = roots
+                .get(link.root)
+                .is_ok_and(|(visual, ..)| visual.revealed);
+            despawn_link(&mut commands, link, link.fades && seen);
         }
     }
 }
 
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
-/// is where it is drawn, whether that is on water, and the fish site it is
-/// netting (a fishing boat).
+/// is where it is drawn, whether that is on water, the fish site it is
+/// netting (a fishing boat), and the enemy it is striking.
 fn animate_citizen(
     citizen: &mut CitizenVisual,
     sprite: &mut Sprite,
     art: &ArtAssets,
     entity: &EntitySnapshot,
-    (shown, on_water, fish): (Vec2, bool, Option<Vec2>),
+    (shown, on_water, fish, foe): (Vec2, bool, Option<Vec2>, Option<Vec2>),
     dt: f32,
 ) {
     let looks = citizen.looks(art);
@@ -553,7 +583,25 @@ fn animate_citizen(
 
     let state = entity.citizen.as_ref();
     let moving = citizen.still_for < 0.15;
+    // Each new blow starts the attack over.
+    let strikes = entity.combat.map_or(citizen.strikes, |c| c.strikes);
+    let struck = strikes != citizen.strikes;
+    citizen.strikes = strikes;
     let anim = match citizen.kind {
+        // Striking: soldiers have an attack of their own, citizens swing
+        // their tools, galleys hold still and loose arrows.
+        _ if foe.is_some() && !on_water => {
+            if let Some(foe) = foe {
+                citizen.direction = direction_index(foe - shown, directions);
+            }
+            if looks.has(CitizenAnim::Attack) {
+                CitizenAnim::Attack
+            } else if citizen.kind == UnitType::Citizen {
+                CitizenAnim::Gather
+            } else {
+                CitizenAnim::Idle
+            }
+        }
         // Boats sail, and a fishing boat at its site casts its nets.
         UnitType::FishingBoat | UnitType::Warship => {
             if let Some(fish) = fish {
@@ -569,7 +617,7 @@ fn animate_citizen(
         _ if on_water && looks.has(CitizenAnim::Row) => CitizenAnim::Row,
         _ => citizen_anim(state, &mut citizen.direction, shown, directions, moving),
     };
-    if anim != citizen.anim {
+    if anim != citizen.anim || (struck && anim == CitizenAnim::Attack) {
         citizen.anim = anim;
         citizen.clock = 0.0;
     }
@@ -579,7 +627,13 @@ fn animate_citizen(
     };
 
     let sheet = looks.anim(anim);
-    let frame = (citizen.clock * sheet.fps) as usize % sheet.frames;
+    let played = (citizen.clock * sheet.fps) as usize;
+    // One blow plays once and holds its last frame until the next.
+    let frame = if anim == CitizenAnim::Attack {
+        played.min(sheet.frames - 1)
+    } else {
+        played % sheet.frames
+    };
     if sprite.image != sheet.layers.base {
         sprite.image = sheet.layers.base.clone();
     }
@@ -683,7 +737,10 @@ fn spawn_visual(
 
     let (root, top) = if let Some((kind, looks)) = unit_art {
         // People on foot, as opposed to boats.
-        let walker = matches!(kind, UnitType::Citizen | UnitType::Scout);
+        let walker = matches!(
+            kind,
+            UnitType::Citizen | UnitType::Scout | UnitType::Infantry | UnitType::Archer
+        );
         let sheet = looks.anim(CitizenAnim::Idle);
         let facing = 6 % looks.directions; // toward the camera
         footprint = looks.footprint;
@@ -719,6 +776,7 @@ fn spawn_visual(
                     still_for: 1.0,
                     pace: 0.0,
                     culture,
+                    strikes: entity.combat.map_or(0, |c| c.strikes),
                 },
                 root_sprite.clone(),
                 looks.anchor,
@@ -910,6 +968,57 @@ fn spawn_visual(
         scaffold,
         bar_height,
         silhouette,
+        owner: entity.owner,
+        fades: matches!(
+            entity.entity_type,
+            EntityType::Unit(_) | EntityType::Building(_)
+        ),
+    }
+}
+
+/// Remove a visual and everything drawn with it. One that was in view
+/// and `fades` is left to fade out instead of vanishing.
+fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
+    if fade {
+        commands
+            .entity(link.root)
+            .remove::<(SimVisual, CitizenVisual)>()
+            .insert(Fading { left: FADE_SECONDS });
+    } else {
+        commands.entity(link.root).despawn();
+    }
+    commands.entity(link.ring).despawn();
+    if let Some(scaffold) = link.scaffold {
+        commands.entity(scaffold).despawn();
+    }
+    if let Some(bar) = link.bar {
+        commands.entity(bar).despawn();
+    }
+    if let Some(silhouette) = link.silhouette {
+        commands.entity(silhouette).despawn();
+    }
+}
+
+/// Fade the dead out, then remove them.
+pub(crate) fn fade_the_dead(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut fading: Query<(Entity, &mut Fading, &mut Sprite, Option<&Children>)>,
+    mut layers: Query<&mut Sprite, Without<Fading>>,
+) {
+    for (entity, mut fade, mut sprite, children) in fading.iter_mut() {
+        fade.left -= time.delta_secs();
+        if fade.left <= 0.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let alpha = fade.left / FADE_SECONDS;
+        sprite.color.set_alpha(alpha);
+        for child in children.into_iter().flatten() {
+            if let Ok(mut layer) = layers.get_mut(*child) {
+                layer.color.set_alpha(alpha);
+            }
+        }
     }
 }
 

@@ -128,16 +128,19 @@ pub enum CitizenAnim {
     Row,
     Sail,
     Fish,
+    /// A soldier striking: one loop is one blow.
+    Attack,
 }
 
 impl CitizenAnim {
-    const ALL: [CitizenAnim; 6] = [
+    const ALL: [CitizenAnim; 7] = [
         CitizenAnim::Idle,
         CitizenAnim::Walk,
         CitizenAnim::Gather,
         CitizenAnim::Row,
         CitizenAnim::Sail,
         CitizenAnim::Fish,
+        CitizenAnim::Attack,
     ];
     /// What every citizen sheet must have.
     const CITIZEN: [CitizenAnim; 3] = [CitizenAnim::Idle, CitizenAnim::Walk, CitizenAnim::Gather];
@@ -150,6 +153,7 @@ impl CitizenAnim {
             CitizenAnim::Row => "row",
             CitizenAnim::Sail => "sail",
             CitizenAnim::Fish => "fish",
+            CitizenAnim::Attack => "attack",
         }
     }
 }
@@ -260,17 +264,20 @@ impl ArtAssets {
     }
 
     /// The animated sheets for a unit type in a culture's look, if it has
-    /// any (soldiers have none yet, and scholars are never drawn). A unit
-    /// with one look for every culture (the scout) has it under its plain
-    /// name.
+    /// any (scholars are never drawn). A unit with one look for every
+    /// culture (the scout and the soldiers) has it under its plain name.
     pub fn unit(&self, unit: UnitType, culture: Culture) -> Option<&CitizenArt> {
         let name = match unit {
             UnitType::Citizen => return Some(self.citizen_for(culture)),
             // Scholars work inside their university, never on the map.
-            UnitType::Soldier | UnitType::Scholar => return None,
+            UnitType::Scholar => return None,
             UnitType::FishingBoat => "fishing_boat",
             UnitType::Warship => "warship",
             UnitType::Scout => "scout",
+            UnitType::Infantry => "infantry",
+            UnitType::Archer => "archer",
+            UnitType::Cavalry => "cavalry",
+            UnitType::MountedArcher => "mounted_archer",
         };
         self.units
             .get(&cultured(name, culture))
@@ -343,7 +350,10 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Warship) => "warship",
             EntityType::Unit(UnitType::Scholar) => "scholar",
             EntityType::Unit(UnitType::Scout) => "scout",
-            EntityType::Unit(UnitType::Soldier) => return None,
+            EntityType::Unit(UnitType::Infantry) => "infantry",
+            EntityType::Unit(UnitType::Archer) => "archer",
+            EntityType::Unit(UnitType::Cavalry) => "cavalry",
+            EntityType::Unit(UnitType::MountedArcher) => "mounted_archer",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(building) => building_art(building),
@@ -421,6 +431,7 @@ pub fn building_art(building: BuildingType) -> &'static str {
         // The sprite with its jetty toward +x; see [`dockyard_art`].
         BuildingType::Dockyard => "dockyard_px",
         BuildingType::University => "university",
+        BuildingType::Stable => "stable",
     }
 }
 
