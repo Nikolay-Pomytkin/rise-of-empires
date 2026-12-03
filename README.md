@@ -66,12 +66,15 @@ This builds the whole site into `client/dist/`: the landing page from `site/` at
 
 ### Desktop releases (Windows, macOS, Linux)
 
-The version lives in `Cargo.toml` (`[workspace.package] version`) and follows semver. To ship a release:
+The version lives in `Cargo.toml` (`[workspace.package] version`) and follows semver. To ship a release, run `scripts/release.sh bump 0.2.0`, commit `Cargo.toml` and `Cargo.lock`, and merge as usual. When the higher version reaches `main`, `.github/workflows/release.yml` does the rest: it runs the tests, builds `RiseOfEmpires-windows-x64.zip`, `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and `RiseOfEmpires-linux-x64.tar.gz` and `-linux-arm64.tar.gz`, tags that commit `v0.2.0`, and publishes them as a GitHub Release, which the website links to. If the tests or a build fail, nothing is tagged or published.
 
-1. `scripts/release.sh bump 0.2.0`, then commit `Cargo.toml` and `Cargo.lock` and merge as usual.
-2. On an up-to-date `main`: `scripts/release.sh tag`, then `git push origin v0.2.0`.
+Other ways to run it:
 
-The tag runs `.github/workflows/release.yml`. It builds `RiseOfEmpires-windows-x64.zip`, `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and `RiseOfEmpires-linux-x64.tar.gz` and `-linux-arm64.tar.gz`, and publishes them as a GitHub Release, which the website links to. The workflow refuses a tag that doesn't match `Cargo.toml`. Run it by hand from the Actions tab to build the packages without publishing; a run from a branch tries that branch's workflow.
+- **By hand** (Actions → Release → Run workflow): builds the packages and attaches them to the run, without publishing. A run from a branch tries that branch's workflow.
+- **By hand, with "publish" ticked**, on `main`: releases the version `main` has, if it has no tag yet. This is for the first version, which no bump brought to `main`, and for trying again after a release that failed.
+- **By pushing a tag** (`scripts/release.sh tag`, then `git push origin v0.2.0`): builds and publishes that commit. The workflow refuses a tag that doesn't match `Cargo.toml`.
+
+`scripts/release.sh plan` decides which of these a run is, and `scripts/test-release.sh` (run by CI) tests its cases.
 
 The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build.
 
