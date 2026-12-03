@@ -34,7 +34,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(WaterPlugin)
+        app.add_plugins((WaterPlugin, RoadMaterialPlugin))
             .init_resource::<DrawnBorders>()
             .init_resource::<HealthBarArt>()
             .init_resource::<MoveMarkerArt>()

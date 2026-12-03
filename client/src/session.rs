@@ -5,12 +5,14 @@
 //! server runs the sim: the session only holds the snapshots it is sent
 //! (see `crate::net`) and the orders waiting to go back.
 
+use std::collections::BTreeMap;
+
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId, RoadFingerprint,
-    RoadInputs, RoadNetwork, RoadSite, SkirmishSetup, StampedCommand, Territory, UnitType,
-    WorldSnapshot,
+    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId,
+    RoadFingerprint, RoadInputs, RoadNetwork, RoadSite, SkirmishSetup, StampedCommand, StateHasher,
+    Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
 
@@ -33,6 +35,11 @@ pub struct MatchInfo {
     data: sim::GameData,
     territory: Territory,
     roads: RoadNetwork,
+    /// Every tile a building stands on (even in part), finished or not, as
+    /// of the same snapshot as `roads`: the building's centre and half its
+    /// side. And a digest of them.
+    buildings: BTreeMap<(i32, i32), (f32, f32, f32)>,
+    buildings_digest: u64,
     /// What `roads` were worked out from.
     road_print: Option<RoadFingerprint>,
 }
@@ -49,6 +56,8 @@ impl MatchInfo {
         Self {
             territory: Territory::compute(map.half(), &[]),
             roads: RoadNetwork::default(),
+            buildings: BTreeMap::new(),
+            buildings_digest: 0,
             road_print: None,
             map,
             data: sim::GameData::embedded(),
@@ -84,6 +93,18 @@ impl MatchInfo {
     /// along the same roads on the next tick.
     pub fn roads(&self) -> &RoadNetwork {
         &self.roads
+    }
+
+    /// The tiles buildings stand on, even in part (finished or not), each
+    /// with its building's centre and half side, as of the roads' snapshot:
+    /// the roads that ring them are drawn tight to their walls.
+    pub fn buildings(&self) -> &BTreeMap<(i32, i32), (f32, f32, f32)> {
+        &self.buildings
+    }
+
+    /// A digest of [`Self::buildings`].
+    pub fn buildings_digest(&self) -> u64 {
+        self.buildings_digest
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
@@ -163,6 +184,22 @@ impl MatchInfo {
             return;
         }
         let inputs = RoadInputs::new(sites(), nodes());
+        self.buildings = inputs
+            .sites()
+            .iter()
+            .flat_map(|site| {
+                let rect = (site.x, site.z, site.footprint as f32 / 2.0);
+                footprint_tiles(site.footprint, site.x, site.z).map(move |tile| (tile, rect))
+            })
+            .collect();
+        let mut hasher = StateHasher::default();
+        for (&(x, z), &(bx, bz, half)) in &self.buildings {
+            hasher.i32(x);
+            hasher.i32(z);
+            hasher.u64(u64::from(bx.to_bits()) << 32 | u64::from(bz.to_bits()));
+            hasher.u64(u64::from(half.to_bits()));
+        }
+        self.buildings_digest = hasher.finish();
         self.roads = RoadNetwork::compute(&self.map, &self.territory, inputs);
         self.road_print = Some(print);
     }
