@@ -13,9 +13,15 @@
 #                                   tag runs the same workflow. For a version
 #                                   that reached main without a bump (the
 #                                   first one), or after a failed release.
-#   scripts/release.sh plan         What the workflow should do for the push
-#                                   or manual run it was started by (see
-#                                   `plan` below). The workflow calls this.
+#   scripts/release.sh plan         What the workflow should do for the push,
+#                                   release or manual run it was started by
+#                                   (see `plan` below). The workflow calls
+#                                   this.
+#   scripts/release.sh publish v0.2.0 <packages>
+#                                   Make the GitHub Release with these
+#                                   packages, or attach them to it if it is
+#                                   there already (see `publish` below). The
+#                                   workflow calls this too.
 #
 # Versions follow semver: bump the minor version for new features, the patch
 # version for fixes.
@@ -52,12 +58,54 @@ later() {
   return 1
 }
 
+# The files a release holds: what the workflow builds, under the names the
+# website's download buttons look for.
+PACKAGES=(
+  RiseOfEmpires-windows-x64.zip
+  RiseOfEmpires-macos-universal.zip
+  RiseOfEmpires-linux-x64.tar.gz
+  RiseOfEmpires-linux-arm64.tar.gz
+)
+
+# Look up the GitHub release for tag $1: true if there is one, leaving the
+# names of the files attached to it in $attached, one to a line; false if
+# there is none. Asks with `gh`, so it needs GH_TOKEN and GITHUB_REPOSITORY as
+# Actions gives them. Failing to find out is an error, not a "no".
+attached=""
+released() {
+  local answer
+  attached=""
+  if answer=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$1" --jq '.assets[].name' 2>&1); then
+    attached=$answer
+    return 0
+  fi
+  if grep -q "HTTP 404" <<< "$answer"; then
+    return 1
+  fi
+  echo "::error::Could not ask GitHub about release $1: $answer"
+  exit 1
+}
+
+# Whether the release for tag $1 is there with every package attached.
+complete() {
+  released "$1" || return 1
+  local name
+  for name in "${PACKAGES[@]}"; do
+    grep -qxF -- "$name" <<< "$attached" || return 1
+  done
+}
+
 # Decide what a run of the release workflow does, from what started it:
 #
-#   a pushed tag      build and publish; the tag must be the version's
-#                     (v0.2.0 for 0.2.0)
 #   a push to main    build and publish if the push raised the version and
 #                     that version has no tag yet; otherwise nothing
+#   a pushed tag, or  build and publish, unless the tag's release has every
+#   a release made    package already. The tag must be the version's (v0.2.0
+#   on GitHub's       for 0.2.0). GitHub's Releases page attaches only a copy
+#   Releases page     of the source: the game is attached here. A release
+#                     made there starts two runs, one for its tag and one
+#                     for itself; they take turns (the workflow sees to
+#                     that), and the second finds the work done
 #   a manual run      build only, to try the packages; with "publish" ticked,
 #                     publish too, from main and only a version that has no
 #                     tag yet
@@ -90,14 +138,22 @@ plan() {
     [ -n "$found" ]
   }
 
-  if [ "$event" = push ] && [ "$ref_type" = tag ]; then
+  if [ "$event" = release ] || { [ "$event" = push ] && [ "$ref_type" = tag ]; }; then
     if [ "$ref" != "$tag" ]; then
-      echo "::error::Tag $ref does not match the Cargo.toml version ($version). Run scripts/release.sh bump first."
+      if [ "$event" = release ]; then
+        echo "::error::This release is tagged $ref. A release's tag is the version in Cargo.toml with a v in front: $tag. GitHub's Releases page attaches only a copy of the source; the game is attached by this workflow, for a tag of that name. Delete this release and its tag, then run this workflow by hand on main with \"publish\" ticked, or make the release again tagged $tag."
+      else
+        echo "::error::Tag $ref does not match the Cargo.toml version ($version). Run scripts/release.sh bump first."
+      fi
       exit 1
     fi
-    build=true
-    publish=true
-    echo "Tag $tag was pushed: building and publishing it."
+    if complete "$tag"; then
+      echo "::notice::Release $tag has every package already: nothing to do."
+    else
+      build=true
+      publish=true
+      echo "Building the packages for $tag and publishing them."
+    fi
   elif [ "$event" = push ]; then
     local before=${RELEASE_BEFORE:-} old=""
     # The version before the push. A new branch has no "before" (all zeros),
@@ -129,7 +185,7 @@ plan() {
       exit 1
     fi
     if tagged; then
-      echo "::error::$tag exists already. Bump the version to release again (scripts/release.sh bump)."
+      echo "::error::$tag exists already. If its release failed, run that run again; for a new release, bump the version (scripts/release.sh bump)."
       exit 1
     fi
     build=true
@@ -147,6 +203,41 @@ plan() {
       echo "$line" >> "$GITHUB_OUTPUT"
     fi
   done
+}
+
+# Publish packages as the GitHub Release for tag $1; the rest are the files.
+#
+# With no release for the tag yet, make one. That also makes the tag, on the
+# commit being built (GITHUB_SHA), unless the tag was pushed and is there.
+# With a release there already (made on GitHub's Releases page, or by another
+# run for the same version), attach the packages it lacks and leave the ones
+# it has.
+publish() {
+  local tag=${1:-}
+  if [ -z "$tag" ] || [ $# -lt 2 ]; then
+    echo "usage: $0 publish <tag> <package>..." >&2
+    exit 1
+  fi
+  shift
+  if released "$tag"; then
+    local file name
+    for file in "$@"; do
+      name=$(basename "$file")
+      if grep -qxF -- "$name" <<< "$attached"; then
+        echo "$name is attached to $tag already."
+      else
+        gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+        echo "Attached $name to $tag."
+      fi
+    done
+  else
+    gh release create "$tag" "$@" \
+      --repo "$GITHUB_REPOSITORY" \
+      --target "$GITHUB_SHA" \
+      --title "Rise of Empires $tag" \
+      --generate-notes
+    echo "Published $tag."
+  fi
 }
 
 case "${1:-}" in
@@ -187,6 +278,10 @@ case "${1:-}" in
     ;;
   plan)
     plan
+    ;;
+  publish)
+    shift
+    publish "$@"
     ;;
   *)
     # The comment at the top of this file.

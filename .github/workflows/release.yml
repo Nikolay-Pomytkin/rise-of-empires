@@ -9,6 +9,10 @@ name: Release
 # packages, tags that commit (v0.2.0) and publishes. Pushing such a tag by
 # hand does the same.
 #
+# A release made on GitHub's Releases page holds only a copy of the source.
+# This attaches the game to it, as long as its tag is the version's
+# (v0.2.0), and fails, saying what to do, if it is anything else.
+#
 # Run it by hand (Actions → Release → Run workflow) to build the packages
 # without publishing; they are attached to the run as artifacts. Tick
 # "publish" there to release main's version when no push did: the first
@@ -24,12 +28,22 @@ on:
     # not held to `paths`.)
     branches: [main]
     paths: ['Cargo.toml']
+  # A release made on GitHub's Releases page.
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       publish:
         description: Publish a release (from main, if this version has none yet)
         type: boolean
         default: false
+
+# GitHub's Releases page starts two runs, one for the new tag and one for
+# the release. Runs for one tag take turns, so the second finds the first
+# one's packages attached and stops. Other runs don't wait for each other.
+concurrency:
+  group: release-${{ github.ref_type == 'tag' && github.ref || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -52,6 +66,7 @@ jobs:
       - name: Decide what to do
         id: plan
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_BEFORE: ${{ github.event.before }}
           RELEASE_PUBLISH: ${{ inputs.publish }}
         run: bash scripts/release.sh plan
@@ -258,25 +273,18 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
+      # For scripts/release.sh.
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
-      - name: Create the GitHub release
+      # Makes the release, and its tag on the commit these packages were
+      # built from; or, if the release is there already, attaches them.
+      - name: Publish the packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          # A tag pushed by hand while a bump was being released, say.
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::notice::$TAG is released already; nothing to publish."
-            exit 0
-          fi
-          # Makes the tag too, on the commit these packages were built from,
-          # unless it was pushed by hand and exists.
-          gh release create "$TAG" dist/*.zip dist/*.tar.gz \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Rise of Empires $TAG" \
-            --generate-notes
+        run: bash scripts/release.sh publish "$TAG" dist/*.zip dist/*.tar.gz
