@@ -31,7 +31,7 @@ use shared::{RoadNetwork, StateHasher};
 
 use super::layers;
 use crate::iso::grid_to_screen;
-use crate::session::SimSession;
+use crate::session::{BuildingWalls, SimSession};
 
 /// Chunk side, in tiles.
 const CHUNK: i32 = 32;
@@ -242,8 +242,14 @@ fn chunk_prints(roads: &RoadNetwork, buildings: &Buildings) -> BTreeMap<(i32, i3
 }
 
 /// Every tile a building stands on, even in part, with that building's
-/// centre and half its side (`MatchInfo::buildings`).
-pub type Buildings = BTreeMap<(i32, i32), (f32, f32, f32)>;
+/// walls (`MatchInfo::buildings`).
+pub type Buildings = BTreeMap<(i32, i32), BuildingWalls>;
+
+/// The widest gap between two finished buildings' facing walls that is
+/// paved from wall to wall, in tiles: an alley between them, whether or not
+/// a whole road tile fits in it (buildings stand on half tiles, so two can
+/// be a tile apart with no free tile between them).
+const ALLEY: f32 = 2.0;
 
 /// Signed distance from `p` to the box centred on `centre` with half sides
 /// `half`: negative inside.
@@ -278,8 +284,9 @@ fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
 /// joining the lines' points on neighbouring road tiles (a block of four
 /// road tiles is filled between them). A road tile's point is its middle,
 /// or beside a building just under half a road's width from the building's
-/// wall, so a ring of road runs right along the wall; a road tile between
-/// two buildings is filled from one wall to the other.
+/// wall, so a ring of road runs right along the wall. The ground between two
+/// finished buildings whose walls face each other at most [`ALLEY`] apart is
+/// paved from one wall to the other.
 pub struct RoadShape<'a> {
     pub roads: &'a RoadNetwork,
     pub buildings: &'a Buildings,
@@ -290,7 +297,50 @@ impl RoadShape<'_> {
     fn building(&self, x: i32, z: i32) -> Option<(Vec2, f32)> {
         self.buildings
             .get(&(x, z))
-            .map(|&(bx, bz, half)| (Vec2::new(bx, bz), half))
+            .map(|walls| (Vec2::new(walls.x, walls.z), walls.half))
+    }
+
+    /// Signed distance from `p` to the alleys between the finished
+    /// buildings round it: negative in one.
+    fn alley_distance(&self, p: Vec2) -> f32 {
+        let (tx, tz) = (p.x.round() as i32, p.y.round() as i32);
+        let mut near: Vec<BuildingWalls> = Vec::new();
+        for z in tz - 2..=tz + 2 {
+            for x in tx - 2..=tx + 2 {
+                if let Some(walls) = self.buildings.get(&(x, z)) {
+                    if walls.finished && !near.contains(walls) {
+                        near.push(*walls);
+                    }
+                }
+            }
+        }
+        let mut best = f32::MAX;
+        for a in &near {
+            for b in &near {
+                // Along x, then along z: a's far wall facing b's near one.
+                for axis in [0, 1] {
+                    let (ac, bc) = if axis == 0 {
+                        (Vec2::new(a.x, a.z), Vec2::new(b.x, b.z))
+                    } else {
+                        (Vec2::new(a.z, a.x), Vec2::new(b.z, b.x))
+                    };
+                    let (from, to) = (ac.x + a.half, bc.x - b.half);
+                    let gap = to - from;
+                    let (lo, hi) = (
+                        (ac.y - a.half).max(bc.y - b.half),
+                        (ac.y + a.half).min(bc.y + b.half),
+                    );
+                    if gap <= 0.0 || gap > ALLEY || hi <= lo {
+                        continue;
+                    }
+                    let centre = Vec2::new((from + to) / 2.0, (lo + hi) / 2.0);
+                    let size = Vec2::new(gap / 2.0 + UNDER_WALL, (hi - lo) / 2.0);
+                    let q = if axis == 0 { p } else { Vec2::new(p.y, p.x) };
+                    best = best.min(box_distance(q, centre, size));
+                }
+            }
+        }
+        best
     }
 
     /// Where the road's line crosses road tile (x, z): its middle, or beside
@@ -315,27 +365,6 @@ impl RoadShape<'_> {
             Some((d, q)) if d > 1e-4 => q + (centre - q) / d * (ROAD_WIDTH / 2.0 - UNDER_WALL),
             _ => centre,
         }
-    }
-
-    /// For a road tile with a building on either side of it along an axis,
-    /// the box from one wall to the other, the tile's width the other way.
-    fn between_walls(&self, x: i32, z: i32) -> Option<(Vec2, Vec2)> {
-        let tile = Vec2::new(x as f32, z as f32);
-        if let (Some((a, ha)), Some((b, hb))) = (self.building(x - 1, z), self.building(x + 1, z)) {
-            let (from, to) = (a.x + ha - UNDER_WALL, b.x - hb + UNDER_WALL);
-            return Some((
-                Vec2::new((from + to) / 2.0, tile.y),
-                Vec2::new((to - from).abs() / 2.0, 0.5),
-            ));
-        }
-        if let (Some((a, ha)), Some((b, hb))) = (self.building(x, z - 1), self.building(x, z + 1)) {
-            let (from, to) = (a.y + ha - UNDER_WALL, b.y - hb + UNDER_WALL);
-            return Some((
-                Vec2::new(tile.x, (from + to) / 2.0),
-                Vec2::new(0.5, (to - from).abs() / 2.0),
-            ));
-        }
-        None
     }
 
     /// Signed distance from grid point `p` to the road's edge, in tiles:
@@ -367,12 +396,9 @@ impl RoadShape<'_> {
                         best = best.min(-half);
                     }
                 }
-                if let Some((centre, size)) = self.between_walls(x, z) {
-                    best = best.min(box_distance(p, centre, size));
-                }
             }
         }
-        best
+        best.min(self.alley_distance(p))
     }
 }
 
@@ -670,8 +696,14 @@ mod tests {
 
     /// The tiles a building of `size` centred on (x, z) stands on.
     fn building(size: u32, x: f32, z: f32) -> Buildings {
+        let walls = BuildingWalls {
+            x,
+            z,
+            half: size as f32 / 2.0,
+            finished: true,
+        };
         shared::footprint_tiles(size, x, z)
-            .map(|tile| (tile, (x, z, size as f32 / 2.0)))
+            .map(|tile| (tile, walls))
             .collect()
     }
 
@@ -747,6 +779,60 @@ mod tests {
     }
 
     #[test]
+    fn the_ground_between_buildings_up_to_two_tiles_apart_is_paved() {
+        // Farms (3 tiles) facing each other across gaps of 1, 1.5 and 2
+        // tiles, their walls on tile edges or across the middle of tiles:
+        // whether or not a whole road tile fits between them, the gap is
+        // paved from wall to wall, with no seam at tile edges.
+        for (b_centre, gap) in [(14.0, 1.0), (14.5, 1.5), (15.0, 2.0), (14.5, 1.5)] {
+            let mut buildings = building(3, 10.0, 0.0);
+            buildings.extend(building(3, b_centre, 0.0));
+            let ring = ring_of(&buildings);
+            let shape = RoadShape {
+                roads: &ring,
+                buildings: &buildings,
+            };
+            let wall = 11.5;
+            for k in 0..=8 {
+                let x = wall + gap * k as f32 / 8.0;
+                for z in [-1.4, -0.5, 0.0, 0.5, 1.4] {
+                    assert!(distance(&shape, x, z) < 0.0, "gap {gap}: ({x}, {z})");
+                }
+            }
+        }
+        // Wider apart, the strip between the two rings stays grass.
+        let mut buildings = building(3, 10.0, 0.0);
+        buildings.extend(building(3, 16.0, 0.0));
+        let ring = ring_of(&buildings);
+        let shape = RoadShape {
+            roads: &ring,
+            buildings: &buildings,
+        };
+        assert!(distance(&shape, 13.0, 0.0) > 0.0);
+        // And a building still going up gets no alley: no ring round it yet.
+        let mut buildings = building(3, 10.0, 0.0);
+        let site: Buildings = building(3, 14.0, 0.0)
+            .into_iter()
+            .map(|(tile, walls)| {
+                (
+                    tile,
+                    BuildingWalls {
+                        finished: false,
+                        ..walls
+                    },
+                )
+            })
+            .collect();
+        buildings.extend(site);
+        let none = line(std::iter::empty());
+        let shape = RoadShape {
+            roads: &none,
+            buildings: &buildings,
+        };
+        assert!(distance(&shape, 12.0, 0.0) > 0.0);
+    }
+
+    #[test]
     fn a_block_of_road_is_filled_not_laddered() {
         // Two rows of road side by side: no grass between them.
         let roads = line((0..6).flat_map(|x| [(x, 0), (x, 1)]));
@@ -804,7 +890,13 @@ mod tests {
         // A road on a chunk's edge shapes the chunk beside it as well.
         assert!(pa.contains_key(&(-1, 0)) && pa.contains_key(&(-1, -1)));
         // A building going up beside a road changes that chunk too.
-        let beside: Buildings = [((2, 1), (2.0, 1.0, 0.5))].into();
+        let walls = BuildingWalls {
+            x: 2.0,
+            z: 1.0,
+            half: 0.5,
+            finished: true,
+        };
+        let beside: Buildings = [((2, 1), walls)].into();
         assert_ne!(chunk_prints(&a, &beside)[&(0, 0)], pa[&(0, 0)]);
     }
 

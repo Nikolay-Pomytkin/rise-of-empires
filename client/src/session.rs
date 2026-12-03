@@ -24,6 +24,16 @@ pub const DEFAULT_TICK_RATE: u32 = 20;
 #[cfg(test)]
 pub const DEFAULT_SEED: u64 = 12345;
 
+/// A building's square footprint as the roads round it see it: its centre
+/// and half its side, in tiles, and whether it is finished.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BuildingWalls {
+    pub x: f32,
+    pub z: f32,
+    pub half: f32,
+    pub finished: bool,
+}
+
 /// What the client knows about a match besides its snapshots: the map, the
 /// unit, building and technology definitions, every player's borders and
 /// the roads.
@@ -36,9 +46,9 @@ pub struct MatchInfo {
     territory: Territory,
     roads: RoadNetwork,
     /// Every tile a building stands on (even in part), finished or not, as
-    /// of the same snapshot as `roads`: the building's centre and half its
-    /// side. And a digest of them.
-    buildings: BTreeMap<(i32, i32), (f32, f32, f32)>,
+    /// of the same snapshot as `roads`, with that building's walls. And a
+    /// digest of them.
+    buildings: BTreeMap<(i32, i32), BuildingWalls>,
     buildings_digest: u64,
     /// What `roads` were worked out from.
     road_print: Option<RoadFingerprint>,
@@ -98,7 +108,7 @@ impl MatchInfo {
     /// The tiles buildings stand on, even in part (finished or not), each
     /// with its building's centre and half side, as of the roads' snapshot:
     /// the roads that ring them are drawn tight to their walls.
-    pub fn buildings(&self) -> &BTreeMap<(i32, i32), (f32, f32, f32)> {
+    pub fn buildings(&self) -> &BTreeMap<(i32, i32), BuildingWalls> {
         &self.buildings
     }
 
@@ -188,16 +198,21 @@ impl MatchInfo {
             .sites()
             .iter()
             .flat_map(|site| {
-                let rect = (site.x, site.z, site.footprint as f32 / 2.0);
-                footprint_tiles(site.footprint, site.x, site.z).map(move |tile| (tile, rect))
+                let walls = BuildingWalls {
+                    x: site.x,
+                    z: site.z,
+                    half: site.footprint as f32 / 2.0,
+                    finished: site.finished,
+                };
+                footprint_tiles(site.footprint, site.x, site.z).map(move |tile| (tile, walls))
             })
             .collect();
         let mut hasher = StateHasher::default();
-        for (&(x, z), &(bx, bz, half)) in &self.buildings {
+        for (&(x, z), walls) in &self.buildings {
             hasher.i32(x);
             hasher.i32(z);
-            hasher.u64(u64::from(bx.to_bits()) << 32 | u64::from(bz.to_bits()));
-            hasher.u64(u64::from(half.to_bits()));
+            hasher.u64(u64::from(walls.x.to_bits()) << 32 | u64::from(walls.z.to_bits()));
+            hasher.u64(u64::from(walls.half.to_bits()) << 1 | u64::from(walls.finished));
         }
         self.buildings_digest = hasher.finish();
         self.roads = RoadNetwork::compute(&self.map, &self.territory, inputs);
