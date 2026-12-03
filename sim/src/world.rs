@@ -23,6 +23,11 @@ pub struct WorldMap(pub shared::GameMap);
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Cheats(pub bool);
 
+/// How this match is won (`SkirmishSetup::victory`). Fixed for the whole
+/// match, so not part of the state hash.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Victory(pub shared::VictoryCondition);
+
 /// Generator for unique entity IDs
 #[derive(Resource, Default)]
 pub struct EntityIdGenerator {
@@ -64,6 +69,12 @@ pub struct PlayerState {
     /// Units ordered (queued and not cancelled), by type. Prices that rise
     /// with each one (`UnitDef::cost_step`) read it.
     pub ordered: BTreeMap<shared::UnitType, u32>,
+    /// The town center the player started the match with. Players without
+    /// one (an empty seat) take no part in winning and losing.
+    pub capital: Option<EntityId>,
+    pub status: shared::PlayerStatus,
+    /// Share of the map's land, in thousandths: kept in a territory match.
+    pub land_share: u32,
 }
 
 impl PlayerState {
@@ -80,7 +91,15 @@ impl PlayerState {
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
             ordered: BTreeMap::new(),
+            capital: None,
+            status: shared::PlayerStatus::Playing,
+            land_share: 0,
         }
+    }
+
+    /// Whether the player is still in the match: they may give orders.
+    pub fn playing(&self) -> bool {
+        self.status != shared::PlayerStatus::Defeated
     }
 
     /// How many `unit_type` this player has ordered.

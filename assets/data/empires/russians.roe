@@ -65,7 +65,7 @@
         (
             id: "streltsy",
             name: "Streltsy",
-            replaces: Some(Soldier),
+            replaces: Some(Infantry),
             stats: (
                 health: 90,
                 attack: 14,

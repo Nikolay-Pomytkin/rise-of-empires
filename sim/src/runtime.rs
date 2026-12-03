@@ -142,6 +142,9 @@ impl SimRuntime {
         runtime
             .app
             .insert_resource(crate::Cheats(setup.allows_cheats()));
+        runtime
+            .app
+            .insert_resource(crate::world::Victory(setup.victory));
         (runtime, bases)
     }
 

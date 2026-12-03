@@ -1,5 +1,7 @@
 //! Unit data definitions
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use shared::{Domain, ResourceBundle, UnitType};
 
@@ -37,7 +39,21 @@ pub struct UnitDef {
     /// Whether it is spared attrition inside other players' borders.
     #[serde(default)]
     pub attrition_immune: bool,
+    /// Attack against the unit types it counters, in percent of its usual
+    /// attack (150 is half as much again).
+    #[serde(default)]
+    pub bonus_vs: BTreeMap<UnitType, u32>,
+    /// Attack against buildings, in percent of its usual attack.
+    #[serde(default = "half")]
+    pub vs_buildings: u32,
 }
+
+fn half() -> u32 {
+    50
+}
+
+/// Attacks with a longer reach than this, in tiles, are missiles.
+pub const MELEE_RANGE: f32 = 1.0;
 
 /// A fishing boat's catch per minute while casting its nets at a fish site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +63,28 @@ pub struct FishingDef {
 }
 
 impl UnitDef {
+    /// Whether it fights at all.
+    pub fn fights(&self) -> bool {
+        self.attack > 0
+    }
+
+    /// Whether its blows are missiles (arrows) rather than melee.
+    pub fn is_ranged(&self) -> bool {
+        self.attack_range > MELEE_RANGE
+    }
+
+    /// Damage one blow does to a unit of `target` with `armor`, with
+    /// `bonus` added to the attack (from techs).
+    pub fn damage_to_unit(&self, target: UnitType, armor: u32, bonus: i32) -> u32 {
+        let percent = self.bonus_vs.get(&target).copied().unwrap_or(100);
+        blow(self.attack, bonus, percent, armor)
+    }
+
+    /// Damage one blow does to a building with `armor`.
+    pub fn damage_to_building(&self, armor: u32, bonus: i32) -> u32 {
+        blow(self.attack, bonus, self.vs_buildings, armor)
+    }
+
     /// The price of the next one for a player who has ordered `ordered`.
     pub fn cost_for(&self, ordered: u32) -> ResourceBundle {
         let mut cost = self.cost;
@@ -56,6 +94,13 @@ impl UnitDef {
         }
         cost
     }
+}
+
+/// Integer damage: (attack + bonus) × percent / 100, less armour, at least 1.
+fn blow(attack: u32, bonus: i32, percent: u32, armor: u32) -> u32 {
+    let attack = (i64::from(attack) + i64::from(bonus)).max(0) as u64;
+    let raw = attack * u64::from(percent) / 100;
+    raw.saturating_sub(u64::from(armor)).max(1) as u32
 }
 
 /// Collection of unit definitions
@@ -124,7 +169,7 @@ mod tests {
     const CITIZEN: &str = r#"(id: "citizen", name: "Citizen", unit_type: Citizen,
         cost: (food: 50), train_time_ticks: 50, hp: 25, speed: 2.0, sight: 7.0, attack: 3,
         attack_range: 0.5, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
-    const MILITIA: &str = r#"(id: "militia", name: "Militia", unit_type: Soldier,
+    const MILITIA: &str = r#"(id: "militia", name: "Militia", unit_type: Infantry,
         cost: (food: 60, wood: 20), train_time_ticks: 42, hp: 40, speed: 2.0, sight: 8.0, attack: 4,
         attack_range: 0.5, attack_cooldown_ticks: 20, armor: 0, population: 1)"#;
 
@@ -144,10 +189,21 @@ mod tests {
         attack_cooldown_ticks: 30, armor: 0, population: 1, explores: true,
         attrition_immune: true)"#;
 
+    const ARMY: &str = r#"(id: "archer", name: "Archer", unit_type: Archer, cost: (wood: 50),
+        train_time_ticks: 50, hp: 35, speed: 3.5, sight: 9.0, attack: 5, attack_range: 5.0,
+        attack_cooldown_ticks: 30, armor: 0, population: 1, bonus_vs: {Infantry: 150},
+        vs_buildings: 25),
+        (id: "cavalry", name: "Cavalry", unit_type: Cavalry, cost: (food: 100),
+        train_time_ticks: 60, hp: 90, speed: 5.5, sight: 9.0, attack: 8, attack_range: 0.5,
+        attack_cooldown_ticks: 20, armor: 1, population: 1),
+        (id: "mounted_archer", name: "Mounted Archer", unit_type: MountedArcher,
+        cost: (food: 80), train_time_ticks: 60, hp: 55, speed: 5.5, sight: 10.0, attack: 5,
+        attack_range: 4.0, attack_cooldown_ticks: 30, armor: 0, population: 1)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
         let defs = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}])"
         ))
         .expect("valid defs");
         // Only the scout explores and is spared attrition.
@@ -163,13 +219,24 @@ mod tests {
             .unwrap()
             .fishing
             .is_some());
-        assert_eq!(defs.for_type(UnitType::Soldier).unwrap().id, "militia");
+        assert_eq!(defs.for_type(UnitType::Infantry).unwrap().id, "militia");
+        // Counters and the default against buildings.
+        let archer = defs.for_type(UnitType::Archer).unwrap();
+        assert!(archer.is_ranged());
+        assert_eq!(archer.damage_to_unit(UnitType::Infantry, 1, 0), 6);
+        assert_eq!(archer.damage_to_unit(UnitType::Cavalry, 1, 0), 4);
+        assert_eq!(archer.damage_to_building(2, 0), 1);
+        let cavalry = defs.for_type(UnitType::Cavalry).unwrap();
+        assert!(!cavalry.is_ranged());
+        assert_eq!(cavalry.vs_buildings, 50);
+        assert_eq!(cavalry.damage_to_building(0, 2), 5);
+        assert!(!defs.for_type(UnitType::Scout).unwrap().fights());
     }
 
     #[test]
     fn missing_unit_type_is_rejected() {
         let err = UnitDefs::from_ron(&format!("UnitDefs(units: [{CITIZEN}])")).unwrap_err();
-        assert!(err.contains("Soldier"), "{err}");
+        assert!(err.contains("Infantry"), "{err}");
     }
 
     #[test]

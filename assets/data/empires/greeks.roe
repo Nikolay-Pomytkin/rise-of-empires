@@ -60,7 +60,7 @@
         (
             id: "hoplite",
             name: "Hoplite",
-            replaces: Some(Soldier),
+            replaces: Some(Infantry),
             stats: (
                 health: 70,
                 attack: 8,

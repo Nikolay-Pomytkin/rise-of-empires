@@ -1,4 +1,5 @@
-//! What a citizen is doing: building a site, or working in a building.
+//! What a citizen is doing: building a site, working in a building, or
+//! repairing one.
 
 use bevy_ecs::prelude::*;
 use shared::EntityId;
@@ -11,6 +12,9 @@ pub enum Task {
     Build(EntityId),
     /// Work in this building, at one of its work slots.
     Work { building: EntityId, slot: u32 },
+    /// Mend this damaged building of its owner's. Free, at the pace of
+    /// construction.
+    Repair(EntityId),
 }
 
 /// A citizen's assignment. The citizen walks to `goal`; once it has
@@ -33,7 +37,9 @@ impl CitizenTask {
     pub fn building(&self) -> Option<EntityId> {
         match self.task {
             Task::Idle => None,
-            Task::Build(building) | Task::Work { building, .. } => Some(building),
+            Task::Build(building) | Task::Work { building, .. } | Task::Repair(building) => {
+                Some(building)
+            }
         }
     }
 }

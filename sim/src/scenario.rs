@@ -125,6 +125,13 @@ fn spawn_base(
 ) -> SkirmishLayout {
     let (sx, sz) = start;
     let town_center = spawn_town_center(world, player, sx, sz);
+    // The town center a player starts with is their capital.
+    if let Some(state) = world
+        .resource_mut::<crate::world::SimWorld>()
+        .get_player_mut(player)
+    {
+        state.capital = Some(town_center);
+    }
 
     let mut citizens = Vec::with_capacity(3);
     for i in 0..3 {

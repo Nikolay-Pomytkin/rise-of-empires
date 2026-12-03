@@ -292,7 +292,7 @@ fn unit_stats_come_from_the_data_file() {
     let data = GameData::embedded();
     let militia = data
         .unit_defs
-        .for_type(UnitType::Soldier)
+        .for_type(UnitType::Infantry)
         .expect("soldier def");
     let cost: ResourceBundle = militia.cost.clone().into();
 
@@ -320,7 +320,7 @@ fn unit_stats_come_from_the_data_file() {
         0,
         GameCommand::QueueUnit {
             building: barracks,
-            unit_type: UnitType::Soldier,
+            unit_type: UnitType::Infantry,
         },
     )]);
 
@@ -343,7 +343,7 @@ fn unit_stats_come_from_the_data_file() {
     let soldier = snapshot
         .entities
         .iter()
-        .find(|entity| entity.entity_type == EntityType::Unit(UnitType::Soldier))
+        .find(|entity| entity.entity_type == EntityType::Unit(UnitType::Infantry))
         .expect("the soldier spawned when its train time elapsed");
     assert_eq!(soldier.health, Some((militia.hp, militia.hp)));
     assert_eq!(player_one(snapshot).population, 3 + militia.population);

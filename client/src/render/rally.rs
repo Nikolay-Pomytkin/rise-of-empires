@@ -195,6 +195,8 @@ mod tests {
             fishing: None,
             inside: None,
             exploring: false,
+            combat: None,
+            assimilating: None,
         }
     }
 

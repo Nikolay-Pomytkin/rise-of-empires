@@ -89,6 +89,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(CommandBuffer::default())
             .insert_resource(SimWorld::default())
             .insert_resource(Cheats::default())
+            .insert_resource(Victory::default())
             .insert_resource(WorldMap(shared::GameMap::generate_for_players(
                 self.map,
                 self.rng_seed,
@@ -127,11 +128,15 @@ impl bevy_app::Plugin for SimPlugin {
                     // What everyone sees from where they now stand, then
                     // where the exploring scouts go next.
                     (systems::exploration_system, systems::explore_system).chain(),
+                    // Blows land, a fallen city changes hands, the dead are
+                    // removed, and then who is out of the match is settled.
                     // (Grouped only because a list holds twenty at most.)
                     (
                         systems::attrition_system,
-                        systems::death_system,
                         systems::combat_system,
+                        systems::capture_system,
+                        systems::death_system,
+                        systems::victory_system,
                     )
                         .chain(),
                     // Computer players decide on the settled world and queue

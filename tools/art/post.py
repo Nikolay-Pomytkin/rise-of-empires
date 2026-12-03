@@ -51,6 +51,7 @@ SILHOUETTE_RIM = 0.35  # rim brightness (the tint is darkened to this)
 ASSETS_CFG = {
     "town_center": ("buildings", 6, 0.0, 2.0),
     "barracks": ("buildings", 6, 0.0, 1.75),
+    "stable": ("buildings", 6, 0.0, 1.75),
     **{
         f"tree_{n}{suffix}": ("resources", 0, 0.0, 0.45)
         for suffix in ("", "_winter", "_desert")
@@ -81,6 +82,7 @@ for _culture in CULTURES:
     for _building in (
         "town_center",
         "barracks",
+        "stable",
         "farm",
         "lumber_camp",
         "mine",
@@ -113,8 +115,8 @@ RING_MARGIN = 1.25
 
 # Playback speed per animation, for its 8 frames: an axe blow takes 0.67 s,
 # a pickaxe blow 0.73 s, a throw of seed or a saw stroke (push and pull) a
-# second, a scythe stroke 0.9 s and a hammer blow 0.8 s. The walk's stride
-# is drawn for 12 fps (models.Citizen.JOG_GROUND).
+# second, a scythe stroke 0.9 s, a hammer blow 0.8 s and a soldier's blow
+# 0.67 s. The walk's stride is drawn for 12 fps (models.Citizen.JOG_GROUND).
 ANIM_FPS = {
     "idle": 6.0,
     "walk": 12.0,
@@ -127,6 +129,8 @@ ANIM_FPS = {
     "row": 10.0,
     "sail": 8.0,
     "fish": 5.0,
+    # A soldier's blow: one loop is one strike.
+    "attack": 12.0,
 }
 
 # Animated units other than citizens (render_all.UNITS), with the citizen's
@@ -138,7 +142,12 @@ UNIT_CFG = {
     "warship": (3, 0.0, 0.95, {"idle": 4.0}),
     # On foot, like a citizen: the same filter, shadow and ring.
     "scout": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
-    "militia": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
+    # Soldiers on foot: the citizen's filter, shadow and ring too.
+    "infantry": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
+    "archer": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
+    # Mounted: a horse is about a tile long, so a wider shadow and ring.
+    "cavalry": (CITIZEN_KUWAHARA, 0.5, 0.62, None),
+    "mounted_archer": (CITIZEN_KUWAHARA, 0.5, 0.62, None),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])

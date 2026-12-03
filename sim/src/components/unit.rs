@@ -28,10 +28,6 @@ impl Unit {
 #[derive(Component, Clone, Debug, Default)]
 pub struct Citizen;
 
-/// Marker for soldier units (stub for future combat)
-#[derive(Component, Clone, Debug, Default)]
-pub struct Soldier;
-
 /// Where a unit may go. Ships are always at sea. Land units take to the
 /// water, rowing little boats, while their owner has a finished dockyard
 /// (`sailing_system`).

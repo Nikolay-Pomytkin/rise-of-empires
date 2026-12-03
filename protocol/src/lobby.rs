@@ -1,7 +1,7 @@
 //! Lobbies: where players gather before a match.
 
 use serde::{Deserialize, Serialize};
-use shared::{AiDifficulty, EmpireId, LeaderId, MapKind, PlayerId};
+use shared::{AiDifficulty, EmpireId, LeaderId, MapKind, PlayerId, VictoryCondition};
 
 /// Most characters in a player's or a lobby's name. Servers trim longer ones.
 pub const MAX_NAME_CHARS: usize = 24;
@@ -55,6 +55,8 @@ pub struct LobbySettings {
     pub ai_opponents: u8,
     /// Difficulty of every computer opponent.
     pub difficulty: AiDifficulty,
+    /// How the match is won.
+    pub victory: VictoryCondition,
 }
 
 /// What a player chooses for their own seat. Presentation only: the

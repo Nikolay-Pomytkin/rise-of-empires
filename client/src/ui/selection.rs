@@ -68,6 +68,20 @@ pub fn ui_selection_panel(
         [one] => cities.of(one.id).map(str::to_owned),
         _ => None,
     };
+    let me = selection.active_player;
+    let (stats, fight) = match selected.as_slice() {
+        [one] => (
+            stats_line(&session, one),
+            combat_line(one, session.tick_rate),
+        ),
+        _ => (None, None),
+    };
+    let rival = |entity: &EntitySnapshot| {
+        entity
+            .owner
+            .filter(|owner| *owner != me && !owner.is_neutral())
+            .map(|owner| format!("Player {}", owner.0))
+    };
 
     // Research ids to display names, from the tech tree.
     let tech_name = |id: &str| -> String {
@@ -97,8 +111,13 @@ pub fn ui_selection_panel(
                 portraits[0],
                 width,
                 &tech_name,
-                city.as_deref(),
-                city_name.as_deref(),
+                Lines {
+                    city: city.as_deref(),
+                    city_name: city_name.as_deref(),
+                    stats: stats.as_deref(),
+                    fight: fight.as_deref(),
+                    rival: rival(one).as_deref(),
+                },
             ),
             many => {
                 if let Some(index) = grid(ui, many, &portraits, width) {
@@ -125,7 +144,7 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
     for hint in [
         "Click a unit or building to select it",
         "Drag to box select · Shift adds to the selection",
-        "Right click to move, build or work",
+        "Right click to move, build, work or attack",
     ] {
         ui.label(
             egui::RichText::new(hint)
@@ -135,6 +154,20 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
     }
 }
 
+/// Lines under a single selection's name, where they apply.
+struct Lines<'a> {
+    /// A town center's city: its farms and improvements.
+    city: Option<&'a str>,
+    /// A town center's city: its name, which titles the panel.
+    city_name: Option<&'a str>,
+    /// Attack, armour and range.
+    stats: Option<&'a str>,
+    /// Fighting, or settling in after capture.
+    fight: Option<&'a str>,
+    /// Whose it is, when it is a rival's.
+    rival: Option<&'a str>,
+}
+
 /// Large portrait on the left; name, health and activity on the right.
 fn single(
     ui: &mut egui::Ui,
@@ -142,8 +175,7 @@ fn single(
     portrait: Option<theme::Portrait>,
     width: f32,
     tech_name: &dyn Fn(&str) -> String,
-    city: Option<&str>,
-    city_name: Option<&str>,
+    lines: Lines,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
@@ -155,21 +187,26 @@ fn single(
     let kind = kind_label(entity.entity_type);
     let galley = theme::display_galley(
         ui,
-        city_name.unwrap_or(kind),
+        lines.city_name.unwrap_or(kind),
         16.0,
         1.0,
         palette::GOLD_BRIGHT,
     );
     painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
+    let id = match lines.city_name {
+        Some(_) => format!("{kind} · #{}", entity.id.0),
+        None => format!("#{}", entity.id.0),
+    };
+    let (tag, tag_colour) = match lines.rival {
+        Some(owner) => (format!("{owner}'s · {id}"), theme::team_color(entity.owner)),
+        None => (id, palette::PARCHMENT_DIM),
+    };
     painter.text(
         pos2(left, frame.top() + 24.0),
         Align2::LEFT_TOP,
-        match city_name {
-            Some(_) => format!("{kind} · #{}", entity.id.0),
-            None => format!("#{}", entity.id.0),
-        },
+        tag,
         FontId::proportional(11.0),
-        palette::PARCHMENT_DIM,
+        tag_colour,
     );
 
     let mut y = frame.top() + 46.0;
@@ -186,6 +223,16 @@ fn single(
         y += 18.0;
     }
 
+    if let Some(fight) = lines.fight {
+        painter.text(
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            fight,
+            FontId::proportional(12.0),
+            palette::DANGER,
+        );
+        y += 18.0;
+    }
     if let Some(status) = status_line(entity, tech_name) {
         painter.text(
             pos2(left, y),
@@ -201,15 +248,62 @@ fn single(
         theme::paint_meter(painter, bar, progress);
         y += 12.0;
     }
-    if let Some(city) = city {
+    for line in [lines.stats, lines.city].into_iter().flatten() {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
-            city,
+            line,
             FontId::proportional(12.0),
             palette::PARCHMENT,
         );
+        y += 18.0;
     }
+}
+
+/// "Attack 6 · Armour 1 · Range 5" for a unit that fights; a building's
+/// armour.
+fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+    let info = session.info.as_ref()?;
+    match entity.entity_type {
+        EntityType::Unit(unit) => {
+            let def = info.unit_def(unit)?;
+            if !def.fights() {
+                return None;
+            }
+            let mut parts = vec![
+                format!("Attack {}", def.attack),
+                format!("Armour {}", def.armor),
+            ];
+            if def.is_ranged() {
+                parts.push(format!("Range {}", def.attack_range));
+            }
+            Some(parts.join(" · "))
+        }
+        EntityType::Building(building) => {
+            let def = info.building_def(building)?;
+            (def.armor > 0).then(|| format!("Armour {}", def.armor))
+        }
+        EntityType::ResourceNode(_) => None,
+    }
+}
+
+/// Whether it is fighting, or (a building just taken) still settling in.
+fn combat_line(entity: &EntitySnapshot, tick_rate: u32) -> Option<String> {
+    if let Some(left) = entity.assimilating {
+        return Some(format!(
+            "Assimilating · {} s",
+            left.div_ceil(tick_rate.max(1))
+        ));
+    }
+    let combat = entity.combat?;
+    Some(
+        if combat.in_range {
+            "Fighting"
+        } else {
+            "Charging"
+        }
+        .to_owned(),
+    )
 }
 
 /// For a finished town center: its city's farms against the limit, and
@@ -468,7 +562,10 @@ fn resource_name(resource: ResourceType) -> &'static str {
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
-        EntityType::Unit(UnitType::Soldier) => "Militia",
+        EntityType::Unit(UnitType::Infantry) => "Infantry",
+        EntityType::Unit(UnitType::Archer) => "Archer",
+        EntityType::Unit(UnitType::Cavalry) => "Cavalry",
+        EntityType::Unit(UnitType::MountedArcher) => "Mounted Archer",
         EntityType::Unit(UnitType::FishingBoat) => "Fishing Boat",
         EntityType::Unit(UnitType::Warship) => "Galley",
         EntityType::Unit(UnitType::Scholar) => "Scholar",
@@ -484,6 +581,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Smelter) => "Smelter",
         EntityType::Building(shared::BuildingType::Dockyard) => "Dockyard",
         EntityType::Building(shared::BuildingType::University) => "University",
+        EntityType::Building(shared::BuildingType::Stable) => "Stable",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",
@@ -514,6 +612,8 @@ mod tests {
             fishing: None,
             inside: None,
             exploring: false,
+            combat: None,
+            assimilating: None,
         }
     }
 
@@ -589,5 +689,26 @@ mod tests {
             Some("Researching <irrigation> (+1 queued)")
         );
         assert_eq!(production_progress(&library), Some(0.75));
+    }
+
+    #[test]
+    fn combat_line_shows_fighting_and_settling_in() {
+        let mut soldier = entity(EntityType::Unit(UnitType::Infantry));
+        assert_eq!(combat_line(&soldier, 20), None);
+        soldier.combat = Some(shared::CombatState {
+            target: EntityId::new(9),
+            strikes: 2,
+            in_range: false,
+        });
+        assert_eq!(combat_line(&soldier, 20).as_deref(), Some("Charging"));
+        soldier.combat.as_mut().unwrap().in_range = true;
+        assert_eq!(combat_line(&soldier, 20).as_deref(), Some("Fighting"));
+
+        let mut town = entity(EntityType::Building(shared::BuildingType::TownCenter));
+        town.assimilating = Some(41 * 20 - 5);
+        assert_eq!(
+            combat_line(&town, 20).as_deref(),
+            Some("Assimilating · 41 s")
+        );
     }
 }

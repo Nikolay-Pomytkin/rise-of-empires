@@ -8,7 +8,7 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, FontId};
 use std::collections::HashMap;
 
-use shared::{AiDifficulty, Biome, GameMap, MapKind, Terrain, MAX_AI_OPPONENTS};
+use shared::{AiDifficulty, Biome, GameMap, MapKind, Terrain, VictoryCondition, MAX_AI_OPPONENTS};
 
 use super::theme::{self, palette};
 use crate::game_state::{GameSetupData, GameState, SetupState};
@@ -188,6 +188,23 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
             } else {
                 "Difficulty applies once there is an opponent to face"
             },
+        );
+        ui.add_space(22.0);
+
+        section_label(ui, "Victory");
+        ui.add_space(12.0);
+        centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
+            for victory in VictoryCondition::ALL {
+                if victory_card(ui, victory, setup_data.victory == victory).clicked() {
+                    setup_data.victory = victory;
+                }
+            }
+        });
+        ui.add_space(10.0);
+        caption(
+            ui,
+            "A city brought to nothing is taken, and settles in for a minute: \
+             until then its owner can take it back",
         );
         ui.add_space(6.0);
     });
@@ -447,6 +464,40 @@ fn difficulty_card(
     selected: bool,
     lit: bool,
 ) -> egui::Response {
+    // Pips: one for easy, three for hard.
+    let pips = (difficulty as usize + 1, AiDifficulty::ALL.len());
+    choice_card(
+        ui,
+        difficulty.label(),
+        difficulty.describe(),
+        Some(pips),
+        selected,
+        lit,
+    )
+}
+
+fn victory_card(ui: &mut egui::Ui, victory: VictoryCondition, selected: bool) -> egui::Response {
+    choice_card(
+        ui,
+        victory.label(),
+        victory.describe(),
+        None,
+        selected,
+        true,
+    )
+}
+
+/// A card to choose one of a few options: its name, a row of `pips` (lit,
+/// of all) if given, and a line or two describing it. A card not `lit` is
+/// shown faded, as not applying.
+fn choice_card(
+    ui: &mut egui::Ui,
+    label: &str,
+    describe: &str,
+    pips: Option<(usize, usize)>,
+    selected: bool,
+    lit: bool,
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(CARD_SIZE, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -460,7 +511,7 @@ fn difficulty_card(
             palette::PARCHMENT
         }
         .gamma_multiply(fade);
-        let name = theme::display_galley(ui, difficulty.label(), 22.0, 1.5, name_color);
+        let name = theme::display_galley(ui, label, 22.0, 1.5, name_color);
         let name_height = name.size().y;
         painter.galley(
             pos2(inner.center().x - name.size().x / 2.0, inner.top()),
@@ -468,23 +519,24 @@ fn difficulty_card(
             name_color,
         );
 
-        // Pips: one for easy, three for hard.
-        let pips = difficulty as usize + 1;
-        let y = inner.top() + name_height + 10.0;
-        for pip in 0..AiDifficulty::ALL.len() {
-            let x = inner.center().x + (pip as f32 - 1.0) * 14.0;
-            let color = if pip < pips {
-                palette::GOLD
-            } else {
-                palette::GOLD_DIM.gamma_multiply(0.5)
-            };
-            theme::paint_diamond(painter, pos2(x, y), 4.0, color.gamma_multiply(fade));
+        if let Some((lit_pips, all)) = pips {
+            let y = inner.top() + name_height + 10.0;
+            let middle = (all as f32 - 1.0) / 2.0;
+            for pip in 0..all {
+                let x = inner.center().x + (pip as f32 - middle) * 14.0;
+                let color = if pip < lit_pips {
+                    palette::GOLD
+                } else {
+                    palette::GOLD_DIM.gamma_multiply(0.5)
+                };
+                theme::paint_diamond(painter, pos2(x, y), 4.0, color.gamma_multiply(fade));
+            }
         }
 
         // Two centred lines along the bottom edge.
         let text_color = palette::PARCHMENT_DIM.gamma_multiply(fade);
         let mut job = egui::text::LayoutJob::single_section(
-            difficulty.describe().to_owned(),
+            describe.to_owned(),
             egui::TextFormat {
                 font_id: FontId::proportional(12.5),
                 color: text_color,

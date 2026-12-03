@@ -7,7 +7,8 @@
 //! Presentation only, like the fog: the sim knows no names. Each client
 //! works them out the same way from what every client knows (the match
 //! seed, the town centers' ids and who leads which empire), so everyone sees
-//! the same names, and a city founded later never renames an older one.
+//! the same names, and a city founded later never renames an older one. A
+//! city keeps the name its founder gave it when it is captured.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -38,6 +39,11 @@ pub struct CityNames {
     by_town_center: HashMap<EntityId, String>,
     /// What the names were worked out from.
     key: Option<u64>,
+    /// Who held each town center when it was first seen: its founder, whose
+    /// lists name it.
+    founders: BTreeMap<EntityId, PlayerId>,
+    /// The match the founders are from.
+    seed: Option<u64>,
 }
 
 impl CityNames {
@@ -114,16 +120,32 @@ pub fn update_city_names(
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
-    // Each player's town centers, oldest first (snapshots are sorted by id).
+    if names.seed != Some(session.seed) {
+        *names = CityNames {
+            seed: Some(session.seed),
+            ..CityNames::default()
+        };
+    }
+    // Each founder's town centers, oldest first.
+    let standing: Vec<(EntityId, PlayerId)> = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::Building(BuildingType::TownCenter))
+        .filter_map(|e| {
+            e.owner
+                .filter(|owner| !owner.is_neutral())
+                .map(|o| (e.id, o))
+        })
+        .collect();
+    names
+        .founders
+        .retain(|id, _| standing.iter().any(|(standing, _)| standing == id));
+    for (id, owner) in &standing {
+        names.founders.entry(*id).or_insert(*owner);
+    }
     let mut by_player: BTreeMap<PlayerId, Vec<EntityId>> = BTreeMap::new();
-    for entity in &snapshot.entities {
-        if let (EntityType::Building(BuildingType::TownCenter), Some(owner)) =
-            (entity.entity_type, entity.owner)
-        {
-            if !owner.is_neutral() {
-                by_player.entry(owner).or_default().push(entity.id);
-            }
-        }
+    for (id, founder) in &names.founders {
+        by_player.entry(*founder).or_default().push(*id);
     }
     let mut hasher = StateHasher::default();
     hasher.u64(session.seed);

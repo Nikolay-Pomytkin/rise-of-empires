@@ -166,6 +166,8 @@ fn test_snapshot_hash_consistency() {
             fishing: None,
             inside: None,
             exploring: false,
+            combat: None,
+            assimilating: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -177,6 +179,9 @@ fn test_snapshot_hash_consistency() {
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
             ordered: vec![],
+            status: PlayerStatus::Playing,
+            capital: None,
+            land_share: 0,
         }],
         sim_digest: 0,
     };
@@ -208,6 +213,9 @@ fn test_snapshot_hash_different() {
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
             ordered: vec![],
+            status: PlayerStatus::Playing,
+            capital: None,
+            land_share: 0,
         }],
         sim_digest: 0,
     };
@@ -288,6 +296,8 @@ fn full_snapshot() -> WorldSnapshot {
                 fishing: None,
                 inside: None,
                 exploring: false,
+                combat: None,
+                assimilating: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -316,6 +326,8 @@ fn full_snapshot() -> WorldSnapshot {
                 fishing: None,
                 inside: None,
                 exploring: false,
+                combat: None,
+                assimilating: None,
             },
         ],
         players: vec![PlayerSnapshot {
@@ -328,6 +340,9 @@ fn full_snapshot() -> WorldSnapshot {
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
             ordered: vec![],
+            status: PlayerStatus::Playing,
+            capital: None,
+            land_share: 0,
         }],
         sim_digest: 0,
     }
@@ -337,10 +352,10 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 24] = [
+    let edits: [(&str, Edit); 29] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
-            s.entities[0].entity_type = EntityType::Unit(UnitType::Soldier)
+            s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
         }),
         ("tiny position change", |s| {
             s.entities[0].position[0] += 1e-5
@@ -388,7 +403,7 @@ fn hash_covers_every_snapshot_field() {
         }),
         ("queued unit type", |s| {
             s.entities[1].production_queue.as_mut().unwrap().items[0].kind =
-                QueueKind::Unit(UnitType::Soldier)
+                QueueKind::Unit(UnitType::Infantry)
         }),
         ("queue length", |s| {
             s.entities[1]
@@ -404,6 +419,17 @@ fn hash_covers_every_snapshot_field() {
         }),
         ("techs", |s| s.players[0].researched_techs.clear()),
         ("hidden sim state", |s| s.sim_digest ^= 1),
+        ("fighting", |s| {
+            s.entities[0].combat = Some(CombatState {
+                target: EntityId(9),
+                strikes: 0,
+                in_range: false,
+            })
+        }),
+        ("assimilating", |s| s.entities[1].assimilating = Some(5)),
+        ("defeated", |s| s.players[0].status = PlayerStatus::Defeated),
+        ("capital", |s| s.players[0].capital = Some(EntityId(2))),
+        ("land share", |s| s.players[0].land_share = 1),
     ];
 
     let base = full_snapshot();

@@ -52,6 +52,8 @@ pub struct MatchInfo {
     buildings_digest: u64,
     /// What `roads` were worked out from.
     road_print: Option<RoadFingerprint>,
+    /// How the match is won.
+    victory: shared::VictoryCondition,
 }
 
 impl MatchInfo {
@@ -71,7 +73,13 @@ impl MatchInfo {
             road_print: None,
             map,
             data: sim::GameData::embedded(),
+            victory: setup.victory,
         }
+    }
+
+    /// How the match is won.
+    pub fn victory(&self) -> shared::VictoryCondition {
+        self.victory
     }
 
     /// The match's terrain. It is fixed for the whole match.

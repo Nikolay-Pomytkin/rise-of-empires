@@ -7,7 +7,8 @@
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use egui::{pos2, vec2, Align2, FontId};
+use egui::{pos2, vec2, Align2, Color32, FontId, Stroke};
+use shared::PlayerStatus;
 
 use super::score::Score;
 use super::theme::{self, palette};
@@ -44,24 +45,32 @@ pub fn ui_empires_panel(
             let panel = theme::hud_frame().show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 header(ui);
+                let territory = session
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| info.victory() == shared::VictoryCondition::Territory);
                 for seat in &roster.seats {
-                    let score = snapshot
+                    let player = snapshot
                         .players
                         .iter()
-                        .find(|player| player.id == seat.player)
-                        .map(|player| {
-                            let info = session.info.as_ref();
-                            let age = info
-                                .and_then(|r| r.tech_tree().get_age(&player.current_age.0))
-                                .map_or(1, |age| age.order);
-                            Score::of(
-                                player,
-                                &snapshot.entities,
-                                |building| Some(info?.building_def(building)?.cost),
-                                age,
-                            )
-                        });
-                    seat_row(ui, seat, score);
+                        .find(|player| player.id == seat.player);
+                    let standing = Standing {
+                        status: player.map_or(PlayerStatus::Playing, |p| p.status),
+                        land: territory.then(|| player.map_or(0, |p| p.land_share)),
+                    };
+                    let score = player.map(|player| {
+                        let info = session.info.as_ref();
+                        let age = info
+                            .and_then(|r| r.tech_tree().get_age(&player.current_age.0))
+                            .map_or(1, |age| age.order);
+                        Score::of(
+                            player,
+                            &snapshot.entities,
+                            |building| Some(info?.building_def(building)?.cost),
+                            age,
+                        )
+                    });
+                    seat_row(ui, seat, score, standing);
                 }
             });
             theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
@@ -95,33 +104,69 @@ fn role(seat: &Seat) -> String {
     }
 }
 
-fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>) {
+/// How a player stands in the match.
+struct Standing {
+    status: PlayerStatus,
+    /// Their share of the land, in thousandths, in a territory match.
+    land: Option<u32>,
+}
+
+impl Standing {
+    /// What goes in the role column besides who plays: out of the match,
+    /// the winner, or (in a territory match) the share of the land held.
+    fn note(&self, role: String) -> (String, Color32) {
+        match (self.status, self.land) {
+            (PlayerStatus::Defeated, _) => ("Defeated".to_owned(), palette::DANGER),
+            (PlayerStatus::Won, _) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
+            (PlayerStatus::Playing, Some(land)) => (
+                format!("{role} · {}% land", land / 10),
+                palette::PARCHMENT_DIM,
+            ),
+            (PlayerStatus::Playing, None) => (role, palette::PARCHMENT_DIM),
+        }
+    }
+}
+
+fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>, standing: Standing) {
     let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
     let painter = ui.painter();
     let y = rect.center().y;
     let human = seat.kind == SeatKind::Human;
+    let out = standing.status == PlayerStatus::Defeated;
 
     let swatch = pos2(rect.left() + 6.0, y);
     theme::paint_diamond(painter, swatch, 6.0, palette::INK_DEEP);
     theme::paint_diamond(painter, swatch, 4.5, theme::team_color(Some(seat.player)));
 
-    painter.text(
+    let name_colour = match (human, out) {
+        (_, true) => palette::PARCHMENT_DIM,
+        (true, false) => palette::GOLD_BRIGHT,
+        (false, false) => palette::PARCHMENT,
+    };
+    let name = painter.text(
         pos2(rect.left() + 20.0, y),
         Align2::LEFT_CENTER,
         &seat.empire,
         FontId::proportional(13.0),
-        if human {
-            palette::GOLD_BRIGHT
-        } else {
-            palette::PARCHMENT
-        },
+        name_colour,
     );
+    if out {
+        // Struck through.
+        painter.line_segment(
+            [
+                pos2(name.left() - 1.0, name.center().y),
+                pos2(name.right() + 1.0, name.center().y),
+            ],
+            Stroke::new(1.0, palette::PARCHMENT_DIM),
+        );
+    }
+    let (note, note_colour) = standing.note(role(seat));
     painter.text(
         pos2(rect.right() - SCORE_COLUMN, y),
         Align2::RIGHT_CENTER,
-        role(seat),
+        note,
         FontId::proportional(11.0),
-        palette::PARCHMENT_DIM,
+        note_colour,
     );
     painter.text(
         pos2(rect.right(), y),
@@ -211,5 +256,20 @@ mod tests {
         assert_eq!(role(&seat), "Ada");
         seat.kind = SeatKind::Computer(AiDifficulty::Hard);
         assert_eq!(role(&seat), "Hard AI");
+    }
+
+    #[test]
+    fn standing_shows_the_fallen_the_victor_and_the_land() {
+        let playing = |land| Standing {
+            status: PlayerStatus::Playing,
+            land,
+        };
+        assert_eq!(playing(None).note("You".into()).0, "You");
+        assert_eq!(playing(Some(347)).note("You".into()).0, "You · 34% land");
+        let out = Standing {
+            status: PlayerStatus::Defeated,
+            land: Some(0),
+        };
+        assert_eq!(out.note("Hard AI".into()).0, "Defeated");
     }
 }

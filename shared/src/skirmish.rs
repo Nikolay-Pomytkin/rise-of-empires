@@ -57,6 +57,58 @@ impl AiDifficulty {
     }
 }
 
+/// How a match is won. Whatever the condition, a player is out once the
+/// capture that beat them has finished assimilating, and the last player
+/// left wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum VictoryCondition {
+    /// Lose your capital (the town center you started with) and you are
+    /// out.
+    #[default]
+    Capital,
+    /// You are out only once you hold no city at all.
+    Conquest,
+    /// The first player to hold [`TERRITORY_WIN_PERMILLE`] of the map's land
+    /// wins outright. Losing every city still puts a player out.
+    Territory,
+}
+
+/// The share of the map's land, in thousandths, that wins a
+/// [`VictoryCondition::Territory`] match.
+pub const TERRITORY_WIN_PERMILLE: u32 = 600;
+
+impl VictoryCondition {
+    pub const ALL: [VictoryCondition; 3] = [
+        VictoryCondition::Capital,
+        VictoryCondition::Conquest,
+        VictoryCondition::Territory,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VictoryCondition::Capital => "Capital",
+            VictoryCondition::Conquest => "Conquest",
+            VictoryCondition::Territory => "Territory",
+        }
+    }
+
+    /// One line for the setup screen.
+    pub fn describe(self) -> &'static str {
+        match self {
+            VictoryCondition::Capital => "Lose your capital and you are out",
+            VictoryCondition::Conquest => "You are out once you hold no city",
+            VictoryCondition::Territory => "Hold 60% of the land to win",
+        }
+    }
+
+    /// Parse a label, ignoring case. For command-line tools.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|victory| victory.label().eq_ignore_ascii_case(text))
+    }
+}
+
 /// Everything besides the seed that decides how a skirmish starts.
 ///
 /// The default is the original skirmish: no computer opponents.
@@ -75,6 +127,9 @@ pub struct SkirmishSetup {
     /// player ids 2 and up, before any computer opponent.
     #[serde(default)]
     pub extra_humans: u8,
+    /// How the match is won.
+    #[serde(default)]
+    pub victory: VictoryCondition,
 }
 
 impl SkirmishSetup {
@@ -84,6 +139,7 @@ impl SkirmishSetup {
             ai_opponents,
             difficulty,
             extra_humans: 0,
+            victory: VictoryCondition::Capital,
         }
     }
 

@@ -52,6 +52,9 @@ pub struct BuildingDef {
     /// Resources the player can store, added to their limit once finished.
     #[serde(default)]
     pub storage: ResourceBundle,
+    /// Taken off every blow it suffers, down to a minimum of 1.
+    #[serde(default)]
+    pub armor: u32,
 }
 
 impl BuildingDef {
