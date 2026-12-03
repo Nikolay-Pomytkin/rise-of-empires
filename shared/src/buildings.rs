@@ -89,6 +89,10 @@ pub struct WorkDef {
     /// keeps inside (scholars at a university).
     #[serde(default = "citizens")]
     pub workers: UnitType,
+    /// Of its resource, given once to its owner when it is finished (up to
+    /// their storage limit): a camp's or a field's first load.
+    #[serde(default)]
+    pub on_completion: u32,
 }
 
 fn citizens() -> UnitType {
