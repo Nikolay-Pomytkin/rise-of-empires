@@ -74,11 +74,12 @@ def M():
 
 
 def dirt_patch(half_x, half_y, seed=0, mat=None):
-    """Trodden ground under a building, its footprint (half sides in tiles)
-    plus a little, fading out raggedly so it blends into the terrain. `seed`
+    """Trodden ground under a building: its footprint (half sides in tiles)
+    and no further, softened just inside its edge. The game runs a ring of
+    road right up to the walls, so the ground beyond is the road's. `seed`
     is kept so callers stay unchanged."""
     m = mat or M()["dirt"]
-    return fading_pad(half_x + 0.25, half_y + 0.25, m, fade=0.75, opacity=0.8)
+    return fading_pad(half_x, half_y, m, fade=0.12, opacity=0.85)
 
 
 def portrait_ground():
