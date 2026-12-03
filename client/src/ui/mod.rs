@@ -6,6 +6,7 @@ mod console;
 mod debug_overlay;
 mod empire_select;
 mod empires_panel;
+mod event_log;
 mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
@@ -53,6 +54,15 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
             .init_resource::<DevConsole>()
+            .init_resource::<event_log::EventLog>()
+            // What happened since the last snapshot, for the event log.
+            .add_systems(
+                Update,
+                event_log::track_events
+                    .after(crate::session::drive_sim)
+                    .after(crate::cities::update_city_names)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
             .init_resource::<MultiplayerScreen>()
@@ -106,6 +116,7 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 (
                     ui_resources_panel,
+                    event_log::ui_event_log,
                     ui_leader_medallion,
                     ui_empires_panel,
                     ui_selection_panel,

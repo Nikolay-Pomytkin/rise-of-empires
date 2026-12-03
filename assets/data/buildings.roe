@@ -52,7 +52,7 @@ BuildingDefs(
             hp: 300,
             footprint: 3,
             sight: 4.0,
-            work: Some((resource: Food, slots: 2, per_minute: 30)),
+            work: Some((resource: Food, slots: 2, per_minute: 30, on_completion: 30)),
             city_only: true,
             per_city: Some(6),
         ),
@@ -65,7 +65,7 @@ BuildingDefs(
             hp: 500,
             footprint: 2,
             sight: 6.0,
-            work: Some((resource: Wood, slots: 9, per_minute: 24, per_node: true)),
+            work: Some((resource: Wood, slots: 9, per_minute: 24, per_node: true, on_completion: 30)),
             placement: NearResource(resource: Wood, count: 1, radius: 6.0),
         ),
         (
@@ -77,7 +77,7 @@ BuildingDefs(
             hp: 700,
             footprint: 2,
             sight: 6.0,
-            work: Some((resource: Stone, slots: 9, per_minute: 18, per_node: true)),
+            work: Some((resource: Stone, slots: 9, per_minute: 18, per_node: true, on_completion: 30)),
             placement: NearResource(resource: Stone, count: 1, radius: 7.0),
         ),
         (

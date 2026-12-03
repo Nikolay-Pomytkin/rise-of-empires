@@ -414,6 +414,7 @@ mod tests {
                 per_minute: 1,
                 per_node: false,
                 workers: crate::commands::UnitType::Citizen,
+                on_completion: 0,
             }),
             placement,
             city_only: false,

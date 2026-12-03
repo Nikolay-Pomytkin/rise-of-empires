@@ -135,8 +135,15 @@ pub fn ui_resources_panel(
                 });
             });
             theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            // Where the panel ends, for the event log under it.
+            let bottom = panel.response.rect.bottom();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(egui::Id::new(PANEL_BOTTOM), bottom));
         });
 }
+
+/// The key the panel's bottom edge is kept under in egui's memory.
+pub const PANEL_BOTTOM: &str = "resources_panel_bottom";
 
 const PANEL_WIDTH: f32 = 172.0;
 

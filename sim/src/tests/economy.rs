@@ -195,6 +195,39 @@ fn citizens_construct_a_farm_then_farm_it() {
 }
 
 #[test]
+fn a_finished_workplace_gives_its_first_load() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(&layout.citizens[..2], BuildingType::Farm, site),
+    )]);
+    step(&mut runtime, 2);
+    set_stock(&mut runtime, ResourceType::Food, 0);
+    let mut ticks = 0;
+    while building_at(&runtime, site).unwrap().construction.is_some() && ticks < 400 {
+        step(&mut runtime, 1);
+        ticks += 1;
+    }
+    let bonus = runtime
+        .building_def(BuildingType::Farm)
+        .unwrap()
+        .work
+        .unwrap()
+        .on_completion;
+    assert_eq!(bonus, 30);
+    // The bonus, and nothing farmed yet: the farmers have only just begun.
+    let food = resources(&runtime).food;
+    assert!((bonus..bonus + 3).contains(&food), "{food}");
+    // Lumber camps and mines give theirs too.
+    for building in [BuildingType::LumberCamp, BuildingType::Mine] {
+        let work = runtime.building_def(building).unwrap().work.unwrap();
+        assert_eq!(work.on_completion, 30, "{building:?}");
+    }
+}
+
+#[test]
 fn work_slots_are_limited() {
     let (mut runtime, layout) = rich_runtime(12345);
     let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
