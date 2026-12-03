@@ -343,7 +343,8 @@ class Citizen:
         hull = Hull(1.36, 0.6, 0.18, rise=(0.05, 0.08), transom=0.42, rake=(0.86, 0.8), deck=(0.1, 0.16), x0=0.06)
         self.hull = hull
         body, foam = hull.build(m, bm, parent=root, rail=m["team"], ribs=(-0.32, -0.16, 0.16, 0.34, 0.5))
-        self.boat = [body, foam]
+        # Everything here is hidden unless rowing, the foam at the bow too.
+        self.boat = [body, foam, hull.bow_foam]
         # Thwarts: the rower's seat amidships and one at the stern.
         for x, z in ((0.0, self.ROW_SEAT - 0.035), (-0.42, 0.13)):
             w = hull.inner_half(x, z) * 2 + 0.01
@@ -3539,7 +3540,8 @@ class Hull:
     def build(self, m, bm, parent=None, strakes=4, rail=None, cap=None, ribs=(), tar=True, foam=True, stem=True, name="hull"):
         """Build the hull under `parent`. `rail` is the rubbing strake's
         material (e.g. team colour), `cap` the gunwale capping's. Returns
-        (hull object, foam object or None)."""
+        (hull object, foam object or None); the dab of foam at the bow is
+        kept in `self.bow_foam`, for a rig that hides its boat."""
         mb = MeshBuilder(name)
         planks = bm["hull"]
         n = 5
@@ -3631,6 +3633,7 @@ class Hull:
         hull = mb.finish(parent=parent)
 
         froth = None
+        self.bow_foam = None
         if foam:
             fb = MeshBuilder(name + "_foam")
             wet = [st for st in self.stations if st[3] < 0.004]
@@ -3643,7 +3646,7 @@ class Hull:
             if len(wet) > 1:
                 self._band(fb, bm["foam"], foam_edge, wet)
             tip = wet[-1][0] if wet else self.x0 + self.length / 2
-            sphere(0.05, (tip + 0.02, 0.0, 0.0), bm["foam"], scale=(1.4, 1.0, 0.18), subdiv=2, parent=parent)
+            self.bow_foam = sphere(0.05, (tip + 0.02, 0.0, 0.0), bm["foam"], scale=(1.4, 1.0, 0.18), subdiv=2, parent=parent)
             froth = fb.finish(parent=parent)
         return hull, froth
 
