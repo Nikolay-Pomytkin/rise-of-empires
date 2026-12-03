@@ -639,6 +639,70 @@ pub fn paint_hud_ornaments(painter: &Painter, rect: Rect) {
 /// `center`: a wheat sheaf, a log, a block of stone, a stack of gold coins,
 /// or an open book.
 pub fn paint_resource_glyph(painter: &Painter, center: Pos2, resource: shared::ResourceType) {
+    paint_resource_glyph_scaled(painter, center, resource, 1.0);
+}
+
+/// Side of a resource glyph at scale 1, in points.
+pub const RESOURCE_GLYPH: f32 = 17.0;
+
+/// A resource's glyph at `scale` times its usual size (about
+/// [`RESOURCE_GLYPH`] across), for prices set in small type.
+pub fn paint_resource_glyph_scaled(
+    painter: &Painter,
+    center: Pos2,
+    resource: shared::ResourceType,
+    scale: f32,
+) {
+    let mut pen = Pen::default();
+    resource_glyph(&mut pen, Pos2::ZERO, resource);
+    let mut shape = Shape::Vec(pen.0);
+    shape.transform(egui::emath::TSTransform::new(center.to_vec2(), scale));
+    painter.add(shape);
+}
+
+/// Shapes drawn with a painter's calls, kept to be moved and scaled as one.
+#[derive(Default)]
+struct Pen(Vec<Shape>);
+
+impl Pen {
+    fn add(&mut self, shape: impl Into<Shape>) {
+        self.0.push(shape.into());
+    }
+    fn circle(&mut self, center: Pos2, radius: f32, fill: Color32, stroke: Stroke) {
+        self.add(egui::epaint::CircleShape {
+            center,
+            radius,
+            fill,
+            stroke,
+        });
+    }
+    fn circle_filled(&mut self, center: Pos2, radius: f32, fill: Color32) {
+        self.add(Shape::circle_filled(center, radius, fill));
+    }
+    fn circle_stroke(&mut self, center: Pos2, radius: f32, stroke: Stroke) {
+        self.add(Shape::circle_stroke(center, radius, stroke));
+    }
+    fn line_segment(&mut self, points: [Pos2; 2], stroke: Stroke) {
+        self.add(Shape::line_segment(points, stroke));
+    }
+    fn rect(
+        &mut self,
+        rect: Rect,
+        corner: f32,
+        fill: Color32,
+        stroke: Stroke,
+        kind: egui::StrokeKind,
+    ) {
+        self.add(egui::epaint::RectShape::new(
+            rect, corner, fill, stroke, kind,
+        ));
+    }
+    fn rect_filled(&mut self, rect: Rect, corner: f32, fill: Color32) {
+        self.add(Shape::rect_filled(rect, corner, fill));
+    }
+}
+
+fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceType) {
     let c = center;
     let outline = Stroke::new(1.0, Color32::from_rgb(40, 30, 22));
     match resource {

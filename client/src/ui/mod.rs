@@ -4,6 +4,7 @@ mod battle;
 mod city_labels;
 mod command_card;
 mod console;
+mod cost;
 mod debug_overlay;
 mod empire_select;
 mod empires_panel;

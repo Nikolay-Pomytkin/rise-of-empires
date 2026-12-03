@@ -132,6 +132,7 @@ Citizens build everything and work in what they build:
 - **Gold and knowledge** pay for later research: the second level of each research line needs knowledge, the third knowledge and gold, and so does the Castle Age.
 - **Storage:** each town center stores 500 each of food, wood and stone and 300 each of gold and knowledge, plus Commerce research. Whatever workers produce past the limit is lost. Refunds are always paid in full.
 - **Resource bar** (top left): each resource's stock, its limit, and what your workers produce per minute. It turns red when full. Hover an icon for its name and details.
+- **Prices** on the command card are written with the resource bar's icons (a sheaf for food, logs for wood, ...) rather than words; an amount you are short of is red, and the tooltip says how much more you need.
 - **Limits** (top right): your population and its cap, and your cities and the city limit. Each turns red when reached; hover for how to raise it.
 - **Empires panel** (bottom right, above the bar): each empire on a band of its colour, with who plays it, its age (I, II, III, ...) and its score; who is out of the match, and in a territory match each empire's share of the land. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier or galley, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
