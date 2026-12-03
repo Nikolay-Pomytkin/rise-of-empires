@@ -8,7 +8,7 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, FontId};
 use std::collections::HashMap;
 
-use shared::{AiDifficulty, GameMap, MapKind, Terrain, MAX_AI_OPPONENTS};
+use shared::{AiDifficulty, Biome, GameMap, MapKind, Terrain, MAX_AI_OPPONENTS};
 
 use super::theme::{self, palette};
 use crate::game_state::{GameSetupData, GameState, SetupState};
@@ -309,7 +309,18 @@ fn preview_texture(
         .clone()
 }
 
-/// One texel per [`PREVIEW_STRIDE`] tiles: grass, a sandy coast, sea.
+/// Preview colours of the sea, a coast and inland in a biome.
+fn preview_colors(biome: Biome) -> [egui::Color32; 3] {
+    let rgb = egui::Color32::from_rgb;
+    match biome {
+        Biome::Temperate => [rgb(26, 52, 84), rgb(196, 178, 124), rgb(104, 140, 70)],
+        Biome::Winter => [rgb(20, 38, 64), rgb(170, 170, 166), rgb(160, 174, 154)],
+        Biome::Desert => [rgb(18, 76, 96), rgb(228, 206, 152), rgb(204, 160, 92)],
+    }
+}
+
+/// One texel per [`PREVIEW_STRIDE`] tiles: grass, a sandy coast, sea, each
+/// in the colours of its biome (snow, dunes, a cold or turquoise sea).
 fn preview_image(map: &GameMap) -> egui::ColorImage {
     let half = map.half();
     let side = (2 * half / PREVIEW_STRIDE + 1) as usize;
@@ -319,8 +330,9 @@ fn preview_image(map: &GameMap) -> egui::ColorImage {
     for row in 0..side {
         for col in 0..side {
             let (x, z) = (at(col), at(row));
+            let [sea, coast, inland] = preview_colors(map.biome(x, z));
             let color = if !land(x, z) {
-                egui::Color32::from_rgb(26, 52, 84)
+                sea
             } else if [
                 (PREVIEW_STRIDE, 0),
                 (-PREVIEW_STRIDE, 0),
@@ -330,9 +342,9 @@ fn preview_image(map: &GameMap) -> egui::ColorImage {
             .iter()
             .any(|(dx, dz)| !land(x + dx, z + dz))
             {
-                egui::Color32::from_rgb(196, 178, 124)
+                coast
             } else {
-                egui::Color32::from_rgb(104, 140, 70)
+                inland
             };
             pixels.push(color);
         }

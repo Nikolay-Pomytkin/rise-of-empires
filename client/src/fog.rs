@@ -575,8 +575,8 @@ mod tests {
 
     #[test]
     fn a_neighbour_s_nearer_claim_is_not_your_land() {
-        // Two town centers 24 tiles apart, each reaching 18: the land
-        // between is split half way, at x = 12.
+        // Two town centers 24 tiles apart, each reaching further than
+        // that: the land between is split half way, at x = 12.
         let claims = [
             shared::Claim::new(1, PlayerId::PLAYER_1, 0.0, 0.0),
             shared::Claim::new(2, PlayerId::PLAYER_2, 24.0, 0.0),
@@ -585,7 +585,7 @@ mod tests {
         assert!((inside(10.0) - 2.0).abs() < 1e-4);
         assert!((inside(14.0) + 2.0).abs() < 1e-4);
         // Away from the other claim, the plain border.
-        assert!((inside(-15.0) - 3.0).abs() < 1e-4);
+        assert!((inside(-15.0) - (shared::BORDER_RADIUS - 15.0)).abs() < 1e-4);
         // The same as the sim's territory, tile by tile.
         let territory = shared::Territory::compute(40, &claims);
         for x in -20..=30 {

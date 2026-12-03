@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
-use shared::{EntityType, GameCommand, GameMap, ResourceType};
+use shared::{Biome, EntityType, GameCommand, GameMap, ResourceType};
 
 use super::hud_bar::BAR_TOP_COLOR;
 use super::theme::{self, palette};
@@ -23,7 +23,7 @@ use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::{grid_to_screen, screen_to_grid, MAP_HALF};
-use crate::render::{border_segments, layer_of, value_noise, DepthField, TerrainLayer};
+use crate::render::{border_segments, layer_of, value_noise, BiomeField, DepthField, TerrainLayer};
 use crate::session::SimSession;
 
 /// Width of the minimap diamond at its normal size, in logical pixels. It
@@ -128,6 +128,8 @@ pub fn ui_minimap(
     mut contexts: EguiContexts,
     // Rebuilt when the map changes (keyed by its digest).
     mut terrain: Local<Option<(u64, egui::TextureHandle)>>,
+    // Rebuilt when the roads change (keyed by their digest).
+    mut roads: Local<Option<(u64, egui::TextureHandle)>>,
     fog: Option<Res<FogOfWar>>,
     state: Res<State<GameState>>,
     selection: Res<SelectionState>,
@@ -156,6 +158,20 @@ pub fn ui_minimap(
         ));
     }
     let texture = terrain.as_ref().map(|(_, handle)| handle.id()).unwrap();
+    let road_texture = session.info.as_ref().and_then(|info| {
+        let network = info.roads();
+        if network.is_empty() {
+            return None;
+        }
+        if roads.as_ref().map(|(digest, _)| *digest) != Some(network.digest()) {
+            let image = road_image(network, info.map().half());
+            *roads = Some((
+                network.digest(),
+                ctx.load_texture("minimap_roads", image, egui::TextureOptions::LINEAR),
+            ));
+        }
+        roads.as_ref().map(|(_, handle)| handle.id())
+    });
 
     let interactive = *state.get() == GameState::InGame;
     // In its section of the bar, its housing's bottom point just above the
@@ -192,6 +208,9 @@ pub fn ui_minimap(
             paint_crest(&painter, d);
             paint_frame(&painter, d);
             paint_map_layer(&painter, d, texture);
+            if let Some(roads) = road_texture {
+                paint_map_layer(&painter, d, roads);
+            }
             if let Some(overlay) = fog_overlay {
                 paint_map_layer(&painter, d, overlay);
             }
@@ -422,44 +441,115 @@ fn paint_view(painter: &egui::Painter, d: Diamond, window: &Window, camera: &Tra
     );
 }
 
+/// Minimap colours for one biome: the land's palette (dark to light), its
+/// coast, and its water from the shallows to the open sea.
+struct BiomeColors {
+    land: [(f32, [f32; 3]); 5],
+    sand: [f32; 3],
+    shallow: [f32; 3],
+    deep: [f32; 3],
+}
+
+fn biome_colors(biome: Biome) -> BiomeColors {
+    match biome {
+        Biome::Temperate => BiomeColors {
+            land: [
+                (0.0, [0.19, 0.33, 0.15]),
+                (0.35, [0.27, 0.45, 0.19]),
+                (0.6, [0.38, 0.56, 0.23]),
+                (0.8, [0.5, 0.62, 0.28]),
+                (1.0, [0.63, 0.66, 0.36]),
+            ],
+            sand: [0.8, 0.71, 0.5],
+            shallow: [0.42, 0.7, 0.74],
+            deep: [0.1, 0.2, 0.36],
+        },
+        // Grass under patchy snow, a grey shore and a cold, dark sea.
+        Biome::Winter => BiomeColors {
+            land: [
+                (0.0, [0.4, 0.47, 0.36]),
+                (0.35, [0.52, 0.58, 0.5]),
+                (0.6, [0.64, 0.69, 0.64]),
+                (0.8, [0.76, 0.8, 0.78]),
+                (1.0, [0.88, 0.9, 0.91]),
+            ],
+            sand: [0.68, 0.68, 0.66],
+            shallow: [0.46, 0.62, 0.7],
+            deep: [0.07, 0.13, 0.25],
+        },
+        // Dunes, a pale shore and a turquoise sea.
+        Biome::Desert => BiomeColors {
+            land: [
+                (0.0, [0.66, 0.48, 0.26]),
+                (0.35, [0.74, 0.56, 0.32]),
+                (0.6, [0.8, 0.63, 0.38]),
+                (0.8, [0.85, 0.7, 0.45]),
+                (1.0, [0.89, 0.76, 0.52]),
+            ],
+            sand: [0.9, 0.81, 0.62],
+            shallow: [0.34, 0.8, 0.78],
+            deep: [0.04, 0.34, 0.46],
+        },
+    }
+}
+
 /// The map at one texel per tile: painted grass, sand along the coasts, and
-/// water that darkens away from land.
+/// water that darkens away from land, each in the colours of its biome and
+/// blending where biomes meet.
 fn terrain_image(map: &GameMap) -> egui::ColorImage {
     let half = map.half();
     let side = (half * 2 + 1) as usize;
-    let stops: [(f32, [f32; 3]); 5] = [
-        (0.0, [0.19, 0.33, 0.15]),
-        (0.35, [0.27, 0.45, 0.19]),
-        (0.6, [0.38, 0.56, 0.23]),
-        (0.8, [0.5, 0.62, 0.28]),
-        (1.0, [0.63, 0.66, 0.36]),
-    ];
-    let shallow = [0.42, 0.7, 0.74];
-    let deep = [0.1, 0.2, 0.36];
+    let colors = Biome::ALL.map(biome_colors);
     let depth = DepthField::new(map);
+    let biomes = BiomeField::new(map);
     let mut pixels = Vec::with_capacity(side * side);
     // Row v is grid z, column u is grid x.
     for row in 0..side {
         for col in 0..side {
             let (x, z) = (col as i32 - half, row as i32 - half);
-            let rgb = match layer_of(map, x, z) {
+            let layer = layer_of(map, x, z);
+            let shade = |c: &BiomeColors| match layer {
                 TerrainLayer::Grass => {
                     let (fx, fz) = (col as f32, row as f32);
                     let v = 0.6 * value_noise(fx / 14.0, fz / 14.0, 1)
                         + 0.4 * value_noise(fx / 5.0, fz / 5.0, 2);
-                    palette_at(&stops, 0.15 + v * 0.65)
+                    palette_at(&c.land, 0.15 + v * 0.65)
                 }
-                TerrainLayer::Sand => [0.8, 0.71, 0.5],
+                TerrainLayer::Sand => c.sand,
                 TerrainLayer::Water => {
                     let t = depth.tile(x, z).sqrt();
-                    [0, 1, 2].map(|i| shallow[i] + (deep[i] - shallow[i]) * t)
+                    [0, 1, 2].map(|i| c.shallow[i] + (c.deep[i] - c.shallow[i]) * t)
                 }
             };
+            let weights = biomes.tile(x, z);
+            let mut rgb = [0.0; 3];
+            for (c, weight) in colors.iter().zip(weights) {
+                if weight > 0.0 {
+                    for (sum, tone) in rgb.iter_mut().zip(shade(c)) {
+                        *sum += tone * weight;
+                    }
+                }
+            }
             pixels.push(Color32::from_rgb(
                 (rgb[0] * 255.0) as u8,
                 (rgb[1] * 255.0) as u8,
                 (rgb[2] * 255.0) as u8,
             ));
+        }
+    }
+    egui::ColorImage::new([side, side], pixels)
+}
+
+/// Roads at one texel per tile, faint over the terrain, and clear
+/// everywhere else. The fog of war is drawn over them.
+fn road_image(roads: &shared::RoadNetwork, half: i32) -> egui::ColorImage {
+    let side = (half * 2 + 1) as usize;
+    let mut pixels = vec![Color32::TRANSPARENT; side * side];
+    let road = Color32::from_rgba_unmultiplied(206, 182, 140, 150);
+    for (x, z) in roads.tiles() {
+        let (col, row) = ((x + half) as usize, (z + half) as usize);
+        if col < side && row < side {
+            pixels[row * side + col] = road;
         }
     }
     egui::ColorImage::new([side, side], pixels)

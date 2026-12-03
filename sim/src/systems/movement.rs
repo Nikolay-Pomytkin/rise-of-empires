@@ -2,7 +2,8 @@
 //!
 //! Handles unit movement with naive steering, keeps units from standing on
 //! top of each other, and spreads groups into a formation.
-//! Paths around buildings and water come from `pathfinding`.
+//! Paths around buildings and water come from `pathfinding`. Land units walk
+//! faster on roads (see `roads`).
 
 use std::collections::BTreeMap;
 use std::f32::consts::FRAC_1_SQRT_2;
@@ -14,6 +15,7 @@ use crate::components::*;
 use crate::systems::pathfinding::{
     cell_centre, cell_of, nearest_free_cell, point_free, Obstacles, Walker,
 };
+use crate::systems::roads::{road_speed_factor, Roads};
 use crate::world::WorldMap;
 use crate::TickScheduler;
 
@@ -57,15 +59,20 @@ type MovementQuery<'w, 's> = Query<
 /// their target.
 ///
 /// Distance per tick comes from the sim tick duration, not render time,
-/// so `SimRuntime::step` advances movement by exactly one fixed tick. A step
-/// into water stops the unit; a step into a building (one that went up after
-/// the path was planned) asks for a new path instead.
+/// so `SimRuntime::step` advances movement by exactly one fixed tick. A land
+/// unit starting the tick on a road goes [`ROAD_SPEED_PERCENT`] as far;
+/// ships sail at their own speed. A step into water stops the unit; a step
+/// into a building (one that went up after the path was planned) asks for a
+/// new path instead.
+///
+/// [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 pub fn movement_system(
     mut commands: Commands,
     mut units: MovementQuery,
     tick: Res<TickScheduler>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
+    roads: Res<Roads>,
 ) {
     let dt = tick.tick_duration;
     const ARRIVAL_THRESHOLD: f32 = 0.1;
@@ -97,7 +104,12 @@ pub fn movement_system(
             continue;
         }
 
-        let speed = unit.move_speed;
+        let speed = match domain {
+            Domain::Sea => unit.move_speed,
+            Domain::Land | Domain::Amphibious => {
+                unit.move_speed * road_speed_factor(&roads, pos.x, pos.z)
+            }
+        };
         let move_distance = speed * dt;
         let arrives = move_distance >= distance;
         let (next_x, next_z) = if arrives {

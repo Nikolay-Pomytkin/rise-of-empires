@@ -438,7 +438,11 @@ fn enemies_inside_borders_wear_down_and_die() {
     let (sx, sz) = layout.start;
     // A player 2 citizen inside player 1's borders, and one outside them.
     let inside = spawn_citizen(&mut runtime, PlayerId::PLAYER_2, (sx + 5.0, sz + 5.0));
-    let outside = spawn_citizen(&mut runtime, PlayerId::PLAYER_2, (sx + 20.0, sz));
+    let outside = spawn_citizen(
+        &mut runtime,
+        PlayerId::PLAYER_2,
+        (sx + BORDER_RADIUS + 3.0, sz),
+    );
     runtime.capture_snapshot();
     let hp = |runtime: &SimRuntime, id: EntityId| {
         snapshot(runtime)
@@ -514,7 +518,11 @@ fn units_trained_by_the_shore_spawn_on_land() {
 }
 
 /// Spawn a citizen for `player` directly, outside the command flow.
-fn spawn_citizen(runtime: &mut SimRuntime, player: PlayerId, (x, z): (f32, f32)) -> EntityId {
+pub(super) fn spawn_citizen(
+    runtime: &mut SimRuntime,
+    player: PlayerId,
+    (x, z): (f32, f32),
+) -> EntityId {
     if runtime.sim_world_mut().get_player(player).is_none() {
         runtime.add_player(player);
     }
@@ -588,8 +596,28 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
             && runtime.territory().owner(x, z) == Some(ME)
     };
     let before = resources(&runtime);
-    let wilds = (sx as i32, sz as i32 + 11);
-    assert!(far(wilds.0, wilds.1), "test site is outside the city");
+    // Dry ground just past the city's edge, inside the national borders.
+    let dry = |x: i32, z: i32| {
+        (-2..=2)
+            .all(|dz| (-2..=2).all(|dx| runtime.map().is_land((x + dx) as f32, (z + dz) as f32)))
+    };
+    let reach = CITY_RADIUS as i32;
+    let wilds = (reach + 1..reach + 6)
+        .flat_map(|r| {
+            [
+                (0, 1),
+                (1, 0),
+                (0, -1),
+                (-1, 0),
+                (1, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+            ]
+            .map(|(dx, dz)| (sx as i32 + dx * r, sz as i32 + dz * r))
+        })
+        .find(|&(x, z)| far(x, z) && dry(x, z))
+        .expect("dry ground between the city and the border");
     let barracks = runtime
         .building_def(BuildingType::Barracks)
         .unwrap()
@@ -668,7 +696,7 @@ fn a_lumber_mill_boosts_only_the_camps_in_its_city() {
         .unwrap()
         .clone();
     // One camp inside the city, one in the borders but outside the city.
-    let (inside, outside) = ((sx - 5, sz + 3), (sx, sz + 11));
+    let (inside, outside) = ((sx - 5, sz + 3), (sx, sz + CITY_RADIUS as i32 + 2));
     assert!(runtime
         .territory()
         .city_at(ME, outside.0 as f32, outside.1 as f32)

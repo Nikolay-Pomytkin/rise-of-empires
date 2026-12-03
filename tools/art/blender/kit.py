@@ -27,6 +27,18 @@ CAM_FWD = CAM_ROT.to_matrix() @ Vector((0.0, 0.0, -1.0))
 # long in the image plane, so image-plane units -> world px is:
 PX_PER_UNIT = (TILE_W / 2.0) / math.cos(math.radians(45.0))
 
+# The sun: tilted this far from straight down (so about 56 degrees above the
+# horizon, late morning) and turned to light the scene from the upper left
+# of the screen. Shadows fall the other way, about two thirds as long as
+# things are tall.
+SUN_TILT = math.radians(34.0)
+SUN_TURN = math.radians(-100.0)
+SUN_ROT = Euler((SUN_TILT, 0.0, SUN_TURN))
+# Where the sunlight travels, and so how far a point's shadow lands from its
+# foot per unit of height, along the ground.
+SUN_DIR = SUN_ROT.to_matrix() @ Vector((0.0, 0.0, -1.0))
+SHADOW_PER_HEIGHT = Vector((SUN_DIR.x / -SUN_DIR.z, SUN_DIR.y / -SUN_DIR.z, 0.0))
+
 
 def reset_scene(size_px=(256, 256)):
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -38,9 +50,16 @@ def reset_scene(size_px=(256, 256)):
     scene.render.image_settings.color_mode = "RGBA"
     scene.render.resolution_percentage = 100
     scene.render.resolution_x, scene.render.resolution_y = size_px
-    scene.view_settings.view_transform = "Standard"
-    scene.view_settings.look = "None"
-    scene.eevee.taa_render_samples = 48
+    # Filmic tone mapping: highlights roll off instead of clipping, as in a
+    # photograph.
+    for transform in ("AgX", "Filmic", "Standard"):
+        try:
+            scene.view_settings.view_transform = transform
+            break
+        except TypeError:
+            continue
+    scene.view_settings.look = "AgX - Medium High Contrast" if scene.view_settings.view_transform == "AgX" else "None"
+    scene.eevee.taa_render_samples = 64
     scene.eevee.use_shadows = True
     # Soft occlusion and bounce light in corners and under eaves, which give
     # small forms depth. Screen-space, so it costs little.
@@ -69,28 +88,30 @@ def _setup_world(scene):
     scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes["Background"]
-    # Cool sky fill so shadow sides read blue-violet, as in painted art.
-    bg.inputs["Color"].default_value = (0.42, 0.48, 0.62, 1.0)
-    bg.inputs["Strength"].default_value = 0.55
+    # Daylight sky: a soft, slightly blue fill from every side.
+    bg.inputs["Color"].default_value = (0.56, 0.64, 0.78, 1.0)
+    bg.inputs["Strength"].default_value = 0.75
 
 
 def _setup_lights(scene):
-    # Warm key light from the upper left of the screen.
+    # The sun, from the upper left of the screen: near-white daylight with a
+    # small disc, so shadows are crisp near their caster and soften away
+    # from it.
     key = bpy.data.lights.new("key", "SUN")
-    key.energy = 3.2
-    key.color = (1.0, 0.9, 0.74)
-    key.angle = math.radians(12.0)
+    key.energy = 4.2
+    key.color = (1.0, 0.95, 0.88)
+    key.angle = math.radians(3.0)
     key_obj = bpy.data.objects.new("key", key)
-    key_obj.rotation_euler = Euler((math.radians(48.0), 0.0, math.radians(-100.0)))
+    key_obj.rotation_euler = SUN_ROT
     scene.collection.objects.link(key_obj)
 
-    # Faint warm bounce from below-right to keep shadows from going black.
+    # Light bounced off the sunlit ground, from below on the sun's side.
     bounce = bpy.data.lights.new("bounce", "SUN")
-    bounce.energy = 0.35
-    bounce.color = (0.95, 0.78, 0.6)
+    bounce.energy = 0.3
+    bounce.color = (0.9, 0.84, 0.72)
     bounce.use_shadow = False
     bounce_obj = bpy.data.objects.new("bounce", bounce)
-    bounce_obj.rotation_euler = Euler((math.radians(110.0), 0.0, math.radians(60.0)))
+    bounce_obj.rotation_euler = Euler((math.radians(150.0), 0.0, SUN_TURN))
     scene.collection.objects.link(bounce_obj)
 
 
@@ -114,6 +135,8 @@ def frame_bounds(scene, lo, hi, supersample, density, pad_px=6):
     corners = [
         Vector((x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])
     ]
+    # Room for the shadows the sun casts on the ground.
+    corners += [Vector((c.x, c.y, 0.0)) + SHADOW_PER_HEIGHT * c.z for c in corners if c.z > 0]
     rs = [c.dot(CAM_RIGHT) for c in corners]
     us = [c.dot(CAM_UP) for c in corners]
     scale = PX_PER_UNIT * density * supersample
@@ -165,7 +188,8 @@ _materials = {}
 
 
 def paint(name, base, shade=None, scale=6.0, roughness=0.85, team=False, metallic=0.0):
-    """Painterly material: base colour broken up by soft noise toward `shade`.
+    """A material: `base` colour varied by soft noise part of the way toward
+    `shade` (weathering, grain, uneven dye), with a fine bump for its surface.
 
     Team materials are painted neutral grey; post-processing tints them
     using the mask pass.
@@ -183,6 +207,9 @@ def paint(name, base, shade=None, scale=6.0, roughness=0.85, team=False, metalli
     if team:
         base, shade = (0.78, 0.78, 0.78), (0.6, 0.6, 0.6)
     shade = shade or tuple(c * 0.7 for c in base)
+    # Real surfaces vary less than painted ones: only part of the way to the
+    # shade tone.
+    shade = tuple(b + (s - b) * 0.55 for b, s in zip(base, shade))
 
     coord = nodes.new("ShaderNodeTexCoord")
     noise = nodes.new("ShaderNodeTexNoise")
@@ -190,10 +217,10 @@ def paint(name, base, shade=None, scale=6.0, roughness=0.85, team=False, metalli
     noise.inputs["Detail"].default_value = 3.0
     noise.inputs["Roughness"].default_value = 0.55
     ramp = nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.interpolation = "EASE"
-    ramp.color_ramp.elements[0].position = 0.35
+    ramp.color_ramp.interpolation = "LINEAR"
+    ramp.color_ramp.elements[0].position = 0.2
     ramp.color_ramp.elements[0].color = (*shade, 1.0)
-    ramp.color_ramp.elements[1].position = 0.7
+    ramp.color_ramp.elements[1].position = 0.85
     ramp.color_ramp.elements[1].color = (*base, 1.0)
     links.new(coord.outputs["Object"], noise.inputs["Vector"])
     links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
@@ -1144,10 +1171,120 @@ def render_to(path):
     bpy.ops.render.render(write_still=True)
 
 
+def fading_pad(half_x, half_y, mat, fade=0.55, opacity=0.85, round_=False, z=0.006, name="pad"):
+    """Ground cover under something (trodden earth under a building, scree
+    round a mountain's foot) that fades out toward its edge, broken up by
+    noise, so it blends into the terrain the game draws instead of ending in
+    a hard line. Square (half sides in tiles) or, with `round_`, an ellipse.
+    It is tagged `pad`: the mask pass marks it, and the shadow pass hides
+    it so the shadow beneath its faded edge can be measured."""
+    pad_mat = mat.copy()
+    pad_mat.name = f"{mat.name}_{name}_{half_x:.2f}_{half_y:.2f}_{int(round_)}"
+    if hasattr(pad_mat, "surface_render_method"):
+        pad_mat.surface_render_method = "DITHERED"
+    nt = pad_mat.node_tree
+    nodes, links = nt.nodes, nt.links
+    bsdf = nodes["Principled BSDF"]
+    coord = nodes.new("ShaderNodeTexCoord")
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(coord.outputs["Object"], split.inputs["Vector"])
+
+    def math(op, a, b=None):
+        node = nodes.new("ShaderNodeMath")
+        node.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                node.inputs[i].default_value = v
+            else:
+                links.new(v, node.inputs[i])
+        return node.outputs[0]
+
+    if round_:
+        # Distance inside the ellipse, in tiles along its shorter axis. The
+        # disc is a unit circle in its own coordinates, scaled to size.
+        x, y = split.outputs["X"], split.outputs["Y"]
+        r = math("SQRT", math("ADD", math("MULTIPLY", x, x), math("MULTIPLY", y, y)))
+        inside = math("MULTIPLY", math("SUBTRACT", 1.0, r), min(half_x, half_y))
+    else:
+        # Distance inside the nearer edge, in tiles.
+        dx = math("SUBTRACT", half_x, math("ABSOLUTE", split.outputs["X"]))
+        dy = math("SUBTRACT", half_y, math("ABSOLUTE", split.outputs["Y"]))
+        inside = math("MINIMUM", dx, dy)
+    ragged = nodes.new("ShaderNodeTexNoise")
+    ragged.inputs["Scale"].default_value = 2.5
+    ragged.inputs["Detail"].default_value = 4.0
+    links.new(coord.outputs["Object"], ragged.inputs["Vector"])
+    # Noise moves the edge in and out by up to half the fade.
+    wobble = math("MULTIPLY", math("SUBTRACT", ragged.outputs["Fac"], 0.5), fade)
+    t = math("DIVIDE", math("ADD", inside, wobble), fade)
+    ramp = nodes.new("ShaderNodeMapRange")
+    ramp.interpolation_type = "SMOOTHSTEP"
+    ramp.inputs["From Min"].default_value = 0.0
+    ramp.inputs["From Max"].default_value = 1.0
+    ramp.inputs["To Max"].default_value = opacity
+    links.new(t, ramp.inputs["Value"])
+    links.new(ramp.outputs["Result"], bsdf.inputs["Alpha"])
+    pad_mat["team"] = 0
+
+    if round_:
+        obj = cylinder(1.0, 0.012, (0, 0, z), pad_mat, verts=48, smooth=False)
+        obj.scale = (half_x, half_y, 1.0)
+    else:
+        obj = box((2.0 * half_x, 2.0 * half_y, 0.012), (0, 0, z), pad_mat, bevel=False)
+    obj.name = name
+    obj["pad"] = 1
+    return obj
+
+
+def shadow_ground(size=40.0):
+    """A white ground plane at Z = 0 to catch shadows, left out of renders
+    until `render_shadow_to` shows it."""
+    mat = bpy.data.materials.get("shadow_ground") or bpy.data.materials.new("shadow_ground")
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.8, 0.8, 0.8, 1.0)
+    bsdf.inputs["Roughness"].default_value = 1.0
+    bpy.ops.mesh.primitive_plane_add(size=size, location=(0, 0, 0))
+    plane = bpy.context.active_object
+    plane.name = "shadow_ground"
+    plane.data.materials.append(mat)
+    plane.hide_render = True
+    return plane
+
+
+def render_shadow_to(path, plane):
+    """Render with the shadow-catching ground showing and the pads hidden,
+    so the ground under a pad's faded edge shows its shadow too. post.py
+    compares the ground's brightness with its unshaded brightness to find
+    the shadow."""
+    pads = [o for o in bpy.context.scene.objects if o.get("pad") and not o.hide_render]
+    for pad in pads:
+        pad.hide_render = True
+    plane.hide_render = False
+    render_to(path)
+    plane.hide_render = True
+    for pad in pads:
+        pad.hide_render = False
+
+
+def has_pads():
+    return any(o.get("pad") and not o.hide_render for o in bpy.context.scene.objects)
+
+
 def render_mask_to(path):
-    """Second pass: team materials white, everything else black, no lighting."""
+    """Second pass: team materials white, pads green (see `fading_pad`),
+    everything else black, no lighting."""
     white = solid_emission("mask_white", (1.0, 1.0, 1.0))
     black = solid_emission("mask_black", (0.0, 0.0, 0.0))
+    green = solid_emission("mask_pad", (0.0, 1.0, 0.0))
+    # Flat colours exactly as they are: tone mapping (AgX) would turn white
+    # into 0.81 and green into a pale green with some red, and the post pass
+    # reads them as weights.
+    scene = bpy.context.scene
+    transform = (scene.view_settings.view_transform, scene.view_settings.look)
+    scene.view_settings.view_transform, scene.view_settings.look = "Standard", "None"
     saved = []
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH":
@@ -1155,7 +1292,8 @@ def render_mask_to(path):
         for slot in obj.material_slots:
             saved.append((slot, slot.material))
             is_team = slot.material is not None and slot.material.get("team", 0) == 1
-            slot.material = white if is_team else black
+            slot.material = white if is_team else (green if obj.get("pad") else black)
     render_to(path)
+    scene.view_settings.view_transform, scene.view_settings.look = transform
     for slot, mat in saved:
         slot.material = mat

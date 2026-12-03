@@ -13,6 +13,7 @@ from kit import (
     crag,
     cylinder,
     empty,
+    fading_pad,
     lumpy,
     paint,
     ring,
@@ -44,7 +45,7 @@ def M():
         "metal": paint("metal", (0.7, 0.72, 0.75), (0.45, 0.47, 0.5), roughness=0.4, metallic=0.6),
         "door": paint("door", (0.22, 0.14, 0.08), (0.14, 0.09, 0.05)),
         "window": paint("window", (0.1, 0.08, 0.07), (0.05, 0.04, 0.04)),
-        "dirt": paint("dirt", (0.55, 0.44, 0.3), (0.42, 0.33, 0.22), scale=7),
+        "dirt": paint("dirt", (0.3, 0.24, 0.16), (0.2, 0.15, 0.1), scale=7),
         "leaf": paint("leaf", (0.36, 0.56, 0.2), (0.16, 0.33, 0.12), scale=5),
         "pine": paint("pine", (0.2, 0.42, 0.24), (0.09, 0.24, 0.13), scale=6),
         "bark": paint("bark", (0.38, 0.26, 0.16), (0.24, 0.16, 0.1), scale=12),
@@ -71,11 +72,11 @@ def M():
 
 
 def dirt_patch(half_x, half_y, seed=0, mat=None):
-    """Low square of trodden ground under a building, exactly its footprint
-    (half sides in tiles), so it sits square on the map's grid. `seed` is
-    kept so callers stay unchanged; the patch is flat and plain."""
+    """Trodden ground under a building, its footprint (half sides in tiles)
+    plus a little, fading out raggedly so it blends into the terrain. `seed`
+    is kept so callers stay unchanged."""
     m = mat or M()["dirt"]
-    return box((2.0 * half_x, 2.0 * half_y, 0.012), (0, 0, 0.006), m)
+    return fading_pad(half_x + 0.25, half_y + 0.25, m, fade=0.75, opacity=0.8)
 
 
 def portrait_ground():
@@ -86,8 +87,12 @@ def portrait_ground():
 # Citizen ----------------------------------------------------------------------
 
 
-class Citizen:
+class ToyCitizen:
     """Rigid-part rig: pose() sets limb rotations per animation frame.
+
+    Built at stocky, storybook proportions; the map's citizens use
+    `Citizen`, the same rig at a real adult's proportions. The scholar's
+    portrait still uses this one.
 
     Parts hang off three kinds of parent so they move with the animation: the
     body (torso, head, hat, belt), the hip pivots (legs and feet) and the
@@ -98,6 +103,10 @@ class Citizen:
 
     HIP_Z = 0.5
     SHOULDER_Z = 0.93
+    # Each shoulder's distance from the middle, and where the hand is on
+    # the arm (from the shoulder).
+    SHOULDER_Y = 0.205
+    HAND = (0.004, 0.0, -0.412)
 
     def __init__(self, culture="european", boat=True):
         m = M()
@@ -300,7 +309,7 @@ class Citizen:
         short = self.culture == "mediterranean"
         self.arms = []
         for side in (-1, 1):
-            p = empty(f"shoulder{side}", (0, 0.205 * side, self.SHOULDER_Z), parent=self.body)
+            p = empty(f"shoulder{side}", (0, self.SHOULDER_Y * side, self.SHOULDER_Z), parent=self.body)
             if short:
                 # Short sleeves over a bare upper arm.
                 cylinder(0.052, 0.13, (0, 0, -0.055), m["team"], parent=p)
@@ -401,7 +410,7 @@ class Citizen:
         `target`, in the root's coordinates."""
         arm = self.arms[0 if side < 0 else 1]
         local = Matrix.Rotation(-self.body.rotation_euler[1], 3, "Y") @ (Vector(target) - Vector(self.body.location))
-        v = (local - Vector((0, 0.205 * side, self.SHOULDER_Z))).normalized()
+        v = (local - Vector((0, self.SHOULDER_Y * side, self.SHOULDER_Z))).normalized()
         arm.rotation_euler = (math.asin(max(-1.0, min(1.0, v.y))), math.atan2(-v.x, -v.z), 0)
 
     def _row(self, t):
@@ -433,8 +442,11 @@ class Citizen:
         s = math.sin(2 * math.pi * t)
         for part in self.tool:
             part.hide_render = anim != "gather"
+        # Hiding an object doesn't hide its children (the wake's foam), so
+        # hide each part's whole tree.
         for part in self.boat:
-            part.hide_render = anim != "row"
+            for obj in (part, *part.children_recursive):
+                obj.hide_render = anim != "row"
         for oar in self.oars:
             oar.hide(anim != "row")
         for leg in self.legs:
@@ -472,7 +484,193 @@ class Citizen:
 
 
 
-class Scholar(Citizen):
+class Citizen(ToyCitizen):
+    """A citizen at a real adult's proportions: about seven and a half heads
+    tall, legs half the height, narrow shoulders and slim limbs. The same
+    rig, parts and clothing as `ToyCitizen`, so every animation carries
+    over."""
+
+    HIP_Z = 0.66
+    SHOULDER_Z = 1.08
+    SHOULDER_Y = 0.16
+    HAND = (0.003, 0.0, -0.51)
+    HEAD = 1.25
+    # The toy's head was at 1.13 with radius 0.115: hats scale to fit.
+    _HAT = 0.088 / 0.115
+
+    def _hz(self, z):
+        """A height on the toy's head and hat, on this head."""
+        return self.HEAD + (z - 1.13) * self._HAT
+
+    def _torso(self, m):
+        b, culture, trim = self.body, self.culture, self.trim
+        team = m["team"]
+        cylinder(0.142, 0.16, (0, 0, 0.67), team, verts=20, radius_top=0.12, parent=b)  # skirt below the belt
+        cylinder(0.122, 0.34, (0, 0, 0.91), team, verts=20, radius_top=0.112, parent=b)  # tunic
+        sphere(0.118, (0, 0, 1.055), team, scale=(0.82, 1.42, 0.42), parent=b)  # shoulders
+        cylinder(0.034, 0.08, (0, 0, 1.14), m["skin"], verts=12, parent=b)  # neck
+        ring(0.046, 0.014, (0, 0, 1.115), trim, parent=b)  # collar
+        hem_z, hem_r = 0.595, 0.142
+        if culture == "mediterranean":
+            cylinder(0.158, 0.13, (0, 0, 0.555), team, verts=20, radius_top=0.14, parent=b)
+            hem_z, hem_r = 0.495, 0.158
+        for i in range(10):
+            a = (i + 0.5) * 2.0 * math.pi / 10
+            r = hem_r - 0.01
+            cylinder(0.012, 0.14, (r * math.cos(a), r * math.sin(a), hem_z + 0.07), team, verts=8, radius_top=0.003, rot=(0, -0.2, a), parent=b)
+        ring(hem_r, 0.011, (0, 0, hem_z + 0.006), trim, parent=b)
+        if culture == "asian":
+            box((0.012, 0.036, 0.24), (0.108, 0.008, 0.97), trim, rot=(-0.4, 0, 0), parent=b)  # lapel
+            cylinder(0.126, 0.065, (0, 0, 0.8), trim, verts=20, parent=b)  # sash
+            sphere(0.024, (0.05, 0.12, 0.8), trim, scale=(1.0, 0.7, 0.8), parent=b)
+            box((0.022, 0.014, 0.09), (0.05, 0.13, 0.75), trim, rot=(0.15, 0, 0), parent=b)
+            gourd = paint("cit_gourd", (0.78, 0.6, 0.3), (0.56, 0.4, 0.18), scale=6)
+            sphere(0.03, (-0.045, -0.135, 0.72), gourd, parent=b)
+            sphere(0.022, (-0.045, -0.135, 0.765), gourd, parent=b)
+        else:
+            cylinder(0.126, 0.04, (0, 0, 0.8), m["leather"], verts=20, parent=b)  # belt
+            box((0.012, 0.05, 0.044), (0.126, 0.0, 0.8), m["gold"], parent=b)  # buckle
+            box((0.014, 0.024, 0.022), (0.128, 0.0, 0.8), m["leather"], parent=b)
+            box((0.058, 0.036, 0.066), (0.035, -0.135, 0.755), m["leather"], parent=b)  # pouch
+            box((0.062, 0.04, 0.026), (0.035, -0.137, 0.782), m["door"], parent=b)
+        if culture == "european":
+            cylinder(0.045, 0.016, (0.1, 0.0, 1.09), m["sack"], verts=3, rot=(0, math.pi / 2, 0), parent=b)  # undershirt
+            for side in (-1, 1):
+                box((0.014, 0.013, 0.08), (0.104, 0.02 * side, 1.075), trim, rot=(-0.5 * side, 0, 0), parent=b)
+            box((0.026, 0.018, 0.11), (0.02, 0.135, 0.73), m["door"], rot=(-0.12, 0, 0), parent=b)  # knife
+            cylinder(0.01, 0.045, (0.02, 0.134, 0.81), m["wood"], verts=6, parent=b)
+        elif culture == "mediterranean":
+            cloak = m["sack"]
+            sphere(0.12, (-0.058, 0, 1.0), cloak, scale=(0.5, 1.3, 0.95), parent=b)
+            sphere(0.105, (-0.08, 0, 0.86), cloak, scale=(0.38, 1.15, 1.05), parent=b)
+            sphere(0.02, (0.075, 0.095, 1.075), m["gold"], parent=b)  # brooch
+
+    def _head(self, m):
+        b, culture, hair = self.body, self.culture, self.hair
+        skin = m["skin"]
+        h = self.HEAD
+        eye = paint("cit_eye", (0.09, 0.07, 0.06), (0.04, 0.03, 0.03), roughness=0.4)
+        lip = paint("cit_lip", (0.6, 0.36, 0.3), (0.5, 0.28, 0.23), scale=3)
+        brow = paint("cit_brow", (0.12, 0.1, 0.1), (0.06, 0.05, 0.05)) if culture == "asian" else paint(
+            "cit_brow", (0.26, 0.16, 0.1), (0.17, 0.1, 0.06)
+        )
+        sphere(0.088, (0.0, 0, h), skin, scale=(0.96, 0.86, 1.12), parent=b)  # skull and face
+        sphere(0.05, (0.03, 0, h - 0.06), skin, scale=(1.0, 1.2, 0.8), parent=b)  # jaw
+        sphere(0.016, (0.086, 0, h - 0.008), skin, scale=(1.1, 0.8, 1.4), parent=b)  # nose
+        for side in (-1, 1):
+            sphere(0.018, (-0.004, 0.077 * side, h - 0.004), skin, scale=(0.6, 0.5, 1.0), parent=b)  # ear
+            sphere(0.0115, (0.074, 0.03 * side, h + 0.012), eye, scale=(0.7, 1.0, 1.0), parent=b)
+            brow_obj = sphere(0.016, (0.077, 0.032 * side, h + 0.034), brow, scale=(0.35, 1.0, 0.32), parent=b)
+            brow_obj.rotation_euler = (-0.2 * side, 0, 0)
+        box((0.01, 0.03, 0.008), (0.078, 0.0, h - 0.045), lip, parent=b)  # mouth
+        cap = sphere(0.092, (-0.014, 0, h + 0.03), hair, scale=(1.0, 0.92, 0.74), parent=b)
+        cap.rotation_euler = (0, -0.42, 0)
+        sphere(0.064, (-0.045, 0, h - 0.025), hair, scale=(0.85, 1.12, 1.0), parent=b)  # nape
+        self._hat(m)
+
+    def _hat(self, m):
+        b, culture, hair = self.body, self.culture, self.hair
+        straw = m["straw"]
+        H, R = self._hz, (lambda r: r * self._HAT)
+        if culture == "mediterranean":
+            ring(R(0.118), R(0.014), (0, 0, H(1.18)), m["team"], parent=b)
+            for i in range(9):
+                a = math.pi * (0.2 + 1.6 * i / 8)
+                sphere(R(0.032), (R(-0.02 + 0.1 * math.cos(a)), R(0.1 * math.sin(a)), H(1.205)), hair, subdiv=1, parent=b)
+            for i in range(5):
+                a = math.pi * (0.7 + 0.6 * i / 4)
+                sphere(R(0.03), (R(-0.02 + 0.1 * math.cos(a)), R(0.1 * math.sin(a)), H(1.12)), hair, subdiv=1, parent=b)
+            sphere(R(0.07), (R(-0.02), 0, H(1.24)), hair, scale=(1.1, 1.1, 0.55), subdiv=2, parent=b)
+        elif culture == "asian":
+            dark_straw = paint("cit_straw_dark", (0.62, 0.48, 0.24), (0.44, 0.32, 0.14), scale=14)
+            cylinder(R(0.27), R(0.13), (0, 0, H(1.27)), straw, verts=24, radius_top=R(0.02), parent=b)
+            cylinder(R(0.2), R(0.02), (0, 0, H(1.245)), m["team"], verts=24, radius_top=R(0.19), parent=b)
+            ring(R(0.268), R(0.009), (0, 0, H(1.207)), dark_straw, segments=32, parent=b)
+            for i in range(12):
+                a = i * 2.0 * math.pi / 12
+                cylinder(R(0.006), R(0.27), (R(0.148 * math.cos(a)), R(0.148 * math.sin(a)), H(1.273)), dark_straw, verts=5, rot=(0, -math.radians(62.5), a), parent=b)
+            sphere(R(0.024), (0, 0, H(1.335)), dark_straw, parent=b)
+        else:
+            cylinder(R(0.2), R(0.025), (0, 0, H(1.215)), straw, verts=24, parent=b)  # brim
+            ring(R(0.198), R(0.012), (0, 0, H(1.222)), straw, segments=32, parent=b)
+            cylinder(R(0.11), R(0.09), (0, 0, H(1.27)), straw, verts=20, radius_top=R(0.07), parent=b)
+            sphere(R(0.074), (0, 0, H(1.31)), straw, scale=(1.0, 1.0, 0.35), parent=b)
+            cylinder(R(0.112), R(0.025), (0, 0, H(1.24)), m["team"], verts=20, parent=b)  # band
+            feather = paint("cit_feather", (0.7, 0.36, 0.2), (0.48, 0.22, 0.12), scale=10)
+            plume = sphere(R(0.064), (R(-0.05), R(0.1), H(1.29)), feather, scale=(0.12, 0.22, 1.0), parent=b)
+            plume.rotation_euler = (0.5, -0.5, 0)
+
+    def _legs(self, m):
+        culture, trim = self.culture, self.trim
+        self.legs = []
+        skin = m["skin"]
+        for side in (-1, 1):
+            p = empty(f"hip{side}", (0, 0.062 * side, self.HIP_Z), parent=self.root)
+            if culture == "mediterranean":
+                cylinder(0.044, 0.31, (0, 0, -0.155), skin, verts=12, radius_top=0.054, parent=p)  # thigh
+                cylinder(0.032, 0.3, (0, 0, -0.46), skin, verts=12, radius_top=0.042, parent=p)  # calf
+                box((0.15, 0.064, 0.018), (0.03, 0, -0.651), m["leather"], parent=p)  # sole
+                box((0.1, 0.05, 0.036), (0.025, 0, -0.626), skin, parent=p)  # foot
+                sphere(0.026, (0.078, 0, -0.628), skin, scale=(1.0, 1.0, 0.65), parent=p)
+                box((0.016, 0.056, 0.022), (0.06, 0, -0.622), m["leather"], parent=p)
+                for z in (-0.59, -0.54, -0.49):
+                    ring(0.035 + 0.006 * (z + 0.62) / 0.13, 0.008, (0, 0, z), m["leather"], parent=p)
+            elif culture == "asian":
+                cylinder(0.048, 0.31, (0, 0, -0.155), m["indigo"], verts=12, radius_top=0.056, parent=p)
+                cylinder(0.038, 0.3, (0, 0, -0.46), m["indigo"], verts=12, radius_top=0.046, parent=p)
+                cylinder(0.044, 0.17, (0, 0, -0.52), m["paper"], verts=12, radius_top=0.046, parent=p)  # shin wrap
+                for z in (-0.46, -0.58):
+                    ring(0.045, 0.007, (0, 0, z), trim, parent=p)
+                box((0.11, 0.054, 0.04), (0.025, 0, -0.625), trim, parent=p)  # sock
+                sphere(0.028, (0.075, 0, -0.63), trim, scale=(1.0, 1.0, 0.7), parent=p)
+                box((0.15, 0.064, 0.018), (0.03, 0, -0.651), m["straw"], parent=p)  # sandal
+            else:
+                cylinder(0.048, 0.31, (0, 0, -0.155), m["trousers"], verts=12, radius_top=0.056, parent=p)
+                cylinder(0.037, 0.2, (0, 0, -0.4), m["trousers"], verts=12, radius_top=0.046, parent=p)
+                boot = m["leather"]
+                cylinder(0.042, 0.17, (0, 0, -0.55), boot, verts=12, radius_top=0.046, parent=p)
+                ring(0.046, 0.012, (0, 0, -0.47), m["door"], parent=p)  # cuff
+                box((0.12, 0.058, 0.05), (0.03, 0, -0.625), boot, parent=p)
+                sphere(0.031, (0.082, 0, -0.628), boot, scale=(1.1, 1.0, 0.75), parent=p)  # toe
+                box((0.148, 0.064, 0.016), (0.035, 0, -0.652), m["door"], parent=p)  # sole
+            self.legs.append(p)
+
+    def _arms(self, m):
+        trim, skin = self.trim, m["skin"]
+        short = self.culture == "mediterranean"
+        self.arms = []
+        for side in (-1, 1):
+            p = empty(f"shoulder{side}", (0, self.SHOULDER_Y * side, self.SHOULDER_Z), parent=self.body)
+            if short:
+                cylinder(0.04, 0.12, (0, 0, -0.05), m["team"], verts=12, parent=p)
+                ring(0.039, 0.01, (0, 0, -0.108), trim, parent=p)
+                cylinder(0.031, 0.15, (0, 0, -0.18), skin, verts=12, radius_top=0.034, parent=p)
+            else:
+                cylinder(0.034, 0.26, (0, 0, -0.125), m["team"], verts=12, radius_top=0.04, parent=p)  # sleeve
+                ring(0.035, 0.011, (0, 0, -0.248), trim, parent=p)  # cuff
+            cylinder(0.026, 0.23, (0, 0, -0.365), skin, verts=12, radius_top=0.031, parent=p)  # forearm
+            sphere(0.032, (0.003, 0, -0.505), skin, scale=(0.75, 0.55, 1.3), parent=p)  # hand
+            sphere(0.013, (0.024, -0.01 * side, -0.488), skin, scale=(1.0, 1.0, 1.3), parent=p)  # thumb
+            self.arms.append(p)
+
+    def _tool(self, m):
+        # The toy's axe, held in the hand where this arm's hand is.
+        hand = self.arms[0]
+        steel = paint("cit_steel", (0.62, 0.64, 0.68), (0.4, 0.42, 0.46), roughness=0.4, metallic=0.6)
+        edge = paint("cit_edge", (0.92, 0.94, 0.96), (0.74, 0.77, 0.8), roughness=0.3, metallic=0.5)
+        d = self.HAND[2] - ToyCitizen.HAND[2]
+        self.tool = [
+            cylinder(0.015, 0.56, (0.0, 0.0, -0.6 + d), m["wood"], verts=8, parent=hand),
+            cylinder(0.019, 0.06, (0.0, 0.0, -0.48 + d), m["leather"], verts=8, parent=hand),
+            sphere(0.021, (0.0, 0.0, -0.318 + d), m["wood"], subdiv=1, parent=hand),
+            box((0.05, 0.036, 0.07), (0.0, 0.0, -0.82 + d), steel, parent=hand),
+            box((0.03, 0.03, 0.044), (-0.038, 0.0, -0.82 + d), steel, parent=hand),
+            box((0.07, 0.018, 0.09), (0.06, 0.0, -0.82 + d), steel, parent=hand),
+            box((0.014, 0.014, 0.14), (0.098, 0.0, -0.82 + d), edge, parent=hand),
+        ]
+
+
+class Scholar(ToyCitizen):
     """A scholar in a long robe, on the citizen's rig: grey or black beard,
     culture headwear, and a book (European) or a scroll (Mediterranean,
     Asian) that they read when idle and carry when walking. The team colour
@@ -3584,8 +3782,9 @@ class Hull:
             if len(wet) > 1:
                 self._band(fb, bm["foam"], foam_edge, wet)
             tip = wet[-1][0] if wet else self.x0 + self.length / 2
-            sphere(0.05, (tip + 0.02, 0.0, 0.0), bm["foam"], scale=(1.4, 1.0, 0.18), subdiv=2, parent=parent)
             froth = fb.finish(parent=parent)
+            # The bow wave hangs off the foam, so hiding the foam hides it.
+            sphere(0.05, (tip + 0.02, 0.0, 0.0), bm["foam"], scale=(1.4, 1.0, 0.18), subdiv=2, parent=froth)
         return hull, froth
 
 
@@ -3916,7 +4115,7 @@ class FishingBoat:
         """World-to-boat position of a hand of the fisherman."""
         bpy.context.view_layer.update()
         arm = self.man.arms[0 if side < 0 else 1]
-        world = arm.matrix_world @ Vector((0.004, 0, -0.412))
+        world = arm.matrix_world @ Vector(self.man.HAND)
         return self.root.matrix_world.inverted() @ world
 
     def _seated(self, t, sheet=True):
