@@ -517,8 +517,10 @@ impl Plugin for SessionPlugin {
             .add_systems(
                 Update,
                 drive_sim.after(crate::input::handle_pointer).run_if(
-                    in_state(GameState::InGame)
-                        .or(in_state(GameState::Paused).and(crate::net::in_remote_match)),
+                    // The session is not `Send`, so a run condition must not
+                    // read it: conditions are checked off the main thread.
+                    // `drive_sim` decides for itself what a pause means.
+                    in_state(GameState::InGame).or(in_state(GameState::Paused)),
                 ),
             );
     }
@@ -562,8 +564,16 @@ pub fn begin_match(
 /// Spend accumulated frame time on whole sim ticks. Rendering never calls
 /// `step`. In a multiplayer match there is no sim to step: the picture just
 /// moves towards the last snapshot the server sent.
-pub fn drive_sim(time: Res<Time>, mut session: NonSendMut<SimSession>) {
+pub fn drive_sim(
+    time: Res<Time>,
+    state: Res<State<GameState>>,
+    mut session: NonSendMut<SimSession>,
+) {
     if !session.started {
+        return;
+    }
+    // A local match stops while the menu is open; one a server runs goes on.
+    if *state.get() == GameState::Paused && !session.remote {
         return;
     }
     let step = 1.0 / session.tick_rate as f32;
