@@ -64,7 +64,7 @@ codegen-units = 1    # Better optimization
 strip = true         # Strip debug symbols
 panic = "abort"      # Smaller panic handling
 
-# Desktop releases (Windows, macOS): optimized for speed rather than size.
+# Desktop releases (Windows, macOS, Linux): optimized for speed rather than size.
 # Built by .github/workflows/release.yml with `--profile native-release`.
 [profile.native-release]
 inherits = "release"

@@ -6,8 +6,9 @@
 #   scripts/release.sh tag          On an up-to-date main, tag the current
 #                                   version (v0.2.0). Pushing the tag runs
 #                                   .github/workflows/release.yml, which builds
-#                                   the Windows and macOS apps and publishes
-#                                   the GitHub Release the website links to.
+#                                   the Windows, macOS and Linux apps and
+#                                   publishes the GitHub Release the website
+#                                   links to.
 #
 # Versions follow semver: bump the minor version for new features, the patch
 # version for fixes.
@@ -56,7 +57,7 @@ case "${1:-}" in
     echo "Tagged $tag. Publish it with: git push origin $tag"
     ;;
   *)
-    sed -n '2,15p' "$0" >&2
+    sed -n '2,14p' "$0" >&2
     exit 1
     ;;
 esac
