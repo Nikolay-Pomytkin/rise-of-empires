@@ -3,12 +3,19 @@
 #
 #   scripts/release.sh bump 0.2.0   Set the workspace version (and Cargo.lock).
 #                                   Commit it on a branch and merge it as usual.
-#   scripts/release.sh tag          On an up-to-date main, tag the current
-#                                   version (v0.2.0). Pushing the tag runs
-#                                   .github/workflows/release.yml, which builds
-#                                   the Windows, macOS and Linux apps and
-#                                   publishes the GitHub Release the website
-#                                   links to.
+#                                   When the new version reaches main,
+#                                   .github/workflows/release.yml builds the
+#                                   Windows, macOS and Linux apps, tags the
+#                                   commit (v0.2.0) and publishes the GitHub
+#                                   Release the website links to.
+#   scripts/release.sh tag          Release by hand instead: on an up-to-date
+#                                   main, tag the current version. Pushing the
+#                                   tag runs the same workflow. For a version
+#                                   that reached main without a bump (the
+#                                   first one), or after a failed release.
+#   scripts/release.sh plan         What the workflow should do for the push
+#                                   or manual run it was started by (see
+#                                   `plan` below). The workflow calls this.
 #
 # Versions follow semver: bump the minor version for new features, the patch
 # version for fixes.
@@ -16,8 +23,130 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# The workspace version in a Cargo.toml read from standard input: its first
+# `version = "..."` line, which is [workspace.package]'s.
+version_in() {
+  sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1
+}
+
 current_version() {
-  sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1
+  version_in < Cargo.toml
+}
+
+# Whether version $1 is later than $2. Versions that aren't plain
+# major.minor.patch are later whenever they differ.
+later() {
+  local plain='^[0-9]+\.[0-9]+\.[0-9]+$'
+  if ! [[ $1 =~ $plain && $2 =~ $plain ]]; then
+    [ "$1" != "$2" ]
+    return
+  fi
+  local -a a b
+  IFS=. read -r -a a <<< "$1"
+  IFS=. read -r -a b <<< "$2"
+  local i
+  for i in 0 1 2; do
+    if ((10#${a[i]} > 10#${b[i]})); then return 0; fi
+    if ((10#${a[i]} < 10#${b[i]})); then return 1; fi
+  done
+  return 1
+}
+
+# Decide what a run of the release workflow does, from what started it:
+#
+#   a pushed tag      build and publish; the tag must be the version's
+#                     (v0.2.0 for 0.2.0)
+#   a push to main    build and publish if the push raised the version and
+#                     that version has no tag yet; otherwise nothing
+#   a manual run      build only, to try the packages; with "publish" ticked,
+#                     publish too, from main and only a version that has no
+#                     tag yet
+#
+# Reads GITHUB_EVENT_NAME, GITHUB_REF_TYPE and GITHUB_REF_NAME, as Actions sets
+# them, RELEASE_BEFORE (the commit main was at before a push) and
+# RELEASE_PUBLISH (the manual run's "publish": true or false). Prints
+# version, tag, build and publish as `name=value` lines, and appends them to
+# $GITHUB_OUTPUT when that is set. The remote is `origin` unless
+# RELEASE_REMOTE names another.
+plan() {
+  local event=${GITHUB_EVENT_NAME:-} ref_type=${GITHUB_REF_TYPE:-} ref=${GITHUB_REF_NAME:-}
+  local remote=${RELEASE_REMOTE:-origin}
+  local version tag build=false publish=false
+  version=$(current_version)
+  tag="v$version"
+  if [ -z "$version" ]; then
+    echo "::error::No version found in Cargo.toml."
+    exit 1
+  fi
+
+  # Whether the version's tag is on the remote. Failing to find out is an
+  # error, not a "no": a "no" publishes.
+  tagged() {
+    local found
+    if ! found=$(git ls-remote --tags "$remote" "refs/tags/$tag"); then
+      echo "::error::Could not ask $remote whether $tag exists."
+      exit 1
+    fi
+    [ -n "$found" ]
+  }
+
+  if [ "$event" = push ] && [ "$ref_type" = tag ]; then
+    if [ "$ref" != "$tag" ]; then
+      echo "::error::Tag $ref does not match the Cargo.toml version ($version). Run scripts/release.sh bump first."
+      exit 1
+    fi
+    build=true
+    publish=true
+    echo "Tag $tag was pushed: building and publishing it."
+  elif [ "$event" = push ]; then
+    local before=${RELEASE_BEFORE:-} old=""
+    # The version before the push. A new branch has no "before" (all zeros),
+    # and a commit that was force-pushed away can't be fetched: neither
+    # counts as a bump.
+    if [[ $before =~ ^[0-9a-f]{40}$ && ! $before =~ ^0+$ ]]; then
+      git cat-file -e "$before^{commit}" 2>/dev/null \
+        || git fetch --quiet --depth=1 "$remote" "$before" 2>/dev/null \
+        || true
+      old=$(git show "$before:Cargo.toml" 2>/dev/null | version_in || true)
+    fi
+    if [ -z "$old" ]; then
+      echo "::notice::Could not read the version before this push; not releasing."
+    elif [ "$old" = "$version" ]; then
+      echo "Cargo.toml changed but the version is still $version: nothing to release."
+    elif ! later "$version" "$old"; then
+      # A bump taken back, say: the earlier version is not released for it.
+      echo "::notice::The version went back from $old to $version; not releasing."
+    elif tagged; then
+      echo "::notice::The version changed from $old to $version, but $tag exists already; not releasing."
+    else
+      build=true
+      publish=true
+      echo "The version changed from $old to $version: building and publishing $tag."
+    fi
+  elif [ "${RELEASE_PUBLISH:-false}" = true ]; then
+    if [ "$ref_type" != branch ] || [ "$ref" != main ]; then
+      echo "::error::Releases are published from main, not from $ref."
+      exit 1
+    fi
+    if tagged; then
+      echo "::error::$tag exists already. Bump the version to release again (scripts/release.sh bump)."
+      exit 1
+    fi
+    build=true
+    publish=true
+    echo "Asked to publish: building and publishing $tag."
+  else
+    build=true
+    echo "A trial run: building the packages for $version without publishing."
+  fi
+
+  local line
+  for line in "version=$version" "tag=$tag" "build=$build" "publish=$publish"; do
+    echo "$line"
+    if [ -n "${GITHUB_OUTPUT:-}" ]; then
+      echo "$line" >> "$GITHUB_OUTPUT"
+    fi
+  done
 }
 
 case "${1:-}" in
@@ -31,7 +160,7 @@ case "${1:-}" in
     # Only the first match: the [workspace.package] version.
     perl -0pi -e "s/^version = \"\Q$old\E\"/version = \"$new\"/m" Cargo.toml
     cargo update --workspace --quiet
-    echo "Version $old -> $new. Commit Cargo.toml and Cargo.lock, merge, then run: $0 tag"
+    echo "Version $old -> $new. Commit Cargo.toml and Cargo.lock and merge: reaching main releases v$new."
     ;;
   tag)
     version=$(current_version)
@@ -56,8 +185,12 @@ case "${1:-}" in
     git tag -a "$tag" -m "Rise of Empires $tag"
     echo "Tagged $tag. Publish it with: git push origin $tag"
     ;;
+  plan)
+    plan
+    ;;
   *)
-    sed -n '2,14p' "$0" >&2
+    # The comment at the top of this file.
+    awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0" >&2
     exit 1
     ;;
 esac

@@ -45,6 +45,10 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # What the release workflow does for a bump, a tag or a manual run.
+      - name: Test the release script
+        run: bash scripts/test-release.sh
+
       - name: Test workspace
         run: cargo test --workspace
 
