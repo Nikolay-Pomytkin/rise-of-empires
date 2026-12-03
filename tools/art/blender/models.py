@@ -3749,6 +3749,177 @@ def stable_asian():
     _pine(m, 1.45, 0.5, seed=43)
 
 
+def _siege_engine(kind, x, y, rot, s=0.85, built=True):
+    """A siege engine standing in a yard, wound back and loaded; or, not
+    `built`, only its frame and wheels, on the stocks."""
+    import siege
+
+    rig = {"catapult": siege.Catapult, "trebuchet": siege.Trebuchet}[kind]()
+    rig.root.location = (x, y, 0.0)
+    rig.root.rotation_euler = (0, 0, rot)
+    rig.root.scale = (s, s, s)
+    rig.pose("idle", 0.0)
+    if not built:
+        for part in (rig.arm, rig.stone, rig.rope, rig.pennant):
+            for o in (part, *part.children_recursive):
+                o.hide_render = True
+        if kind == "trebuchet":
+            for part in (rig.sling, rig.pouch):
+                for o in (part, *part.children_recursive):
+                    o.hide_render = True
+    return rig
+
+
+def _stone_pile(m, x, y, n=10, r=0.07, seed=0):
+    """Round stones for the engines, heaped in a low pyramid."""
+    rng = random.Random(seed)
+    k = 0
+    for level, (count, spread) in enumerate(((5, 0.16), (3, 0.09), (1, 0.0))):
+        for i in range(count):
+            if k >= n:
+                return
+            a = 2 * math.pi * i / max(count, 1) + rng.uniform(-0.3, 0.3)
+            rr = r * rng.uniform(0.85, 1.1)
+            sphere(rr, (x + spread * math.cos(a), y + spread * math.sin(a), rr * 0.85 + level * r * 1.35), m["rock"], subdiv=2)
+            k += 1
+
+
+def _crane(m, x, y, h=1.7, reach=0.6, rot=0.0, load="beam"):
+    """A timber crane: a braced mast, a jib leaning out, and a rope with a
+    beam (or a stone) hanging from it."""
+    root = _root(x, y, 0.0, rot)
+    box((0.09, 0.09, h), (0, 0, h / 2), m["timber"], parent=root)
+    for a in (0.0, 2.1, 4.2):
+        stretch(rod(0.025, m["timber"], parent=root), (0.32 * math.cos(a), 0.32 * math.sin(a), 0.0), (0, 0, h * 0.45))
+    tip = (reach, 0.0, h + 0.12)
+    stretch(rod(0.035, m["wood"], parent=root), (0, 0, h * 0.62), tip)
+    stretch(rod(0.012, m["rope"], parent=root), (0, 0, h), tip)
+    cylinder(0.05, 0.08, (0, 0, h * 0.62), m["wood"], verts=10, rot=(math.pi / 2, 0, 0), parent=root)  # the windlass
+    hang = h * 0.45
+    stretch(rod(0.008, m["rope"], parent=root), tip, (reach, 0, hang + 0.05))
+    if load == "beam":
+        box((0.62, 0.09, 0.09), (reach, 0, hang), m["timber"], rot=(0, 0, 0.5), parent=root)
+    else:
+        sphere(0.09, (reach, 0, hang - 0.05), m["rock"], subdiv=2, parent=root)
+    return root
+
+
+def siege_factory():
+    """A siege workshop: a long timber shed open along its front under a
+    tiled roof, a catapult on the stocks inside; in the yard a finished
+    catapult, a heap of stones for it, logs and sawn planks, a sawhorse,
+    a crane swinging a beam, and the colours."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=51)
+    x0, x1, y0, y1 = -1.35, 0.7, 0.3, 1.32
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    H = 0.92
+    box((x1 - x0 + 0.06, y1 - y0 + 0.06, 0.08), (cx, cy, 0.04), tint(m["stone"], 0.72))
+    # Planked back and end walls; the front open between its posts.
+    box((x1 - x0, 0.06, H - 0.08), (cx, y1 - 0.03, (0.08 + H) / 2), m["wood"])
+    box((0.06, y1 - y0, H - 0.08), (x1 - 0.03, cy, (0.08 + H) / 2), m["wood"])
+    left = Wall("-x", x0)
+    box((0.06, y1 - y0, H - 0.08), (x0 + 0.03, cy, (0.08 + H) / 2), m["wood"])
+    n = int((y1 - y0) / 0.09)
+    for k in range(n + 1):
+        left.box(y0 + (y1 - y0) * k / n, (0.08 + H) / 2, 0.02, H - 0.08, 0.01, m["timber"], bevel=False)
+    front = Wall("-y", y0)
+    for u in (x0 + 0.04, -0.68, 0.0, x1 - 0.04):
+        front.box(u, (0.08 + H) / 2, 0.08, H - 0.08, 0.08, m["timber"])
+    front.box(cx, H - 0.05, x1 - x0, 0.1, 0.08, m["timber"])  # the beam over the opening
+    for u in (-0.68, 0.0):
+        for s in (-1, 1):
+            front.box(u + s * 0.12, H - 0.16, 0.05, 0.24, 0.05, m["timber"], tilt=s * 0.7)  # knee braces
+    tiled_gable(x1 - x0, y1 - y0, 0.5, (cx, cy, H), m["roof_tile"], overhang=0.16, end_mat=m["wood"], trim=m["timber"], seed=51)
+    _wall_banner(m, left, cy, 0.84, w=0.24, h=0.46)
+    _flag(m, x0 + 0.15, cy, H + 0.42, pole=0.5)
+    # On the stocks under the roof: a catapult's frame and wheels.
+    _siege_engine("catapult", -0.45, 0.82, math.radians(180), s=0.8, built=False)
+    for x in (-0.95, 0.15):
+        _sawhorse(m, x, 0.62, log=False)
+    # The yard: a finished catapult, its stones, timber, and the crane.
+    _siege_engine("catapult", 0.3, -0.72, math.radians(215))
+    _stone_pile(m, -0.95, -0.95, seed=51)
+    _stone_pile(m, -0.62, -1.2, n=4, seed=52)
+    _log_stack(m, 1.18, -0.3, rows=(3, 2, 1), length=0.66, rot=math.pi / 2)
+    _planks(m, -1.05, -0.35, levels=3, length=0.62)
+    _sawhorse(m, -0.25, -1.2, log=True)
+    _crane(m, 1.12, 0.78, h=1.6, reach=0.55, rot=math.radians(200))
+    _barrel(m, 1.32, -1.22)
+    _crate(m, 1.05, -1.25, s=0.16, rot=0.3)
+
+
+def siege_factory_mediterranean():
+    """A whitewashed workshop under barrel tiles with a wide doorway, a
+    catapult on the stocks before it; in the yard a finished catapult,
+    heaps of stones, timber, a crane, amphorae and a cypress."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=52)
+    x0, x1, y0, y1 = -1.35, 0.7, 0.3, 1.32
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    H = 0.95
+    opening = ((-1.1, 0.45, 0.0, 0.78),)
+    front, left = _med_walls(m, cx, cy, x1 - x0, y1 - y0, 0.0, H, mat="plaster", seed=52, holes_front=opening)
+    # The opening: dark within, an arch of cut stone over it.
+    front.box(-0.325, 0.4, 1.5, 0.78, 0.02, tint(m["timber"], 0.3), out=-0.01, bevel=False)
+    for u in (-1.1, 0.45):
+        front.box(u, 0.4, 0.09, 0.8, 0.05, m["cut_stone"])
+    front.box(-0.325, 0.82, 1.66, 0.09, 0.05, m["cut_stone"])
+    for u in (-1.23, 0.58):
+        _wall_banner(m, front, u, 0.9, w=0.13, h=0.42)
+    _window(m, left, 0.8, 0.5, w=0.1, h=0.22, frame="cut_stone", shutters=False, mullion=False, sill="cut_stone")
+    _round_shield(m, left, 0.45, 0.55, r=0.1, boss="gold")
+    tiled_gable(x1 - x0, y1 - y0, 0.42, (cx, cy, H + 0.03), m["roof_tile"], style="barrel", overhang=0.14, end_mat=m["plaster"], trim=m["team"], seed=52)
+    # The yard: a catapult's frame on the stocks before the doorway, a
+    # finished one, stones, timber, the crane, amphorae and a cypress.
+    _siege_engine("catapult", -0.55, -0.12, math.radians(180), s=0.75, built=False)
+    _siege_engine("catapult", 0.45, -0.78, math.radians(215))
+    _stone_pile(m, -0.95, -0.98, seed=53)
+    _stone_pile(m, -0.6, -1.25, n=4, seed=54)
+    _log_stack(m, 1.2, -0.2, rows=(2, 1), length=0.6, rot=math.pi / 2)
+    _crane(m, 1.12, 0.78, h=1.5, reach=0.5, rot=math.radians(200), load="stone")
+    for k, (x, y) in enumerate(((1.4, -1.05), (1.28, -1.17), (1.42, -1.3))):
+        _amphora(m, x, y, h=0.26 - 0.03 * (k % 2))
+    _cypress(m, -1.4, -0.5, h=0.95, seed=52)
+
+
+def siege_factory_asian():
+    """A timber hall on a stone platform under a curved tile roof with team
+    eaves, open along its front with an engine's frame inside; in the yard
+    a finished trebuchet, stones, bamboo and timber, banners and a stone
+    lantern."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=53)
+    x0, x1, y0, y1 = -1.35, 0.7, 0.3, 1.32
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    z0, H = 0.14, 0.88
+    _platform(m, cx, cy, x1 - x0 + 0.14, y1 - y0 + 0.14, z0, seed=53)
+    box((x1 - x0, 0.06, H - z0), (cx, y1 - 0.03, (z0 + H) / 2), m["wood"])
+    box((0.06, y1 - y0, H - z0), (x0 + 0.03, cy, (z0 + H) / 2), m["wood"])
+    box((0.06, y1 - y0, H - z0), (x1 - 0.03, cy, (z0 + H) / 2), m["wood"])
+    left = Wall("-x", x0)
+    _shoji(m, left, y0 + 0.15, y1 - 0.15, z0 + 0.12, H - 0.12, cols=3, rows=3)
+    front = Wall("-y", y0)
+    for u in (x0 + 0.05, -0.68, 0.0, x1 - 0.05):
+        p = front.pt(u, 0.0, 0.035)
+        cylinder(0.045, H - z0, (p[0], p[1], (z0 + H) / 2), m["lacquer"], verts=10)
+    front.box(cx, H - 0.06, x1 - x0 + 0.08, 0.06, 0.05, m["lacquer"], out=0.02)
+    tiled_pagoda(x1 - x0, y1 - y0, 0.3, (cx, cy, H), m["tile_dark"], overhang=0.2, flare=0.12, ridge=1.6, trim=m["team"], seed=53)
+    for x in (-1.0, 0.35):
+        cylinder(0.004, 0.1, (x, y0 - 0.22, H - 0.06), m["iron"], verts=4)
+        _paper_lantern(m, x, y0 - 0.22, H - 0.16, r=0.05)
+    _siege_engine("catapult", -0.35, 0.78, math.radians(180), s=0.72, built=False)
+    # The yard: a trebuchet ready to roll, stones, bamboo and logs.
+    _siege_engine("trebuchet", 0.35, -0.75, math.radians(215), s=0.6)
+    _stone_pile(m, -0.95, -0.95, seed=55)
+    for k in range(7):
+        cylinder(0.025, 0.85, (-1.2 + 0.05 * k, -0.3, 0.03 + (k % 2) * 0.04), m["bamboo"], verts=8, rot=(math.pi / 2, 0, 0.05 * k))
+    _log_stack(m, 1.2, -0.25, rows=(2, 1), length=0.6, rot=math.pi / 2)
+    _nobori(m, 1.3, -1.25, 1.4)
+    _nobori(m, -1.42, 0.2, 1.4)
+    _stone_lantern(m, 1.25, 0.65, s=0.8)
+
+
 def farm_mediterranean(stage="ripe"):
     """A walled plot at one stage of its season: grapevines on wires at the
     back, wheat at the front, an olive tree and amphorae."""

@@ -51,7 +51,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 }
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 12] = [
+const BUILD_MENU: [BuildingType; 13] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -62,6 +62,7 @@ const BUILD_MENU: [BuildingType; 12] = [
     BuildingType::University,
     BuildingType::Barracks,
     BuildingType::Stable,
+    BuildingType::SiegeFactory,
     BuildingType::Dockyard,
     BuildingType::TownCenter,
 ];
@@ -177,7 +178,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::Archer => Some((KeyCode::KeyH, "H")),
         UnitType::Cavalry => Some((KeyCode::KeyV, "V")),
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
-        UnitType::Warship | UnitType::Scout => None,
+        UnitType::Warship | UnitType::Scout | UnitType::Catapult | UnitType::Trebuchet => None,
     }
 }
 
