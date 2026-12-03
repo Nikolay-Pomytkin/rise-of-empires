@@ -59,7 +59,7 @@
         (
             id: "samurai",
             name: "Samurai",
-            replaces: Some(Soldier),
+            replaces: Some(Infantry),
             stats: (
                 health: 65,
                 attack: 10,

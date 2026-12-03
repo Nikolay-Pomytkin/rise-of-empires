@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum UnitType {
     Citizen,
-    Soldier,
+    /// Trained at a barracks; spear and shield.
+    Infantry,
     /// Trained at a dockyard; nets food and gold at a fish site.
     FishingBoat,
     /// Trained at a dockyard; a war galley.
@@ -21,18 +22,41 @@ pub enum UnitType {
     /// Trained at a barracks; quick and far-sighted. It can explore by
     /// itself (`GameCommand::Explore`).
     Scout,
+    /// Trained at a barracks; shoots from a distance.
+    Archer,
+    /// Trained at a stable; fast, and strong against archers.
+    Cavalry,
+    /// Trained at a stable; shoots from the saddle.
+    MountedArcher,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 6] = [
+    pub const ALL: [UnitType; 9] = [
         UnitType::Citizen,
-        UnitType::Soldier,
+        UnitType::Infantry,
         UnitType::FishingBoat,
         UnitType::Warship,
         UnitType::Scholar,
         UnitType::Scout,
+        UnitType::Archer,
+        UnitType::Cavalry,
+        UnitType::MountedArcher,
     ];
+
+    /// The units that make up an army: those trained to fight. Citizens
+    /// fight back too, but are not soldiers.
+    pub const MILITARY: [UnitType; 5] = [
+        UnitType::Infantry,
+        UnitType::Archer,
+        UnitType::Cavalry,
+        UnitType::MountedArcher,
+        UnitType::Warship,
+    ];
+
+    pub fn is_military(self) -> bool {
+        Self::MILITARY.contains(&self)
+    }
 }
 
 /// Types of buildings that can be constructed. Their stats live in
@@ -52,6 +76,8 @@ pub enum BuildingType {
     Dockyard,
     /// Trains scholars, who work inside it for knowledge.
     University,
+    /// Trains cavalry and mounted archers.
+    Stable,
 }
 
 /// Where a building sends the units it trains.
@@ -138,6 +164,20 @@ pub enum GameCommand {
     /// to find. Units that can't explore (`explores` in units.roe) ignore
     /// it.
     Explore { scouts: Vec<EntityId> },
+
+    /// Attack one enemy unit or building: chase it, and strike it until it
+    /// falls or is captured. Units that can't fight ignore it.
+    Attack {
+        entities: Vec<EntityId>,
+        target: EntityId,
+    },
+
+    /// Walk to a place, fighting any enemy met on the way, then hold there.
+    AttackMove {
+        entities: Vec<EntityId>,
+        target_x: f32,
+        target_z: f32,
+    },
 }
 
 /// A command stamped with tick and player information for determinism

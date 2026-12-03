@@ -4,9 +4,9 @@ use bevy_ecs::prelude::*;
 use std::collections::BTreeMap;
 
 use shared::{
-    CitizenActivity, CitizenState, EntityId, EntitySnapshot, EntityType, FishingState, PlayerId,
-    PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher, WorkplaceState,
-    WorldSnapshot,
+    CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
+    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher,
+    WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -37,6 +37,14 @@ type HiddenState<'a> = (
     Option<&'a Explorer>,
 );
 
+/// Fighting state that the snapshot carries only in part.
+type FightState<'a> = (
+    &'a SimEntity,
+    Option<&'a Combatant>,
+    Option<&'a LastHit>,
+    Option<&'a Assimilating>,
+);
+
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
 ///
 /// When a component or resource gains state that affects later ticks, add it
@@ -44,6 +52,7 @@ type HiddenState<'a> = (
 #[allow(clippy::too_many_arguments)]
 fn hidden_state_digest(
     hidden: &Query<HiddenState>,
+    fights: &Query<FightState>,
     sim_world: &SimWorld,
     rng: &SimRng,
     id_gen: &EntityIdGenerator,
@@ -125,6 +134,10 @@ fn hidden_state_digest(
                     h.u64(building.0);
                     h.u32(slot);
                 }
+                Task::Repair(building) => {
+                    h.u8(3);
+                    h.u64(building.0);
+                }
             }
             h.f32(task.goal.0);
             h.f32(task.goal.1);
@@ -171,6 +184,44 @@ fn hidden_state_digest(
         });
     }
 
+    // Who is fighting whom and under what orders, who last struck each
+    // building, and whom each captured building was taken from.
+    let mut fighting: Vec<_> = fights
+        .iter()
+        .filter(|(_, c, hit, a)| c.is_some() || hit.is_some() || a.is_some())
+        .collect();
+    fighting.sort_by_key(|row| row.0.id);
+    h.len(fighting.len());
+    for (sim_entity, combatant, last_hit, assimilating) in fighting {
+        h.u64(sim_entity.id.0);
+        h.option(combatant, |h, c| {
+            match c.order {
+                CombatOrder::None => h.u8(0),
+                CombatOrder::Attack(target) => {
+                    h.u8(1);
+                    h.u64(target.0);
+                }
+                CombatOrder::AttackMove { x, z } => {
+                    h.u8(2);
+                    h.f32(x);
+                    h.f32(z);
+                }
+            }
+            h.option(c.target, |h, target| h.u64(target.0));
+            let point = |h: &mut StateHasher, (x, z): (f32, f32)| {
+                h.f32(x);
+                h.f32(z);
+            };
+            h.option(c.anchor, point);
+            h.option(c.chase, point);
+            h.u32(c.strikes);
+            h.bool(c.in_range);
+            h.option(c.provoked_by, |h, unit| h.u64(unit.0));
+        });
+        h.option(last_hit, |h, hit| h.u8(hit.0 .0));
+        h.option(assimilating, |h, a| h.u8(a.from.0));
+    }
+
     for value in rng.fingerprint() {
         h.u64(value);
     }
@@ -195,6 +246,7 @@ fn hidden_state_digest(
         h.u32(mods.storage_bonus);
         h.u32(mods.research_discount);
     }
+    // Matches won and lost are in the snapshot's player list.
 
     // Which players the computer controls, how far each has got through its
     // command sequence, and when and how it will next decide.
@@ -234,9 +286,10 @@ pub fn generate_snapshot(
         Option<&Workplace>,
         Option<&Fisher>,
         Option<&Inside>,
-        Option<&Explorer>,
+        (Option<&Explorer>, Option<&Combatant>, Option<&Assimilating>),
     )>,
     hidden: Query<HiddenState>,
+    fights: Query<FightState>,
     rng: Res<SimRng>,
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
@@ -280,7 +333,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        explorer,
+        (explorer, combatant, assimilating),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -307,6 +360,9 @@ pub fn generate_snapshot(
                     (Task::Build(_), true) => CitizenActivity::Building,
                     (Task::Work { .. }, false) => CitizenActivity::ToWork,
                     (Task::Work { .. }, true) => CitizenActivity::Working,
+                    // Mending looks like building.
+                    (Task::Repair(_), false) => CitizenActivity::ToSite,
+                    (Task::Repair(_), true) => CitizenActivity::Building,
                 },
                 building: task.building(),
                 facing: (task.arrived && task.building().is_some())
@@ -340,6 +396,14 @@ pub fn generate_snapshot(
             }),
             inside: inside.map(|inside| inside.0),
             exploring: explorer.is_some_and(|explorer| explorer.exploring),
+            combat: combatant.and_then(|c| {
+                c.target.map(|target| CombatState {
+                    target,
+                    strikes: c.strikes,
+                    in_range: c.in_range,
+                })
+            }),
+            assimilating: assimilating.map(|a| a.ticks_left),
         };
 
         snapshot.entities.push(entity_snapshot);
@@ -361,6 +425,9 @@ pub fn generate_snapshot(
                 .iter()
                 .map(|(unit, count)| (*unit, *count))
                 .collect(),
+            status: player.status,
+            capital: player.capital,
+            land_share: player.land_share,
         };
         snapshot.players.push(player_snapshot);
     }
@@ -371,6 +438,7 @@ pub fn generate_snapshot(
 
     snapshot.sim_digest = hidden_state_digest(
         &hidden,
+        &fights,
         &sim_world,
         &rng,
         &id_gen,

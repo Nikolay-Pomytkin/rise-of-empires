@@ -4,7 +4,8 @@
 
 use bevy::prelude::*;
 use shared::{
-    AiDifficulty, EmpireId, LeaderId, MapKind, PlayerSetup, SkirmishSetup, MAX_AI_OPPONENTS,
+    AiDifficulty, EmpireId, LeaderId, MapKind, PlayerSetup, SkirmishSetup, VictoryCondition,
+    MAX_AI_OPPONENTS,
 };
 
 /// Main game states
@@ -47,6 +48,8 @@ pub struct GameSetupData {
     pub map: MapKind,
     /// The player's colour, an index into `render::TEAM_RGB`.
     pub color: u8,
+    /// How the match is won.
+    pub victory: VictoryCondition,
     /// The seed of the next match: its map and its opponents' temperaments
     /// follow from it. Rolled afresh for every match (see
     /// [`Self::roll_seed`]), before the settings screen previews the map.
@@ -63,6 +66,7 @@ impl Default for GameSetupData {
             difficulty: AiDifficulty::default(),
             map: MapKind::default(),
             color: 0,
+            victory: VictoryCondition::default(),
             seed: random_u64(),
         }
     }
@@ -73,6 +77,7 @@ impl GameSetupData {
     pub fn skirmish_setup(&self) -> SkirmishSetup {
         SkirmishSetup {
             map: self.map,
+            victory: self.victory,
             ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
         }
     }
@@ -320,12 +325,20 @@ fn on_exit_setup() {
 fn handle_pause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     placement: Res<crate::input::BuildingPlacementState>,
+    input: Res<crate::input::InputState>,
     console: Res<crate::ui::DevConsole>,
+    news: Res<crate::ui::BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     // While placing a building, Esc cancels placement instead of pausing;
-    // with the console open, it closes the console.
-    if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_none() && !console.open {
+    // armed for an attack-move, it disarms; with the console open, it
+    // closes the console. Over the end of the match it does nothing.
+    if keyboard.just_pressed(KeyCode::Escape)
+        && placement.placing.is_none()
+        && !input.attack_move
+        && !console.open
+        && !news.ending_shown()
+    {
         next_state.set(GameState::Paused);
     }
 }

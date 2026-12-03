@@ -24,7 +24,7 @@ const RADIUS: f32 = 19.0;
 pub enum Idle {
     /// Citizens with nothing to do.
     Citizens,
-    /// Militia, scouts and galleys standing still (a scout exploring by
+    /// Soldiers, scouts and galleys standing still (a scout exploring by
     /// itself is busy).
     Military,
 }
@@ -60,15 +60,18 @@ pub fn is_idle(
     match (kind, entity.entity_type) {
         (Idle::Citizens, EntityType::Unit(UnitType::Citizen)) => {
             still
+                && entity.combat.is_none()
                 && entity
                     .citizen
                     .as_ref()
                     .is_none_or(|state| state.activity == CitizenActivity::Idle)
         }
-        (
-            Idle::Military,
-            EntityType::Unit(UnitType::Soldier | UnitType::Scout | UnitType::Warship),
-        ) => still && !entity.exploring,
+        // Standing still to shoot or strike is not idle.
+        (Idle::Military, EntityType::Unit(unit))
+            if unit.is_military() || unit == UnitType::Scout =>
+        {
+            still && !entity.exploring && entity.combat.is_none()
+        }
         _ => false,
     }
 }
@@ -247,6 +250,8 @@ mod tests {
             fishing: None,
             inside: None,
             exploring: false,
+            combat: None,
+            assimilating: None,
         }
     }
 
@@ -269,14 +274,23 @@ mod tests {
         assert!(!is_idle(Idle::Citizens, &working, Some(here), me));
         let theirs = unit(3, UnitType::Citizen, 2, here, Some(CitizenActivity::Idle));
         assert!(!is_idle(Idle::Citizens, &theirs, Some(here), me));
-        // Militia and scouts standing still are idle military; a scout
+        // Soldiers and scouts standing still are idle military; a scout
         // exploring by itself is not; fishing boats are not military.
-        let militia = unit(4, UnitType::Soldier, 1, here, None);
-        assert!(is_idle(Idle::Military, &militia, Some(here), me));
+        for (id, soldier) in [(40, UnitType::Infantry), (41, UnitType::MountedArcher)] {
+            let soldier = unit(id, soldier, 1, here, None);
+            assert!(is_idle(Idle::Military, &soldier, Some(here), me));
+        }
         let mut scout = unit(5, UnitType::Scout, 1, here, None);
         assert!(is_idle(Idle::Military, &scout, None, me));
         scout.exploring = true;
         assert!(!is_idle(Idle::Military, &scout, Some(here), me));
+        let mut fighting = unit(42, UnitType::Archer, 1, here, None);
+        fighting.combat = Some(shared::CombatState {
+            target: EntityId::new(99),
+            in_range: true,
+            strikes: 3,
+        });
+        assert!(!is_idle(Idle::Military, &fighting, Some(here), me));
         let boat = unit(6, UnitType::FishingBoat, 1, here, None);
         assert!(!is_idle(Idle::Military, &boat, Some(here), me));
     }

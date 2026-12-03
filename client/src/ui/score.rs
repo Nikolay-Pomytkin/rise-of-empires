@@ -3,7 +3,7 @@
 //!
 //! Presentation only: worked out from snapshots and never fed to the sim.
 
-use shared::{BuildingType, EntitySnapshot, EntityType, PlayerSnapshot, ResourceBundle, UnitType};
+use shared::{BuildingType, EntitySnapshot, EntityType, PlayerSnapshot, ResourceBundle};
 
 /// Points for each part of an empire. [`Score::total`] adds them up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,7 +35,7 @@ impl Score {
         let mut invested = 0u32;
         for entity in entities.iter().filter(|e| e.owner == Some(player.id)) {
             match entity.entity_type {
-                EntityType::Unit(UnitType::Soldier) => army += 5,
+                EntityType::Unit(unit) if unit.is_military() => army += 5,
                 EntityType::Building(building) if entity.construction.is_none() => {
                     invested = invested.saturating_add(cost(building).map_or(0, |c| total(&c)));
                 }
@@ -76,7 +76,7 @@ fn total(bundle: &ResourceBundle) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{AgeId, EntityId, PlayerId};
+    use shared::{AgeId, EntityId, PlayerId, UnitType};
 
     fn player() -> PlayerSnapshot {
         PlayerSnapshot {
@@ -89,6 +89,9 @@ mod tests {
             storage: ResourceBundle::new(500, 500, 500),
             income: ResourceBundle::new(60, 48, 0),
             ordered: vec![],
+            status: Default::default(),
+            capital: None,
+            land_share: 0,
         }
     }
 
@@ -107,6 +110,8 @@ mod tests {
             fishing: None,
             inside: None,
             exploring: false,
+            combat: None,
+            assimilating: None,
         }
     }
 
@@ -126,7 +131,7 @@ mod tests {
             // Unfinished, and someone else's: neither counts.
             entity(3, EntityType::Building(BuildingType::Farm), 1, false),
             entity(4, EntityType::Building(BuildingType::TownCenter), 2, true),
-            entity(5, EntityType::Unit(UnitType::Soldier), 1, true),
+            entity(5, EntityType::Unit(UnitType::Archer), 1, true),
             entity(6, EntityType::Unit(UnitType::Citizen), 1, true),
         ];
         let score = Score::of(&me, &entities, cost, 1);

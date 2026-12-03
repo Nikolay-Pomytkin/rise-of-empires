@@ -10,6 +10,7 @@ use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
+mod arrows;
 mod camera;
 mod cities;
 mod crops;

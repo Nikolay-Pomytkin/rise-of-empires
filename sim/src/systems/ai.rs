@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, tile_grid_step, AiDifficulty, BuildingDef, BuildingType, EntityId, GameCommand,
-    GameMap, Occupant, OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle, ResourceType,
-    StampedCommand, TechId, Territory, UnitType, BORDER_RADIUS,
+    GameMap, LandRegions, Occupant, OccupantKind, Placement, PlayerId, QueueKind, ResourceBundle,
+    ResourceType, StampedCommand, TechId, Territory, UnitType, BORDER_RADIUS,
 };
 
 use crate::{
@@ -69,6 +69,11 @@ pub struct AiProfile {
     /// After ordering a unit or a building it orders no other for a while:
     /// a different length each time, up to this many ticks.
     pub breather: u64,
+    /// The tick from which it sends its army against its neighbours, once
+    /// the army is at strength. Before then it only defends.
+    pub first_attack: u64,
+    /// Whether it builds a stable and trains horsemen.
+    pub rides: bool,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -96,12 +101,16 @@ impl AiProfile {
             improves_first: false,
             whim: 0,
             breather: 0,
+            first_attack: 0,
+            rides: false,
         };
         match difficulty {
+            // Minutes, at 20 ticks a second.
             AiDifficulty::Easy => Self {
                 think_interval: 100,
                 citizens: 4,
                 soldiers: 2,
+                first_attack: 15 * 60 * 20,
                 ..plain
             },
             AiDifficulty::Medium => Self {
@@ -109,6 +118,8 @@ impl AiProfile {
                 citizens: 6,
                 soldiers: 4,
                 improves: true,
+                first_attack: 10 * 60 * 20,
+                rides: true,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -117,6 +128,8 @@ impl AiProfile {
                 soldiers: 12,
                 expands: true,
                 improves: true,
+                first_attack: 6 * 60 * 20,
+                rides: true,
                 ..plain
             },
         }
@@ -169,6 +182,8 @@ impl AiProfile {
         // Between purchases, a pause of up to 2 to 12 seconds at 20 ticks a
         // second.
         self.breather = 40 + dice.below(201);
+        // Its first attack up to two minutes later than its level's.
+        self.first_attack += dice.below(2 * 60 * 20 + 1);
         self
     }
 }
@@ -304,6 +319,18 @@ impl AiPlayers {
     }
 }
 
+/// The soldiers a computer player trains, and its army's mix of them, in
+/// shares: twice as many infantry as horsemen of either kind.
+const LAND_ARMY: [UnitType; 4] = [
+    UnitType::Infantry,
+    UnitType::Archer,
+    UnitType::Cavalry,
+    UnitType::MountedArcher,
+];
+const ARMY_MIX: [u32; 4] = [3, 2, 2, 1];
+/// Trained at a stable.
+const RIDDEN: [UnitType; 2] = [UnitType::Cavalry, UnitType::MountedArcher];
+
 /// Most town centers an expanding computer player builds.
 pub const MAX_TOWNS: usize = 3;
 
@@ -336,6 +363,8 @@ struct UnitView {
     /// `Some` for citizens.
     task: Option<Task>,
     moving: bool,
+    /// Fighting, or under orders to.
+    engaged: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -379,6 +408,9 @@ struct Rules<'a> {
     data: &'a GameData,
     map: &'a GameMap,
     territory: &'a Territory,
+    /// Which stretch of land each tile is on, to tell a city its army can
+    /// walk to from one across the water. `None` treats all land as one.
+    regions: Option<&'a LandRegions>,
 }
 
 type AiUnits<'w, 's> = Query<
@@ -391,6 +423,7 @@ type AiUnits<'w, 's> = Query<
         &'static Unit,
         Option<&'static CitizenTask>,
         Option<&'static MoveTarget>,
+        Option<&'static Combatant>,
     ),
 >;
 
@@ -432,10 +465,16 @@ pub fn ai_system(
     units: AiUnits,
     buildings: AiBuildings,
     nodes: AiNodes,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<(u64, LandRegions)>>,
 ) {
     let now = tick.tick();
     if !ai.controllers.values().any(|c| now >= c.next_think) {
         return;
+    }
+    let digest = map.0.digest();
+    if regions.as_ref().is_none_or(|(d, _)| *d != digest) {
+        *regions = Some((digest, map.0.land_regions()));
     }
 
     let view = collect_view(&units, &buildings, &nodes);
@@ -443,6 +482,7 @@ pub fn ai_system(
         data: &game_data,
         map: &map.0,
         territory: &territory.0,
+        regions: regions.as_ref().map(|(_, regions)| regions),
     };
 
     for (id, controller) in ai.controllers.iter_mut() {
@@ -455,7 +495,8 @@ pub fn ai_system(
             + profile.think_interval.max(1)
             + controller.mind.dice.below(profile.think_jitter + 1);
         let player = PlayerId(*id);
-        let Some(state) = sim_world.get_player(player) else {
+        // A player out of the match does nothing more.
+        let Some(state) = sim_world.get_player(player).filter(|s| s.playing()) else {
             continue;
         };
         let orders = decide(
@@ -481,7 +522,7 @@ pub fn ai_system(
 
 fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> WorldView {
     let mut view = WorldView::default();
-    for (sim, owner, pos, unit, task, target) in units.iter() {
+    for (sim, owner, pos, unit, task, target, fighter) in units.iter() {
         view.units.push(UnitView {
             id: sim.id,
             owner: owner.player_id,
@@ -490,6 +531,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             unit_type: unit.unit_type,
             task: task.map(|task| task.task),
             moving: target.is_some(),
+            engaged: fighter.is_some_and(|f| f.engaged()),
         });
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
@@ -619,13 +661,16 @@ fn decide(
             Some(Task::Build(building) | Task::Work { building, .. }) => {
                 *turn.crew.entry(building).or_default() += 1;
             }
+            Some(Task::Repair(_)) => {}
             None => {}
         }
     }
 
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
-    turn.muster_soldiers();
+    if !turn.defend() && !turn.attack() {
+        turn.muster_soldiers();
+    }
     if now >= mind.rest_until && turn.spend() {
         mind.rest_until = now + turn.dice.below(profile.breather + 1);
     }
@@ -920,13 +965,9 @@ impl<'a> Turn<'a> {
         let Some(home) = self.towns().next() else {
             return;
         };
-        let soldiers = self
-            .view
-            .units
-            .iter()
-            .filter(|unit| unit.owner == self.player && unit.unit_type == UnitType::Soldier);
-        for (index, soldier) in soldiers.enumerate() {
-            if soldier.moving {
+        let soldiers = self.army();
+        for (index, soldier) in soldiers.into_iter().enumerate() {
+            if soldier.moving || soldier.engaged {
                 continue;
             }
             let (post_x, post_z) = muster_post(home, index);
@@ -941,6 +982,181 @@ impl<'a> Turn<'a> {
                 });
             }
         }
+    }
+
+    /// Its soldiers on land, in id order.
+    fn army(&self) -> Vec<&'a UnitView> {
+        self.view
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.owner == self.player
+                    && unit.unit_type.is_military()
+                    && unit.unit_type != UnitType::Warship
+            })
+            .collect()
+    }
+
+    /// Soldiers on land, alive or in a queue.
+    fn army_size(&self) -> u32 {
+        LAND_ARMY.iter().map(|unit| self.count_units(*unit)).sum()
+    }
+
+    /// Send the army against enemy soldiers inside its borders: every
+    /// soldier not already fighting attack-moves on the nearest intruder.
+    /// Returns whether there were any.
+    fn defend(&mut self) -> bool {
+        let territory = self.rules.territory;
+        let map = self.rules.map;
+        // Soldiers on foot answer only what stands on land (a galley off the
+        // coast is out of their reach).
+        let intruders: Vec<&UnitView> = self
+            .view
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.owner != self.player
+                    && !unit.owner.is_neutral()
+                    && unit.unit_type.is_military()
+                    && map.is_land(unit.x, unit.z)
+                    && territory.owner_at(unit.x, unit.z) == Some(self.player)
+            })
+            .collect();
+        if intruders.is_empty() {
+            return false;
+        }
+        let free: Vec<&UnitView> = self.army().into_iter().filter(|u| !u.engaged).collect();
+        let Some(first) = free.first() else {
+            return true;
+        };
+        // Only those on the land its army stands on.
+        let same_land = |unit: &UnitView| {
+            self.rules
+                .regions
+                .is_none_or(|regions| regions.at(first.x, first.z) == regions.at(unit.x, unit.z))
+        };
+        let nearest = intruders
+            .iter()
+            .filter(|unit| same_land(unit))
+            .min_by(|a, b| {
+                let da = shared::distance(first.x, first.z, a.x, a.z);
+                let db = shared::distance(first.x, first.z, b.x, b.z);
+                da.total_cmp(&db).then(a.id.cmp(&b.id))
+            })
+            .copied();
+        let Some(intruder) = nearest else {
+            return false;
+        };
+        self.commands.push(GameCommand::AttackMove {
+            entities: free.iter().map(|u| u.id).collect(),
+            target_x: intruder.x,
+            target_z: intruder.z,
+        });
+        true
+    }
+
+    /// Once its time has come and its army is at strength, send every
+    /// soldier not already fighting against the nearest enemy city.
+    /// Returns whether it attacked.
+    fn attack(&mut self) -> bool {
+        if self.now < self.profile.first_attack {
+            return false;
+        }
+        let army = self.army();
+        let wave = self.profile.soldiers.max(2) as usize;
+        if army.len() < wave {
+            return false;
+        }
+        let Some(home) = self.towns().next() else {
+            return false;
+        };
+        // The nearest enemy city it can get to: by land, or by sea once it
+        // has a dockyard to sail from.
+        let sails = self.has_a_finished(BuildingType::Dockyard);
+        let target = self
+            .enemy_cities()
+            .filter(|city| sails || !self.across_water(home, city))
+            .min_by(|a, b| {
+                let da = shared::distance(home.x, home.z, a.x, a.z);
+                let db = shared::distance(home.x, home.z, b.x, b.z);
+                da.total_cmp(&db).then(a.id.cmp(&b.id))
+            });
+        let Some(target) = target else {
+            return false;
+        };
+        let free: Vec<EntityId> = army
+            .iter()
+            .filter(|u| !u.engaged && !u.moving)
+            .map(|u| u.id)
+            .collect();
+        if !free.is_empty() {
+            self.commands.push(GameCommand::AttackMove {
+                entities: free,
+                target_x: target.x,
+                target_z: target.z,
+            });
+        }
+        true
+    }
+
+    /// Finished town centers of its rivals.
+    fn enemy_cities(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
+        let me = self.player;
+        self.view.buildings.iter().filter(move |b| {
+            b.owner != me
+                && !b.owner.is_neutral()
+                && b.building_type == BuildingType::TownCenter
+                && !b.under_construction
+        })
+    }
+
+    /// Whether there is water between `from` and `to`, so an army can only
+    /// get there by sea.
+    fn across_water(&self, from: &BuildingView, to: &BuildingView) -> bool {
+        self.rules
+            .regions
+            .is_some_and(|regions| regions.at(from.x, from.z) != regions.at(to.x, to.z))
+    }
+
+    fn has_a_finished(&self, building_type: BuildingType) -> bool {
+        self.own_buildings()
+            .any(|b| b.building_type == building_type && !b.under_construction)
+    }
+
+    /// Whether its army has nowhere to march without a dockyard: every
+    /// rival city is across the water and it has none, finished or going
+    /// up.
+    fn needs_a_dockyard(&self) -> bool {
+        let Some(home) = self.towns().next() else {
+            return false;
+        };
+        let has_one = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::Dockyard);
+        let mut cities = self.enemy_cities().peekable();
+        !has_one && cities.peek().is_some() && cities.all(|city| self.across_water(home, city))
+    }
+
+    /// Train one more soldier of whichever kind its army is shortest of,
+    /// among those it can train now.
+    fn train_army(&mut self, target: u32) -> bool {
+        if self.army_size() >= target {
+            return false;
+        }
+        let mut kinds: Vec<(u32, usize, UnitType)> = LAND_ARMY
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| self.profile.rides || !RIDDEN.contains(unit))
+            .map(|(order, unit)| {
+                let weight = ARMY_MIX[order];
+                // Fewest per share of the mix first.
+                (self.count_units(*unit) * 100 / weight, order, *unit)
+            })
+            .collect();
+        kinds.sort();
+        kinds
+            .into_iter()
+            .any(|(.., unit)| self.train(unit, u32::MAX))
     }
 
     /// Units of a type, alive or in a queue.
@@ -1033,7 +1249,8 @@ impl<'a> Turn<'a> {
     /// Spend on at most one more thing: citizens first, then a barracks once
     /// the economy is staffed, then soldiers, then (for profiles that
     /// expand) another city once the army is at strength, or a little
-    /// before for a profile that looks ahead.
+    /// before for a profile that looks ahead. A profile that rides lays a
+    /// stable once nothing else is wanted.
     ///
     /// Profiles that improve their cities fit a granary, lumber mill and
     /// smelter around that: the one for the resource they are short of
@@ -1069,7 +1286,7 @@ impl<'a> Turn<'a> {
         if self.profile.improves && self.improve_a_city(before_the_army) {
             return true;
         }
-        let army = self.count_units(UnitType::Soldier);
+        let army = self.army_size();
         let towns = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::TownCenter)
@@ -1090,7 +1307,7 @@ impl<'a> Turn<'a> {
         {
             return true;
         }
-        if self.train(UnitType::Soldier, soldiers) {
+        if self.train_army(soldiers) {
             return true;
         }
         if may_found && army >= soldiers {
@@ -1098,8 +1315,21 @@ impl<'a> Turn<'a> {
             // can be paid for yet, the resources are spoken for.
             return self.construct(BuildingType::TownCenter);
         }
-        self.profile.improves
+        // With its army ready, no city to found, and every rival over the
+        // sea, a dockyard, so the army can sail.
+        if self.needs_a_dockyard() && self.construct(BuildingType::Dockyard) {
+            return true;
+        }
+        if self.profile.improves
             && (self.improve_a_city(Improve::Everything) || self.research_an_upgrade())
+        {
+            return true;
+        }
+        // Then a stable, so the next army has horsemen in it.
+        let has_stable = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::Stable);
+        self.profile.rides && !has_stable && self.construct(BuildingType::Stable)
     }
 
     /// Research the next upgrade at a finished granary, lumber mill or
@@ -1477,6 +1707,7 @@ mod tests {
                 unit_type,
                 task,
                 moving: false,
+                engaged: false,
             });
             self.state.population += 1;
             id
@@ -1510,6 +1741,7 @@ mod tests {
                     data: &self.data,
                     map: &self.map,
                     territory: &self.territory,
+                    regions: None,
                 },
                 now,
                 mind,
@@ -1592,6 +1824,11 @@ mod tests {
         commands.iter().any(|command| {
             matches!(command, GameCommand::QueueUnit { unit_type, .. } if *unit_type == wanted)
         })
+    }
+
+    /// Whether `commands` train a soldier of any kind.
+    fn trains_army(commands: &[GameCommand]) -> bool {
+        LAND_ARMY.iter().any(|unit| trains(commands, *unit))
     }
 
     #[test]
@@ -1852,7 +2089,7 @@ mod tests {
             table.foundations(&commands),
             vec![(BuildingType::Barracks, vec![last])]
         );
-        assert!(!trains(&commands, UnitType::Soldier));
+        assert!(!trains(&commands, UnitType::Infantry));
 
         // Under construction it trains nothing, and no second one is laid.
         let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
@@ -1861,13 +2098,13 @@ mod tests {
         table.view.units.remove(3);
         let commands = table.decide(AiDifficulty::Easy);
         assert!(table.foundations(&commands).is_empty());
-        assert!(!trains(&commands, UnitType::Soldier));
+        assert!(!trains(&commands, UnitType::Infantry));
 
         table.view.buildings.last_mut().unwrap().under_construction = false;
         let commands = table.decide(AiDifficulty::Easy);
         assert!(commands.iter().any(|command| matches!(
             command,
-            GameCommand::QueueUnit { building, unit_type: UnitType::Soldier } if *building == barracks
+            GameCommand::QueueUnit { building, unit_type: UnitType::Infantry } if *building == barracks
         )));
     }
 
@@ -1898,6 +2135,9 @@ mod tests {
             };
         }
         table.building(BuildingType::Barracks, (6.0, -6.0), false);
+        if profile.rides {
+            table.building(BuildingType::Stable, (-12.0, 12.0), false);
+        }
         (table, farm, camp)
     }
 
@@ -1918,7 +2158,7 @@ mod tests {
             table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
             table.building(BuildingType::Smelter, (-3.0, 6.0), false);
             for _ in 0..AiProfile::for_difficulty(difficulty).soldiers {
-                table.unit(UnitType::Soldier, None);
+                table.unit(UnitType::Infantry, None);
             }
             for i in 1..towns {
                 table.building(BuildingType::TownCenter, (40.0 * i as f32, 0.0), false);
@@ -1941,7 +2181,7 @@ mod tests {
         table.resources(500, 150, 400);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::LumberMill]);
-        assert!(!trains(&commands, UnitType::Soldier));
+        assert!(!trains(&commands, UnitType::Infantry));
 
         // Short of food instead: a granary.
         table.resources(100, 500, 400);
@@ -1963,11 +2203,11 @@ mod tests {
         // Wood is still the short one and has its mill: soldiers come next.
         let commands = table.decide(AiDifficulty::Medium);
         assert!(laid(&table, &commands).is_empty());
-        assert!(trains(&commands, UnitType::Soldier));
+        assert!(trains(&commands, UnitType::Infantry));
 
         // With the army at strength there is nothing else to buy.
         for _ in 0..AiProfile::for_difficulty(AiDifficulty::Medium).soldiers {
-            table.unit(UnitType::Soldier, None);
+            table.unit(UnitType::Infantry, None);
         }
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
@@ -1982,7 +2222,7 @@ mod tests {
     fn improvements_go_up_one_at_a_time_and_only_where_they_help() {
         let (mut table, farm, _) = garrisoned(AiDifficulty::Medium);
         for _ in 0..AiProfile::for_difficulty(AiDifficulty::Medium).soldiers {
-            table.unit(UnitType::Soldier, None);
+            table.unit(UnitType::Infantry, None);
         }
         table.resources(500, 500, 500);
 
@@ -2000,7 +2240,7 @@ mod tests {
         for unit in &mut table.view.units {
             if matches!(unit.task, Some(Task::Work { building, .. }) if building == farm) {
                 unit.task = None;
-                unit.unit_type = UnitType::Soldier;
+                unit.unit_type = UnitType::Infantry;
             }
         }
         assert!(!laid(&table, &table.decide(AiDifficulty::Medium)).contains(&BuildingType::Granary));
@@ -2010,7 +2250,7 @@ mod tests {
     fn easy_leaves_its_city_unimproved() {
         let (mut table, ..) = garrisoned(AiDifficulty::Easy);
         for _ in 0..AiProfile::for_difficulty(AiDifficulty::Easy).soldiers {
-            table.unit(UnitType::Soldier, None);
+            table.unit(UnitType::Infantry, None);
         }
         table.resources(1000, 1000, 1000);
         let commands = table.decide(AiDifficulty::Easy);
@@ -2216,7 +2456,7 @@ mod tests {
         let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
         table.state.population_cap = 30;
         for _ in 0..plain.soldiers - 2 {
-            table.unit(UnitType::Soldier, None);
+            table.unit(UnitType::Infantry, None);
         }
         table.resources(1000, 1000, 1000);
         let founds = |table: &Table, profile: &AiProfile| {
@@ -2242,7 +2482,7 @@ mod tests {
         table.resources(1000, 1000, 0);
         let commands = table.decide_as(&ahead, 0, &mut fresh());
         assert!(!laid(&table, &commands).contains(&BuildingType::TownCenter));
-        assert!(trains(&commands, UnitType::Soldier));
+        assert!(trains_army(&commands));
     }
 
     #[test]
@@ -2253,7 +2493,7 @@ mod tests {
         table.resources(500, 150, 400);
         let plain = AiProfile::for_difficulty(AiDifficulty::Medium);
         let commands = table.decide_as(&plain, 0, &mut fresh());
-        assert!(laid(&table, &commands).is_empty() && trains(&commands, UnitType::Soldier));
+        assert!(laid(&table, &commands).is_empty() && trains(&commands, UnitType::Infantry));
 
         let city_first = AiProfile {
             improves_first: true,
@@ -2261,14 +2501,14 @@ mod tests {
         };
         let commands = table.decide_as(&city_first, 0, &mut fresh());
         assert_eq!(laid(&table, &commands).len(), 1);
-        assert!(!trains(&commands, UnitType::Soldier));
+        assert!(!trains(&commands, UnitType::Infantry));
     }
 
     #[test]
     fn idle_soldiers_walk_to_their_own_posts() {
         let mut table = Table::new();
-        let first = table.unit(UnitType::Soldier, None);
-        let second = table.unit(UnitType::Soldier, None);
+        let first = table.unit(UnitType::Infantry, None);
+        let second = table.unit(UnitType::Infantry, None);
         let posts: Vec<(EntityId, f32, f32)> = table
             .decide(AiDifficulty::Medium)
             .iter()

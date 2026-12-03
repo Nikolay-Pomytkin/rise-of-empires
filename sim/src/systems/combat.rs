@@ -1,65 +1,819 @@
-//! Combat system (stub)
+//! Combat, capture and the end of the match.
 //!
-//! TODO: Full combat implementation
-//! TODO: Projectile system
+//! - [`combat_system`]: every unit that can fight picks its target (the one
+//!   it was ordered to attack, an enemy that comes within sight of a
+//!   soldier standing idle or attack-moving, or whoever just hit it), walks
+//!   into reach and strikes on its cooldown. Missiles always hit, at once:
+//!   the client draws the arrow.
+//! - [`capture_system`]: a finished town center brought to nothing changes
+//!   hands, with every building of its old owner on its land, and
+//!   assimilates for [`ASSIMILATION_SECONDS`]. Anything else at nothing is
+//!   destroyed by `death_system`.
+//! - [`victory_system`]: counts assimilation down; when a captured city
+//!   has settled, works out who is out of the match by the match's
+//!   [`VictoryCondition`]; keeps land shares in a territory match; and names
+//!   the last player standing the winner.
+//!
+//! Everything here goes through units and buildings in id order, and keeps
+//! its own state on components that the state hash covers.
+
+use std::collections::{BTreeMap, HashMap};
 
 use bevy_ecs::prelude::*;
+use shared::{
+    BuildingType, Domain, EntityId, LandRegions, PlayerId, PlayerStatus, UnitType,
+    VictoryCondition, TERRITORY_WIN_PERMILLE,
+};
 
 use crate::components::*;
+use crate::data::{GameData, PlayerModifiers, UnitDef};
+use crate::systems::TerritoryMap;
+use crate::world::{SimWorld, Victory, WorldMap};
+use crate::TickScheduler;
 
-/// Combat system - handles attacks and damage
-/// Currently just a stub that ticks cooldowns
-pub fn combat_system(mut units: Query<(Entity, &mut CombatStats, &mut Health)>) {
-    // Tick cooldowns
-    for (_, mut stats, _) in units.iter_mut() {
-        stats.tick_cooldown();
+/// Grid buckets for finding who is near whom, in tiles.
+const BUCKET: f32 = 8.0;
+/// How much further a building's centre can be than its edge: half the
+/// widest footprint (4 tiles) out to a corner, plus a unit's room.
+const WIDEST: f32 = 3.2;
+/// How much room a unit takes, in tiles from its centre.
+const UNIT_RADIUS: f32 = 0.3;
+/// A soldier standing idle looks for enemies every this many ticks (each
+/// on its own tick, by id).
+const SCAN_EVERY: u64 = 5;
+/// A unit that took on an enemy by itself gives up once the chase has drawn
+/// it this far from where it stood, in tiles.
+const LEASH: f32 = 12.0;
+/// The same for a citizen, who has work to go back to.
+const CITIZEN_LEASH: f32 = 6.0;
+/// A chase that lost its way gives up unless it was this close to where
+/// it was making for.
+const CHASE_SLACK: f32 = 1.5;
+
+/// Something that can be attacked, as the combat system sees it this tick.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    id: EntityId,
+    entity: Entity,
+    owner: PlayerId,
+    x: f32,
+    z: f32,
+    /// From its centre to its edge, in tiles.
+    radius: f32,
+    kind: MarkKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkKind {
+    Unit(UnitType),
+    Building(BuildingType),
+}
+
+/// Everyone who can be attacked, in id order, with a grid to find them by.
+struct Field {
+    marks: Vec<Mark>,
+    /// Looked up, never iterated.
+    by_id: HashMap<EntityId, usize>,
+    /// Marks in each bucket, in id order.
+    grid: BTreeMap<(i32, i32), Vec<usize>>,
+}
+
+impl Field {
+    fn new(mut marks: Vec<Mark>) -> Self {
+        marks.sort_by_key(|mark| mark.id);
+        let by_id = marks
+            .iter()
+            .enumerate()
+            .map(|(index, mark)| (mark.id, index))
+            .collect();
+        let mut grid: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
+        for (index, mark) in marks.iter().enumerate() {
+            grid.entry(bucket(mark.x, mark.z)).or_default().push(index);
+        }
+        Self { marks, by_id, grid }
     }
 
-    // TODO: Implement actual combat
-    // - Find enemies in range
-    // - Attack if cooldown ready
-    // - Apply damage
-    // - Handle unit death
+    /// The enemy of `player` with this id, if it is still there.
+    fn enemy(&self, id: EntityId, player: PlayerId) -> Option<usize> {
+        self.by_id
+            .get(&id)
+            .copied()
+            .filter(|&index| self.marks[index].owner != player)
+    }
+
+    /// The nearest enemy of `player` whose edge is within `reach` of
+    /// (x, z) and that `wanted` accepts: nearest edge first, then lowest id.
+    fn nearest(
+        &self,
+        player: PlayerId,
+        (x, z): (f32, f32),
+        reach: f32,
+        wanted: impl Fn(&Mark) -> bool,
+    ) -> Option<usize> {
+        let span = reach + WIDEST;
+        let (lo, hi) = (bucket(x - span, z - span), bucket(x + span, z + span));
+        let mut best: Option<(f32, EntityId, usize)> = None;
+        for bx in lo.0..=hi.0 {
+            for bz in lo.1..=hi.1 {
+                let Some(indices) = self.grid.get(&(bx, bz)) else {
+                    continue;
+                };
+                for &index in indices {
+                    let mark = &self.marks[index];
+                    if mark.owner == player || !wanted(mark) {
+                        continue;
+                    }
+                    let edge = edge_distance((x, z), mark);
+                    if edge > reach {
+                        continue;
+                    }
+                    let better = best.is_none_or(|(d, id, _)| {
+                        edge.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
+                    });
+                    if better {
+                        best = Some((edge, mark.id, index));
+                    }
+                }
+            }
+        }
+        best.map(|(.., index)| index)
+    }
 }
 
-// =============================================================================
-// Combat Stubs
-// =============================================================================
-
-/// Attack target component
-/// TODO: Full combat implementation
-#[derive(Component, Clone, Debug)]
-#[allow(dead_code)]
-pub struct AttackTarget {
-    pub target: Entity,
+fn bucket(x: f32, z: f32) -> (i32, i32) {
+    ((x / BUCKET).floor() as i32, (z / BUCKET).floor() as i32)
 }
 
-/// Projectile component
-/// TODO: Projectile system
-#[derive(Component, Clone, Debug)]
-#[allow(dead_code)]
-pub struct Projectile {
-    pub source: Entity,
-    pub target: Entity,
-    pub damage: u32,
-    pub speed: f32,
+/// From a unit at `at` to the edge of `mark`, less the unit's own room. A
+/// building's edge is its square footprint, not a circle round it, or a
+/// unit standing at a corner would never be close enough.
+fn edge_distance(at: (f32, f32), mark: &Mark) -> f32 {
+    let gap = match mark.kind {
+        MarkKind::Unit(_) => shared::distance(at.0, at.1, mark.x, mark.z) - mark.radius,
+        MarkKind::Building(_) => {
+            let dx = ((at.0 - mark.x).abs() - mark.radius).max(0.0);
+            let dz = ((at.1 - mark.z).abs() - mark.radius).max(0.0);
+            (dx * dx + dz * dz).sqrt()
+        }
+    };
+    (gap - UNIT_RADIUS).max(0.0)
 }
 
-/// Damage event
-/// TODO: Full combat implementation
-#[derive(bevy_ecs::message::Message, Clone)]
-#[allow(dead_code)]
-pub struct DamageEvent {
-    pub target: Entity,
-    pub damage: u32,
-    pub source: Option<Entity>,
+/// Where a unit at `at` heads to catch `mark`: the mark itself, or for a
+/// building the nearest point of its edge (pathfinding moves a goal inside
+/// a building to the nearest free spot).
+fn chase_goal(at: (f32, f32), mark: &Mark) -> (f32, f32) {
+    match mark.kind {
+        MarkKind::Unit(_) => (mark.x, mark.z),
+        MarkKind::Building(_) => {
+            let h = mark.radius;
+            (
+                at.0.clamp(mark.x - h, mark.x + h),
+                at.1.clamp(mark.z - h, mark.z + h),
+            )
+        }
+    }
 }
 
-/// Death event
-/// TODO: Full combat implementation
-#[derive(bevy_ecs::message::Message, Clone)]
-#[allow(dead_code)]
-pub struct DeathEvent {
-    pub entity: Entity,
-    pub killer: Option<Entity>,
+/// A blow about to land.
+struct Hit {
+    victim: usize,
+    damage: u32,
+    by_player: PlayerId,
+    by_unit: EntityId,
+}
+
+type Fighters<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SimEntity,
+        &'static Owner,
+        &'static SimPosition,
+        &'static Unit,
+        &'static mut CombatStats,
+        &'static mut Combatant,
+        Option<&'static MoveTarget>,
+        Option<&'static mut CitizenTask>,
+        Option<&'static Mobility>,
+        Option<&'static mut Velocity>,
+    ),
+    Without<Inside>,
+>;
+
+type Targets<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SimEntity,
+        &'static Owner,
+        &'static SimPosition,
+        Option<&'static Unit>,
+        Option<&'static Building>,
+    ),
+    (With<Health>, Without<Inside>),
+>;
+
+/// Pick targets, chase them and strike. See the module docs.
+#[allow(clippy::too_many_arguments)]
+pub fn combat_system(
+    mut commands: Commands,
+    tick: Res<TickScheduler>,
+    game_data: Res<GameData>,
+    modifiers: Res<PlayerModifiers>,
+    map: Res<WorldMap>,
+    targets: Targets,
+    mut fighters: Fighters,
+    mut health: Query<&mut Health>,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<LandRegions>>,
+) {
+    if regions.is_none() || map.is_changed() {
+        *regions = Some(map.0.land_regions());
+    }
+    let regions = regions.as_ref().expect("worked out above");
+    let field = Field::new(
+        targets
+            .iter()
+            .filter(|(_, _, owner, ..)| !owner.is_neutral())
+            .filter_map(|(entity, sim, owner, pos, unit, building)| {
+                let (kind, radius) = match (unit, building) {
+                    (Some(unit), _) => (MarkKind::Unit(unit.unit_type), UNIT_RADIUS),
+                    (None, Some(b)) => (
+                        MarkKind::Building(b.building_type),
+                        b.footprint as f32 / 2.0,
+                    ),
+                    (None, None) => return None,
+                };
+                Some(Mark {
+                    id: sim.id,
+                    entity,
+                    owner: owner.player_id,
+                    x: pos.x,
+                    z: pos.z,
+                    radius,
+                    kind,
+                })
+            })
+            .collect(),
+    );
+    let armor_of = |kind: MarkKind| match kind {
+        MarkKind::Unit(unit) => game_data.unit_defs.for_type(unit).map_or(0, |d| d.armor),
+        MarkKind::Building(b) => game_data.building_defs.for_type(b).map_or(0, |d| d.armor),
+    };
+    let mut attack_bonus: BTreeMap<PlayerId, i32> = BTreeMap::new();
+
+    let mut order: Vec<(EntityId, Entity)> = fighters
+        .iter()
+        .map(|(entity, sim, ..)| (sim.id, entity))
+        .collect();
+    order.sort_by_key(|(id, _)| *id);
+
+    let now = tick.tick();
+    let mut hits: Vec<Hit> = Vec::new();
+    for (id, entity) in order {
+        let Ok((
+            _,
+            _,
+            owner,
+            pos,
+            unit,
+            mut stats,
+            mut fighter,
+            move_target,
+            mut task,
+            mobility,
+            velocity,
+        )) = fighters.get_mut(entity)
+        else {
+            continue;
+        };
+        stats.tick_cooldown();
+        let Some(def) = game_data.unit_defs.for_type(unit.unit_type) else {
+            continue;
+        };
+        if !def.fights() {
+            continue;
+        }
+        let me = owner.player_id;
+        let here = (pos.x, pos.z);
+        let domain = mobility.map_or(Domain::Land, |m| m.0);
+        let citizen = task.is_some();
+        // Somewhere it can fight from: within reach, or where it can go (on
+        // foot, only on the land it stands on).
+        let reachable = |mark: &Mark| {
+            edge_distance(here, mark) <= def.attack_range
+                || (domain.allows(&map.0, mark.x, mark.z)
+                    && (domain != Domain::Land
+                        || regions.at(here.0, here.1) == regions.at(mark.x, mark.z)))
+        };
+
+        // The target it already has, if that is still an enemy standing.
+        if let CombatOrder::Attack(target) = fighter.order {
+            if field.enemy(target, me).is_some() {
+                fighter.target = Some(target);
+            } else {
+                fighter.order = CombatOrder::None;
+                fighter.target = None;
+            }
+        }
+        let mut current = fighter.target.and_then(|t| field.enemy(t, me));
+        // A chase that lost its way (water, or no path) is given up.
+        if let (Some(_), Some(chase)) = (current, fighter.chase) {
+            if move_target.is_none()
+                && shared::distance(here.0, here.1, chase.0, chase.1) > CHASE_SLACK
+            {
+                current = None;
+                fighter.chase = None;
+                if matches!(fighter.order, CombatOrder::Attack(_)) {
+                    fighter.order = CombatOrder::None;
+                }
+            }
+        }
+        // A fight it took on by itself ends once it has strayed too far.
+        if let (Some(_), Some(anchor), CombatOrder::None) = (current, fighter.anchor, fighter.order)
+        {
+            let leash = if citizen { CITIZEN_LEASH } else { LEASH };
+            if shared::distance(here.0, here.1, anchor.0, anchor.1) > leash {
+                current = None;
+            }
+        }
+
+        // Look for a fight: soldiers standing idle or attack-moving take on
+        // what they see; anyone hit strikes back.
+        let provoker = fighter
+            .provoked_by
+            .take()
+            .and_then(|t| field.enemy(t, me))
+            .filter(|&index| reachable(&field.marks[index]));
+        if current.is_none() {
+            let free = match fighter.order {
+                CombatOrder::AttackMove { .. } => true,
+                CombatOrder::Attack(_) => false,
+                CombatOrder::None => move_target.is_none() || fighter.chase.is_some(),
+            };
+            if free {
+                if citizen {
+                    current = provoker
+                        .filter(|&index| edge_distance(here, &field.marks[index]) <= CITIZEN_LEASH);
+                } else {
+                    current = provoker;
+                    let looking = fighter.chase.is_some()
+                        || fighter.order != CombatOrder::None
+                        || (now + id.0) % SCAN_EVERY == 0;
+                    if current.is_none() && looking {
+                        // Ships hold their place and shoot what is in reach.
+                        let reach = if domain == Domain::Sea {
+                            def.attack_range
+                        } else {
+                            def.sight
+                        };
+                        current = field
+                            .nearest(me, here, reach, |m| {
+                                matches!(m.kind, MarkKind::Unit(_)) && reachable(m)
+                            })
+                            .or_else(|| field.nearest(me, here, reach, |m| reachable(m)));
+                    }
+                }
+                if current.is_some() && fighter.order == CombatOrder::None {
+                    fighter.anchor.get_or_insert(here);
+                }
+            }
+        }
+
+        match current {
+            Some(index) => {
+                let mark = &field.marks[index];
+                if fighter.target.is_none() {
+                    // A citizen leaves its work to fight, and goes back
+                    // afterwards.
+                    if let Some(task) = task.as_mut() {
+                        task.arrived = false;
+                    }
+                }
+                fighter.target = Some(mark.id);
+                if edge_distance(here, mark) <= def.attack_range {
+                    fighter.in_range = true;
+                    fighter.chase = None;
+                    if move_target.is_some() {
+                        commands.entity(entity).remove::<(MoveTarget, Path)>();
+                    }
+                    if let Some(mut velocity) = velocity {
+                        *velocity = Velocity::zero();
+                    }
+                    if stats.can_attack() {
+                        let bonus = *attack_bonus
+                            .entry(me)
+                            .or_insert_with(|| modifiers.get(me).unit_attack_bonus);
+                        hits.push(Hit {
+                            victim: index,
+                            damage: blow(def, mark.kind, armor_of(mark.kind), bonus),
+                            by_player: me,
+                            by_unit: id,
+                        });
+                        stats.start_cooldown();
+                        fighter.strikes = fighter.strikes.wrapping_add(1);
+                    }
+                } else {
+                    fighter.in_range = false;
+                    let goal = chase_goal(here, mark);
+                    // Plan a new path only once the target has moved well
+                    // away from where the last one led.
+                    let slack = (shared::distance(here.0, here.1, goal.0, goal.1) * 0.25).max(1.0);
+                    let stale = fighter
+                        .chase
+                        .is_none_or(|c| shared::distance(c.0, c.1, goal.0, goal.1) > slack);
+                    if stale || move_target.is_none() {
+                        commands.entity(entity).insert(MoveTarget {
+                            x: goal.0,
+                            z: goal.1,
+                            stop_on_arrival: false,
+                        });
+                        fighter.chase = Some(goal);
+                    }
+                }
+            }
+            None => {
+                let was_fighting = fighter.target.take().is_some();
+                let was_chasing = fighter.chase.take().is_some();
+                fighter.in_range = false;
+                match fighter.order {
+                    CombatOrder::AttackMove { x, z } => {
+                        if was_fighting || was_chasing {
+                            // On its way again after a fight (striking from
+                            // where it stood dropped its move).
+                            commands.entity(entity).insert(MoveTarget::new(x, z));
+                        } else if move_target.is_none() {
+                            // There, or as near as it could get.
+                            fighter.order = CombatOrder::None;
+                        }
+                    }
+                    CombatOrder::Attack(_) => {}
+                    CombatOrder::None => {
+                        if was_fighting || was_chasing {
+                            let back = fighter.anchor.take();
+                            match task.as_mut() {
+                                // Back to work: `dispatch_citizens` walks it.
+                                Some(task) if task.building().is_some() => {
+                                    task.arrived = false;
+                                    commands.entity(entity).remove::<(MoveTarget, Path)>();
+                                }
+                                _ => match back {
+                                    Some((x, z)) => {
+                                        commands.entity(entity).insert(MoveTarget::new(x, z));
+                                    }
+                                    None => {
+                                        commands.entity(entity).remove::<(MoveTarget, Path)>();
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The blows land, in the order they were struck.
+    for hit in hits {
+        let mark = &field.marks[hit.victim];
+        if let Ok(mut health) = health.get_mut(mark.entity) {
+            health.damage(hit.damage);
+        }
+        match mark.kind {
+            MarkKind::Building(_) => {
+                commands.entity(mark.entity).insert(LastHit(hit.by_player));
+            }
+            MarkKind::Unit(_) => {
+                if let Ok((.., mut fighter, _, _, _, _)) = fighters.get_mut(mark.entity) {
+                    fighter.provoked_by.get_or_insert(hit.by_unit);
+                }
+            }
+        }
+    }
+}
+
+/// One blow from a unit of `def` at a target of `kind` with `armor`.
+fn blow(def: &UnitDef, kind: MarkKind, armor: u32, bonus: i32) -> u32 {
+    match kind {
+        MarkKind::Unit(unit) => def.damage_to_unit(unit, armor, bonus),
+        MarkKind::Building(_) => def.damage_to_building(armor, bonus),
+    }
+}
+
+/// A finished town center at no health goes to the player who struck the
+/// last blow, with a third of its health, and so does every building of its
+/// old owner on its land. All of them assimilate.
+pub fn capture_system(world: &mut World) {
+    let mut towns = world.query_filtered::<
+        (Entity, &SimEntity, &Owner, &Health, Option<&LastHit>),
+        (With<TownCenter>, Without<UnderConstruction>),
+    >();
+    let mut fallen: Vec<(EntityId, Entity, PlayerId, Option<PlayerId>)> = towns
+        .iter(world)
+        .filter(|(.., health, _)| health.is_dead())
+        .map(|(entity, sim, owner, _, hit)| (sim.id, entity, owner.player_id, hit.map(|h| h.0)))
+        .collect();
+    fallen.sort_by_key(|(id, ..)| *id);
+    for (_, entity, owner, by) in fallen {
+        let captor = by.filter(|by| *by != owner);
+        if let Some(captor) = captor {
+            transfer_city(world, entity, captor);
+        }
+        if let Some(mut health) = world.get_mut::<Health>(entity) {
+            health.current = if captor.is_some() {
+                (health.max / 3).max(1)
+            } else {
+                1
+            };
+        }
+    }
+}
+
+/// Hand the city of town center `city` to `to`: the town center and every
+/// building of its owner on the land it holds, with anyone working inside
+/// them. Their queues are emptied and paid back to the old owner, and they
+/// assimilate. The old owner's citizens working there go idle
+/// (`citizen_system`).
+fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
+    let ticks = ASSIMILATION_SECONDS * world.resource::<TickScheduler>().tick_rate.max(1);
+    let (Some(city_id), Some(from)) = (
+        world.get::<SimEntity>(city).map(|sim| sim.id),
+        world.get::<Owner>(city).map(|owner| owner.player_id),
+    ) else {
+        return;
+    };
+    let members: Vec<(EntityId, Entity)> =
+        world.resource_scope(|world, territory: Mut<TerritoryMap>| {
+            let mut buildings = world
+                .query_filtered::<(Entity, &SimEntity, &Owner, &SimPosition), With<Building>>();
+            let mut members: Vec<(EntityId, Entity)> = buildings
+                .iter(world)
+                .filter(|(entity, _, owner, pos)| {
+                    *entity == city
+                        || (owner.player_id == from
+                            && territory
+                                .0
+                                .claim_holding(from, pos.x, pos.z)
+                                .is_some_and(|claim| claim.id == city_id.0))
+                })
+                .map(|(entity, sim, ..)| (sim.id, entity))
+                .collect();
+            members.sort_by_key(|(id, _)| *id);
+            members
+        });
+
+    let mut inside = world.query::<(&Inside, &Unit, &mut Owner)>();
+    let mut moved_inside: Vec<(EntityId, UnitType)> = Vec::new();
+    let member_ids: Vec<EntityId> = members.iter().map(|(id, _)| *id).collect();
+    for (within, unit, mut owner) in inside.iter_mut(world) {
+        if member_ids.contains(&within.0) && owner.player_id == from {
+            owner.player_id = to;
+            moved_inside.push((within.0, unit.unit_type));
+        }
+    }
+
+    let mut refunds: Vec<ProductionItem> = Vec::new();
+    let mut finished_types: Vec<BuildingType> = Vec::new();
+    for (_, entity) in &members {
+        let mut e = world.entity_mut(*entity);
+        if let Some(mut owner) = e.get_mut::<Owner>() {
+            owner.player_id = to;
+        }
+        if let Some(mut queue) = e.get_mut::<ProductionQueue>() {
+            refunds.extend(queue.items.drain(..));
+            queue.rally = None;
+        }
+        if !e.contains::<UnderConstruction>() {
+            if let Some(building) = e.get::<Building>() {
+                finished_types.push(building.building_type);
+            }
+        }
+        e.remove::<LastHit>();
+        e.insert(Assimilating {
+            ticks_left: ticks,
+            from,
+        });
+    }
+    let cap_moved: u32 = finished_types
+        .iter()
+        .filter_map(|b| world.resource::<GameData>().building_defs.for_type(*b))
+        .map(|def| def.population)
+        .sum();
+
+    let population: u32 = moved_inside
+        .iter()
+        .map(|(_, unit)| {
+            world
+                .resource::<GameData>()
+                .unit_defs
+                .for_type(*unit)
+                .map_or(1, |def| def.population)
+        })
+        .sum();
+    let mut sim_world = world.resource_mut::<SimWorld>();
+    if let Some(state) = sim_world.get_player_mut(from) {
+        for item in &refunds {
+            state.add_resources(&item.cost);
+            if let shared::QueueKind::Unit(unit) = item.kind {
+                if let Some(count) = state.ordered.get_mut(&unit) {
+                    *count = count.saturating_sub(1);
+                }
+            }
+        }
+        state.population_cap = state.population_cap.saturating_sub(cap_moved);
+        state.population = state.population.saturating_sub(population);
+    }
+    if let Some(state) = sim_world.get_player_mut(to) {
+        state.population_cap += cap_moved;
+        state.population += population;
+    }
+}
+
+/// Count assimilation down, put out the players who have lost, keep land
+/// shares in a territory match, and name the winner. See the module docs.
+pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
+    let rate = u64::from(world.resource::<TickScheduler>().tick_rate.max(1));
+    let now = world.resource::<TickScheduler>().tick();
+    let condition = world
+        .get_resource::<Victory>()
+        .map_or(VictoryCondition::default(), |v| v.0);
+
+    // Assimilation runs out.
+    let mut settling = world.query::<(
+        Entity,
+        &SimEntity,
+        &Owner,
+        &mut Assimilating,
+        Has<TownCenter>,
+    )>();
+    let mut settled: Vec<(EntityId, Entity, PlayerId, PlayerId, bool)> = Vec::new();
+    for (entity, sim, owner, mut assimilating, town) in settling.iter_mut(world) {
+        assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
+        if assimilating.ticks_left == 0 {
+            settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
+        }
+    }
+    settled.sort_by_key(|(id, ..)| *id);
+    for (_, entity, ..) in &settled {
+        world.entity_mut(*entity).remove::<Assimilating>();
+    }
+
+    // A city that has settled under its captor may put out the player it
+    // was taken from: for good if it was their capital (in a capital
+    // match), or if they hold no city and none of theirs can still be taken
+    // back.
+    for (city, _, captor, from, town) in settled {
+        if !town || from == captor {
+            continue;
+        }
+        let Some((_, capital)) = contenders(world).into_iter().find(|(p, _)| *p == from) else {
+            continue;
+        };
+        let lost_capital = condition == VictoryCondition::Capital && capital == city;
+        if lost_capital || (!holds_a_city(world, from) && !can_take_back(world, from)) {
+            defeat(world, from, captor);
+        }
+    }
+
+    // A territory match: the first to hold enough land wins.
+    if condition == VictoryCondition::Territory && now % rate == 0 {
+        let shares = land_shares(world, &mut land);
+        let mut leader: Option<(u32, PlayerId)> = None;
+        {
+            let mut sim_world = world.resource_mut::<SimWorld>();
+            for state in sim_world.players.values_mut() {
+                state.land_share = shares.get(usize::from(state.id.0)).copied().unwrap_or(0);
+                let contending = state.capital.is_some() && state.status == PlayerStatus::Playing;
+                if contending
+                    && state.land_share >= TERRITORY_WIN_PERMILLE
+                    && leader.is_none_or(|(share, _)| state.land_share > share)
+                {
+                    leader = Some((state.land_share, state.id));
+                }
+            }
+        }
+        if let Some((_, winner)) = leader {
+            for (player, _) in contenders(world) {
+                if player != winner {
+                    defeat(world, player, winner);
+                }
+            }
+            if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(winner) {
+                state.status = PlayerStatus::Won;
+            }
+        }
+    }
+
+    // The last player standing wins.
+    let mut sim_world = world.resource_mut::<SimWorld>();
+    let entrants = sim_world
+        .players
+        .values()
+        .filter(|s| s.capital.is_some())
+        .count();
+    let standing: Vec<u8> = sim_world
+        .players
+        .values()
+        .filter(|s| s.capital.is_some() && s.playing())
+        .map(|s| s.id.0)
+        .collect();
+    if entrants >= 2 && standing.len() == 1 {
+        if let Some(state) = sim_world.players.get_mut(&standing[0]) {
+            state.status = PlayerStatus::Won;
+        }
+    }
+}
+
+/// Players still in the match who began it with a capital, in id order,
+/// with their capital.
+fn contenders(world: &World) -> Vec<(PlayerId, EntityId)> {
+    world
+        .resource::<SimWorld>()
+        .players
+        .values()
+        .filter(|s| s.status == PlayerStatus::Playing)
+        .filter_map(|s| s.capital.map(|capital| (s.id, capital)))
+        .collect()
+}
+
+/// Whether a city taken from `player` is still assimilating, so they may
+/// yet take it back.
+fn can_take_back(world: &mut World, player: PlayerId) -> bool {
+    let mut towns = world.query_filtered::<&Assimilating, With<TownCenter>>();
+    towns.iter(world).any(|a| a.from == player)
+}
+
+fn holds_a_city(world: &mut World, player: PlayerId) -> bool {
+    let mut towns =
+        world.query_filtered::<&Owner, (With<TownCenter>, Without<UnderConstruction>)>();
+    towns.iter(world).any(|owner| owner.player_id == player)
+}
+
+/// Put `player` out of the match: their cities, with what stands on their
+/// land, go to `conqueror`; everything else of theirs is removed.
+fn defeat(world: &mut World, player: PlayerId, conqueror: PlayerId) {
+    if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
+        if !state.playing() {
+            return;
+        }
+        state.status = PlayerStatus::Defeated;
+    }
+    let mut towns = world.query_filtered::<
+        (Entity, &SimEntity, &Owner),
+        (With<TownCenter>, Without<UnderConstruction>),
+    >();
+    let mut cities: Vec<(EntityId, Entity)> = towns
+        .iter(world)
+        .filter(|(.., owner)| owner.player_id == player)
+        .map(|(entity, sim, _)| (sim.id, entity))
+        .collect();
+    cities.sort_by_key(|(id, _)| *id);
+    for (_, city) in cities {
+        transfer_city(world, city, conqueror);
+    }
+
+    let mut theirs =
+        world.query_filtered::<(Entity, &SimEntity, &Owner), Or<(With<Unit>, With<Building>)>>();
+    let mut remains: Vec<(EntityId, Entity)> = theirs
+        .iter(world)
+        .filter(|(.., owner)| owner.player_id == player)
+        .map(|(entity, sim, _)| (sim.id, entity))
+        .collect();
+    remains.sort_by_key(|(id, _)| *id);
+    for (id, entity) in remains {
+        world.despawn(entity);
+        world.resource_mut::<SimWorld>().unregister_entity(id);
+    }
+    if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
+        state.population = 0;
+        state.ordered.clear();
+    }
+}
+
+/// Each player's share of the map's land, in thousandths, by player id.
+fn land_shares(world: &World, land: &mut Option<(u64, u32)>) -> Vec<u32> {
+    let map = &world.resource::<WorldMap>().0;
+    let territory = &world.resource::<TerritoryMap>().0;
+    let digest = map.digest();
+    let is_land = |x: i32, z: i32| map.is_land(x as f32, z as f32);
+    let held = territory.tally(is_land);
+    if land.is_none_or(|(d, _)| d != digest) {
+        let half = map.half();
+        let mut count = 0u32;
+        for z in -half..=half {
+            for x in -half..=half {
+                if is_land(x, z) {
+                    count += 1;
+                }
+            }
+        }
+        *land = Some((digest, count));
+    }
+    let total = land.map_or(0, |(_, count)| count).max(1);
+    held.iter()
+        .map(|tiles| (u64::from(*tiles) * 1000 / u64::from(total)) as u32)
+        .collect()
 }

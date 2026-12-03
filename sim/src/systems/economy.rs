@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingDef, BuildingType, Claim, Domain, EntityId, LandRegions, Placement, PlayerId,
-    RallyPoint, ResourceBundle, ResourceType, Territory, UnitType,
+    QueueKind, RallyPoint, ResourceBundle, ResourceType, Territory, UnitType,
 };
 
 use crate::components::*;
@@ -177,35 +177,54 @@ pub fn territory_system(
 
 /// Walk citizens to their task and notice when they arrive. A citizen whose
 /// building is gone, or who can't reach it (water in the way), goes idle.
+#[allow(clippy::type_complexity)]
 pub fn citizen_system(
     mut commands: Commands,
     sim_world: Res<SimWorld>,
     mut citizens: Query<(
         Entity,
+        &Owner,
         &SimPosition,
         &mut CitizenTask,
         Option<&MoveTarget>,
         Option<&mut Velocity>,
+        Option<&Combatant>,
     )>,
-    buildings: Query<(Option<&UnderConstruction>, Option<&Workplace>), With<Building>>,
+    buildings: Query<
+        (
+            &Owner,
+            &Health,
+            Option<&UnderConstruction>,
+            Option<&Workplace>,
+            Has<Assimilating>,
+        ),
+        With<Building>,
+    >,
 ) {
-    for (entity, pos, mut task, move_target, velocity) in citizens.iter_mut() {
+    for (entity, owner, pos, mut task, move_target, velocity, combat) in citizens.iter_mut() {
         let Some(building) = task.building() else {
             continue;
         };
         let state = sim_world
             .get_bevy_entity(building)
-            .and_then(|e| buildings.get(e).ok());
+            .and_then(|e| buildings.get(e).ok())
+            // A building taken by another player is no longer theirs to
+            // build, work or mend.
+            .filter(|(o, ..)| o.player_id == owner.player_id);
         let still_valid = match (task.task, state) {
-            (Task::Build(_), Some((Some(_), _))) => true,
-            (Task::Work { .. }, Some((None, Some(_)))) => true,
+            (Task::Build(_), Some((_, _, Some(_), _, _))) => true,
+            (Task::Work { .. }, Some((_, _, None, Some(_), _))) => true,
+            (Task::Repair(_), Some((_, health, None, _, assimilating))) => {
+                !assimilating && !health.is_full()
+            }
             _ => false,
         };
         if !still_valid {
             *task = CitizenTask::idle();
             continue;
         }
-        if task.arrived {
+        // Fighting: combat_system walks it, and it goes back afterwards.
+        if task.arrived || combat.is_some_and(|c| c.target.is_some()) {
             continue;
         }
         let (gx, gz) = task.goal;
@@ -230,23 +249,40 @@ pub fn construction_system(
     game_data: Res<GameData>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
-    mut sites: Query<(
-        Entity,
-        &SimEntity,
-        &Owner,
-        &Building,
-        &SimPosition,
-        &mut UnderConstruction,
-        &mut Health,
-        Option<&Workplace>,
-    )>,
+    mut sites: Query<
+        (
+            Entity,
+            &SimEntity,
+            &Owner,
+            &Building,
+            &SimPosition,
+            &mut UnderConstruction,
+            &mut Health,
+            Option<&Workplace>,
+        ),
+        Without<Assimilating>,
+    >,
+    mut damaged: Query<
+        (
+            &SimEntity,
+            &Owner,
+            &Building,
+            &SimPosition,
+            &mut Health,
+            Option<&Workplace>,
+        ),
+        (Without<UnderConstruction>, Without<Assimilating>),
+    >,
     mut citizens: Query<(&SimEntity, &mut CitizenTask, &SimPosition), Without<Building>>,
     nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
     let mut builders: BTreeMap<EntityId, u32> = BTreeMap::new();
+    let mut repairers: BTreeMap<EntityId, u32> = BTreeMap::new();
     for (_, task, _) in citizens.iter() {
-        if let (Task::Build(site), true) = (task.task, task.arrived) {
-            *builders.entry(site).or_default() += 1;
+        match (task.task, task.arrived) {
+            (Task::Build(site), true) => *builders.entry(site).or_default() += 1,
+            (Task::Repair(building), true) => *repairers.entry(building).or_default() += 1,
+            _ => {}
         }
     }
 
@@ -258,6 +294,9 @@ pub fn construction_system(
         (f32, f32),
         Option<Workplace>,
     )> = Vec::new();
+    // Buildings mended to full this tick: their population was counted
+    // when they were first finished.
+    let mut repaired: Vec<EntityId> = Vec::new();
     for (entity, sim_entity, owner, building, pos, mut site, mut health, workplace) in
         sites.iter_mut()
     {
@@ -282,6 +321,35 @@ pub fn construction_system(
             ));
         }
     }
+    // Repairs: each citizen mends as much a tick as one builder raises a
+    // new building. A building mended to full keeps its menders on as
+    // workers, as a finished one does its builders.
+    if !repairers.is_empty() {
+        for (sim_entity, owner, building, pos, mut health, workplace) in damaged.iter_mut() {
+            let count = repairers.get(&sim_entity.id).copied().unwrap_or(0);
+            if count == 0 || health.is_full() {
+                continue;
+            }
+            let Some(def) = game_data.building_defs.for_type(building.building_type) else {
+                continue;
+            };
+            let bonus = modifiers.get(owner.player_id).build_speed_bonus.max(0) as u64;
+            let per_builder =
+                (u64::from(health.max) * (100 + bonus) / 100 / u64::from(def.build_ticks.max(1)))
+                    .max(1);
+            health.heal((per_builder * u64::from(count)).min(u64::from(u32::MAX)) as u32);
+            if health.is_full() {
+                finished.push((
+                    sim_entity.id,
+                    owner.player_id,
+                    building.building_type,
+                    (pos.x, pos.z),
+                    workplace.cloned(),
+                ));
+                repaired.push(sim_entity.id);
+            }
+        }
+    }
     if finished.is_empty() {
         return;
     }
@@ -294,13 +362,15 @@ pub fn construction_system(
         let Some(def) = game_data.building_defs.for_type(building_type) else {
             continue;
         };
-        if def.population > 0 {
+        let mended = repaired.contains(&site);
+        if def.population > 0 && !mended {
             if let Some(state) = sim_world.get_player_mut(player) {
                 state.population_cap += def.population;
             }
         }
         // A workplace's first load: some of its resource, up to storage.
-        if let Some(work) = def.work.filter(|work| work.on_completion > 0) {
+        // Mending it gives none.
+        if let Some(work) = def.work.filter(|work| work.on_completion > 0 && !mended) {
             if let Some(state) = sim_world.get_player_mut(player) {
                 let mut bonus = ResourceBundle::default();
                 bonus.set(work.resource, work.on_completion);
@@ -308,9 +378,19 @@ pub fn construction_system(
             }
         }
         // Builders become its workers if it has work slots; the rest go idle.
+        // Its workers carry on; menders join them while slots are free.
+        let busy: Vec<u32> = citizens
+            .iter()
+            .filter_map(|(_, task, _)| match task.task {
+                Task::Work { building, slot } if building == site => Some(slot),
+                _ => None,
+            })
+            .collect();
         let mut crew: Vec<(EntityId, Mut<CitizenTask>)> = citizens
             .iter_mut()
-            .filter(|(_, task, _)| task.task == Task::Build(site))
+            .filter(|(_, task, _)| {
+                task.task == Task::Build(site) || task.task == Task::Repair(site)
+            })
             .map(|(entity, task, _)| (entity.id, task))
             .collect();
         crew.sort_by_key(|(id, _)| *id);
@@ -325,8 +405,9 @@ pub fn construction_system(
             .as_ref()
             .map(|w| w.work_nodes(&node_list))
             .unwrap_or_default();
-        for (index, (_, mut task)) in crew.into_iter().enumerate() {
-            let slot = index as u32;
+        let mut free = (0..slots).filter(|slot| !busy.contains(slot));
+        for (_, mut task) in crew {
+            let slot = free.next().unwrap_or(slots);
             if slot < slots {
                 let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
                 *task = CitizenTask {
@@ -350,10 +431,12 @@ pub fn construction_system(
 /// [`citizen_system`] notices blocked paths, after orders are given.
 pub fn dispatch_citizens(
     mut commands: Commands,
-    citizens: Query<(Entity, &CitizenTask), Changed<CitizenTask>>,
+    citizens: Query<(Entity, &CitizenTask, Option<&Combatant>), Changed<CitizenTask>>,
 ) {
-    for (entity, task) in citizens.iter() {
-        if task.building().is_some() && !task.arrived {
+    for (entity, task, combat) in citizens.iter() {
+        // A citizen fighting is walked by `combat_system`.
+        let fighting = combat.is_some_and(|c| c.target.is_some());
+        if task.building().is_some() && !task.arrived && !fighting {
             commands
                 .entity(entity)
                 .insert(MoveTarget::new(task.goal.0, task.goal.1));
@@ -593,16 +676,23 @@ fn city_boosts(
 }
 
 /// Enemy units inside a player's borders lose health over time, except
-/// those that are immune (scouts).
+/// those that are immune (scouts) and those fighting someone within reach:
+/// an army besieging a city lives off the land it is taking.
 pub fn attrition_system(
     tick: Res<TickScheduler>,
     territory: Res<TerritoryMap>,
-    mut units: Query<(&Owner, &SimPosition, &mut Health), (With<Unit>, Without<AttritionImmune>)>,
+    mut units: Query<
+        (&Owner, &SimPosition, &mut Health, Option<&Combatant>),
+        (With<Unit>, Without<AttritionImmune>),
+    >,
 ) {
     if tick.tick() % u64::from(tick.tick_rate.max(1)) != 0 {
         return;
     }
-    for (owner, pos, mut health) in units.iter_mut() {
+    for (owner, pos, mut health, fighter) in units.iter_mut() {
+        if fighter.is_some_and(|f| f.in_range) {
+            continue;
+        }
         match territory.0.owner_at(pos.x, pos.z) {
             Some(land) if land != owner.player_id => health.damage(ATTRITION_PER_SECOND),
             _ => {}
@@ -610,17 +700,64 @@ pub fn attrition_system(
     }
 }
 
-/// Remove units that have run out of health.
+/// Remove units and buildings that have run out of health. A building's
+/// queue is lost (its units were never made, so their prices come down
+/// again), and anyone working inside it dies with it. A finished town
+/// center is never destroyed: it is captured (`capture_system`).
+#[allow(clippy::type_complexity)]
 pub fn death_system(
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
-    units: Query<(Entity, &SimEntity, &Owner, &Unit, &Health)>,
+    units: Query<(Entity, &SimEntity, &Owner, &Unit, &Health, Option<&Inside>)>,
+    buildings: Query<
+        (
+            Entity,
+            &SimEntity,
+            &Owner,
+            &Building,
+            &Health,
+            Option<&ProductionQueue>,
+            Has<UnderConstruction>,
+        ),
+        Without<Unit>,
+    >,
 ) {
+    let mut fallen: Vec<(
+        EntityId,
+        Entity,
+        PlayerId,
+        BuildingType,
+        bool,
+        Vec<QueueKind>,
+    )> = buildings
+        .iter()
+        .filter(|(.., building, health, _, site)| {
+            health.is_dead() && (*site || building.building_type != BuildingType::TownCenter)
+        })
+        .map(|(entity, sim_entity, owner, building, _, queue, site)| {
+            let queued = queue
+                .map(|q| q.items.iter().map(|item| item.kind.clone()).collect())
+                .unwrap_or_default();
+            (
+                sim_entity.id,
+                entity,
+                owner.player_id,
+                building.building_type,
+                !site,
+                queued,
+            )
+        })
+        .collect();
+    fallen.sort_by_key(|(id, ..)| *id);
+    let gone: BTreeSet<EntityId> = fallen.iter().map(|(id, ..)| *id).collect();
+
     let mut dead: Vec<(EntityId, Entity, PlayerId, UnitType)> = units
         .iter()
-        .filter(|(.., health)| health.is_dead())
-        .map(|(entity, sim_entity, owner, unit, _)| {
+        .filter(|(.., health, inside)| {
+            health.is_dead() || inside.is_some_and(|inside| gone.contains(&inside.0))
+        })
+        .map(|(entity, sim_entity, owner, unit, ..)| {
             (sim_entity.id, entity, owner.player_id, unit.unit_type)
         })
         .collect();
@@ -634,6 +771,27 @@ pub fn death_system(
             .map_or(1, |def| def.population);
         if let Some(state) = sim_world.get_player_mut(player) {
             state.population = state.population.saturating_sub(population);
+        }
+    }
+
+    for (id, entity, player, building_type, finished, queued) in fallen {
+        commands.entity(entity).despawn();
+        sim_world.unregister_entity(id);
+        let population = game_data
+            .building_defs
+            .for_type(building_type)
+            .map_or(0, |def| def.population);
+        if let Some(state) = sim_world.get_player_mut(player) {
+            if finished {
+                state.population_cap = state.population_cap.saturating_sub(population);
+            }
+            for kind in queued {
+                if let QueueKind::Unit(unit) = kind {
+                    if let Some(count) = state.ordered.get_mut(&unit) {
+                        *count = count.saturating_sub(1);
+                    }
+                }
+            }
         }
     }
 }
@@ -804,6 +962,7 @@ pub fn find_work_system(
         &mut IdleTicks,
         Option<&Mobility>,
         Has<MoveTarget>,
+        Option<&Combatant>,
     )>,
     buildings: Query<(
         &SimEntity,
@@ -818,8 +977,9 @@ pub fn find_work_system(
     let rate = tick.tick_rate.max(1);
     let after = FIND_WORK_AFTER_SECONDS * rate;
     let mut due: Vec<(EntityId, PlayerId, (f32, f32), Domain)> = Vec::new();
-    for (sim_entity, owner, pos, task, mut idle, mobility, moving) in citizens.iter_mut() {
-        let standing = task.task == Task::Idle && !moving;
+    for (sim_entity, owner, pos, task, mut idle, mobility, moving, combat) in citizens.iter_mut() {
+        let fighting = combat.is_some_and(|c| c.engaged());
+        let standing = task.task == Task::Idle && !moving && !fighting;
         let ticks = if standing {
             idle.0.saturating_add(1)
         } else {
@@ -896,7 +1056,7 @@ pub fn find_work_system(
         let Some((_, opening, slot)) = nearest else {
             continue;
         };
-        let Some(Ok((.., mut task, mut idle, _, _))) = sim_world
+        let Some(Ok((.., mut task, mut idle, _, _, _))) = sim_world
             .get_bevy_entity(id)
             .map(|entity| citizens.get_mut(entity))
         else {

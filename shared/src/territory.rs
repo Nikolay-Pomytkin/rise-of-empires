@@ -145,6 +145,40 @@ impl Territory {
         best.map(|(claim, _)| claim)
     }
 
+    /// The claim (town center) of `player` that holds grid position (x, z):
+    /// the nearest of their claims that reaches it, on land that is theirs.
+    /// When a city is captured, what stands on its land goes with it.
+    pub fn claim_holding(&self, player: PlayerId, x: f32, z: f32) -> Option<&Claim> {
+        if self.owner_at(x, z) != Some(player) {
+            return None;
+        }
+        let mut best: Option<(&Claim, f32)> = None;
+        for claim in self.claims.iter().filter(|c| c.owner == player) {
+            let (dx, dz) = (x - claim.x, z - claim.z);
+            let d2 = dx * dx + dz * dz;
+            if d2 <= claim.radius * claim.radius && best.is_none_or(|(_, b)| d2 < b) {
+                best = Some((claim, d2));
+            }
+        }
+        best.map(|(claim, _)| claim)
+    }
+
+    /// Tiles owned by each player, indexed by player id (index 0 counts
+    /// unclaimed tiles), counting only tiles for which `counts` is true.
+    pub fn tally(&self, counts: impl Fn(i32, i32) -> bool) -> Vec<u32> {
+        let mut tally = vec![0u32; 256];
+        for z in -self.half..=self.half {
+            for x in -self.half..=self.half {
+                if self.owners.is_empty() || !counts(x, z) {
+                    continue;
+                }
+                let i = (z + self.half) as usize * self.side + (x + self.half) as usize;
+                tally[usize::from(self.owners[i])] += 1;
+            }
+        }
+        tally
+    }
+
     /// Whether `player` owns every one of `tiles`.
     pub fn covers(&self, player: PlayerId, tiles: impl IntoIterator<Item = (i32, i32)>) -> bool {
         tiles

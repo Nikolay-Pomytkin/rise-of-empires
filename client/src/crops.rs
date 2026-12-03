@@ -292,6 +292,8 @@ mod tests {
             fishing: None,
             inside: None,
             exploring: false,
+            combat: None,
+            assimilating: None,
         };
         let working = at_work(&[
             citizen(1, CitizenActivity::Working, Some(9)),
