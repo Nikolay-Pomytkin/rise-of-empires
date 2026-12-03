@@ -63,7 +63,7 @@ ASSETS_CFG = {
         for suffix in ("", "_winter", "_desert")
         for n in range(3)
     },
-    "farm": ("buildings", 5, 0.0, 1.0),
+    "farm": ("buildings", 5, 0.0, 1.5),
     "lumber_camp": ("buildings", 5, 0.0, 1.0),
     "mine": ("buildings", 5, 0.0, 1.0),
     "library": ("buildings", 6, 0.0, 1.5),
@@ -91,6 +91,11 @@ for _culture in CULTURES:
         "university",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
+# Farms through the season: every stage of a culture's farm like the farm.
+FARM_STAGES = ("tilled", "sprouting", "growing", "harvested")  # and ripe: `farm`
+for _culture in ("", *(f"_{c}" for c in CULTURES)):
+    for _stage in FARM_STAGES:
+        ASSETS_CFG[f"farm_{_stage}{_culture}"] = ASSETS_CFG["farm"]
 # Dockyards: one sprite per side the water is on (px, pz, nx, nz), each culture.
 # The ground radius covers the land part; the jetty reaches out beyond it.
 DOCK_TURNS = ("px", "pz", "nx", "nz")
@@ -443,6 +448,15 @@ def crop(images, anchor, margin=2):
     return (x0, y0, x1, y1), new_anchor
 
 
+def frame_group(name):
+    """Sprites that must share one frame: a farm's stages, which the game
+    swaps in place as its crops grow. Returns the group's key."""
+    if name == "farm" or name.startswith("farm_"):
+        culture = next((c for c in CULTURES if name.endswith(f"_{c}")), None)
+        return "farm" if culture is None else f"farm_{culture}"
+    return name
+
+
 def ron_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -457,22 +471,36 @@ def main():
     density = meta["_config"]["density"]
     manifest_sprites = []
 
-    for name, (folder, radius, shadow_r, ground) in ASSETS_CFG.items():
-        info = meta[name]
-        images = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"], subject=True)
-        subject = images.pop("_subject")
-        box, anchor = crop(list(images.values()), info["anchor"])
-        for layer, img in images.items():
-            suffix = f"_{layer}" if layer else ""
-            save(img[box[1] : box[3], box[0] : box[2]], os.path.join(ASSETS, "sprites", folder, f"{name}{suffix}.png"))
-        path = f"sprites/{folder}/{name}" + ("_{layer}" if info["team"] else "") + ".png"
-        size = (box[2] - box[0], box[3] - box[1])
-        # The subject's own bounds in the sprite (its shadow left out), from
-        # the left and from the bottom like the anchor: what a click picks.
-        sx0, sy0, sx1, sy1 = alpha_bbox(subject[box[1] : box[3], box[0] : box[2]], threshold=0.5)
-        pick = (sx0, size[1] - sy1, sx1, size[1] - sy0)
-        manifest_sprites.append((name, path, size, anchor, ring_width(ground, density), pick))
-        print(f"[post] {name}: {size[0]}x{size[1]}")
+    groups = {}
+    for name in ASSETS_CFG:
+        groups.setdefault(frame_group(name), []).append(name)
+    for members in groups.values():
+        # Every sprite of a group is cropped to their shared bounds, so they
+        # can stand in for one another in place.
+        done = {}
+        for name in members:
+            folder, radius, shadow_r, ground = ASSETS_CFG[name]
+            info = meta[name]
+            done[name] = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"], subject=True)
+        everything = [img for images in done.values() for layer, img in images.items() if layer != "_subject"]
+        box, anchor = crop(everything, meta[members[0]]["anchor"])
+        for name in members:
+            folder, radius, shadow_r, ground = ASSETS_CFG[name]
+            info = meta[name]
+            images = done[name]
+            subject = images.pop("_subject")
+            for layer, img in images.items():
+                suffix = f"_{layer}" if layer else ""
+                save(img[box[1] : box[3], box[0] : box[2]], os.path.join(ASSETS, "sprites", folder, f"{name}{suffix}.png"))
+            path = f"sprites/{folder}/{name}" + ("_{layer}" if info["team"] else "") + ".png"
+            size = (box[2] - box[0], box[3] - box[1])
+            # The subject's own bounds in the sprite (its shadow left out),
+            # from the left and from the bottom like the anchor: what a
+            # click picks.
+            sx0, sy0, sx1, sy1 = alpha_bbox(subject[box[1] : box[3], box[0] : box[2]], threshold=0.5)
+            pick = (sx0, size[1] - sy1, sx1, size[1] - sy0)
+            manifest_sprites.append((name, path, size, anchor, ring_width(ground, density), pick))
+            print(f"[post] {name}: {size[0]}x{size[1]}")
 
     manifest_sprites.append(selection_ring(density))
     manifest_sprites.append(selection_square(density))
