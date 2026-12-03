@@ -9,7 +9,7 @@
 //! A dropped connection is retried with the session token the server gave,
 //! which takes back the player's seat in the lobby or the running match.
 
-use bevy::ecs::system::{NonSend, NonSendMut, SystemParam};
+use bevy::ecs::system::{NonSendMut, SystemParam};
 use bevy::prelude::*;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use protocol::{
@@ -461,12 +461,6 @@ impl Plugin for NetPlugin {
             // shown the frame it arrives.
             .add_systems(Update, pump.before(crate::session::drive_sim));
     }
-}
-
-/// Whether the player is in a match a server runs. Such a match goes on
-/// while this player has a menu open.
-pub fn in_remote_match(session: NonSend<SimSession>) -> bool {
-    session.remote && session.started
 }
 
 #[cfg(test)]

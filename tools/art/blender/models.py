@@ -74,11 +74,12 @@ def M():
 
 
 def dirt_patch(half_x, half_y, seed=0, mat=None):
-    """Trodden ground under a building, its footprint (half sides in tiles)
-    plus a little, fading out raggedly so it blends into the terrain. `seed`
+    """Trodden ground under a building: its footprint (half sides in tiles)
+    and no further, softened just inside its edge. The game runs a ring of
+    road right up to the walls, so the ground beyond is the road's. `seed`
     is kept so callers stay unchanged."""
     m = mat or M()["dirt"]
-    return fading_pad(half_x + 0.25, half_y + 0.25, m, fade=0.75, opacity=0.8)
+    return fading_pad(half_x, half_y, m, fade=0.12, opacity=0.85)
 
 
 def portrait_ground():
@@ -980,6 +981,82 @@ class Scout(Citizen):
 
     def _tool(self, m):
         self.tool = []
+
+
+class Militia(Citizen):
+    """A militiaman, on the citizen's rig: a quilted gambeson in the team
+    colour to the knee, a brimmed iron kettle hat, a spear held upright at
+    his side and a round shield, its face in the team colour, on his left
+    arm. Helmet, spear and shield tell him from a citizen (hat, tunic, axe)
+    and from a scout (hood and cape) at a glance. He rows like a citizen,
+    spear and shield stowed."""
+
+    # Where the spear stands, in the body's coordinates: at the right side,
+    # a little forward, its butt by the foot.
+    SPEAR = (0.13, -0.19)
+
+    def __init__(self, culture="european"):
+        self.iron = paint("militia_iron", (0.5, 0.51, 0.53), (0.3, 0.31, 0.33), roughness=0.38, metallic=0.7)
+        self.gear = []
+        super().__init__(culture)
+
+    def _torso(self, m):
+        b, team, trim = self.body, m["team"], self.trim
+        cylinder(0.15, 0.24, (0, 0, 0.62), team, verts=20, radius_top=0.128, parent=b)  # skirts
+        cylinder(0.13, 0.32, (0, 0, 0.9), team, verts=20, radius_top=0.12, parent=b)  # body
+        sphere(0.124, (0, 0, 1.055), team, scale=(0.84, 1.45, 0.44), parent=b)  # shoulders
+        cylinder(0.034, 0.08, (0, 0, 1.14), m["skin"], verts=12, parent=b)  # neck
+        cylinder(0.05, 0.05, (0, 0, 1.115), team, verts=14, parent=b)  # padded collar
+        # Quilting: stitched bands round the gambeson.
+        for z in (0.56, 0.64, 0.86, 0.94, 1.0):
+            r = 0.146 - (z - 0.5) * 0.06 if z < 0.75 else 0.131 - (z - 0.75) * 0.04
+            ring(r, 0.006, (0, 0, z), trim, parent=b)
+        ring(0.15, 0.011, (0, 0, 0.502), trim, parent=b)  # hem
+        cylinder(0.135, 0.04, (0, 0, 0.77), m["leather"], verts=20, parent=b)  # belt
+        box((0.012, 0.05, 0.044), (0.135, 0.0, 0.77), self.iron, parent=b)  # buckle
+        # A short sword in its scabbard on the left hip.
+        sword = empty("sword", (-0.02, 0.15, 0.62), parent=b)
+        sword.rotation_euler = (math.radians(-12), math.radians(-18), 0)
+        cylinder(0.018, 0.34, (0, 0, -0.05), m["leather"], verts=8, radius_top=0.022, parent=sword)
+        box((0.02, 0.09, 0.016), (0, 0, 0.13), self.iron, parent=sword)  # crossguard
+        cylinder(0.012, 0.08, (0, 0, 0.18), m["leather"], verts=8, parent=sword)  # grip
+        sphere(0.018, (0, 0, 0.23), self.iron, subdiv=1, parent=sword)  # pommel
+        # The spear, held upright by the body so it doesn't swing with the arm.
+        sx, sy = self.SPEAR
+        shaft = cylinder(0.014, 1.76, (sx, sy, 0.9), m["wood"], verts=8, parent=b)
+        head = sphere(0.03, (sx, sy, 1.86), self.iron, scale=(0.45, 1.0, 3.2), subdiv=2, parent=b)
+        socket = cylinder(0.017, 0.07, (sx, sy, 1.75), self.iron, verts=8, parent=b)
+        self.gear += [shaft, head, socket]
+
+    def _hat(self, m):
+        # A kettle hat: an iron dome with a wide, slightly sloping brim.
+        b, iron = self.body, self.iron
+        H, R = self._hz, (lambda r: r * self._HAT)
+        sphere(R(0.122), (R(-0.01), 0, H(1.19)), iron, scale=(1.0, 1.0, 0.78), parent=b)
+        cylinder(R(0.2), R(0.016), (R(-0.01), 0, H(1.175)), iron, verts=28, radius_top=R(0.17), parent=b)
+        ring(R(0.2), R(0.008), (R(-0.01), 0, H(1.168)), iron, parent=b)
+        ring(R(0.122), R(0.01), (R(-0.01), 0, H(1.19)), m["leather"], parent=b)  # the band inside the brim
+
+    def _tool(self, m):
+        # The shield on the left forearm, facing out; nothing in the hands
+        # to show while working (militia don't gather).
+        self.tool = []
+        arm = self.arms[1]
+        rim = cylinder(0.16, 0.024, (0.02, 0.07, -0.33), m["wood"], verts=28, rot=(math.pi / 2, 0, 0), parent=arm)
+        face = cylinder(0.146, 0.012, (0.02, 0.085, -0.33), m["team"], verts=28, rot=(math.pi / 2, 0, 0), parent=arm)
+        band = ring(0.15, 0.008, (0.02, 0.088, -0.33), self.iron, rot=(math.pi / 2, 0, 0), parent=arm)
+        boss = sphere(0.036, (0.02, 0.094, -0.33), self.iron, scale=(1.0, 0.7, 1.0), parent=arm)
+        self.gear += [rim, face, band, boss]
+
+    def pose(self, anim, t):
+        super().pose(anim, t)
+        for part in self.gear:
+            part.hide_render = anim == "row"
+        if anim in ("idle", "walk"):
+            # The right hand stays on the spear.
+            sx, sy = self.SPEAR
+            body = Vector(self.body.location)
+            self._reach(-1, (sx, sy, 0.62 + body.z))
 
 
 # Buildings -------------------------------------------------------------------

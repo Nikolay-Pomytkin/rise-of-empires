@@ -38,12 +38,12 @@ STATIC = {
     # `tree_<n>_<biome>` for the others.
     **{
         f"tree_{n}{'' if biome == 'temperate' else '_' + biome}": (
-            lambda n=n, biome=biome: flora.tree(n, biome),
+            lambda n=n, biome=biome: flora.grove(n, biome),
             (-lo, -lo, 0),
             (lo, lo, hi),
             False,
         )
-        for biome, (lo, hi) in (("temperate", (1.25, 2.8)), ("winter", (1.05, 3.0)), ("desert", (1.6, 2.8)))
+        for biome, (lo, hi) in (("temperate", (1.75, 2.8)), ("winter", (1.55, 3.0)), ("desert", (2.0, 2.8)))
         for n in range(3)
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
@@ -53,8 +53,8 @@ STATIC = {
     **{
         f"mountain_{n}{'' if biome == 'temperate' else '_' + biome}": (
             lambda n=n, biome=biome: terra.mountain(n, biome),
-            (-1.35, -1.35, 0),
-            (1.35, 1.35, 3.95),
+            (-2.05, -2.05, 0),
+            (2.05, 2.05, 5.0),
             False,
         )
         for biome in ("temperate", "winter", "desert")
@@ -166,6 +166,7 @@ UNITS = {
     "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
     # One look for every culture. It doesn't work, so it has no `gather`.
     "scout": (models.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
+    "militia": (models.Militia, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
 }
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
@@ -185,6 +186,13 @@ def _citizen_bust(culture="european"):
 def _scout_bust():
     """The scout in a three-quarter view, hood up."""
     rig = models.Scout()
+    rig.root.rotation_euler = (0, 0, math.radians(200))
+    rig.pose("idle", 0.0)
+
+
+def _militia_bust():
+    """The militiaman in a three-quarter view, spear and shield."""
+    rig = models.Militia()
     rig.root.rotation_euler = (0, 0, math.radians(200))
     rig.pose("idle", 0.0)
 
@@ -231,7 +239,7 @@ PORTRAITS = {
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
     "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
-    "mountain": (lambda: terra.mountain(0), (0, 0, 1.9), 4.9, 12, False),
+    "mountain": (lambda: terra.mountain(0), (0, 0, 2.4), 6.8, 12, False),
     "fish": (models.fish, (0.05, -0.03, 0.13), 1.3, 26, False),
     "university": (models.university, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),
@@ -243,6 +251,7 @@ PORTRAITS = {
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
     "scout": (_scout_bust, (0, 0, 1.12), 0.76, 6, True),
+    "militia": (_militia_bust, (0, 0, 1.1), 0.8, 6, True),
 }
 # Portraits on water instead of grass.
 WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}

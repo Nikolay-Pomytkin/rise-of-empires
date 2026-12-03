@@ -5,12 +5,14 @@
 //! server runs the sim: the session only holds the snapshots it is sent
 //! (see `crate::net`) and the orders waiting to go back.
 
+use std::collections::BTreeMap;
+
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId, RoadFingerprint,
-    RoadInputs, RoadNetwork, RoadSite, SkirmishSetup, StampedCommand, Territory, UnitType,
-    WorldSnapshot,
+    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId,
+    RoadFingerprint, RoadInputs, RoadNetwork, RoadSite, SkirmishSetup, StampedCommand, StateHasher,
+    Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
 
@@ -21,6 +23,16 @@ pub const DEFAULT_TICK_RATE: u32 = 20;
 /// player starts gets a seed of its own (see `GameSetupData::seed`).
 #[cfg(test)]
 pub const DEFAULT_SEED: u64 = 12345;
+
+/// A building's square footprint as the roads round it see it: its centre
+/// and half its side, in tiles, and whether it is finished.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BuildingWalls {
+    pub x: f32,
+    pub z: f32,
+    pub half: f32,
+    pub finished: bool,
+}
 
 /// What the client knows about a match besides its snapshots: the map, the
 /// unit, building and technology definitions, every player's borders and
@@ -33,6 +45,11 @@ pub struct MatchInfo {
     data: sim::GameData,
     territory: Territory,
     roads: RoadNetwork,
+    /// Every tile a building stands on (even in part), finished or not, as
+    /// of the same snapshot as `roads`, with that building's walls. And a
+    /// digest of them.
+    buildings: BTreeMap<(i32, i32), BuildingWalls>,
+    buildings_digest: u64,
     /// What `roads` were worked out from.
     road_print: Option<RoadFingerprint>,
 }
@@ -49,6 +66,8 @@ impl MatchInfo {
         Self {
             territory: Territory::compute(map.half(), &[]),
             roads: RoadNetwork::default(),
+            buildings: BTreeMap::new(),
+            buildings_digest: 0,
             road_print: None,
             map,
             data: sim::GameData::embedded(),
@@ -84,6 +103,18 @@ impl MatchInfo {
     /// along the same roads on the next tick.
     pub fn roads(&self) -> &RoadNetwork {
         &self.roads
+    }
+
+    /// The tiles buildings stand on, even in part (finished or not), each
+    /// with its building's centre and half side, as of the roads' snapshot:
+    /// the roads that ring them are drawn tight to their walls.
+    pub fn buildings(&self) -> &BTreeMap<(i32, i32), BuildingWalls> {
+        &self.buildings
+    }
+
+    /// A digest of [`Self::buildings`].
+    pub fn buildings_digest(&self) -> u64 {
+        self.buildings_digest
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
@@ -163,6 +194,27 @@ impl MatchInfo {
             return;
         }
         let inputs = RoadInputs::new(sites(), nodes());
+        self.buildings = inputs
+            .sites()
+            .iter()
+            .flat_map(|site| {
+                let walls = BuildingWalls {
+                    x: site.x,
+                    z: site.z,
+                    half: site.footprint as f32 / 2.0,
+                    finished: site.finished,
+                };
+                footprint_tiles(site.footprint, site.x, site.z).map(move |tile| (tile, walls))
+            })
+            .collect();
+        let mut hasher = StateHasher::default();
+        for (&(x, z), walls) in &self.buildings {
+            hasher.i32(x);
+            hasher.i32(z);
+            hasher.u64(u64::from(walls.x.to_bits()) << 32 | u64::from(walls.z.to_bits()));
+            hasher.u64(u64::from(walls.half.to_bits()) << 1 | u64::from(walls.finished));
+        }
+        self.buildings_digest = hasher.finish();
         self.roads = RoadNetwork::compute(&self.map, &self.territory, inputs);
         self.road_print = Some(print);
     }
@@ -361,6 +413,8 @@ pub struct Seat {
     pub name: String,
     /// Empire name, or a plain label when the player picked none.
     pub empire: String,
+    /// The empire led, if any: where its city names come from.
+    pub empire_id: Option<shared::EmpireId>,
     /// Leader name; empty when there is none.
     pub leader: String,
     /// The look of the empire's buildings and citizens.
@@ -472,6 +526,7 @@ fn human_seat(
         kind,
         name: name.to_owned(),
         empire: empire.map_or(unnamed, |empire| empire.name.clone()),
+        empire_id: empire.map(|empire| empire.id.clone()),
         leader: leader.unwrap_or_default(),
         culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
     }
@@ -500,6 +555,7 @@ fn computer_seats(
                 name: String::new(),
                 empire: empire
                     .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
+                empire_id: empire.map(|empire| empire.id.clone()),
                 leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
                 culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
             }
@@ -517,8 +573,10 @@ impl Plugin for SessionPlugin {
             .add_systems(
                 Update,
                 drive_sim.after(crate::input::handle_pointer).run_if(
-                    in_state(GameState::InGame)
-                        .or(in_state(GameState::Paused).and(crate::net::in_remote_match)),
+                    // The session is not `Send`, so a run condition must not
+                    // read it: conditions are checked off the main thread.
+                    // `drive_sim` decides for itself what a pause means.
+                    in_state(GameState::InGame).or(in_state(GameState::Paused)),
                 ),
             );
     }
@@ -562,8 +620,16 @@ pub fn begin_match(
 /// Spend accumulated frame time on whole sim ticks. Rendering never calls
 /// `step`. In a multiplayer match there is no sim to step: the picture just
 /// moves towards the last snapshot the server sent.
-pub fn drive_sim(time: Res<Time>, mut session: NonSendMut<SimSession>) {
+pub fn drive_sim(
+    time: Res<Time>,
+    state: Res<State<GameState>>,
+    mut session: NonSendMut<SimSession>,
+) {
     if !session.started {
+        return;
+    }
+    // A local match stops while the menu is open; one a server runs goes on.
+    if *state.get() == GameState::Paused && !session.remote {
         return;
     }
     let step = 1.0 / session.tick_rate as f32;
