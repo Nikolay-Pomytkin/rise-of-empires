@@ -21,7 +21,7 @@ use crate::render::{ArtAssets, FARM_STAGE_ART};
 use crate::session::SimSession;
 
 /// Seconds a farm takes to go through a season with every slot worked.
-pub const SEASON_SECONDS: f32 = 80.0;
+pub const SEASON_SECONDS: f32 = 90.0;
 /// Seconds (at that pace) the next stage takes to fade in.
 const FADE_SECONDS: f32 = 2.0;
 
@@ -45,14 +45,15 @@ impl FarmStage {
     ];
 
     /// Where the stage starts, as a share of the season. The crop spends
-    /// longest ripe, the harvest it is grown for.
+    /// longest ripe, the harvest it is grown for: nearly half the season,
+    /// while its farmers mow it.
     fn start(self) -> f32 {
         match self {
             FarmStage::Tilled => 0.0,
-            FarmStage::Sprouting => 0.08,
-            FarmStage::Growing => 0.25,
-            FarmStage::Ripe => 0.5,
-            FarmStage::Harvested => 0.85,
+            FarmStage::Sprouting => 0.07,
+            FarmStage::Growing => 0.2,
+            FarmStage::Ripe => 0.4,
+            FarmStage::Harvested => 0.88,
         }
     }
 
@@ -107,6 +108,10 @@ impl FarmCrops {
     }
 }
 
+/// Each farm's stage (by its sim id), so its farmers sow or reap.
+#[derive(Resource, Default)]
+pub struct FarmStages(pub HashMap<EntityId, FarmStage>);
+
 /// The next stage's sprite, a child of the farm drawn between its base and
 /// its team layer, fading in as the stage turns.
 #[derive(Component)]
@@ -138,6 +143,7 @@ pub fn grow_crops(
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
+    mut stages: ResMut<FarmStages>,
     mut farms: Query<
         (&SimVisual, &mut FarmCrops, &mut Sprite, &Children),
         (Without<TeamLayer>, Without<CropFade>),
@@ -158,6 +164,7 @@ pub fn grow_crops(
         time.delta_secs()
     };
     let working = at_work(&current.entities);
+    stages.0.clear();
     for (visual, mut crops, mut sprite, children) in &mut farms {
         let Ok(index) = current
             .entities
@@ -173,6 +180,7 @@ pub fn grow_crops(
             crops.progress = (crops.progress + growth(dt, busy, slots)).rem_euclid(1.0);
         }
         let (stage, fade) = FarmStage::at(crops.progress);
+        stages.0.insert(visual.sim_id, stage);
         if crops.shown != Some(stage) {
             if let Some(look) = art.cultured_sprite(stage.art(), crops.culture) {
                 sprite.image = look.layers.base.clone();
@@ -229,19 +237,22 @@ mod tests {
         // Round again.
         assert_eq!(FarmStage::at(1.0).0, FarmStage::Tilled);
         assert_eq!(FarmStage::at(1.6).0, FarmStage::Ripe);
+        // Ripe for nearly half the season, longer than all the growing.
+        let ripe = FarmStage::Ripe.end() - FarmStage::Ripe.start();
+        assert!(ripe > FarmStage::Ripe.start() && ripe > 0.45, "{ripe}");
         assert_eq!(FarmStage::Harvested.next(), FarmStage::Tilled);
     }
 
     #[test]
     fn the_next_stage_fades_in_just_before_it_starts() {
         // Mid-stage: nothing fading.
-        assert_eq!(FarmStage::at(0.4), (FarmStage::Growing, 0.0));
+        assert_eq!(FarmStage::at(0.3), (FarmStage::Growing, 0.0));
         // Just before ripe: growing still, ripe nearly faded in.
-        let (stage, fade) = FarmStage::at(0.5 - 0.001);
+        let (stage, fade) = FarmStage::at(0.4 - 0.001);
         assert_eq!(stage, FarmStage::Growing);
         assert!(fade > 0.9, "{fade}");
         // Half way through the fade.
-        let half = 0.5 - FADE_SECONDS / SEASON_SECONDS / 2.0;
+        let half = 0.4 - FADE_SECONDS / SEASON_SECONDS / 2.0;
         let (_, fade) = FarmStage::at(half);
         assert!((fade - 0.5).abs() < 0.01, "{fade}");
         // The season's last stage fades into the first.

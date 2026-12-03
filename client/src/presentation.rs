@@ -14,7 +14,7 @@ use shared::{
     ResourceType, UnitType,
 };
 
-use crate::crops::{CropFade, FarmCrops, FarmStage};
+use crate::crops::{CropFade, FarmCrops, FarmStage, FarmStages};
 use crate::fog::{spawn_fog, teardown_fog, FogOfWar};
 use crate::game_state::{GameState, PlayerCultures};
 use crate::input::{BuildingPlacementState, SelectionState};
@@ -147,6 +147,7 @@ pub struct PresentationPlugin;
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VisualMap>()
+            .init_resource::<FarmStages>()
             .add_systems(
                 OnEnter(GameState::InGame),
                 spawn_terrain.after(crate::session::begin_match),
@@ -302,14 +303,15 @@ pub fn sync_presentation(
     cultures: Res<PlayerCultures>,
     settings: Res<crate::settings::Settings>,
     input: Res<crate::input::InputState>,
-    placement: Res<BuildingPlacementState>,
+    // What is being placed, and each farm's season.
+    (placement, farm_stages): (Res<BuildingPlacementState>, Res<FarmStages>),
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
         &mut Transform,
         &mut Sprite,
         &mut Visibility,
-        Option<&mut CitizenVisual>,
+        Option<(&mut CitizenVisual, &mut Anchor)>,
     )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
     mut health_bars: HealthBars,
@@ -426,7 +428,7 @@ pub fn sync_presentation(
             transform.translation = screen.extend(z);
             visual.revealed = revealed;
             visibility.set_if_neq(shown_if(revealed));
-            if let (Some(mut citizen), Some(art)) = (citizen, art.as_deref()) {
+            if let (Some((mut citizen, mut anchor)), Some(art)) = (citizen, art.as_deref()) {
                 let on_water = session
                     .info
                     .as_ref()
@@ -436,12 +438,14 @@ pub fn sync_presentation(
                     .fishing
                     .filter(|f| f.casting)
                     .and_then(|f| grid_of(current, f.node));
+                let works = work_anim_at(current, session.info.as_ref(), &farm_stages, entity);
                 animate_citizen(
                     &mut citizen,
-                    &mut sprite,
+                    (&mut sprite, &mut anchor),
                     art,
                     entity,
                     (shown, on_water, fish),
+                    works,
                     dt,
                 );
             }
@@ -527,13 +531,14 @@ pub fn sync_presentation(
 
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
 /// is where it is drawn, whether that is on water, and the fish site it is
-/// netting (a fishing boat).
+/// netting (a fishing boat); `works` is how it works at its workplace.
 fn animate_citizen(
     citizen: &mut CitizenVisual,
-    sprite: &mut Sprite,
+    (sprite, anchor): (&mut Sprite, &mut Anchor),
     art: &ArtAssets,
     entity: &EntitySnapshot,
     (shown, on_water, fish): (Vec2, bool, Option<Vec2>),
+    works: CitizenAnim,
     dt: f32,
 ) {
     let looks = citizen.looks(art);
@@ -567,7 +572,17 @@ fn animate_citizen(
         }
         // On the water, a land unit rows its little boat.
         _ if on_water && looks.has(CitizenAnim::Row) => CitizenAnim::Row,
-        _ => citizen_anim(state, &mut citizen.direction, shown, directions, moving),
+        _ => {
+            let builds = builder_anim(entity.id, state.and_then(|c| c.building));
+            citizen_anim(
+                state,
+                &mut citizen.direction,
+                shown,
+                directions,
+                moving,
+                (builds, works),
+            )
+        }
     };
     if anim != citizen.anim {
         citizen.anim = anim;
@@ -582,6 +597,13 @@ fn animate_citizen(
     let frame = (citizen.clock * sheet.fps) as usize % sheet.frames;
     if sprite.image != sheet.layers.base {
         sprite.image = sheet.layers.base.clone();
+    }
+    // Each animation's frames are their own size, with their own anchor.
+    if sprite.custom_size != Some(sheet.size) {
+        sprite.custom_size = Some(sheet.size);
+    }
+    if *anchor != sheet.anchor {
+        *anchor = sheet.anchor;
     }
     let index = citizen.direction * sheet.frames + frame;
     // Only touch the atlas when the frame changes, so Bevy doesn't see the
@@ -598,22 +620,74 @@ fn animate_citizen(
     }
 }
 
+/// How a citizen builds: kneeling to saw or standing to hammer. Each
+/// builder keeps to one at a site, and the next builder along does the
+/// other, so a crew does both.
+fn builder_anim(citizen: EntityId, site: Option<EntityId>) -> CitizenAnim {
+    let site = site.map_or(0, |site| site.0);
+    if citizen.0.wrapping_add(site) % 2 == 0 {
+        CitizenAnim::Saw
+    } else {
+        CitizenAnim::Hammer
+    }
+}
+
+/// How a citizen works at a workplace gathering `resource`: chopping wood,
+/// mining stone (or gold), and on a farm sowing while the crop grows and
+/// reaping it once it is ripe (`stage`, the field's season on this client).
+fn work_anim(resource: Option<ResourceType>, stage: Option<FarmStage>) -> CitizenAnim {
+    match resource {
+        Some(ResourceType::Food) if stage == Some(FarmStage::Ripe) => CitizenAnim::Reap,
+        Some(ResourceType::Food) => CitizenAnim::Sow,
+        Some(ResourceType::Stone | ResourceType::Gold) => CitizenAnim::Mine,
+        _ => CitizenAnim::Chop,
+    }
+}
+
+/// How `entity` works where it works, from its workplace in the snapshot.
+fn work_anim_at(
+    snapshot: &shared::WorldSnapshot,
+    info: Option<&crate::session::MatchInfo>,
+    stages: &FarmStages,
+    entity: &EntitySnapshot,
+) -> CitizenAnim {
+    let site = entity.citizen.as_ref().and_then(|c| c.building);
+    let resource = site
+        .and_then(|site| {
+            let i = snapshot
+                .entities
+                .binary_search_by_key(&site.0, |e| e.id.0)
+                .ok()?;
+            match snapshot.entities[i].entity_type {
+                EntityType::Building(building) => info?.building_def(building)?.work,
+                _ => None,
+            }
+        })
+        .map(|work| work.resource);
+    work_anim(resource, site.and_then(|site| stages.0.get(&site).copied()))
+}
+
 /// A land unit's animation on land: what its task says, or walking while
-/// it moves.
+/// it moves. `builds` and `works` are how it builds and how it works.
 fn citizen_anim(
     state: Option<&shared::CitizenState>,
     direction: &mut usize,
     shown: Vec2,
     directions: usize,
     moving: bool,
+    (builds, works): (CitizenAnim, CitizenAnim),
 ) -> CitizenAnim {
     match state.map(|c| c.activity) {
         // The sim says what the citizen is doing; trust it over guesses.
-        Some(CitizenActivity::Building | CitizenActivity::Working) => {
+        Some(activity @ (CitizenActivity::Building | CitizenActivity::Working)) => {
             if let Some([x, z]) = state.and_then(|c| c.facing) {
                 *direction = direction_index(Vec2::new(x, z) - shown, directions);
             }
-            CitizenAnim::Gather
+            if activity == CitizenActivity::Building {
+                builds
+            } else {
+                works
+            }
         }
         Some(CitizenActivity::ToSite | CitizenActivity::ToWork) => CitizenAnim::Walk,
         // Plain move orders: snapshots arrive at the sim rate, so a frame or
@@ -1009,6 +1083,56 @@ mod tests {
         assert!(!occludes(EntityType::Unit(UnitType::Citizen)));
     }
     use super::*;
+
+    #[test]
+    fn builders_saw_or_hammer_and_workers_gather() {
+        // A crew at one site does both; a builder keeps to one there.
+        let site = Some(EntityId::new(40));
+        let crew: Vec<CitizenAnim> = (10..14)
+            .map(|id| builder_anim(EntityId::new(id), site))
+            .collect();
+        assert!(crew.contains(&CitizenAnim::Saw) && crew.contains(&CitizenAnim::Hammer));
+        assert_eq!(crew[0], builder_anim(EntityId::new(10), site));
+        assert_ne!(crew[0], crew[1]);
+
+        let state = |activity| shared::CitizenState {
+            activity,
+            building: site,
+            facing: Some([5.0, 0.0]),
+        };
+        let mut direction = 3;
+        let tasks = (CitizenAnim::Hammer, CitizenAnim::Mine);
+        let building = state(CitizenActivity::Building);
+        let anim = citizen_anim(Some(&building), &mut direction, Vec2::ZERO, 8, false, tasks);
+        assert_eq!(anim, CitizenAnim::Hammer);
+        // Turned to face the site.
+        assert_eq!(direction, 0);
+        let working = state(CitizenActivity::Working);
+        let anim = citizen_anim(Some(&working), &mut direction, Vec2::ZERO, 8, false, tasks);
+        assert_eq!(anim, CitizenAnim::Mine);
+        let walking = state(CitizenActivity::ToSite);
+        let anim = citizen_anim(Some(&walking), &mut direction, Vec2::ZERO, 8, true, tasks);
+        assert_eq!(anim, CitizenAnim::Walk);
+    }
+
+    #[test]
+    fn workers_chop_mine_sow_and_reap() {
+        assert_eq!(work_anim(Some(ResourceType::Wood), None), CitizenAnim::Chop);
+        assert_eq!(
+            work_anim(Some(ResourceType::Stone), None),
+            CitizenAnim::Mine
+        );
+        // A farm is sown while it grows and reaped when it is ripe.
+        for stage in FarmStage::ALL {
+            let expected = if stage == FarmStage::Ripe {
+                CitizenAnim::Reap
+            } else {
+                CitizenAnim::Sow
+            };
+            assert_eq!(work_anim(Some(ResourceType::Food), Some(stage)), expected);
+        }
+        assert_eq!(work_anim(Some(ResourceType::Food), None), CitizenAnim::Sow);
+    }
 
     #[test]
     fn direction_index_matches_render_order() {

@@ -10,6 +10,7 @@ import random
 
 import fields
 import flora
+from mathutils import Euler, Matrix, Vector
 from kit import (
     box,
     crag,
@@ -90,6 +91,39 @@ def portrait_ground():
 # Citizen ----------------------------------------------------------------------
 
 
+def _clamp(v, lo=-1.0, hi=1.0):
+    return max(lo, min(hi, v))
+
+
+def _smooth(k):
+    k = _clamp(k, 0.0, 1.0)
+    return k * k * (3 - 2 * k)
+
+
+def _lerp(a, b, k):
+    return a + (b - a) * k
+
+
+def _loop(keys, t):
+    """A smooth closed path through `keys` [(t, value)] (t rising in [0, 1)):
+    Catmull-Rom through the values, the last joining the first."""
+    n = len(keys)
+    t %= 1.0
+    if t < keys[0][0]:
+        t += 1.0
+    i = max(j for j in range(n) if keys[j][0] <= t)
+    t0, t1 = keys[i][0], keys[(i + 1) % n][0] + (1.0 if i + 1 == n else 0.0)
+    u = (t - t0) / (t1 - t0)
+    p0, p1, p2, p3 = (keys[(i + k) % n][1] for k in (-1, 0, 1, 2))
+    return 0.5 * (2 * p1 + (p2 - p0) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (3 * p1 - p0 - 3 * p2 + p3) * u * u * u)
+
+
+def show(obj, shown):
+    """Show or hide an object and everything parented to it."""
+    for o in (obj, *obj.children_recursive):
+        o.hide_render = not shown
+
+
 class ToyCitizen:
     """Rigid-part rig: pose() sets limb rotations per animation frame.
 
@@ -124,14 +158,23 @@ class ToyCitizen:
             "asian": paint("cit_trim_ink", (0.2, 0.21, 0.28), (0.12, 0.12, 0.17), scale=8),
         }[culture]
         self.hair = self._hair(m)
+        # Knee and elbow pivots, for rigs whose legs and arms bend
+        # (`Citizen`); the toy's limbs are rigid.
+        self.knees, self.elbows = [], []
         self._torso(m)
         self._head(m)
         self._legs(m)
         self._arms(m)
         self._tool(m)
+        # Props for building work, by animation name, shown only in it.
+        self.kits = {}
+        self._kits(m)
         self.boat, self.oars = [], []
         if boat:
             self._boat(m)
+
+    def _kits(self, m):
+        pass
 
     def _hair(self, m):
         if self.culture == "asian":
@@ -399,12 +442,14 @@ class ToyCitizen:
         self.body.location = (0, 0, bob)
         self.body.rotation_euler = (0, lean, 0)
 
-    def _sit(self, seat, lean):
+    def _sit(self, seat, lean, twist=0.0):
         """Sit with the hips at height `seat`, leaning `lean` (radians,
-        forward positive) about the hips."""
+        forward positive) about the hips, and the body turned `twist` about
+        the vertical (left positive)."""
         hip = Vector((0, 0, self.HIP_Z))
-        self.body.location = hip + Vector((0, 0, seat - self.HIP_Z)) - Matrix.Rotation(lean, 3, "Y") @ hip
-        self.body.rotation_euler = (0, lean, 0)
+        turn = Euler((0, lean, twist)).to_matrix()
+        self.body.location = hip + Vector((0, 0, seat - self.HIP_Z)) - turn @ hip
+        self.body.rotation_euler = (0, lean, twist)
         for leg in self.legs:
             leg.location.z = seat
 
@@ -491,12 +536,23 @@ class Citizen(ToyCitizen):
     """A citizen at a real adult's proportions: about seven and a half heads
     tall, legs half the height, narrow shoulders and slim limbs. The same
     rig, parts and clothing as `ToyCitizen`, so every animation carries
-    over."""
+    over, with knees and elbows that bend: each shin and foot hangs off a
+    knee pivot under its hip, each forearm and hand off an elbow pivot under
+    its shoulder.
+
+    Builders saw or hammer (`saw`, `hammer`), each with props that only show
+    in that animation; the walk is a jog."""
 
     HIP_Z = 0.66
     SHOULDER_Z = 1.08
     SHOULDER_Y = 0.16
     HAND = (0.003, 0.0, -0.51)
+    # Hip to knee and knee to the sole; shoulder to elbow and elbow to the
+    # middle of the hand.
+    KNEE, SHIN = 0.31, 0.35
+    ELBOW, FOREARM = 0.255, 0.255
+    # Whether it builds, so it needs the saw and the hammer.
+    BUILDS = True
     HEAD = 1.25
     # The toy's head was at 1.13 with radius 0.115: hats scale to fit.
     _HAT = 0.088 / 0.115
@@ -605,45 +661,54 @@ class Citizen(ToyCitizen):
 
     def _legs(self, m):
         culture, trim = self.culture, self.trim
-        self.legs = []
+        self.legs, self.knees = [], []
         skin = m["skin"]
         for side in (-1, 1):
             p = empty(f"hip{side}", (0, 0.062 * side, self.HIP_Z), parent=self.root)
+            k = empty(f"knee{side}", (0, 0, -self.KNEE), parent=p)
+            # Heights below the knee, as the straight leg had them under the hip.
+            K = lambda z: z + self.KNEE  # noqa: E731
             if culture == "mediterranean":
                 cylinder(0.044, 0.31, (0, 0, -0.155), skin, verts=12, radius_top=0.054, parent=p)  # thigh
-                cylinder(0.032, 0.3, (0, 0, -0.46), skin, verts=12, radius_top=0.042, parent=p)  # calf
-                box((0.15, 0.064, 0.018), (0.03, 0, -0.651), m["leather"], parent=p)  # sole
-                box((0.1, 0.05, 0.036), (0.025, 0, -0.626), skin, parent=p)  # foot
-                sphere(0.026, (0.078, 0, -0.628), skin, scale=(1.0, 1.0, 0.65), parent=p)
-                box((0.016, 0.056, 0.022), (0.06, 0, -0.622), m["leather"], parent=p)
+                sphere(0.042, (0, 0, 0), skin, parent=k)  # knee
+                cylinder(0.032, 0.3, (0, 0, K(-0.46)), skin, verts=12, radius_top=0.042, parent=k)  # calf
+                box((0.15, 0.064, 0.018), (0.03, 0, K(-0.651)), m["leather"], parent=k)  # sole
+                box((0.1, 0.05, 0.036), (0.025, 0, K(-0.626)), skin, parent=k)  # foot
+                sphere(0.026, (0.078, 0, K(-0.628)), skin, scale=(1.0, 1.0, 0.65), parent=k)
+                box((0.016, 0.056, 0.022), (0.06, 0, K(-0.622)), m["leather"], parent=k)
                 for z in (-0.59, -0.54, -0.49):
-                    ring(0.035 + 0.006 * (z + 0.62) / 0.13, 0.008, (0, 0, z), m["leather"], parent=p)
+                    ring(0.035 + 0.006 * (z + 0.62) / 0.13, 0.008, (0, 0, K(z)), m["leather"], parent=k)
             elif culture == "asian":
                 cylinder(0.048, 0.31, (0, 0, -0.155), m["indigo"], verts=12, radius_top=0.056, parent=p)
-                cylinder(0.038, 0.3, (0, 0, -0.46), m["indigo"], verts=12, radius_top=0.046, parent=p)
-                cylinder(0.044, 0.17, (0, 0, -0.52), m["paper"], verts=12, radius_top=0.046, parent=p)  # shin wrap
+                sphere(0.047, (0, 0, 0), m["indigo"], parent=k)  # knee
+                cylinder(0.038, 0.3, (0, 0, K(-0.46)), m["indigo"], verts=12, radius_top=0.046, parent=k)
+                cylinder(0.044, 0.17, (0, 0, K(-0.52)), m["paper"], verts=12, radius_top=0.046, parent=k)  # shin wrap
                 for z in (-0.46, -0.58):
-                    ring(0.045, 0.007, (0, 0, z), trim, parent=p)
-                box((0.11, 0.054, 0.04), (0.025, 0, -0.625), trim, parent=p)  # sock
-                sphere(0.028, (0.075, 0, -0.63), trim, scale=(1.0, 1.0, 0.7), parent=p)
-                box((0.15, 0.064, 0.018), (0.03, 0, -0.651), m["straw"], parent=p)  # sandal
+                    ring(0.045, 0.007, (0, 0, K(z)), trim, parent=k)
+                box((0.11, 0.054, 0.04), (0.025, 0, K(-0.625)), trim, parent=k)  # sock
+                sphere(0.028, (0.075, 0, K(-0.63)), trim, scale=(1.0, 1.0, 0.7), parent=k)
+                box((0.15, 0.064, 0.018), (0.03, 0, K(-0.651)), m["straw"], parent=k)  # sandal
             else:
                 cylinder(0.048, 0.31, (0, 0, -0.155), m["trousers"], verts=12, radius_top=0.056, parent=p)
-                cylinder(0.037, 0.2, (0, 0, -0.4), m["trousers"], verts=12, radius_top=0.046, parent=p)
+                sphere(0.047, (0, 0, 0), m["trousers"], parent=k)  # knee
+                cylinder(0.037, 0.2, (0, 0, K(-0.4)), m["trousers"], verts=12, radius_top=0.046, parent=k)
                 boot = m["leather"]
-                cylinder(0.042, 0.17, (0, 0, -0.55), boot, verts=12, radius_top=0.046, parent=p)
-                ring(0.046, 0.012, (0, 0, -0.47), m["door"], parent=p)  # cuff
-                box((0.12, 0.058, 0.05), (0.03, 0, -0.625), boot, parent=p)
-                sphere(0.031, (0.082, 0, -0.628), boot, scale=(1.1, 1.0, 0.75), parent=p)  # toe
-                box((0.148, 0.064, 0.016), (0.035, 0, -0.652), m["door"], parent=p)  # sole
+                cylinder(0.042, 0.17, (0, 0, K(-0.55)), boot, verts=12, radius_top=0.046, parent=k)
+                ring(0.046, 0.012, (0, 0, K(-0.47)), m["door"], parent=k)  # cuff
+                box((0.12, 0.058, 0.05), (0.03, 0, K(-0.625)), boot, parent=k)
+                sphere(0.031, (0.082, 0, K(-0.628)), boot, scale=(1.1, 1.0, 0.75), parent=k)  # toe
+                box((0.148, 0.064, 0.016), (0.035, 0, K(-0.652)), m["door"], parent=k)  # sole
             self.legs.append(p)
+            self.knees.append(k)
 
     def _arms(self, m):
         trim, skin = self.trim, m["skin"]
         short = self.culture == "mediterranean"
-        self.arms = []
+        self.arms, self.elbows = [], []
         for side in (-1, 1):
             p = empty(f"shoulder{side}", (0, self.SHOULDER_Y * side, self.SHOULDER_Z), parent=self.body)
+            e = empty(f"elbow{side}", (0, 0, -self.ELBOW), parent=p)
+            E = lambda z: z + self.ELBOW  # noqa: E731
             if short:
                 cylinder(0.04, 0.12, (0, 0, -0.05), m["team"], verts=12, parent=p)
                 ring(0.039, 0.01, (0, 0, -0.108), trim, parent=p)
@@ -651,27 +716,564 @@ class Citizen(ToyCitizen):
             else:
                 cylinder(0.034, 0.26, (0, 0, -0.125), m["team"], verts=12, radius_top=0.04, parent=p)  # sleeve
                 ring(0.035, 0.011, (0, 0, -0.248), trim, parent=p)  # cuff
-            cylinder(0.026, 0.23, (0, 0, -0.365), skin, verts=12, radius_top=0.031, parent=p)  # forearm
-            sphere(0.032, (0.003, 0, -0.505), skin, scale=(0.75, 0.55, 1.3), parent=p)  # hand
-            sphere(0.013, (0.024, -0.01 * side, -0.488), skin, scale=(1.0, 1.0, 1.3), parent=p)  # thumb
+            sphere(0.031, (0, 0, 0), skin, parent=e)  # elbow
+            cylinder(0.026, 0.23, (0, 0, E(-0.365)), skin, verts=12, radius_top=0.031, parent=e)  # forearm
+            sphere(0.032, (0.003, 0, E(-0.505)), skin, scale=(0.75, 0.55, 1.3), parent=e)  # hand
+            sphere(0.013, (0.024, -0.01 * side, E(-0.488)), skin, scale=(1.0, 1.0, 1.3), parent=e)  # thumb
             self.arms.append(p)
+            self.elbows.append(e)
 
     def _tool(self, m):
-        # The toy's axe, held in the hand where this arm's hand is.
-        hand = self.arms[0]
+        # Tools are held in both hands and move on their own (`_kits`).
+        self.tool = []
+
+    # Building ---------------------------------------------------------------
+    #
+    # Two ways to build, as two animations: kneeling and sawing a plank laid
+    # across two blocks, sawdust falling from the cut; or standing at a
+    # trestle and hammering a nail into the plank on it. Each set of props is
+    # in the citizen's own frame (facing +X), so it turns with them, and is
+    # hidden in every other animation (and on the fisherman, who never poses).
+
+    # Sawing: where the teeth cross the plank (a little below its top, so the
+    # blade is in the cut), the blade's slope below level, where the hand
+    # grips the handle and where the left hand presses the plank, all in the
+    # root's coordinates except the grip (the saw's).
+    SAW_HIP = 0.37
+    SAW_KERF = (0.46, -0.21, 0.21)
+    SAW_TOP = 0.24
+    SAW_ANGLE = 0.55
+    SAW_GRIP = (-0.03, 0.0, 0.08)
+    SAW_HOLD = (0.4, 0.1, 0.28)
+    # Hammering: hip height, where the hand is as the hammer lands and at
+    # the top of the swing, and where the face of the head is on the hammer.
+    HAMMER_HIP = 0.64
+    HAMMER_HIT = (0.31, -0.17, 0.77)
+    HAMMER_UP = (0.27, -0.22, 1.34)
+    HAMMER_FACE = (0.2, 0.0, -0.085)
+
+    def _kits(self, m):
+        if not self.BUILDS:
+            return
+        root = self.root
+        steel = paint("cit_saw_steel", (0.72, 0.74, 0.78), (0.48, 0.5, 0.54), roughness=0.35, metallic=0.6)
+        board = paint("cit_plank", (0.8, 0.62, 0.4), (0.62, 0.45, 0.27), scale=14)
+        dust = paint("cit_sawdust", (0.99, 0.9, 0.66), (0.88, 0.74, 0.48), scale=20, roughness=0.95)
+        heap = paint("cit_sawdust_heap", (0.84, 0.7, 0.46), (0.68, 0.54, 0.32), scale=24, roughness=1.0)
+        iron = paint("cit_hammer_iron", (0.36, 0.36, 0.38), (0.2, 0.2, 0.22), roughness=0.45, metallic=0.5)
+
+        # The saw kit: two blocks, the plank across them with the cut started,
+        # a heap of sawdust under it, the saw and the falling dust.
+        kx, ky, _ = self.SAW_KERF
+        top = self.SAW_TOP
+        saw = []
+        for y in (-0.06, 0.2):
+            saw.append(box((0.17, 0.1, top - 0.05), (kx, y, (top - 0.05) / 2), m["timber"], parent=root))
+        saw.append(box((0.14, 0.72, 0.05), (kx, -0.05, top - 0.025), board, parent=root))
+        saw.append(box((0.146, 0.01, 0.024), (kx, ky, top - 0.011), m["door"], parent=root, bevel=False))  # the cut
+        saw.append(sphere(0.05, (kx + 0.02, ky, 0.0), heap, scale=(1.4, 1.0, 0.22), parent=root))
+        saw.append(sphere(0.028, (kx - 0.05, ky + 0.04, 0.0), heap, scale=(1.2, 1.0, 0.3), parent=root))
+        saw.append(sphere(0.022, (kx + 0.02, ky + 0.02, top), heap, scale=(1.6, 1.0, 0.35), parent=root))  # on the plank
+        self.saw = empty("saw", parent=root)
+        box((0.42, 0.006, 0.07), (0.27, 0, 0.035), steel, parent=self.saw, bevel=False)  # blade, teeth along z = 0
+        box((0.15, 0.006, 0.1), (0.125, 0, 0.05), steel, parent=self.saw, bevel=False)  # deeper at the heel
+        box((0.11, 0.03, 0.12), (-0.01, 0, 0.075), m["wood"], parent=self.saw)  # handle
+        box((0.05, 0.034, 0.05), (-0.005, 0, 0.08), m["door"], parent=self.saw, bevel=False)  # its hand hole
+        saw.append(self.saw)
+        rng = random.Random(11)
+        self.dust = []
+        for i in range(10):
+            # Falling from under the cut, born through the push stroke.
+            start = Vector((kx + rng.uniform(-0.05, 0.06), ky + rng.uniform(-0.02, 0.02), top - 0.06))
+            drift = Vector((rng.uniform(-0.12, 0.12), rng.uniform(-0.1, 0.1), 0.0))
+            speck = sphere(rng.uniform(0.018, 0.026), (0, 0, 0), dust, subdiv=1, parent=root)
+            self.dust.append((speck, start, drift, 0.04 + 0.5 * i / 10, 0.3))
+            saw.append(speck)
+        for i in range(4):
+            # Thrown up out of the cut on the push.
+            start = Vector((kx + 0.05, ky, top))
+            drift = Vector((rng.uniform(0.25, 0.45), rng.uniform(-0.25, 0.25), rng.uniform(0.35, 0.6)))
+            speck = sphere(rng.uniform(0.014, 0.02), (0, 0, 0), dust, subdiv=1, parent=root)
+            self.dust.append((speck, start, drift, 0.1 + 0.08 * i, -0.18))
+            saw.append(speck)
+        self.kits["saw"] = saw
+
+        # The hammer, in the right hand: a handle along the hand's +X and a
+        # head across its end, the face toward -Z.
+        self.hammer = empty("hammer", (0, 0, -self.FOREARM), parent=self.elbows[0])
+        cylinder(0.014, 0.26, (0.085, 0, 0), m["wood"], verts=8, rot=(0, math.pi / 2, 0), parent=self.hammer)
+        box((0.046, 0.04, 0.135), (0.2, 0, -0.0175), iron, parent=self.hammer)
+        cylinder(0.024, 0.02, (0.2, 0, -0.08), iron, verts=10, parent=self.hammer)  # the round face
+        hammer = [self.hammer]
+        # Find where the head lands, with the hand at HAMMER_HIT and the
+        # handle level, and put the trestle and its plank there.
+        self._hammer_stance(0.32)
+        self._arm_to(-1, self.HAMMER_HIT)
+        frame = self._forearm_frame(0)
+        wrist = math.atan2(frame[2][0], frame[2][2])
+        if (frame @ Euler((0, wrist, 0)).to_matrix() @ Vector((1, 0, 0))).x < 0:
+            wrist += math.pi
+        self.hammer_wrist = wrist + 0.1  # the head a touch low, so it hits square
+        face = Vector(self.HAMMER_HIT) + frame @ Euler((0, self.hammer_wrist, 0)).to_matrix() @ Vector(self.HAMMER_FACE)
+        self.hammer_spot = face
+        fx, fy, fz = face
+        by = fy + 0.13
+        hammer.append(box((0.14, 0.62, 0.045), (fx, by, fz - 0.0225), board, parent=root))
+        hammer.append(box((0.07, 0.44, 0.06), (fx, by, fz - 0.075), m["timber"], parent=root))
+        legs = MeshBuilder("trestle")
+        for sy in (-1, 1):
+            for sx in (-1, 1):
+                legs.tube([(fx + 0.02 * sx, by + 0.18 * sy, fz - 0.09), (fx + 0.13 * sx, by + 0.23 * sy, 0.0)], 0.017, m["timber"], sides=6)
+        hammer.append(legs.finish(parent=root))
+        for dx, dy in ((0.03, 0.16), (-0.02, 0.3)):
+            hammer.append(cylinder(0.012, 0.008, (fx + dx, fy + dy, fz + 0.004), iron, verts=8, parent=root))
+        hammer.append(cylinder(0.011, 0.03, (fx, fy, fz + 0.012), iron, verts=8, parent=root))  # the nail going in
+        self.chips = []
+        for i in range(5):
+            a = 2 * math.pi * i / 5 + rng.uniform(-0.3, 0.3)
+            drift = Vector((0.22 * math.cos(a), 0.22 * math.sin(a), rng.uniform(0.25, 0.45)))
+            speck = sphere(rng.uniform(0.012, 0.017), (0, 0, 0), dust, subdiv=1, parent=root)
+            self.chips.append((speck, drift))
+            hammer.append(speck)
+        self.hammer_hold = Vector((fx - 0.04, fy + 0.25, fz + 0.03))
+        self.kits["hammer"] = hammer
+        self._work_kits(m, dust)
+        for parts in self.kits.values():
+            for part in parts:
+                show(part, False)
+        # Back to standing straight, for anything that poses the joints itself.
+        for joint in self.legs + self.knees + self.arms + self.elbows:
+            joint.rotation_euler = (0, 0, 0)
+        for leg in self.legs:
+            leg.location.z = self.HIP_Z
+        self.body.location = (0, 0, 0)
+        self.body.rotation_euler = (0, 0, 0)
+
+    def _forearm_frame(self, i):
+        """The rotation from forearm `i`'s frame to the root's, from the
+        joints' angles (no scene update needed)."""
+        body = self.body.rotation_euler.to_matrix()
+        arm = Euler(self.arms[i].rotation_euler).to_matrix()
+        elbow = Euler(self.elbows[i].rotation_euler).to_matrix()
+        return body @ arm @ elbow
+
+    def _leg_to(self, x, z):
+        """Thigh and knee angles that put a sole at (x, z) from its hip,
+        x forward: the knee bends back, as knees do."""
+        a, b = self.KNEE, self.SHIN
+        d = _clamp(math.hypot(x, z), 1e-3, a + b - 1e-4)
+        gamma = math.acos(_clamp((a * a + b * b - d * d) / (2 * a * b)))
+        alpha = math.acos(_clamp((a * a + d * d - b * b) / (2 * a * d)))
+        return math.atan2(-x, -z) - alpha, math.pi - gamma
+
+    def _arm_to(self, side, target):
+        """Turn the shoulder and bend the elbow on `side` (-1 right, 1 left)
+        so the hand is at `target`, in the root's coordinates. The elbow
+        bends toward the front of the arm, so it points back and out; out of
+        reach, the arm points straight at the target."""
+        i = 0 if side < 0 else 1
+        body = self.body.rotation_euler.to_matrix()
+        local = body.transposed() @ (Vector(target) - Vector(self.body.location))
+        v = local - Vector((0, self.SHOULDER_Y * side, self.SHOULDER_Z))
+        a, b = self.ELBOW, self.FOREARM
+        reach = _clamp(v.length, abs(a - b) + 0.02, a + b - 1e-4)
+        bend = math.pi - math.acos(_clamp((a * a + b * b - reach * reach) / (2 * a * b)))
+        hx, hz = b * math.sin(bend), -a - b * math.cos(bend)
+        v = v.normalized() * reach
+        rx = math.asin(_clamp(-v.y / hz))
+        ry = math.atan2(v.x, v.z) - math.atan2(hx, hz * math.cos(rx))
+        self.arms[i].rotation_euler = (rx, ry, 0)
+        self.elbows[i].rotation_euler = (0, -bend, 0)
+
+    def _reach(self, side, target):
+        # A straight arm, as the toy's.
+        self.elbows[0 if side < 0 else 1].rotation_euler = (0, 0, 0)
+        super()._reach(side, target)
+
+    # The jog. The client plays the walk at WALK_CYCLE_SPEED (2 tiles a
+    # second) for its 8 frames at 12 fps, and the map draws citizens at 0.85
+    # of the model: so a cycle covers this much ground, in model units.
+    JOG_GROUND = 2.0 * (8 / 12.0) / 0.85
+    JOG_STANCE = 0.34  # of the cycle, each foot on the ground
+    JOG_LAND = 0.2  # how far ahead of the hip a foot comes down
+
+    def _jog_hip(self, t):
+        """Hip height: lowest with a foot under the body, highest in the
+        air between steps (two of each a cycle)."""
+        under = self.JOG_LAND / self.JOG_GROUND
+        return 0.612 - 0.014 * math.cos(4 * math.pi * (t - under))
+
+    def _stride(self, q):
+        """Thigh and knee of a leg `q` of the way through its stride, from
+        the moment it lands: planted and pushing back at the ground's speed,
+        then kicked up behind and swung through, knee high, to land again."""
+        q %= 1.0
+        stance = self.JOG_STANCE
+
+        def planted(s):
+            return self._leg_to(self.JOG_LAND - self.JOG_GROUND * s, -self._jog_hip(s))
+
+        if q <= stance:
+            return planted(q)
+        w = (q - stance) / (1 - stance)
+        th0, k0 = planted(stance)
+        th1, k1 = planted(0.0)
+        forward = 1 - (1 - w) ** 2.2
+        thigh = _lerp(th0, th1, forward) - 0.3 * math.sin(math.pi * w) ** 1.5
+        knee = _lerp(k0, k1, w) + 1.55 * math.sin(math.pi * w**0.6)
+        return thigh, knee
+
+    def _jog(self, t):
+        self._sit(self._jog_hip(t), math.radians(9) + 0.03 * math.cos(4 * math.pi * t))
+        for i, q in ((0, t), (1, t + 0.5)):
+            thigh, knee = self._stride(q)
+            self.legs[i].rotation_euler = (0, thigh, 0)
+            self.knees[i].rotation_euler = (0, knee, 0)
+        # Arms bent near a right angle, pumping against the legs: each
+        # furthest forward as the other side's knee is highest.
+        for i, side, ahead in ((0, -1, 0.3), (1, 1, 0.8)):
+            c = math.cos(2 * math.pi * (t - ahead))
+            self.arms[i].rotation_euler = (0.1 * side, -0.1 - 0.55 * c, 0)
+            self.elbows[i].rotation_euler = (0, -(1.45 + 0.3 * c), 0)
+
+    def _saw(self, t):
+        """Kneeling on the right knee, left foot forward, sawing the end off
+        the plank: a push stroke and a pull each cycle, the body leaning into
+        the push, the left hand pressing the plank down."""
+        push = 0.5 - 0.5 * math.cos(2 * math.pi * t)
+        self._sit(self.SAW_HIP, 0.45 + 0.08 * push)
+        self.legs[0].rotation_euler = (0, 0.2, 0)
+        self.knees[0].rotation_euler = (0, 1.47, 0)  # shin back along the ground, toes down
+        thigh, knee = self._leg_to(0.3, -self.SAW_HIP)
+        self.legs[1].rotation_euler = (0, thigh, 0)
+        self.knees[1].rotation_euler = (0, knee, 0)
+        slope = Vector((math.cos(self.SAW_ANGLE), 0, -math.sin(self.SAW_ANGLE)))
+        self.saw.location = Vector(self.SAW_KERF) - slope * (0.34 - 0.22 * push)
+        self.saw.rotation_euler = (0, self.SAW_ANGLE, 0)
+        self._arm_to(-1, self.saw.matrix_basis @ Vector(self.SAW_GRIP))
+        self._arm_to(1, self.SAW_HOLD)
+        for speck, start, drift, born, life in self.dust:
+            age = (t - born) % 1.0
+            if life > 0:
+                # Falling: from under the plank to the ground in `life`.
+                k = age / life
+                speck.location = start + drift * age + Vector((0, 0, -start.z * k * k))
+            else:
+                # Thrown: up and out of the cut, then down.
+                k = age / -life
+                speck.location = start + Vector((drift.x * age, drift.y * age, drift.z * age - 3.0 * age * age))
+            speck.hide_render = k >= 1.0
+
+    def _stand(self, hip, lean, twist=0.0, feet=(-0.1, 0.12)):
+        """Stand with the hips at `hip`, the body leaning and turned, the
+        right foot at `feet[0]` and the left at `feet[1]` (ahead of the
+        hips, on the ground)."""
+        self._sit(hip, lean, twist)
+        for i, x in enumerate(feet):
+            thigh, knee = self._leg_to(x, -hip)
+            self.legs[i].rotation_euler = (0, thigh, 0)
+            self.knees[i].rotation_euler = (0, knee, 0)
+
+    def _hammer_stance(self, lean):
+        self._stand(self.HAMMER_HIP, lean)
+
+    def _hammer(self, t):
+        """Standing at the trestle, the left hand on the plank: the hammer
+        comes down on the nail, bounces, is raised slowly by the head with
+        the wrist cocked back, and comes down fast, the wrist snapping
+        through at the end."""
+        hit, up = Vector(self.HAMMER_HIT), Vector(self.HAMMER_UP)
+        bounce = hit + Vector((-0.02, 0.0, 0.06))
+        wrist = self.hammer_wrist
+        top = wrist - 1.15
+        if t < 0.1:
+            k = _smooth(t / 0.1)
+            hand, cock, lean = hit.lerp(bounce, k), _lerp(wrist, wrist - 0.35, k), 0.32
+        elif t < 0.5:
+            k = _smooth((t - 0.1) / 0.4)
+            hand, cock, lean = bounce.lerp(up, k), _lerp(wrist - 0.35, top, k), _lerp(0.32, 0.2, k)
+        elif t < 0.58:
+            hand, cock, lean = up, top, 0.2
+        else:
+            k = ((t - 0.58) / 0.42) ** 1.4
+            arc = Vector((0.08, 0.0, 0.04)) * math.sin(math.pi * k)
+            hand, cock, lean = up.lerp(hit, k) + arc, _lerp(top, wrist, k**1.3), _lerp(0.2, 0.32, k)
+        self._hammer_stance(lean)
+        self._arm_to(-1, hand)
+        self.hammer.rotation_euler = (0, cock, 0)
+        self._arm_to(1, self.hammer_hold)
+        for speck, drift in self.chips:
+            k = t / 0.22
+            speck.location = self.hammer_spot + Vector((drift.x * t, drift.y * t, drift.z * t - 2.5 * t * t))
+            speck.hide_render = k >= 1.0
+
+    # Working ----------------------------------------------------------------
+    #
+    # At a lumber camp's trees, a mine's rock and a farm's field: the axe
+    # swung flat into a trunk from the right (`chop`), the pickaxe brought
+    # down overhead with chips of rock flying (`mine`), seed thrown from a bag
+    # in wide sweeps while a field grows (`sow`), and a scythe mowing it once
+    # it is ripe (`reap`). Each tool is held in both hands: it moves on its
+    # own path and the hands follow it (`_arm_to`).
+
+    # Woodcutting: where the left hand holds the axe (the right is further
+    # up the haft), the haft's heading and how far it points up, the lean and
+    # the turn of the body; as the axe bites and at the top of the swing.
+    CHOP_HIT = ((0.2, -0.05, 0.86), 0.3, 0.0, 0.12, 0.3)
+    CHOP_BOUNCE = ((0.18, -0.08, 0.88), 0.12, 0.12, 0.1, 0.22)
+    CHOP_UP = ((-0.06, -0.3, 1.0), -2.1, 0.35, -0.02, -0.7)
+    CHOP_HANDS = (0.05, 0.2)
+    # Mining: the left hand's grip, the haft's tilt below level, the lean
+    # and the hip height; as the point strikes and raised overhead.
+    MINE_HIT = ((0.27, -0.03, 0.73), 0.62, 0.45, 0.6)
+    MINE_BOUNCE = ((0.29, -0.03, 0.76), 0.42, 0.38, 0.61)
+    MINE_UP = ((0.06, -0.03, 1.34), -2.25, -0.08, 0.65)
+    MINE_TIP = (0.6, 0.0, -0.19)
+    MINE_HANDS = (0.05, 0.21)
+    # Sowing: the right hand's path in the body's frame, from the bag on the
+    # left hip out across the front to the right, where the seed leaves it.
+    SOW_HAND = [
+        (0.0, Vector((0.13, 0.12, 0.8))),
+        (0.18, Vector((0.24, 0.02, 0.95))),
+        (0.36, Vector((0.38, -0.12, 1.02))),
+        (0.52, Vector((0.3, -0.36, 1.0))),
+        (0.68, Vector((0.12, -0.36, 0.86))),
+        (0.85, Vector((0.08, -0.08, 0.78))),
+    ]
+    SOW_HOLD = (0.1, 0.14, 0.86)
+    # Reaping: the scythe in its own frame, turned about the mower's
+    # vertical: the heel of the blade, the top of the snath (left hand) and
+    # the grip on its nib (right hand).
+    REAP_HEEL = (0.56, -0.05, 0.05)
+    REAP_TOP = (0.22, 0.08, 0.86)
+    REAP_NIB = 0.32
+
+    def _body_frame(self, seat, lean, twist=0.0):
+        """Where `_sit` would put the body, and its rotation."""
+        hip = Vector((0, 0, self.HIP_Z))
+        turn = Euler((0, lean, twist)).to_matrix()
+        return hip + Vector((0, 0, seat - self.HIP_Z)) - turn @ hip, turn
+
+    def _swing(self, t, hit, bounce, up, hold=0.55, strike=0.62, power=1.5):
+        """A blow: from `hit`, a bounce, raised slowly to `up`, held, then
+        brought down faster and faster to `hit`. Returns the blend of two
+        keys and how far from the first to the second."""
+        if t < 0.1:
+            return hit, bounce, _smooth(t / 0.1)
+        if t < hold:
+            return bounce, up, _smooth((t - 0.1) / (hold - 0.1))
+        if t < strike:
+            return up, up, 0.0
+        return up, hit, ((t - strike) / (1 - strike)) ** power
+
+    @staticmethod
+    def _arc(a, b, k, centre):
+        """`k` of the way from `a` to `b` swinging round `centre`, the
+        distance from it changing evenly, rather than straight across."""
+        a, b, c = Vector(a), Vector(b), Vector(centre)
+        da, db = a - c, b - c
+        ra, rb = da.length, db.length
+        axis = da.cross(db)
+        if axis.length < 1e-6:
+            return a.lerp(b, k)
+        angle = da.angle(db)
+        turn = Matrix.Rotation(angle * k, 3, axis.normalized())
+        return c + (turn @ da).normalized() * _lerp(ra, rb, k)
+
+    def _chop_at(self, t):
+        a, b, k = self._swing(t, self.CHOP_HIT, self.CHOP_BOUNCE, self.CHOP_UP)
+        grip = self._arc(a[0], b[0], k, (0.0, 0.0, a[0][2] * (1 - k) + b[0][2] * k))
+        yaw, pitch, lean, twist = (_lerp(x, y, k) for x, y in zip(a[1:], b[1:]))
+        return grip, Euler((0, -pitch, yaw)).to_matrix(), lean, twist
+
+    def _mine_at(self, t):
+        a, b, k = self._swing(t, self.MINE_HIT, self.MINE_BOUNCE, self.MINE_UP, power=1.7)
+        grip = self._arc(a[0], b[0], k, (0.05, -0.03, 1.0))
+        pitch, lean, hip = (_lerp(x, y, k) for x, y in zip(a[1:], b[1:]))
+        return grip, Euler((0, pitch, 0)).to_matrix(), lean, hip
+
+    def _sow_at(self, t):
+        """The body (hip, lean, twist) and the right hand, in the root's
+        frame, `t` through a throw."""
+        hip = 0.645 + 0.006 * math.cos(4 * math.pi * t)
+        twist = -0.05 + 0.23 * math.cos(2 * math.pi * t)
+        loc, turn = self._body_frame(hip, 0.1, twist)
+        return (hip, 0.1, twist), loc + turn @ _loop(self.SOW_HAND, t)
+
+    def _reap_at(self, t):
+        """The scythe's turn and lift `t` through a stroke: a cut from right
+        to left through the crop, then carried back, just off the ground."""
+        right, left = -0.85, 0.8
+        if t < 0.08:
+            return right, 0.0
+        if t < 0.55:
+            return _lerp(right, left, _smooth((t - 0.08) / 0.47)), 0.0
+        k = (t - 0.55) / 0.45
+        return _lerp(left, right, _smooth(k)), 0.07 * math.sin(math.pi * k)
+
+    @staticmethod
+    def _specks(t, specks):
+        """Thrown bits: each from its start at its birth, flying and falling
+        until it lands or its life is over."""
+        for speck, start, velocity, born, life, gravity in specks:
+            age = (t - born) % 1.0
+            at = start + velocity * age + Vector((0, 0, -0.5 * gravity * age * age))
+            speck.location = at
+            speck.hide_render = age > life or at.z < -0.005
+
+    def _work_kits(self, m, dust):
+        root = self.root
+        rng = random.Random(23)
         steel = paint("cit_steel", (0.62, 0.64, 0.68), (0.4, 0.42, 0.46), roughness=0.4, metallic=0.6)
         edge = paint("cit_edge", (0.92, 0.94, 0.96), (0.74, 0.77, 0.8), roughness=0.3, metallic=0.5)
-        d = self.HAND[2] - ToyCitizen.HAND[2]
-        self.tool = [
-            cylinder(0.015, 0.56, (0.0, 0.0, -0.6 + d), m["wood"], verts=8, parent=hand),
-            cylinder(0.019, 0.06, (0.0, 0.0, -0.48 + d), m["leather"], verts=8, parent=hand),
-            sphere(0.021, (0.0, 0.0, -0.318 + d), m["wood"], subdiv=1, parent=hand),
-            box((0.05, 0.036, 0.07), (0.0, 0.0, -0.82 + d), steel, parent=hand),
-            box((0.03, 0.03, 0.044), (-0.038, 0.0, -0.82 + d), steel, parent=hand),
-            box((0.07, 0.018, 0.09), (0.06, 0.0, -0.82 + d), steel, parent=hand),
-            box((0.014, 0.014, 0.14), (0.098, 0.0, -0.82 + d), edge, parent=hand),
-        ]
+        iron = paint("cit_pick_iron", (0.42, 0.42, 0.45), (0.24, 0.24, 0.27), roughness=0.45, metallic=0.5)
+        chips = paint("cit_rock_chip", (0.66, 0.62, 0.56), (0.46, 0.43, 0.39), scale=10)
+        seed = paint("cit_seed", (0.9, 0.78, 0.45), (0.72, 0.58, 0.28), scale=12)
 
+        # The axe: a haft along +X, the head at its end, the edge toward +Y
+        # (leading, as the axe swings round to the left).
+        self.axe = empty("axe", parent=root)
+        cylinder(0.015, 0.64, (0.32, 0, 0), m["wood"], verts=8, rot=(0, math.pi / 2, 0), parent=self.axe)
+        cylinder(0.019, 0.08, (0.06, 0, 0), m["leather"], verts=8, rot=(0, math.pi / 2, 0), parent=self.axe)
+        sphere(0.022, (0.0, 0, 0), m["wood"], subdiv=1, parent=self.axe)
+        box((0.06, 0.05, 0.042), (0.6, 0, 0), steel, parent=self.axe)  # eye
+        box((0.04, 0.034, 0.034), (0.6, -0.04, 0), steel, parent=self.axe)  # poll
+        box((0.08, 0.08, 0.02), (0.6, 0.06, 0), steel, parent=self.axe)  # cheek
+        box((0.13, 0.016, 0.016), (0.6, 0.105, 0), edge, parent=self.axe)  # bit
+        chop = [self.axe]
+        self.chop_specks = []
+        grip, turn, _, _ = self._chop_at(0.0)
+        bite = grip + turn @ Vector((0.6, 0.11, 0.0))
+        for i in range(5):
+            velocity = turn @ Vector((rng.uniform(-0.3, 0.3), rng.uniform(0.3, 0.7), 0.0)) + Vector((0, 0, rng.uniform(0.6, 1.0)))
+            speck = sphere(rng.uniform(0.014, 0.02), (0, 0, 0), dust, subdiv=1, parent=root)
+            chop.append(speck)
+            self.chop_specks.append((speck, bite, velocity, 0.0, 0.24, 7.0))
+        self.kits["chop"] = chop
+
+        # The pickaxe: a haft along +X, the head across its end, the point
+        # toward -Z (leading, as it comes down), curving back a little.
+        self.pick = empty("pickaxe", parent=root)
+        cylinder(0.016, 0.66, (0.33, 0, 0), m["wood"], verts=8, rot=(0, math.pi / 2, 0), parent=self.pick)
+        cylinder(0.02, 0.08, (0.06, 0, 0), m["leather"], verts=8, rot=(0, math.pi / 2, 0), parent=self.pick)
+        box((0.05, 0.046, 0.07), (0.63, 0, 0), iron, parent=self.pick)  # eye
+        cylinder(0.004, 0.19, (0.615, 0, -0.1), iron, verts=8, radius_top=0.022, rot=(0, 0.22, 0), parent=self.pick)
+        cylinder(0.02, 0.15, (0.615, 0, 0.085), iron, verts=8, radius_top=0.006, rot=(0, 0.22, 0), parent=self.pick)
+        mine = [self.pick]
+        grip, turn, _, _ = self._mine_at(0.0)
+        tip = grip + turn @ Vector(self.MINE_TIP)
+        self.mine_specks = []
+        for i in range(8):
+            velocity = Vector((rng.uniform(-0.6, 0.4), rng.uniform(-0.6, 0.6), rng.uniform(0.7, 1.4)))
+            speck = sphere(rng.uniform(0.016, 0.028), (0, 0, 0), chips, subdiv=1, parent=root)
+            speck.scale = (1.0, 0.8, 0.7)
+            mine.append(speck)
+            self.mine_specks.append((speck, tip, velocity, rng.uniform(0.0, 0.02), 0.32, 8.0))
+        self.kits["mine"] = mine
+
+        # The seed bag on the left hip, its strap over the right shoulder,
+        # and the seed thrown from the hand through the sweep.
+        b = self.body
+        sow = [sphere(0.07, (0.05, 0.165, 0.76), m["sack"], scale=(0.9, 0.75, 1.1), parent=b)]
+        sow.append(ring(0.04, 0.012, (0.06, 0.16, 0.835), m["leather"], parent=b))
+        strap = MeshBuilder("strap")
+        strap.tube([(0.1, -0.12, 1.07), (0.13, -0.02, 0.97), (0.13, 0.08, 0.88), (0.07, 0.16, 0.82)], 0.011, m["leather"], sides=6)
+        sow.append(strap.finish(parent=b))
+        self.sow_specks = []
+        for i in range(9):
+            born = 0.38 + 0.2 * i / 9
+            _, here = self._sow_at(born)
+            _, ahead = self._sow_at(born + 0.03)
+            fling = (ahead - here) / 0.03
+            velocity = fling * 0.35 + Vector((rng.uniform(-0.15, 0.15), rng.uniform(-0.15, 0.15), rng.uniform(0.2, 0.45)))
+            speck = sphere(rng.uniform(0.012, 0.016), (0, 0, 0), seed, subdiv=1, parent=root)
+            sow.append(speck)
+            self.sow_specks.append((speck, here, velocity, born, 0.6, 6.0))
+        self.kits["sow"] = sow
+
+        # The scythe: a bowed snath from the blade's heel up to the left
+        # hand, a nib for the right, and the long blade curving left from
+        # the heel, just off the ground.
+        self.scythe = empty("scythe", parent=root)
+        heel, top = Vector(self.REAP_HEEL), Vector(self.REAP_TOP)
+        snath = MeshBuilder("snath")
+        snath.tube([heel, heel.lerp(top, 0.5) + Vector((0.03, -0.03, 0.0)), top], 0.015, m["wood"], sides=8)
+        nib = top.lerp(heel, self.REAP_NIB)
+        self.reap_grip = nib + Vector((0.0, -0.075, 0.02))
+        snath.tube([nib, self.reap_grip], 0.012, m["wood"], sides=6)
+        snath.tube([heel + Vector((0.02, 0.0, 0.0)), heel + Vector((0.11, 0.2, -0.01)), heel + Vector((0.12, 0.4, -0.015)), heel + Vector((0.07, 0.54, -0.015))], 0.02, steel, sides=6, radius_end=0.004)
+        snath.finish(parent=self.scythe)
+        reap = [self.scythe]
+        straw = m["wheat"]
+        self.reap_specks = []
+        for i in range(7):
+            born = 0.2 + 0.3 * i / 7
+            turn_at, _ = self._reap_at(born)
+            spin = Matrix.Rotation(turn_at, 3, "Z")
+            start = spin @ (heel + Vector((0.11, rng.uniform(0.15, 0.45), 0.04)))
+            sweep = spin @ Vector((-0.4, 0.6, 0.0))
+            velocity = sweep * rng.uniform(0.3, 0.6) + Vector((0, 0, rng.uniform(0.6, 1.0)))
+            speck = box((0.05, 0.008, 0.008), (0, 0, 0), straw, rot=(0, 0, rng.uniform(0, math.pi)), parent=root, bevel=False)
+            reap.append(speck)
+            self.reap_specks.append((speck, start, velocity, born, 0.3, 6.0))
+        self.kits["reap"] = reap
+
+    def _chop(self, t):
+        grip, turn, lean, twist = self._chop_at(t)
+        self._stand(0.63, lean, twist, feet=(-0.08, 0.14))
+        self.axe.location = grip
+        self.axe.rotation_euler = turn.to_euler()
+        for side, along in zip((1, -1), self.CHOP_HANDS):
+            self._arm_to(side, grip + turn @ Vector((along, 0, 0)))
+        self._specks(t, self.chop_specks)
+
+    def _mine(self, t):
+        grip, turn, lean, hip = self._mine_at(t)
+        self._stand(hip, lean, feet=(-0.12, 0.14))
+        self.pick.location = grip
+        self.pick.rotation_euler = turn.to_euler()
+        for side, along in zip((1, -1), self.MINE_HANDS):
+            self._arm_to(side, grip + turn @ Vector((along, 0, 0)))
+        self._specks(t, self.mine_specks)
+
+    def _sow(self, t):
+        (hip, lean, twist), hand = self._sow_at(t)
+        self._stand(hip, lean, twist, feet=(-0.06, 0.12))
+        self._arm_to(-1, hand)
+        loc, turn = self._body_frame(hip, lean, twist)
+        self._arm_to(1, loc + turn @ Vector(self.SOW_HOLD))
+        self._specks(t, self.sow_specks)
+
+    def _reap(self, t):
+        turn, lift = self._reap_at(t)
+        self._stand(0.6, 0.22, 0.65 * turn, feet=(-0.1, 0.16))
+        self.scythe.location = (0, 0, lift)
+        self.scythe.rotation_euler = (0, 0, turn)
+        frame = self.scythe.matrix_basis
+        self._arm_to(1, frame @ Vector(self.REAP_TOP))
+        self._arm_to(-1, frame @ self.reap_grip)
+        self._specks(t, self.reap_specks)
+
+    def pose(self, anim, t):
+        for joint in self.knees + self.elbows:
+            joint.rotation_euler = (0, 0, 0)
+        for name, parts in self.kits.items():
+            for part in parts:
+                show(part, anim == name)
+        poses = {
+            "walk": self._jog,
+            "saw": self._saw,
+            "hammer": self._hammer,
+            "chop": self._chop,
+            "mine": self._mine,
+            "sow": self._sow,
+            "reap": self._reap,
+        }
+        if anim in poses:
+            super().pose("idle", t)
+            poses[anim](t)
+        else:
+            super().pose(anim, t)
 
 class Scholar(ToyCitizen):
     """A scholar in a long robe, on the citizen's rig: grey or black beard,
@@ -929,6 +1531,8 @@ class Scout(Citizen):
     hood, the cape and the plain jerkin tell a scout from them at a glance.
     It rows like a citizen and carries no tool."""
 
+    BUILDS = False
+
     def __init__(self, culture="european"):
         self.jerkin = paint("scout_jerkin", (0.34, 0.42, 0.25), (0.2, 0.27, 0.14), scale=8)
         super().__init__(culture)
@@ -994,6 +1598,7 @@ class Militia(Citizen):
     # Where the spear stands, in the body's coordinates: at the right side,
     # a little forward, its butt by the foot.
     SPEAR = (0.13, -0.19)
+    BUILDS = False
 
     def __init__(self, culture="european"):
         self.iron = paint("militia_iron", (0.5, 0.51, 0.53), (0.3, 0.31, 0.33), roughness=0.38, metallic=0.7)
@@ -1041,11 +1646,12 @@ class Militia(Citizen):
         # The shield on the left forearm, facing out; nothing in the hands
         # to show while working (militia don't gather).
         self.tool = []
-        arm = self.arms[1]
-        rim = cylinder(0.16, 0.024, (0.02, 0.07, -0.33), m["wood"], verts=28, rot=(math.pi / 2, 0, 0), parent=arm)
-        face = cylinder(0.146, 0.012, (0.02, 0.085, -0.33), m["team"], verts=28, rot=(math.pi / 2, 0, 0), parent=arm)
-        band = ring(0.15, 0.008, (0.02, 0.088, -0.33), self.iron, rot=(math.pi / 2, 0, 0), parent=arm)
-        boss = sphere(0.036, (0.02, 0.094, -0.33), self.iron, scale=(1.0, 0.7, 1.0), parent=arm)
+        arm = self.elbows[1]
+        z = -0.33 + self.ELBOW
+        rim = cylinder(0.16, 0.024, (0.02, 0.07, z), m["wood"], verts=28, rot=(math.pi / 2, 0, 0), parent=arm)
+        face = cylinder(0.146, 0.012, (0.02, 0.085, z), m["team"], verts=28, rot=(math.pi / 2, 0, 0), parent=arm)
+        band = ring(0.15, 0.008, (0.02, 0.088, z), self.iron, rot=(math.pi / 2, 0, 0), parent=arm)
+        boss = sphere(0.036, (0.02, 0.094, z), self.iron, scale=(1.0, 0.7, 1.0), parent=arm)
         self.gear += [rim, face, band, boss]
 
     def pose(self, anim, t):
@@ -3654,7 +4260,6 @@ def smelter_asian():
 # blades, the foot of a hull, a sinking net) is hidden by a holdout disc at
 # Z = 0 (`water_cut`), so it looks submerged.
 
-from mathutils import Matrix, Vector  # noqa: E402
 
 from kit import holdout  # noqa: E402
 

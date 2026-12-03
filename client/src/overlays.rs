@@ -80,13 +80,20 @@ pub fn team_layer_sprite(root: &Sprite, image: Handle<Image>, tint: Color) -> Sp
 /// (unfinished buildings are drawn translucent).
 pub fn sync_team_layers(
     art: Option<Res<ArtAssets>>,
-    roots: Query<(&Sprite, Option<&CitizenVisual>), (With<SimVisual>, Without<TeamLayer>)>,
-    mut team_layers: Query<(&ChildOf, &TeamLayer, &mut Sprite), Without<SimVisual>>,
+    roots: Query<(&Sprite, &Anchor, Option<&CitizenVisual>), (With<SimVisual>, Without<TeamLayer>)>,
+    mut team_layers: Query<(&ChildOf, &TeamLayer, &mut Sprite, &mut Anchor), Without<SimVisual>>,
 ) {
-    for (parent, team, mut sprite) in &mut team_layers {
-        let Ok((root, citizen)) = roots.get(parent.parent()) else {
+    for (parent, team, mut sprite, mut anchor) in &mut team_layers {
+        let Ok((root, root_anchor, citizen)) = roots.get(parent.parent()) else {
             continue;
         };
+        // A citizen's animations each have their own frame size and anchor.
+        if sprite.custom_size != root.custom_size {
+            sprite.custom_size = root.custom_size;
+        }
+        if *anchor != *root_anchor {
+            *anchor = *root_anchor;
+        }
         if let (Some(citizen), Some(art)) = (citizen, art.as_deref()) {
             if let Some(image) = citizen.sheet(art).layers.team.as_ref() {
                 if sprite.image != *image {
@@ -154,14 +161,27 @@ pub fn update_silhouettes(
     art: Option<Res<ArtAssets>>,
     images: Res<Assets<Image>>,
     units: Query<
-        (&SimVisual, &Transform, &Sprite, &CitizenVisual, &Visibility),
+        (
+            &SimVisual,
+            &Transform,
+            &Sprite,
+            &Anchor,
+            &CitizenVisual,
+            &Visibility,
+        ),
         Without<Silhouette>,
     >,
     occluders: Query<
         (&SimVisual, &Transform, &Sprite, &Anchor),
         (Without<CitizenVisual>, Without<Silhouette>),
     >,
-    mut silhouettes: Query<(&Silhouette, &mut Transform, &mut Sprite, &mut Visibility)>,
+    mut silhouettes: Query<(
+        &Silhouette,
+        &mut Transform,
+        &mut Sprite,
+        &mut Anchor,
+        &mut Visibility,
+    )>,
 ) {
     let Some(art) = art else {
         return;
@@ -185,8 +205,8 @@ pub fn update_silhouettes(
         })
         .collect();
 
-    for (silhouette, mut transform, mut sprite, mut visibility) in &mut silhouettes {
-        let Ok((visual, unit_transform, unit_sprite, citizen, unit_visibility)) =
+    for (silhouette, mut transform, mut sprite, mut anchor, mut visibility) in &mut silhouettes {
+        let Ok((visual, unit_transform, unit_sprite, unit_anchor, citizen, unit_visibility)) =
             units.get(silhouette.unit)
         else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -213,6 +233,12 @@ pub fn update_silhouettes(
         }
         if sprite.texture_atlas != unit_sprite.texture_atlas {
             sprite.texture_atlas = unit_sprite.texture_atlas.clone();
+        }
+        if sprite.custom_size != unit_sprite.custom_size {
+            sprite.custom_size = unit_sprite.custom_size;
+        }
+        if *anchor != *unit_anchor {
+            *anchor = *unit_anchor;
         }
         if sprite.color != silhouette.tint {
             sprite.color = silhouette.tint;
