@@ -24,6 +24,7 @@ use shared::{
     PlayerSnapshot, QueueKind, ResourceBundle, TechId, UnitType, WorldSnapshot,
 };
 
+use super::cost;
 use super::theme::{self, palette};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::render::ArtAssets;
@@ -65,21 +66,6 @@ const BUILD_MENU: [BuildingType; 12] = [
     BuildingType::Dockyard,
     BuildingType::TownCenter,
 ];
-
-/// "400 wood · 200 stone"
-pub fn cost_label(cost: &ResourceBundle) -> String {
-    let parts: Vec<String> = shared::ResourceType::ALL
-        .into_iter()
-        .map(|resource| (cost.get(resource), resource.word()))
-        .filter(|(amount, _)| *amount > 0)
-        .map(|(amount, name)| format!("{amount} {name}"))
-        .collect();
-    if parts.is_empty() {
-        "Free".to_owned()
-    } else {
-        parts.join(" · ")
-    }
-}
 
 /// What the card shows for the current selection.
 enum Card {
@@ -143,8 +129,15 @@ struct Tile {
     /// A short line under the title, for text cells with room for it.
     subtitle: String,
     tooltip: String,
-    /// The price, for the tooltip (empty: free, or nothing to pay).
-    cost: String,
+    /// The price, drawn as glyphs under the title (when there is no
+    /// subtitle) and in the tooltip.
+    price: Option<ResourceBundle>,
+    /// How long it takes, for the tooltip after the price.
+    time: String,
+    /// What each one more ordered adds to the price, for the tooltip.
+    price_step: Option<ResourceBundle>,
+    /// How much of each resource the player is short of to pay the price.
+    short: ResourceBundle,
     enabled: bool,
     selected: bool,
     /// Already researched: shown, marked done, and not clickable.
@@ -157,8 +150,15 @@ struct Tile {
     hotkey: Option<&'static str>,
     /// Art for icon tiles (the build menu).
     icon: Option<theme::Portrait>,
-    /// Why it can't be used now, for the tooltip.
+    /// Why it can't be used now besides the price, for the tooltip.
     blocker: Option<String>,
+}
+
+impl Tile {
+    /// Short of something to pay for it.
+    fn unaffordable(&self) -> bool {
+        self.short != ResourceBundle::ZERO
+    }
 }
 
 /// A click on a tile: left to use it, right to undo one (cancel training).
@@ -184,34 +184,14 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
 /// Why a unit can't be trained right now, if it can't. `places` is for a
 /// unit that works inside the building: (places taken, counting those in
 /// training; places in all).
-fn train_blocker(
-    queued: usize,
-    places: Option<(u32, u32)>,
-    room: bool,
-    cost: &ResourceBundle,
-    have: &ResourceBundle,
-) -> Option<String> {
+fn train_blocker(queued: usize, places: Option<(u32, u32)>, room: bool) -> Option<String> {
     if queued >= QUEUE_SIZE {
         return Some("Queue full".to_owned());
     }
     if let Some((taken, slots)) = places.filter(|(taken, slots)| taken >= slots) {
         return Some(format!("No room inside ({taken} of {slots} places taken)"));
     }
-    if !room {
-        return Some("Population cap reached".to_owned());
-    }
-    missing(cost, have)
-}
-
-/// "Need 40 wood · 10 stone" when `have` falls short of `cost`.
-fn missing(cost: &ResourceBundle, have: &ResourceBundle) -> Option<String> {
-    let short: Vec<String> = shared::ResourceType::ALL
-        .into_iter()
-        .map(|resource| (cost.get(resource), have.get(resource), resource.word()))
-        .filter(|(need, have, _)| need > have)
-        .map(|(need, have, name)| format!("{} {name}", need - have))
-        .collect();
-    (!short.is_empty()).then(|| format!("Need {}", short.join(" · ")))
+    (!room).then(|| "Population cap reached".to_owned())
 }
 
 pub fn ui_command_card(
@@ -343,21 +323,10 @@ pub fn ui_command_card(
                         let places = inside
                             .filter(|(workers, ..)| *workers == unit)
                             .map(|(_, now, slots)| (now + here as u32, slots));
-                        let blocker = train_blocker(
-                            queue.items.len(),
-                            places,
-                            room,
-                            &cost,
-                            &player.resources,
-                        );
-                        let mut tooltip = format!("Train a {} ({})", def.name, cost_label(&cost));
+                        let blocker = train_blocker(queue.items.len(), places, room);
+                        let short = cost::shortfall(&cost, &player.resources);
+                        let mut tooltip = format!("Train a {}", def.name);
                         let step: ResourceBundle = def.cost_step.clone().into();
-                        if step != ResourceBundle::ZERO {
-                            tooltip.push_str(&format!(
-                                "\nEach one ordered adds {} to the price",
-                                cost_label(&step)
-                            ));
-                        }
                         if here > 0 {
                             tooltip.push_str("\nRight click to cancel one (refunded)");
                         }
@@ -373,10 +342,12 @@ pub fn ui_command_card(
                             unit,
                             Tile {
                                 title: def.name.clone(),
-                                subtitle: blocker.clone().unwrap_or_else(|| cost_label(&cost)),
+                                subtitle: blocker.clone().unwrap_or_default(),
                                 tooltip,
-                                cost: cost_label(&cost),
-                                enabled: blocker.is_none(),
+                                price: Some(cost),
+                                price_step: (step != ResourceBundle::ZERO).then_some(step),
+                                short,
+                                enabled: blocker.is_none() && short == ResourceBundle::ZERO,
                                 blocker,
                                 progress,
                                 badge: Some(here),
@@ -776,15 +747,14 @@ fn build_tile(
     player: &PlayerSnapshot,
     placement: &BuildingPlacementState,
 ) -> Tile {
-    let blocker = missing(&def.cost, &player.resources);
+    let short = cost::shortfall(&def.cost, &player.resources);
     Tile {
         title: def.name.clone(),
-        subtitle: cost_label(&def.cost),
         tooltip: def.description.clone(),
-        cost: cost_label(&def.cost),
-        enabled: blocker.is_none(),
+        price: Some(def.cost),
+        short,
+        enabled: short == ResourceBundle::ZERO,
         selected: placement.placing == Some(def.building_type),
-        blocker,
         ..Default::default()
     }
 }
@@ -855,17 +825,14 @@ fn research_rows(
 
     let cell = |id: &str, title: &str, about: &str, done: bool, locked: Option<String>| {
         let price = tree.research_price(id, discount);
-        let cost = price.as_ref().map_or(String::new(), |(cost, ticks)| {
-            let mut text = format!(
-                "{} · {}",
-                cost_label(cost),
-                seconds_label(*ticks, tick_rate)
-            );
+        let time = price.as_ref().map_or(String::new(), |(_, ticks)| {
+            let mut text = seconds_label(*ticks, tick_rate);
             if discount > 0 {
                 text.push_str(&format!(" ({discount}% off from Science)"));
             }
             text
         });
+        let cost = price.as_ref().map(|(cost, _)| *cost);
         let tile = if done {
             Tile {
                 title: title.to_owned(),
@@ -879,27 +846,24 @@ fn research_rows(
                 title: title.to_owned(),
                 subtitle: "In progress".to_owned(),
                 tooltip: about.to_owned(),
-                cost,
+                price: cost,
+                time,
                 selected: true,
                 progress: Some(progress),
                 ..Default::default()
             }
         } else {
-            let blocker = locked
-                .or_else(|| queue_full.then(|| "Queue full".to_owned()))
-                .or_else(|| {
-                    price
-                        .as_ref()
-                        .and_then(|(cost, _)| missing(cost, &player.resources))
-                });
+            let blocker = locked.or_else(|| queue_full.then(|| "Queue full".to_owned()));
+            let short = cost.map_or(ResourceBundle::ZERO, |cost| {
+                cost::shortfall(&cost, &player.resources)
+            });
             Tile {
                 title: title.to_owned(),
-                subtitle: price
-                    .as_ref()
-                    .map_or(String::new(), |(cost, _)| cost_label(cost)),
                 tooltip: about.to_owned(),
-                cost,
-                enabled: blocker.is_none(),
+                price: cost,
+                time,
+                short,
+                enabled: blocker.is_none() && short == ResourceBundle::ZERO,
                 blocker,
                 ..Default::default()
             }
@@ -1039,9 +1003,16 @@ fn paint_row_label(ui: &egui::Ui, rect: egui::Rect, text: &str) {
         Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.8)),
         egui::StrokeKind::Inside,
     );
-    let galley = theme::display_galley(ui, text, 11.5, 1.0, palette::GOLD);
-    painter.galley(
-        rect.left_center() + vec2(8.0, -galley.size().y / 2.0),
+    // Smaller until it fits ("Woodcutting" is long for the column).
+    let room = rect.width() - 12.0;
+    let mut size = 11.5;
+    let mut galley = theme::display_galley(ui, text, size, 1.0, palette::GOLD);
+    while galley.size().x > room && size > 8.0 {
+        size -= 0.5;
+        galley = theme::display_galley(ui, text, size, 0.6, palette::GOLD);
+    }
+    painter.with_clip_rect(rect.shrink(1.0)).galley(
+        rect.left_center() + vec2(6.0, -galley.size().y / 2.0),
         galley,
         palette::GOLD,
     );
@@ -1187,11 +1158,23 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             } else {
                 palette::PARCHMENT_DIM.gamma_multiply(0.75)
             };
-            let two_lines = rect.height() >= 36.0 && !tile.subtitle.is_empty();
+            let room = rect.width() - 8.0;
+            // Under the title: its subtitle, or else its price.
+            let price = tile
+                .price
+                .filter(|_| tile.subtitle.is_empty() && !tile.done)
+                .map(|price| {
+                    let colour = if usable {
+                        palette::PARCHMENT_DIM
+                    } else {
+                        palette::PARCHMENT_DIM.gamma_multiply(0.75)
+                    };
+                    cost::fit(painter, &price, colour, &tile.short, room, 10.5, 7.5)
+                });
+            let two_lines = rect.height() >= 36.0 && (!tile.subtitle.is_empty() || price.is_some());
             // As large as the cell's height allows, then smaller until the
             // name fits its width; past the smallest readable size, cut
             // short (the tooltip has it in full).
-            let room = rect.width() - 8.0;
             let mut size = (rect.height() * 0.46).clamp(10.0, 12.5);
             let mut galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
             while galley.size().x > room && size > 8.0 {
@@ -1201,8 +1184,13 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             if galley.size().x > room {
                 galley = theme::display_galley_within(ui, &tile.title, size, 0.4, color, room);
             }
+            // A price on two lines pushes the title up to make room.
+            let below = price
+                .as_ref()
+                .filter(|_| two_lines)
+                .map_or(0.0, |price| (price.height() - 12.0).max(0.0));
             let title_y = if two_lines {
-                rect.center().y - galley.size().y + 1.0
+                rect.center().y - galley.size().y + 1.0 - below / 2.0
             } else {
                 rect.center().y - galley.size().y / 2.0
             };
@@ -1210,7 +1198,10 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             painter
                 .with_clip_rect(rect.shrink(2.0))
                 .galley(egui::pos2(x, title_y), galley, color);
-            if two_lines {
+            if let (true, Some(price)) = (two_lines, &price) {
+                let top = egui::pos2(rect.center().x, rect.center().y + 2.0 - below / 2.0);
+                price.paint(&painter.with_clip_rect(rect.shrink(2.0)), top);
+            } else if two_lines {
                 let sub_color = if usable || tile.done {
                     palette::PARCHMENT_DIM
                 } else {
@@ -1230,7 +1221,7 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
                 if wide > room {
                     sub_size = (sub_size * room / wide).max(7.0);
                 }
-                painter.text(
+                painter.with_clip_rect(rect.shrink(2.0)).text(
                     egui::pos2(rect.center().x, rect.center().y + 2.0),
                     Align2::CENTER_TOP,
                     &tile.subtitle,
@@ -1260,12 +1251,7 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             ),
         );
         painter.rect_filled(filled, 0.0, palette::GOLD_BRIGHT);
-    } else if !tile.enabled
-        && tile
-            .blocker
-            .as_deref()
-            .is_some_and(|b| b.starts_with("Need "))
-    {
+    } else if !tile.enabled && tile.unaffordable() {
         // Short of resources: a thin red bar along the bottom.
         let bar = egui::Rect::from_min_max(
             rect.left_bottom() + vec2(1.0, -3.0),
@@ -1327,12 +1313,28 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
                 .size(12.0),
         );
     }
-    if !tile.cost.is_empty() && !tile.done {
-        ui.label(
-            egui::RichText::new(format!("Cost: {}", tile.cost))
-                .color(palette::PARCHMENT)
-                .size(12.0),
-        );
+    if let Some(price) = tile.price.filter(|_| !tile.done) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            tooltip_note(ui, "Cost", palette::PARCHMENT);
+            cost::line(ui, &price, 12.0, palette::PARCHMENT, &tile.short);
+            if !tile.time.is_empty() {
+                tooltip_note(ui, &format!("· {}", tile.time), palette::PARCHMENT);
+            }
+        });
+    }
+    if let Some(step) = tile.price_step {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            tooltip_note(ui, "Each one ordered adds", palette::PARCHMENT_DIM);
+            cost::line(
+                ui,
+                &step,
+                11.5,
+                palette::PARCHMENT_DIM,
+                &ResourceBundle::ZERO,
+            );
+        });
     }
     if tile.done {
         ui.label(
@@ -1357,6 +1359,23 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
                 .size(12.0),
         );
     }
+    if tile.unaffordable() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            tooltip_note(ui, "Need", palette::DANGER);
+            cost::line(
+                ui,
+                &tile.short,
+                12.0,
+                palette::DANGER,
+                &ResourceBundle::ZERO,
+            );
+        });
+    }
+}
+
+fn tooltip_note(ui: &mut egui::Ui, text: &str, colour: Color32) {
+    ui.label(egui::RichText::new(text).color(colour).size(12.0));
 }
 
 /// For a building that claims nodes (a lumber camp): how many it would
@@ -1446,32 +1465,19 @@ mod tests {
 
     #[test]
     fn train_buttons_say_why_they_are_disabled() {
-        let cost = ResourceBundle::new(50, 0, 0);
-        let rich = ResourceBundle::new(500, 500, 500);
-        assert_eq!(train_blocker(0, None, true, &cost, &rich), None);
+        assert_eq!(train_blocker(0, None, true), None);
         assert_eq!(
-            train_blocker(
-                0,
-                None,
-                true,
-                &ResourceBundle::new(60, 20, 0),
-                &ResourceBundle::new(10, 5, 0)
-            )
-            .as_deref(),
-            Some("Need 50 food · 15 wood")
-        );
-        assert_eq!(
-            train_blocker(0, None, false, &cost, &rich).as_deref(),
+            train_blocker(0, None, false).as_deref(),
             Some("Population cap reached")
         );
         assert_eq!(
-            train_blocker(QUEUE_SIZE, None, true, &cost, &rich).as_deref(),
+            train_blocker(QUEUE_SIZE, None, true).as_deref(),
             Some("Queue full")
         );
         // A university with five scholars inside and one in training.
-        assert_eq!(train_blocker(1, Some((5, 6)), true, &cost, &rich), None);
+        assert_eq!(train_blocker(1, Some((5, 6)), true), None);
         assert_eq!(
-            train_blocker(1, Some((6, 6)), true, &cost, &rich).as_deref(),
+            train_blocker(1, Some((6, 6)), true).as_deref(),
             Some("No room inside (6 of 6 places taken)")
         );
     }
@@ -1490,29 +1496,6 @@ mod tests {
             explore_toggle(&scouts, true),
             GameCommand::Stop { entities } if entities == scouts
         ));
-    }
-
-    #[test]
-    fn cost_labels_skip_zeroes() {
-        assert_eq!(
-            cost_label(&ResourceBundle::new(0, 300, 150)),
-            "300 wood · 150 stone"
-        );
-        assert_eq!(cost_label(&ResourceBundle::ZERO), "Free");
-        assert_eq!(
-            cost_label(&ResourceBundle::new(300, 0, 150).with_knowledge(50)),
-            "300 food · 150 stone · 50 knowledge"
-        );
-    }
-
-    #[test]
-    fn shortfalls_count_gold_and_knowledge() {
-        let have = ResourceBundle::new(500, 500, 500);
-        assert_eq!(
-            missing(&ResourceBundle::new(100, 0, 0).with_knowledge(50), &have).as_deref(),
-            Some("Need 50 knowledge")
-        );
-        assert_eq!(missing(&ResourceBundle::new(100, 0, 0), &have), None);
     }
 
     #[test]
