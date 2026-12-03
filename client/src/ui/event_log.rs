@@ -1,5 +1,5 @@
 //! What has been happening, in a light see-through list at the top left
-//! under the resources: citizens and soldiers trained or lost, buildings
+//! under the resources: citizens and militia trained or lost, buildings
 //! finished or destroyed, a workplace's first load of its resource, cities
 //! founded, research done and ages reached. Each line fades after a while.
 //!
