@@ -43,6 +43,12 @@ impl Plugin for RenderPlugin {
             .init_resource::<DrawnRally>()
             .init_resource::<DrawnRoads>()
             .init_resource::<MatchArtLoading>()
+            // Out of a match, nothing is waited for (a culture's art stays
+            // loaded, for a next match that has it).
+            .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
+            .add_systems(OnEnter(GameState::PlayMenu), reset_art_loading)
+            .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
+            .add_systems(OnEnter(GameState::GameSetup), reset_art_loading)
             .add_systems(Startup, (load_art_assets, setup_road_art))
             // Before the sim steps (it waits for the art) and before the
             // first sprites of a culture spawn.
