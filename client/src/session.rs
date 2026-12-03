@@ -5,7 +5,7 @@
 //! server runs the sim: the session only holds the snapshots it is sent
 //! (see `crate::net`) and the orders waiting to go back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
@@ -50,6 +50,9 @@ pub struct MatchInfo {
     /// digest of them.
     buildings: BTreeMap<(i32, i32), BuildingWalls>,
     buildings_digest: u64,
+    /// The tiles solid resource nodes stand on, as of the same snapshot:
+    /// ground between buildings is not paved over them.
+    node_tiles: BTreeSet<(i32, i32)>,
     /// What `roads` were worked out from.
     road_print: Option<RoadFingerprint>,
 }
@@ -68,6 +71,7 @@ impl MatchInfo {
             roads: RoadNetwork::default(),
             buildings: BTreeMap::new(),
             buildings_digest: 0,
+            node_tiles: BTreeSet::new(),
             road_print: None,
             map,
             data: sim::GameData::embedded(),
@@ -112,9 +116,15 @@ impl MatchInfo {
         &self.buildings
     }
 
-    /// A digest of [`Self::buildings`].
+    /// A digest of [`Self::buildings`] and [`Self::node_tiles`]: what the
+    /// roads are drawn round.
     pub fn buildings_digest(&self) -> u64 {
         self.buildings_digest
+    }
+
+    /// The tiles solid resource nodes (trees, peaks) stand on.
+    pub fn node_tiles(&self) -> &BTreeSet<(i32, i32)> {
+        &self.node_tiles
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
@@ -213,6 +223,12 @@ impl MatchInfo {
             hasher.i32(z);
             hasher.u64(u64::from(walls.x.to_bits()) << 32 | u64::from(walls.z.to_bits()));
             hasher.u64(u64::from(walls.half.to_bits()) << 1 | u64::from(walls.finished));
+        }
+        self.node_tiles = inputs.nodes().iter().copied().collect();
+        hasher.len(self.node_tiles.len());
+        for &(x, z) in &self.node_tiles {
+            hasher.i32(x);
+            hasher.i32(z);
         }
         self.buildings_digest = hasher.finish();
         self.roads = RoadNetwork::compute(&self.map, &self.territory, inputs);
