@@ -86,6 +86,26 @@ fn citizens_row_across_water_once_their_owner_has_a_dockyard() {
 }
 
 #[test]
+fn siege_engines_stay_ashore_even_with_a_dockyard() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, sea) = dockyard(&mut runtime, &layout);
+    let [x, _, z] = entity(&runtime, layout.citizens[0]).position;
+    let catapult = super::spawn_unit_at(&mut runtime, UnitType::Catapult, ME, (x, z));
+    let citizen = layout.citizens[0];
+    step(&mut runtime, 2);
+    move_to(&mut runtime, 0, vec![catapult, citizen], sea);
+    step(&mut runtime, 600);
+    let [cx, _, cz] = entity(&runtime, catapult).position;
+    assert!(
+        runtime.map().is_land(cx, cz),
+        "stayed ashore at ({cx}, {cz})"
+    );
+    // The citizen it set out with rowed on.
+    let [x, _, z] = entity(&runtime, citizen).position;
+    assert!(!runtime.map().is_land(x, z), "on the water at ({x}, {z})");
+}
+
+#[test]
 fn fishing_boats_spread_over_the_fish_and_net_food_and_gold() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (yard, _) = dockyard(&mut runtime, &layout);
