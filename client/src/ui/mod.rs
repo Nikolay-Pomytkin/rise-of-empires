@@ -125,7 +125,6 @@ impl Plugin for UiPlugin {
                     city_labels::ui_city_labels,
                     ui_command_card,
                     ui_minimap,
-                    idle_buttons::ui_idle_buttons,
                     loading_note::ui_loading_note,
                     ui_bar_tab,
                     ui_connection_banner,
