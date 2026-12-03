@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Tests for `scripts/release.sh plan`: what the release workflow decides to do
-# for each way it can be started. Run by CI; needs only git.
+# Tests for `scripts/release.sh plan` and `publish`: what the release workflow
+# decides to do for each way it can be started, and what it does to GitHub's
+# releases. Run by CI; needs only git.
 #
 #   scripts/test-release.sh
 #
 # Each case runs the real script in a throwaway repository with a throwaway
-# remote, with the variables GitHub Actions would set.
+# remote, with the variables GitHub Actions would set, and a stand-in for the
+# GitHub CLI that keeps its releases in a folder.
 set -euo pipefail
 
 script=$(cd "$(dirname "$0")" && pwd)/release.sh
@@ -32,15 +34,132 @@ git remote add origin "$tmp/origin.git"
 git_as_tester push --quiet origin main
 first=$(git rev-parse HEAD)
 
+# A stand-in for the GitHub CLI. A release is a folder under $FAKE_GH/releases
+# named for its tag, and the files attached to it are the files in it. Every
+# call is noted in $FAKE_GH/calls. While $FAKE_GH/down exists, GitHub can't
+# be reached.
+mkdir -p "$tmp/bin" "$tmp/gh/releases"
+cat > "$tmp/bin/gh" << 'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "gh $*" >> "$FAKE_GH/calls"
+if [ -e "$FAKE_GH/down" ]; then
+  echo "gh: Bad credentials (HTTP 401)" >&2
+  exit 1
+fi
+case "$1 $2" in
+  "api repos/"*)
+    tag=${2##*/releases/tags/}
+    if [ -d "$FAKE_GH/releases/$tag" ]; then
+      ls "$FAKE_GH/releases/$tag"
+    else
+      echo '{"message":"Not Found","status":"404"}'
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+    fi
+    ;;
+  "release create")
+    tag=$3
+    shift 3
+    mkdir "$FAKE_GH/releases/$tag"
+    # The files come before the options.
+    for arg in "$@"; do
+      case "$arg" in --*) break ;; esac
+      touch "$FAKE_GH/releases/$tag/$(basename "$arg")"
+    done
+    ;;
+  "release upload")
+    [ -d "$FAKE_GH/releases/$3" ] || { echo "release not found" >&2; exit 1; }
+    touch "$FAKE_GH/releases/$3/$(basename "$4")"
+    ;;
+  *)
+    echo "the stand-in gh was not expecting: $*" >&2
+    exit 2
+    ;;
+esac
+GH
+chmod +x "$tmp/bin/gh"
+
+# The packages a release holds, as empty files.
+packages=(RiseOfEmpires-windows-x64.zip RiseOfEmpires-macos-universal.zip
+  RiseOfEmpires-linux-x64.tar.gz RiseOfEmpires-linux-arm64.tar.gz)
+mkdir "$tmp/dist"
+dist=()
+for package in "${packages[@]}"; do
+  touch "$tmp/dist/$package"
+  dist+=("$tmp/dist/$package")
+done
+
+# Start again with no releases, or with one for tag $1 holding the files
+# named after it.
+no_releases() {
+  rm -rf "$tmp/gh"
+  mkdir -p "$tmp/gh/releases"
+}
+a_release() {
+  local tag=$1 file
+  shift
+  no_releases
+  mkdir "$tmp/gh/releases/$tag"
+  for file in "$@"; do
+    touch "$tmp/gh/releases/$tag/$file"
+  done
+}
+
+# What is attached to the release for tag $1, and how often gh was asked to
+# do $1 (say "release upload").
+attached_to() {
+  ls "$tmp/gh/releases/$1" | sort | tr '\n' ' '
+}
+calls() {
+  if [ -e "$tmp/gh/calls" ]; then
+    grep -c -- "^gh $1" "$tmp/gh/calls" || true
+  else
+    echo 0
+  fi
+}
+
 failures=0
 out=""
 status=0
 
-# Run the plan with the given variables set, and none of the caller's.
-plan() {
+# Run the script with the variables before `--` set, and none of the
+# caller's, and what follows `--` as its arguments.
+script_with() {
+  local -a vars=()
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
   status=0
   out=$(env -u GITHUB_OUTPUT -u GITHUB_EVENT_NAME -u GITHUB_REF_TYPE -u GITHUB_REF_NAME \
-    -u RELEASE_BEFORE -u RELEASE_PUBLISH -u RELEASE_REMOTE "$@" bash scripts/release.sh plan 2>&1) || status=$?
+    -u RELEASE_BEFORE -u RELEASE_PUBLISH -u RELEASE_REMOTE -u GH_TOKEN \
+    PATH="$tmp/bin:$PATH" FAKE_GH="$tmp/gh" GITHUB_REPOSITORY=someone/game GITHUB_SHA=0123abc \
+    ${vars[@]+"${vars[@]}"} bash scripts/release.sh "$@" 2>&1) || status=$?
+}
+
+# Run the plan with the given variables set.
+plan() {
+  script_with "$@" -- plan
+}
+
+# Publish the packages as the release for tag $1.
+publish() {
+  script_with -- publish "$@"
+}
+
+# A check of what a command left behind: $1 names it, the rest must hold.
+check() {
+  local name=$1
+  shift
+  if "$@"; then
+    echo "ok: $name"
+  else
+    echo "FAILED: $name"
+    echo "$out" | sed 's/^/    /'
+    failures=$((failures + 1))
+  fi
 }
 
 # The last plan succeeded and printed each of these lines.
@@ -185,20 +304,96 @@ expect_refusal "a manual run can't publish a version that has its tag" "exists a
 plan "${manual[@]}" GITHUB_REF_NAME=main
 expect "a manual run still builds a version that has its tag" "build=true" "publish=false"
 
-# --- Pushed tags -------------------------------------------------------------
+# --- Pushed tags, and releases made on GitHub's Releases page ------------------
 
-plan GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.2.0
+a_tag=(GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag)
+a_page=(GITHUB_EVENT_NAME=release GITHUB_REF_TYPE=tag)
+
+no_releases
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
 expect "a pushed tag is released" "tag=v0.2.0" "build=true" "publish=true"
 
-plan GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.9.9
+plan "${a_tag[@]}" GITHUB_REF_NAME=v9.9.9
 expect_refusal "a pushed tag must match the version" "does not match"
 
+# GitHub's page makes the release with nothing but the source attached, and
+# its tag with it: two runs, either of which may come first.
+a_release v0.2.0
+plan "${a_page[@]}" GITHUB_REF_NAME=v0.2.0
+expect "a release made on GitHub gets its packages" "tag=v0.2.0" "build=true" "publish=true"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect "so does the tag made with it, if its run is first" "build=true" "publish=true"
+
+a_release v0.2.0 "${packages[@]}"
+plan "${a_page[@]}" GITHUB_REF_NAME=v0.2.0
+expect "a release with every package is left alone" "build=false" "publish=false"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect "and so is its tag" "build=false" "publish=false"
+
+a_release v0.2.0 "${packages[0]}" "${packages[1]}"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect "a release missing packages is built again" "build=true" "publish=true"
+
+# A release under any other name would stay without the game, silently: the
+# workflow's own tags start with a v.
+a_release 0.2.0
+plan "${a_page[@]}" GITHUB_REF_NAME=0.2.0
+expect_refusal "a release tagged without the v is refused, saying how to mend it" "with a v in front: v0.2.0"
+
+a_release v0.3.0
+plan "${a_page[@]}" GITHUB_REF_NAME=v0.3.0
+expect_refusal "a release for a version Cargo.toml doesn't have is refused" "with a v in front: v0.2.0"
+
+# Not knowing what a release holds must stop the run, not pass for "nothing".
+no_releases
+touch "$tmp/gh/down"
+plan "${a_tag[@]}" GITHUB_REF_NAME=v0.2.0
+expect_refusal "a tag is not released if GitHub can't be asked" "Could not ask GitHub"
+
 # Started by hand on a tag: a trial like any other manual run.
+no_releases
 plan GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.2.0
 expect "a manual run on a tag only builds" "build=true" "publish=false"
+
+# --- Publishing ----------------------------------------------------------------
+
+all="$(printf '%s\n' "${packages[@]}" | sort | tr '\n' ' ')"
+has_all() { [ "$(attached_to "$1")" = "$all" ]; }
+made() { [ "$(calls "release create")" = "$1" ]; }
+attached() { [ "$(calls "release upload")" = "$1" ]; }
+
+no_releases
+publish v0.2.0 "${dist[@]}"
+check "publishing makes the release, with every package" [ "$status" = 0 ]
+check "  ... all four attached" has_all v0.2.0
+check "  ... made once, on the commit that was built" grep -q -- "^gh release create v0.2.0 .* --target 0123abc " "$tmp/gh/calls"
+
+a_release v0.2.0
+publish v0.2.0 "${dist[@]}"
+check "a release that is there already is given its packages" has_all v0.2.0
+check "  ... attached one by one, without making it again" eval 'attached 4 && made 0'
+
+a_release v0.2.0 "${packages[0]}" "${packages[1]}"
+publish v0.2.0 "${dist[@]}"
+check "a release with some packages is given the rest" has_all v0.2.0
+check "  ... and only the rest" eval 'attached 2 && made 0'
+check "  ... saying which it had" grep -q "${packages[0]} is attached to v0.2.0 already" <<< "$out"
+
+a_release v0.2.0 "${packages[@]}"
+publish v0.2.0 "${dist[@]}"
+check "a release with every package is left as it is" eval '[ "$status" = 0 ] && attached 0 && made 0'
+
+no_releases
+touch "$tmp/gh/down"
+publish v0.2.0 "${dist[@]}"
+check "nothing is published if GitHub can't be asked" eval '[ "$status" != 0 ] && made 0 && attached 0'
+
+no_releases
+publish v0.2.0
+check "publishing nothing is refused" eval '[ "$status" != 0 ] && made 0'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failed"
   exit 1
 fi
-echo "All release plan cases passed."
+echo "All release cases passed."

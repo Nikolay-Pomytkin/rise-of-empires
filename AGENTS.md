@@ -26,7 +26,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - Browser: `cd client && trunk serve`
 - Production WASM: `cd client && trunk build --release` → `client/dist/`
 - Website (landing page at `/`, game at `/play/`): `bash scripts/build-site.sh` → `client/dist/`. This is what Cloudflare Pages serves.
-- Desktop release build: `cargo build -p client --profile native-release`; packaging and publishing run in `.github/workflows/release.yml` when a higher version reaches `main` (`scripts/release.sh bump`), or on a `v*` tag. `scripts/release.sh plan` decides what a run does; `scripts/test-release.sh` tests it.
+- Desktop release build: `cargo build -p client --profile native-release`; packaging and publishing run in `.github/workflows/release.yml` when a higher version reaches `main` (`scripts/release.sh bump`), or on a `v*` tag. `scripts/release.sh plan` decides what a run does and `publish` makes the GitHub release (or attaches the packages to one made on GitHub's Releases page); `scripts/test-release.sh` tests both.
 - Headless: `cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--map <islands|east-west|north-south|open>]`
 - Replay: `cargo run -p tools --bin replay_runner -- <replay.ron>`
 
