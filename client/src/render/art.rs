@@ -318,6 +318,13 @@ impl ArtAssets {
         }
     }
 
+    /// A static sprite by name in a culture's style, or the plain one.
+    pub fn cultured_sprite(&self, name: &str, culture: Culture) -> Option<&ArtSprite> {
+        self.sprites
+            .get(&cultured(name, culture))
+            .or_else(|| self.sprites.get(name))
+    }
+
     /// Construction scaffolding for a building of `footprint` tiles.
     pub fn scaffold(&self, footprint: u32) -> Option<&ArtSprite> {
         self.sprites
@@ -382,6 +389,18 @@ fn cultured(name: &str, culture: Culture) -> String {
         _ => format!("{name}_{}", culture.key()),
     }
 }
+
+/// A farm's field through its season, in order (`crate::crops`): each
+/// stage's sprite. The ripe field is the farm's own sprite, the one its
+/// portrait, the build menu and placement show. Every stage of a culture's
+/// farm shares one frame, so they swap in place.
+pub const FARM_STAGE_ART: [&str; 5] = [
+    "farm_tilled",
+    "farm_sprouting",
+    "farm_growing",
+    "farm",
+    "farm_harvested",
+];
 
 /// Sprite and portrait name for a building type.
 pub fn building_art(building: BuildingType) -> &'static str {
@@ -694,6 +713,24 @@ mod tests {
         // texture at 2 pixels per world pixel.
         let rect = pick_rect((10.0, 5.0, 30.0, 45.0), (20.0, 5.0), 2.0);
         assert_eq!(rect, Rect::new(-5.0, 0.0, 5.0, 20.0));
+    }
+
+    #[test]
+    fn every_farm_has_every_stage_of_its_season_in_one_frame() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        for culture in Culture::ALL {
+            let farm = &manifest.sprites[&cultured("farm", culture)];
+            for stage in FARM_STAGE_ART {
+                let name = cultured(stage, culture);
+                let sprite = manifest
+                    .sprites
+                    .get(&name)
+                    .unwrap_or_else(|| panic!("missing sprite {name}"));
+                assert_eq!(sprite.size, farm.size, "{name}");
+                assert_eq!(sprite.anchor, farm.anchor, "{name}");
+                assert!(sprite.path.contains("{layer}"), "{name} has no team layer");
+            }
+        }
     }
 
     #[test]

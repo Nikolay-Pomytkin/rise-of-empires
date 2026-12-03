@@ -90,9 +90,16 @@ pub fn work_spot(
             }
         }
         _ => {
-            // Rows across the field.
+            // In the field, side by side as the camera sees it: the first
+            // two at about the same depth (x + z), a tile and a half apart
+            // across the screen (x - z), so neither hides the other.
             let h = (def.footprint as f32 / 2.0 - 0.4).max(0.0);
-            let offsets = [(-h, -h * 0.3), (h * 0.2, h * 0.5), (-h * 0.2, h), (h, -h)];
+            let offsets = [
+                (-h * 0.9, h * 0.6),
+                (h * 0.5, -h * 0.9),
+                (-h * 0.2, -h),
+                (h, h * 0.2),
+            ];
             let (ox, oz) = offsets[slot as usize % offsets.len()];
             ((bx + ox, bz + oz), (bx + ox + 1.0, bz + oz))
         }

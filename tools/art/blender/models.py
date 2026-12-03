@@ -8,6 +8,8 @@ hand-made models can replace them later through the same render script.
 import math
 import random
 
+import fields
+import flora
 from kit import (
     box,
     crag,
@@ -2022,18 +2024,6 @@ def _pennant(m, x, y, height=1.1):
     box((0.03, 0.13, 0.13), (x, y + 0.3, height - 0.12), m["team"], rot=(math.radians(45), 0, 0))
 
 
-def _wheat_row(m, x, y, length, seed, width=0.15, height=0.17):
-    """A row of standing wheat: a lumpy body with paler ears on top."""
-    row = sphere(0.5, (x, y, 0.04), m["wheat"], scale=(length, width, height * 2.2), subdiv=4)
-    lumpy(row, strength=0.035, size=0.04, seed=seed)
-    rng = random.Random(seed)
-    ears = tint(m["wheat"], 1.14, warm=0.05)
-    n = int(length / 0.09)
-    for k in range(n):
-        ex = x - length / 2 + 0.06 + (length - 0.12) * k / (n - 1)
-        sphere(0.028, (ex, y + rng.uniform(-0.03, 0.03), 0.04 + height + rng.uniform(-0.02, 0.01)), ears, scale=(0.8, 0.8, 1.6), subdiv=1)
-
-
 def _stook(m, x, y, seed=0):
     """Sheaves of cut wheat stood together to dry."""
     body = cylinder(0.09, 0.26, (x, y, 0.13), m["wheat"], verts=9, radius_top=0.035)
@@ -2043,70 +2033,36 @@ def _stook(m, x, y, seed=0):
     lumpy(tuft, strength=0.02, size=0.04, seed=seed + 1)
 
 
-def _scarecrow(m, x, y, rot=0.0):
-    root = _root(x, y, 0.0, rot)
-    cylinder(0.02, 0.7, (0, 0, 0.35), m["wood"], verts=8, parent=root)
-    box((0.03, 0.46, 0.03), (0, 0, 0.5), m["wood"], parent=root)
-    box((0.11, 0.2, 0.2), (0, 0, 0.45), m["team"], parent=root)  # shirt
-    for s in (-1, 1):
-        box((0.07, 0.1, 0.06), (0, s * 0.15, 0.5), m["team"], parent=root)  # sleeves
-        sphere(0.035, (0, s * 0.24, 0.5), m["straw"], parent=root)
-    box((0.12, 0.21, 0.04), (0, 0, 0.34), m["rope"], parent=root)
-    sphere(0.07, (0, 0, 0.62), m["sack"], parent=root)
-    cylinder(0.12, 0.015, (0, 0, 0.67), m["straw"], verts=14, parent=root)
-    cylinder(0.06, 0.08, (0, 0, 0.71), m["straw"], verts=10, radius_top=0.02, parent=root)
+# A farm's half side in tiles (its footprint is 3).
+FARM_HALF = 1.5
 
 
-def farm():
-    """A fenced plot: wheat at the back, cabbages and pumpkins at the front,
-    stooks drying, a scarecrow, a haystack with a fork in it, a full basket."""
+def farm(stage="ripe"):
+    """A fenced wheat field at one stage of its season (`fields.STAGES`):
+    turned furrows, then the crop in rows, and at harvest stooks drying in
+    the stubble. The game draws a field flat under its workers, so nothing
+    here stands taller than the fence but the team pennant."""
     m = BM()
-    dirt_patch(1.0, 1.0, seed=11)
-    box((1.9, 1.9, 0.04), (0, 0, 0.02), m["soil"])
-    furrow = tint(m["soil"], 0.75)
-    for k in range(8):
-        box((1.6, 0.05, 0.025), (0.05, -0.8 + k * 0.23 + 0.115, 0.045), furrow, bevel=False)
-    for i in range(4):
-        _wheat_row(m, 0.05, 0.05 + i * 0.23, 1.55, seed=i)
-    # Vegetable rows at the front.
-    rng = random.Random(11)
-    for k in range(7):
-        x = -0.62 + k * 0.2
-        s = sphere(0.06, (x, -0.32, 0.09), m["cabbage"], scale=(1, 1, 0.8), subdiv=2)
-        lumpy(s, strength=0.015, size=0.03, seed=k)
-        for a in (0.4, 2.5, 4.4):
-            sphere(0.04, (x + 0.05 * math.cos(a), -0.32 + 0.05 * math.sin(a), 0.06), tint(m["cabbage"], 0.8), scale=(1.3, 1.3, 0.4), subdiv=1)
-    for k in range(4):
-        x = -0.55 + k * 0.34 + rng.uniform(-0.04, 0.04)
-        sphere(0.075, (x, -0.58, 0.1), m["pumpkin"], scale=(1.1, 1.1, 0.8), subdiv=2)
-        cylinder(0.012, 0.04, (x, -0.58, 0.17), m["leaf"], verts=5)
-        sphere(0.06, (x + 0.09, -0.56, 0.06), m["leaf"], scale=(1.2, 1.0, 0.35), subdiv=1)
-    for (x, y) in ((0.55, -0.78), (0.78, -0.62)):
-        _stook(m, x, y, seed=int(x * 10))
+    h = FARM_HALF
+    dirt_patch(h, h, seed=11)
+    box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
+    soil = fields.soil_material("field_soil", (0.25, 0.18, 0.11), (0.13, 0.09, 0.055))
+    # Stooks clear of where the two workers stand (sim work_spot: about
+    # (-1.0, 0.65) and (0.55, -1.0)).
+    stooks = ((-0.85, -0.7), (0.05, 0.05), (0.95, 0.8), (-0.2, 1.05), (1.05, -0.3), (-1.05, 0.0), (0.4, -0.55), (0.6, 0.35))
+    fields.wheat_field(stage, -h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, soil=soil, stooks=stooks)
     # Rail fence round the plot, with an open gate at the front.
-    _fence(m, (-0.95, -0.95), (-0.95, 0.95), posts=5)
-    _fence(m, (-0.95, 0.95), (0.95, 0.95), posts=5)
-    _fence(m, (0.95, 0.95), (0.95, -0.95), posts=5)
-    _fence(m, (-0.95, -0.95), (-0.22, -0.95), posts=3)
-    _fence(m, (0.22, -0.95), (0.95, -0.95), posts=3)
-    gate = _root(-0.22, -0.95, 0.0, math.radians(-60))
+    e = h - 0.05
+    _fence(m, (-e, -e), (-e, e), posts=7)
+    _fence(m, (-e, e), (e, e), posts=7)
+    _fence(m, (e, e), (e, -e), posts=7)
+    _fence(m, (-e, -e), (-0.22, -e), posts=4)
+    _fence(m, (0.22, -e), (e, -e), posts=4)
+    gate = _root(-0.22, -e, 0.0, math.radians(-60))
     for z in (0.12, 0.25):
         box((0.42, 0.025, 0.035), (0.21, 0, z), m["wood"], parent=gate)
     box((0.48, 0.025, 0.035), (0.21, 0, 0.18), m["wood"], rot=(0, -0.3, 0), parent=gate)
-    # Haystack with a pitchfork, a scarecrow, a basket of the harvest.
-    stack = sphere(0.28, (0.62, 0.62, 0.15), m["straw"], scale=(1, 1, 0.95), subdiv=3)
-    lumpy(stack, strength=0.05, size=0.12, seed=4)
-    root = _root(0.5, 0.5, 0.25, 0.0)
-    root.rotation_euler = (0.5, -0.35, 0.0)
-    cylinder(0.012, 0.6, (0, 0, 0.2), m["wood"], verts=6, parent=root)
-    for dx in (-0.03, 0.0, 0.03):
-        box((0.01, 0.01, 0.1), (dx, 0, 0.53), m["metal"], parent=root)
-    _scarecrow(m, -0.3, 0.3, rot=math.radians(-35))
-    cylinder(0.11, 0.12, (0.1, -0.78, 0.06), m["straw"], verts=12, radius_top=0.13)
-    ring(0.125, 0.012, (0.1, -0.78, 0.12), m["wood"], segments=14)
-    for (dx, dy, mat) in ((-0.04, 0.0, "pumpkin"), (0.05, 0.03, "cabbage"), (0.0, -0.05, "pumpkin")):
-        sphere(0.05, (0.1 + dx, -0.78 + dy, 0.15), m[mat], subdiv=1)
-    _pennant(m, -0.92, -0.92, 0.9)
+    _pennant(m, -e + 0.03, -e + 0.03, 0.62)
 
 
 def lumber_camp():
@@ -2529,21 +2485,6 @@ def _brazier(m, x, y, h=0.4):
     sphere(0.07, (x, y, h + 0.03), _glow()[0], scale=(1, 1, 0.4), subdiv=1)
 
 
-def _vine_row(m, x0, x1, y, seed=0):
-    """A row of grapevines trained along a wire between posts."""
-    rng = random.Random(seed)
-    for x in (x0, (x0 + x1) / 2, x1):
-        box((0.035, 0.035, 0.36), (x, y, 0.18), m["timber"])
-    box((x1 - x0, 0.008, 0.008), ((x0 + x1) / 2, y, 0.32), m["iron"], bevel=False)
-    n = int((x1 - x0) / 0.12)
-    for k in range(n):
-        x = x0 + 0.06 + (x1 - x0 - 0.12) * k / max(n - 1, 1)
-        leaf = sphere(0.08, (x, y, 0.27), m["leaf"], scale=(1.1, 0.8, 0.9), subdiv=2)
-        lumpy(leaf, strength=0.03, size=0.04, seed=seed + k)
-        if rng.random() < 0.6:
-            sphere(0.03, (x + 0.02, y - 0.06, 0.2), m["indigo"], scale=(1, 1, 1.4), subdiv=1)
-
-
 def _dry_stone_wall(m, a, b, h=0.22, seed=0):
     """A wall of rough stones laid in two courses with a cap."""
     rng = random.Random(seed)
@@ -2846,73 +2787,88 @@ def barracks_asian():
     _stone_lantern(m, -0.4, -1.3, s=0.8)
 
 
-def farm_mediterranean():
-    """A walled plot: vines at the back, wheat at the front, an olive tree,
-    amphorae and a basket of grapes."""
+def farm_mediterranean(stage="ripe"):
+    """A walled plot at one stage of its season: grapevines on wires at the
+    back, wheat at the front, an olive tree and amphorae."""
     m = BM()
-    dirt_patch(1.0, 1.0, seed=35)
-    box((1.9, 1.9, 0.04), (0, 0, 0.02), m["soil"])
-    for k, y in enumerate((0.25, 0.5)):
-        _vine_row(m, -0.75, 0.3, y, seed=40 + k * 10)
-    for i in range(3):
-        _wheat_row(m, 0.0, -0.75 + i * 0.25, 1.5, seed=40 + i)
-    furrow = tint(m["soil"], 0.75)
-    for k in range(4):
-        box((1.6, 0.04, 0.02), (0.0, -0.875 + k * 0.25, 0.045), furrow, bevel=False)
+    h = FARM_HALF
+    e = h - 0.05
+    dirt_patch(h, h, seed=35)
+    box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
+    soil = fields.soil_material("field_soil_dry", (0.36, 0.26, 0.16), (0.2, 0.14, 0.085))
+    fields.wheat_field(stage, -h + 0.14, h - 0.14, -h + 0.16, -0.12, seed=40, soil=soil, stooks=((-0.6, -0.75), (0.95, -0.35), (0.2, -1.1)))
+    # Vines at the back, on plain earth, a worker's width apart (one
+    # worker stands between the rows, about (-1.0, 0.65)).
+    box((2 * h - 0.2, h - 0.1, 0.02), (0, h / 2, 0.05), soil, bevel=False)
+    rng = random.Random(41)
+    plants = fields.Plants(f"vines_{stage}")
+    cards = flora.Cards(f"vine_leaves_{stage}", flora.leaves("vine_leaves", (0.2, 0.34, 0.07), (0.08, 0.15, 0.03), kind="broad"))
+    x0, x1 = -h + 0.12, 0.55
+    for y in (0.32, 1.0):
+        for x in (x0 - 0.02, (x0 + x1) / 2, x1 + 0.02):
+            box((0.03, 0.03, 0.36), (x, y, 0.18), m["timber"])
+        box((x1 - x0 + 0.04, 0.006, 0.006), ((x0 + x1) / 2, y, 0.33), m["iron"], bevel=False)
+        fields.vine_row(plants, cards, rng, x0, x1, y, 0.06, stage)
+    plants.finish()
+    cards.finish()
     # Low dry-stone walls on three sides, open at the front.
-    _dry_stone_wall(m, (-0.95, -0.95), (-0.95, 0.95), seed=7)
-    _dry_stone_wall(m, (-0.95, 0.95), (0.95, 0.95), seed=8)
-    _dry_stone_wall(m, (0.95, 0.95), (0.95, -0.95), seed=9)
-    _olive_tree(m, 0.65, 0.6, seed=3)
-    _amphora(m, -0.72, 0.72)
-    _amphora(m, -0.55, 0.78, h=0.24)
-    cylinder(0.1, 0.1, (0.55, -0.15, 0.05), m["straw"], verts=12, radius_top=0.12)
-    for k in range(4):
-        sphere(0.035, (0.52 + 0.04 * (k % 2), -0.15 + 0.03 * (k // 2), 0.11), m["indigo"], subdiv=1)
-    _pennant(m, -0.92, -0.92, 0.9)
+    _dry_stone_wall(m, (-e, -e), (-e, e), seed=7)
+    _dry_stone_wall(m, (-e, e), (e, e), seed=8)
+    _dry_stone_wall(m, (e, e), (e, -e), seed=9)
+    fields.olive_tree(1.0, 0.85, seed=3)
+    _amphora(m, 0.85, 1.3)
+    _amphora(m, 0.66, 1.32, h=0.24)
+    _pennant(m, -e + 0.03, -e + 0.03, 0.62)
 
 
-def farm_asian():
-    """Flooded rice paddies between earth bunds, a thatched field shelter,
-    a scarecrow in a straw cape and hat, and rice bales."""
+def farm_asian(stage="ripe"):
+    """Rice paddies between earth bunds at one stage of the season: freshly
+    flooded, seedlings, green rice, rice bowed with grain, then drained
+    stubble with the harvest hung over a drying rack. A thatched field
+    shelter stands on the dry plot."""
     m = BM()
-    dirt_patch(1.0, 1.0, seed=36)
-    box((1.9, 1.9, 0.06), (0, 0, 0.03), m["soil"])
+    h = FARM_HALF
+    e = h - 0.05
+    q = h / 2  # a paddy's centre, either way from the middle
+    dirt_patch(h, h, seed=36)
+    box((2 * h - 0.1, 2 * h - 0.1, 0.06), (0, 0, 0.03), m["soil"])
     rng = random.Random(36)
-    # Four paddies split by raised bunds.
-    for (cx, cy) in ((-0.42, -0.42), (0.42, -0.42), (-0.42, 0.42), (0.42, 0.42)):
-        if (cx, cy) == (0.42, 0.42):  # the dry plot with the shelter
-            continue
-        box((0.74, 0.74, 0.02), (cx, cy, 0.065), m["water"], bevel=False)
-        for i in range(4):
-            for j in range(4):
-                x, y = cx - 0.27 + i * 0.18, cy - 0.27 + j * 0.18
-                h = rng.uniform(1.4, 1.9)
-                tuft = sphere(0.05, (x, y, 0.11), m["rice"], scale=(1, 1, h), subdiv=1)
-                lumpy(tuft, strength=0.01, size=0.02, seed=i * 4 + j)
+    if stage == "harvested":
+        floor = fields.soil_material("paddy_mud", (0.2, 0.15, 0.1), (0.1, 0.075, 0.05), roughness=0.45, scale=9.0)
+    else:
+        floor = fields.paddy_water()
+    plants = fields.Plants(f"rice_{stage}")
+    side = h - 0.16
+    for (cx, cy) in ((-q, -q), (q, -q), (-q, q)):
+        box((side, side, 0.02), (cx, cy, 0.065), floor, bevel=False)
+        fields.paddy(plants, rng, cx, cy, side / 2 - 0.03, 0.075, stage)
     for s in (-1, 1):
-        bund = box((1.9, 0.1, 0.07), (0, 0, 0.07), tint(m["soil"], 1.1))
+        bund = box((2 * h - 0.1, 0.12, 0.07), (0, 0, 0.07), tint(m["soil"], 1.1))
         bund.rotation_euler = (0, 0, 0 if s < 0 else math.pi / 2)
+    if stage == "harvested":
+        # The harvest hung over a bamboo rack at the back of a paddy.
+        x0, x1, y = -h + 0.15, -0.15, h - 0.22
+        for x in (x0, (x0 + x1) / 2, x1):
+            for lean in (-0.12, 0.12):
+                cylinder(0.012, 0.36, (x, y + lean * 0.5, 0.17), m["bamboo"], verts=6, rot=(lean * 2.5, 0, 0))
+        cylinder(0.012, x1 - x0 + 0.06, ((x0 + x1) / 2, y, 0.31), m["bamboo"], verts=6, rot=(0, math.pi / 2, 0))
+        k = 0
+        while x0 + 0.07 + k * 0.13 < x1 - 0.04:
+            fields.rice_sheaf(plants, rng, x0 + 0.07 + k * 0.13, y, 0.31)
+            k += 1
+    plants.finish()
     # A thatched shelter in the back corner, on the dry plot.
-    for x in (0.25, 0.65):
-        for y in (0.25, 0.65):
-            cylinder(0.022, 0.42, (x, y, 0.27), m["bamboo"], verts=6)
-    box((0.42, 0.42, 0.03), (0.45, 0.45, 0.16), m["bamboo"])
-    tiled_pagoda(0.4, 0.4, 0.2, (0.45, 0.45, 0.48), m["thatch"], style="thatch", overhang=0.1, flare=0.05, ridge=0.1, sag=0.05, thickness=0.04, ornaments=False, seed=36)
+    sx, sy = q + 0.1, q + 0.1
+    for x in (sx - 0.22, sx + 0.22):
+        for y in (sy - 0.22, sy + 0.22):
+            cylinder(0.024, 0.46, (x, y, 0.29), m["bamboo"], verts=6)
+    box((0.48, 0.48, 0.03), (sx, sy, 0.16), m["bamboo"])
+    tiled_pagoda(0.46, 0.46, 0.22, (sx, sy, 0.52), m["thatch"], style="thatch", overhang=0.1, flare=0.05, ridge=0.1, sag=0.05, thickness=0.04, ornaments=False, seed=36)
     for k in range(2):
-        cylinder(0.08, 0.2, (0.4 + k * 0.12, 0.42, 0.28), m["straw"], verts=10, rot=(math.radians(90), 0, 0))
-    # Scarecrow in a straw cape and a conical hat.
-    x, y = -0.42, 0.42
-    cylinder(0.02, 0.62, (x, y, 0.36), m["bamboo"], verts=6)
-    box((0.03, 0.42, 0.03), (x, y, 0.55), m["bamboo"])
-    cape = cylinder(0.12, 0.26, (x, y, 0.44), m["straw"], verts=10, radius_top=0.05)
-    lumpy(cape, strength=0.015, size=0.03, seed=5)
-    box((0.1, 0.18, 0.1), (x - 0.03, y, 0.52), m["team"])
-    sphere(0.06, (x, y, 0.64), m["canvas"], subdiv=1)
-    cylinder(0.14, 0.08, (x, y, 0.7), m["straw"], verts=14, radius_top=0.01)
-    _bamboo_fence(m, (-0.95, -0.95), (-0.95, 0.95), h=0.22)
-    _bamboo_fence(m, (-0.95, 0.95), (0.95, 0.95), h=0.22)
-    _nobori(m, -0.92, -0.92, 1.0)
+        cylinder(0.08, 0.2, (sx - 0.06 + k * 0.12, sy - 0.03, 0.28), m["straw"], verts=10, rot=(math.radians(90), 0, 0))
+    _bamboo_fence(m, (-e, -e), (-e, e), h=0.22)
+    _bamboo_fence(m, (-e, e), (e, e), h=0.22)
+    _nobori(m, -e + 0.03, -e + 0.03, 1.0)
 
 
 def lumber_camp_mediterranean():

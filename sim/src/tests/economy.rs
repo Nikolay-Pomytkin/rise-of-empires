@@ -218,6 +218,37 @@ fn work_slots_are_limited() {
 }
 
 #[test]
+fn a_farms_two_workers_stand_side_by_side() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(&layout.citizens, BuildingType::Farm, site),
+    )]);
+    step(&mut runtime, 300);
+    let snapshot = snapshot(&runtime);
+    let workers: Vec<[f32; 3]> = snapshot
+        .entities
+        .iter()
+        .filter(|e| {
+            e.citizen
+                .as_ref()
+                .is_some_and(|c| c.activity == CitizenActivity::Working)
+        })
+        .map(|e| e.position)
+        .collect();
+    assert_eq!(workers.len(), 2);
+    let (a, b) = (workers[0], workers[1]);
+    // Screen x runs along x - z and depth along x + z: well apart across
+    // the screen and at about the same depth, so neither hides the other.
+    let across = ((a[0] - a[2]) - (b[0] - b[2])).abs();
+    let depth = ((a[0] + a[2]) - (b[0] + b[2])).abs();
+    assert!(across > 1.2, "{across}");
+    assert!(depth < 0.4, "{depth}");
+}
+
+#[test]
 fn lumber_camps_need_a_forest_and_cut_wood() {
     let (mut runtime, layout) = rich_runtime(12345);
     let forest: Vec<(f32, f32)> = snapshot(&runtime)
@@ -568,8 +599,9 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
     for _ in 0..6 {
         finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
     }
-    // A free spot in the city: the farm is refused there, a granary isn't.
-    let free = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    // A free spot in the city, as big as a farm: the farm is refused there
+    // (a barracks, as big and as bound to the city, isn't).
+    let free = find_site(&runtime, &layout, BuildingType::Barracks, |_, _| true);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
     assert_eq!(
         check_tile(
