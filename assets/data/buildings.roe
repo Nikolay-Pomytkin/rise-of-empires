@@ -50,7 +50,7 @@ BuildingDefs(
             cost: (wood: 60),
             build_ticks: 160,
             hp: 300,
-            footprint: 2,
+            footprint: 3,
             sight: 4.0,
             work: Some((resource: Food, slots: 2, per_minute: 30)),
             city_only: true,

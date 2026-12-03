@@ -1,0 +1,294 @@
+//! A farm's crops through the season. While citizens work a farm its field
+//! grows: bare earth, shoots, a green crop, ripe, harvested, and round
+//! again. Each stage is its own sprite ([`FARM_STAGE_ART`]), all in one
+//! frame, and the next stage fades in over the last moments of the one
+//! before.
+//!
+//! This is presentation only, like an animation clock: the sim knows nothing
+//! of it. Each client keeps its own season per farm, read off the snapshots
+//! (how many citizens are working the farm), so a farm nobody works stands
+//! still, and one with every slot worked goes round in [`SEASON_SECONDS`].
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use shared::{CitizenActivity, Culture, EntityId, EntitySnapshot};
+
+use crate::game_state::GameState;
+use crate::overlays::TeamLayer;
+use crate::presentation::SimVisual;
+use crate::render::{ArtAssets, FARM_STAGE_ART};
+use crate::session::SimSession;
+
+/// Seconds a farm takes to go through a season with every slot worked.
+pub const SEASON_SECONDS: f32 = 80.0;
+/// Seconds (at that pace) the next stage takes to fade in.
+const FADE_SECONDS: f32 = 2.0;
+
+/// The stages of a farm's season, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarmStage {
+    Tilled,
+    Sprouting,
+    Growing,
+    Ripe,
+    Harvested,
+}
+
+impl FarmStage {
+    pub const ALL: [FarmStage; 5] = [
+        FarmStage::Tilled,
+        FarmStage::Sprouting,
+        FarmStage::Growing,
+        FarmStage::Ripe,
+        FarmStage::Harvested,
+    ];
+
+    /// Where the stage starts, as a share of the season. The crop spends
+    /// longest ripe, the harvest it is grown for.
+    fn start(self) -> f32 {
+        match self {
+            FarmStage::Tilled => 0.0,
+            FarmStage::Sprouting => 0.08,
+            FarmStage::Growing => 0.25,
+            FarmStage::Ripe => 0.5,
+            FarmStage::Harvested => 0.85,
+        }
+    }
+
+    /// Where the stage ends, as a share of the season.
+    fn end(self) -> f32 {
+        match self {
+            FarmStage::Harvested => 1.0,
+            stage => stage.next().start(),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let i = self as usize;
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    /// The stage's sprite in the art manifest, before any culture suffix.
+    pub fn art(self) -> &'static str {
+        FARM_STAGE_ART[self as usize]
+    }
+
+    /// The stage `progress` (in seasons; only its fraction counts) is in,
+    /// and how far the next stage has faded in over it, 0..=1.
+    pub fn at(progress: f32) -> (Self, f32) {
+        let p = progress.rem_euclid(1.0);
+        let stage = Self::ALL
+            .into_iter()
+            .rev()
+            .find(|stage| p >= stage.start())
+            .unwrap_or(FarmStage::Tilled);
+        let fade = FADE_SECONDS / SEASON_SECONDS;
+        let t = (1.0 - (stage.end() - p) / fade).clamp(0.0, 1.0);
+        (stage, t * t * (3.0 - 2.0 * t))
+    }
+}
+
+/// A farm's field: how far through its season it is, in seasons (0..1).
+#[derive(Component)]
+pub struct FarmCrops {
+    pub progress: f32,
+    culture: Culture,
+    shown: Option<FarmStage>,
+}
+
+impl FarmCrops {
+    pub fn new(culture: Culture) -> Self {
+        Self {
+            progress: 0.0,
+            culture,
+            shown: None,
+        }
+    }
+}
+
+/// The next stage's sprite, a child of the farm drawn between its base and
+/// its team layer, fading in as the stage turns.
+#[derive(Component)]
+pub struct CropFade;
+
+/// How many citizens are at work in each workplace (arrived, not on their
+/// way).
+fn at_work(entities: &[EntitySnapshot]) -> HashMap<EntityId, u32> {
+    let mut working = HashMap::new();
+    for state in entities.iter().filter_map(|e| e.citizen.as_ref()) {
+        if let (CitizenActivity::Working, Some(building)) = (state.activity, state.building) {
+            *working.entry(building).or_insert(0) += 1;
+        }
+    }
+    working
+}
+
+/// How far a season moves in `dt` seconds with `working` of `slots` work
+/// slots in use.
+fn growth(dt: f32, working: u32, slots: u32) -> f32 {
+    let slots = slots.max(1);
+    dt * working.min(slots) as f32 / slots as f32 / SEASON_SECONDS
+}
+
+/// Grow every farm's crops and show the stage they are at.
+#[allow(clippy::type_complexity)]
+pub fn grow_crops(
+    time: Res<Time>,
+    state: Res<State<GameState>>,
+    session: NonSend<SimSession>,
+    art: Option<Res<ArtAssets>>,
+    mut farms: Query<
+        (&SimVisual, &mut FarmCrops, &mut Sprite, &Children),
+        (Without<TeamLayer>, Without<CropFade>),
+    >,
+    mut team_layers: Query<&mut Sprite, (With<TeamLayer>, Without<FarmCrops>, Without<CropFade>)>,
+    mut fades: Query<
+        (&mut Sprite, &mut Visibility),
+        (With<CropFade>, Without<FarmCrops>, Without<TeamLayer>),
+    >,
+) {
+    let (Some(current), Some(art)) = (session.current.as_ref(), art.as_deref()) else {
+        return;
+    };
+    // The sim stops while paused, and so do the crops.
+    let dt = if *state.get() == GameState::Paused {
+        0.0
+    } else {
+        time.delta_secs()
+    };
+    let working = at_work(&current.entities);
+    for (visual, mut crops, mut sprite, children) in &mut farms {
+        let Ok(index) = current
+            .entities
+            .binary_search_by_key(&visual.sim_id.0, |e| e.id.0)
+        else {
+            continue;
+        };
+        let farm = &current.entities[index];
+        // Nothing grows on a field still being laid out.
+        if farm.construction.is_none() {
+            let slots = farm.workplace.as_ref().map_or(1, |w| w.slots);
+            let busy = working.get(&farm.id).copied().unwrap_or(0);
+            crops.progress = (crops.progress + growth(dt, busy, slots)).rem_euclid(1.0);
+        }
+        let (stage, fade) = FarmStage::at(crops.progress);
+        if crops.shown != Some(stage) {
+            if let Some(look) = art.cultured_sprite(stage.art(), crops.culture) {
+                sprite.image = look.layers.base.clone();
+                if let Some(team) = &look.layers.team {
+                    for child in children.iter() {
+                        if let Ok(mut layer) = team_layers.get_mut(child) {
+                            layer.image = team.clone();
+                        }
+                    }
+                }
+            }
+            crops.shown = Some(stage);
+        }
+        let next = art
+            .cultured_sprite(stage.next().art(), crops.culture)
+            .filter(|_| fade > 0.0);
+        for child in children.iter() {
+            let Ok((mut overlay, mut visibility)) = fades.get_mut(child) else {
+                continue;
+            };
+            match next {
+                Some(look) => {
+                    if overlay.image != look.layers.base {
+                        overlay.image = look.layers.base.clone();
+                    }
+                    let color = Color::WHITE.with_alpha(fade * sprite.color.alpha());
+                    if overlay.color != color {
+                        overlay.color = color;
+                    }
+                    visibility.set_if_neq(Visibility::Inherited);
+                }
+                None => {
+                    visibility.set_if_neq(Visibility::Hidden);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_season_goes_round_the_stages_in_order() {
+        let mut seen = vec![FarmStage::at(0.0).0];
+        for k in 1..1000 {
+            let (stage, _) = FarmStage::at(k as f32 / 1000.0);
+            if *seen.last().unwrap() != stage {
+                seen.push(stage);
+            }
+        }
+        assert_eq!(seen, FarmStage::ALL);
+        // Round again.
+        assert_eq!(FarmStage::at(1.0).0, FarmStage::Tilled);
+        assert_eq!(FarmStage::at(1.6).0, FarmStage::Ripe);
+        assert_eq!(FarmStage::Harvested.next(), FarmStage::Tilled);
+    }
+
+    #[test]
+    fn the_next_stage_fades_in_just_before_it_starts() {
+        // Mid-stage: nothing fading.
+        assert_eq!(FarmStage::at(0.4), (FarmStage::Growing, 0.0));
+        // Just before ripe: growing still, ripe nearly faded in.
+        let (stage, fade) = FarmStage::at(0.5 - 0.001);
+        assert_eq!(stage, FarmStage::Growing);
+        assert!(fade > 0.9, "{fade}");
+        // Half way through the fade.
+        let half = 0.5 - FADE_SECONDS / SEASON_SECONDS / 2.0;
+        let (_, fade) = FarmStage::at(half);
+        assert!((fade - 0.5).abs() < 0.01, "{fade}");
+        // The season's last stage fades into the first.
+        let (stage, fade) = FarmStage::at(0.9999);
+        assert_eq!(stage, FarmStage::Harvested);
+        assert!(fade > 0.9);
+    }
+
+    #[test]
+    fn crops_grow_with_the_workers_and_stand_still_without() {
+        assert_eq!(growth(1.0, 0, 2), 0.0);
+        let full = growth(SEASON_SECONDS, 2, 2);
+        assert!((full - 1.0).abs() < 1e-6);
+        assert!((growth(SEASON_SECONDS, 1, 2) - 0.5).abs() < 1e-6);
+        // More workers than slots (never, but) count as a full farm.
+        assert!((growth(SEASON_SECONDS, 5, 2) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn only_citizens_at_work_count() {
+        use shared::{CitizenState, EntityType, UnitType};
+        let citizen = |id: u64, activity: CitizenActivity, building: Option<u64>| EntitySnapshot {
+            id: EntityId::new(id),
+            entity_type: EntityType::Unit(UnitType::Citizen),
+            position: [0.0; 3],
+            owner: None,
+            health: None,
+            selected_by: Vec::new(),
+            citizen: Some(CitizenState {
+                activity,
+                building: building.map(EntityId::new),
+                facing: None,
+            }),
+            production_queue: None,
+            construction: None,
+            workplace: None,
+            fishing: None,
+            inside: None,
+            exploring: false,
+        };
+        let working = at_work(&[
+            citizen(1, CitizenActivity::Working, Some(9)),
+            citizen(2, CitizenActivity::Working, Some(9)),
+            citizen(3, CitizenActivity::ToWork, Some(9)),
+            citizen(4, CitizenActivity::Idle, None),
+        ]);
+        assert_eq!(working.get(&EntityId::new(9)), Some(&2));
+        assert_eq!(working.len(), 1);
+    }
+}

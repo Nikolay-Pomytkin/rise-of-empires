@@ -20,6 +20,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import fields  # noqa: E402
 import flora  # noqa: E402
 import kit  # noqa: E402
 import leaders  # noqa: E402
@@ -59,7 +60,7 @@ STATIC = {
         for biome in ("temperate", "winter", "desert")
         for n in range(3)
     },
-    "farm": (models.farm, (-1.1, -1.1, 0), (1.1, 1.1, 0.95), True),
+    "farm": (models.farm, (-1.6, -1.6, 0), (1.6, 1.6, 0.95), True),
     "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
     "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
     "library": (models.library, (-1.6, -1.6, 0), (1.6, 1.6, 2.5), True),
@@ -92,7 +93,7 @@ for _culture in CULTURES:
     for _building, _top in (
         ("town_center", 3.6),
         ("barracks", 2.2),
-        ("farm", 1.1),
+        ("farm", 1.15),
         ("lumber_camp", 1.2),
         ("mine", 1.6),
         ("library", 2.9),
@@ -107,6 +108,21 @@ for _culture in CULTURES:
             (_hi[0], _hi[1], _top),
             _team,
         )
+
+# Farms through the season (fields.STAGES): `farm` is the ripe field, which
+# the portrait, the build menu and placement show; the other stages add
+# their name (`farm_sprouting`, `farm_sprouting_asian`). Every stage of a
+# culture shares one frame, so the game swaps them in place.
+for _suffix in ("", *(f"_{c}" for c in CULTURES)):
+    _, _lo, _hi, _team = STATIC[f"farm{_suffix}"]
+    for _stage in fields.STAGES:
+        if _stage != "ripe":
+            STATIC[f"farm_{_stage}{_suffix}"] = (
+                lambda st=_stage, c=_suffix: getattr(models, f"farm{c}")(st),
+                _lo,
+                _hi,
+                _team,
+            )
 
 # Dockyards stand on land with water along one side: one sprite per side,
 # named by where the water is (px: +x, pz: +z, which is Blender +Y, nx, nz),
@@ -207,7 +223,7 @@ PORTRAITS = {
     "town_center": (models.town_center, (0, 0, 1.75), 5.6, 20, True),
     "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
     "tree": (lambda: flora.tree(0), (0, 0, 1.45), 3.1, 12, False),
-    "farm": (models.farm, (0, 0, 0.25), 2.5, 32, True),
+    "farm": (models.farm, (0, 0, 0.25), 3.6, 32, True),
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
     "mine": (models.mine, (0, 0, 0.45), 2.4, 22, True),
     "library": (models.library, (0, 0, 1.05), 3.6, 20, True),

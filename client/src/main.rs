@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
 mod camera;
+mod crops;
 mod fog;
 mod game_state;
 mod input;

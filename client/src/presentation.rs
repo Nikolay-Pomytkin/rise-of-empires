@@ -14,6 +14,7 @@ use shared::{
     ResourceType, UnitType,
 };
 
+use crate::crops::{CropFade, FarmCrops, FarmStage};
 use crate::fog::{spawn_fog, teardown_fog, FogOfWar};
 use crate::game_state::{GameState, PlayerCultures};
 use crate::input::{BuildingPlacementState, SelectionState};
@@ -162,7 +163,12 @@ impl Plugin for PresentationPlugin {
             )
             .add_systems(
                 Update,
-                (sync_presentation, sync_team_layers, update_silhouettes)
+                (
+                    sync_presentation,
+                    crate::crops::grow_crops,
+                    sync_team_layers,
+                    update_silhouettes,
+                )
                     .chain()
                     .after(crate::session::drive_sim)
                     // Sprites take their owner's culture when they spawn, so
@@ -665,8 +671,13 @@ fn spawn_visual(
         EntityType::Unit(unit) => art.and_then(|art| Some((unit, art.unit(unit, culture)?))),
         _ => None,
     };
+    let farm = entity.entity_type == EntityType::Building(BuildingType::Farm);
     let static_art = art.and_then(|art| match (entity.entity_type, waterside) {
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => art.dockyard(side, culture),
+        // A new field starts the season bare (`crops.rs` grows it).
+        _ if farm => art
+            .cultured_sprite(FarmStage::Tilled.art(), culture)
+            .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome)),
         _ => art.for_entity(entity.entity_type, entity.id, culture, biome),
     });
 
@@ -778,6 +789,26 @@ fn spawn_visual(
             &sprite.layers.team,
             sprite.anchor,
         );
+        if farm {
+            // The next stage of the season fades in over the field, under
+            // its team layer.
+            let fade = commands
+                .spawn((
+                    CropFade,
+                    Sprite {
+                        color: Color::NONE,
+                        ..root_sprite.clone()
+                    },
+                    sprite.anchor,
+                    Transform::from_xyz(0.0, 0.0, 0.000005),
+                    Visibility::Hidden,
+                ))
+                .id();
+            commands
+                .entity(root)
+                .insert(FarmCrops::new(culture))
+                .add_child(fade);
+        }
         (root, top)
     } else {
         // No art yet (soldiers): a team-coloured placeholder block.
