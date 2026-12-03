@@ -398,6 +398,8 @@ pub struct Seat {
     pub name: String,
     /// Empire name, or a plain label when the player picked none.
     pub empire: String,
+    /// The empire led, if any: where its city names come from.
+    pub empire_id: Option<shared::EmpireId>,
     /// Leader name; empty when there is none.
     pub leader: String,
     /// The look of the empire's buildings and citizens.
@@ -509,6 +511,7 @@ fn human_seat(
         kind,
         name: name.to_owned(),
         empire: empire.map_or(unnamed, |empire| empire.name.clone()),
+        empire_id: empire.map(|empire| empire.id.clone()),
         leader: leader.unwrap_or_default(),
         culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
     }
@@ -537,6 +540,7 @@ fn computer_seats(
                 name: String::new(),
                 empire: empire
                     .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
+                empire_id: empire.map(|empire| empire.id.clone()),
                 leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
                 culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
             }

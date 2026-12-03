@@ -1,5 +1,6 @@
 //! UI systems using bevy_egui
 
+mod city_labels;
 mod command_card;
 mod console;
 mod debug_overlay;
@@ -108,6 +109,7 @@ impl Plugin for UiPlugin {
                     ui_empires_panel,
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
+                    city_labels::ui_city_labels,
                     ui_command_card,
                     ui_minimap,
                     ui_bar_tab,
