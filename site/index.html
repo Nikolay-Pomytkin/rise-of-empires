@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rise of Empires: a real-time strategy game</title>
-    <meta name="description" content="Rise of Empires (Rise RTS) is a real-time strategy game. Play in your browser, or download it for Windows and macOS.">
+    <meta name="description" content="Rise of Empires (Rise RTS) is a real-time strategy game. Play in your browser, or download it for Windows, macOS and Linux.">
     <meta property="og:title" content="Rise of Empires">
-    <meta property="og:description" content="Forge an empire across the ages. A real-time strategy game for the browser, Windows and macOS.">
+    <meta property="og:description" content="Forge an empire across the ages. A real-time strategy game for the browser, Windows, macOS and Linux.">
     <meta property="og:image" content="img/hero.webp">
     <link rel="icon" href="play/assets/favicon.ico">
     <link rel="preload" href="play/assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
@@ -39,7 +39,7 @@
                     <a class="button primary" href="play/">Play in your browser</a>
                     <a class="button" id="hero-download" href="#download">Download for desktop</a>
                 </div>
-                <p class="release-line" id="release-line">Windows &middot; macOS &middot; Browser</p>
+                <p class="release-line" id="release-line">Windows &middot; macOS &middot; Linux &middot; Browser</p>
             </div>
         </section>
 
@@ -101,6 +101,14 @@
                        href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-macos-universal.zip">Download for macOS</a>
                     <p class="file-meta" data-meta="macos">.zip</p>
                     <p class="hint">Unzip and move <em>Rise of Empires</em> to Applications. The app isn&rsquo;t notarized yet, so macOS blocks the first launch: open <em>System Settings &rarr; Privacy &amp; Security</em> and choose <em>Open Anyway</em>.</p>
+                </article>
+                <article class="download-card" data-platform="linux">
+                    <h3>Linux</h3>
+                    <p class="platform-detail">Ubuntu 22.04 or equivalent &middot; 64-bit</p>
+                    <a class="button primary" data-download="linux"
+                       href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-linux-x64.tar.gz">Download for Linux</a>
+                    <p class="file-meta" data-meta="linux">.tar.gz</p>
+                    <p class="hint">Unpack it, then run <em>rise-of-empires</em> in the folder. It needs a graphics driver with Vulkan. On an ARM computer, take the <a data-download="linux-arm64" href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases/latest/download/RiseOfEmpires-linux-arm64.tar.gz">ARM64 build</a> instead.</p>
                 </article>
             </div>
             <p class="section-note"><a href="https://github.com/Nikolay-Pomytkin/rise-of-empires/releases">All releases and what changed</a> &middot; or <a href="play/">play in the browser</a>, nothing to install.</p>

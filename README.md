@@ -63,14 +63,16 @@ bash scripts/build-site.sh
 
 This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, and the web game at `/play/`. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons.
 
-### Desktop releases (Windows, macOS)
+### Desktop releases (Windows, macOS, Linux)
 
 The version lives in `Cargo.toml` (`[workspace.package] version`) and follows semver. To ship a release:
 
 1. `scripts/release.sh bump 0.2.0`, then commit `Cargo.toml` and `Cargo.lock` and merge as usual.
 2. On an up-to-date `main`: `scripts/release.sh tag`, then `git push origin v0.2.0`.
 
-The tag runs `.github/workflows/release.yml`. It builds `RiseOfEmpires-windows-x64.zip` and `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and publishes them as a GitHub Release, which the website links to. The workflow refuses a tag that doesn't match `Cargo.toml`. Run it by hand from the Actions tab to build the packages without publishing.
+The tag runs `.github/workflows/release.yml`. It builds `RiseOfEmpires-windows-x64.zip`, `RiseOfEmpires-macos-universal.zip` (Apple silicon and Intel) and `RiseOfEmpires-linux-x64.tar.gz` and `-linux-arm64.tar.gz`, and publishes them as a GitHub Release, which the website links to. The workflow refuses a tag that doesn't match `Cargo.toml`. Run it by hand from the Actions tab to build the packages without publishing; a run from a branch tries that branch's workflow.
+
+The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build.
 
 The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
 
