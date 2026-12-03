@@ -113,6 +113,8 @@ ANIM_FPS = {"idle": 6.0, "walk": 12.0, "gather": 16.0, "row": 10.0, "sail": 8.0,
 UNIT_CFG = {
     "fishing_boat": (3, 0.0, 0.55, {"idle": 4.0}),
     "warship": (3, 0.0, 0.95, {"idle": 4.0}),
+    # On foot, like a citizen: the same filter, shadow and ring.
+    "scout": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])

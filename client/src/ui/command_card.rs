@@ -7,6 +7,7 @@
 //!   column per level, everything shown whether it can be researched yet
 //!   or not.
 //! - A granary, lumber mill or smelter: its upgrades, the same way.
+//! - Scouts: the Explore order.
 //!
 //! Everything on the card is one grid of touching cells: art for buildings
 //! and units, names for research. Hover a cell for what it is and costs.
@@ -94,10 +95,33 @@ enum Card {
         /// What the building does now, under the tiles.
         notes: Vec<String>,
     },
+    /// Orders for units with one of their own: scouts, which explore.
+    Orders {
+        scouts: Vec<EntityId>,
+        /// Whether all of them are exploring already.
+        exploring: bool,
+    },
     Note {
         title: String,
         lines: Vec<String>,
     },
+}
+
+/// Keyboard shortcut for the Explore order.
+const EXPLORE_KEY: (KeyCode, &str) = (KeyCode::KeyE, "E");
+
+/// What the Explore button does for `scouts`: sends them off to explore,
+/// or, if they all are already, stops them.
+fn explore_toggle(scouts: &[EntityId], exploring: bool) -> GameCommand {
+    if exploring {
+        GameCommand::Stop {
+            entities: scouts.to_vec(),
+        }
+    } else {
+        GameCommand::Explore {
+            scouts: scouts.to_vec(),
+        }
+    }
 }
 
 /// A clickable cell on the card.
@@ -414,6 +438,42 @@ pub fn ui_command_card(
                     note_line(ui, line);
                 }
             }
+            Card::Orders { scouts, exploring } => {
+                heading(ui, "Orders", width);
+                let tile = Tile {
+                    title: "Explore".to_owned(),
+                    subtitle: if *exploring {
+                        "Exploring"
+                    } else {
+                        "Reveal the map"
+                    }
+                    .to_owned(),
+                    tooltip: if *exploring {
+                        "Exploring: it keeps heading for whatever you have not seen, \
+                         until there is nothing left to find.\nClick to stop it."
+                    } else {
+                        "Send it off to explore by itself. It keeps heading for whatever \
+                         you have not seen, until it gets another order or there is \
+                         nothing left to find."
+                    }
+                    .to_owned(),
+                    enabled: true,
+                    selected: *exploring,
+                    hotkey: Some(EXPLORE_KEY.1),
+                    ..Default::default()
+                };
+                let clicked = icon_grid(ui, std::iter::once(&tile), width).is_some();
+                // Unless a text field has the keyboard.
+                let pressed = !ctx.wants_keyboard_input() && keyboard.just_pressed(EXPLORE_KEY.0);
+                if clicked || pressed {
+                    order = Some(explore_toggle(scouts, *exploring));
+                }
+                ui.add_space(6.0);
+                note_line(
+                    ui,
+                    "Right click to move. Scouts take no attrition inside other borders.",
+                );
+            }
             Card::Note { title, lines } => {
                 heading(ui, title, width);
                 for line in lines {
@@ -445,6 +505,25 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
         .any(|e| e.entity_type == EntityType::Unit(UnitType::Citizen))
     {
         return Card::Build;
+    }
+    // Units that can explore by themselves have an order of their own.
+    let scouts: Vec<&EntitySnapshot> = mine
+        .iter()
+        .copied()
+        .filter(|e| match e.entity_type {
+            EntityType::Unit(unit) => session
+                .info
+                .as_ref()
+                .and_then(|info| info.unit_def(unit))
+                .is_some_and(|def| def.explores),
+            _ => false,
+        })
+        .collect();
+    if !scouts.is_empty() {
+        return Card::Orders {
+            exploring: scouts.iter().all(|scout| scout.exploring),
+            scouts: scouts.iter().map(|scout| scout.id).collect(),
+        };
     }
     let [one] = mine[..] else {
         return Card::Note {
@@ -1312,6 +1391,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_explore_button_starts_and_stops_exploring() {
+        let scouts = [EntityId::new(4), EntityId::new(9)];
+        assert!(matches!(
+            explore_toggle(&scouts, false),
+            GameCommand::Explore { scouts: sent } if sent == scouts
+        ));
+        // All exploring already: the same button calls them off.
+        assert!(matches!(
+            explore_toggle(&scouts, true),
+            GameCommand::Stop { entities } if entities == scouts
+        ));
+    }
 
     #[test]
     fn cost_labels_skip_zeroes() {

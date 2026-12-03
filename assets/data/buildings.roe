@@ -83,7 +83,7 @@ BuildingDefs(
         (
             building_type: Barracks,
             name: "Barracks",
-            description: "Trains soldiers",
+            description: "Trains soldiers and scouts",
             cost: (wood: 150, stone: 50),
             build_ticks: 400,
             hp: 1500,

@@ -50,6 +50,11 @@ const LOOK_FURTHER: u32 = 24;
 /// Added to the walk when weighing a view against it, in tiles: without
 /// it a sliver in view one step away would beat a wide view ten away.
 const WALK_BIAS: u64 = 8;
+/// Views are weighed as if a scout saw this much less far, in tiles, so
+/// that one pass overlaps the next a little. Passes laid edge to edge
+/// leave thin strips unseen between them, which cost more to come back
+/// for than the overlap does.
+const OVERLAP: f32 = 2.0;
 
 /// The tile under grid position (x, z).
 fn tile_of(x: f32, z: f32) -> (i32, i32) {
@@ -488,7 +493,7 @@ fn plan(
             && seen.reveals(tile, reach, claimed)
         {
             nearest.get_or_insert(steps);
-            let gain = seen.gain(tile, reach, claimed).max(1);
+            let gain = seen.gain(tile, reach - OVERLAP, claimed).max(1);
             // More to see for the walk: gain / (steps + bias), compared
             // without dividing. On a tie the nearer (earlier) one stays.
             let better = best.is_none_or(|(best_gain, best_steps, _)| {

@@ -129,6 +129,8 @@ CITIZEN_SCALE = 0.85
 UNITS = {
     "fishing_boat": (models.FishingBoat, {"idle": 6, "sail": 8, "fish": 8}, ((-1.05, -1.05, 0.0), (1.05, 1.05, 1.25)), models.FISHING_BOAT_SCALE),
     "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
+    # One look for every culture. It doesn't work, so it has no `gather`.
+    "scout": (models.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
 }
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
@@ -142,6 +144,13 @@ def _citizen_bust(culture="european"):
     clear, so the bust needs nothing added."""
     rig = models.Citizen(culture)
     rig.root.rotation_euler = (0, 0, math.radians(200))  # three-quarter view, facing the camera
+    rig.pose("idle", 0.0)
+
+
+def _scout_bust():
+    """The scout in a three-quarter view, hood up."""
+    rig = models.Scout()
+    rig.root.rotation_euler = (0, 0, math.radians(200))
     rig.pose("idle", 0.0)
 
 
@@ -198,6 +207,7 @@ PORTRAITS = {
     "fishing_boat": (lambda: _boat_scene(models.FishingBoat, "idle", 0.0, 155), (0.14, -0.06, 0.5), 2.15, 14, True),
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
+    "scout": (_scout_bust, (0, 0, 1.0), 0.76, 6, True),
 }
 # Portraits on water instead of grass.
 WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}

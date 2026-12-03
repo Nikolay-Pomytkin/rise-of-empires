@@ -89,7 +89,7 @@ Matches are played on a generated 513 × 513 tile map, chosen on the match setti
 
 The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak two tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start, with dry land 14 tiles all round and a shore 15 or 16 tiles away in one direction, so a dockyard fits inside the starting borders. Fish sites are scattered through the water, thickest along the coasts, with a few off every start's nearest shore.
 
-Units find their way around buildings, trees, mountains and lakes (they cross farms). Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, their citizens and soldiers cross water too, each rowing a little boat of its own. Fishing boats and galleys sail the water only.
+Units find their way around buildings, trees, mountains and lakes (they cross farms). Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, their citizens, soldiers and scouts cross water too, each rowing a little boat of its own. Fishing boats and galleys sail the water only.
 
 ### Economy
 
@@ -110,8 +110,9 @@ Citizens build everything and work in what they build:
   - **Science:** all research, ages included, costs and takes 10% less per level.
   - Also Masonry (faster construction) and Better Tools (+10% food, wood and stone from workers and fishing boats), from the Feudal Age.
 - **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research.
-- **Other buildings:** the Town Center trains citizens and the Barracks soldiers. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
-- **Borders:** each town center claims the land within 18 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second.
+- **Other buildings:** the Town Center trains citizens and the Barracks soldiers and scouts. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
+- **Scouts** (barracks, 50 food): quick and far-sighted (a scout sees 12 tiles, a citizen 7), and spared attrition, so they can look inside other borders. Select scouts and press **E**, or the Explore button, to send them exploring by themselves. A scout keeps making for somewhere it can reach from which it will see ground you have not, going round water and whatever stands in the way, until you give it another order or there is nothing left it can find. Without a dockyard that is its own stretch of land; with one it rows out to the rest of the map. Scouts sent together go different ways.
+- **Borders:** each town center claims the land within 18 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second (attrition), except scouts.
 - **City limit:** at most 3 town centers (founded or finished), and one more for each level of Civic research.
 - **Cities:** each town center is a city with its own border, 9 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
 - **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource, and researches three upgrades that raise that bonus to 50%, 100% and 150% (the second needs the Feudal Age, the third the Castle Age). An upgrade researched at one granary counts for every granary you have, so each city still needs its own.
@@ -123,13 +124,14 @@ Citizens build everything and work in what they build:
 - **Empires panel** (top right): every empire's score. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The fog's edges fade over a few tiles, following the circles of sight and your borders. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The fog's edges fade over a few tiles, following the circles of sight and your borders. Scouts are the quick way to uncover it. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
 - **Right click**: move; on one of your buildings, build it or work in it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. Arrows swoop down onto the spot you clicked
 - **S**: stop
+- **E** (scouts selected): explore. Press it again, or give any other order, to call them off
 - **Esc**: pause
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **Right click** with only a town center, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
