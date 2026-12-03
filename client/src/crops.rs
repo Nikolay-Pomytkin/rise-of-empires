@@ -157,8 +157,9 @@ pub fn grow_crops(
     let (Some(current), Some(art)) = (session.current.as_ref(), art.as_deref()) else {
         return;
     };
-    // The sim stops while paused, and so do the crops.
-    let dt = if *state.get() == GameState::Paused {
+    // A local match stops while paused, and so do the crops; one a server
+    // runs goes on behind the menu.
+    let dt = if *state.get() == GameState::Paused && !session.remote {
         0.0
     } else {
         time.delta_secs()

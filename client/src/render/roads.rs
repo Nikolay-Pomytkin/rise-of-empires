@@ -159,7 +159,9 @@ pub fn update_roads(
     drawn.digest = Some(digest);
     let buildings = info.buildings();
 
-    let shape = RoadShape::new(roads, buildings);
+    let (map, nodes) = (info.map(), info.node_tiles());
+    let blocked = |x: i32, z: i32| !map.is_land(x as f32, z as f32) || nodes.contains(&(x, z));
+    let shape = RoadShape::new(roads, buildings, blocked);
     let wanted = chunk_prints(&shape);
     let gone: Vec<(i32, i32)> = drawn
         .chunks
@@ -215,31 +217,47 @@ fn chunk_of(t: i32) -> i32 {
 fn chunk_prints(shape: &RoadShape) -> BTreeMap<(i32, i32), u64> {
     let (roads, buildings) = (shape.roads, shape.buildings);
     let mut hashers: BTreeMap<(i32, i32), StateHasher> = BTreeMap::new();
-    let add = |x: i32, z: i32, kind: i32, hashers: &mut BTreeMap<(i32, i32), StateHasher>| {
+    // Something at tile (x, z), described by `what`, shapes the chunks
+    // within two tiles of it.
+    let add = |x: i32, z: i32, what: [u64; 3], hashers: &mut BTreeMap<(i32, i32), StateHasher>| {
         let cxs: BTreeSet<i32> = [x - 2, x, x + 2].map(chunk_of).into();
         let czs: BTreeSet<i32> = [z - 2, z, z + 2].map(chunk_of).into();
         for &cz in &czs {
             for &cx in &cxs {
                 let h = hashers.entry((cx, cz)).or_default();
-                h.i32(kind);
                 h.i32(x);
                 h.i32(z);
+                what.iter().for_each(|&v| h.u64(v));
             }
         }
     };
     for (x, z) in roads.tiles() {
-        add(x, z, 0, &mut hashers);
+        add(x, z, [0; 3], &mut hashers);
     }
-    // Only chunks with roads are drawn; a building counts where it does.
-    for &(x, z) in buildings.keys() {
+    // Only chunks with roads are drawn; a building counts where it does,
+    // its walls and whether it is finished as well as where it stands.
+    for (&(x, z), walls) in buildings {
         let near_road = (-2..=2).any(|dz| (-2..=2).any(|dx| roads.is_road(x + dx, z + dz)));
         if near_road {
-            add(x, z, 1, &mut hashers);
+            let what = [
+                1,
+                u64::from(walls.x.to_bits()) << 32 | u64::from(walls.z.to_bits()),
+                u64::from(walls.half.to_bits()) << 1 | u64::from(walls.finished),
+            ];
+            add(x, z, what, &mut hashers);
         }
     }
-    // An alley may have no road tile in it at all.
-    for (x, z) in shape.alley_tiles() {
-        add(x, z, 2, &mut hashers);
+    // And each alley, wherever it reaches (it may have no road tile in it
+    // at all).
+    for &(centre, half) in &shape.alleys {
+        let what = [
+            2,
+            u64::from(centre.x.to_bits()) << 32 | u64::from(centre.y.to_bits()),
+            u64::from(half.x.to_bits()) << 32 | u64::from(half.y.to_bits()),
+        ];
+        for (x, z) in alley_tiles(centre, half) {
+            add(x, z, what, &mut hashers);
+        }
     }
     hashers
         .into_iter()
@@ -332,8 +350,23 @@ fn alleys_between(a: &BuildingWalls, b: &BuildingWalls) -> impl Iterator<Item = 
     })
 }
 
+/// The tiles the box centred on `centre` with half sides `half` reaches
+/// into.
+fn alley_tiles(centre: Vec2, half: Vec2) -> impl Iterator<Item = (i32, i32)> {
+    let (lo, hi) = (centre - half, centre + half);
+    (lo.y.round() as i32..=hi.y.round() as i32)
+        .flat_map(move |z| (lo.x.round() as i32..=hi.x.round() as i32).map(move |x| (x, z)))
+}
+
 impl<'a> RoadShape<'a> {
-    pub fn new(roads: &'a RoadNetwork, buildings: &'a Buildings) -> Self {
+    /// The roads, and the alleys between the finished `buildings`, but none
+    /// across a `blocked` tile (water, a tree, a peak): ground is paved
+    /// between two buildings only where it is open ground all the way.
+    pub fn new(
+        roads: &'a RoadNetwork,
+        buildings: &'a Buildings,
+        blocked: impl Fn(i32, i32) -> bool,
+    ) -> Self {
         let mut finished: Vec<BuildingWalls> = Vec::new();
         for walls in buildings.values() {
             if walls.finished && !finished.contains(walls) {
@@ -343,26 +376,17 @@ impl<'a> RoadShape<'a> {
         let alleys = finished
             .iter()
             .flat_map(|a| finished.iter().flat_map(move |b| alleys_between(a, b)))
+            .filter(|&(centre, half)| {
+                // The gap itself, not the strip just under each wall.
+                let inner = (half - Vec2::splat(UNDER_WALL + 0.01)).max(Vec2::ZERO);
+                !alley_tiles(centre, inner).any(|(x, z)| blocked(x, z))
+            })
             .collect();
         Self {
             roads,
             buildings,
             alleys,
         }
-    }
-
-    /// Every tile an alley reaches into.
-    fn alley_tiles(&self) -> BTreeSet<(i32, i32)> {
-        let mut tiles = BTreeSet::new();
-        for &(centre, half) in &self.alleys {
-            let (lo, hi) = (centre - half, centre + half);
-            for z in lo.y.round() as i32..=hi.y.round() as i32 {
-                for x in lo.x.round() as i32..=hi.x.round() as i32 {
-                    tiles.insert((x, z));
-                }
-            }
-        }
-        tiles
     }
 
     /// The building on tile (x, z), if any: its centre and half side.
@@ -782,7 +806,7 @@ mod tests {
     fn a_road_is_three_quarters_of_a_tile_wide_with_round_ends() {
         let roads = line((0..10).map(|x| (x, 0)));
         let none = Buildings::new();
-        let shape = RoadShape::new(&roads, &none);
+        let shape = RoadShape::new(&roads, &none, |_, _| false);
         // Along the middle of the road, deep inside; its edges three eighths
         // of a tile to either side.
         assert!((distance(&shape, 4.5, 0.0) + 0.375).abs() < 1e-5);
@@ -804,7 +828,7 @@ mod tests {
         for (size, wall) in [(3, -1.5), (4, -2.0)] {
             let buildings = building(size, 0.0, 0.0);
             let ring = ring_of(&buildings);
-            let shape = RoadShape::new(&ring, &buildings);
+            let shape = RoadShape::new(&ring, &buildings, |_, _| false);
             for out in [0.0, 0.05, 0.2, 0.4, 0.6, 0.65] {
                 assert!(distance(&shape, 0.0, wall - out) < 0.0, "{size}: {out}");
             }
@@ -822,7 +846,7 @@ mod tests {
         let mut buildings = building(3, 0.0, 0.0);
         buildings.extend(building(3, 4.0, 0.0));
         let ring = ring_of(&buildings);
-        let shape = RoadShape::new(&ring, &buildings);
+        let shape = RoadShape::new(&ring, &buildings, |_, _| false);
         for x in [1.55, 1.8, 2.0, 2.2, 2.45] {
             assert!(distance(&shape, x, 0.0) < 0.0, "{x}");
         }
@@ -838,7 +862,7 @@ mod tests {
             let mut buildings = building(3, 10.0, 0.0);
             buildings.extend(building(3, b_centre, 0.0));
             let ring = ring_of(&buildings);
-            let shape = RoadShape::new(&ring, &buildings);
+            let shape = RoadShape::new(&ring, &buildings, |_, _| false);
             let wall = 11.5;
             for k in 0..=8 {
                 let x = wall + gap * k as f32 / 8.0;
@@ -851,7 +875,7 @@ mod tests {
         let mut buildings = building(3, 10.0, 0.0);
         buildings.extend(building(3, 16.0, 0.0));
         let ring = ring_of(&buildings);
-        let shape = RoadShape::new(&ring, &buildings);
+        let shape = RoadShape::new(&ring, &buildings, |_, _| false);
         assert!(distance(&shape, 13.0, 0.0) > 0.0);
         // And a building still going up gets no alley: no ring round it yet.
         let mut buildings = building(3, 10.0, 0.0);
@@ -869,7 +893,7 @@ mod tests {
             .collect();
         buildings.extend(site);
         let none = line(std::iter::empty());
-        let shape = RoadShape::new(&none, &buildings);
+        let shape = RoadShape::new(&none, &buildings, |_, _| false);
         assert!(distance(&shape, 12.0, 0.0) > 0.0);
     }
 
@@ -878,7 +902,7 @@ mod tests {
         // Two rows of road side by side: no grass between them.
         let roads = line((0..6).flat_map(|x| [(x, 0), (x, 1)]));
         let none = Buildings::new();
-        let shape = RoadShape::new(&roads, &none);
+        let shape = RoadShape::new(&roads, &none, |_, _| false);
         for x in [1.5, 2.0, 2.5, 3.0] {
             assert!(distance(&shape, x, 0.5) < 0.0, "{x}");
         }
@@ -896,7 +920,7 @@ mod tests {
     fn a_chunk_mesh_covers_only_its_roads() {
         let roads = line((0..5).map(|x| (x, 0)));
         let none = Buildings::new();
-        let shape = RoadShape::new(&roads, &none);
+        let shape = RoadShape::new(&roads, &none, |_, _| false);
         assert!(chunk_mesh(&shape, (5, 5)).is_none());
         let mesh = chunk_mesh(&shape, (0, 0)).expect("roads in the first chunk");
         let count = mesh.count_vertices();
@@ -905,7 +929,7 @@ mod tests {
         assert!((60..=160).contains(&count), "{count}");
         // A road along the chunk's edge reaches into the next chunk too.
         let edge = line([(-1, 5), (0, 5)]);
-        let shape = RoadShape::new(&edge, &none);
+        let shape = RoadShape::new(&edge, &none, |_, _| false);
         assert!(chunk_mesh(&shape, (-1, 0)).is_some());
         assert!(chunk_mesh(&shape, (0, 0)).is_some());
     }
@@ -915,7 +939,8 @@ mod tests {
         let none = Buildings::new();
         let a = line((0..5).map(|x| (x, 0)).chain([(100, 100)]));
         let b = line((0..5).map(|x| (x, 0)).chain([(101, 100)]));
-        let prints = |roads, buildings| chunk_prints(&RoadShape::new(roads, buildings));
+        let prints =
+            |roads, buildings| chunk_prints(&RoadShape::new(roads, buildings, |_, _| false));
         let (pa, pb) = (prints(&a, &none), prints(&b, &none));
         // The far road moved within its chunk; the near one didn't.
         assert_eq!(pa[&(0, 0)], pb[&(0, 0)]);
@@ -931,6 +956,16 @@ mod tests {
         };
         let beside: Buildings = [((2, 1), walls)].into();
         assert_ne!(prints(&a, &beside)[&(0, 0)], pa[&(0, 0)]);
+        // As does it being finished, though no road changes.
+        let going_up: Buildings = [(
+            (2, 1),
+            BuildingWalls {
+                finished: false,
+                ..walls
+            },
+        )]
+        .into();
+        assert_ne!(prints(&a, &beside)[&(0, 0)], prints(&a, &going_up)[&(0, 0)]);
     }
 
     #[test]
@@ -943,7 +978,7 @@ mod tests {
         buildings.extend(building(3, 14.5, 0.0));
         let ring = ring_of(&buildings);
         assert!(!ring.is_road(12, 0) && !ring.is_road(13, 0));
-        let shape = RoadShape::new(&ring, &buildings);
+        let shape = RoadShape::new(&ring, &buildings, |_, _| false);
         // Paved, along the whole length of the walls.
         for z in [-1.4, -0.7, 0.0, 0.7, 1.4] {
             assert!(distance(&shape, 12.5, z) < 0.0, "{z}");
@@ -966,9 +1001,13 @@ mod tests {
             .zip(colors)
             .any(|(at, colour)| Vec2::new(at[0], at[1]).distance(middle) < 1.0 && colour[3] > 0.5);
         assert!(paved, "no road drawn in the middle of the alley");
+        // Not across water or a tree: the ground there stays as it is.
+        let over_water = RoadShape::new(&ring, &buildings, |x, _| x == 12 || x == 13);
+        assert!(over_water.alleys.is_empty());
+        assert!(distance(&over_water, 12.5, 0.0) > 0.0);
         // The chunk's fingerprint knows the alley is there.
         let alone = Buildings::new();
-        let without = chunk_prints(&RoadShape::new(&ring, &alone));
+        let without = chunk_prints(&RoadShape::new(&ring, &alone, |_, _| false));
         assert_ne!(chunk_prints(&shape)[&(0, 0)], without[&(0, 0)]);
     }
 

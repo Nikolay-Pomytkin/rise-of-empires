@@ -158,7 +158,7 @@ pub fn ui_minimap(
     mut roads: Local<Option<(u64, egui::TextureHandle)>>,
     fog: Option<Res<FogOfWar>>,
     state: Res<State<GameState>>,
-    selection: Res<SelectionState>,
+    mut selection: ResMut<SelectionState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
     mut session: NonSendMut<SimSession>,
@@ -201,21 +201,24 @@ pub fn ui_minimap(
 
     let interactive = *state.get() == GameState::InGame;
     // In its section of the bar, its housing's bottom point just above the
-    // screen's edge; the top rises a little above the bar.
+    // screen's edge; the top rises above the bar.
     let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
     let section = layout.minimap;
     let extent = minimap_extent(layout.minimap_scale);
     let d = diamond_in(&layout);
-    // Only the section is the area (and takes the pointer): the housing's
-    // top point, drawn above the bar, doesn't block clicks on the map
-    // either side of it. The diamond itself is inside the section.
     let housing = Rect::from_center_size(d.center, extent);
+    // Where the camera looks, for the idle buttons' nearest unit.
+    let looking_at = camera.single().map_or(Vec2::ZERO, |(transform, _)| {
+        screen_to_grid(transform.translation.truncate())
+    });
+    let mut responses = Vec::new();
     egui::Area::new(egui::Id::new("minimap"))
         .fixed_pos(section.min)
         .constrain(false)
         .show(ctx, |ui| {
             let (rect, response) =
                 ui.allocate_exact_size(section.size(), egui::Sense::click_and_drag());
+            responses.push(response);
             // Room for the housing above the bar and its ornaments.
             let painter = ui.painter_at(rect.union(housing).expand(6.0));
 
@@ -254,34 +257,98 @@ pub fn ui_minimap(
             {
                 paint_view(&painter, d, window, transform, camera_state.zoom);
             }
-
-            if !interactive {
-                return;
-            }
-            let Some(pointer) = response.interact_pointer_pos() else {
-                return;
-            };
-            let held_primary = ui.input(|input| input.pointer.primary_down());
-            if held_primary && (response.dragged() || d.contains(pointer)) {
-                // Dragging may leave the diamond; keep the view on the map.
-                let grid = d
-                    .to_grid(pointer)
-                    .clamp(Vec2::splat(-MAP_HALF as f32), Vec2::splat(MAP_HALF as f32));
-                if let Ok((mut transform, _)) = camera.single_mut() {
-                    let world = grid_to_screen(grid.x, grid.y);
-                    transform.translation.x = world.x;
-                    transform.translation.y = world.y;
-                }
-            }
-            if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
-                let grid = d.to_grid(pointer);
-                session.enqueue(GameCommand::Move {
-                    entities: selection.selected.clone(),
-                    target_x: grid.x,
-                    target_z: grid.y,
-                });
-            }
+            // The idle buttons belong to the bar: in its area, so they sit
+            // over the minimap for the pointer and the pause menu's scrim
+            // dims them with the rest of it.
+            super::idle_buttons::show(
+                ui,
+                &layout,
+                &session,
+                &mut selection,
+                looking_at,
+                interactive,
+            );
         });
+    // The housing's top rises above the bar. An area is a rectangle, and one
+    // over the whole top would block clicks on the map either side of its
+    // point, so thin strips following its sloping sides take the pointer
+    // there instead.
+    for (k, strip) in housing_strips(housing_corners(&layout), section.top(), STRIP)
+        .into_iter()
+        .enumerate()
+    {
+        egui::Area::new(egui::Id::new(("minimap_top", k)))
+            .fixed_pos(strip.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let (_, response) =
+                    ui.allocate_exact_size(strip.size(), egui::Sense::click_and_drag());
+                responses.push(response);
+            });
+    }
+
+    if !interactive {
+        return;
+    }
+    for response in responses {
+        let Some(pointer) = response.interact_pointer_pos() else {
+            continue;
+        };
+        let held_primary = ctx.input(|input| input.pointer.primary_down());
+        if held_primary && (response.dragged() || d.contains(pointer)) {
+            // Dragging may leave the diamond; keep the view on the map.
+            let grid = d
+                .to_grid(pointer)
+                .clamp(Vec2::splat(-MAP_HALF as f32), Vec2::splat(MAP_HALF as f32));
+            if let Ok((mut transform, _)) = camera.single_mut() {
+                let world = grid_to_screen(grid.x, grid.y);
+                transform.translation.x = world.x;
+                transform.translation.y = world.y;
+            }
+        }
+        if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
+            let grid = d.to_grid(pointer);
+            session.enqueue(GameCommand::Move {
+                entities: selection.selected.clone(),
+                target_x: grid.x,
+                target_z: grid.y,
+            });
+        }
+    }
+}
+
+/// Height of the strips that take the pointer over the housing's top, in
+/// logical pixels.
+const STRIP: f32 = 6.0;
+
+/// Rectangles covering the part of a diamond (its `corners`: bottom, right,
+/// top, left) above `above`, in bands `step` high, each as wide as the
+/// diamond is anywhere in its band.
+fn housing_strips(corners: [Pos2; 4], above: f32, step: f32) -> Vec<Rect> {
+    let [bottom, right, top, left] = corners;
+    let (mid, half) = ((left.y + right.y) / 2.0, (right.x - left.x) / 2.0);
+    let width_at = |y: f32| {
+        let k = if y <= mid {
+            (y - top.y) / (mid - top.y)
+        } else {
+            (bottom.y - y) / (bottom.y - mid)
+        };
+        half * k.clamp(0.0, 1.0)
+    };
+    let mut strips = Vec::new();
+    let mut y0 = top.y;
+    while y0 < above.min(bottom.y) {
+        let y1 = (y0 + step).min(above);
+        let widest = width_at(mid.clamp(y0, y1));
+        if widest > 0.0 {
+            strips.push(Rect::from_min_max(
+                pos2(top.x - widest, y0),
+                pos2(top.x + widest, y1),
+            ));
+        }
+        y0 = y1;
+    }
+    strips
 }
 
 /// The housing round the minimap: a diamond of the panels' ink, with their
@@ -590,6 +657,39 @@ fn palette_at(stops: &[(f32, [f32; 3])], v: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_cover_the_housing_above_the_bar_and_nothing_beside_it() {
+        // A diamond 200 wide and 200 tall, centred at (300, 300); the bar's
+        // top at y = 260, so its top 60 px stand above the bar.
+        let corners = [
+            pos2(300.0, 400.0),
+            pos2(400.0, 300.0),
+            pos2(300.0, 200.0),
+            pos2(200.0, 300.0),
+        ];
+        let strips = housing_strips(corners, 260.0, STRIP);
+        let covered = |p: Pos2| strips.iter().any(|strip| strip.contains(p));
+        // Inside the diamond, above the bar: covered, to the edges.
+        for p in [
+            pos2(300.0, 203.0),
+            pos2(300.0, 259.0),
+            pos2(250.0, 255.0),
+            pos2(343.0, 245.0),
+        ] {
+            assert!(covered(p), "{p:?}");
+        }
+        // Beside it (outside the sloping sides, by more than a strip's
+        // slope) and below the bar's top: not.
+        for p in [
+            pos2(230.0, 215.0),
+            pos2(370.0, 215.0),
+            pos2(205.0, 255.0),
+            pos2(300.0, 270.0),
+        ] {
+            assert!(!covered(p), "{p:?}");
+        }
+    }
 
     fn diamond_at(center: Pos2) -> Diamond {
         Diamond {

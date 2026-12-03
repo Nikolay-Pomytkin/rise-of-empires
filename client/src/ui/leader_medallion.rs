@@ -30,7 +30,9 @@ pub fn ui_leader_medallion(
     art: Option<Res<ArtAssets>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    state: Res<State<crate::game_state::GameState>>,
 ) {
+    let in_game = *state.get() == crate::game_state::GameState::InGame;
     let chosen = setup
         .player_setup
         .as_ref()
@@ -73,11 +75,15 @@ pub fn ui_leader_medallion(
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let center = pos2(rect.center().x, rect.top() + rim);
             // The area takes no pointer input, so hovering is worked out
-            // from where the pointer is.
-            let hovered = ui
-                .ctx()
-                .pointer_hover_pos()
-                .is_some_and(|pointer| pointer.distance(center) <= rim);
+            // from where the pointer is: over the medallion, while the match
+            // runs, with nothing that does take the pointer in between (the
+            // pause menu's scrim, a panel).
+            let hovered = in_game
+                && !ui.ctx().is_pointer_over_area()
+                && ui
+                    .ctx()
+                    .pointer_hover_pos()
+                    .is_some_and(|pointer| pointer.distance(center) <= rim);
             let painter = ui.painter();
 
             // Name plaque first, so the medallion overlaps its top edge.

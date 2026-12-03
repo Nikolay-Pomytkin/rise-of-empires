@@ -102,6 +102,11 @@ impl RoadInputs {
     pub fn sites(&self) -> &[RoadSite] {
         &self.sites
     }
+
+    /// The tiles solid resource nodes stand on (trees, peaks), sorted.
+    pub fn nodes(&self) -> &[(i32, i32)] {
+        &self.nodes
+    }
 }
 
 /// A fingerprint of everything roads depend on, cheap enough to take every
