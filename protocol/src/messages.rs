@@ -137,7 +137,7 @@ pub enum MatchEndReason {
 mod tests {
     use super::*;
     use crate::{decode, encode};
-    use shared::{AiDifficulty, EntityId, MapKind, RallyPoint};
+    use shared::{AiDifficulty, EntityId, MapKind, RallyPoint, VictoryCondition};
 
     fn roundtrip_client(message: ClientMessage) {
         let frame = encode(&message);
@@ -160,6 +160,7 @@ mod tests {
                 map: MapKind::default(),
                 ai_opponents: 3,
                 difficulty: AiDifficulty::Hard,
+                victory: VictoryCondition::Territory,
             },
         });
         roundtrip_client(ClientMessage::JoinLobby {
@@ -169,6 +170,15 @@ mod tests {
             entities: vec![EntityId(4), EntityId(u64::MAX)],
             target_x: -12.5,
             target_z: 0.25,
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::AttackMove {
+            entities: vec![EntityId(4)],
+            target_x: 3.5,
+            target_z: -1.0,
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Attack {
+            entities: vec![EntityId(4), EntityId(5)],
+            target: EntityId(70),
         }));
         roundtrip_client(ClientMessage::Command(GameCommand::SetRally {
             building: EntityId(9),

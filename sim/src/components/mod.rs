@@ -4,6 +4,7 @@
 
 mod building;
 mod citizen;
+mod combat;
 mod health;
 mod owner;
 mod resource_node;
@@ -11,6 +12,7 @@ mod unit;
 
 pub use building::*;
 pub use citizen::*;
+pub use combat::*;
 pub use health::*;
 pub use owner::*;
 pub use resource_node::*;

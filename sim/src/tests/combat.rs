@@ -1,0 +1,548 @@
+//! Fighting, capture, and winning and losing a match.
+
+use super::economy::{command, finish_at_nearest_site, rich_runtime, snapshot, step, ME};
+use super::{spawn_finished, spawn_unit_at};
+use crate::*;
+use shared::*;
+
+const RIVAL: PlayerId = PlayerId::PLAYER_2;
+
+fn entity(runtime: &SimRuntime, id: EntityId) -> Option<&EntitySnapshot> {
+    snapshot(runtime).entities.iter().find(|e| e.id == id)
+}
+
+fn hp(runtime: &SimRuntime, id: EntityId) -> Option<u32> {
+    entity(runtime, id).and_then(|e| e.health).map(|(hp, _)| hp)
+}
+
+fn at(runtime: &SimRuntime, id: EntityId) -> (f32, f32) {
+    let [x, _, z] = entity(runtime, id).expect("still there").position;
+    (x, z)
+}
+
+fn status(runtime: &SimRuntime, player: PlayerId) -> PlayerStatus {
+    snapshot(runtime)
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .expect("a player")
+        .status
+}
+
+fn order(runtime: &mut SimRuntime, player: PlayerId, order: GameCommand) {
+    let tick = runtime.current_tick();
+    let mut stamped = command(tick + 1, tick, order);
+    stamped.player_id = player;
+    runtime.enqueue_commands(vec![stamped]);
+    step(runtime, 1);
+}
+
+/// Step until `done` (checked after each tick), at most `limit` ticks.
+#[track_caller]
+fn until(runtime: &mut SimRuntime, limit: u32, done: impl Fn(&SimRuntime) -> bool) {
+    for _ in 0..limit {
+        step(runtime, 1);
+        if done(runtime) {
+            return;
+        }
+    }
+    panic!("not done in {limit} ticks");
+}
+
+/// Open land well outside player 1's borders, `dx` tiles along a straight
+/// run of land that nobody owns.
+fn no_mans_land(runtime: &SimRuntime, layout: &SkirmishLayout, dx: f32) -> (f32, f32) {
+    let (sx, sz) = layout.start;
+    let open = |x: f32, z: f32| {
+        runtime.map().is_land(x, z) && runtime.territory().owner_at(x, z).is_none()
+    };
+    for reach in (0..30).map(|step| BORDER_RADIUS + 6.0 + step as f32 * 2.0) {
+        for (ux, uz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let (x, z) = (sx + ux * reach, sz + uz * reach);
+            // Thirty tiles of open land along the run, and either side.
+            let clear = (0..=30).all(|t| {
+                let (px, pz) = (x + uz * t as f32, z + ux * t as f32);
+                (-3..=3).all(|side| open(px + ux * side as f32, pz + uz * side as f32))
+            });
+            if clear {
+                return (x + uz * dx, z + ux * dx);
+            }
+        }
+    }
+    panic!("no open land near the start");
+}
+
+/// A match between two humans, each with a base: player 1 and player 2.
+fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<SkirmishLayout>) {
+    let setup = SkirmishSetup {
+        extra_humans: 1,
+        victory,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(20, 4242, &setup);
+    runtime.capture_snapshot();
+    (runtime, bases)
+}
+
+/// `count` of `unit` for `player` in a ring around `centre`.
+fn squad(
+    runtime: &mut SimRuntime,
+    unit: UnitType,
+    player: PlayerId,
+    centre: (f32, f32),
+    count: usize,
+) -> Vec<EntityId> {
+    (0..count)
+        .map(|i| {
+            let angle = i as f32 / count as f32 * std::f32::consts::TAU;
+            let spot = runtime
+                .map()
+                .nearest_land(
+                    centre.0 + 4.0 * angle.cos(),
+                    centre.1 + 4.0 * angle.sin(),
+                    6,
+                )
+                .expect("land");
+            spawn_unit_at(runtime, unit, player, spot)
+        })
+        .collect()
+}
+
+#[test]
+fn two_soldiers_fight_until_one_falls() {
+    let (mut runtime, layout) = rich_runtime(31);
+    let spot = no_mans_land(&runtime, &layout, 0.0);
+    let mine = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, spot);
+    let theirs = spawn_unit_at(
+        &mut runtime,
+        UnitType::Infantry,
+        RIVAL,
+        (spot.0 + 3.0, spot.1),
+    );
+    // Equals strike together and fall together: one of them is hurt.
+    let hurt = runtime.sim_world_mut().get_bevy_entity(theirs).unwrap();
+    runtime.world_mut().get_mut::<Health>(hurt).unwrap().current = 40;
+    step(&mut runtime, 1);
+    // Idle soldiers take on an enemy they can see.
+    let fighting = |runtime: &SimRuntime, id| entity(runtime, id).and_then(|e| e.combat);
+    until(&mut runtime, 100, |r| {
+        fighting(r, mine).is_some_and(|c| c.in_range) && fighting(r, theirs).is_some()
+    });
+    until(&mut runtime, 20 * 60, |r| {
+        entity(r, mine).is_none() || entity(r, theirs).is_none()
+    });
+    let survivor = mine;
+    let (left, max) = entity(&runtime, survivor)
+        .expect("the whole one wins")
+        .health
+        .unwrap();
+    assert!(left < max, "the survivor was hurt");
+    // With nothing left to fight it stands down.
+    step(&mut runtime, 1);
+    assert_eq!(fighting(&runtime, survivor), None);
+}
+
+/// Whether `a` beats `b` one on one in open country.
+fn beats(a: UnitType, b: UnitType) -> bool {
+    let (mut runtime, layout) = rich_runtime(32);
+    let spot = no_mans_land(&runtime, &layout, 0.0);
+    let one = spawn_unit_at(&mut runtime, a, ME, spot);
+    let other = spawn_unit_at(&mut runtime, b, RIVAL, (spot.0 + 3.0, spot.1));
+    until(&mut runtime, 20 * 120, |r| {
+        entity(r, one).is_none() || entity(r, other).is_none()
+    });
+    entity(&runtime, one).is_some()
+}
+
+#[test]
+fn each_unit_has_its_counter() {
+    // Spears stop horses; horses ride down archers.
+    assert!(beats(UnitType::Infantry, UnitType::Cavalry));
+    assert!(!beats(UnitType::Cavalry, UnitType::Infantry));
+    assert!(beats(UnitType::Cavalry, UnitType::Archer));
+    assert!(!beats(UnitType::Archer, UnitType::Cavalry));
+    // A citizen is no match for a soldier.
+    assert!(beats(UnitType::Infantry, UnitType::Citizen));
+}
+
+#[test]
+fn archers_shoot_from_a_distance() {
+    let (mut runtime, layout) = rich_runtime(33);
+    let spot = no_mans_land(&runtime, &layout, 0.0);
+    let archer = spawn_unit_at(&mut runtime, UnitType::Archer, ME, spot);
+    // A scout can't fight back, and it stands still.
+    let scout = spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, (spot.0 + 4.5, spot.1));
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![archer],
+            target: scout,
+        },
+    );
+    let full = hp(&runtime, scout).unwrap();
+    until(&mut runtime, 60, |r| hp(r, scout) < Some(full));
+    // It didn't have to walk up: it was already within range.
+    let (ax, az) = at(&runtime, archer);
+    assert!(shared::distance(ax, az, spot.0, spot.1) < 0.01);
+    until(&mut runtime, 20 * 60, |r| entity(r, scout).is_none());
+}
+
+#[test]
+fn a_plain_move_walks_past_enemies_and_an_attack_move_fights() {
+    let (mut runtime, layout) = rich_runtime(34);
+    let start = no_mans_land(&runtime, &layout, 0.0);
+    let goal = no_mans_land(&runtime, &layout, 24.0);
+    let mine = spawn_unit_at(&mut runtime, UnitType::Cavalry, ME, start);
+    // A scout halfway, out of sight from either end.
+    let middle = ((start.0 + goal.0) / 2.0, start.1 + 1.5);
+    let scout = spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, middle);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Move {
+            entities: vec![mine],
+            target_x: goal.0,
+            target_z: goal.1,
+        },
+    );
+    until(&mut runtime, 20 * 20, |r| {
+        let (x, z) = at(r, mine);
+        shared::distance(x, z, goal.0, goal.1) < 0.5
+    });
+    assert_eq!(
+        hp(&runtime, scout),
+        entity(&runtime, scout).unwrap().health.map(|h| h.1)
+    );
+
+    // Back the other way, this time ready to fight.
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::AttackMove {
+            entities: vec![mine],
+            target_x: start.0,
+            target_z: start.1,
+        },
+    );
+    until(&mut runtime, 20 * 30, |r| entity(r, scout).is_none());
+    // Then it carries on to where it was sent.
+    until(&mut runtime, 20 * 20, |r| {
+        let (x, z) = at(r, mine);
+        shared::distance(x, z, start.0, start.1) < 1.0
+    });
+}
+
+#[test]
+fn a_citizen_strikes_back_then_goes_back_to_work() {
+    let (mut runtime, layout) = rich_runtime(35);
+    let (_, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    let worker = layout.citizens[0];
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Work {
+            entities: vec![worker],
+            building: farm,
+        },
+    );
+    let working = |r: &SimRuntime| {
+        entity(r, worker)
+            .and_then(|e| e.citizen.as_ref())
+            .is_some_and(|c| c.activity == CitizenActivity::Working)
+    };
+    until(&mut runtime, 20 * 30, working);
+
+    // A rival citizen, hurt already, comes for it.
+    let (x, z) = at(&runtime, worker);
+    let raider = spawn_unit_at(&mut runtime, UnitType::Citizen, RIVAL, (x + 2.0, z));
+    let raider_entity = runtime.sim_world_mut().get_bevy_entity(raider).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(raider_entity)
+        .unwrap()
+        .current = 3;
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::Attack {
+            entities: vec![raider],
+            target: worker,
+        },
+    );
+    until(&mut runtime, 20 * 10, |r| {
+        entity(r, worker).and_then(|e| e.combat).map(|c| c.target) == Some(raider)
+    });
+    until(&mut runtime, 20 * 10, |r| entity(r, raider).is_none());
+    // The fight over, it goes back to the farm.
+    until(&mut runtime, 20 * 20, working);
+    let citizen = entity(&runtime, worker).unwrap().citizen.clone().unwrap();
+    assert_eq!(citizen.building, Some(farm));
+}
+
+#[test]
+fn a_destroyed_building_is_gone_and_its_queue_with_it() {
+    let (mut runtime, layout) = rich_runtime(36);
+    let (_, barracks) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Barracks);
+    for _ in 0..2 {
+        order(
+            &mut runtime,
+            ME,
+            GameCommand::QueueUnit {
+                building: barracks,
+                unit_type: UnitType::Infantry,
+            },
+        );
+    }
+    let ordered = |r: &SimRuntime| snapshot(r).players[0].ordered(UnitType::Infantry);
+    assert_eq!(ordered(&runtime), 2);
+    // Nearly down already, so it falls before anything is trained.
+    let barracks_entity = runtime.sim_world_mut().get_bevy_entity(barracks).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(barracks_entity)
+        .unwrap()
+        .current = 40;
+    let place = at(&runtime, barracks);
+    let raiders = squad(&mut runtime, UnitType::Infantry, RIVAL, place, 8);
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::Attack {
+            entities: raiders,
+            target: barracks,
+        },
+    );
+    until(&mut runtime, 20 * 5, |r| entity(r, barracks).is_none());
+    // The units in its queue were never made, so their price comes down
+    // again.
+    assert_eq!(ordered(&runtime), 0);
+}
+
+#[test]
+fn citizens_repair_a_damaged_building() {
+    let (mut runtime, layout) = rich_runtime(37);
+    let (_, barracks) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Barracks);
+    let entity_of = runtime.sim_world_mut().get_bevy_entity(barracks).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(entity_of)
+        .unwrap()
+        .current = 500;
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Work {
+            entities: layout.citizens.clone(),
+            building: barracks,
+        },
+    );
+    until(&mut runtime, 20 * 60, |r| {
+        entity(r, barracks)
+            .and_then(|e| e.health)
+            .is_some_and(|(hp, max)| hp == max)
+    });
+    // Mended, they have nothing more to do there.
+    step(&mut runtime, 2);
+    for citizen in &layout.citizens {
+        let state = entity(&runtime, *citizen).unwrap().citizen.clone().unwrap();
+        assert_eq!(state.activity, CitizenActivity::Idle);
+    }
+}
+
+/// Take player 1's capital with a big enough army of player 2's.
+fn take_the_capital(runtime: &mut SimRuntime, bases: &[SkirmishLayout]) -> Vec<EntityId> {
+    let capital = bases[0].town_center;
+    let army = squad(runtime, UnitType::Infantry, RIVAL, bases[0].start, 20);
+    order(
+        runtime,
+        RIVAL,
+        GameCommand::Attack {
+            entities: army.clone(),
+            target: capital,
+        },
+    );
+    until(runtime, 20 * 60, |r| {
+        entity(r, capital).and_then(|e| e.owner) == Some(RIVAL)
+    });
+    army
+}
+
+#[test]
+fn a_city_taken_changes_hands_with_its_land_and_assimilates() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Capital);
+    let capital = bases[0].town_center;
+    // A barracks of player 1's in the capital goes with it.
+    let (_, barracks) = finish_at_nearest_site(&mut runtime, &bases[0], BuildingType::Barracks);
+    take_the_capital(&mut runtime, &bases);
+
+    let town = entity(&runtime, capital).unwrap();
+    let (left, max) = town.health.unwrap();
+    assert_eq!(left, max / 3);
+    assert!(town.assimilating.is_some());
+    assert_eq!(entity(&runtime, barracks).unwrap().owner, Some(RIVAL));
+    step(&mut runtime, 1);
+    let (x, z) = bases[0].start;
+    assert_eq!(runtime.territory().owner_at(x, z), Some(RIVAL));
+
+    // While it settles in it trains nothing.
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::QueueUnit {
+            building: capital,
+            unit_type: UnitType::Citizen,
+        },
+    );
+    let queue = entity(&runtime, capital)
+        .unwrap()
+        .production_queue
+        .clone()
+        .unwrap();
+    assert!(queue.items.is_empty());
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+
+    // A minute on, it has settled: player 1 has lost their capital and the
+    // match, and player 2 has won.
+    until(&mut runtime, 20 * 61, |r| {
+        entity(r, capital).unwrap().assimilating.is_none()
+    });
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
+    assert!(snapshot(&runtime)
+        .entities
+        .iter()
+        .all(|e| e.owner != Some(ME)));
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::QueueUnit {
+            building: capital,
+            unit_type: UnitType::Citizen,
+        },
+    );
+    let queue = entity(&runtime, capital)
+        .unwrap()
+        .production_queue
+        .clone()
+        .unwrap();
+    assert_eq!(queue.items.len(), 1);
+}
+
+#[test]
+fn a_capital_taken_back_in_time_saves_its_owner() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Capital);
+    let capital = bases[0].town_center;
+    let raiders = take_the_capital(&mut runtime, &bases);
+    // The raiders are called away, and player 1 comes back in force.
+    let (rx, rz) = bases[1].start;
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::Move {
+            entities: raiders,
+            target_x: rx,
+            target_z: rz,
+        },
+    );
+    let army = squad(&mut runtime, UnitType::Infantry, ME, bases[0].start, 20);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: army,
+            target: capital,
+        },
+    );
+    until(&mut runtime, 20 * 55, |r| {
+        entity(r, capital).and_then(|e| e.owner) == Some(ME)
+    });
+    step(&mut runtime, 20 * 65);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Playing);
+}
+
+#[test]
+fn in_a_conquest_one_city_left_keeps_a_player_in() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
+    // A second city for player 1, far from the first.
+    let town = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let (sx, sz) = bases[0].start;
+    let away = runtime
+        .map()
+        .nearest_land(sx - 2.0 * BORDER_RADIUS, sz, 10)
+        .expect("land for a second city");
+    spawn_finished(&mut runtime, &town, ME, away);
+    step(&mut runtime, 1);
+    take_the_capital(&mut runtime, &bases);
+    step(&mut runtime, 20 * 62);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Playing);
+}
+
+#[test]
+fn a_territory_match_keeps_land_shares() {
+    let (mut runtime, _) = two_player_match(VictoryCondition::Territory);
+    step(&mut runtime, 21);
+    for player in &snapshot(&runtime).players {
+        assert!(player.land_share > 0, "player {}", player.id.0);
+        assert!(player.land_share < TERRITORY_WIN_PERMILLE);
+    }
+    // Other matches don't keep them.
+    let (mut runtime, _) = two_player_match(VictoryCondition::Capital);
+    step(&mut runtime, 21);
+    assert!(snapshot(&runtime).players.iter().all(|p| p.land_share == 0));
+}
+
+#[test]
+fn fights_replay_exactly() {
+    let run = || {
+        let (mut runtime, bases) = two_player_match(VictoryCondition::Capital);
+        take_the_capital(&mut runtime, &bases);
+        step(&mut runtime, 200);
+        snapshot(&runtime).compute_hash()
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn computer_opponents_go_to_war_the_same_way_every_time() {
+    let run = || {
+        let setup = SkirmishSetup {
+            map: MapKind::Open,
+            ..SkirmishSetup::against_ai(3, AiDifficulty::Hard)
+        };
+        let (mut runtime, _) = SimRuntime::start_match(20, 7, &setup);
+        let mut hashes = Vec::new();
+        for _ in 0..12 {
+            step(&mut runtime, 1000);
+            runtime.capture_snapshot();
+            hashes.push(snapshot(&runtime).compute_hash());
+        }
+        (hashes, snapshot(&runtime).clone())
+    };
+    let (first, end) = run();
+    let (second, _) = run();
+    assert_eq!(first, second);
+    // Ten minutes in, player 1 (who did nothing) has been attacked.
+    let fought = end
+        .entities
+        .iter()
+        .any(|e| e.combat.is_some() || e.assimilating.is_some())
+        || end
+            .players
+            .iter()
+            .any(|p| p.status != PlayerStatus::Playing);
+    assert!(fought, "nobody fought");
+    let home = end
+        .entities
+        .iter()
+        .find(|e| e.id == end.players[0].capital.unwrap_or(EntityId(0)));
+    let hurt =
+        home.is_none_or(|tc| tc.owner != Some(ME) || tc.health.is_some_and(|(hp, max)| hp < max));
+    assert!(hurt || end.players[0].status == PlayerStatus::Defeated);
+}

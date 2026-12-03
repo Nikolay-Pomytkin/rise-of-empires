@@ -139,10 +139,15 @@ fn main() -> ExitCode {
                     .map(|def| def.cost.total())
                     .sum();
                 println!(
-                    "  Player {}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {}, income {} a minute",
+                    "  Player {}{}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {}, income {} a minute",
                     player.id.0,
+                    match player.status {
+                        shared::PlayerStatus::Playing => "",
+                        shared::PlayerStatus::Defeated => " (defeated)",
+                        shared::PlayerStatus::Won => " (won)",
+                    },
                     owned(|kind| matches!(kind, EntityType::Unit(_))),
-                    owned(|kind| matches!(kind, EntityType::Unit(UnitType::Soldier))),
+                    owned(|kind| matches!(kind, EntityType::Unit(unit) if unit.is_military())),
                     idle,
                     owned(|kind| matches!(kind, EntityType::Building(_))),
                     built,

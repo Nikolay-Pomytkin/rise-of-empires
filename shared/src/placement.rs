@@ -12,7 +12,7 @@ use crate::resources::ResourceType;
 use crate::territory::Territory;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 11] = [
+    pub const ALL: [BuildingType; 12] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -24,6 +24,7 @@ impl BuildingType {
         BuildingType::Library,
         BuildingType::Dockyard,
         BuildingType::University,
+        BuildingType::Stable,
     ];
 
     /// Lower-case plural for messages ("farms", "libraries").
@@ -40,6 +41,7 @@ impl BuildingType {
             BuildingType::Smelter => "smelters",
             BuildingType::Dockyard => "dockyards",
             BuildingType::University => "universities",
+            BuildingType::Stable => "stables",
         }
     }
 
@@ -57,6 +59,7 @@ impl BuildingType {
             BuildingType::Smelter => "smelter",
             BuildingType::Dockyard => "dockyard",
             BuildingType::University => "university",
+            BuildingType::Stable => "stable",
         }
     }
 }
@@ -420,6 +423,7 @@ mod tests {
             per_city: None,
             boost: None,
             storage: ResourceBundle::ZERO,
+            armor: 0,
         }
     }
 

@@ -36,7 +36,7 @@
         (
             id: "longbowman",
             name: "Longbowman",
-            replaces: Some(Soldier),
+            replaces: Some(Infantry),
             stats: (
                 health: 45,
                 attack: 9,

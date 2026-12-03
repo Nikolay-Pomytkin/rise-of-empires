@@ -65,6 +65,7 @@ type Buildings<'w, 's> = Query<
         Option<&'static UnderConstruction>,
         Option<&'static Researcher>,
         Option<&'static Workplace>,
+        (&'static Health, Has<Assimilating>),
     ),
 >;
 
@@ -84,11 +85,13 @@ pub fn process_commands(
     mut units: Units,
     mut buildings: Buildings,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
-    (domains, mut fishers, inside, mut explorers): (
+    (domains, mut fishers, inside, mut explorers, mut fighters, targets): (
         Query<&Mobility>,
         Query<&mut Fisher>,
         Query<&Inside>,
         Query<&mut Explorer>,
+        Query<&mut Combatant>,
+        Query<(&Owner, Has<Unit>, Has<Building>), Without<Inside>>,
     ),
 ) {
     // Advance tick
@@ -106,7 +109,7 @@ pub fn process_commands(
     // Nodes a workplace already claimed, which placement rules skip.
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
-        .filter_map(|(.., workplace)| workplace)
+        .filter_map(|(.., workplace, _)| workplace)
         .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
         .collect();
     // Buildings laid this tick are spawned through deferred commands, so the
@@ -115,6 +118,30 @@ pub fn process_commands(
 
     for stamped in tick_commands {
         let player = stamped.player_id;
+        // A player out of the match gives no more orders.
+        if sim_world
+            .get_player(player)
+            .is_some_and(|state| !state.playing())
+        {
+            continue;
+        }
+        // Any order to a unit other than to fight ends the fight it is in.
+        let fight_ends = match &stamped.command {
+            GameCommand::Move { entities, .. }
+            | GameCommand::Stop { entities }
+            | GameCommand::Work { entities, .. } => Some(entities.as_slice()),
+            GameCommand::Build { builders, .. } => Some(builders.as_slice()),
+            GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
+            GameCommand::Explore { scouts } => Some(scouts.as_slice()),
+            _ => None,
+        };
+        if let Some(ids) = fight_ends {
+            for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
+                if let Ok(mut fighter) = fighters.get_mut(entity) {
+                    fighter.stand_down();
+                }
+            });
+        }
         match stamped.command {
             GameCommand::Move {
                 entities,
@@ -250,6 +277,23 @@ pub fn process_commands(
                 else {
                     continue;
                 };
+                // A damaged building is mended first, unless it is still
+                // assimilating.
+                let repairable = sim_world
+                    .get_bevy_entity(building)
+                    .and_then(|entity| buildings.get(entity).ok())
+                    .is_some_and(|(.., (health, assimilating))| {
+                        !under_construction && !health.is_full() && !assimilating
+                    });
+                if repairable {
+                    for_each_unit(&sim_world, &mut units, &entities, player, |_, at, task| {
+                        if let Some(mut task) = task {
+                            assign_build(&mut task, building, pos, def.footprint, at);
+                            task.task = Task::Repair(building);
+                        }
+                    });
+                    continue;
+                }
                 let mut used = occupied_slots(units.iter().filter_map(|(.., task)| task));
                 let slots = workplace.map_or(0, |w| w.slots);
                 let work_nodes = workplace
@@ -432,7 +476,7 @@ pub fn process_commands(
                 let Some(entity) = sim_world.get_bevy_entity(building).filter(|_| trains) else {
                     continue;
                 };
-                if let Ok((.., Some(mut queue), _, _, _)) = buildings.get_mut(entity) {
+                if let Ok((.., Some(mut queue), _, _, _, _)) = buildings.get_mut(entity) {
                     queue.rally = rally;
                 }
             }
@@ -445,6 +489,99 @@ pub fn process_commands(
                         explorer.start();
                     }
                 });
+            }
+
+            GameCommand::Attack { entities, target } => {
+                // Only an enemy's unit or building, not something inside one.
+                let enemy = sim_world
+                    .get_bevy_entity(target)
+                    .and_then(|entity| targets.get(entity).ok())
+                    .is_some_and(|(owner, unit, building)| {
+                        (unit || building) && !owner.is_neutral() && owner.player_id != player
+                    });
+                if !enemy {
+                    continue;
+                }
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, _, task| {
+                        let Ok(mut fighter) = fighters.get_mut(entity) else {
+                            return; // it can't fight
+                        };
+                        if let Some(mut task) = task {
+                            *task = CitizenTask::idle();
+                        }
+                        if let Ok(mut fisher) = fishers.get_mut(entity) {
+                            fisher.stop();
+                        }
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
+                        }
+                        fighter.stand_down();
+                        fighter.order = CombatOrder::Attack(target);
+                        fighter.target = Some(target);
+                    },
+                );
+            }
+
+            GameCommand::AttackMove {
+                entities,
+                target_x,
+                target_z,
+            } => {
+                let Some((x, z)) = sanitize_target(target_x, target_z) else {
+                    continue;
+                };
+                // A formation, as for a move.
+                let mut group: Vec<(Entity, (f32, f32), Domain)> = Vec::new();
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, pos, _| {
+                        if !group.iter().any(|(e, ..)| *e == entity) {
+                            let domain = domains.get(entity).map_or(Domain::Land, |m| m.0);
+                            group.push((entity, pos, domain));
+                        }
+                    },
+                );
+                let mut spot_of: HashMap<Entity, (f32, f32)> = HashMap::new();
+                for domain in [Domain::Land, Domain::Amphibious, Domain::Sea] {
+                    let members: Vec<&(Entity, (f32, f32), Domain)> =
+                        group.iter().filter(|(.., d)| *d == domain).collect();
+                    let positions: Vec<(f32, f32)> =
+                        members.iter().map(|(_, pos, _)| *pos).collect();
+                    let spots = formation_spots(&map.0, domain, (x, z), &positions);
+                    spot_of.extend(members.iter().map(|(entity, ..)| *entity).zip(spots));
+                }
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, _, task| {
+                        if let Some(mut task) = task {
+                            *task = CitizenTask::idle();
+                        }
+                        if let Ok(mut fisher) = fishers.get_mut(entity) {
+                            fisher.stop();
+                        }
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
+                        }
+                        let (sx, sz) = spot_of.get(&entity).copied().unwrap_or((x, z));
+                        // Units that can't fight just go there.
+                        if let Ok(mut fighter) = fighters.get_mut(entity) {
+                            fighter.stand_down();
+                            fighter.order = CombatOrder::AttackMove { x: sx, z: sz };
+                        }
+                        commands.entity(entity).insert(MoveTarget::new(sx, sz));
+                    },
+                );
             }
 
             GameCommand::GrantResources { resources } => {
@@ -522,7 +659,7 @@ fn own_building<'a, 'b>(
     Option<&'b Workplace>,
 )> {
     let entity = sim_world.get_bevy_entity(id)?;
-    let (_, owner, building, pos, _, site, _, workplace) = buildings.get(entity).ok()?;
+    let (_, owner, building, pos, _, site, _, workplace, _) = buildings.get(entity).ok()?;
     if owner.player_id != player {
         return None;
     }
@@ -555,8 +692,8 @@ fn queue_unit(
         .map(|item| item.population)
         .sum();
 
-    for (entity, owner, building, _, queue, site, ..) in buildings.iter_mut() {
-        if entity.id != building_id {
+    for (entity, owner, building, _, queue, site, _, _, (_, assimilating)) in buildings.iter_mut() {
+        if entity.id != building_id || assimilating {
             continue;
         }
         let trains = game_data
@@ -644,8 +781,10 @@ fn research(
     };
     let item = ProductionItem::research(id, cost, ticks);
 
-    for (entity, owner, building, _, queue, site, researcher, _) in buildings.iter_mut() {
-        if entity.id != building_id {
+    for (entity, owner, building, _, queue, site, researcher, _, (_, assimilating)) in
+        buildings.iter_mut()
+    {
+        if entity.id != building_id || assimilating {
             continue;
         }
         let Some(mut queue) = queue else {

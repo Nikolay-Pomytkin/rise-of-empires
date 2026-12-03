@@ -1457,7 +1457,7 @@ fn every_citizen_ordered_makes_the_next_one_dearer() {
     assert_eq!(before - food(&runtime), 50 + 51 + 52);
 
     // Soldiers keep their price.
-    let soldier = runtime.unit_def(UnitType::Soldier).unwrap();
+    let soldier = runtime.unit_def(UnitType::Infantry).unwrap();
     assert_eq!(soldier.cost_for(10), soldier.cost_for(0));
 }
 

@@ -113,6 +113,8 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         fishing,
         inside,
         exploring,
+        combat,
+        assimilating,
     } = a;
     *id == b.id
         && *entity_type == b.entity_type
@@ -128,6 +130,8 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         && *fishing == b.fishing
         && *inside == b.inside
         && *exploring == b.exploring
+        && *combat == b.combat
+        && *assimilating == b.assimilating
 }
 
 fn same_citizen(a: Option<&CitizenState>, b: Option<&CitizenState>) -> bool {
@@ -181,7 +185,12 @@ mod tests {
 
     #[test]
     fn deltas_rebuild_the_servers_world() {
-        let (mut runtime, bases) = SimRuntime::start_match(20, 77, &two_humans_and_a_computer());
+        // Open land, so player 2's citizens can walk to player 1's town.
+        let setup = SkirmishSetup {
+            map: shared::MapKind::Open,
+            ..two_humans_and_a_computer()
+        };
+        let (mut runtime, bases) = SimRuntime::start_match(20, 77, &setup);
         runtime.capture_snapshot();
         let mut server = runtime.get_snapshot().expect("tick 0").clone();
         // The keyframe, as it arrives.
@@ -190,20 +199,32 @@ mod tests {
 
         let walker = bases[1].citizens[0];
         let (x, z) = bases[1].start;
-        runtime.enqueue_commands(vec![StampedCommand::new(
-            1,
-            PlayerId(2),
-            0,
-            GameCommand::Move {
-                entities: vec![walker],
-                target_x: x - 8.0,
-                target_z: z,
-            },
-        )]);
+        runtime.enqueue_commands(vec![
+            StampedCommand::new(
+                1,
+                PlayerId(2),
+                0,
+                GameCommand::Move {
+                    entities: vec![walker],
+                    target_x: x - 8.0,
+                    target_z: z,
+                },
+            ),
+            // The rest go for player 1's town center, so fights are carried.
+            StampedCommand::new(
+                1,
+                PlayerId(2),
+                1,
+                GameCommand::Attack {
+                    entities: bases[1].citizens[1..].to_vec(),
+                    target: bases[0].town_center,
+                },
+            ),
+        ]);
 
         let mut delta_bytes = 0usize;
         let mut keyframe_bytes = 0usize;
-        for _ in 0..600 {
+        for _ in 0..1200 {
             runtime.step();
             let next = runtime.get_snapshot().expect("snapshot").clone();
             let frame = crate::encode(&diff(&server, &next));
@@ -220,8 +241,15 @@ mod tests {
             server = next;
         }
 
-        assert_eq!(client.tick, 600);
-        // Thirty seconds of play, with a computer opponent building a town.
+        assert_eq!(client.tick, 1200);
+        let raided = client
+            .entities
+            .iter()
+            .find(|e| e.id == bases[0].town_center)
+            .and_then(|e| e.health)
+            .expect("the town center");
+        assert!(raided.0 < raided.1, "the raid reached it");
+        // A minute of play, with a computer opponent building a town.
         assert!(
             delta_bytes * 20 < keyframe_bytes,
             "deltas {delta_bytes} bytes, keyframes {keyframe_bytes} bytes"

@@ -147,9 +147,11 @@ fn scouts_are_spared_attrition() {
         .nearest_land(rival_at.0 + 4.0, rival_at.1, 6)
         .expect("land by the rival");
     let scout = spawn_unit_at(&mut runtime, UnitType::Scout, ME, inside);
+    // A citizen: a soldier would attack the town center, and an army
+    // fighting within reach is spared attrition.
     let soldier = spawn_unit_at(
         &mut runtime,
-        UnitType::Soldier,
+        UnitType::Citizen,
         ME,
         (inside.0, inside.1 + 1.0),
     );
