@@ -64,6 +64,10 @@ impl Plugin for UiPlugin {
                     .after(crate::cities::update_city_names)
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
+            .add_systems(OnEnter(GameState::MainMenu), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::PlayMenu), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::Multiplayer), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
             .init_resource::<MultiplayerScreen>()

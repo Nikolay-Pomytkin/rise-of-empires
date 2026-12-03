@@ -4,7 +4,9 @@
 //! founded, research done and ages reached. Each line fades after a while.
 //!
 //! Presentation only: the client tells what happened by comparing each new
-//! snapshot with the last one it looked at, for the local player.
+//! snapshot with the last one it looked at, for the local player. Lines age
+//! only while the match runs (a local match paused, they wait), and the log
+//! is cleared out of a match.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -12,7 +14,7 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, Color32};
-use shared::{BuildingType, EntityId, EntityType, PlayerId, WorldSnapshot};
+use shared::{BuildingType, EntityId, EntityType, PlayerId, ResourceBundle, WorldSnapshot};
 
 use super::theme::palette;
 use crate::cities::CityNames;
@@ -56,6 +58,8 @@ pub struct Seen {
     buildings: HashMap<EntityId, (BuildingType, bool)>,
     techs: Vec<String>,
     age: String,
+    /// What they had in store.
+    stock: ResourceBundle,
 }
 
 impl Seen {
@@ -77,6 +81,7 @@ impl Seen {
         if let Some(me) = snapshot.players.iter().find(|p| p.id == player) {
             seen.techs = me.researched_techs.clone();
             seen.age = me.current_age.0.clone();
+            seen.stock = me.resources;
         }
         seen
     }
@@ -86,7 +91,8 @@ impl Seen {
 pub struct Names<'a> {
     pub unit: &'a dyn Fn(shared::UnitType) -> String,
     pub building: &'a dyn Fn(BuildingType) -> String,
-    /// A finished building's first load: (resource, amount).
+    /// A finished building's first load: (resource, amount), of which only
+    /// what there was room for in store arrives.
     pub first_load: &'a dyn Fn(BuildingType) -> Option<(shared::ResourceType, u32)>,
     pub tech: &'a dyn Fn(&str) -> String,
     pub age: &'a dyn Fn(&str) -> String,
@@ -111,7 +117,16 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
                     Happening::Built,
                 )),
             }
-            if let Some((resource, amount)) = (names.first_load)(building) {
+            // What arrived: the store's rise, up to the load (none at all if
+            // the store was full).
+            let first_load = (names.first_load)(building).map(|(resource, amount)| {
+                let rise = now
+                    .stock
+                    .get(resource)
+                    .saturating_sub(before.stock.get(resource));
+                (resource, amount.min(rise))
+            });
+            if let Some((resource, amount)) = first_load.filter(|&(_, amount)| amount > 0) {
                 out.push((
                     format!(
                         "{}: +{amount} {}",
@@ -174,21 +189,34 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
     out
 }
 
-/// The log: its lines, and what it last saw.
+/// The log: its lines, with when each was added, and what it last saw.
 #[derive(Resource, Default)]
 pub struct EventLog {
     lines: VecDeque<(String, Happening, f64)>,
     /// The match (seed), tick and things last looked at.
     seen: Option<(u64, u64, Seen)>,
+    /// Seconds the match has run while the log watched it: a local match
+    /// paused doesn't count, so its lines wait with it.
+    clock: f64,
+}
+
+/// Clear the log out of a match.
+pub fn reset_event_log(mut log: ResMut<EventLog>) {
+    *log = EventLog::default();
 }
 
 /// Add a line for whatever happened since the last snapshot looked at.
 pub fn track_events(
     time: Res<Time<Real>>,
+    state: Res<State<crate::game_state::GameState>>,
     session: NonSend<SimSession>,
     cities: Res<CityNames>,
     mut log: ResMut<EventLog>,
 ) {
+    let paused = *state.get() == crate::game_state::GameState::Paused && !session.remote;
+    if !paused {
+        log.clock += time.delta_secs_f64();
+    }
     let (Some(snapshot), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
         return;
     };
@@ -235,7 +263,7 @@ pub fn track_events(
         age: &age,
         city: &city,
     };
-    let at = time.elapsed_secs_f64();
+    let at = log.clock;
     for (text, kind) in happenings(&before, &now, &names) {
         log.lines.push_back((text, kind, at));
     }
@@ -246,11 +274,11 @@ pub fn track_events(
 }
 
 /// Show the log's lines under the resources, fading as they age.
-pub fn ui_event_log(mut contexts: EguiContexts, time: Res<Time<Real>>, log: Res<EventLog>) {
+pub fn ui_event_log(mut contexts: EguiContexts, log: Res<EventLog>) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let now = time.elapsed_secs_f64();
+    let now = log.clock;
     let shown: Vec<(&String, Happening, f32)> = log
         .lines
         .iter()
@@ -323,6 +351,7 @@ mod tests {
                 .collect(),
             techs: Vec::new(),
             age: "dark".to_owned(),
+            stock: ResourceBundle::default(),
         }
     }
 
@@ -336,10 +365,12 @@ mod tests {
                 (6, BuildingType::Barracks, true),
             ],
         );
-        let now = seen(
+        let mut now = seen(
             &[(10, UnitType::Citizen), (12, UnitType::Soldier)],
             &[(5, BuildingType::Farm, true)],
         );
+        // The farm's first load arrived in full.
+        now.stock.set(ResourceType::Food, 30);
         let lines: Vec<String> = happenings(&before, &now, &names)
             .into_iter()
             .map(|(text, _)| text)
@@ -356,6 +387,31 @@ mod tests {
         );
         // Nothing changed: nothing logged.
         assert!(happenings(&now, &now, &names).is_empty());
+    }
+
+    #[test]
+    fn a_first_load_is_logged_as_what_arrived() {
+        let names = names_for_tests();
+        let mut before = seen(&[], &[(5, BuildingType::Farm, false)]);
+        let mut now = seen(&[], &[(5, BuildingType::Farm, true)]);
+        let load = |before: &Seen, now: &Seen| -> Vec<String> {
+            happenings(before, now, &names)
+                .into_iter()
+                .filter(|(_, kind)| *kind == Happening::Gain)
+                .map(|(text, _)| text)
+                .collect()
+        };
+        // Room for only 12 more food: +12.
+        before.stock.set(ResourceType::Food, 488);
+        now.stock.set(ResourceType::Food, 500);
+        assert_eq!(load(&before, &now), ["Farm: +12 food"]);
+        // The store full already: no line about food that never came.
+        before.stock.set(ResourceType::Food, 500);
+        assert!(load(&before, &now).is_empty());
+        // Other food arriving too doesn't make it more than the load.
+        before.stock.set(ResourceType::Food, 100);
+        now.stock.set(ResourceType::Food, 140);
+        assert_eq!(load(&before, &now), ["Farm: +30 food"]);
     }
 
     #[test]
