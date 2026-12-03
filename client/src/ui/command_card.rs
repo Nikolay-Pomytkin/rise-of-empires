@@ -225,6 +225,7 @@ pub fn ui_command_card(
     settings: Res<crate::settings::Settings>,
     cultures: Res<crate::game_state::PlayerCultures>,
     mut input: ResMut<crate::input::InputState>,
+    art_loading: Res<crate::render::MatchArtLoading>,
 ) {
     // Units to train, in the player's own look and colour.
     let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
@@ -547,8 +548,10 @@ pub fn ui_command_card(
     });
     // The card stays visible behind the pause menu, but takes no orders
     // there: the snapshot doesn't move while paused, so repeated presses
-    // would all look affordable and pile up for when the game resumes.
-    let running = *state.get() == crate::game_state::GameState::InGame;
+    // would all look affordable and pile up for when the game resumes. The
+    // same while a local match waits for its art.
+    let waiting = art_loading.0 && !session.remote;
+    let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
@@ -752,17 +755,7 @@ fn city_limit_reached(
     snapshot: &WorldSnapshot,
     player: &PlayerSnapshot,
 ) -> Option<String> {
-    let info = session.info.as_ref()?;
-    let limit = sim::Modifiers::from_techs(&player.researched_techs, info.tech_tree()).city_limit()
-        as usize;
-    let towns = snapshot
-        .entities
-        .iter()
-        .filter(|e| {
-            e.owner == Some(player.id)
-                && e.entity_type == EntityType::Building(BuildingType::TownCenter)
-        })
-        .count();
+    let (towns, limit) = super::limits::cities(session, snapshot, player)?;
     (towns >= limit).then(|| {
         format!("At the city limit ({towns} of {limit}). Civic research at a library raises it")
     })

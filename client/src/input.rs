@@ -112,7 +112,13 @@ pub fn handle_pointer(
     mut session: NonSendMut<SimSession>,
     mut egui: EguiContexts,
     mut move_markers: ResMut<crate::render::MoveMarkerQueue>,
+    art_loading: Res<crate::render::MatchArtLoading>,
 ) {
+    // A local match waiting for its art takes no orders: there is nothing
+    // to see to give them by.
+    if art_loading.0 && !session.remote {
+        return;
+    }
     let Ok(window) = windows.single() else {
         return;
     };

@@ -12,6 +12,7 @@ mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
 mod leader_select;
+mod limits;
 mod loading_note;
 mod main_menu;
 mod match_settings;
@@ -79,6 +80,10 @@ impl Plugin for UiPlugin {
                     .after(crate::cities::update_city_names)
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
+            .add_systems(OnEnter(GameState::MainMenu), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::PlayMenu), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::Multiplayer), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
             .init_resource::<MultiplayerScreen>()
@@ -135,12 +140,12 @@ impl Plugin for UiPlugin {
                     event_log::ui_event_log,
                     ui_leader_medallion,
                     ui_empires_panel,
+                    limits::ui_limits_panel,
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
                     city_labels::ui_city_labels,
                     ui_command_card,
                     ui_minimap,
-                    idle_buttons::ui_idle_buttons,
                     loading_note::ui_loading_note,
                     ui_bar_tab,
                     ui_connection_banner,

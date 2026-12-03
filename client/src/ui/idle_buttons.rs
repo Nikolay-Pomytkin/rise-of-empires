@@ -2,19 +2,20 @@
 //! the left one, idle military under the right. A click selects the idle
 //! unit nearest the middle of the screen; a double click selects them all.
 //! Each shows how many are idle, and dims when there are none.
+//!
+//! They are drawn in the minimap's area ([`show`], from `ui_minimap`), as
+//! part of the bar: over the minimap for the pointer, and dimmed with the
+//! rest of the bar under the pause menu, where they take no clicks.
 
-use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::egui;
 use egui::{pos2, vec2, Color32, FontId, Pos2, Stroke};
 use shared::{CitizenActivity, EntityId, EntitySnapshot, EntityType, PlayerId, UnitType};
 
+use super::hud_bar::BarLayout;
 use super::theme::{self, palette};
-use crate::camera::MainCamera;
 use crate::input::SelectionState;
-use crate::iso::screen_to_grid;
 use crate::session::SimSession;
-use crate::settings::Settings;
 
 /// Radius of a button at the minimap's normal size, in logical pixels.
 const RADIUS: f32 = 19.0;
@@ -39,8 +40,10 @@ impl Idle {
 }
 
 /// Whether `entity` (where it is now) is one of `player`'s idle units of
-/// `kind`. `before` is where it was in the snapshot before, if it was: a
-/// unit still on its way somewhere isn't idle.
+/// `kind`. `before` is where it was in the snapshot before: a unit still on
+/// its way somewhere isn't idle, and nor is one that wasn't there (just
+/// trained, perhaps heading for a rally point) until it is seen standing,
+/// and nor is one standing still to fight (`EntitySnapshot::combat`).
 pub fn is_idle(
     kind: Idle,
     entity: &EntitySnapshot,
@@ -50,7 +53,7 @@ pub fn is_idle(
     if entity.owner != Some(player) || entity.inside.is_some() {
         return false;
     }
-    let still = before.is_none_or(|before| {
+    let still = before.is_some_and(|before| {
         let (dx, dz) = (
             entity.position[0] - before[0],
             entity.position[2] - before[2],
@@ -109,52 +112,50 @@ fn idle_units(session: &SimSession, kind: Idle, player: PlayerId) -> Vec<(Entity
         .collect()
 }
 
-pub fn ui_idle_buttons(
-    mut contexts: EguiContexts,
-    session: NonSend<SimSession>,
-    mut selection: ResMut<SelectionState>,
-    settings: Res<Settings>,
-    camera: Query<&Transform, With<MainCamera>>,
+/// Draw the buttons into the minimap's area `ui`, laid out for `layout`,
+/// and while `interactive` (the match isn't paused) act on clicks: the idle
+/// unit nearest `looking_at` (grid), or on a double click every idle one.
+pub fn show(
+    ui: &mut egui::Ui,
+    layout: &BarLayout,
+    session: &SimSession,
+    selection: &mut SelectionState,
+    looking_at: Vec2,
+    interactive: bool,
 ) {
     let player = selection.active_player;
-    let lists =
-        [Idle::Citizens, Idle::Military].map(|kind| (kind, idle_units(&session, kind, player)));
-    let centre = camera.single().map_or(Vec2::ZERO, |transform| {
-        screen_to_grid(transform.translation.truncate())
-    });
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
-    let [_, right, _, left] = super::minimap::housing_corners(&layout);
+    let [_, right, _, left] = super::minimap::housing_corners(layout);
     let radius = RADIUS * layout.minimap_scale.max(0.6);
     let y = layout.minimap.bottom() - radius - 8.0;
     let spots = [
-        pos2(left.x + radius - 2.0, y),
-        pos2(right.x - radius + 2.0, y),
+        (Idle::Citizens, pos2(left.x + radius - 2.0, y)),
+        (Idle::Military, pos2(right.x - radius + 2.0, y)),
     ];
-
-    for ((kind, idle), at) in lists.into_iter().zip(spots) {
+    for (kind, at) in spots {
+        let idle = idle_units(session, kind, player);
         let rect = egui::Rect::from_center_size(at, vec2(2.0 * radius, 2.0 * radius));
-        egui::Area::new(egui::Id::new(("idle_button", kind as u8)))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min)
-            .show(ctx, |ui| {
-                let (rect, response) = ui.allocate_exact_size(rect.size(), egui::Sense::click());
-                paint_button(ui.painter(), rect, kind, idle.len(), response.hovered());
-                let response = response.on_hover_text(format!(
-                    "Idle {} ({}): click for the nearest, double-click for all",
-                    kind.label(),
-                    idle.len()
-                ));
-                if response.double_clicked() {
-                    selection.select(idle.iter().map(|(id, _)| *id).collect());
-                } else if response.clicked() {
-                    if let Some(id) = nearest(&idle, centre) {
-                        selection.select(vec![id]);
-                    }
-                }
-            });
+        if !interactive {
+            paint_button(ui.painter(), rect, kind, idle.len(), false);
+            continue;
+        }
+        let id = ui.id().with(("idle_button", kind as u8));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        paint_button(ui.painter(), rect, kind, idle.len(), response.hovered());
+        let response = response.on_hover_text(format!(
+            "Idle {} ({}): click for the nearest, double-click for all",
+            kind.label(),
+            idle.len()
+        ));
+        if response.double_clicked() {
+            // With none idle, keep what is selected.
+            if !idle.is_empty() {
+                selection.select(idle.iter().map(|(id, _)| *id).collect());
+            }
+        } else if response.clicked() {
+            if let Some(id) = nearest(&idle, looking_at) {
+                selection.select(vec![id]);
+            }
+        }
     }
 }
 
@@ -281,7 +282,10 @@ mod tests {
             assert!(is_idle(Idle::Military, &soldier, Some(here), me));
         }
         let mut scout = unit(5, UnitType::Scout, 1, here, None);
-        assert!(is_idle(Idle::Military, &scout, None, me));
+        assert!(is_idle(Idle::Military, &scout, Some(here), me));
+        // Not in the snapshot before (just trained): not idle yet.
+        assert!(!is_idle(Idle::Military, &scout, None, me));
+        assert!(!is_idle(Idle::Citizens, &idle, None, me));
         scout.exploring = true;
         assert!(!is_idle(Idle::Military, &scout, Some(here), me));
         let mut fighting = unit(42, UnitType::Archer, 1, here, None);

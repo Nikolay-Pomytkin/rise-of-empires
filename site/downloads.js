@@ -45,12 +45,45 @@
         link.removeAttribute('href');
     }
 
+    // An ARM Linux computer (a Raspberry Pi, an ARM laptop), as far as the
+    // browser says: in the user agent or platform on Firefox and most
+    // Chromium builds.
+    function armLinux() {
+        const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+        return /aarch64|arm64|armv8|armv7/i.test(`${platform} ${navigator.userAgent || ''}`);
+    }
+
+    // On an ARM Linux computer the Linux card's button offers the ARM64
+    // build, and its hint the x64 one, instead of the other way round.
+    let swapped = false;
+    function preferArmLinux() {
+        if (swapped) return;
+        swapped = true;
+        [FILES.linux, FILES['linux-arm64']] = [FILES['linux-arm64'], FILES.linux];
+        const button = document.querySelector('[data-download="linux"]');
+        const other = document.querySelector('[data-download="linux-arm64"]');
+        if (button) {
+            button.href = `https://github.com/${REPO}/releases/latest/download/${FILES.linux}`;
+            button.textContent = 'Download for Linux (ARM64)';
+        }
+        if (other) {
+            other.href = `https://github.com/${REPO}/releases/latest/download/${FILES['linux-arm64']}`;
+            other.textContent = 'x64 build';
+            const before = other.previousSibling;
+            if (before && before.nodeType === Node.TEXT_NODE) {
+                before.textContent = before.textContent.replace('On an ARM computer', 'On an Intel or AMD computer');
+            }
+        }
+        if (heroButton.textContent.startsWith('Download for Linux')) heroButton.textContent = 'Download for Linux (ARM64)';
+    }
+
     const platform = detectPlatform();
     const heroButton = document.getElementById('hero-download');
     if (platform) {
         heroButton.textContent = `Download for ${NAMES[platform]}`;
         document.querySelector(`.download-card[data-platform="${platform}"]`)?.classList.add('detected');
     }
+    if (platform === 'linux' && armLinux()) preferArmLinux();
 
     function noReleaseYet() {
         document.getElementById('download-status').textContent =
@@ -68,7 +101,18 @@
         }
     }
 
-    fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+    // Chromium can say for sure, though not at once.
+    const architecture =
+        platform === 'linux' && !swapped && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues
+            ? navigator.userAgentData
+                  .getHighEntropyValues(['architecture'])
+                  .then((values) => {
+                      if (values.architecture === 'arm') preferArmLinux();
+                  })
+                  .catch(() => {})
+            : Promise.resolve();
+
+    architecture.then(() => fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
         headers: { Accept: 'application/vnd.github+json' },
     })
         .then((response) => {
@@ -101,5 +145,5 @@
             }
         })
         // Offline or rate-limited: keep the static links.
-        .catch(() => {});
+        .catch(() => {}));
 })();
