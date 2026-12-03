@@ -212,7 +212,7 @@ nav .nav-play {
     position: absolute;
     inset: 0;
     background:
-        radial-gradient(ellipse at 50% 45%, rgba(7, 13, 20, 0.55) 0%, rgba(7, 13, 20, 0.92) 70%),
+        radial-gradient(ellipse at 50% 45%, rgba(7, 13, 20, 0.5) 0%, rgba(7, 13, 20, 0.88) 70%),
         url('img/hero.webp') center / cover no-repeat;
 }
 
@@ -287,9 +287,31 @@ section > h2 {
     color: var(--parchment-dim);
 }
 
+.shot {
+    max-width: 1100px;
+    margin: 0 auto 2.5rem;
+}
+
+.shot img,
+.gallery img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--gold-dim);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.shot figcaption,
+.gallery figcaption {
+    margin-top: 0.6rem;
+    text-align: center;
+    color: var(--parchment-dim);
+    font-style: italic;
+}
+
 .feature-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 1.5rem;
     max-width: 1100px;
     margin: 0 auto;
@@ -329,14 +351,6 @@ section > h2 {
     right: -4px;
 }
 
-.feature img {
-    display: block;
-    width: 72px;
-    height: 72px;
-    margin-bottom: 1rem;
-    border: 1px solid var(--gold-dim);
-}
-
 .feature h3 {
     font-size: 1.1rem;
     margin-bottom: 0.5rem;
@@ -350,7 +364,7 @@ section > h2 {
 
 .gallery {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 1.5rem;
     max-width: 1300px;
     margin: 0 auto;
@@ -361,19 +375,46 @@ section > h2 {
     margin: 0;
 }
 
-.gallery img {
-    display: block;
-    width: 100%;
-    height: auto;
-    border: 1px solid var(--gold-dim);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+.empires {
+    padding-top: 0;
 }
 
-.gallery figcaption {
-    margin-top: 0.6rem;
+.empire-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2.2rem 1.5rem;
+    max-width: 1000px;
+    margin: 0 auto;
     text-align: center;
+}
+
+.leaders {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 0.8rem;
+}
+
+/* Medallions, like the leader's plaque in the game. */
+.leaders img {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: 2px solid var(--gold);
+    box-shadow: 0 0 0 3px var(--ink-deep), 0 4px 10px rgba(0, 0, 0, 0.5);
+}
+
+.leaders img + img {
+    margin-left: -12px;
+}
+
+.empire h3 {
+    font-size: 1.1rem;
+}
+
+.empire p {
+    margin: 0.2rem 0 0;
     color: var(--parchment-dim);
-    font-style: italic;
+    font-size: 0.95rem;
 }
 
 .download {
@@ -427,7 +468,6 @@ section > h2 {
     margin: 1rem 0 0;
     font-size: 0.9rem;
     color: var(--parchment-dim);
-    text-align: left;
 }
 
 .hint em {
@@ -448,6 +488,15 @@ footer p {
 }
 
 @media (max-width: 640px) {
+    .empire-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 1.8rem 0.75rem;
+    }
+
+    .empire h3 {
+        font-size: 0.95rem;
+    }
+
     nav a:not(.nav-play) {
         display: none;
     }

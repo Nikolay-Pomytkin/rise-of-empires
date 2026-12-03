@@ -68,11 +68,8 @@
         }
         if (other) {
             other.href = `https://github.com/${REPO}/releases/latest/download/${FILES['linux-arm64']}`;
+            // The hint's sentence reads the same with either build named.
             other.textContent = 'x64 build';
-            const before = other.previousSibling;
-            if (before && before.nodeType === Node.TEXT_NODE) {
-                before.textContent = before.textContent.replace('On an ARM computer', 'On an Intel or AMD computer');
-            }
         }
         if (heroButton.textContent.startsWith('Download for Linux')) heroButton.textContent = 'Download for Linux (ARM64)';
     }
@@ -87,7 +84,7 @@
 
     function noReleaseYet() {
         document.getElementById('download-status').textContent =
-            'The first desktop release is on its way. Until then, play in the browser: same game, nothing to install.';
+            'No desktop release yet. The browser version is the same game.';
         document.getElementById('release-line').textContent =
             'Play now in your browser · Windows, macOS and Linux coming soon';
         heroButton.textContent = 'Desktop downloads';
