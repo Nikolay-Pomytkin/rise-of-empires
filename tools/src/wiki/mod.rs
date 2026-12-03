@@ -338,6 +338,8 @@ pub(crate) fn unit_page(unit: UnitType) -> &'static str {
         UnitType::Archer => "archer.html",
         UnitType::Cavalry => "cavalry.html",
         UnitType::MountedArcher => "mounted-archer.html",
+        UnitType::Catapult => "catapult.html",
+        UnitType::Trebuchet => "trebuchet.html",
     }
 }
 
@@ -356,6 +358,7 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::Dockyard => "dockyard.html",
         BuildingType::University => "university.html",
         BuildingType::Stable => "stable.html",
+        BuildingType::SiegeFactory => "siege-factory.html",
     }
 }
 
@@ -372,6 +375,8 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Archer => ("archer", false),
         UnitType::Cavalry => ("cavalry", false),
         UnitType::MountedArcher => ("mounted_archer", false),
+        UnitType::Catapult => ("catapult", false),
+        UnitType::Trebuchet => ("trebuchet", false),
     }
 }
 
@@ -391,6 +396,7 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Dockyard => "dockyard",
         BuildingType::University => "university",
         BuildingType::Stable => "stable",
+        BuildingType::SiegeFactory => "siege_factory",
     }
 }
 

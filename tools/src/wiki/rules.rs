@@ -52,6 +52,33 @@ fn ages(data: &Data) -> Vec<&sim::AgeDef> {
     ages
 }
 
+/// The buildings that must stand in a city, as a sentence's subject.
+fn city_buildings(data: &Data) -> String {
+    let names: Vec<String> = BuildingType::ALL
+        .into_iter()
+        .filter(|building| data.building(*building).city_only)
+        .map(|building| plural(&data.building(building).name))
+        .collect();
+    let mut sentence = match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    if let Some(first) = sentence.get(..1) {
+        sentence.replace_range(..1, &first.to_uppercase());
+    }
+    sentence
+}
+
+/// "Library" to "libraries", "Lumber Mill" to "lumber mills".
+fn plural(name: &str) -> String {
+    let lower = name.to_lowercase();
+    match lower.strip_suffix('y') {
+        Some(stem) => format!("{stem}ies"),
+        None => format!("{lower}s"),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Main page
 // ---------------------------------------------------------------------------
@@ -60,7 +87,7 @@ fn ages(data: &Data) -> Vec<&sim::AgeDef> {
 fn blurb(file: &str) -> &'static str {
     match file {
         "economy.html" => "Citizens, workplaces, borders, cities, storage and roads",
-        "combat.html" => "Damage, counters, attrition and capturing cities",
+        "combat.html" => "Damage, counters, siege and capturing cities",
         "victory.html" => "Capital, Conquest and Territory, and the score",
         "maps.html" => "Islands, East–West, North–South, climates and starts",
         "units.html" => "Every unit's cost and stats, and who beats whom",
@@ -251,8 +278,9 @@ fn economy(data: &Data) -> Page {
             tiles(shared::BORDER_RADIUS)
         ),
         format!(
-            "Its city is the disc {} tiles out. Farms, libraries, granaries, lumber mills, smelters and universities must have their centre in a city.",
-            tiles(shared::CITY_RADIUS)
+            "Its city is the disc {} tiles out. {} must have their centre in a city.",
+            tiles(shared::CITY_RADIUS),
+            city_buildings(data)
         ),
         format!(
             "At most {} town centers, plus one per level of <a href=\"technologies.html#civic\">Civic</a> research.",
@@ -375,7 +403,8 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"damage\">Damage</h2>\n");
     body.push_str(&list(&[
         "A blow does its attack, times its bonus against that kind of unit, less the target's armour. Never less than 1.".to_owned(),
-        "Against a building, a unit does only its share of its attack: infantry hit buildings hard, cavalry fully, arrows barely. Each unit's page lists it.".to_owned(),
+        "Against a unit it has no bonus for, it does its full attack, except a siege engine, which does a fraction.".to_owned(),
+        "Against a building, it does its own share of its attack: infantry hit buildings hard, cavalry fully, arrows barely, siege engines several times over. Each unit's page lists it.".to_owned(),
         "Arrows always hit.".to_owned(),
     ]));
 
@@ -392,6 +421,28 @@ fn combat(data: &Data) -> Page {
         ),
         "Fighters in an enemy's borders take no attrition while their enemy is within reach, so a siege doesn't wear away.".to_owned(),
     ]));
+
+    body.push_str("<h2 id=\"siege\">Siege</h2>\n");
+    let engines: Vec<String> = data
+        .building(BuildingType::SiegeFactory)
+        .trains
+        .iter()
+        .map(|unit| {
+            let def = data.unit(*unit);
+            format!(
+                "{}: reach {} tiles, {}% of its attack against buildings",
+                unit_of(data, *unit),
+                tiles(def.attack_range),
+                def.vs_buildings
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        body,
+        "<p>Built at a {}. Slow, slow to reload and light against people, so they belong behind an army. Infantry and cavalry make short work of them, and they never board boats.</p>",
+        name_of(data, BuildingType::SiegeFactory)
+    );
+    body.push_str(&list(&engines));
 
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[

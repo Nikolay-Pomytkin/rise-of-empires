@@ -48,6 +48,8 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
         UnitType::Cavalry => "Fast and hard-hitting. Rides down archers and anyone working the fields.",
         UnitType::MountedArcher => "An archer on horseback: fast, and strong against infantry.",
+        UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
+        UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
     }
 }
 
@@ -204,6 +206,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         .collect();
     let moves = match def.domain {
         Domain::Sea => "Water".to_owned(),
+        _ if !def.crosses_water => "Land only; never boards a boat".to_owned(),
         _ => "Land; rows across water once you have a <a href=\"dockyard.html\">dockyard</a>"
             .to_owned(),
     };
@@ -240,6 +243,12 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     }
     if def.explores {
         notes.push("Press <kbd>E</kbd> (or the Explore button) and it explores by itself, making for wherever it will see the most it hasn't, until you give it another order.".to_owned());
+    }
+    if def.fights() && def.vs_units < 100 {
+        notes.push(format!(
+            "Against a unit it has no bonus for, it does only {}% of its attack.",
+            def.vs_units
+        ));
     }
     if def.attrition_immune {
         notes.push("Takes no attrition inside other empires' borders.".to_owned());
