@@ -284,6 +284,15 @@ pub(crate) fn seconds(ticks: u32) -> String {
     }
 }
 
+/// How many town centers the city limit allows before any research: "one
+/// town center", "3 town centers".
+pub(crate) fn base_city_limit() -> String {
+    match shared::BASE_CITY_LIMIT {
+        1 => "one town center".to_owned(),
+        n => format!("{n} town centers"),
+    }
+}
+
 /// A tile count from the data: "7", "2.5".
 pub(crate) fn tiles(value: f32) -> String {
     let rounded = (value * 10.0).round() / 10.0;

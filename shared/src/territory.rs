@@ -21,8 +21,9 @@ pub const BORDER_RADIUS: f32 = 22.0;
 pub const CITY_RADIUS: f32 = 13.0;
 
 /// How many cities (town centers) a player may have before any research
-/// raises the limit.
-pub const BASE_CITY_LIMIT: u32 = 3;
+/// raises the limit: the one they start with. Civic research at a library
+/// allows more.
+pub const BASE_CITY_LIMIT: u32 = 1;
 
 /// A town center claiming land.
 #[derive(Debug, Clone, Copy, PartialEq)]

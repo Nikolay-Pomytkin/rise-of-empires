@@ -27,7 +27,7 @@ use shared::{
 
 use crate::{
     components::*,
-    data::{GameData, Modifiers},
+    data::{GameData, Modifiers, TechEffect},
     systems::TerritoryMap,
     world::{CommandBuffer, PlayerState, SimWorld, WorldMap},
     TickScheduler,
@@ -43,7 +43,8 @@ pub struct AiProfile {
     /// Soldiers it trains up to.
     pub soldiers: u32,
     /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers) once
-    /// its army is at strength.
+    /// its army is at strength, first researching what raises its city
+    /// limit at a library when it is at the limit.
     pub expands: bool,
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
@@ -333,6 +334,20 @@ const RIDDEN: [UnitType; 2] = [UnitType::Cavalry, UnitType::MountedArcher];
 
 /// Most town centers an expanding computer player builds.
 pub const MAX_TOWNS: usize = 3;
+
+/// How working toward a higher city limit stands
+/// ([`Turn::raise_the_city_limit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Charter {
+    /// A library laid, or the research ordered.
+    Ordered,
+    /// It can't be paid for yet: what there is stays spoken for.
+    Saving,
+    /// The library is going up, or research is under way.
+    Underway,
+    /// Nothing to research that its age allows, or nowhere to build.
+    OutOfReach,
+}
 
 /// Buildings are searched for this far from a town center, in tiles: its
 /// borders, rounded up.
@@ -1296,14 +1311,23 @@ impl<'a> Turn<'a> {
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
         let limit = Modifiers::from_techs(&self.state.researched_techs, &self.rules.data.tech_tree)
             .city_limit() as usize;
-        let may_found = self.profile.expands && !growing && towns < MAX_TOWNS.min(limit);
+        let wants_a_city = self.profile.expands && !growing && towns < MAX_TOWNS;
+        let may_found = wants_a_city && towns < limit;
         // A profile that looks ahead founds its next city a few soldiers
         // early, if it can pay for it now; otherwise it carries on with its
         // army rather than stand idle saving up.
-        if may_found
+        let nearly_ready = army + self.profile.expand_lead >= soldiers;
+        if may_found && army < soldiers && nearly_ready && self.construct(BuildingType::TownCenter)
+        {
+            return true;
+        }
+        // At its city limit, it works toward raising it just as early: a
+        // library, then the research there that raises the limit.
+        let at_the_limit = wants_a_city && !may_found;
+        if at_the_limit
             && army < soldiers
-            && army + self.profile.expand_lead >= soldiers
-            && self.construct(BuildingType::TownCenter)
+            && nearly_ready
+            && self.raise_the_city_limit() == Charter::Ordered
         {
             return true;
         }
@@ -1314,6 +1338,15 @@ impl<'a> Turn<'a> {
             // Another city, for land and room to build. Whether or not it
             // can be paid for yet, the resources are spoken for.
             return self.construct(BuildingType::TownCenter);
+        }
+        if at_the_limit {
+            // The same for what allows that city, unless it is already under
+            // way or out of reach.
+            match self.raise_the_city_limit() {
+                Charter::Ordered => return true,
+                Charter::Saving => return false,
+                Charter::Underway | Charter::OutOfReach => {}
+            }
         }
         // With its army ready, no city to found, and every rival over the
         // sea, a dockyard, so the army can sail.
@@ -1330,6 +1363,62 @@ impl<'a> Turn<'a> {
             .own_buildings()
             .any(|b| b.building_type == BuildingType::Stable);
         self.profile.rides && !has_stable && self.construct(BuildingType::Stable)
+    }
+
+    /// Work toward one more city allowed: a library if it has none, then
+    /// the next research there that raises the city limit (the Civic line),
+    /// once its age allows it. One piece of research at a time.
+    fn raise_the_city_limit(&mut self) -> Charter {
+        let tree = &self.rules.data.tech_tree;
+        let researched = &self.state.researched_techs;
+        let Some(tech) = tree
+            .offered_at(BuildingType::Library, researched)
+            .into_iter()
+            .filter(|tech| {
+                tech.effects
+                    .iter()
+                    .any(|effect| matches!(effect, TechEffect::CityLimitBonus { .. }))
+            })
+            .find(|tech| tree.can_research(&tech.id, &self.state.current_age.0, researched))
+        else {
+            return Charter::OutOfReach;
+        };
+        let Some(library) = self
+            .own_buildings()
+            .find(|b| b.building_type == BuildingType::Library)
+        else {
+            let Some(def) = self.def(BuildingType::Library) else {
+                return Charter::OutOfReach;
+            };
+            if !self.budget.can_afford(&def.cost) {
+                return Charter::Saving;
+            }
+            return if self.construct(BuildingType::Library) {
+                Charter::Ordered
+            } else {
+                Charter::OutOfReach
+            };
+        };
+        let researching = self.own_buildings().any(|b| {
+            b.queue
+                .iter()
+                .any(|(kind, _)| matches!(kind, QueueKind::Research(_)))
+        });
+        if library.under_construction || library.queue_full || researching {
+            return Charter::Underway;
+        }
+        let discount = tree.research_discount(researched);
+        let Some((cost, _)) = tree.research_price(&tech.id, discount) else {
+            return Charter::OutOfReach;
+        };
+        if !self.budget.subtract(&cost) {
+            return Charter::Saving;
+        }
+        self.commands.push(GameCommand::ResearchTech {
+            building: library.id,
+            tech_id: TechId::new(tech.id.clone()),
+        });
+        Charter::Ordered
     }
 
     /// Research the next upgrade at a finished granary, lumber mill or
@@ -2149,28 +2238,92 @@ mod tests {
             .collect()
     }
 
+    /// A city that already has its improvements, an army at full strength,
+    /// `towns` town centers in all, `researched` done, and plenty to spend.
+    fn ready_to_expand(difficulty: AiDifficulty, towns: usize, researched: &[&str]) -> Table {
+        let (mut table, ..) = garrisoned(difficulty);
+        table.building(BuildingType::Granary, (3.0, -6.0), false);
+        table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
+        table.building(BuildingType::Smelter, (-3.0, 6.0), false);
+        for _ in 0..AiProfile::for_difficulty(difficulty).soldiers {
+            table.unit(UnitType::Infantry, None);
+        }
+        for i in 1..towns {
+            table.building(BuildingType::TownCenter, (40.0 * i as f32, 0.0), false);
+        }
+        table.state.researched_techs = researched.iter().map(|id| id.to_string()).collect();
+        table.resources(1000, 1000, 1000);
+        table
+    }
+
+    /// The research `commands` order, by tech id.
+    fn researches(commands: &[GameCommand]) -> Vec<String> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                GameCommand::ResearchTech { tech_id, .. } => Some(tech_id.0.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn only_hard_founds_more_cities_once_its_army_is_ready() {
-        let expands = |difficulty: AiDifficulty, towns: usize| {
-            let (mut table, ..) = garrisoned(difficulty);
-            // The city already has its improvements and the army is full.
-            table.building(BuildingType::Granary, (3.0, -6.0), false);
-            table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
-            table.building(BuildingType::Smelter, (-3.0, 6.0), false);
-            for _ in 0..AiProfile::for_difficulty(difficulty).soldiers {
-                table.unit(UnitType::Infantry, None);
-            }
-            for i in 1..towns {
-                table.building(BuildingType::TownCenter, (40.0 * i as f32, 0.0), false);
-            }
-            table.resources(1000, 1000, 1000);
+        let expands = |difficulty: AiDifficulty, towns: usize, researched: &[&str]| {
+            let table = ready_to_expand(difficulty, towns, researched);
             let commands = table.decide(difficulty);
             laid(&table, &commands).contains(&BuildingType::TownCenter)
         };
-        assert!(expands(AiDifficulty::Hard, 1));
-        assert!(!expands(AiDifficulty::Medium, 1));
-        // Up to its limit, and no further.
-        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS));
+        // Town Charters allows a second city.
+        assert!(expands(AiDifficulty::Hard, 1, &["civic_1"]));
+        assert!(!expands(AiDifficulty::Medium, 1, &["civic_1"]));
+        // Up to the city limit, and no further.
+        assert!(!expands(AiDifficulty::Hard, 1, &[]));
+        assert!(!expands(AiDifficulty::Hard, 2, &["civic_1"]));
+        // Nor past its own most, whatever the limit.
+        let everything = ["civic_1", "civic_2", "civic_3"];
+        assert!(expands(AiDifficulty::Hard, MAX_TOWNS - 1, &everything));
+        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS, &everything));
+    }
+
+    #[test]
+    fn at_its_city_limit_hard_builds_a_library_and_researches_a_charter() {
+        // No library: it lays one, and founds nothing yet.
+        let table = ready_to_expand(AiDifficulty::Hard, 1, &[]);
+        let commands = table.decide(AiDifficulty::Hard);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Library]);
+
+        // While it goes up, nothing to research there yet (it may research
+        // its other upgrades meanwhile).
+        let charter =
+            |commands: &[GameCommand]| researches(commands).contains(&"civic_1".to_owned());
+        let mut table = ready_to_expand(AiDifficulty::Hard, 1, &[]);
+        table.building(BuildingType::Library, (-6.0, 6.0), true);
+        let commands = table.decide(AiDifficulty::Hard);
+        assert!(!charter(&commands));
+        assert!(!laid(&table, &commands).contains(&BuildingType::TownCenter));
+
+        // Once it stands, Town Charters.
+        let mut table = ready_to_expand(AiDifficulty::Hard, 1, &[]);
+        let library = table.building(BuildingType::Library, (-6.0, 6.0), false);
+        let commands = table.decide(AiDifficulty::Hard);
+        assert_eq!(researches(&commands), vec!["civic_1".to_owned()]);
+        assert!(commands.iter().any(|command| matches!(
+            command,
+            GameCommand::ResearchTech { building, .. } if *building == library
+        )));
+
+        // The next level wants a later age, which it never reaches.
+        let mut table = ready_to_expand(AiDifficulty::Hard, 2, &["civic_1"]);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        let commands = table.decide(AiDifficulty::Hard);
+        assert!(!researches(&commands).contains(&"civic_2".to_owned()));
+
+        // An opponent that doesn't expand doesn't bother.
+        let table = ready_to_expand(AiDifficulty::Medium, 1, &[]);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(!laid(&table, &commands).contains(&BuildingType::Library));
+        assert!(!charter(&commands));
     }
 
     #[test]
@@ -2455,6 +2608,8 @@ mod tests {
         table.building(BuildingType::Smelter, (-3.0, 6.0), false);
         let plain = AiProfile::for_difficulty(AiDifficulty::Hard);
         table.state.population_cap = 30;
+        // Town Charters is done, so a second city is allowed.
+        table.state.researched_techs = vec!["civic_1".to_owned()];
         for _ in 0..plain.soldiers - 2 {
             table.unit(UnitType::Infantry, None);
         }
