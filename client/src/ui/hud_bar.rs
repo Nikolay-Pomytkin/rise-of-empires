@@ -351,12 +351,12 @@ mod tests {
     #[test]
     fn on_a_small_window_the_sections_shrink_together() {
         let settings = Settings::default();
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1024.0, 700.0));
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0));
         let layout = bar_layout(screen, &settings);
         assert!(layout.commands.width() < COMMANDS_WIDTH);
         assert!(layout.minimap_scale < 1.0);
-        assert!(layout.selection.width() >= 250.0, "{layout:?}");
-        assert_eq!(layout.selection.right(), 1024.0);
+        assert!(layout.selection.width() >= 220.0, "{layout:?}");
+        assert_eq!(layout.selection.right(), 900.0);
     }
 
     #[test]

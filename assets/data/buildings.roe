@@ -90,7 +90,6 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Soldier, Scout],
-            city_only: true,
         ),
         (
             building_type: Library,
