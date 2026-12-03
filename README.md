@@ -101,7 +101,7 @@ Citizens build everything and work in what they build:
 
 - **Building:** select citizens, pick a building from the command bar (hover a picture for its name, what it does and its cost), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders.
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps, barracks and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
-- **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers. Right click a building with citizens to send them to build or work there. Resources never run out.
+- **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers, and finishing one gives you its first load: 30 food, wood or stone (up to your storage). Right click a building with citizens to send them to build or work there. Resources never run out.
   - **Farm** (3 by 3 tiles, in a city, at most 6 per city, paid in wood): food, 2 workers. While it is worked, its field goes through the seasons: bare earth, shoots, a green crop, ripe, harvested and round again, faster with both workers (wheat in European and Mediterranean fields, with vines at the back of a Mediterranean one; rice paddies in Asian ones).
   - **Lumber Camp** (next to a forest, paid in food): wood. When laid it claims up to 9 free trees within 6 tiles, one woodcutter per tree, so its capacity depends on the forest; each woodcutter adds 24 wood a minute.
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
@@ -135,6 +135,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Left click**: select a unit or building
 - **Drag**: box select
 - **Shift + click**: add to the selection
+- **Event log**: under your resources, a light see-through list of what has just happened: units trained or lost, buildings finished or destroyed, a new workplace's first load, cities founded, research done and ages reached. Lines fade after about fifteen seconds.
 - **Idle units**: the round buttons under the minimap's left and right corners find your idle citizens and your idle military (militia, scouts and galleys standing still; a scout exploring isn't idle). Click one to select the idle unit nearest the middle of the screen, double-click it to select them all; each shows how many there are.
 - **Right click**: move; on one of your buildings, build it or work in it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. A red ring marks the spot you clicked, and four red arrows swoop down onto its edge.
 - **S**: stop
