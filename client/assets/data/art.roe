@@ -155,7 +155,7 @@
         "scout": (
             sheet: "sprites/units/scout_{anim}_{layer}.png",
             silhouette: true,
-            frame: (241, 203),
+            frame: (242, 210),
             anchor: (121.00, 61.00),
             footprint: 92.3,
             directions: 8,
