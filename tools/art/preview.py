@@ -49,9 +49,9 @@ def main():
     tiles = int(re.search(r"tiles: (\d+)", manifest).group(1))
     grass = np.asarray(Image.open(os.path.join(ASSETS, "sprites", "terrain", "grass.png")).convert("RGBA"))
 
-    width, height = 1800, 1100
+    width, height = 1800, 1250
     scene = Image.new("RGBA", (width, height), (12, 20, 28, 255))
-    cx, cy = width // 2, height // 2 + 60
+    cx, cy = width // 2, height // 2 + 135
 
     def to_screen(x, z):
         return cx + (x - z) * 32 * density, cy - (x + z) * 16 * density
@@ -91,12 +91,42 @@ def main():
         ("gather", "red", 7, 3, 3.2, 0.2),
         ("walk", "red", 3, 6, -0.5, -2.8),
     ]
+    def unit_frame(name, anim, team, d, f):
+        """One frame of another unit's sheet (`units` in the manifest),
+        scaled to the scene's density, and its anchor."""
+        block = re.search(r'"%s": \(\s*sheet: "([^"]+)".*?frame: \((\d+), (\d+)\),(?:\s*density: Some\(([\d.]+)\),)?\s*anchor: \(([\d.]+), ([\d.]+)\)' % name, manifest, re.S)
+        if block is None:
+            return None
+        path, w, h = block.group(1), int(block.group(2)), int(block.group(3))
+        k = density / float(block.group(4)) if block.group(4) else 1.0
+        img = compose(path.replace("{anim}", anim), team).crop((f * w, d * h, (f + 1) * w, (d + 1) * h))
+        if k != 1.0:
+            img = img.resize((round(w * k), round(h * k)), Image.LANCZOS)
+        return img, float(block.group(5)) * k, float(block.group(6)) * k
+
+    # Soldiers in front of the barracks, and the stable beside it.
+    if '"stable":' in manifest:
+        items.append(("stable", "red", 2.6, 6.4))
+    units = [
+        ("infantry", "attack", "red", 7, 4, -0.2, 2.6),
+        ("infantry", "idle", "red", 6, 0, 0.6, 2.9),
+        ("archer", "attack", "red", 6, 4, -1.2, 2.4),
+        ("archer", "walk", "blue", 2, 3, 2.4, 1.8),
+        ("cavalry", "walk", "blue", 1, 2, 2.8, 3.4),
+        ("cavalry", "attack", "red", 5, 4, -2.4, 2.0),
+        ("mounted_archer", "idle", "red", 6, 0, -3.2, 3.0),
+        ("mounted_archer", "attack", "blue", 3, 4, 2.8, -2.2),
+    ]
     drawables = [(x + z, "sprite", item) for item in items for x, z in [item[2:]]]
     drawables += [(c[4] + c[5], "citizen", c) for c in citizens]
+    drawables += [(u[5] + u[6], "unit", u) for u in units if f'"{u[0]}": (' in manifest]
     for _, kind, item in sorted(drawables, key=lambda d: -d[0]):
         if kind == "sprite":
             name, team, x, z = item
             img, ax, ay = sprite(name, team or "blue")
+        elif kind == "unit":
+            name, anim, team, d, f, x, z = item
+            img, ax, ay = unit_frame(name, anim, team, d, f)
         else:
             anim, team, d, f, x, z = item
             sheet = compose(f"sprites/units/citizen_{anim}_{{layer}}.png", team)

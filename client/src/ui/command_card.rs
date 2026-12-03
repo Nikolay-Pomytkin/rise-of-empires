@@ -51,7 +51,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 }
 
 /// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 11] = [
+const BUILD_MENU: [BuildingType; 12] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -61,6 +61,7 @@ const BUILD_MENU: [BuildingType; 11] = [
     BuildingType::Library,
     BuildingType::University,
     BuildingType::Barracks,
+    BuildingType::Stable,
     BuildingType::Dockyard,
     BuildingType::TownCenter,
 ];
@@ -95,6 +96,12 @@ enum Card {
         /// What the building does now, under the tiles.
         notes: Vec<String>,
     },
+    /// Orders for soldiers and galleys: attack-move and stop.
+    Army {
+        units: Vec<EntityId>,
+        /// Whether an attack-move is armed, waiting for a click.
+        armed: bool,
+    },
     /// Orders for units with one of their own: scouts, which explore.
     Orders {
         scouts: Vec<EntityId>,
@@ -106,6 +113,11 @@ enum Card {
         lines: Vec<String>,
     },
 }
+
+/// Keyboard shortcuts for the army's orders. `input.rs` handles the keys;
+/// the card shows them.
+const ATTACK_MOVE_KEY: &str = "A";
+const STOP_KEY: &str = "S";
 
 /// Keyboard shortcut for the Explore order.
 const EXPLORE_KEY: (KeyCode, &str) = (KeyCode::KeyE, "E");
@@ -161,7 +173,11 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::Citizen => Some((KeyCode::KeyC, "C")),
         UnitType::FishingBoat => Some((KeyCode::KeyF, "F")),
         UnitType::Scholar => Some((KeyCode::KeyR, "R")),
-        UnitType::Soldier | UnitType::Warship | UnitType::Scout => None,
+        UnitType::Infantry => Some((KeyCode::KeyI, "I")),
+        UnitType::Archer => Some((KeyCode::KeyH, "H")),
+        UnitType::Cavalry => Some((KeyCode::KeyV, "V")),
+        UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
+        UnitType::Warship | UnitType::Scout => None,
     }
 }
 
@@ -208,6 +224,7 @@ pub fn ui_command_card(
     art: Option<Res<ArtAssets>>,
     settings: Res<crate::settings::Settings>,
     cultures: Res<crate::game_state::PlayerCultures>,
+    mut input: ResMut<crate::input::InputState>,
     art_loading: Res<crate::render::MatchArtLoading>,
 ) {
     // Units to train, in the player's own look and colour.
@@ -250,7 +267,7 @@ pub fn ui_command_card(
     let Some(player) = snapshot.players.iter().find(|p| p.id == me).cloned() else {
         return;
     };
-    let card = choose_card(&snapshot, &selection, &session);
+    let card = choose_card(&snapshot, &selection, &session, input.attack_move);
     // Leaving the citizens' build menu cancels placement.
     if !matches!(card, Card::Build) && placement.placing.is_some() {
         placement.placing = None;
@@ -475,6 +492,52 @@ pub fn ui_command_card(
                     "Right click to move. Scouts take no attrition inside other borders.",
                 );
             }
+            Card::Army { units, armed } => {
+                heading(ui, "Orders", width);
+                let tiles = [
+                    Tile {
+                        title: "Attack-move".to_owned(),
+                        subtitle: if *armed {
+                            "Click the map"
+                        } else {
+                            "Fight on the way"
+                        }
+                        .to_owned(),
+                        tooltip: "Then click the map: they go there, fighting whatever \
+                                  they meet on the way."
+                            .to_owned(),
+                        enabled: true,
+                        selected: *armed,
+                        hotkey: Some(ATTACK_MOVE_KEY),
+                        ..Default::default()
+                    },
+                    Tile {
+                        title: "Stop".to_owned(),
+                        subtitle: "Stand still".to_owned(),
+                        tooltip: "Stop where they are. They still fight what comes near."
+                            .to_owned(),
+                        enabled: true,
+                        hotkey: Some(STOP_KEY),
+                        ..Default::default()
+                    },
+                ];
+                match icon_grid(ui, tiles.iter(), width) {
+                    Some(0) => input.attack_move = !*armed,
+                    Some(_) => {
+                        input.attack_move = false;
+                        order = Some(GameCommand::Stop {
+                            entities: units.clone(),
+                        });
+                    }
+                    None => {}
+                }
+                ui.add_space(6.0);
+                note_line(
+                    ui,
+                    "Right click a rival's unit or building to attack it. \
+                     A plain move walks past enemies.",
+                );
+            }
             Card::Note { title, lines } => {
                 heading(ui, title, width);
                 for line in lines {
@@ -496,13 +559,27 @@ pub fn ui_command_card(
     placement_prompt(ctx, &placement, &session);
 }
 
-fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &SimSession) -> Card {
+fn choose_card(
+    snapshot: &WorldSnapshot,
+    selection: &SelectionState,
+    session: &SimSession,
+    armed: bool,
+) -> Card {
     let mine: Vec<&EntitySnapshot> = selection
         .selected
         .iter()
         .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
         .filter(|e| e.owner == Some(selection.active_player))
         .collect();
+    if mine.is_empty() && !selection.is_empty() {
+        return Card::Note {
+            title: "A Rival's".to_owned(),
+            lines: vec![
+                "It takes no orders from you.".to_owned(),
+                "Select your soldiers and right click it to attack.".to_owned(),
+            ],
+        };
+    }
     if mine
         .iter()
         .any(|e| e.entity_type == EntityType::Unit(UnitType::Citizen))
@@ -528,6 +605,13 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
             scouts: scouts.iter().map(|scout| scout.id).collect(),
         };
     }
+    let fighters = crate::input::fighters_selected(session, selection);
+    if !fighters.is_empty() {
+        return Card::Army {
+            units: fighters,
+            armed,
+        };
+    }
     let [one] = mine[..] else {
         return Card::Note {
             title: "Commands".to_owned(),
@@ -543,10 +627,6 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
                 "Right click a fish site to cast nets there: 24 food and 12 gold a minute."
                     .to_owned(),
                 "Right click the water to sail there.".to_owned(),
-            ],
-            EntityType::Unit(UnitType::Warship) => vec![
-                "Right click the water to sail there.".to_owned(),
-                "Galleys can't fight yet.".to_owned(),
             ],
             _ => vec!["Right click to move.".to_owned()],
         };
@@ -565,6 +645,18 @@ fn choose_card(snapshot: &WorldSnapshot, selection: &SelectionState, session: &S
             lines: Vec::new(),
         };
     };
+    if let Some(left) = one.assimilating {
+        return Card::Note {
+            title: "Assimilating".to_owned(),
+            lines: vec![
+                format!(
+                    "Newly taken: it can train and be repaired in {} s.",
+                    left.div_ceil(session.tick_rate.max(1))
+                ),
+                "Its old owner can still take it back.".to_owned(),
+            ],
+        };
+    }
     if let Some(progress) = one.construction {
         return Card::Note {
             title: "Under Construction".to_owned(),

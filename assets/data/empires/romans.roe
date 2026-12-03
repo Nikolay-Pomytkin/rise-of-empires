@@ -61,7 +61,7 @@
         (
             id: "legionary",
             name: "Legionary",
-            replaces: Some(Soldier),
+            replaces: Some(Infantry),
             stats: (
                 health: 80,
                 attack: 12,

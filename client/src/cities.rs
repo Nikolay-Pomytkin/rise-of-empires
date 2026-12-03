@@ -8,7 +8,8 @@
 //! works them out the same way from what every client knows (the match
 //! seed, the town centers' ids as they appear and who leads which empire),
 //! so everyone sees the same names. A city keeps its name for the rest of
-//! the match: one founded later, or one lost, never renames another.
+//! the match: one founded later, or one lost, never renames another, and a
+//! captured city keeps the name its founder gave it.
 
 use std::collections::{BTreeMap, HashMap};
 

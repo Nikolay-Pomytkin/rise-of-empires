@@ -16,6 +16,19 @@ fn run(runtime: &mut SimRuntime, ticks: u64) -> WorldSnapshot {
     runtime.get_snapshot().expect("snapshot").clone()
 }
 
+/// Soldiers on land `player` has.
+fn army(snapshot: &WorldSnapshot, player: PlayerId) -> usize {
+    snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(player))
+        .filter(|e| {
+            matches!(e.entity_type, EntityType::Unit(unit)
+                if unit.is_military() && unit != UnitType::Warship)
+        })
+        .count()
+}
+
 fn count(snapshot: &WorldSnapshot, player: PlayerId, kind: EntityType) -> usize {
     snapshot
         .entities
@@ -35,7 +48,6 @@ fn player(snapshot: &WorldSnapshot, id: PlayerId) -> &PlayerSnapshot {
 const TOWN_CENTER: EntityType = EntityType::Building(BuildingType::TownCenter);
 const BARRACKS: EntityType = EntityType::Building(BuildingType::Barracks);
 const CITIZEN: EntityType = EntityType::Unit(UnitType::Citizen);
-const SOLDIER: EntityType = EntityType::Unit(UnitType::Soldier);
 
 #[test]
 fn every_player_starts_with_the_same_base_at_their_own_start() {
@@ -119,7 +131,7 @@ fn opponents_build_an_economy_and_an_army() {
             profile.citizens as usize,
             "{who}"
         );
-        assert_eq!(count(&snapshot, id, SOLDIER), soldiers as usize, "{who}");
+        assert_eq!(army(&snapshot, id), soldiers as usize, "{who}");
         assert_eq!(count(&snapshot, id, BARRACKS), 1, "{who}");
         // A workplace for every resource.
         for kind in [
@@ -133,10 +145,19 @@ fn opponents_build_an_economy_and_an_army() {
             );
         }
         for entity in snapshot.entities.iter().filter(|e| e.owner == Some(id)) {
-            // Everything laid has been finished, and every citizen has work.
+            // Everything laid has been finished, and every citizen has work
+            // (one that has just finished building may still be walking to
+            // it).
             assert_eq!(entity.construction, None, "{who}: {:?}", entity.entity_type);
             if let Some(citizen) = &entity.citizen {
-                assert_eq!(citizen.activity, CitizenActivity::Working, "{who}");
+                assert!(
+                    matches!(
+                        citizen.activity,
+                        CitizenActivity::Working | CitizenActivity::ToWork
+                    ),
+                    "{who}: {:?}",
+                    citizen.activity
+                );
             }
         }
         let state = player(&snapshot, id);
@@ -453,13 +474,21 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
     let mut runtime = SimRuntime::start_skirmish(20, 3503074255122127410, &setup).0;
     let snapshot = run(&mut runtime, 12000);
     for id in (2..=8).map(PlayerId) {
-        let barracks: Vec<&EntitySnapshot> = snapshot
-            .entities
-            .iter()
-            .filter(|e| e.owner == Some(id) && e.entity_type == BARRACKS)
-            .collect();
-        assert_eq!(barracks.len(), 1, "player {}", id.0);
-        assert_eq!(barracks[0].construction, None, "player {}", id.0);
-        assert!(count(&snapshot, id, SOLDIER) > 0, "player {}", id.0);
+        // A player knocked out early has nothing left, and one may have
+        // lost its barracks in battle or taken a rival's: what matters is
+        // that it had one, so trained soldiers (some may have fallen since).
+        if player(&snapshot, id).status != PlayerStatus::Playing {
+            continue;
+        }
+        let trained: u32 = [
+            UnitType::Infantry,
+            UnitType::Archer,
+            UnitType::Cavalry,
+            UnitType::MountedArcher,
+        ]
+        .iter()
+        .map(|unit| player(&snapshot, id).ordered(*unit))
+        .sum();
+        assert!(trained > 0, "player {}", id.0);
     }
 }

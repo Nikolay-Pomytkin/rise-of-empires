@@ -1,5 +1,6 @@
 //! UI systems using bevy_egui
 
+mod battle;
 mod city_labels;
 mod command_card;
 mod console;
@@ -25,6 +26,7 @@ mod settings_menu;
 pub mod theme;
 mod workplace_label;
 
+pub use battle::*;
 pub use command_card::*;
 pub use console::*;
 pub use debug_overlay::*;
@@ -54,6 +56,19 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
+            .init_resource::<BattleNews>()
+            // News of the war, from the snapshots.
+            .add_systems(
+                Update,
+                watch_the_war
+                    .after(crate::session::drive_sim)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
+            .add_systems(OnEnter(GameState::MainMenu), reset_battle_news)
+            .add_systems(
+                EguiPrimaryContextPass,
+                ui_match_end.run_if(in_state(GameState::InGame)),
+            )
             .init_resource::<DevConsole>()
             .init_resource::<event_log::EventLog>()
             // What happened since the last snapshot, for the event log.
@@ -132,6 +147,8 @@ impl Plugin for UiPlugin {
                     loading_note::ui_loading_note,
                     ui_bar_tab,
                     ui_connection_banner,
+                    ui_battle_news,
+                    ui_assimilating_labels,
                     ui_debug_overlay.run_if(debug_enabled),
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),

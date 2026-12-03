@@ -12,6 +12,13 @@
 // - fishing: what a fishing boat catches each minute at a fish site.
 // - explores: it can be sent to explore by itself (the Explore order).
 // - attrition_immune: it loses no health inside other players' borders.
+// - Combat: a blow does `attack` (plus the owner's tech bonus), raised by
+//   `bonus_vs` against the unit types it counters (in percent: 150 is half
+//   as much again), scaled by `vs_buildings` percent against buildings
+//   (50 by default), less the target's `armor`, and never less than 1.
+//   `attack_range` is in tiles from the target's edge; up to 1 is melee,
+//   anything longer is a missile that always hits. A unit with attack 0
+//   never fights.
 
 UnitDefs(
     units: [
@@ -33,19 +40,22 @@ UnitDefs(
             population: 1,
         ),
         (
-            id: "militia",
-            name: "Militia",
-            unit_type: Soldier,
+            id: "infantry",
+            name: "Infantry",
+            unit_type: Infantry,
             cost: (food: 60, wood: 20, stone: 0),
             train_time_ticks: 42,
-            hp: 40,
+            hp: 60,
             speed: 3.5,
             sight: 8.0,
-            attack: 4,
+            attack: 6,
             attack_range: 0.5,
             attack_cooldown_ticks: 20,
-            armor: 0,
+            armor: 1,
             population: 1,
+            // Spears hold off horses; infantry take cities.
+            bonus_vs: {Cavalry: 250, MountedArcher: 200},
+            vs_buildings: 200,
         ),
         (
             id: "fishing_boat",
@@ -79,6 +89,7 @@ UnitDefs(
             armor: 2,
             population: 2,
             domain: Sea,
+            vs_buildings: 60,
         ),
         (
             id: "scholar",
@@ -111,6 +122,58 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
+        ),
+        (
+            id: "archer",
+            name: "Archer",
+            unit_type: Archer,
+            cost: (food: 45, wood: 35),
+            train_time_ticks: 50,
+            hp: 35,
+            speed: 3.5,
+            sight: 9.0,
+            attack: 5,
+            attack_range: 5.0,
+            attack_cooldown_ticks: 30,
+            armor: 0,
+            population: 1,
+            bonus_vs: {Infantry: 150},
+            vs_buildings: 25,
+        ),
+        (
+            id: "cavalry",
+            name: "Cavalry",
+            unit_type: Cavalry,
+            cost: (food: 100, wood: 30),
+            train_time_ticks: 60,
+            hp: 90,
+            speed: 5.5,
+            sight: 9.0,
+            attack: 8,
+            attack_range: 0.5,
+            attack_cooldown_ticks: 20,
+            armor: 1,
+            population: 1,
+            // Rides down archers and anyone working the fields.
+            bonus_vs: {Archer: 175, MountedArcher: 125, Citizen: 150},
+            vs_buildings: 100,
+        ),
+        (
+            id: "mounted_archer",
+            name: "Mounted Archer",
+            unit_type: MountedArcher,
+            cost: (food: 80, wood: 60),
+            train_time_ticks: 60,
+            hp: 55,
+            speed: 5.5,
+            sight: 10.0,
+            attack: 5,
+            attack_range: 4.0,
+            attack_cooldown_ticks: 30,
+            armor: 0,
+            population: 1,
+            bonus_vs: {Infantry: 150},
+            vs_buildings: 25,
         ),
     ],
 )

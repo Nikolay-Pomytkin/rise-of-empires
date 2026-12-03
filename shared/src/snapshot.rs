@@ -94,6 +94,27 @@ pub struct ProductionQueueState {
     pub rally: Option<RallyPoint>,
 }
 
+/// A unit fighting: whom it is after, how many blows it has struck in its
+/// life (so a renderer can tell when it strikes, and loose an arrow), and
+/// whether the target is within its reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CombatState {
+    pub target: EntityId,
+    pub strikes: u32,
+    pub in_range: bool,
+}
+
+/// Whether a player is still in the match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PlayerStatus {
+    #[default]
+    Playing,
+    /// Out of the match: their capital (or every city) was taken.
+    Defeated,
+    /// The last player standing, or the first to hold enough land.
+    Won,
+}
+
 /// Most items a building's production queue holds.
 pub const PRODUCTION_QUEUE_SIZE: usize = 5;
 
@@ -121,6 +142,13 @@ pub struct EntitySnapshot {
     /// A scout exploring by itself (`GameCommand::Explore`).
     #[serde(default)]
     pub exploring: bool,
+    /// A unit fighting someone.
+    #[serde(default)]
+    pub combat: Option<CombatState>,
+    /// A captured building settling in under its new owner: ticks left
+    /// until it can train or be repaired.
+    #[serde(default)]
+    pub assimilating: Option<u32>,
 }
 
 /// Snapshot of a player's state
@@ -143,6 +171,15 @@ pub struct PlayerSnapshot {
     /// unit type. A unit's price rises with it (`cost_step` in units.roe).
     #[serde(default)]
     pub ordered: Vec<(UnitType, u32)>,
+    #[serde(default)]
+    pub status: PlayerStatus,
+    /// The town center the player started with.
+    #[serde(default)]
+    pub capital: Option<EntityId>,
+    /// Their share of the map's land, in thousandths. Kept only in a
+    /// territory match; zero otherwise.
+    #[serde(default)]
+    pub land_share: u32,
 }
 
 impl PlayerSnapshot {
@@ -272,6 +309,12 @@ impl WorldSnapshot {
             });
             h.option(entity.inside, |h, building| h.u64(building.0));
             h.bool(entity.exploring);
+            h.option(entity.combat, |h, combat| {
+                h.u64(combat.target.0);
+                h.u32(combat.strikes);
+                h.bool(combat.in_range);
+            });
+            h.option(entity.assimilating, |h, ticks| h.u32(ticks));
         }
 
         h.len(self.players.len());
@@ -297,6 +340,9 @@ impl WorldSnapshot {
                 h.u8(*unit as u8);
                 h.u32(*count);
             }
+            h.u8(player.status as u8);
+            h.option(player.capital, |h, capital| h.u64(capital.0));
+            h.u32(player.land_share);
         }
 
         h.u64(self.sim_digest);

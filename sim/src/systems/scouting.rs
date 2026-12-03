@@ -375,14 +375,17 @@ impl Exploration {
 }
 
 /// Record what every player's units and buildings see. Only those that
-/// moved, or are new, are looked at: nothing else sees anything it has not
-/// seen already.
+/// moved, are new, or changed hands are looked at: nothing else sees
+/// anything it has not seen already.
 pub fn exploration_system(
     map: Res<WorldMap>,
     territory: Res<TerritoryMap>,
     game_data: Res<GameData>,
     mut exploration: ResMut<Exploration>,
-    moved: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>), Changed<SimPosition>>,
+    moved: Query<
+        (&Owner, &SimPosition, Option<&Unit>, Option<&Building>),
+        Or<(Changed<SimPosition>, Changed<Owner>)>,
+    >,
     everyone: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>)>,
 ) {
     // A map of another size: start over, and look again from everything

@@ -22,6 +22,7 @@
 //   techs.roe says which where.
 // - boost: raises the output of every workplace of `resource` in the same
 //   city by `percent`, plus what the owner has researched (techs.roe).
+// - armor: taken off every blow it suffers (see units.roe), down to 1.
 // - storage: how much of each resource the player can hold, added once the
 //   building is finished. Income past the total is lost.
 // - placement Coast: on dry land at the shore, with open water along one
@@ -41,6 +42,7 @@ BuildingDefs(
             footprint: 4,
             sight: 10.0,
             trains: [Citizen],
+            armor: 2,
             storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300),
         ),
         (
@@ -83,13 +85,14 @@ BuildingDefs(
         (
             building_type: Barracks,
             name: "Barracks",
-            description: "Trains militia and scouts",
+            description: "Trains infantry, archers and scouts",
             cost: (wood: 150, stone: 50),
             build_ticks: 400,
             hp: 1500,
             footprint: 3,
             sight: 7.0,
-            trains: [Soldier, Scout],
+            trains: [Infantry, Archer, Scout],
+            armor: 2,
         ),
         (
             building_type: Library,
@@ -175,6 +178,18 @@ BuildingDefs(
             per_city: Some(1),
             work: Some((resource: Knowledge, slots: 6, per_minute: 12, workers: Scholar)),
             storage: (knowledge: 300),
+        ),
+        (
+            building_type: Stable,
+            name: "Stable",
+            description: "Trains cavalry and mounted archers",
+            cost: (wood: 175, stone: 75),
+            build_ticks: 450,
+            hp: 1500,
+            footprint: 3,
+            sight: 7.0,
+            trains: [Cavalry, MountedArcher],
+            armor: 2,
         ),
     ],
 )

@@ -284,14 +284,11 @@ pub(crate) fn spawn_unit(
         entity_commands.insert(AttritionImmune);
     }
 
-    match def.unit_type {
-        UnitType::Citizen => {
-            entity_commands.insert((Citizen, CitizenTask::idle(), IdleTicks::default()));
-        }
-        UnitType::Soldier => {
-            entity_commands.insert(Soldier);
-        }
-        UnitType::FishingBoat | UnitType::Warship | UnitType::Scholar | UnitType::Scout => {}
+    if def.fights() {
+        entity_commands.insert(Combatant::default());
+    }
+    if def.unit_type == UnitType::Citizen {
+        entity_commands.insert((Citizen, CitizenTask::idle(), IdleTicks::default()));
     }
 
     let bevy_entity = entity_commands.id();
