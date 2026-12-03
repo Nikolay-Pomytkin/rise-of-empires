@@ -95,7 +95,10 @@ pub fn sync_team_layers(
             *anchor = *root_anchor;
         }
         if let (Some(citizen), Some(art)) = (citizen, art.as_deref()) {
-            if let Some(image) = citizen.sheet(art).layers.team.as_ref() {
+            if let Some(image) = citizen
+                .sheet(art)
+                .and_then(|sheet| sheet.layers.team.as_ref())
+            {
                 if sprite.image != *image {
                     sprite.image = image.clone();
                 }
@@ -226,7 +229,7 @@ pub fn update_silhouettes(
         }
         transform.translation = at.truncate().extend(layers::SILHOUETTE);
         let sheet = citizen.sheet(&art);
-        if let Some(image) = sheet.layers.silhouette.as_ref() {
+        if let Some(image) = sheet.and_then(|sheet| sheet.layers.silhouette.as_ref()) {
             if sprite.image != *image {
                 sprite.image = image.clone();
             }

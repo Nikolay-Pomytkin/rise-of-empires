@@ -623,9 +623,20 @@ pub fn begin_match(
 pub fn drive_sim(
     time: Res<Time>,
     state: Res<State<GameState>>,
+    art_loading: Res<crate::render::MatchArtLoading>,
     mut session: NonSendMut<SimSession>,
 ) {
     if !session.started {
+        return;
+    }
+    // A local match waits for its cultures' art to arrive, after its first
+    // tick: that one works out what each player can store, which the
+    // resource panel shows meanwhile.
+    let begun = session
+        .current
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.tick > 0);
+    if art_loading.0 && !session.remote && begun {
         return;
     }
     // A local match stops while the menu is open; one a server runs goes on.

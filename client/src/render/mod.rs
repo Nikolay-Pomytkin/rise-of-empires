@@ -42,7 +42,17 @@ impl Plugin for RenderPlugin {
             .init_resource::<DrawnCities>()
             .init_resource::<DrawnRally>()
             .init_resource::<DrawnRoads>()
+            .init_resource::<MatchArtLoading>()
             .add_systems(Startup, (load_art_assets, setup_road_art))
+            // Before the sim steps (it waits for the art) and before the
+            // first sprites of a culture spawn.
+            .add_systems(
+                Update,
+                load_match_cultures
+                    .after(crate::game_state::update_cultures)
+                    .before(crate::session::drive_sim)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
             .add_systems(
                 Update,
                 update_placement_ghost.run_if(in_state(GameState::InGame)),
