@@ -1007,6 +1007,9 @@ impl<'a> Turn<'a> {
     /// Returns whether there were any.
     fn defend(&mut self) -> bool {
         let territory = self.rules.territory;
+        let map = self.rules.map;
+        // Soldiers on foot answer only what stands on land (a galley off the
+        // coast is out of their reach).
         let intruders: Vec<&UnitView> = self
             .view
             .units
@@ -1015,6 +1018,7 @@ impl<'a> Turn<'a> {
                 unit.owner != self.player
                     && !unit.owner.is_neutral()
                     && unit.unit_type.is_military()
+                    && map.is_land(unit.x, unit.z)
                     && territory.owner_at(unit.x, unit.z) == Some(self.player)
             })
             .collect();
@@ -1025,21 +1029,29 @@ impl<'a> Turn<'a> {
         let Some(first) = free.first() else {
             return true;
         };
+        // Only those on the land its army stands on.
+        let same_land = |unit: &UnitView| {
+            self.rules
+                .regions
+                .is_none_or(|regions| regions.at(first.x, first.z) == regions.at(unit.x, unit.z))
+        };
         let nearest = intruders
             .iter()
+            .filter(|unit| same_land(unit))
             .min_by(|a, b| {
                 let da = shared::distance(first.x, first.z, a.x, a.z);
                 let db = shared::distance(first.x, first.z, b.x, b.z);
                 da.total_cmp(&db).then(a.id.cmp(&b.id))
             })
             .copied();
-        if let Some(intruder) = nearest {
-            self.commands.push(GameCommand::AttackMove {
-                entities: free.iter().map(|u| u.id).collect(),
-                target_x: intruder.x,
-                target_z: intruder.z,
-            });
-        }
+        let Some(intruder) = nearest else {
+            return false;
+        };
+        self.commands.push(GameCommand::AttackMove {
+            entities: free.iter().map(|u| u.id).collect(),
+            target_x: intruder.x,
+            target_z: intruder.z,
+        });
         true
     }
 

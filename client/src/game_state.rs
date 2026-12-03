@@ -325,12 +325,20 @@ fn on_exit_setup() {
 fn handle_pause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     placement: Res<crate::input::BuildingPlacementState>,
+    input: Res<crate::input::InputState>,
     console: Res<crate::ui::DevConsole>,
+    news: Res<crate::ui::BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     // While placing a building, Esc cancels placement instead of pausing;
-    // with the console open, it closes the console.
-    if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_none() && !console.open {
+    // armed for an attack-move, it disarms; with the console open, it
+    // closes the console. Over the end of the match it does nothing.
+    if keyboard.just_pressed(KeyCode::Escape)
+        && placement.placing.is_none()
+        && !input.attack_move
+        && !console.open
+        && !news.ending_shown()
+    {
         next_state.set(GameState::Paused);
     }
 }

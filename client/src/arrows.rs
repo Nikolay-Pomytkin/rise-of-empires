@@ -71,6 +71,8 @@ pub fn loose_arrows(
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
+    // Blows each ranged unit had struck when last seen fighting (zero for
+    // one not yet seen to fight), kept between fights.
     mut seen: Local<HashMap<EntityId, u32>>,
 ) {
     if *state.get() != GameState::InGame {
@@ -82,26 +84,36 @@ pub fn loose_arrows(
     let me = selection.active_player;
     let mut now = HashMap::with_capacity(seen.len());
     for shooter in &current.entities {
-        let (EntityType::Unit(unit), Some(combat)) = (shooter.entity_type, shooter.combat) else {
+        let EntityType::Unit(unit) = shooter.entity_type else {
             continue;
         };
         if !info.unit_def(unit).is_some_and(|def| def.is_ranged()) {
             continue;
         }
+        let before = seen.get(&shooter.id).copied();
+        let Some(combat) = shooter.combat else {
+            now.insert(shooter.id, before.unwrap_or(0));
+            continue;
+        };
         now.insert(shooter.id, combat.strikes);
-        let fresh = seen
-            .get(&shooter.id)
-            .is_some_and(|before| *before != combat.strikes);
-        if !fresh {
+        // A shooter first seen mid-fight shows its next blow, not one
+        // struck before it came into view.
+        if before.is_none_or(|before| before == combat.strikes) {
             continue;
         }
-        let Ok(index) = current
-            .entities
-            .binary_search_by_key(&combat.target, |e| e.id)
+        // A target the blow killed is gone already: it stood where the
+        // snapshot before showed it.
+        let find = |snapshot: &shared::WorldSnapshot| {
+            snapshot
+                .entities
+                .binary_search_by_key(&combat.target, |e| e.id)
+                .ok()
+                .map(|index| snapshot.entities[index].clone())
+        };
+        let Some(target) = find(current).or_else(|| session.previous.as_ref().and_then(find))
         else {
             continue;
         };
-        let target = &current.entities[index];
         let (from, to) = (
             Vec2::new(shooter.position[0], shooter.position[2]),
             Vec2::new(target.position[0], target.position[2]),

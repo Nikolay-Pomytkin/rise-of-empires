@@ -6,7 +6,7 @@
 //! Presentation only: the client tells what happened by comparing each new
 //! snapshot with the last one it looked at, for the local player.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -56,13 +56,23 @@ pub struct Seen {
     buildings: HashMap<EntityId, (BuildingType, bool)>,
     techs: Vec<String>,
     age: String,
+    /// Units and buildings someone else holds: one that passes between
+    /// players (a captured city) was taken, not built, trained or
+    /// destroyed.
+    others: HashSet<EntityId>,
 }
 
 impl Seen {
     /// `player`'s things in `snapshot`.
     pub fn of(snapshot: &WorldSnapshot, player: PlayerId) -> Self {
         let mut seen = Seen::default();
-        for entity in snapshot.entities.iter().filter(|e| e.owner == Some(player)) {
+        for entity in &snapshot.entities {
+            if entity.owner != Some(player) {
+                if !matches!(entity.entity_type, EntityType::ResourceNode(_)) {
+                    seen.others.insert(entity.id);
+                }
+                continue;
+            }
             match entity.entity_type {
                 EntityType::Unit(_) => {
                     seen.units.insert(entity.id, entity.entity_type);
@@ -101,7 +111,7 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
     for id in ids {
         let (building, finished) = now.buildings[id];
         let was_finished = before.buildings.get(id).is_some_and(|(_, done)| *done);
-        if finished && !was_finished {
+        if finished && !was_finished && !before.others.contains(id) {
             match (building, (names.city)(*id)) {
                 (BuildingType::TownCenter, Some(city)) => {
                     out.push((format!("{city} founded"), Happening::Built));
@@ -126,7 +136,7 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
     let mut lost: Vec<(&EntityId, &(BuildingType, bool))> = before
         .buildings
         .iter()
-        .filter(|(id, _)| !now.buildings.contains_key(id))
+        .filter(|(id, _)| !now.buildings.contains_key(id) && !now.others.contains(id))
         .collect();
     lost.sort_by_key(|(id, _)| **id);
     for (_, (building, finished)) in lost {
@@ -141,7 +151,8 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
     let mut ids: Vec<&EntityId> = now.units.keys().collect();
     ids.sort();
     for id in ids {
-        if let (EntityType::Unit(unit), false) = (now.units[id], before.units.contains_key(id)) {
+        let new = !before.units.contains_key(id) && !before.others.contains(id);
+        if let (EntityType::Unit(unit), true) = (now.units[id], new) {
             out.push((
                 format!("{} trained", (names.unit)(unit)),
                 Happening::Trained,
@@ -151,7 +162,7 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
     let mut gone: Vec<(&EntityId, &EntityType)> = before
         .units
         .iter()
-        .filter(|(id, _)| !now.units.contains_key(id))
+        .filter(|(id, _)| !now.units.contains_key(id) && !now.others.contains(id))
         .collect();
     gone.sort_by_key(|(id, _)| **id);
     for (_, kind) in gone {
@@ -323,7 +334,29 @@ mod tests {
                 .collect(),
             techs: Vec::new(),
             age: "dark".to_owned(),
+            others: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_city_changing_hands_is_not_built_or_destroyed() {
+        let names = names_for_tests();
+        let ids = |ids: &[u64]| ids.iter().map(|&id| EntityId::new(id)).collect();
+        // A rival's city with a farm and a scholar becomes ours...
+        let mut before = seen(&[(10, UnitType::Citizen)], &[]);
+        before.others = ids(&[1, 5, 12]);
+        let now = seen(
+            &[(10, UnitType::Citizen), (12, UnitType::Scholar)],
+            &[
+                (1, BuildingType::TownCenter, true),
+                (5, BuildingType::Farm, true),
+            ],
+        );
+        assert!(happenings(&before, &now, &names).is_empty());
+        // ...and ours becomes a rival's.
+        let mut lost = seen(&[(10, UnitType::Citizen)], &[]);
+        lost.others = ids(&[1, 5, 12]);
+        assert!(happenings(&now, &lost, &names).is_empty());
     }
 
     #[test]

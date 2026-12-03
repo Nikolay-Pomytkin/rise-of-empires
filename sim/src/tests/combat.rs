@@ -1,6 +1,8 @@
 //! Fighting, capture, and winning and losing a match.
 
-use super::economy::{command, finish_at_nearest_site, rich_runtime, snapshot, step, ME};
+use super::economy::{
+    command, finish_at_nearest_site, rich_runtime, set_stock, snapshot, step, ME,
+};
 use super::{spawn_finished, spawn_unit_at};
 use crate::*;
 use shared::*;
@@ -350,6 +352,61 @@ fn citizens_repair_a_damaged_building() {
     }
 }
 
+#[test]
+fn mending_a_workplace_pays_no_first_load() {
+    let (mut runtime, layout) = rich_runtime(38);
+    let (_, camp) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::LumberCamp);
+    let entity_of = runtime.sim_world_mut().get_bevy_entity(camp).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(entity_of)
+        .unwrap()
+        .current = 100;
+    set_stock(&mut runtime, ResourceType::Wood, 0);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Work {
+            entities: layout.citizens.clone(),
+            building: camp,
+        },
+    );
+    let wood = |r: &SimRuntime| {
+        snapshot(r)
+            .players
+            .iter()
+            .find(|p| p.id == ME)
+            .unwrap()
+            .resources
+            .get(ResourceType::Wood)
+    };
+    until(&mut runtime, 20 * 120, |r| {
+        entity(r, camp)
+            .and_then(|e| e.health)
+            .is_some_and(|(hp, max)| hp == max)
+    });
+    // Nobody was cutting wood while they mended it, and mending it is not
+    // finishing it: no load of wood came with it.
+    assert_eq!(wood(&runtime), 0);
+}
+
+/// Take `city` from whoever holds it with a big enough army of player 2's.
+fn take(runtime: &mut SimRuntime, city: EntityId) -> Vec<EntityId> {
+    let army = squad(runtime, UnitType::Infantry, RIVAL, at(runtime, city), 20);
+    order(
+        runtime,
+        RIVAL,
+        GameCommand::Attack {
+            entities: army.clone(),
+            target: city,
+        },
+    );
+    until(runtime, 20 * 60, |r| {
+        entity(r, city).and_then(|e| e.owner) == Some(RIVAL)
+    });
+    army
+}
+
 /// Take player 1's capital with a big enough army of player 2's.
 fn take_the_capital(runtime: &mut SimRuntime, bases: &[SkirmishLayout]) -> Vec<EntityId> {
     let capital = bases[0].town_center;
@@ -482,6 +539,40 @@ fn in_a_conquest_one_city_left_keeps_a_player_in() {
     step(&mut runtime, 20 * 62);
     assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
     assert_eq!(status(&runtime, RIVAL), PlayerStatus::Playing);
+}
+
+#[test]
+fn a_city_settling_doesnt_put_out_a_player_who_can_still_take_one_back() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
+    let town = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let (sx, sz) = bases[0].start;
+    let away = runtime
+        .map()
+        .nearest_land(sx - 2.0 * BORDER_RADIUS, sz, 10)
+        .expect("land for a second city");
+    let second = spawn_finished(&mut runtime, &town, ME, away);
+    step(&mut runtime, 1);
+    // Player 1 loses the second city, then the capital.
+    take(&mut runtime, second);
+    let capital = bases[0].town_center;
+    take(&mut runtime, capital);
+    // When the second has settled, player 1 holds no city, but the capital
+    // is still theirs to take back.
+    until(&mut runtime, 20 * 61, |r| {
+        entity(r, second).unwrap().assimilating.is_none()
+    });
+    step(&mut runtime, 1);
+    assert!(entity(&runtime, capital).unwrap().assimilating.is_some());
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    // Once the capital has settled too, they are out.
+    until(&mut runtime, 20 * 61, |r| {
+        entity(r, capital).unwrap().assimilating.is_none()
+    });
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
 }
 
 #[test]

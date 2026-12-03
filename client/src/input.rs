@@ -44,6 +44,9 @@ pub struct InputState {
     /// Armed by A (or the command card): the next left click on the map
     /// sends the selected units there, fighting what they meet.
     pub attack_move: bool,
+    /// How long A has been held, in seconds: held to pan the camera, it
+    /// doesn't arm an attack-move.
+    pub a_held: f32,
 }
 
 #[derive(Resource)]
@@ -93,8 +96,11 @@ pub struct BuildingPlacementState {
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
+/// Seconds A must be held for it to count as panning, not attack-move.
+const PAN_HOLD: f32 = 0.25;
 
 pub fn handle_pointer(
+    time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -168,6 +174,16 @@ pub fn handle_pointer(
     {
         input_state.attack_move = true;
     }
+    // A is also the camera's pan-left key: held down to pan, it disarms
+    // the attack-move it armed.
+    if keyboard.pressed(KeyCode::KeyA) {
+        input_state.a_held += time.delta_secs();
+        if input_state.a_held > PAN_HOLD {
+            input_state.attack_move = false;
+        }
+    } else {
+        input_state.a_held = 0.0;
+    }
 
     // A box drag that started on the map may end over the command bar.
     if pointer_blocked && !input_state.left_held {
@@ -181,7 +197,7 @@ pub fn handle_pointer(
         input_state.attack_move = false;
         if let Some(grid) = input_state.mouse_grid {
             session.enqueue(GameCommand::AttackMove {
-                entities: selection.selected.clone(),
+                entities: fighters.clone(),
                 target_x: grid.x,
                 target_z: grid.y,
             });
@@ -491,7 +507,8 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .collect()
 }
 
-/// The selected units of the player's own that can fight.
+/// The selected units of the player's own that are sent to fight:
+/// soldiers and galleys (citizens only strike back).
 pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
@@ -501,8 +518,12 @@ pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Ve
         .iter()
         .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
         .filter(|e| e.owner == Some(selection.active_player))
+        // Soldiers and galleys: citizens fight back, but aren't sent to.
         .filter(|e| match e.entity_type {
-            EntityType::Unit(unit) => info.unit_def(unit).is_some_and(|def| def.fights()),
+            EntityType::Unit(unit) => {
+                unit != shared::UnitType::Citizen
+                    && info.unit_def(unit).is_some_and(|def| def.fights())
+            }
             _ => false,
         })
         .map(|e| e.id)

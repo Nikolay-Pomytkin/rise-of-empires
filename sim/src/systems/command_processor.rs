@@ -277,14 +277,18 @@ pub fn process_commands(
                 else {
                     continue;
                 };
-                // A damaged building is mended first, unless it is still
-                // assimilating.
-                let repairable = sim_world
+                // A damaged building is mended first. Nothing in a city
+                // still assimilating is mended or built.
+                let (damaged, assimilating) = sim_world
                     .get_bevy_entity(building)
                     .and_then(|entity| buildings.get(entity).ok())
-                    .is_some_and(|(.., (health, assimilating))| {
-                        !under_construction && !health.is_full() && !assimilating
+                    .map_or((false, false), |(.., (health, assimilating))| {
+                        (!health.is_full(), assimilating)
                     });
+                if assimilating && under_construction {
+                    continue;
+                }
+                let repairable = !under_construction && damaged && !assimilating;
                 if repairable {
                     for_each_unit(&sim_world, &mut units, &entities, player, |_, at, task| {
                         if let Some(mut task) = task {

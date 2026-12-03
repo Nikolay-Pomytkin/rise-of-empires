@@ -52,9 +52,16 @@ pub struct BattleNews {
     ending: Option<PlayerStatus>,
     /// Whether the player has closed the end-of-match screen to watch on.
     dismissed: bool,
+    /// The match this is the news of.
+    seed: Option<u64>,
 }
 
 impl BattleNews {
+    /// Whether the end-of-match screen is up.
+    pub fn ending_shown(&self) -> bool {
+        self.ending.is_some() && !self.dismissed
+    }
+
     fn tell(&mut self, text: impl Into<String>, colour: egui::Color32) {
         self.notices.push(Notice {
             text: text.into(),
@@ -74,11 +81,17 @@ pub fn reset_battle_news(mut news: ResMut<BattleNews>) {
 /// Compare the newest snapshot with the last and post notices.
 pub fn watch_the_war(
     time: Res<Time>,
+    state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     mut news: ResMut<BattleNews>,
 ) {
-    let dt = time.delta_secs();
+    // Notices wait while the game is paused.
+    let dt = if *state.get() == GameState::Paused {
+        0.0
+    } else {
+        time.delta_secs()
+    };
     news.alarm_in = (news.alarm_in - dt).max(0.0);
     for notice in &mut news.notices {
         notice.left -= dt;
@@ -92,8 +105,11 @@ pub fn watch_the_war(
         return;
     }
     // A new match (or a loaded one) starts the news over.
-    if news.tick.is_some_and(|tick| tick > snapshot.tick) {
-        *news = BattleNews::default();
+    if news.seed != Some(session.seed) || news.tick.is_some_and(|tick| tick > snapshot.tick) {
+        *news = BattleNews {
+            seed: Some(session.seed),
+            ..BattleNews::default()
+        };
     }
     let first = news.tick.is_none();
     news.tick = Some(snapshot.tick);
@@ -247,9 +263,14 @@ pub fn ui_assimilating_labels(
     let me = selection.active_player;
     let rate = session.tick_rate.max(1);
     for entity in &snapshot.entities {
+        // Every building in a captured city assimilates; the city's town
+        // center speaks for them.
         let Some(left) = entity.assimilating else {
             continue;
         };
+        if entity.entity_type != EntityType::Building(BuildingType::TownCenter) {
+            continue;
+        }
         let (x, z) = (entity.position[0], entity.position[2]);
         if !fog
             .as_deref()
@@ -311,6 +332,14 @@ pub fn ui_match_end(
         "Keep Watching"
     };
     theme::paint_modal_scrim(ctx);
+    // Nothing behind the screen takes a click.
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("match_end_shield"))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            ui.allocate_rect(screen, egui::Sense::click());
+        });
     egui::Area::new(egui::Id::new("match_end"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .order(egui::Order::Foreground)

@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingType, Domain, EntityId, PlayerId, PlayerStatus, UnitType, VictoryCondition,
-    TERRITORY_WIN_PERMILLE,
+    BuildingType, Domain, EntityId, LandRegions, PlayerId, PlayerStatus, UnitType,
+    VictoryCondition, TERRITORY_WIN_PERMILLE,
 };
 
 use crate::components::*;
@@ -227,7 +227,13 @@ pub fn combat_system(
     targets: Targets,
     mut fighters: Fighters,
     mut health: Query<&mut Health>,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<LandRegions>>,
 ) {
+    if regions.is_none() || map.is_changed() {
+        *regions = Some(map.0.land_regions());
+    }
+    let regions = regions.as_ref().expect("worked out above");
     let field = Field::new(
         targets
             .iter()
@@ -295,9 +301,13 @@ pub fn combat_system(
         let here = (pos.x, pos.z);
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let citizen = task.is_some();
-        // Somewhere it can fight from: within reach, or where it can go.
+        // Somewhere it can fight from: within reach, or where it can go (on
+        // foot, only on the land it stands on).
         let reachable = |mark: &Mark| {
-            edge_distance(here, mark) <= def.attack_range || domain.allows(&map.0, mark.x, mark.z)
+            edge_distance(here, mark) <= def.attack_range
+                || (domain.allows(&map.0, mark.x, mark.z)
+                    && (domain != Domain::Land
+                        || regions.at(here.0, here.1) == regions.at(mark.x, mark.z)))
         };
 
         // The target it already has, if that is still an enemy standing.
@@ -316,6 +326,7 @@ pub fn combat_system(
                 && shared::distance(here.0, here.1, chase.0, chase.1) > CHASE_SLACK
             {
                 current = None;
+                fighter.chase = None;
                 if matches!(fighter.order, CombatOrder::Attack(_)) {
                     fighter.order = CombatOrder::None;
                 }
@@ -638,11 +649,11 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
         &mut Assimilating,
         Has<TownCenter>,
     )>();
-    let mut settled: Vec<(EntityId, Entity, PlayerId, bool)> = Vec::new();
+    let mut settled: Vec<(EntityId, Entity, PlayerId, PlayerId, bool)> = Vec::new();
     for (entity, sim, owner, mut assimilating, town) in settling.iter_mut(world) {
         assimilating.ticks_left = assimilating.ticks_left.saturating_sub(1);
         if assimilating.ticks_left == 0 {
-            settled.push((sim.id, entity, owner.player_id, town));
+            settled.push((sim.id, entity, owner.player_id, assimilating.from, town));
         }
     }
     settled.sort_by_key(|(id, ..)| *id);
@@ -650,19 +661,20 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
         world.entity_mut(*entity).remove::<Assimilating>();
     }
 
-    // A city that has settled under its captor may put a player out.
-    for (city, _, captor, town) in settled {
-        if !town {
+    // A city that has settled under its captor may put out the player it
+    // was taken from: for good if it was their capital (in a capital
+    // match), or if they hold no city and none of theirs can still be taken
+    // back.
+    for (city, _, captor, from, town) in settled {
+        if !town || from == captor {
             continue;
         }
-        for (player, capital) in contenders(world) {
-            if player == captor {
-                continue;
-            }
-            let lost_capital = condition == VictoryCondition::Capital && capital == city;
-            if lost_capital || !holds_a_city(world, player) {
-                defeat(world, player, captor);
-            }
+        let Some((_, capital)) = contenders(world).into_iter().find(|(p, _)| *p == from) else {
+            continue;
+        };
+        let lost_capital = condition == VictoryCondition::Capital && capital == city;
+        if lost_capital || (!holds_a_city(world, from) && !can_take_back(world, from)) {
+            defeat(world, from, captor);
         }
     }
 
@@ -725,6 +737,13 @@ fn contenders(world: &World) -> Vec<(PlayerId, EntityId)> {
         .filter(|s| s.status == PlayerStatus::Playing)
         .filter_map(|s| s.capital.map(|capital| (s.id, capital)))
         .collect()
+}
+
+/// Whether a city taken from `player` is still assimilating, so they may
+/// yet take it back.
+fn can_take_back(world: &mut World, player: PlayerId) -> bool {
+    let mut towns = world.query_filtered::<&Assimilating, With<TownCenter>>();
+    towns.iter(world).any(|a| a.from == player)
 }
 
 fn holds_a_city(world: &mut World, player: PlayerId) -> bool {

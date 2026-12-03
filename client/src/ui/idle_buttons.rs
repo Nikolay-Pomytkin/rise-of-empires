@@ -60,15 +60,17 @@ pub fn is_idle(
     match (kind, entity.entity_type) {
         (Idle::Citizens, EntityType::Unit(UnitType::Citizen)) => {
             still
+                && entity.combat.is_none()
                 && entity
                     .citizen
                     .as_ref()
                     .is_none_or(|state| state.activity == CitizenActivity::Idle)
         }
+        // Standing still to shoot or strike is not idle.
         (Idle::Military, EntityType::Unit(unit))
             if unit.is_military() || unit == UnitType::Scout =>
         {
-            still && !entity.exploring
+            still && !entity.exploring && entity.combat.is_none()
         }
         _ => false,
     }
@@ -282,6 +284,13 @@ mod tests {
         assert!(is_idle(Idle::Military, &scout, None, me));
         scout.exploring = true;
         assert!(!is_idle(Idle::Military, &scout, Some(here), me));
+        let mut fighting = unit(42, UnitType::Archer, 1, here, None);
+        fighting.combat = Some(shared::CombatState {
+            target: EntityId::new(99),
+            in_range: true,
+            strikes: 3,
+        });
+        assert!(!is_idle(Idle::Military, &fighting, Some(here), me));
         let boat = unit(6, UnitType::FishingBoat, 1, here, None);
         assert!(!is_idle(Idle::Military, &boat, Some(here), me));
     }

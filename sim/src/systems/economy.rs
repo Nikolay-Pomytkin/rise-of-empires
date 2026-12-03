@@ -249,16 +249,19 @@ pub fn construction_system(
     game_data: Res<GameData>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
-    mut sites: Query<(
-        Entity,
-        &SimEntity,
-        &Owner,
-        &Building,
-        &SimPosition,
-        &mut UnderConstruction,
-        &mut Health,
-        Option<&Workplace>,
-    )>,
+    mut sites: Query<
+        (
+            Entity,
+            &SimEntity,
+            &Owner,
+            &Building,
+            &SimPosition,
+            &mut UnderConstruction,
+            &mut Health,
+            Option<&Workplace>,
+        ),
+        Without<Assimilating>,
+    >,
     mut damaged: Query<
         (
             &SimEntity,
@@ -366,7 +369,8 @@ pub fn construction_system(
             }
         }
         // A workplace's first load: some of its resource, up to storage.
-        if let Some(work) = def.work.filter(|work| work.on_completion > 0) {
+        // Mending it gives none.
+        if let Some(work) = def.work.filter(|work| work.on_completion > 0 && !mended) {
             if let Some(state) = sim_world.get_player_mut(player) {
                 let mut bonus = ResourceBundle::default();
                 bonus.set(work.resource, work.on_completion);
