@@ -14,8 +14,10 @@ if [ $# -ne 2 ]; then
   echo "usage: $0 <client binary> <output .tar.gz>" >&2
   exit 1
 fi
-binary=$1
-out=$2
+# Both paths as given from where it was run, before moving to the repo.
+binary="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+mkdir -p "$(dirname "$2")"
+out="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 
 cd "$(dirname "$0")/.."
 
@@ -29,7 +31,6 @@ cp "$binary" "$dir/$name"
 chmod 755 "$dir/$name"
 cp -R client/assets "$dir/assets"
 
-mkdir -p "$(dirname "$out")"
 rm -f "$out"
 # Owned by root in the archive, whoever packed it.
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out" "$name"
