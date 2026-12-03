@@ -12,6 +12,7 @@ mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
 mod leader_select;
+mod limits;
 mod loading_note;
 mod main_menu;
 mod match_settings;
@@ -139,6 +140,7 @@ impl Plugin for UiPlugin {
                     event_log::ui_event_log,
                     ui_leader_medallion,
                     ui_empires_panel,
+                    limits::ui_limits_panel,
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
                     city_labels::ui_city_labels,
