@@ -74,7 +74,19 @@ pub fn ui_empires_panel(
                         age,
                     )
                 });
-                seat_row(ui, seat, score, age, standing);
+                // The wonders it holds, finished.
+                let wonders: Vec<String> = snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.owner == Some(seat.player) && e.construction.is_none())
+                    .filter_map(|e| match e.entity_type {
+                        shared::EntityType::Building(kind) => info?.building_def(kind),
+                        _ => None,
+                    })
+                    .filter(|def| def.is_wonder())
+                    .map(|def| def.name.clone())
+                    .collect();
+                seat_row(ui, seat, score, age, standing, &wonders);
             }
         });
 }
@@ -180,7 +192,14 @@ fn shadowed(
     rect
 }
 
-fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>, age: u32, standing: Standing) {
+fn seat_row(
+    ui: &mut egui::Ui,
+    seat: &Seat,
+    score: Option<Score>,
+    age: u32,
+    standing: Standing,
+    wonders: &[String],
+) {
     let (rect, response) = ui.allocate_exact_size(ROW, egui::Sense::hover());
     let y = rect.center().y;
     let human = seat.kind == SeatKind::Human;
@@ -273,6 +292,13 @@ fn seat_row(ui: &mut egui::Ui, seat: &Seat, score: Option<Score>, age: u32, stan
                 .color(palette::PARCHMENT_DIM)
                 .size(11.5),
         );
+        if !wonders.is_empty() {
+            ui.label(
+                egui::RichText::new(format!("Wonders: {}", wonders.join(", ")))
+                    .color(palette::GOLD)
+                    .size(12.0),
+            );
+        }
         if let Some(score) = score {
             ui.add_space(4.0);
             egui::Grid::new("score_parts")

@@ -92,7 +92,16 @@ pub fn process_commands(
         Query<&Inside>,
         Query<&mut Explorer>,
         Query<&mut Combatant>,
-        Query<(&Owner, Has<Unit>, Has<Building>, Has<Wonder>, Has<UnderConstruction>), Without<Inside>>,
+        Query<
+            (
+                &Owner,
+                Has<Unit>,
+                Has<Building>,
+                Has<Wonder>,
+                Has<UnderConstruction>,
+            ),
+            Without<Inside>,
+        >,
     ),
 ) {
     // Advance tick
@@ -529,7 +538,7 @@ pub fn process_commands(
                     .and_then(|entity| targets.get(entity).ok())
                     .is_some_and(|(owner, unit, building, wonder, site)| {
                         (unit || building)
-                            && !(wonder && !site)
+                            && (!wonder || site)
                             && !owner.is_neutral()
                             && owner.player_id != player
                     });
@@ -808,10 +817,9 @@ fn research(
     } else if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {
         return;
     }
-    let (Some(place), Some((cost, ticks))) = (
-        tree.researched_at(id),
-        tree.research_price(id, discount),
-    ) else {
+    let (Some(place), Some((cost, ticks))) =
+        (tree.researched_at(id), tree.research_price(id, discount))
+    else {
         return;
     };
     let item = ProductionItem::research(id, cost, ticks);

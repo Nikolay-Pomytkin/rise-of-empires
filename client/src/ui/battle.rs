@@ -1,5 +1,6 @@
 //! News of the war for the local player: a strip of notices at the top of
-//! the screen (under attack, a city lost or taken, a rival knocked out), a
+//! the screen (under attack, a city lost or taken, a rival knocked out, a
+//! wonder begun, finished, or lost in the race for it), a
 //! countdown over every city still settling in after capture, and the end
 //! of the match.
 //!
@@ -37,6 +38,107 @@ struct Notice {
     left: f32,
 }
 
+/// A wonder as the news last saw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WonderSeen {
+    kind: BuildingType,
+    owner: Option<PlayerId>,
+    finished: bool,
+}
+
+/// What happened to the wonders between two looks: notices for `me`, each
+/// with whether it is good news, bad news, or neither. Empires are named by
+/// `name`.
+fn wonder_news(
+    before: &BTreeMap<EntityId, WonderSeen>,
+    now: &BTreeMap<EntityId, WonderSeen>,
+    me: PlayerId,
+    name: impl Fn(PlayerId) -> String,
+) -> Vec<(String, Tone)> {
+    let mut news = Vec::new();
+    let who = |owner: Option<PlayerId>| match owner {
+        Some(owner) if owner == me => "You".to_owned(),
+        Some(owner) => capitalised(&name(owner)),
+        None => "Someone".to_owned(),
+    };
+    for (id, wonder) in now {
+        let what = wonder.kind.noun();
+        match before.get(id) {
+            None if !wonder.finished => {
+                let verb = if wonder.owner == Some(me) {
+                    "have"
+                } else {
+                    "has"
+                };
+                news.push((
+                    format!("{} {verb} begun {what}.", who(wonder.owner)),
+                    Tone::Plain,
+                ));
+            }
+            // Finished since: whoever was building it did it, even if its
+            // city fell at the same moment.
+            Some(seen) if !seen.finished && wonder.finished => {
+                let builder = seen.owner;
+                let verb = if builder == Some(me) { "have" } else { "has" };
+                let tone = if builder == Some(me) {
+                    Tone::Good
+                } else {
+                    Tone::Plain
+                };
+                news.push((format!("{} {verb} finished {what}!", who(builder)), tone));
+            }
+            _ => {}
+        }
+    }
+    // The player's foundations gone because someone else finished first.
+    for (id, seen) in before {
+        if seen.finished || seen.owner != Some(me) || now.contains_key(id) {
+            continue;
+        }
+        let winner = now
+            .values()
+            .find(|w| w.kind == seen.kind && w.finished)
+            .map(|w| w.owner);
+        if let Some(winner) = winner {
+            news.push((
+                format!(
+                    "{} finished {} first: your foundation is lost.",
+                    who(winner),
+                    seen.kind.noun()
+                ),
+                Tone::Bad,
+            ));
+        }
+    }
+    news
+}
+
+/// Good news, bad news, or neither: the notice's colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Good,
+    Bad,
+    Plain,
+}
+
+impl Tone {
+    fn colour(self) -> egui::Color32 {
+        match self {
+            Tone::Good => palette::BONUS,
+            Tone::Bad => palette::DANGER,
+            Tone::Plain => palette::GOLD_BRIGHT,
+        }
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// What the player has been told, and what the last snapshot looked like.
 #[derive(Resource, Default)]
 pub struct BattleNews {
@@ -45,6 +147,8 @@ pub struct BattleNews {
     tick: Option<u64>,
     /// Owner of every finished town center, as last seen.
     cities: BTreeMap<EntityId, Option<PlayerId>>,
+    /// Every wonder, finished or going up, as last seen.
+    wonders: BTreeMap<EntityId, WonderSeen>,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Seconds until another "under attack" notice may show.
     alarm_in: f32,
@@ -84,6 +188,7 @@ pub fn watch_the_war(
     state: Res<State<GameState>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    roster: Res<crate::session::MatchRoster>,
     mut news: ResMut<BattleNews>,
 ) {
     // Notices wait while the game is paused.
@@ -158,6 +263,32 @@ pub fn watch_the_war(
         }
     }
     news.cities = cities;
+
+    // Wonders begun, finished, and lost in the race for them.
+    let wonders: BTreeMap<EntityId, WonderSeen> = snapshot
+        .entities
+        .iter()
+        .filter_map(|e| {
+            let EntityType::Building(kind) = e.entity_type else {
+                return None;
+            };
+            let def = session.info.as_ref()?.building_def(kind)?;
+            def.is_wonder().then_some((
+                e.id,
+                WonderSeen {
+                    kind,
+                    owner: e.owner,
+                    finished: e.construction.is_none(),
+                },
+            ))
+        })
+        .collect();
+    if !first {
+        for (text, tone) in wonder_news(&news.wonders, &wonders, me, |p| roster.empire_name(p)) {
+            news.tell(text, tone.colour());
+        }
+    }
+    news.wonders = wonders;
 
     // Players knocked out, and the end of the match.
     for player in &snapshot.players {
@@ -365,4 +496,83 @@ pub fn ui_match_end(
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: PlayerId = PlayerId(1);
+    const RIVAL: PlayerId = PlayerId(2);
+
+    fn seen(kind: BuildingType, owner: PlayerId, finished: bool) -> WonderSeen {
+        WonderSeen {
+            kind,
+            owner: Some(owner),
+            finished,
+        }
+    }
+
+    fn name(player: PlayerId) -> String {
+        format!("the Empire of {}", player.0)
+    }
+
+    #[test]
+    fn a_wonder_begun_and_finished_is_news_to_everyone() {
+        let library = BuildingType::GreatLibrary;
+        let before = BTreeMap::new();
+        let begun = BTreeMap::from([(EntityId(7), seen(library, RIVAL, false))]);
+        assert_eq!(
+            wonder_news(&before, &begun, ME, name),
+            vec![(
+                "The Empire of 2 has begun the Great Library.".to_owned(),
+                Tone::Plain
+            )]
+        );
+        let finished = BTreeMap::from([(EntityId(7), seen(library, RIVAL, true))]);
+        assert_eq!(
+            wonder_news(&begun, &finished, ME, name),
+            vec![(
+                "The Empire of 2 has finished the Great Library!".to_owned(),
+                Tone::Plain
+            )]
+        );
+        // Nothing more while it stands.
+        assert!(wonder_news(&finished, &finished, ME, name).is_empty());
+    }
+
+    #[test]
+    fn losing_the_race_costs_the_foundation() {
+        let gardens = BuildingType::HangingGardens;
+        let before = BTreeMap::from([
+            (EntityId(3), seen(gardens, ME, false)),
+            (EntityId(4), seen(gardens, RIVAL, false)),
+        ]);
+        let after = BTreeMap::from([(EntityId(4), seen(gardens, RIVAL, true))]);
+        let news = wonder_news(&before, &after, ME, name);
+        assert_eq!(
+            news,
+            vec![
+                (
+                    "The Empire of 2 has finished the Hanging Gardens!".to_owned(),
+                    Tone::Plain
+                ),
+                (
+                    "The Empire of 2 finished the Hanging Gardens first: your foundation is lost."
+                        .to_owned(),
+                    Tone::Bad
+                ),
+            ]
+        );
+        // The winner's own news.
+        let mine = BTreeMap::from([(EntityId(3), seen(gardens, ME, true))]);
+        let before = BTreeMap::from([(EntityId(3), seen(gardens, ME, false))]);
+        assert_eq!(
+            wonder_news(&before, &mine, ME, name),
+            vec![(
+                "You have finished the Hanging Gardens!".to_owned(),
+                Tone::Good
+            )]
+        );
+    }
 }

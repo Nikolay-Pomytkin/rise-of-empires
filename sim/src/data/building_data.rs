@@ -79,7 +79,10 @@ impl BuildingDefs {
                         "building '{name}' has an effect buildings can't have: {effect:?}"
                     ));
                 }
-                if let shared::Effect::FreeUnit { every_seconds: 0, .. } = effect {
+                if let shared::Effect::FreeUnit {
+                    every_seconds: 0, ..
+                } = effect
+                {
                     return Err(format!("building '{name}' sends out units with no wait"));
                 }
             }

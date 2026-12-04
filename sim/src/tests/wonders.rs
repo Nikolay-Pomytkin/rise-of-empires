@@ -128,8 +128,18 @@ fn a_wonder_waits_for_its_age_and_each_player_lays_one() {
     let tick = runtime.current_tick();
     let other = (site.0 + 8, site.1);
     runtime.enqueue_commands(vec![
-        StampedCommand::new(tick + 1, ME, tick, build(&layout.citizens[..1], GARDENS, site)),
-        StampedCommand::new(tick + 1, ME, tick + 1, build(&layout.citizens[1..2], GARDENS, other)),
+        StampedCommand::new(
+            tick + 1,
+            ME,
+            tick,
+            build(&layout.citizens[..1], GARDENS, site),
+        ),
+        StampedCommand::new(
+            tick + 1,
+            ME,
+            tick + 1,
+            build(&layout.citizens[1..2], GARDENS, other),
+        ),
     ]);
     step(&mut runtime, 1);
     assert_eq!(all_of(&runtime, GARDENS).len(), 1);
@@ -148,7 +158,11 @@ fn the_first_to_finish_keeps_it_and_the_others_lose_their_foundations() {
         give(&mut runtime, player, 2000);
     }
     let mine = city_site(&runtime, &bases[0], COLOSSUS);
-    order(&mut runtime, ME, build(&bases[0].citizens[..1], COLOSSUS, mine));
+    order(
+        &mut runtime,
+        ME,
+        build(&bases[0].citizens[..1], COLOSSUS, mine),
+    );
     let (sx, sz) = bases[1].start;
     let theirs = spawn_wonder(&mut runtime, COLOSSUS, RIVAL, (sx + 8.0, sz), false);
     let rival_stock = stock(&runtime, RIVAL);
@@ -171,7 +185,11 @@ fn the_first_to_finish_keeps_it_and_the_others_lose_their_foundations() {
     order(
         &mut runtime,
         RIVAL,
-        build(&bases[1].citizens[..1], COLOSSUS, (sx as i32 + 8, sz as i32)),
+        build(
+            &bases[1].citizens[..1],
+            COLOSSUS,
+            (sx as i32 + 8, sz as i32),
+        ),
     );
     assert_eq!(all_of(&runtime, COLOSSUS).len(), 1);
     assert_eq!(stock(&runtime, RIVAL).wood, rival_stock.wood);
@@ -210,7 +228,13 @@ fn a_finished_wonder_cant_be_attacked_but_its_foundation_can() {
     let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
     let (x, z) = bases[0].start;
     let wonder = spawn_wonder(&mut runtime, COLOSSUS, ME, (x + 8.0, z), true);
-    let army = squad(&mut runtime, UnitType::Infantry, RIVAL, (x + 8.0, z + 6.0), 4);
+    let army = squad(
+        &mut runtime,
+        UnitType::Infantry,
+        RIVAL,
+        (x + 8.0, z + 6.0),
+        4,
+    );
     order(
         &mut runtime,
         RIVAL,
@@ -231,7 +255,13 @@ fn a_finished_wonder_cant_be_attacked_but_its_foundation_can() {
 
     // A foundation is fair game.
     let site = spawn_wonder(&mut runtime, GARDENS, ME, (x - 8.0, z), false);
-    let army = squad(&mut runtime, UnitType::Infantry, RIVAL, (x - 8.0, z + 6.0), 4);
+    let army = squad(
+        &mut runtime,
+        UnitType::Infantry,
+        RIVAL,
+        (x - 8.0, z + 6.0),
+        4,
+    );
     let before = hp(&runtime, site).unwrap();
     order(
         &mut runtime,
@@ -241,7 +271,9 @@ fn a_finished_wonder_cant_be_attacked_but_its_foundation_can() {
             target: site,
         },
     );
-    until(&mut runtime, 20 * 30, |r| hp(r, site).is_none_or(|left| left < before));
+    until(&mut runtime, 20 * 30, |r| {
+        hp(r, site).is_none_or(|left| left < before)
+    });
 }
 
 #[test]
@@ -281,7 +313,11 @@ fn a_captured_second_foundation_of_the_same_wonder_is_razed() {
     set_progress(&mut runtime, theirs, 5000);
     // Player 1 comes to hold both (as with a city taken).
     let bevy = runtime.sim_world_mut().get_bevy_entity(theirs).unwrap();
-    runtime.world_mut().get_mut::<Owner>(bevy).unwrap().player_id = ME;
+    runtime
+        .world_mut()
+        .get_mut::<Owner>(bevy)
+        .unwrap()
+        .player_id = ME;
     step(&mut runtime, 2);
     // The one further along is kept.
     assert_eq!(all_of(&runtime, GARDENS), vec![(theirs, Some(ME), false)]);
@@ -418,8 +454,20 @@ fn the_great_library_and_hagia_sophia_count_among_the_modifiers() {
     let (mut runtime, layout) = rich_runtime(12);
     let (x, z) = layout.start;
     let before = modifiers(&mut runtime, ME);
-    spawn_wonder(&mut runtime, BuildingType::GreatLibrary, ME, (x + 8.0, z), true);
-    spawn_wonder(&mut runtime, BuildingType::HagiaSophia, ME, (x - 8.0, z), true);
+    spawn_wonder(
+        &mut runtime,
+        BuildingType::GreatLibrary,
+        ME,
+        (x + 8.0, z),
+        true,
+    );
+    spawn_wonder(
+        &mut runtime,
+        BuildingType::HagiaSophia,
+        ME,
+        (x - 8.0, z),
+        true,
+    );
     step(&mut runtime, 1);
     let after = modifiers(&mut runtime, ME);
     assert_eq!(after.research_discount(), before.research_discount() + 25);
@@ -434,8 +482,20 @@ fn wonder_races_replay_exactly() {
         let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
         let (ax, az) = bases[0].start;
         let (bx, bz) = bases[1].start;
-        let a = spawn_wonder(&mut runtime, BuildingType::TerracottaArmy, ME, (ax + 8.0, az), false);
-        let b = spawn_wonder(&mut runtime, BuildingType::TerracottaArmy, RIVAL, (bx + 8.0, bz), false);
+        let a = spawn_wonder(
+            &mut runtime,
+            BuildingType::TerracottaArmy,
+            ME,
+            (ax + 8.0, az),
+            false,
+        );
+        let b = spawn_wonder(
+            &mut runtime,
+            BuildingType::TerracottaArmy,
+            RIVAL,
+            (bx + 8.0, bz),
+            false,
+        );
         crew(&mut runtime, ME, a, 10);
         crew(&mut runtime, RIVAL, b, 8);
         step(&mut runtime, 20 * 300);

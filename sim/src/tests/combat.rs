@@ -408,7 +408,10 @@ fn take(runtime: &mut SimRuntime, city: EntityId) -> Vec<EntityId> {
 }
 
 /// Take player 1's capital with a big enough army of player 2's.
-pub(super) fn take_the_capital(runtime: &mut SimRuntime, bases: &[SkirmishLayout]) -> Vec<EntityId> {
+pub(super) fn take_the_capital(
+    runtime: &mut SimRuntime,
+    bases: &[SkirmishLayout],
+) -> Vec<EntityId> {
     let capital = bases[0].town_center;
     let army = squad(runtime, UnitType::Infantry, RIVAL, bases[0].start, 20);
     order(

@@ -1,7 +1,8 @@
 //! The command card: the command bar's left section, which changes with the
 //! selection, plus the "placing" prompt.
 //!
-//! - Citizens selected: the build menu.
+//! - Citizens selected: the build menu, in two steps: a building type
+//!   (civilian, military, wonders), then a building of that type.
 //! - A town center or barracks: units to train.
 //! - A library: a table of research, a row per line (and the ages) and a
 //!   column per level, everything shown whether it can be researched yet
@@ -20,8 +21,9 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
-    BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId,
-    PlayerSnapshot, QueueKind, ResourceBundle, TechId, UnitType, WorldSnapshot,
+    BuildingCategory, BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand,
+    PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, TechId, UnitType,
+    WorldSnapshot,
 };
 
 use super::cost;
@@ -51,8 +53,9 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
         .sum()
 }
 
-/// The build menu, in the order it is shown.
-const BUILD_MENU: [BuildingType; 13] = [
+/// The build menu, in the order it is shown: each building type's page
+/// shows its own, in this order (see [`BuildingCategory`]).
+const BUILD_MENU: [BuildingType; 20] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -61,12 +64,43 @@ const BUILD_MENU: [BuildingType; 13] = [
     BuildingType::Smelter,
     BuildingType::Library,
     BuildingType::University,
+    BuildingType::TownCenter,
     BuildingType::Barracks,
     BuildingType::Stable,
     BuildingType::SiegeFactory,
     BuildingType::Dockyard,
-    BuildingType::TownCenter,
+    BuildingType::HangingGardens,
+    BuildingType::GreatLibrary,
+    BuildingType::Colossus,
+    BuildingType::GreatPyramid,
+    BuildingType::TerracottaArmy,
+    BuildingType::GreatWall,
+    BuildingType::HagiaSophia,
 ];
+
+/// The building whose art stands for a building type in the menu.
+fn category_art(category: BuildingCategory) -> BuildingType {
+    match category {
+        BuildingCategory::Civilian => BuildingType::TownCenter,
+        BuildingCategory::Military => BuildingType::Barracks,
+        BuildingCategory::Wonder => BuildingType::GreatPyramid,
+    }
+}
+
+/// What a building type's page holds, for its tile's tooltip.
+fn category_about(category: BuildingCategory) -> &'static str {
+    match category {
+        BuildingCategory::Civilian => {
+            "Town centers, workplaces, storehouses and places of learning."
+        }
+        BuildingCategory::Military => "Where soldiers, siege engines and ships are made.",
+        BuildingCategory::Wonder => {
+            "Huge, costly and slow to raise, each with a bonus of its own. There is only one \
+             of each in the world: the first empire to finish one keeps it, and everyone \
+             else's foundation of it is lost."
+        }
+    }
+}
 
 /// What the card shows for the current selection.
 enum Card {
@@ -153,6 +187,8 @@ struct Tile {
     icon: Option<theme::Portrait>,
     /// Why it can't be used now besides the price, for the tooltip.
     blocker: Option<String>,
+    /// A name written across the bottom of an icon tile (a building type).
+    caption: Option<String>,
 }
 
 impl Tile {
@@ -207,6 +243,7 @@ pub fn ui_command_card(
     cultures: Res<crate::game_state::PlayerCultures>,
     mut input: ResMut<crate::input::InputState>,
     art_loading: Res<crate::render::MatchArtLoading>,
+    roster: Res<crate::session::MatchRoster>,
 ) {
     // Units to train, in the player's own look and colour.
     let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
@@ -224,16 +261,15 @@ pub fn ui_command_card(
         .collect();
     // Build menu art: every culture sees the same (European) buildings, in
     // the player's colour. Registered before borrowing the egui context.
-    let icons: Vec<Option<theme::Portrait>> = BUILD_MENU
+    let icons: HashMap<BuildingType, theme::Portrait> = BUILD_MENU
         .iter()
-        .map(|&building| {
+        .filter_map(|&building| {
             let layers = art
                 .as_ref()?
                 .portrait(EntityType::Building(building), shared::Culture::European)?;
-            Some(theme::Portrait::register(
-                &mut contexts,
-                &layers,
-                Some(selection.active_player),
+            Some((
+                building,
+                theme::Portrait::register(&mut contexts, &layers, Some(selection.active_player)),
             ))
         })
         .collect();
@@ -249,41 +285,95 @@ pub fn ui_command_card(
         return;
     };
     let card = choose_card(&snapshot, &selection, &session, input.attack_move);
-    // Leaving the citizens' build menu cancels placement.
-    if !matches!(card, Card::Build) && placement.placing.is_some() {
+    // Leaving the citizens' build menu cancels placement and starts the
+    // menu over.
+    if !matches!(card, Card::Build) && (placement.placing.is_some() || placement.category.is_some())
+    {
         placement.placing = None;
+        placement.category = None;
     }
 
     let mut order: Option<GameCommand> = None;
     super::hud_bar::show_panel(ctx, "command_card", well, |ui, width| {
         match &card {
-            Card::Build => {
-                heading(ui, "Build", width);
-                let tiles: Vec<(BuildingType, Tile)> = BUILD_MENU
-                    .iter()
-                    .zip(&icons)
-                    .filter_map(|(&building, &icon)| {
-                        let def = session.info.as_ref()?.building_def(building)?;
-                        let mut tile = build_tile(def, &player, &placement);
-                        tile.icon = icon;
-                        if building == BuildingType::TownCenter {
-                            if let Some(full) = city_limit_reached(&session, &snapshot, &player) {
+            Card::Build => match placement.category {
+                // First the building type.
+                None => {
+                    heading(ui, "Build", width);
+                    let tiles: Vec<(BuildingCategory, Tile)> = BuildingCategory::ALL
+                        .iter()
+                        .map(|&category| {
+                            let tile = Tile {
+                                title: category.name().to_owned(),
+                                tooltip: category_about(category).to_owned(),
+                                enabled: true,
+                                icon: icons.get(&category_art(category)).copied(),
+                                caption: Some(category.name().to_owned()),
+                                ..Default::default()
+                            };
+                            (category, tile)
+                        })
+                        .collect();
+                    if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
+                        placement.category = Some(tiles[index].0);
+                    }
+                }
+                // Then a building of that type, or back.
+                Some(category) => {
+                    heading(ui, category.name(), width);
+                    let mut tiles: Vec<(Option<BuildingType>, Tile)> = BUILD_MENU
+                        .iter()
+                        .filter_map(|&building| {
+                            let info = session.info.as_ref()?;
+                            let def = info.building_def(building)?;
+                            if def.category != category {
+                                return None;
+                            }
+                            let mut tile = build_tile(def, &player, &placement);
+                            tile.icon = icons.get(&building).copied();
+                            let blocker = if building == BuildingType::TownCenter {
+                                city_limit_reached(&session, &snapshot, &player)
+                            } else {
+                                None
+                            }
+                            .or_else(|| build_blocker(def, &player, &snapshot, info, &roster));
+                            if def.is_wonder() {
+                                tile.time = crew_time(def, session.tick_rate);
+                            }
+                            if let Some(blocker) = blocker {
                                 tile.enabled = false;
-                                tile.blocker = Some(full);
+                                tile.blocker = Some(blocker);
+                            }
+                            Some((Some(building), tile))
+                        })
+                        .collect();
+                    tiles.push((
+                        None,
+                        Tile {
+                            title: "Back".to_owned(),
+                            subtitle: "Esc".to_owned(),
+                            tooltip: "Back to the building types".to_owned(),
+                            enabled: true,
+                            ..Default::default()
+                        },
+                    ));
+                    if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
+                        match tiles[index].0 {
+                            Some(building) => {
+                                placement.placing = if placement.placing == Some(building) {
+                                    None
+                                } else {
+                                    Some(building)
+                                };
+                            }
+                            None => {
+                                placement.category = None;
+                                placement.placing = None;
                             }
                         }
-                        Some((building, tile))
-                    })
-                    .collect();
-                if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
-                    let building = tiles[index].0;
-                    placement.placing = if placement.placing == Some(building) {
-                        None
-                    } else {
-                        Some(building)
-                    };
+                    }
                 }
-            }
+            },
             Card::Train {
                 building,
                 units,
@@ -544,6 +634,26 @@ fn choose_card(
         .filter(|e| e.owner == Some(selection.active_player))
         .collect();
     if mine.is_empty() && !selection.is_empty() {
+        // A rival's finished wonder: what it does, and that it can't be
+        // attacked.
+        let wonder = match selection.selected[..] {
+            [id] => snapshot
+                .entities
+                .iter()
+                .find(|e| e.id == id && e.construction.is_none())
+                .and_then(|e| match e.entity_type {
+                    EntityType::Building(kind) => session.info.as_ref()?.building_def(kind),
+                    _ => None,
+                })
+                .filter(|def| def.is_wonder()),
+            _ => None,
+        };
+        if let Some(def) = wonder {
+            return Card::Note {
+                title: def.name.clone(),
+                lines: vec![def.description.clone(), WONDER_UNTOUCHABLE.to_owned()],
+            };
+        }
         return Card::Note {
             title: "A Rival's".to_owned(),
             lines: vec![
@@ -630,12 +740,15 @@ fn choose_card(
         };
     }
     if let Some(progress) = one.construction {
+        let help = match def.max_builders {
+            Some(most) => {
+                format!("Right click it with citizens to help build: up to {most} count.")
+            }
+            None => "Right click it with citizens to help build.".to_owned(),
+        };
         return Card::Note {
             title: "Under Construction".to_owned(),
-            lines: vec![
-                format!("{:.0}% built.", progress * 100.0),
-                "Right click it with citizens to help build.".to_owned(),
-            ],
+            lines: vec![format!("{:.0}% built.", progress * 100.0), help],
         };
     }
     if def.researches {
@@ -646,7 +759,13 @@ fn choose_card(
             .unwrap_or_default();
         let notes = match (def.boost, session.info.as_ref()) {
             (Some(boost), Some(info)) => {
-                let mods = sim::Modifiers::from_techs(researched, info.tech_tree());
+                let mods = match one
+                    .owner
+                    .and_then(|o| snapshot.players.iter().find(|p| p.id == o))
+                {
+                    Some(owner) => info.modifiers(owner, snapshot),
+                    None => sim::Modifiers::from_techs(researched, info.tech_tree()),
+                };
                 vec![format!(
                     "{} in this city produce {}% more. Upgrades researched here count for every {} you have.",
                     workplaces_word(boost.resource),
@@ -703,11 +822,19 @@ fn choose_card(
             ],
         };
     }
+    let mut lines = vec![def.description.clone()];
+    if def.is_wonder() {
+        lines.push(WONDER_UNTOUCHABLE.to_owned());
+    }
     Card::Note {
         title: def.name.clone(),
-        lines: vec![def.description.clone()],
+        lines,
     }
 }
+
+/// What a finished wonder's card says about attacking it.
+const WONDER_UNTOUCHABLE: &str =
+    "A wonder can't be attacked: it changes hands only with the city it stands in.";
 
 /// "Farms", "Lumber camps", "Mines": the workplaces a resource's city
 /// building boosts.
@@ -741,6 +868,81 @@ fn seconds_label(ticks: u32, tick_rate: u32) -> String {
 
 fn resource_word(resource: shared::ResourceType) -> &'static str {
     resource.word()
+}
+
+/// Why `player` can't lay `def` anywhere now, besides its price: an age
+/// they haven't reached, a wonder someone has finished or that they are
+/// building already, or a price bigger than they can store.
+fn build_blocker(
+    def: &BuildingDef,
+    player: &PlayerSnapshot,
+    snapshot: &WorldSnapshot,
+    info: &crate::session::MatchInfo,
+    roster: &crate::session::MatchRoster,
+) -> Option<String> {
+    if def.is_wonder() {
+        let finished = snapshot.entities.iter().find(|e| {
+            e.entity_type == EntityType::Building(def.building_type) && e.construction.is_none()
+        });
+        if let Some(wonder) = finished {
+            return Some(match wonder.owner {
+                Some(owner) if owner == player.id => "You have built it".to_owned(),
+                Some(owner) => format!("Built by {}", roster.empire_name(owner)),
+                None => "Already built".to_owned(),
+            });
+        }
+        let building = snapshot.entities.iter().any(|e| {
+            e.entity_type == EntityType::Building(def.building_type) && e.owner == Some(player.id)
+        });
+        if building {
+            return Some(shared::SiteProblem::AlreadyBuilding.describe());
+        }
+    }
+    if let Some(age) = &def.required_age {
+        let tree = info.tech_tree();
+        if !tree.age_reached(&player.current_age.0, age) {
+            let name = tree
+                .get_age(age)
+                .map_or(age.as_str(), |age| age.name.as_str());
+            return Some(format!("Needs the {name}"));
+        }
+    }
+    storage_blocker(&def.cost, &player.storage)
+}
+
+/// Why a price can't be paid however long one saves: more of a resource
+/// than `storage` holds, and where to keep more.
+fn storage_blocker(price: &ResourceBundle, storage: &ResourceBundle) -> Option<String> {
+    let resource = ResourceType::ALL
+        .into_iter()
+        .find(|&resource| price.get(resource) > storage.get(resource))?;
+    let storehouse = match resource {
+        ResourceType::Food => BuildingType::Granary,
+        ResourceType::Wood => BuildingType::LumberMill,
+        ResourceType::Stone => BuildingType::Smelter,
+        ResourceType::Gold => BuildingType::Dockyard,
+        ResourceType::Knowledge => BuildingType::University,
+    };
+    Some(format!(
+        "You can store only {} {}: build a {} or research Commerce",
+        storage.get(resource),
+        resource.word(),
+        storehouse.noun(),
+    ))
+}
+
+/// "4 minutes with 10 builders": how long a wonder takes with a full crew.
+fn crew_time(def: &BuildingDef, tick_rate: u32) -> String {
+    let crew = def.max_builders.unwrap_or(1).max(1);
+    let seconds = def.build_ticks / crew / tick_rate.max(1);
+    let time = if seconds >= 120 && seconds.is_multiple_of(60) {
+        format!("{} minutes", seconds / 60)
+    } else if seconds >= 90 {
+        format!("{:.1} minutes", seconds as f32 / 60.0)
+    } else {
+        format!("{seconds} seconds")
+    };
+    format!("{time} with {crew} builders")
 }
 
 fn build_tile(
@@ -821,7 +1023,7 @@ fn research_rows(
             }
         }
     }
-    let discount = tree.research_discount(&player.researched_techs);
+    let discount = info.modifiers(player, snapshot).research_discount();
     let current = tree.get_age(&player.current_age.0).map_or(0, |a| a.order);
 
     let cell = |id: &str, title: &str, about: &str, done: bool, locked: Option<String>| {
@@ -829,7 +1031,7 @@ fn research_rows(
         let time = price.as_ref().map_or(String::new(), |(_, ticks)| {
             let mut text = seconds_label(*ticks, tick_rate);
             if discount > 0 {
-                text.push_str(&format!(" ({discount}% off from Science)"));
+                text.push_str(&format!(" ({discount}% off)"));
             }
             text
         });
@@ -1148,6 +1350,28 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
                 (true, false) => Color32::from_gray(215),
             };
             portrait.paint(painter, rect.shrink(1.0), tint);
+            // A name across the bottom, on a dark strip.
+            if let Some(caption) = &tile.caption {
+                let color = if hovered {
+                    palette::GOLD_BRIGHT
+                } else {
+                    palette::PARCHMENT
+                };
+                let galley = theme::display_galley(ui, caption, 11.0, 0.4, color);
+                let strip = egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 1.0, rect.bottom() - galley.size().y - 4.0),
+                    rect.right_bottom() - vec2(1.0, 1.0),
+                );
+                painter.rect_filled(strip, 0.0, Color32::from_black_alpha(150));
+                painter.galley(
+                    egui::pos2(
+                        strip.center().x - galley.size().x / 2.0,
+                        strip.center().y - galley.size().y / 2.0,
+                    ),
+                    galley,
+                    color,
+                );
+            }
         }
         None => {
             let color = if tile.done {
@@ -1463,6 +1687,61 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_build_menu_has_every_building_once_and_every_type_some() {
+        for building in BuildingType::ALL {
+            assert_eq!(
+                BUILD_MENU.iter().filter(|&&b| b == building).count(),
+                1,
+                "{building:?}"
+            );
+        }
+        let data = sim::GameData::embedded();
+        for category in BuildingCategory::ALL {
+            assert!(
+                BUILD_MENU.iter().any(|&b| data
+                    .building_defs
+                    .for_type(b)
+                    .is_some_and(|def| def.category == category)),
+                "{category:?} is empty"
+            );
+            let art = data.building_defs.for_type(category_art(category)).unwrap();
+            assert_eq!(
+                art.category, category,
+                "{category:?}'s tile shows another type"
+            );
+        }
+    }
+
+    #[test]
+    fn a_price_bigger_than_storage_says_where_to_keep_more() {
+        let storage = ResourceBundle::new(1000, 1000, 800)
+            .with_gold(200)
+            .with_knowledge(500);
+        assert_eq!(
+            storage_blocker(&ResourceBundle::new(500, 600, 400), &storage),
+            None
+        );
+        assert_eq!(
+            storage_blocker(&ResourceBundle::new(0, 600, 1000).with_gold(150), &storage).as_deref(),
+            Some("You can store only 800 stone: build a smelter or research Commerce")
+        );
+    }
+
+    #[test]
+    fn a_wonders_time_is_given_with_a_full_crew() {
+        let data = sim::GameData::embedded();
+        let gardens = data
+            .building_defs
+            .for_type(BuildingType::HangingGardens)
+            .unwrap();
+        assert_eq!(crew_time(gardens, 20), "2.5 minutes with 10 builders");
+        let pyramid = data
+            .building_defs
+            .for_type(BuildingType::GreatPyramid)
+            .unwrap();
+        assert_eq!(crew_time(pyramid, 20), "4 minutes with 10 builders");
+    }
 
     #[test]
     fn train_buttons_say_why_they_are_disabled() {

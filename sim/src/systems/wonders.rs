@@ -27,7 +27,11 @@ pub fn modifiers_system(
     mut modifiers: ResMut<PlayerModifiers>,
     wonders: Query<
         (&SimEntity, &Owner, &Building),
-        (With<Wonder>, Without<UnderConstruction>, Without<Assimilating>),
+        (
+            With<Wonder>,
+            Without<UnderConstruction>,
+            Without<Assimilating>,
+        ),
     >,
 ) {
     let mut held: BTreeMap<PlayerId, Vec<(EntityId, BuildingType)>> = BTreeMap::new();

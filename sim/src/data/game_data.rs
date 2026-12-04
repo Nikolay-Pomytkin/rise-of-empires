@@ -2,7 +2,8 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle, ResourceType,
+    BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
+    ResourceType,
 };
 use std::collections::HashMap;
 
@@ -39,7 +40,10 @@ impl GameData {
         for def in &building_defs.buildings {
             if let Some(age) = &def.required_age {
                 if tech_tree.get_age(age).is_none() {
-                    return Err(format!("buildings: '{}' needs unknown age '{age}'", def.name));
+                    return Err(format!(
+                        "buildings: '{}' needs unknown age '{age}'",
+                        def.name
+                    ));
                 }
             }
         }
@@ -84,7 +88,11 @@ pub fn wonders_held(
             EntityType::Building(kind) => Some(kind),
             _ => None,
         })
-        .filter(|&kind| data.building_defs.for_type(kind).is_some_and(|def| def.is_wonder()))
+        .filter(|&kind| {
+            data.building_defs
+                .for_type(kind)
+                .is_some_and(|def| def.is_wonder())
+        })
         .collect()
 }
 
@@ -108,7 +116,12 @@ impl PlayerModifiers {
 
     /// Recalculate a player's modifiers from their research and the wonders
     /// they were last found holding ([`Self::set_wonders`]).
-    pub fn recalculate(&mut self, player_id: PlayerId, researched_techs: &[String], data: &GameData) {
+    pub fn recalculate(
+        &mut self,
+        player_id: PlayerId,
+        researched_techs: &[String],
+        data: &GameData,
+    ) {
         let wonders = self.wonders(player_id).to_vec();
         *self.get_mut(player_id) = Modifiers::compute(researched_techs, &wonders, data);
     }
@@ -190,7 +203,11 @@ impl Modifiers {
 
     /// A player's modifiers as a snapshot shows them: their research, and
     /// the wonders they hold ([`wonders_held`]).
-    pub fn of_snapshot(player: &PlayerSnapshot, entities: &[EntitySnapshot], data: &GameData) -> Self {
+    pub fn of_snapshot(
+        player: &PlayerSnapshot,
+        entities: &[EntitySnapshot],
+        data: &GameData,
+    ) -> Self {
         let wonders = wonders_held(entities, player.id, data);
         Self::compute(&player.researched_techs, &wonders, data)
     }

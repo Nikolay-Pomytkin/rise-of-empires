@@ -11,8 +11,8 @@ use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
     footprint_tiles, AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId,
-    RoadFingerprint, RoadInputs, RoadNetwork, RoadSite, SkirmishSetup, StampedCommand, StateHasher,
-    Territory, UnitType, WorldSnapshot,
+    PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite, SkirmishSetup,
+    StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
 
@@ -106,6 +106,13 @@ impl MatchInfo {
         &self.data.tech_tree
     }
 
+    /// `player`'s modifiers as `snapshot` shows them: their research, and
+    /// the wonders they hold finished and settled, as the sim works them
+    /// out.
+    pub fn modifiers(&self, player: &PlayerSnapshot, snapshot: &WorldSnapshot) -> sim::Modifiers {
+        sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data)
+    }
+
     /// Every player's borders, as of the last snapshot.
     pub fn territory(&self) -> &Territory {
         &self.territory
@@ -145,7 +152,7 @@ impl MatchInfo {
                 .iter()
                 .find(|player| player.id == owner)
                 .map_or(shared::BORDER_RADIUS, |player| {
-                    sim::Modifiers::from_techs(&player.researched_techs, &self.data.tech_tree)
+                    sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data)
                         .border_radius()
                 })
         };
@@ -453,6 +460,16 @@ pub struct MatchRoster {
 }
 
 impl MatchRoster {
+    /// How notices name `player`'s empire: "the Russian Empire", or "Empire
+    /// 3" for one with no name.
+    pub fn empire_name(&self, player: PlayerId) -> String {
+        match self.seats.iter().find(|seat| seat.player == player) {
+            Some(seat) if seat.empire_id.is_some() => format!("the {}", seat.empire),
+            Some(seat) => seat.empire.clone(),
+            None => format!("Player {}", player.0),
+        }
+    }
+
     /// Seat the local player, then give each computer opponent an empire,
     /// taken in name order starting after the player's. With more opponents
     /// than other empires, the empires come round again under their next

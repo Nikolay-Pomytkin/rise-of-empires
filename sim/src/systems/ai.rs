@@ -1398,9 +1398,8 @@ impl<'a> Turn<'a> {
         let Some(capital) = self.towns().next() else {
             return false;
         };
-        let has_any = |turn: &Self, kind: BuildingType| {
-            turn.own_buildings().any(|b| b.building_type == kind)
-        };
+        let has_any =
+            |turn: &Self, kind: BuildingType| turn.own_buildings().any(|b| b.building_type == kind);
         if !has_any(self, BuildingType::Library) {
             return self.construct_in(BuildingType::Library, Some(capital));
         }
@@ -2607,7 +2606,13 @@ mod tests {
         table.state.resources.gold = 200;
         // A rival's, far away.
         let theirs = table.building(BuildingType::Colossus, (200.0, 200.0), false);
-        table.view.buildings.iter_mut().find(|b| b.id == theirs).unwrap().owner = PlayerId(3);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == theirs)
+            .unwrap()
+            .owner = PlayerId(3);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
     }
@@ -2668,7 +2673,14 @@ mod tests {
             let commands = table.decide_as(&profile, 0, &mut fresh());
             laid(&table, &commands)
                 .into_iter()
-                .filter(|kind| table.data.building_defs.for_type(*kind).unwrap().is_wonder())
+                .filter(|kind| {
+                    table
+                        .data
+                        .building_defs
+                        .for_type(*kind)
+                        .unwrap()
+                        .is_wonder()
+                })
                 .count()
         };
         assert_eq!(next_wonder(AiDifficulty::Medium), 0);

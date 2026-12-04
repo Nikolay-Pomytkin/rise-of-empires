@@ -680,7 +680,8 @@ pub fn work_system(
         let mut paid = shared::ResourceBundle::ZERO;
         for resource in shared::ResourceType::ALL {
             let rate = u64::from(tribute.get(resource));
-            let due = rate * now / ticks_per_minute - rate * now.saturating_sub(1) / ticks_per_minute;
+            let due =
+                rate * now / ticks_per_minute - rate * now.saturating_sub(1) / ticks_per_minute;
             paid.set(resource, due as u32);
         }
         if paid.total() > 0 {
