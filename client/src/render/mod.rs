@@ -59,6 +59,17 @@ impl Plugin for RenderPlugin {
                     .before(crate::session::drive_sim)
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
+            // After the sim steps and before sprites spawn (a unit's sheets
+            // must exist as it appears) and before the placement ghost.
+            .add_systems(
+                Update,
+                load_needed_art
+                    .after(crate::session::drive_sim)
+                    .after(crate::game_state::update_cultures)
+                    .before(crate::presentation::sync_presentation)
+                    .before(update_placement_ghost)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
             .add_systems(
                 Update,
                 update_placement_ghost.run_if(in_state(GameState::InGame)),

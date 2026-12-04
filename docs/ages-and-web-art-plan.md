@@ -1,6 +1,8 @@
 # Plan: more ages, and art that loads only when it's needed
 
-Status: draft for discussion. Nothing here is built yet.
+Status: in progress. Built so far: the texture memory readout in the debug
+window (part of A0), units and wonders loaded on demand (A1.1), and terrain,
+trees and peaks loaded by the map's climates (A1.3).
 
 Two pieces of work that depend on each other. The ages are grouped into three
 eras, each with its own look for buildings, units, citizens and roads, as Rise

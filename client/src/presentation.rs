@@ -218,7 +218,8 @@ fn spawn_terrain(
     mut commands: Commands,
     existing: Query<(), With<TerrainChunk>>,
     session: NonSend<SimSession>,
-    art: Option<Res<ArtAssets>>,
+    mut art: Option<ResMut<ArtAssets>>,
+    asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut water_materials: ResMut<Assets<crate::render::WaterMaterial>>,
@@ -238,6 +239,11 @@ fn spawn_terrain(
     });
 
     let map = info.map();
+    // Only the climates on this map: their terrain, trees and peaks (the
+    // match waits for them, with its cultures).
+    if let Some(art) = art.as_mut() {
+        art.load_biomes(&map.biomes_present(), &asset_server);
+    }
     spawn_fog(
         &mut commands,
         &mut meshes,
