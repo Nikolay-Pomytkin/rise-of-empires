@@ -228,6 +228,8 @@ pub fn production_system(
             state.population_cap =
                 (state.population_cap + age.population_cap).saturating_sub(before);
             state.current_age = AgeId::new(&id);
+            // The age's own effects (storage) count from this tick.
+            modifiers.recalculate(player_id, &state.researched_techs, &id, &game_data);
         } else if !state.researched_techs.contains(&id) {
             if let Some(tech) = game_data.tech_tree.get_tech(&id) {
                 for effect in &tech.effects {
@@ -237,7 +239,12 @@ pub fn production_system(
                 }
             }
             state.researched_techs.push(id);
-            modifiers.recalculate(player_id, &state.researched_techs, &game_data);
+            modifiers.recalculate(
+                player_id,
+                &state.researched_techs,
+                &state.current_age.0,
+                &game_data,
+            );
         }
     }
 }

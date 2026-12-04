@@ -78,14 +78,15 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
-    pub fn new(id: PlayerId) -> Self {
+    /// A player as they join, in the starting age `start`.
+    pub fn new(id: PlayerId, start: AgeId) -> Self {
         Self {
             id,
             resources: ResourceBundle::new(200, 300, 0), // Starting resources
             population: 0,
             // Set from the starting age's cap as the player joins.
             population_cap: 0,
-            current_age: AgeId::new("dark_age"),
+            current_age: start,
             researched_techs: Vec::new(),
             tech_modifiers: TechModifiers::default(),
             storage: ResourceBundle::ZERO,
@@ -161,9 +162,10 @@ pub struct SimWorld {
 }
 
 impl SimWorld {
-    pub fn add_player(&mut self, player_id: PlayerId) {
+    /// Seat a player, in the starting age `start`.
+    pub fn add_player(&mut self, player_id: PlayerId, start: AgeId) {
         self.players
-            .insert(player_id.0, PlayerState::new(player_id));
+            .insert(player_id.0, PlayerState::new(player_id, start));
     }
 
     pub fn get_player(&self, player_id: PlayerId) -> Option<&PlayerState> {

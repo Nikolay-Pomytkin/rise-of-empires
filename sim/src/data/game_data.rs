@@ -37,6 +37,7 @@ impl GameData {
         let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
+        validate_ages(&tech_tree)?;
         for def in &building_defs.buildings {
             if let Some(age) = &def.required_age {
                 if tech_tree.get_age(age).is_none() {
@@ -103,6 +104,81 @@ impl GameData {
     }
 }
 
+/// The ages run 1, 2, 3… with unique ids, each requiring the one before;
+/// their eras start at 1, never go down and skip none; caps never fall; an
+/// age's effects are only those an age may have (storage and borders); and
+/// the research an advance needs is research the age before offers.
+fn validate_ages(tree: &TechTree) -> Result<(), String> {
+    if tree.ages.is_empty() {
+        return Err("techs: there are no ages".into());
+    }
+    let mut ages: Vec<&crate::data::AgeDef> = tree.ages.iter().collect();
+    ages.sort_by_key(|age| age.order);
+    let mut previous: Option<&crate::data::AgeDef> = None;
+    for (index, age) in ages.iter().enumerate() {
+        let order = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        if age.order != order {
+            return Err(format!(
+                "techs: ages must be numbered 1, 2, 3…; '{}' is {}",
+                age.id, age.order
+            ));
+        }
+        if tree.ages.iter().filter(|a| a.id == age.id).count() > 1 {
+            return Err(format!("techs: two ages are called '{}'", age.id));
+        }
+        if age.requires.as_deref() != previous.map(|p| p.id.as_str()) {
+            return Err(format!(
+                "techs: '{}' must require the age before it",
+                age.id
+            ));
+        }
+        let era_count = u8::try_from(tree.eras.len()).unwrap_or(u8::MAX).max(1);
+        let first_era = previous.is_none() && age.era != 1;
+        let era_jump = previous.is_some_and(|p| age.era != p.era && age.era != p.era + 1);
+        if first_era || era_jump || age.era == 0 || age.era > era_count {
+            return Err(format!("techs: '{}' is in era {}", age.id, age.era));
+        }
+        if previous.is_some_and(|p| age.population_cap < p.population_cap) {
+            return Err(format!("techs: '{}' lowers the population cap", age.id));
+        }
+        for effect in &age.effects {
+            if !matches!(
+                effect,
+                TechEffect::StorageBonus { .. } | TechEffect::BorderBonus { .. }
+            ) {
+                return Err(format!(
+                    "techs: an age can raise storage or borders, not {effect:?} ('{}')",
+                    age.id
+                ));
+            }
+        }
+        let offered = previous.map_or(0, |p| {
+            tree.techs
+                .iter()
+                .filter(|tech| tech.researched_at == BuildingType::Library)
+                .filter(|tech| tree.age_of_tech(tech).id == p.id)
+                .count()
+        });
+        if age.needs_research as usize > offered {
+            return Err(format!(
+                "techs: '{}' needs {} techs of the age before, which offers {offered}",
+                age.id, age.needs_research
+            ));
+        }
+        previous = Some(age);
+    }
+    if let Some(last) = previous {
+        if usize::from(last.era) != tree.eras.len().max(1) {
+            return Err(format!(
+                "techs: there are {} eras, but the last age is in era {}",
+                tree.eras.len(),
+                last.era
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The wonders `player` holds as `entities` show them: finished, and not
 /// still assimilating after a capture. Their bonuses count.
 pub fn wonders_held(
@@ -143,16 +219,18 @@ impl PlayerModifiers {
         self.modifiers.entry(player_id).or_default()
     }
 
-    /// Recalculate a player's modifiers from their research and the wonders
-    /// they were last found holding ([`Self::set_wonders`]).
+    /// Recalculate a player's modifiers from their research, their age, and
+    /// the wonders they were last found holding ([`Self::set_wonders`]).
     pub fn recalculate(
         &mut self,
         player_id: PlayerId,
         researched_techs: &[String],
+        current_age: &str,
         data: &GameData,
     ) {
         let wonders = self.wonders(player_id).to_vec();
-        *self.get_mut(player_id) = Modifiers::compute(researched_techs, &wonders, data);
+        *self.get_mut(player_id) =
+            Modifiers::compute(researched_techs, current_age, &wonders, data);
     }
 
     /// The wonders `player_id` holds, finished and settled.
@@ -215,10 +293,21 @@ impl Modifiers {
         mods
     }
 
-    /// The modifiers of a player who has researched `researched` and holds
-    /// the finished, settled wonders `wonders`.
-    pub fn compute(researched: &[String], wonders: &[BuildingType], data: &GameData) -> Self {
+    /// The modifiers of a player who has researched `researched`, is in age
+    /// `current_age` (each age up to it adds its effects) and holds the
+    /// finished, settled wonders `wonders`.
+    pub fn compute(
+        researched: &[String],
+        current_age: &str,
+        wonders: &[BuildingType],
+        data: &GameData,
+    ) -> Self {
         let mut mods = Self::from_techs(researched, &data.tech_tree);
+        for age in data.tech_tree.ages_through(current_age) {
+            for effect in &age.effects {
+                mods.apply_effect(effect);
+            }
+        }
         for def in wonders
             .iter()
             .filter_map(|&wonder| data.building_defs.for_type(wonder))
@@ -230,15 +319,20 @@ impl Modifiers {
         mods
     }
 
-    /// A player's modifiers as a snapshot shows them: their research, and
-    /// the wonders they hold ([`wonders_held`]).
+    /// A player's modifiers as a snapshot shows them: their research, their
+    /// age, and the wonders they hold ([`wonders_held`]).
     pub fn of_snapshot(
         player: &PlayerSnapshot,
         entities: &[EntitySnapshot],
         data: &GameData,
     ) -> Self {
         let wonders = wonders_held(entities, player.id, data);
-        Self::compute(&player.researched_techs, &wonders, data)
+        Self::compute(
+            &player.researched_techs,
+            &player.current_age.0,
+            &wonders,
+            data,
+        )
     }
 
     /// Research's discount, in percent, up to the most allowed.

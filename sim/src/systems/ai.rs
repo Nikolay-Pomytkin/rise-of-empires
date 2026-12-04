@@ -736,7 +736,12 @@ impl<'a> Turn<'a> {
             .filter(|b| self.def(b.building_type).is_some_and(|def| def.is_wonder()))
             .map(|b| b.building_type)
             .collect();
-        Modifiers::compute(&self.state.researched_techs, &wonders, self.rules.data)
+        Modifiers::compute(
+            &self.state.researched_techs,
+            &self.state.current_age.0,
+            &wonders,
+            self.rules.data,
+        )
     }
 
     fn own_buildings(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
@@ -2144,11 +2149,13 @@ mod tests {
         fn new() -> Self {
             let map = GameMap::generate(MapKind::Open, 1, 64);
             let territory = Territory::compute(map.half(), &[Claim::new(1, ME, 0.0, 0.0)]);
-            let mut state = PlayerState::new(ME);
+            let data = GameData::default();
+            let start = shared::AgeId::new(&data.tech_tree.first_age().id);
+            let mut state = PlayerState::new(ME, start);
             state.resources = ResourceBundle::new(0, 0, 0);
             state.population_cap = 10;
             let mut table = Self {
-                data: GameData::default(),
+                data,
                 map,
                 territory,
                 view: WorldView::default(),

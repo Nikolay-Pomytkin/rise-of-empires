@@ -45,7 +45,12 @@ pub fn modifiers_system(
         theirs.sort();
         let kinds: Vec<BuildingType> = theirs.into_iter().map(|(_, kind)| kind).collect();
         modifiers.set_wonders(player.id, kinds);
-        modifiers.recalculate(player.id, &player.researched_techs, &game_data);
+        modifiers.recalculate(
+            player.id,
+            &player.researched_techs,
+            &player.current_age.0,
+            &game_data,
+        );
     }
 }
 
