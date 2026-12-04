@@ -1107,9 +1107,15 @@ fn research_rows(
                     "Advance to the {}. Unlocks the next level of research, and raises the population cap by {raise}",
                     age.name
                 );
-                let locked = (age.order > current + 1)
-                    .then(|| before.map(|a| format!("Needs the {}", a.name)))
-                    .flatten();
+                // The age before first; then, for the next one, this age's
+                // Library research.
+                let locked = if age.order > current + 1 {
+                    before.map(|a| format!("Needs the {}", a.name))
+                } else if age.order == current + 1 {
+                    tree.advance_needs(&player.current_age.0, age, &player.researched_techs)
+                } else {
+                    None
+                };
                 cell(&age.id, &age.name, &about, age.order <= current, locked)
             })
             .collect();

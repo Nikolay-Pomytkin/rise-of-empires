@@ -37,7 +37,7 @@ pub fn ui_leader_medallion(
         .player_setup
         .as_ref()
         .and_then(|setup| empire_data.get_leader(&setup.leader));
-    // "British Empire · Feudal Age"
+    // "British Empire · Classical Age"
     let empire = setup
         .player_setup
         .as_ref()

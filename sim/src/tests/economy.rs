@@ -462,11 +462,14 @@ fn libraries_research_techs_and_ages() {
     let tick = runtime.current_tick();
     runtime.enqueue_commands(vec![
         research(tick + 1, 0, "military_1"),
-        // Not yet: it needs the Feudal Age.
-        research(tick + 1, 1, "masonry"),
-        // Ages advance one at a time.
-        research(tick + 1, 2, "castle_age"),
-        research(tick + 1, 3, "feudal_age"),
+        research(tick + 1, 1, "science_1"),
+        // Not yet: it needs the Classical Age.
+        research(tick + 1, 2, "masonry"),
+        // Ages advance one at a time,
+        research(tick + 1, 3, "medieval_age"),
+        // and only once two of this age's Library techs are researched
+        // (queued is not enough).
+        research(tick + 1, 4, "classical_age"),
     ]);
     step(&mut runtime, 2);
     let queue = building_at(&runtime, site)
@@ -479,21 +482,34 @@ fn libraries_research_techs_and_ages() {
         queued,
         vec![
             QueueKind::Research("military_1".into()),
-            QueueKind::Research("feudal_age".into())
+            QueueKind::Research("science_1".into())
         ]
     );
 
-    step(&mut runtime, 400 + 600);
-    let me = snapshot(&runtime)
+    step(&mut runtime, 400 + 400);
+    let storage_before = player_state(&runtime).storage;
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![research(tick + 1, 0, "classical_age")]);
+    step(&mut runtime, 2 + 400);
+    let me = player_state(&runtime);
+    assert_eq!(
+        me.researched_techs,
+        vec!["military_1".to_string(), "science_1".to_string()]
+    );
+    assert_eq!(me.current_age, AgeId::new("classical_age"));
+    // 30, plus 10 for Military I, plus ten more for the new age.
+    assert_eq!(me.population_cap, 50);
+    // And the age raises storage.
+    assert_eq!(me.storage.food, storage_before.food + 100);
+}
+
+fn player_state(runtime: &SimRuntime) -> shared::PlayerSnapshot {
+    snapshot(runtime)
         .players
         .iter()
         .find(|p| p.id == ME)
         .unwrap()
-        .clone();
-    assert_eq!(me.researched_techs, vec!["military_1".to_string()]);
-    assert_eq!(me.current_age, AgeId::new("feudal_age"));
-    // 30, plus 10 for Military I, plus thirty more for the new age.
-    assert_eq!(me.population_cap, 70);
+        .clone()
 }
 
 #[test]
@@ -1683,9 +1699,9 @@ fn a_granary_researches_upgrades_that_raise_its_boost() {
     runtime.enqueue_commands(vec![
         // Each piece of research only at its own building.
         research_at(tick + 1, 0, library, "granary_1"),
-        research_at(tick + 1, 1, granary, "feudal_age"),
+        research_at(tick + 1, 1, granary, "classical_age"),
         research_at(tick + 1, 2, granary, "military_1"),
-        // The second level needs the first, and the Feudal Age.
+        // The second level needs the first, and the Medieval Age.
         research_at(tick + 1, 3, granary, "granary_2"),
         research_at(tick + 1, 4, granary, "granary_1"),
     ]);

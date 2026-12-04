@@ -611,8 +611,16 @@ fn opponents() -> Page {
         if profile.expands {
             extras.push("researches Civic at a library to found more cities");
         }
-        if profile.advances {
-            extras.push("goes up the ages, fishes for gold and keeps scholars");
+        let tree = &sim::GameData::embedded().tech_tree;
+        let ages = match tree.ages.iter().find(|age| age.order == profile.last_age) {
+            Some(last) if last.order as usize == tree.ages.len() => {
+                "goes up every age, fishes for gold and keeps scholars".to_owned()
+            }
+            Some(last) if last.order > 1 => format!("goes up the ages as far as the {}", last.name),
+            _ => String::new(),
+        };
+        if !ages.is_empty() {
+            extras.push(&ages);
         }
         let wonders = match profile.wonders {
             0 => String::new(),

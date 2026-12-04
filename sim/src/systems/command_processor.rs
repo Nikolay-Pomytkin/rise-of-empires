@@ -822,7 +822,9 @@ fn research(
     let tree = &game_data.tech_tree;
     if let Some(age) = tree.get_age(id) {
         let current = tree.get_age(&state.current_age.0).map_or(0, |a| a.order);
-        if age.order != current + 1 {
+        // One age at a time, once enough of this age's Library research is done.
+        let short = tree.advance_needs(&state.current_age.0, age, &state.researched_techs);
+        if age.order != current + 1 || short.is_some() {
             return;
         }
     } else if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {

@@ -309,16 +309,21 @@ mod tests {
         let anywhere = IVec2::new(0, 0);
         let me = PlayerId::PLAYER_1;
         assert_eq!(
-            placement_problem(&session("dark_age", None), me, gardens, anywhere).as_deref(),
-            Some("Needs the Feudal Age")
+            placement_problem(&session("ancient_age", None), me, gardens, anywhere).as_deref(),
+            Some("Needs the Classical Age")
         );
         assert_eq!(
-            placement_problem(&session("feudal_age", Some(gardens)), me, gardens, anywhere),
+            placement_problem(
+                &session("classical_age", Some(gardens)),
+                me,
+                gardens,
+                anywhere
+            ),
             Some(shared::SiteProblem::WonderBuilt.describe())
         );
         // Someone else's wonder doesn't stop this one.
         let other = placement_problem(
-            &session("feudal_age", Some(BuildingType::Colossus)),
+            &session("classical_age", Some(BuildingType::Colossus)),
             me,
             gardens,
             anywhere,

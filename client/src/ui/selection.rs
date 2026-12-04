@@ -691,7 +691,7 @@ mod tests {
                     total_ticks: 100,
                 },
                 QueueItem {
-                    kind: QueueKind::Research("feudal_age".into()),
+                    kind: QueueKind::Research("classical_age".into()),
                     ticks_remaining: 100,
                     total_ticks: 100,
                 },

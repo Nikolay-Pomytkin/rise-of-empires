@@ -84,7 +84,7 @@ mod tests {
             resources: ResourceBundle::new(200, 300, 0),
             population: 4,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec![],
             storage: ResourceBundle::new(500, 500, 500),
             income: ResourceBundle::new(60, 48, 0),

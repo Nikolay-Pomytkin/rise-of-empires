@@ -243,9 +243,10 @@ BuildingDefs(
             trains: [Catapult, Trebuchet],
             armor: 2,
         ),
-        // Wonders. Feudal ones take 2.5 minutes with a full crew of 10, Castle
-        // ones 4; prices fit what a city can store with its storehouses
-        // (Feudal) or with Commerce research or a second town center (Castle).
+        // Wonders. Classical ones take 2.5 minutes with a full crew of 10,
+        // Medieval ones 4; prices fit what a city can store with its
+        // storehouses (Classical) or with Commerce research or a second town
+        // center (Medieval).
         (
             building_type: HangingGardens,
             category: Wonder,
@@ -258,7 +259,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("feudal_age"),
+            required_age: Some("classical_age"),
             max_builders: Some(10),
             population: 10,
             effects: [
@@ -277,7 +278,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("feudal_age"),
+            required_age: Some("classical_age"),
             max_builders: Some(10),
             effects: [
                 ResearchDiscount(percent: 25),
@@ -296,7 +297,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("feudal_age"),
+            required_age: Some("classical_age"),
             max_builders: Some(10),
             effects: [
                 Tribute(resource: Gold, per_minute: 40),
@@ -314,7 +315,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             population: 40,
         ),
@@ -330,7 +331,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             effects: [
                 FreeUnit(unit: Infantry, every_seconds: 30),
@@ -349,7 +350,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             effects: [
                 BorderBonus(tiles: 5),
@@ -368,7 +369,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             effects: [
                 CityLimitBonus(amount: 2),

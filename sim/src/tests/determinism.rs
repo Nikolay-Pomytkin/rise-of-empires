@@ -174,7 +174,7 @@ fn test_snapshot_hash_consistency() {
             resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec![],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
@@ -208,7 +208,7 @@ fn test_snapshot_hash_different() {
             resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec![],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
@@ -335,7 +335,7 @@ fn full_snapshot() -> WorldSnapshot {
             resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec!["irrigation".to_string()],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
@@ -415,7 +415,7 @@ fn hash_covers_every_snapshot_field() {
         }),
         ("population cap", |s| s.players[0].population_cap += 5),
         ("age", |s| {
-            s.players[0].current_age = AgeId::new("feudal_age")
+            s.players[0].current_age = AgeId::new("classical_age")
         }),
         ("techs", |s| s.players[0].researched_techs.clear()),
         ("hidden sim state", |s| s.sim_digest ^= 1),
