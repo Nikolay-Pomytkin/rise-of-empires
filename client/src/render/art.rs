@@ -126,12 +126,32 @@ pub struct ArtSprite {
     /// What a click picks, relative to the ground anchor in world pixels (y
     /// up): the subject without its shadow, when the manifest gives it.
     pub pick: Option<Rect>,
+    /// Size of the image in texture pixels.
+    pub texels: Vec2,
 }
 
 impl ArtSprite {
     /// Height of the image above its ground anchor, in world pixels.
     pub fn top(&self) -> f32 {
         self.size.y * (0.5 - self.anchor.0.y)
+    }
+
+    /// The part of the image higher than `height` world pixels above its
+    /// ground anchor, in whole texture rows: the texture rect to draw, its
+    /// size in world pixels and where its bottom centre is from the anchor.
+    /// `None` when nothing is that high.
+    pub fn above(&self, height: f32) -> Option<(Rect, Vec2, Vec2)> {
+        let per_px = self.texels.y / self.size.y;
+        let rows = ((self.top() - height) * per_px).floor().min(self.texels.y);
+        if rows < 1.0 {
+            return None;
+        }
+        let size = Vec2::new(self.size.x, rows / per_px);
+        Some((
+            Rect::new(0.0, 0.0, self.texels.x, rows),
+            size,
+            Vec2::new(-self.anchor.0.x * self.size.x, self.top() - size.y),
+        ))
     }
 }
 
@@ -954,6 +974,7 @@ fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtS
         anchor: anchor(def.size, def.anchor),
         footprint: def.footprint / density,
         pick: def.pick.map(|pick| pick_rect(pick, def.anchor, density)),
+        texels: Vec2::new(def.size.0 as f32, def.size.1 as f32),
     }
 }
 
@@ -1008,6 +1029,31 @@ mod tests {
         // texture at 2 pixels per world pixel.
         let rect = pick_rect((10.0, 5.0, 30.0, 45.0), (20.0, 5.0), 2.0);
         assert_eq!(rect, Rect::new(-5.0, 0.0, 5.0, 20.0));
+    }
+
+    #[test]
+    fn a_sprites_top_is_cut_on_whole_texture_rows() {
+        // 100 by 200 world px at 2 texture pixels each, its ground anchor a
+        // little right of centre and 40 px up: the top is 160 px above it.
+        let sprite = ArtSprite {
+            layers: Layered {
+                base: Handle::default(),
+                team: None,
+                silhouette: None,
+            },
+            size: Vec2::new(100.0, 200.0),
+            anchor: Anchor(Vec2::new(0.1, -0.3)),
+            footprint: 80.0,
+            pick: None,
+            texels: Vec2::new(200.0, 400.0),
+        };
+        let (rect, size, bottom) = sprite.above(60.25).unwrap();
+        // 99.75 px kept is 199.5 rows: 199 of them.
+        assert_eq!(rect, Rect::new(0.0, 0.0, 200.0, 199.0));
+        assert_eq!(size, Vec2::new(100.0, 99.5));
+        assert_eq!(bottom, Vec2::new(-10.0, 60.5));
+        assert!(sprite.above(160.0).is_none());
+        assert_eq!(sprite.above(-100.0).unwrap().0.height(), 400.0);
     }
 
     #[test]

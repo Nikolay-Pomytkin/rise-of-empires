@@ -741,9 +741,10 @@ fn choose_card(
     }
     if let Some(progress) = one.construction {
         let help = match def.max_builders {
-            Some(most) => {
-                format!("Right click it with citizens to help build: up to {most} count.")
-            }
+            Some(most) => format!(
+                "Right click it with citizens to help build. Only {most} builders at a time \
+                 speed it up."
+            ),
             None => "Right click it with citizens to help build.".to_owned(),
         };
         return Card::Note {
