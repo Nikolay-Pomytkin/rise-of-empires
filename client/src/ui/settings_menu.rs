@@ -149,7 +149,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
     let y = rect.bottom() - 1.0;
     ui.painter().line_segment(
         [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-        egui::Stroke::new(1.0, theme::with_alpha(palette::GOLD_DIM, 120)),
+        egui::Stroke::new(1.0_f32, theme::with_alpha(palette::GOLD_DIM, 120)),
     );
     ui.add_space(4.0);
 }

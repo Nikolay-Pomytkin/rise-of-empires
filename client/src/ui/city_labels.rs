@@ -74,7 +74,7 @@ pub fn ui_city_labels(
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(palette::HUD)
-                    .stroke(Stroke::new(1.0, palette::GOLD_DIM))
+                    .stroke(Stroke::new(1.0_f32, palette::GOLD_DIM))
                     .corner_radius(3.0)
                     .inner_margin(egui::Margin::symmetric(7, 3))
                     .show(ui, |ui| {
@@ -118,6 +118,6 @@ fn paint_star(painter: &egui::Painter, center: Pos2, r: f32, color: Color32) {
     }
     painter.add(egui::Shape::closed_line(
         outline,
-        Stroke::new(1.0, Color32::from_black_alpha(170)),
+        Stroke::new(1.0_f32, Color32::from_black_alpha(170)),
     ));
 }
