@@ -187,6 +187,22 @@ impl FogOfWar {
         }
     }
 
+    /// Whether any tile within `margin` tiles of grid position (x, z) has
+    /// been explored (or the whole map is revealed): something there is
+    /// about to come into view.
+    pub fn explored_near(&self, x: f32, z: f32, margin: i32) -> bool {
+        if self.reveal_all {
+            return true;
+        }
+        let (cx, cz) = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
+        (cz - margin..=cz + margin).any(|tz| {
+            (cx - margin..=cx + margin).any(|tx| {
+                self.index(tx, tz)
+                    .is_some_and(|i| self.explored[i] >= 0.5 || self.sight[i] >= 0.5)
+            })
+        })
+    }
+
     /// Whether the player may see `owner`'s border at grid position (x, z):
     /// all of their own, and anyone else's where they have explored. A rival
     /// across the sea is not given away before it is found.
@@ -510,6 +526,19 @@ mod tests {
         assert_eq!(fog.tile(0, 0), Knowledge::Explored);
         assert_eq!(fog.shade(fog.index(0, 0).unwrap()), EXPLORED_SHADE);
         assert_eq!(fog.tile(12, 0), Knowledge::InSight);
+    }
+
+    #[test]
+    fn what_is_near_explored_ground_is_about_to_be_seen() {
+        let mut fog = fog(30);
+        assert!(!fog.explored_near(0.0, 0.0, 6));
+        fog.restamp(&[(Vec2::new(0.0, 0.0), 4.0)]);
+        // Sight reaches 4 tiles out; 6 more from there is 10.
+        assert!(fog.explored_near(9.0, 0.0, 6));
+        assert!(!fog.explored_near(12.0, 0.0, 6));
+        assert!(!fog.explored_near(0.0, 20.0, 6));
+        fog.reveal_all = true;
+        assert!(fog.explored_near(0.0, 20.0, 6));
     }
 
     #[test]

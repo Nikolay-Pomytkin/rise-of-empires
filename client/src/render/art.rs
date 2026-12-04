@@ -636,10 +636,11 @@ impl ArtAssets {
         self.biomes = wanted;
     }
 
-    /// Whether every image of the loaded cultures and climates has arrived
-    /// (or failed to, so a missing file can't hold a match up for ever).
-    /// Units and wonders are not waited for.
-    pub fn match_art_ready(&mut self, asset_server: &AssetServer) -> bool {
+    /// Whether every image of the loaded climates and of the `waited_for`
+    /// cultures has arrived (or failed to, so a missing file can't hold a
+    /// match up for ever). Other cultures (rivals met during the match),
+    /// units and wonders are not waited for.
+    pub fn match_art_ready(&mut self, asset_server: &AssetServer, waited_for: &[Culture]) -> bool {
         for images in self.pending.values_mut() {
             images.retain(|&id| {
                 !matches!(
@@ -648,7 +649,10 @@ impl ArtAssets {
                 )
             });
         }
-        self.pending.values().all(Vec::is_empty)
+        self.pending.iter().all(|(group, images)| {
+            images.is_empty()
+                || matches!(group, Group::Culture(culture) if !waited_for.contains(culture))
+        })
     }
 
     /// Load what `needs` asks for that isn't loaded, and let go of units and
@@ -1256,31 +1260,95 @@ fn match_cultures(players: impl IntoIterator<Item = Culture>) -> Vec<Culture> {
         .collect()
 }
 
-/// Load the art of the cultures in the match, and let go of the others,
-/// before anything of theirs is drawn; then watch it arrive.
+/// How close (in tiles) a rival's unit or building must come to ground the
+/// local player has explored for that rival's culture to load, so it has
+/// arrived by the time it comes into view.
+const MEET_MARGIN: i32 = 8;
+
+/// The cultures whose art a match wants: the local player's, and those of
+/// the `in_match` cultures already loaded or just `met`, in
+/// [`Culture::ALL`] order. A rival's culture, once loaded, stays for the
+/// match.
+fn cultures_wanted(
+    local: Culture,
+    in_match: &[Culture],
+    loaded: &[Culture],
+    met: &[Culture],
+) -> Vec<Culture> {
+    Culture::ALL
+        .into_iter()
+        .filter(|culture| {
+            *culture == local
+                || (in_match.contains(culture)
+                    && (loaded.contains(culture) || met.contains(culture)))
+        })
+        .collect()
+}
+
+/// Load the art of the local player's culture, and of each rival's once
+/// something of theirs comes near ground the local player has explored (or
+/// the map is revealed), and let go of cultures not in the match; then
+/// watch it arrive. Only the local player's culture is waited for: a
+/// rival's is fetched while their units walk out of the fog, and whatever
+/// was drawn of theirs before it arrived is drawn again
+/// (`presentation::VisualLink::stand_in`). Fog is presentation, so loading
+/// by it gives nothing away.
+#[allow(clippy::too_many_arguments)]
 pub fn load_match_cultures(
     session: NonSend<crate::session::SimSession>,
     cultures: Res<crate::game_state::PlayerCultures>,
+    selection: Res<crate::input::SelectionState>,
+    fog: Option<Res<crate::fog::FogOfWar>>,
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     art: Option<ResMut<ArtAssets>>,
-    mut loading: ResMut<MatchArtLoading>,
+    (mut loading, mut checked): (ResMut<MatchArtLoading>, Local<Option<u64>>),
 ) {
     let (Some(mut art), Some(snapshot)) = (art, session.current.as_ref()) else {
         return;
     };
-    let wanted = match_cultures(
+    let viewer = selection.active_player;
+    let local = cultures.of(Some(viewer));
+    let in_match = match_cultures(
         snapshot
             .players
             .iter()
             .filter(|player| !player.id.is_neutral())
             .map(|player| cultures.of(Some(player.id))),
     );
+    // Rivals not met yet, looked for once a tick.
+    let unmet: Vec<Culture> = in_match
+        .iter()
+        .copied()
+        .filter(|culture| *culture != local && !art.loaded_cultures().contains(culture))
+        .collect();
+    let mut met = Vec::new();
+    if !unmet.is_empty() && *checked != Some(snapshot.tick) {
+        *checked = Some(snapshot.tick);
+        for entity in &snapshot.entities {
+            let Some(owner) = entity.owner.filter(|o| !o.is_neutral() && *o != viewer) else {
+                continue;
+            };
+            let culture = cultures.of(Some(owner));
+            if !unmet.contains(&culture) || met.contains(&culture) {
+                continue;
+            }
+            let near = fog.as_deref().is_none_or(|fog| {
+                fog.explored_near(entity.position[0], entity.position[2], MEET_MARGIN)
+            });
+            if near {
+                met.push(culture);
+            }
+        }
+    }
+    let wanted = cultures_wanted(local, &in_match, art.loaded_cultures(), &met);
     if art.loaded_cultures() != wanted.as_slice() {
         art.load_cultures(&wanted, &asset_server, &mut layouts);
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
-    let ready = art.bypass_change_detection().match_art_ready(&asset_server);
+    let ready = art
+        .bypass_change_detection()
+        .match_art_ready(&asset_server, &[local]);
     if loading.0 == ready {
         loading.0 = !ready;
     }
@@ -1886,6 +1954,28 @@ mod tests {
         let needs = art_needs([], Some(GreatWall), trains, is_wonder);
         assert_eq!(needs, [Need::Wonder(GreatWall)].into_iter().collect());
         assert!(art_needs([], Some(Barracks), trains, is_wonder).is_empty());
+    }
+
+    #[test]
+    fn a_rivals_culture_loads_once_met_and_stays() {
+        use Culture::*;
+        let in_match = [European, Asian];
+        // At the start: only your own.
+        assert_eq!(cultures_wanted(European, &in_match, &[], &[]), [European]);
+        // A rival comes near: theirs too, and it stays once loaded.
+        assert_eq!(
+            cultures_wanted(European, &in_match, &[European], &[Asian]),
+            [European, Asian]
+        );
+        assert_eq!(
+            cultures_wanted(European, &in_match, &[European, Asian], &[]),
+            [European, Asian]
+        );
+        // A culture left from the last match goes.
+        assert_eq!(
+            cultures_wanted(Asian, &[Asian], &[Mediterranean, Asian], &[]),
+            [Asian]
+        );
     }
 
     #[test]

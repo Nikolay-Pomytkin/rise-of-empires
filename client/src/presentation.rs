@@ -126,6 +126,10 @@ struct VisualLink {
     owner: Option<PlayerId>,
     /// A unit or building, which fades out when it is gone.
     fades: bool,
+    /// Drawn before its owner's culture was loaded (a rival met late,
+    /// `render::load_match_cultures`), so with a stand-in or nothing: drawn
+    /// again once that culture's art is there.
+    stand_in: bool,
 }
 
 /// A unit or building that has died or been destroyed, fading out.
@@ -416,12 +420,16 @@ pub fn sync_presentation(
         };
 
         // A building that changed hands is drawn again in its new owner's
-        // colours and culture.
-        if map
-            .entities
-            .get(&entity.id)
-            .is_some_and(|link| link.owner != entity.owner)
-        {
+        // colours and culture, and anything drawn before its owner's culture
+        // was loaded is drawn again once it is.
+        let redraw = |link: &VisualLink| {
+            link.owner != entity.owner
+                || (link.stand_in
+                    && art.as_deref().is_some_and(|art| {
+                        art.loaded_cultures().contains(&cultures.of(entity.owner))
+                    }))
+        };
+        if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
                 despawn_link(&mut commands, link, false);
             }
@@ -1085,6 +1093,8 @@ fn spawn_visual(
         bar_height,
         silhouette,
         owner: entity.owner,
+        stand_in: entity.owner.is_some_and(|owner| !owner.is_neutral())
+            && art.is_some_and(|art| !art.loaded_cultures().contains(&culture)),
         fades: matches!(
             entity.entity_type,
             EntityType::Unit(_) | EntityType::Building(_)
