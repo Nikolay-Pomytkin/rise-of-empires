@@ -13,6 +13,12 @@
 //!   search stays within [`SEARCH_MARGIN`] tiles of the two buildings; a
 //!   building it can't reach that way is left unjoined.
 //!
+//! Besides its tiles, the network knows which neighbouring road tiles are
+//! joined: two tiles side by side in one building's ring, or a step a joining
+//! road takes. Two rings that only happen to lie side by side are not, so the
+//! client draws them as two roads (`RoadNetwork::joined`). Only the tiles are
+//! sim state: units walk on any road tile, joined or not.
+//!
 //! A road never goes on water, on a tile any building covers (finished or
 //! not), or on a tile holding a tree or a mountain peak. Roads never block
 //! anything either: a building laid over one just moves the road the next
@@ -326,6 +332,10 @@ pub struct RoadNetwork {
     bits: Vec<u64>,
     count: usize,
     digest: u64,
+    /// For each tile, whether it is joined to the road tile east of it (bit
+    /// 0, toward +x) and north of it (bit 1, toward +z). `None` for roads
+    /// laid by hand, where every two neighbouring road tiles are joined.
+    links: Option<Vec<u8>>,
     map_digest: u64,
     claims: Vec<Claim>,
     inputs: RoadInputs,
@@ -342,6 +352,7 @@ impl RoadNetwork {
             taken: vec![false; grid.len()],
             road: vec![false; grid.len()],
             laid: Vec::new(),
+            links: vec![0; grid.len()],
         };
         for rect in &footprints {
             for z in rect.z0..=rect.z1 {
@@ -370,6 +381,18 @@ impl RoadNetwork {
             for (x, z) in rect.ring() {
                 if let Some(i) = ground.open(x, z) {
                     ground.lay(i);
+                }
+            }
+        }
+        // Each ring is joined all the way round, where it is road.
+        for (_, rect) in finished() {
+            let ring = rect.grow(1);
+            let in_ring = |x: i32, z: i32| ring.contains(x, z) && !rect.contains(x, z);
+            for (x, z) in rect.ring() {
+                for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                    if in_ring(nx, nz) {
+                        ground.join((x, z), (nx, nz));
+                    }
                 }
             }
         }
@@ -402,6 +425,7 @@ impl RoadNetwork {
             map_digest: map.digest(),
             claims: territory.claims().to_vec(),
             inputs,
+            links: Some(ground.links),
             ..Self::with_tiles(grid, ground.laid)
         }
     }
@@ -460,6 +484,26 @@ impl RoadNetwork {
         .is_some_and(|i| self.side != 0 && self.bits[i / 64] >> (i % 64) & 1 == 1)
     }
 
+    /// Whether road tile (x, z) is joined to the road tile `east` of it (x +
+    /// 1) or else north of it (z + 1): side by side in one building's ring,
+    /// or a step of a joining road. Two neighbouring road tiles that are
+    /// neither are two roads that happen to run side by side.
+    pub fn joined(&self, x: i32, z: i32, east: bool) -> bool {
+        let (nx, nz) = if east { (x + 1, z) } else { (x, z + 1) };
+        if !self.is_road(x, z) || !self.is_road(nx, nz) {
+            return false;
+        }
+        let Some(links) = &self.links else {
+            return true;
+        };
+        let grid = Grid {
+            half: self.half,
+            side: self.side,
+        };
+        let bit = if east { 1 } else { 2 };
+        grid.index(x, z).is_some_and(|i| links[i] & bit != 0)
+    }
+
     /// Whether the tile under grid position (x, z) is road.
     pub fn road_at(&self, x: f32, z: f32) -> bool {
         x.is_finite()
@@ -508,6 +552,9 @@ struct Ground<'a> {
     road: Vec<bool>,
     /// The road tiles, in the order they were laid.
     laid: Vec<usize>,
+    /// Which road tiles are joined to the one east and north of them (see
+    /// `RoadNetwork::links`).
+    links: Vec<u8>,
 }
 
 impl Ground<'_> {
@@ -523,6 +570,24 @@ impl Ground<'_> {
         if !self.road[i] {
             self.road[i] = true;
             self.laid.push(i);
+        }
+    }
+
+    /// Join neighbouring tiles `a` and `b`, if both are road.
+    fn join(&mut self, a: (i32, i32), b: (i32, i32)) {
+        let ((x, z), east) = match (b.0 - a.0, b.1 - a.1) {
+            (1, 0) => (a, true),
+            (-1, 0) => (b, true),
+            (0, 1) => (a, false),
+            (0, -1) => (b, false),
+            _ => return,
+        };
+        let (nx, nz) = if east { (x + 1, z) } else { (x, z + 1) };
+        let (Some(i), Some(n)) = (self.grid.index(x, z), self.grid.index(nx, nz)) else {
+            return;
+        };
+        if self.road[i] && self.road[n] {
+            self.links[i] |= if east { 1 } else { 2 };
         }
     }
 }
@@ -585,8 +650,9 @@ fn join(ground: &mut Ground, from: Rect, to: Rect) {
         }
         let (tile, heading) = (state / HEADINGS, state % HEADINGS);
         if goal[tile] {
-            // Walk back to the start, laying road.
+            // Walk back to the start, laying road and joining each step.
             let mut at = state;
+            let mut after: Option<(i32, i32)> = None;
             loop {
                 let tile = at / HEADINGS;
                 let (x, z) = (
@@ -596,6 +662,10 @@ fn join(ground: &mut Ground, from: Rect, to: Rect) {
                 if let Some(i) = grid.index(x, z) {
                     ground.lay(i);
                 }
+                if let Some(next) = after {
+                    ground.join((x, z), next);
+                }
+                after = Some((x, z));
                 match came_from[at] {
                     u32::MAX => break,
                     previous => at = previous as usize,
@@ -703,6 +773,62 @@ mod tests {
             .iter()
             .flat_map(|s| footprint_tiles(s.footprint, s.x, s.z))
             .collect()
+    }
+
+    /// Whether joined road (`RoadNetwork::joined`) leads from tile `a` to
+    /// tile `b`.
+    fn linked(roads: &RoadNetwork, a: (i32, i32), b: (i32, i32)) -> bool {
+        let mut seen = vec![a];
+        let mut next = 0;
+        while next < seen.len() {
+            let (x, z) = seen[next];
+            next += 1;
+            if (x, z) == b {
+                return true;
+            }
+            let steps = [
+                ((x + 1, z), roads.joined(x, z, true)),
+                ((x - 1, z), roads.joined(x - 1, z, true)),
+                ((x, z + 1), roads.joined(x, z, false)),
+                ((x, z - 1), roads.joined(x, z - 1, false)),
+            ];
+            for (n, joined) in steps {
+                if joined && !seen.contains(&n) {
+                    seen.push(n);
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn rings_that_lie_side_by_side_are_joined_only_where_the_road_crosses() {
+        let map = open_map();
+        // A library three tiles off the town center's wall: their rings lie
+        // on neighbouring rows (z 3 and 4).
+        let sites = [town_center(1, 0.0, 0.0), site(2, 0.5, 6.5, 3)];
+        let (roads, _) = roads(&map, &sites, &[]);
+        let side_by_side: Vec<i32> = (-12..=12)
+            .filter(|&x| roads.is_road(x, 3) && roads.is_road(x, 4))
+            .collect();
+        assert!(side_by_side.len() >= 4, "{side_by_side:?}");
+        let crossings = side_by_side
+            .iter()
+            .filter(|&&x| roads.joined(x, 3, false))
+            .count();
+        assert_eq!(crossings, 1, "one road across, not a paved block");
+        // Each ring is joined all the way round, and the two are joined.
+        for site in &sites {
+            let ring: Vec<(i32, i32)> = Rect::footprint(site).ring().collect();
+            assert!(ring.iter().all(|&t| linked(&roads, ring[0], t)));
+        }
+        let library = Rect::footprint(&sites[1]).ring().next().unwrap();
+        assert!(linked(&roads, (-3, -3), library));
+        // The tiles are what they always were: roads laid by hand join
+        // every two neighbours.
+        let by_hand = RoadNetwork::from_tiles(48, roads.tiles());
+        assert!(side_by_side.iter().all(|&x| by_hand.joined(x, 3, false)));
+        assert_eq!(by_hand.digest(), roads.digest());
     }
 
     #[test]
