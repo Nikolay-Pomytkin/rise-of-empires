@@ -21,6 +21,9 @@ pub mod layers {
     pub const SILHOUETTE: f32 = 7.0;
     /// Fog of war covers the ground and everything standing on it.
     pub const FOG: f32 = 8.0;
+    /// A finished wonder's top, where the land behind it is fogged: every
+    /// player sees a finished wonder, but only the ground right round it.
+    pub const ABOVE_FOG: f32 = 8.5;
     /// Health bars float above everything in the world.
     pub const OVERLAY: f32 = 9.0;
     pub const PLACEMENT_GHOST: f32 = 10.0;

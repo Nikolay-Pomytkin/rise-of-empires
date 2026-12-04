@@ -500,3 +500,39 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
         assert!(trained > 0, "player {}", id.0);
     }
 }
+
+#[test]
+fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
+    // One opponent, against a player who does nothing: two medium ones side
+    // by side fight on and on, refilling their armies, and may not save up
+    // for an age at all.
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    // Half an hour at most: about twenty-six minutes in, it has the Feudal
+    // Age and lays the wonder it can gather for (on open land, with no sea,
+    // one with neither gold nor knowledge in its price).
+    let data = crate::data::GameData::embedded();
+    for _ in 0..30 {
+        let snapshot = run(&mut runtime, 1200);
+        let wonder = snapshot.entities.iter().find(|e| match e.entity_type {
+            EntityType::Building(kind) => data
+                .building_defs
+                .for_type(kind)
+                .is_some_and(|def| def.is_wonder()),
+            _ => false,
+        });
+        if let Some(found) = wonder {
+            let owner = found.owner.expect("an owner");
+            assert_eq!(player(&snapshot, owner).current_age.0, "feudal_age");
+            assert_eq!(
+                found.entity_type,
+                EntityType::Building(BuildingType::HangingGardens)
+            );
+            return;
+        }
+    }
+    panic!("no wonder in half an hour");
+}

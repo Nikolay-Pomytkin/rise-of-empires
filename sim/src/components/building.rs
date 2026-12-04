@@ -1,7 +1,9 @@
 //! Building components
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingDef, BuildingType, EntityId, QueueKind, ResourceBundle, ResourceType};
+use shared::{
+    BuildingDef, BuildingType, EntityId, QueueKind, ResourceBundle, ResourceType, UnitType,
+};
 
 use crate::data::UnitDef;
 
@@ -100,6 +102,22 @@ pub struct TownCenter;
 /// Marker for Barracks buildings
 #[derive(Component, Clone, Debug, Default)]
 pub struct Barracks;
+
+/// Marker for wonders: one of a kind in the world. Once finished one can't
+/// be attacked, and every other foundation of it is lost (`wonder_system`).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Wonder;
+
+/// A building that sends out a unit of its owner's every so often (the
+/// Terracotta Army), while finished and settled and while they have room.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Levy {
+    pub unit: UnitType,
+    /// Ticks between units.
+    pub every: u32,
+    /// Ticks until the next; held at 0 while there is no room for it.
+    pub ticks_left: u32,
+}
 
 /// Marker for buildings that research technologies and ages
 #[derive(Component, Clone, Debug, Default)]

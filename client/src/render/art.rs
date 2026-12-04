@@ -31,6 +31,10 @@ struct SpriteDef {
     /// the bottom: what a click picks.
     #[serde(default)]
     pick: Option<(f32, f32, f32, f32)>,
+    /// Texture pixels per world pixel, where this sprite has fewer than the
+    /// manifest's (the wonders, kept smaller to save texture memory).
+    #[serde(default)]
+    density: Option<f32>,
 }
 
 /// One animation's sheet: its frames, their size (each animation is
@@ -122,12 +126,32 @@ pub struct ArtSprite {
     /// What a click picks, relative to the ground anchor in world pixels (y
     /// up): the subject without its shadow, when the manifest gives it.
     pub pick: Option<Rect>,
+    /// Size of the image in texture pixels.
+    pub texels: Vec2,
 }
 
 impl ArtSprite {
     /// Height of the image above its ground anchor, in world pixels.
     pub fn top(&self) -> f32 {
         self.size.y * (0.5 - self.anchor.0.y)
+    }
+
+    /// The part of the image higher than `height` world pixels above its
+    /// ground anchor, in whole texture rows: the texture rect to draw, its
+    /// size in world pixels and where its bottom centre is from the anchor.
+    /// `None` when nothing is that high.
+    pub fn above(&self, height: f32) -> Option<(Rect, Vec2, Vec2)> {
+        let per_px = self.texels.y / self.size.y;
+        let rows = ((self.top() - height) * per_px).floor().min(self.texels.y);
+        if rows < 1.0 {
+            return None;
+        }
+        let size = Vec2::new(self.size.x, rows / per_px);
+        Some((
+            Rect::new(0.0, 0.0, self.texels.x, rows),
+            size,
+            Vec2::new(-self.anchor.0.x * self.size.x, self.top() - size.y),
+        ))
     }
 }
 
@@ -488,8 +512,10 @@ impl ArtAssets {
 
     /// Construction scaffolding for a building of `footprint` tiles.
     pub fn scaffold(&self, footprint: u32) -> Option<&ArtSprite> {
-        self.sprites
-            .get(&format!("scaffold_{}", footprint.clamp(2, 4)))
+        self.sprites.get(&format!(
+            "scaffold_{}",
+            footprint.clamp(2, shared::MAX_FOOTPRINT)
+        ))
     }
 
     /// HUD portrait for an entity, if one exists: draw its base, then its
@@ -586,6 +612,14 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::University => "university",
         BuildingType::Stable => "stable",
         BuildingType::SiegeFactory => "siege_factory",
+        // Wonders: one look for every culture.
+        BuildingType::HangingGardens => "hanging_gardens",
+        BuildingType::GreatLibrary => "great_library",
+        BuildingType::Colossus => "colossus",
+        BuildingType::GreatPyramid => "great_pyramid",
+        BuildingType::TerracottaArmy => "terracotta_army",
+        BuildingType::GreatWall => "great_wall",
+        BuildingType::HagiaSophia => "hagia_sophia",
     }
 }
 
@@ -690,6 +724,13 @@ fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {
 fn validate(manifest: &Manifest) -> Result<(), String> {
     if manifest.density <= 0.0 {
         return Err("density must be positive".into());
+    }
+    if let Some((name, _)) = manifest
+        .sprites
+        .iter()
+        .find(|(_, def)| def.density.is_some_and(|density| density <= 0.0))
+    {
+        return Err(format!("sprite {name} has no density"));
     }
     for c in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
         for anim in CitizenAnim::CITIZEN {
@@ -926,12 +967,14 @@ fn load_layers(
 }
 
 fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
+    let density = def.density.unwrap_or(density);
     ArtSprite {
         layers: load_layers(asset_server, &def.path, false, false),
         size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
         anchor: anchor(def.size, def.anchor),
         footprint: def.footprint / density,
         pick: def.pick.map(|pick| pick_rect(pick, def.anchor, density)),
+        texels: Vec2::new(def.size.0 as f32, def.size.1 as f32),
     }
 }
 
@@ -989,6 +1032,31 @@ mod tests {
     }
 
     #[test]
+    fn a_sprites_top_is_cut_on_whole_texture_rows() {
+        // 100 by 200 world px at 2 texture pixels each, its ground anchor a
+        // little right of centre and 40 px up: the top is 160 px above it.
+        let sprite = ArtSprite {
+            layers: Layered {
+                base: Handle::default(),
+                team: None,
+                silhouette: None,
+            },
+            size: Vec2::new(100.0, 200.0),
+            anchor: Anchor(Vec2::new(0.1, -0.3)),
+            footprint: 80.0,
+            pick: None,
+            texels: Vec2::new(200.0, 400.0),
+        };
+        let (rect, size, bottom) = sprite.above(60.25).unwrap();
+        // 99.75 px kept is 199.5 rows: 199 of them.
+        assert_eq!(rect, Rect::new(0.0, 0.0, 200.0, 199.0));
+        assert_eq!(size, Vec2::new(100.0, 99.5));
+        assert_eq!(bottom, Vec2::new(-10.0, 60.5));
+        assert!(sprite.above(160.0).is_none());
+        assert_eq!(sprite.above(-100.0).unwrap().0.height(), 400.0);
+    }
+
+    #[test]
     fn every_farm_has_every_stage_of_its_season_in_one_frame() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         for culture in Culture::ALL {
@@ -1033,6 +1101,15 @@ mod tests {
                     "missing sprite {name}"
                 );
             }
+        }
+        // Wonders (6 tiles) go up inside their own size of scaffold.
+        let data = sim::GameData::embedded();
+        for def in &data.building_defs.buildings {
+            let name = format!("scaffold_{}", def.footprint.clamp(2, shared::MAX_FOOTPRINT));
+            assert!(
+                manifest.sprites.contains_key(&name),
+                "missing sprite {name}"
+            );
         }
         for name in [
             "tree_0",
@@ -1087,9 +1164,16 @@ mod tests {
                 );
             }
         }
-        // Every culture has its own buildings, citizens and portraits.
+        // Every culture has its own buildings, citizens and portraits; a
+        // wonder has one look for all of them.
+        let data = sim::GameData::embedded();
+        let wonder = |building| {
+            data.building_defs
+                .for_type(building)
+                .is_some_and(|def| def.is_wonder())
+        };
         for culture in Culture::ALL {
-            for building in BuildingType::ALL {
+            for building in BuildingType::ALL.into_iter().filter(|&b| !wonder(b)) {
                 let name = cultured(building_art(building), culture);
                 assert!(
                     manifest.sprites.contains_key(&name),
@@ -1205,9 +1289,26 @@ mod tests {
     fn each_cultures_art_is_told_apart_from_what_every_match_needs() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let has = |name: &str| manifest.sprites.contains_key(name);
-        // Every building, and every stage of a farm, belongs to its culture.
+        // Every building, and every stage of a farm, belongs to its culture,
+        // but a wonder looks the same to every culture, so it loads for every
+        // match.
+        let data = sim::GameData::embedded();
+        for building in BuildingType::ALL {
+            let def = data.building_defs.for_type(building).expect("defined");
+            if def.is_wonder() {
+                let name = building_art(building);
+                assert!(has(name), "{name} missing from the manifest");
+                assert_eq!(culture_of(name, has), None, "{name}");
+            }
+        }
         for culture in Culture::ALL {
-            for building in BuildingType::ALL {
+            let cultured_buildings = BuildingType::ALL.into_iter().filter(|&b| {
+                !data
+                    .building_defs
+                    .for_type(b)
+                    .is_some_and(|def| def.is_wonder())
+            });
+            for building in cultured_buildings {
                 let name = cultured(building_art(building), culture);
                 assert_eq!(culture_of(&name, has), Some(culture), "{name}");
             }

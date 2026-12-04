@@ -11,8 +11,12 @@ use crate::map::{GameMap, Terrain};
 use crate::resources::ResourceType;
 use crate::territory::Territory;
 
+/// The widest a building may be, in tiles (a wonder). Code that searches
+/// near buildings (combat's buckets, the scaffolds) allows for this much.
+pub const MAX_FOOTPRINT: u32 = 6;
+
 impl BuildingType {
-    pub const ALL: [BuildingType; 13] = [
+    pub const ALL: [BuildingType; 20] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -26,6 +30,13 @@ impl BuildingType {
         BuildingType::University,
         BuildingType::Stable,
         BuildingType::SiegeFactory,
+        BuildingType::HangingGardens,
+        BuildingType::GreatLibrary,
+        BuildingType::Colossus,
+        BuildingType::GreatPyramid,
+        BuildingType::TerracottaArmy,
+        BuildingType::GreatWall,
+        BuildingType::HagiaSophia,
     ];
 
     /// Lower-case plural for messages ("farms", "libraries").
@@ -44,6 +55,14 @@ impl BuildingType {
             BuildingType::University => "universities",
             BuildingType::Stable => "stables",
             BuildingType::SiegeFactory => "siege factories",
+            // One of each in the world; never counted in the plural.
+            BuildingType::HangingGardens => "the Hanging Gardens",
+            BuildingType::GreatLibrary => "the Great Library",
+            BuildingType::Colossus => "the Colossus",
+            BuildingType::GreatPyramid => "the Great Pyramid",
+            BuildingType::TerracottaArmy => "the Terracotta Army",
+            BuildingType::GreatWall => "the Great Wall",
+            BuildingType::HagiaSophia => "the Hagia Sophia",
         }
     }
 
@@ -63,6 +82,13 @@ impl BuildingType {
             BuildingType::University => "university",
             BuildingType::Stable => "stable",
             BuildingType::SiegeFactory => "siege factory",
+            BuildingType::HangingGardens => "the Hanging Gardens",
+            BuildingType::GreatLibrary => "the Great Library",
+            BuildingType::Colossus => "the Colossus",
+            BuildingType::GreatPyramid => "the Great Pyramid",
+            BuildingType::TerracottaArmy => "the Terracotta Army",
+            BuildingType::GreatWall => "the Great Wall",
+            BuildingType::HagiaSophia => "the Hagia Sophia",
         }
     }
 }
@@ -134,6 +160,10 @@ pub enum SiteProblem {
     CityLimit { building: BuildingType, limit: u32 },
     /// Needs open water along one side (a dockyard).
     NeedsCoast,
+    /// A wonder someone has already finished: there is one in the world.
+    WonderBuilt,
+    /// A wonder the player is already building (one foundation each).
+    AlreadyBuilding,
 }
 
 impl SiteProblem {
@@ -150,6 +180,8 @@ impl SiteProblem {
             SiteProblem::OutsideBorders => "Build inside your borders",
             SiteProblem::OutsideCity => "Build inside a city's borders",
             SiteProblem::NeedsCoast => "Build it on the shore, with water along one side",
+            SiteProblem::WonderBuilt => "It has already been built: there is only one",
+            SiteProblem::AlreadyBuilding => "You are already building it",
             SiteProblem::CityLimit { building, limit: 1 } => {
                 return format!("This city already has a {}", building.noun());
             }
@@ -159,6 +191,27 @@ impl SiteProblem {
         };
         text.to_owned()
     }
+}
+
+/// Why `player` can't lay wonder `kind` anywhere: someone has finished it,
+/// or they have a foundation of it already. `buildings` is every building
+/// in the world as (type, owner, finished).
+pub fn wonder_problem(
+    kind: BuildingType,
+    player: PlayerId,
+    buildings: impl IntoIterator<Item = (BuildingType, Option<PlayerId>, bool)>,
+) -> Option<SiteProblem> {
+    let mut building = false;
+    for (other, owner, finished) in buildings {
+        if other != kind {
+            continue;
+        }
+        if finished {
+            return Some(SiteProblem::WonderBuilt);
+        }
+        building |= owner == Some(player);
+    }
+    building.then_some(SiteProblem::AlreadyBuilding)
 }
 
 /// Straight-line distance on the map, in tiles.
@@ -428,6 +481,10 @@ mod tests {
             boost: None,
             storage: ResourceBundle::ZERO,
             armor: 0,
+            category: crate::buildings::BuildingCategory::Civilian,
+            required_age: None,
+            max_builders: None,
+            effects: Vec::new(),
             unlocked_by: None,
         }
     }

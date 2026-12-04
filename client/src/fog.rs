@@ -356,20 +356,31 @@ pub fn spawn_fog(
     commands.insert_resource(FogOfWar::new(half, image, material));
 }
 
-/// What the player's own units and buildings see: (grid position, sight).
+/// What the player's own units and buildings see, and what everyone sees
+/// of every finished wonder (the wonder and the land right around it, as
+/// the sim's exploration has it): (grid position, sight).
 fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> Vec<(Vec2, f32)> {
     let info = session.info.as_ref();
     snapshot
         .entities
         .iter()
-        .filter(|entity| entity.owner == Some(player))
         .filter_map(|entity| {
+            let at = Vec2::new(entity.position[0], entity.position[2]);
+            if entity.owner != Some(player) {
+                let EntityType::Building(building) = entity.entity_type else {
+                    return None;
+                };
+                if entity.construction.is_some() {
+                    return None;
+                }
+                return Some((at, info?.building_def(building)?.revealed_radius()?));
+            }
             let sight = match entity.entity_type {
                 EntityType::Unit(unit) => info?.unit_def(unit)?.sight,
                 EntityType::Building(building) => info?.building_def(building)?.sight,
                 EntityType::ResourceNode(_) => return None,
             };
-            Some((Vec2::new(entity.position[0], entity.position[2]), sight))
+            Some((at, sight))
         })
         .collect()
 }
@@ -426,6 +437,53 @@ pub fn teardown_fog(mut commands: Commands, layers: Query<Entity, With<FogLayer>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::{AiDifficulty, BuildingType, EntityId, SkirmishSetup};
+
+    #[test]
+    fn everyone_sees_a_finished_wonder_and_no_one_a_rivals_foundation() {
+        let mut session = SimSession::default();
+        let setup = SkirmishSetup::against_ai(1, AiDifficulty::Easy);
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &setup,
+        );
+        let mut snapshot = session.current.clone().unwrap();
+        let rival = PlayerId(2);
+        let mut wonder = snapshot
+            .entities
+            .iter()
+            .find(|e| e.owner == Some(rival))
+            .cloned()
+            .unwrap();
+        wonder.id = EntityId::new(9_000);
+        wonder.entity_type = EntityType::Building(BuildingType::GreatPyramid);
+        wonder.position = [40.0, 0.0, -30.0];
+        wonder.construction = None;
+        snapshot.entities.push(wonder.clone());
+        let def = session
+            .info
+            .as_ref()
+            .unwrap()
+            .building_def(BuildingType::GreatPyramid)
+            .unwrap()
+            .clone();
+        let at = Vec2::new(40.0, -30.0);
+        let reach = def.revealed_radius().unwrap();
+        assert_eq!(reach, 6.0 / 2.0 + shared::WONDER_REVEAL_MARGIN);
+
+        // Player 1 sees the rival's wonder and the land right round it, but
+        // with no more reach than that.
+        let seen = viewers(&snapshot, &session, PlayerId::PLAYER_1);
+        assert!(seen.contains(&(at, reach)));
+        // Its owner sees it as any building of theirs, by its sight.
+        assert!(viewers(&snapshot, &session, rival).contains(&(at, def.sight)));
+
+        // A foundation is seen only by its owner.
+        snapshot.entities.last_mut().unwrap().construction = Some(0.5);
+        let seen = viewers(&snapshot, &session, PlayerId::PLAYER_1);
+        assert!(!seen.iter().any(|&(p, _)| p == at));
+    }
 
     fn fog(half: i32) -> FogOfWar {
         FogOfWar::new(half, Handle::default(), Handle::default())

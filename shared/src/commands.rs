@@ -71,7 +71,7 @@ impl UnitType {
 
 /// Types of buildings that can be constructed. Their stats live in
 /// `assets/data/buildings.roe`, one definition per variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum BuildingType {
     TownCenter,
     Barracks,
@@ -90,6 +90,15 @@ pub enum BuildingType {
     Stable,
     /// Builds catapults and trebuchets.
     SiegeFactory,
+    // Wonders: one of each in the world (see `BuildingCategory::Wonder`).
+    // Appended, so the hash keeps every earlier variant's number.
+    HangingGardens,
+    GreatLibrary,
+    Colossus,
+    GreatPyramid,
+    TerracottaArmy,
+    GreatWall,
+    HagiaSophia,
 }
 
 /// Where a building sends the units it trains.

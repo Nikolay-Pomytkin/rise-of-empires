@@ -2,6 +2,8 @@
 //!
 //! Handles unit production from buildings.
 
+use std::collections::BTreeMap;
+
 use bevy_ecs::prelude::*;
 use shared::{
     AgeId, BuildingDef, BuildingType, Domain, EntityId, PlayerId, QueueKind, RallyPoint, UnitType,
@@ -38,6 +40,10 @@ pub fn production_system(
         Without<UnderConstruction>,
     >,
     inside: Query<&Inside>,
+    mut levies: Query<
+        (&SimEntity, &Owner, &SimPosition, &Building, &mut Levy),
+        (Without<UnderConstruction>, Without<Assimilating>),
+    >,
 ) {
     // (building, owner, unit, x, z, rally, the building it goes inside)
     type Spawn = (
@@ -134,6 +140,53 @@ pub fn production_system(
         }
     }
 
+    // Wonders that send out units (the Terracotta Army): one when its
+    // countdown runs out, if its owner has room for it after everything
+    // queued and spawning now; otherwise it waits at zero.
+    let mut committed: BTreeMap<PlayerId, u32> = BTreeMap::new();
+    for (_, owner, .., queue, _) in buildings.iter() {
+        let queued: u32 = queue.items.iter().map(|item| item.population).sum();
+        *committed.entry(owner.player_id).or_default() += queued;
+    }
+    for (_, player, unit, ..) in &spawns {
+        let population = game_data
+            .unit_defs
+            .for_type(*unit)
+            .map_or(1, |def| def.population);
+        *committed.entry(*player).or_default() += population;
+    }
+    let mut levied: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = levies
+        .iter_mut()
+        .filter_map(|(sim_entity, owner, pos, building, mut levy)| {
+            levy.ticks_left = levy.ticks_left.saturating_sub(1);
+            if levy.ticks_left > 0 {
+                return None;
+            }
+            let player = owner.player_id;
+            let population = game_data.unit_defs.for_type(levy.unit)?.population;
+            let state = sim_world.get_player(player)?;
+            let committed = committed.entry(player).or_default();
+            if state.population + *committed + population > state.population_cap {
+                return None;
+            }
+            let front = SpawnPoint::in_front(building.footprint);
+            let (x, z) = map.0.nearest_land(
+                pos.x + front.offset_x,
+                pos.z + front.offset_z,
+                SPAWN_SEARCH_RINGS,
+            )?;
+            *committed += population;
+            levy.ticks_left = levy.every;
+            Some((sim_entity.id, player, levy.unit, x, z))
+        })
+        .collect();
+    levied.sort_by_key(|(building, ..)| *building);
+    spawns.extend(
+        levied
+            .into_iter()
+            .map(|(building, player, unit, x, z)| (building, player, unit, x, z, None, None)),
+    );
+
     // New entity ids are handed out in building-id order, not query order.
     spawns.sort_by_key(|(building, ..)| *building);
     research.sort_by_key(|(building, ..)| *building);
@@ -184,7 +237,7 @@ pub fn production_system(
                 }
             }
             state.researched_techs.push(id);
-            modifiers.recalculate(player_id, &state.researched_techs, &game_data.tech_tree);
+            modifiers.recalculate(player_id, &state.researched_techs, &game_data);
         }
     }
 }
@@ -241,6 +294,17 @@ pub(crate) fn spawn_building(
             entity_commands.insert(Barracks);
         }
         _ => {}
+    }
+    if def.is_wonder() {
+        entity_commands.insert(Wonder);
+    }
+    if let Some((unit, every_seconds)) = def.free_unit() {
+        let every = every_seconds * tick_rate.max(1);
+        entity_commands.insert(Levy {
+            unit,
+            every,
+            ticks_left: every,
+        });
     }
     sim_world.register_entity(sim_id, entity_commands.id());
     if complete && def.population > 0 {

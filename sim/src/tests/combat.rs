@@ -7,22 +7,22 @@ use super::{spawn_finished, spawn_unit_at};
 use crate::*;
 use shared::*;
 
-const RIVAL: PlayerId = PlayerId::PLAYER_2;
+pub(super) const RIVAL: PlayerId = PlayerId::PLAYER_2;
 
-fn entity(runtime: &SimRuntime, id: EntityId) -> Option<&EntitySnapshot> {
+pub(super) fn entity(runtime: &SimRuntime, id: EntityId) -> Option<&EntitySnapshot> {
     snapshot(runtime).entities.iter().find(|e| e.id == id)
 }
 
-fn hp(runtime: &SimRuntime, id: EntityId) -> Option<u32> {
+pub(super) fn hp(runtime: &SimRuntime, id: EntityId) -> Option<u32> {
     entity(runtime, id).and_then(|e| e.health).map(|(hp, _)| hp)
 }
 
-fn at(runtime: &SimRuntime, id: EntityId) -> (f32, f32) {
+pub(super) fn at(runtime: &SimRuntime, id: EntityId) -> (f32, f32) {
     let [x, _, z] = entity(runtime, id).expect("still there").position;
     (x, z)
 }
 
-fn status(runtime: &SimRuntime, player: PlayerId) -> PlayerStatus {
+pub(super) fn status(runtime: &SimRuntime, player: PlayerId) -> PlayerStatus {
     snapshot(runtime)
         .players
         .iter()
@@ -31,7 +31,7 @@ fn status(runtime: &SimRuntime, player: PlayerId) -> PlayerStatus {
         .status
 }
 
-fn order(runtime: &mut SimRuntime, player: PlayerId, order: GameCommand) {
+pub(super) fn order(runtime: &mut SimRuntime, player: PlayerId, order: GameCommand) {
     let tick = runtime.current_tick();
     let mut stamped = command(tick + 1, tick, order);
     stamped.player_id = player;
@@ -41,7 +41,7 @@ fn order(runtime: &mut SimRuntime, player: PlayerId, order: GameCommand) {
 
 /// Step until `done` (checked after each tick), at most `limit` ticks.
 #[track_caller]
-fn until(runtime: &mut SimRuntime, limit: u32, done: impl Fn(&SimRuntime) -> bool) {
+pub(super) fn until(runtime: &mut SimRuntime, limit: u32, done: impl Fn(&SimRuntime) -> bool) {
     for _ in 0..limit {
         step(runtime, 1);
         if done(runtime) {
@@ -53,7 +53,7 @@ fn until(runtime: &mut SimRuntime, limit: u32, done: impl Fn(&SimRuntime) -> boo
 
 /// Open land well outside player 1's borders, `dx` tiles along a straight
 /// run of land that nobody owns.
-fn no_mans_land(runtime: &SimRuntime, layout: &SkirmishLayout, dx: f32) -> (f32, f32) {
+pub(super) fn no_mans_land(runtime: &SimRuntime, layout: &SkirmishLayout, dx: f32) -> (f32, f32) {
     let (sx, sz) = layout.start;
     let open = |x: f32, z: f32| {
         runtime.map().is_land(x, z) && runtime.territory().owner_at(x, z).is_none()
@@ -75,7 +75,7 @@ fn no_mans_land(runtime: &SimRuntime, layout: &SkirmishLayout, dx: f32) -> (f32,
 }
 
 /// A match between two humans, each with a base: player 1 and player 2.
-fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<SkirmishLayout>) {
+pub(super) fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<SkirmishLayout>) {
     let setup = SkirmishSetup {
         extra_humans: 1,
         victory,
@@ -87,7 +87,7 @@ fn two_player_match(victory: VictoryCondition) -> (SimRuntime, Vec<SkirmishLayou
 }
 
 /// `count` of `unit` for `player` in a ring around `centre`.
-fn squad(
+pub(super) fn squad(
     runtime: &mut SimRuntime,
     unit: UnitType,
     player: PlayerId,
@@ -408,7 +408,10 @@ fn take(runtime: &mut SimRuntime, city: EntityId) -> Vec<EntityId> {
 }
 
 /// Take player 1's capital with a big enough army of player 2's.
-fn take_the_capital(runtime: &mut SimRuntime, bases: &[SkirmishLayout]) -> Vec<EntityId> {
+pub(super) fn take_the_capital(
+    runtime: &mut SimRuntime,
+    bases: &[SkirmishLayout],
+) -> Vec<EntityId> {
     let capital = bases[0].town_center;
     let army = squad(runtime, UnitType::Infantry, RIVAL, bases[0].start, 20);
     order(

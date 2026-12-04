@@ -108,6 +108,32 @@ pub fn placement_problem(
     let info = session.info.as_ref()?;
     let snapshot = session.current.as_ref()?;
     let def = info.building_def(building)?;
+    // The sim's rules for wonders and for buildings that wait for an age,
+    // before the site's.
+    let me = snapshot.players.iter().find(|p| p.id == player)?;
+    if let Some(age) = &def.required_age {
+        let tree = info.tech_tree();
+        if !tree.age_reached(&me.current_age.0, age) {
+            let name = tree
+                .get_age(age)
+                .map_or(age.as_str(), |age| age.name.as_str());
+            return Some(format!("Needs the {name}"));
+        }
+    }
+    if def.is_wonder() {
+        let standing = snapshot
+            .entities
+            .iter()
+            .filter_map(|e| match e.entity_type {
+                shared::EntityType::Building(kind) => {
+                    Some((kind, e.owner, e.construction.is_none()))
+                }
+                _ => None,
+            });
+        if let Some(problem) = shared::wonder_problem(building, player, standing) {
+            return Some(problem.describe());
+        }
+    }
     if let Err(problem) = check_site(
         info.map(),
         info.territory(),
@@ -119,12 +145,7 @@ pub fn placement_problem(
     ) {
         return Some(problem.describe());
     }
-    let affordable = snapshot
-        .players
-        .iter()
-        .find(|p| p.id == player)
-        .is_some_and(|p| p.resources.can_afford(&def.cost));
-    (!affordable).then(|| "Not enough resources".to_owned())
+    (!me.resources.can_afford(&def.cost)).then(|| "Not enough resources".to_owned())
 }
 
 /// Marker component for placement ghost.
@@ -245,5 +266,63 @@ pub fn update_placement_ghost(
             ));
         }
         (None, _) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::{AgeId, AiDifficulty, EntityId, EntityType, SkirmishSetup};
+
+    /// A skirmish with player 1 in `age`, and `wonder` (if any) standing
+    /// finished for player 2.
+    fn session(age: &str, wonder: Option<BuildingType>) -> SimSession {
+        let mut session = SimSession::default();
+        let setup = SkirmishSetup::against_ai(1, AiDifficulty::Easy);
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &setup,
+        );
+        let snapshot = session.current.as_mut().unwrap();
+        for player in &mut snapshot.players {
+            player.current_age = AgeId(age.to_owned());
+        }
+        if let Some(kind) = wonder {
+            let mut built = snapshot
+                .entities
+                .iter()
+                .find(|e| e.owner == Some(PlayerId(2)))
+                .cloned()
+                .unwrap();
+            built.id = EntityId::new(9_000);
+            built.entity_type = EntityType::Building(kind);
+            built.construction = None;
+            snapshot.entities.push(built);
+        }
+        session
+    }
+
+    #[test]
+    fn the_ghost_gives_the_sims_reasons_for_a_wonder() {
+        let gardens = BuildingType::HangingGardens;
+        let anywhere = IVec2::new(0, 0);
+        let me = PlayerId::PLAYER_1;
+        assert_eq!(
+            placement_problem(&session("dark_age", None), me, gardens, anywhere).as_deref(),
+            Some("Needs the Feudal Age")
+        );
+        assert_eq!(
+            placement_problem(&session("feudal_age", Some(gardens)), me, gardens, anywhere),
+            Some(shared::SiteProblem::WonderBuilt.describe())
+        );
+        // Someone else's wonder doesn't stop this one.
+        let other = placement_problem(
+            &session("feudal_age", Some(BuildingType::Colossus)),
+            me,
+            gardens,
+            anywhere,
+        );
+        assert_ne!(other, Some(shared::SiteProblem::WonderBuilt.describe()));
     }
 }

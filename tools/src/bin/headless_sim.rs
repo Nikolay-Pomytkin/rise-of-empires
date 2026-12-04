@@ -136,14 +136,35 @@ fn main() -> ExitCode {
                     })
                     .map(|def| def.cost.total())
                     .sum();
+                // Wonders, finished or (with how far along) going up.
+                let wonders: Vec<String> = snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.owner == Some(player.id))
+                    .filter_map(|e| match e.entity_type {
+                        EntityType::Building(kind)
+                            if data
+                                .building_defs
+                                .for_type(kind)
+                                .is_some_and(|d| d.is_wonder()) =>
+                        {
+                            Some(match e.construction {
+                                Some(done) => format!("{kind:?} ({:.0}%)", done * 100.0),
+                                None => format!("{kind:?}"),
+                            })
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 println!(
-                    "  Player {}{}: {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {}, income {} a minute",
+                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {}, income {} a minute{}",
                     player.id.0,
                     match player.status {
                         shared::PlayerStatus::Playing => "",
                         shared::PlayerStatus::Defeated => " (defeated)",
                         shared::PlayerStatus::Won => " (won)",
                     },
+                    player.current_age.0,
                     owned(|kind| matches!(kind, EntityType::Unit(_))),
                     owned(|kind| matches!(kind, EntityType::Unit(unit) if unit.is_military())),
                     idle,
@@ -157,6 +178,11 @@ fn main() -> ExitCode {
                     resources.gold,
                     resources.knowledge,
                     player.income.total(),
+                    if wonders.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", wonders: {}", wonders.join(", "))
+                    },
                 );
             }
             println!("Snapshot hash: {}", snapshot.compute_hash());
