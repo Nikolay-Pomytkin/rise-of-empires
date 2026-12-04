@@ -41,8 +41,9 @@ use crate::components::*;
 use crate::systems::roads::Roads;
 use crate::world::WorldMap;
 
-/// How far a unit's centre keeps from a building's edge, in tiles.
-pub const UNIT_RADIUS: f32 = 0.25;
+/// How far a unit's centre keeps from a building's edge, in tiles. Claims
+/// look for standing room by the same rule (`shared::claim_nodes`).
+pub const UNIT_RADIUS: f32 = shared::UNIT_RADIUS;
 /// Cells A* may expand before giving up (the unit then walks straight).
 const MAX_EXPANSIONS: usize = 24_000;
 /// How far around a blocked destination to look for a free cell, in cells.

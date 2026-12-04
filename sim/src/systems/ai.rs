@@ -612,7 +612,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
         .filter_map(|(.., workplace, _)| workplace)
-        .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
+        .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
         .collect();
     for (sim, owner, pos, building, queue, site, workplace, assimilating) in buildings.iter() {
         view.buildings.push(BuildingView {
@@ -2758,15 +2758,43 @@ impl<'a> Turn<'a> {
             }
             Placement::Anywhere | Placement::Coast => 0.0,
         };
+        let (x, z) = (site.0 as f32, site.1 as f32);
         let free = self
             .view
             .nodes
             .iter()
             .filter(|n| n.resource_type == work.resource && !n.claimed)
             .map(|n| (n.id, n.x, n.z));
-        shared::claim_nodes(site.0 as f32, site.1 as f32, radius, work.slots, free).len() as u32
+        // Every tree and peak near enough to stand in a worker's way.
+        let near = radius + CLAIM_LOOKS_AROUND;
+        let solids: Vec<(f32, f32, f32)> = self
+            .view
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.resource_type.solid_half() > 0.0
+                    && (n.x - x).abs() <= near
+                    && (n.z - z).abs() <= near
+            })
+            .map(|n| (n.x, n.z, n.resource_type.solid_half()))
+            .collect();
+        shared::claim_nodes(
+            self.rules.map,
+            (x, z),
+            radius,
+            work.slots,
+            free,
+            work.resource.solid_half(),
+            &solids,
+        )
+        .len() as u32
     }
 }
+
+/// How far past a workplace's claim radius the trees and peaks that might
+/// stand in its workers' way can be, in tiles: more than `claim_nodes` looks
+/// for a way round.
+const CLAIM_LOOKS_AROUND: f32 = 8.0;
 
 /// Tile offsets around a town center, nearest first. Equal distances are
 /// ordered by row then column, so the order is the same everywhere.

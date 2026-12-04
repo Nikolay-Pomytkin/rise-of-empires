@@ -84,11 +84,30 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
             e.entity_type == EntityType::ResourceNode(work.resource) && !claimed.contains(&e.id)
         })
         .map(|e| (e.id, e.position[0], e.position[2]));
+    // Every tree and peak, which stand in the workers' way.
+    let solids: Vec<(f32, f32, f32)> = snapshot
+        .entities
+        .iter()
+        .filter_map(|e| match e.entity_type {
+            EntityType::ResourceNode(r) if r.solid_half() > 0.0 => {
+                Some((e.position[0], e.position[2], r.solid_half()))
+            }
+            _ => None,
+        })
+        .collect();
     let (x, z) = grid_position(step.x, step.y);
-    claim_nodes(x, z, radius, work.slots, free)
-        .into_iter()
-        .map(|node| node.0)
-        .collect()
+    claim_nodes(
+        info.map(),
+        (x, z),
+        radius,
+        work.slots,
+        free,
+        work.resource.solid_half(),
+        &solids,
+    )
+    .into_iter()
+    .map(|claim| claim.node)
+    .collect()
 }
 
 /// The placement grid step (half tiles) nearest a point on the map.
