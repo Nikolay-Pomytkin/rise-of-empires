@@ -1822,3 +1822,60 @@ fn a_player_founds_no_more_cities_than_the_limit() {
     found(&mut runtime, 11);
     assert_eq!(towns(&runtime), BASE_CITY_LIMIT as usize + 1);
 }
+
+/// A mine below a range of seven peaks (seed 3). One has peaks below it and
+/// to either side, and a pocket shut in by peaks on its fourth. Its
+/// quarryman used to be sent to the side facing the mine, inside the peak in
+/// front, then to that pocket; he walked into the mountain and gave up, and
+/// the mine was a worker short. Now each claim comes with a spot its worker
+/// can walk to: that one's is at the peak's far corner, round the range.
+#[test]
+fn every_quarryman_gets_to_a_peak_the_mine_claimed() {
+    let (mut runtime, _) = rich_runtime(3);
+    let def = runtime.building_def(BuildingType::Mine).unwrap().clone();
+    let site = (-47.0, -99.0);
+    let peaks_in_reach = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| {
+            e.entity_type == EntityType::ResourceNode(ResourceType::Stone)
+                && distance(e.position[0], e.position[2], site.0, site.1) <= 7.0
+        })
+        .count() as u32;
+    let mine = spawn_finished(&mut runtime, &def, ME, site);
+    runtime.capture_snapshot();
+    step(&mut runtime, 1);
+    let slots = workplace_of(&runtime, mine).slots;
+    assert_eq!(peaks_in_reach, 7);
+    assert_eq!(slots, 7);
+
+    let quarrymen: Vec<EntityId> = (0..slots)
+        .map(|i| {
+            super::spawn_unit_at(
+                &mut runtime,
+                UnitType::Citizen,
+                ME,
+                (site.0 + 1.5, site.1 + i as f32 * 0.3),
+            )
+        })
+        .collect();
+    runtime.enqueue_commands(vec![command(
+        runtime.current_tick() + 1,
+        0,
+        GameCommand::Work {
+            entities: quarrymen.clone(),
+            building: mine,
+        },
+    )]);
+    step(&mut runtime, 600);
+    let world = runtime.world_mut();
+    for id in quarrymen {
+        let entity = world.resource::<SimWorld>().get_bevy_entity(id).unwrap();
+        let task = world.get::<CitizenTask>(entity).unwrap();
+        assert!(
+            task.building() == Some(mine) && task.arrived,
+            "quarryman {id:?} isn't at work: {task:?}"
+        );
+    }
+    assert_eq!(workplace_of(&runtime, mine).workers, slots);
+}

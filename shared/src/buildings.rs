@@ -227,7 +227,8 @@ pub struct WorkDef {
     pub per_minute: u32,
     /// Each worker needs a resource node of their own: the building claims
     /// up to `slots` free nodes within its placement radius when it is laid,
-    /// and has one slot per node it claimed.
+    /// each with a spot beside it its worker can walk to (see
+    /// [`crate::claim_nodes`]), and has one slot per node it claimed.
     #[serde(default)]
     pub per_node: bool,
     /// Who works here: citizens, or the units the building trains and

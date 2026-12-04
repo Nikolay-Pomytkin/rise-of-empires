@@ -658,7 +658,7 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                 .to_owned(),
         ],
         BuildingType::LumberCamp | BuildingType::Mine => vec![
-            "When laid it claims the nearest free nodes in reach, one worker each; the nodes it would claim turn red while you place it. Resources never run out."
+            "When laid it claims the nearest free nodes in reach that a worker can stand beside, one worker each (a peak in the middle of a range can't be worked); the nodes it would claim turn red while you place it. Resources never run out."
                 .to_owned(),
         ],
         BuildingType::Farm => {

@@ -173,6 +173,13 @@ fn hidden_state_digest(
         h.option(workplace, |h, workplace| {
             h.u32(workplace.milli_per_tick);
             h.u32(workplace.accumulator);
+            // Where each claimed node's worker stands (the nodes themselves
+            // are in the snapshot).
+            h.len(workplace.nodes.len());
+            for claim in &workplace.nodes {
+                h.f32(claim.stand.0);
+                h.f32(claim.stand.1);
+            }
         });
         h.option(path, |h, path| {
             h.len(path.waypoints.len());
@@ -433,7 +440,7 @@ pub fn generate_snapshot(
                 workers: workers.get(&sim_entity.id).copied().unwrap_or(0),
                 slots: workplace.slots,
                 city_boost: workplace.city_boost,
-                nodes: workplace.nodes.iter().map(|node| node.0).collect(),
+                nodes: workplace.nodes.iter().map(|claim| claim.node).collect(),
             }),
             fishing: fisher.and_then(|fisher| {
                 fisher.node.map(|node| FishingState {

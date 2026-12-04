@@ -2,7 +2,7 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, EntityId, QueueKind, ResourceBundle, ResourceType, UnitType,
+    BuildingDef, BuildingType, NodeClaim, QueueKind, ResourceBundle, ResourceType, UnitType,
 };
 
 use crate::data::UnitDef;
@@ -64,8 +64,9 @@ pub struct Workplace {
     /// Waiting for `claim_nodes_system` to claim its resource nodes (for
     /// workplaces whose workers each need a node; see `WorkDef::per_node`).
     pub claim_pending: bool,
-    /// The nodes it claimed (id, x, z), one per slot.
-    pub nodes: Vec<(EntityId, f32, f32)>,
+    /// The nodes it claimed, one per slot, each with where its worker
+    /// stands.
+    pub nodes: Vec<NodeClaim>,
 }
 
 impl Workplace {
@@ -78,19 +79,6 @@ impl Workplace {
             city_boost: 0,
             claim_pending: false,
             nodes: Vec::new(),
-        }
-    }
-
-    /// The nodes its workers stand by: the ones it claimed, if it claims
-    /// nodes, otherwise every node on the map.
-    pub fn work_nodes(&self, all: &[(f32, f32, ResourceType)]) -> Vec<(f32, f32, ResourceType)> {
-        if self.nodes.is_empty() {
-            all.to_vec()
-        } else {
-            self.nodes
-                .iter()
-                .map(|&(_, x, z)| (x, z, self.resource))
-                .collect()
         }
     }
 }

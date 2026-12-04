@@ -125,25 +125,197 @@ pub struct Occupant {
     pub claimed: bool,
 }
 
-/// The free nodes a building at (x, z) claims: up to `max` of `nodes` (id,
-/// x, z) within `radius`, nearest first (ties by id).
+/// How far a walker's centre keeps from anything solid (a building's walls,
+/// a tree, a peak), in tiles. The sim's pathfinding blocks the cells within
+/// it, and [`claim_nodes`] looks for standing room by the same rule.
+pub const UNIT_RADIUS: f32 = 0.25;
+
+/// How much further out than the cells a node blocks its worker may stand,
+/// in tiles: one cell.
+const STAND_REACH: f32 = 1.0 / GRID_STEPS as f32;
+
+/// How far beyond its claim radius a building looks for the way to a node,
+/// in tiles: room to walk round a mountain to its far side.
+const WAY_ROUND: f32 = 5.0;
+
+/// A node a building claimed (see [`claim_nodes`]), and where its worker
+/// stands to work it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NodeClaim {
+    pub node: EntityId,
+    pub x: f32,
+    pub z: f32,
+    /// Right beside the node, on dry land a worker can walk to from the
+    /// building.
+    pub stand: (f32, f32),
+}
+
+/// The nodes a building centred on `site` claims, one worker each: up to
+/// `max` of the `free` ones (id, x, z) within `radius`, nearest first (ties
+/// by id), each with a spot of its own right beside it that a worker can
+/// walk to from the building. A node without one isn't claimed: a peak in
+/// the middle of a range, or one shut off by other peaks or by water.
+///
+/// Walking is judged as the sim's pathfinding judges it, on its grid of half
+/// tiles: a cell is blocked off dry land, or within [`UNIT_RADIUS`] of the
+/// square of anything in `solids` (x, z, half its side), which holds every
+/// tree and peak near the site, claimed or not, the `free` ones (`half`
+/// across) too. Buildings are left out: they come and go, and pathfinding
+/// walks round them.
 pub fn claim_nodes(
-    x: f32,
-    z: f32,
+    map: &GameMap,
+    site: (f32, f32),
     radius: f32,
     max: u32,
-    nodes: impl IntoIterator<Item = (EntityId, f32, f32)>,
-) -> Vec<(EntityId, f32, f32)> {
-    let mut near: Vec<(f32, EntityId, f32, f32)> = nodes
+    free: impl IntoIterator<Item = (EntityId, f32, f32)>,
+    half: f32,
+    solids: &[(f32, f32, f32)],
+) -> Vec<NodeClaim> {
+    let mut near: Vec<(f32, EntityId, f32, f32)> = free
         .into_iter()
-        .map(|(id, nx, nz)| (distance(x, z, nx, nz), id, nx, nz))
+        .map(|(id, nx, nz)| (distance(site.0, site.1, nx, nz), id, nx, nz))
         .filter(|(d, ..)| *d <= radius)
         .collect();
+    if near.is_empty() || max == 0 {
+        return Vec::new();
+    }
     near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    near.into_iter()
-        .take(max as usize)
-        .map(|(_, id, nx, nz)| (id, nx, nz))
+    let ground = Ground::around(map, site, radius + WAY_ROUND, solids);
+    let room = half + UNIT_RADIUS + STAND_REACH;
+    let mut taken: Vec<(i32, i32)> = Vec::new();
+    let mut claims = Vec::new();
+    for (_, node, x, z) in near {
+        if claims.len() as u32 >= max {
+            break;
+        }
+        // The free cell beside it nearest the building (ties in row order),
+        // so its worker works the side facing home when they can.
+        let stand = ground
+            .cells_near(x, z, room)
+            .filter(|cell| ground.reached(*cell) && !taken.contains(cell))
+            .map(|cell| {
+                let (px, pz) = grid_position(cell.0, cell.1);
+                let (dx, dz) = (px - site.0, pz - site.1);
+                (dx * dx + dz * dz, (cell.1, cell.0), cell)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(.., cell)| cell);
+        if let Some(cell) = stand {
+            taken.push(cell);
+            claims.push(NodeClaim {
+                node,
+                x,
+                z,
+                stand: grid_position(cell.0, cell.1),
+            });
+        }
+    }
+    claims
+}
+
+/// The trees and peaks among `occupants`, as [`claim_nodes`] takes them: (x,
+/// z, half the side of the square it blocks).
+pub fn solid_nodes(occupants: &[Occupant]) -> Vec<(f32, f32, f32)> {
+    occupants
+        .iter()
+        .filter_map(|o| match o.kind {
+            OccupantKind::Resource(r) if r.solid_half() > 0.0 => Some((o.x, o.z, r.solid_half())),
+            _ => None,
+        })
         .collect()
+}
+
+/// The cells (of the placement grid, half a tile across) around a building
+/// that a worker can walk to from it, for [`claim_nodes`].
+struct Ground {
+    /// The cell at the window's low corner.
+    low: (i32, i32),
+    /// Cells along each side of the window.
+    side: i32,
+    reached: Vec<bool>,
+}
+
+impl Ground {
+    /// Fill outward from the cell `site` is in, through every cell within
+    /// `reach` tiles of it that is not blocked (see [`claim_nodes`]).
+    fn around(map: &GameMap, site: (f32, f32), reach: f32, solids: &[(f32, f32, f32)]) -> Self {
+        let steps = GRID_STEPS as f32;
+        let centre = (
+            (site.0 * steps).round() as i32,
+            (site.1 * steps).round() as i32,
+        );
+        let w = (reach * steps).ceil() as i32;
+        let side = 2 * w + 1;
+        let low = (centre.0 - w, centre.1 - w);
+        let index = |cell: (i32, i32)| ((cell.1 - low.1) * side + (cell.0 - low.0)) as usize;
+        let mut blocked = vec![false; (side * side) as usize];
+        for j in 0..side {
+            for i in 0..side {
+                let (x, z) = grid_position(low.0 + i, low.1 + j);
+                blocked[(j * side + i) as usize] = !map.is_land(x, z);
+            }
+        }
+        for &(sx, sz, half) in solids {
+            let r = half + UNIT_RADIUS;
+            let lo_x = (((sx - r) * steps).floor() as i32).max(low.0);
+            let hi_x = (((sx + r) * steps).ceil() as i32).min(low.0 + side - 1);
+            let lo_z = (((sz - r) * steps).floor() as i32).max(low.1);
+            let hi_z = (((sz + r) * steps).ceil() as i32).min(low.1 + side - 1);
+            for cz in lo_z..=hi_z {
+                for cx in lo_x..=hi_x {
+                    let (px, pz) = grid_position(cx, cz);
+                    if (px - sx).abs() < r && (pz - sz).abs() < r {
+                        blocked[index((cx, cz))] = true;
+                    }
+                }
+            }
+        }
+        // The building's own cell: its workers set out from it.
+        blocked[index(centre)] = false;
+        let mut reached = vec![false; blocked.len()];
+        reached[index(centre)] = true;
+        let mut queue = std::collections::VecDeque::from([centre]);
+        while let Some(cell) = queue.pop_front() {
+            // Straight steps only: pathfinding steps diagonally only where
+            // both straight ways round are free, so this reaches the same.
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let next = (cell.0 + dx, cell.1 + dz);
+                let inside =
+                    (0..side).contains(&(next.0 - low.0)) && (0..side).contains(&(next.1 - low.1));
+                if inside && !blocked[index(next)] && !reached[index(next)] {
+                    reached[index(next)] = true;
+                    queue.push_back(next);
+                }
+            }
+        }
+        Self { low, side, reached }
+    }
+
+    fn reached(&self, cell: (i32, i32)) -> bool {
+        let (i, j) = (cell.0 - self.low.0, cell.1 - self.low.1);
+        (0..self.side).contains(&i)
+            && (0..self.side).contains(&j)
+            && self.reached[(j * self.side + i) as usize]
+    }
+
+    /// The cells whose centres are within `room` of (x, z) on both axes.
+    fn cells_near(&self, x: f32, z: f32, room: f32) -> impl Iterator<Item = (i32, i32)> {
+        let steps = GRID_STEPS as f32;
+        let (lo_x, hi_x) = (
+            ((x - room) * steps).floor() as i32,
+            ((x + room) * steps).ceil() as i32,
+        );
+        let (lo_z, hi_z) = (
+            ((z - room) * steps).floor() as i32,
+            ((z + room) * steps).ceil() as i32,
+        );
+        (lo_z..=hi_z)
+            .flat_map(move |cz| (lo_x..=hi_x).map(move |cx| (cx, cz)))
+            .filter(move |&(cx, cz)| {
+                let (px, pz) = grid_position(cx, cz);
+                (px - x).abs() <= room && (pz - z).abs() <= room
+            })
+    }
 }
 
 /// Why a building can't go on a site.
@@ -410,15 +582,30 @@ pub fn check_site(
             count,
             radius,
         } => {
-            let nearby = occupants
+            let free = occupants
                 .iter()
-                .filter(|o| {
+                .enumerate()
+                .filter(|(_, o)| {
                     o.kind == OccupantKind::Resource(resource)
                         && !o.claimed
                         && distance(o.x, o.z, cx, cz) <= radius
                 })
-                .count();
-            if nearby as u32 >= count {
+                .map(|(i, o)| (EntityId(i as u64), o.x, o.z));
+            // Only nodes a worker can stand beside count (see claim_nodes);
+            // looking for room only once there are enough to look at.
+            let enough = free.clone().count() as u32 >= count
+                && claim_nodes(
+                    map,
+                    (cx, cz),
+                    radius,
+                    count,
+                    free,
+                    resource.solid_half(),
+                    &solid_nodes(occupants),
+                )
+                .len() as u32
+                    >= count;
+            if enough {
                 Ok(())
             } else {
                 Err(SiteProblem::NeedsResource(resource))
@@ -732,22 +919,155 @@ mod tests {
         );
     }
 
+    /// Every node as a solid, for claim_nodes: (x, z, half its side).
+    fn solids(nodes: &[(EntityId, f32, f32)], half: f32) -> Vec<(f32, f32, f32)> {
+        nodes.iter().map(|&(_, x, z)| (x, z, half)).collect()
+    }
+
     #[test]
     fn buildings_claim_the_nearest_free_nodes() {
+        let map = GameMap::generate(MapKind::Open, 1, 32);
         let nodes = [
             (EntityId(5), 3.0, 0.0),
             (EntityId(2), 1.0, 0.0),
             (EntityId(9), 0.0, 1.0),
             (EntityId(4), 9.0, 0.0),
         ];
-        let claimed = claim_nodes(0.0, 0.0, 6.0, 2, nodes);
+        let wood = ResourceType::Wood.solid_half();
+        let claim = |max| {
+            claim_nodes(
+                &map,
+                (0.0, 0.0),
+                6.0,
+                max,
+                nodes,
+                wood,
+                &solids(&nodes, wood),
+            )
+        };
         // Nearest first; on a tie, the lower id.
         assert_eq!(
-            claimed.iter().map(|n| n.0).collect::<Vec<_>>(),
+            claim(2).iter().map(|n| n.node).collect::<Vec<_>>(),
             vec![EntityId(2), EntityId(9)]
         );
         // Out of range never counts.
-        assert_eq!(claim_nodes(0.0, 0.0, 6.0, 9, nodes).len(), 3);
+        assert_eq!(claim(9).len(), 3);
+    }
+
+    /// Peaks of a mountain range `PEAK` apart in a grid of `columns` by
+    /// `rows`, its low corner at (x, z), leaving out the `gaps` (column,
+    /// row); ids count up in row order.
+    fn range(
+        x: f32,
+        z: f32,
+        columns: i32,
+        rows: i32,
+        gaps: &[(i32, i32)],
+    ) -> Vec<(EntityId, f32, f32)> {
+        const PEAK: f32 = 2.85;
+        (0..rows)
+            .flat_map(|j| (0..columns).map(move |i| (i, j)))
+            .filter(|cell| !gaps.contains(cell))
+            .map(|(i, j)| {
+                (
+                    EntityId((j * columns + i) as u64),
+                    x + i as f32 * PEAK,
+                    z + j as f32 * PEAK,
+                )
+            })
+            .collect()
+    }
+
+    /// Whether a walker can stand at (x, z): no solid within reach of it.
+    fn standing_room(solids: &[(f32, f32, f32)], (x, z): (f32, f32)) -> bool {
+        solids.iter().all(|&(sx, sz, half)| {
+            let reach = half + UNIT_RADIUS;
+            (x - sx).abs() >= reach || (z - sz).abs() >= reach
+        })
+    }
+
+    #[test]
+    fn a_peak_in_the_middle_of_a_range_is_not_claimed() {
+        let map = GameMap::generate(MapKind::Open, 1, 32);
+        // Three by three, above a mine at the origin.
+        let peaks = range(-2.85, 4.0, 3, 3, &[]);
+        let stone = ResourceType::Stone.solid_half();
+        let solids = solids(&peaks, stone);
+        let claims = claim_nodes(
+            &map,
+            (0.0, 0.0),
+            12.0,
+            9,
+            peaks.iter().copied(),
+            stone,
+            &solids,
+        );
+        // Every peak but the middle one: nobody can get at it.
+        let middle = EntityId(4);
+        assert_eq!(claims.len(), 8);
+        assert!(claims.iter().all(|c| c.node != middle));
+        for claim in &claims {
+            // Right beside its own peak, with room to stand, and alone.
+            let reach = stone + UNIT_RADIUS + STAND_REACH;
+            assert!(
+                (claim.stand.0 - claim.x).abs() <= reach
+                    && (claim.stand.1 - claim.z).abs() <= reach
+            );
+            assert!(standing_room(&solids, claim.stand), "{claim:?}");
+            assert_eq!(claims.iter().filter(|c| c.stand == claim.stand).count(), 1);
+        }
+        // The nearest peak's quarryman works the side facing the mine.
+        assert!(claims[0].stand.1 < claims[0].z);
+    }
+
+    #[test]
+    fn a_peak_whose_only_open_side_is_shut_in_is_not_claimed() {
+        let map = GameMap::generate(MapKind::Open, 1, 32);
+        // Four by three with a hole in it: the peak right of the hole has
+        // peaks on its other three sides, and the hole is closed all round.
+        let peaks = range(-4.0, 4.0, 4, 3, &[(1, 1)]);
+        let stone = ResourceType::Stone.solid_half();
+        let claims = claim_nodes(
+            &map,
+            (0.0, 0.0),
+            14.0,
+            20,
+            peaks.iter().copied(),
+            stone,
+            &solids(&peaks, stone),
+        );
+        let beside_the_hole = EntityId(4 + 2);
+        assert_eq!(claims.len(), peaks.len() - 1);
+        assert!(claims.iter().all(|c| c.node != beside_the_hole));
+    }
+
+    #[test]
+    fn a_mine_needs_a_peak_it_can_work() {
+        let map = GameMap::generate(MapKind::Open, 1, 32);
+        let land = borders(&map, 0.0, 0.0);
+        let mine = def(
+            BuildingType::Mine,
+            2,
+            Placement::NearResource {
+                resource: ResourceType::Stone,
+                count: 1,
+                radius: 7.0,
+            },
+        );
+        // Another mine works the outside of the range, so only its middle
+        // peak is free, and nobody can reach that.
+        let mut occupants: Vec<Occupant> = range(-2.85, 4.0, 3, 3, &[])
+            .into_iter()
+            .map(|(_, x, z)| resource(x, z, ResourceType::Stone))
+            .collect();
+        assert_eq!(check_tile(&map, &land, ME, &mine, 0, 0, &occupants), Ok(()));
+        for (i, peak) in occupants.iter_mut().enumerate() {
+            peak.claimed = i != 4;
+        }
+        assert_eq!(
+            check_tile(&map, &land, ME, &mine, 0, 0, &occupants),
+            Err(SiteProblem::NeedsResource(ResourceType::Stone))
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::*;
 use shared::{
     push_borders, Bastion, BuildingDef, BuildingType, Claim, Domain, EntityId, EntitySnapshot,
-    EntityType, LandRegions, Placement, PlayerId, QueueKind, RallyPoint, ResourceBundle,
+    EntityType, LandRegions, NodeClaim, Placement, PlayerId, QueueKind, RallyPoint, ResourceBundle,
     ResourceType, Territory, UnitType,
 };
 
@@ -53,44 +53,24 @@ pub fn build_spot(site: (f32, f32), footprint: u32, builder: (f32, f32)) -> (f32
 /// Where the worker in `slot` stands at a workplace, and what they face.
 ///
 /// - Farm: in the field, facing along it.
-/// - Lumber camp and mine: beside their own tree or mountain peak (one of
-///   `nodes`, the workplace's claimed ones), facing it.
+/// - Lumber camp and mine: where the workplace's claim for the slot says,
+///   right beside their own tree or mountain peak, facing it (see
+///   [`shared::claim_nodes`]: a spot they can walk to).
 ///
 /// Falls back to the building itself when the spot would be in water.
 pub fn work_spot(
     def: &BuildingDef,
     building: (f32, f32),
     slot: u32,
-    nodes: &[(f32, f32, ResourceType)],
+    claims: &[NodeClaim],
     map: &WorldMap,
 ) -> ((f32, f32), (f32, f32)) {
     let (bx, bz) = building;
     let spot = match def.building_type {
-        BuildingType::LumberCamp | BuildingType::Mine => {
-            let resource = def.work.map(|w| w.resource).unwrap_or(ResourceType::Wood);
-            let mut near: Vec<(f32, f32, f32)> = nodes
-                .iter()
-                .filter(|(_, _, r)| *r == resource)
-                .map(|&(x, z, _)| (shared::distance(x, z, bx, bz), x, z))
-                .filter(|(d, ..)| *d <= 10.0)
-                .collect();
-            near.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-            match near.first() {
-                None => ((bx, bz), (bx + 1.0, bz)),
-                // Beside their own tree or peak (the workplace's claimed
-                // nodes, one per slot, nearest first), on the side facing
-                // the workplace, just clear of its solid part.
-                Some(_) => {
-                    let (_, nx, nz) = near[slot as usize % near.len()];
-                    let d = shared::distance(nx, nz, bx, bz).max(0.001);
-                    let reach = resource.solid_half() + 0.45;
-                    (
-                        (nx + (bx - nx) / d * reach, nz + (bz - nz) / d * reach),
-                        (nx, nz),
-                    )
-                }
-            }
-        }
+        BuildingType::LumberCamp | BuildingType::Mine => match claims.get(slot as usize) {
+            Some(claim) => (claim.stand, (claim.x, claim.z)),
+            None => ((bx, bz), (bx + 1.0, bz)),
+        },
         _ => {
             // In the field, side by side as the camera sees it: the first
             // two at about the same depth (x + z), a tile and a half apart
@@ -345,7 +325,6 @@ pub fn construction_system(
         (Without<UnderConstruction>, Without<Assimilating>),
     >,
     mut citizens: Query<(&SimEntity, &mut CitizenTask, &SimPosition), Without<Building>>,
-    nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
     let mut builders: BTreeMap<EntityId, u32> = BTreeMap::new();
     let mut repairers: BTreeMap<EntityId, u32> = BTreeMap::new();
@@ -459,10 +438,6 @@ pub fn construction_system(
         return;
     }
 
-    let node_list: Vec<(f32, f32, ResourceType)> = nodes
-        .iter()
-        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
-        .collect();
     for (site, player, building_type, pos, workplace) in finished {
         let Some(def) = game_data.building_defs.for_type(building_type) else {
             continue;
@@ -506,15 +481,12 @@ pub fn construction_system(
             .as_ref()
             .filter(|_| for_citizens)
             .map_or(0, |w| w.slots);
-        let work_nodes = workplace
-            .as_ref()
-            .map(|w| w.work_nodes(&node_list))
-            .unwrap_or_default();
+        let claims = workplace.as_ref().map_or(&[][..], |w| &w.nodes[..]);
         let mut free = (0..slots).filter(|slot| !busy.contains(slot));
         for (_, mut task) in crew {
             let slot = free.next().unwrap_or(slots);
             if slot < slots {
-                let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
+                let (goal, facing) = work_spot(def, pos, slot, claims, &map);
                 *task = CitizenTask {
                     task: Task::Work {
                         building: site,
@@ -552,10 +524,13 @@ pub fn dispatch_citizens(
 /// Workplaces whose workers each need a node of their own (lumber camps:
 /// one woodcutter per tree) claim up to their data's slots of the free nodes
 /// within their placement radius when they are laid, nearest first, and get
-/// one slot per node. A node stays claimed while its workplace stands.
-/// Several laid in one tick claim in id order.
+/// one slot per node. They claim only nodes a worker can stand right beside
+/// and walk to, and keep where for [`work_spot`] (see
+/// [`shared::claim_nodes`]). A node stays claimed while its workplace
+/// stands. Several laid in one tick claim in id order.
 pub fn claim_nodes_system(
     game_data: Res<GameData>,
+    map: Res<WorldMap>,
     mut workplaces: Query<(&SimEntity, &SimPosition, &Building, &mut Workplace)>,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
 ) {
@@ -564,7 +539,13 @@ pub fn claim_nodes_system(
     }
     let mut claimed: BTreeSet<EntityId> = workplaces
         .iter()
-        .flat_map(|(.., w)| w.nodes.iter().map(|node| node.0))
+        .flat_map(|(.., w)| w.nodes.iter().map(|claim| claim.node))
+        .collect();
+    // Every tree and peak: they all stand in a worker's way.
+    let solids: Vec<(f32, f32, f32)> = nodes
+        .iter()
+        .filter(|(.., node)| node.resource_type.solid_half() > 0.0)
+        .map(|(_, pos, node)| (pos.x, pos.z, node.resource_type.solid_half()))
         .collect();
     let mut pending: Vec<_> = workplaces
         .iter_mut()
@@ -589,8 +570,16 @@ pub fn claim_nodes_system(
                 node.resource_type == workplace.resource && !claimed.contains(&sim.id)
             })
             .map(|(sim, node_pos, _)| (sim.id, node_pos.x, node_pos.z));
-        let got = shared::claim_nodes(pos.x, pos.z, radius, max, free);
-        claimed.extend(got.iter().map(|node| node.0));
+        let got = shared::claim_nodes(
+            &map.0,
+            (pos.x, pos.z),
+            radius,
+            max,
+            free,
+            workplace.resource.solid_half(),
+            &solids,
+        );
+        claimed.extend(got.iter().map(|claim| claim.node));
         workplace.slots = got.len() as u32;
         workplace.nodes = got;
     }
@@ -1026,15 +1015,10 @@ pub fn rally_system(
         Has<UnderConstruction>,
         Option<&Workplace>,
     )>,
-    nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
     if rallying.is_empty() {
         return;
     }
-    let node_list: Vec<(f32, f32, ResourceType)> = nodes
-        .iter()
-        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
-        .collect();
     let mut used = occupied_slots(others.iter());
     // Oldest first, so slots go the same way every run.
     let mut order: Vec<(EntityId, Entity)> = rallying
@@ -1077,8 +1061,7 @@ pub fn rally_system(
             if let Some(workplace) = workplace.filter(|_| for_citizens) {
                 if let Some(slot) = free_slot(used.get(&target), workplace.slots) {
                     used.entry(target).or_default().push(slot);
-                    let work_nodes = workplace.work_nodes(&node_list);
-                    let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
+                    let (goal, facing) = work_spot(def, pos, slot, &workplace.nodes, &map);
                     *task = CitizenTask {
                         task: Task::Work {
                             building: target,
@@ -1152,7 +1135,6 @@ pub fn find_work_system(
         Has<UnderConstruction>,
         Option<&Workplace>,
     )>,
-    nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
     let rate = tick.tick_rate.max(1);
     let after = FIND_WORK_AFTER_SECONDS * rate;
@@ -1218,10 +1200,6 @@ pub fn find_work_system(
             *crews.entry(site).or_default() += 1;
         }
     }
-    let node_list: Vec<(f32, f32, ResourceType)> = nodes
-        .iter()
-        .map(|(pos, node)| (pos.x, pos.z, node.resource_type))
-        .collect();
 
     for (id, player, at, domain) in due {
         // Without a way across water, only buildings on the same land.
@@ -1260,8 +1238,8 @@ pub fn find_work_system(
         match (opening.workplace, slot) {
             (Some(workplace), Some(slot)) => {
                 used.entry(opening.id).or_default().push(slot);
-                let work_nodes = workplace.work_nodes(&node_list);
-                let (goal, facing) = work_spot(opening.def, opening.pos, slot, &work_nodes, &map);
+                let (goal, facing) =
+                    work_spot(opening.def, opening.pos, slot, &workplace.nodes, &map);
                 *task = CitizenTask {
                     task: Task::Work {
                         building: opening.id,

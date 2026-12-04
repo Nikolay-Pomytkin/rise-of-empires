@@ -12,8 +12,10 @@
 //   With `per_node`, each worker needs a node of their own: the building
 //   claims up to `slots` free nodes within its placement radius when it is
 //   laid, nearest first, and has one slot per node (a lumber camp's trees).
-// - placement: NearResource needs `count` free nodes (not claimed by another
-//   workplace) within `radius` tiles; NextToDeposit needs a free deposit (no
+//   It claims only nodes a worker can stand right beside, on ground they can
+//   walk to from the building (not a peak in the middle of a range).
+// - placement: NearResource needs `count` such free nodes (not claimed by
+//   another workplace) within `radius` tiles; NextToDeposit needs a free deposit (no
 //   other building of the same type next to it) within `radius` tiles.
 // - city_only: must stand inside one of the player's city borders (a smaller
 //   disc around each town center). Others go anywhere in the national borders.
