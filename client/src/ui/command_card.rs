@@ -263,9 +263,14 @@ pub fn ui_command_card(
                     .iter()
                     .zip(&icons)
                     .filter_map(|(&building, &icon)| {
-                        let def = session.info.as_ref()?.building_def(building)?;
+                        let info = session.info.as_ref()?;
+                        let def = info.building_def(building)?;
                         let mut tile = build_tile(def, &player, &placement);
                         tile.icon = icon;
+                        if let Some(why) = info.locked_because(building, &player.researched_techs) {
+                            tile.enabled = false;
+                            tile.blocker = Some(why);
+                        }
                         if building == BuildingType::TownCenter {
                             if let Some(full) = city_limit_reached(&session, &snapshot, &player) {
                                 tile.enabled = false;
@@ -733,6 +738,17 @@ fn city_limit_reached(
     })
 }
 
+/// A technology's description, and the buildings it unlocks if any: "…
+/// Unlocks the granary, lumber mill and smelter".
+fn with_unlocks(description: &str, unlocks: &[&BuildingDef]) -> String {
+    let names: Vec<String> = unlocks.iter().map(|def| def.name.to_lowercase()).collect();
+    match names.as_slice() {
+        [] => description.to_owned(),
+        [one] => format!("{description}\nUnlocks the {one}"),
+        [rest @ .., last] => format!("{description}\nUnlocks the {} and {last}", rest.join(", ")),
+    }
+}
+
 /// "Research: 40 seconds"
 fn seconds_label(ticks: u32, tick_rate: u32) -> String {
     let seconds = ticks as f32 / tick_rate.max(1) as f32;
@@ -918,7 +934,8 @@ fn research_rows(
     let tech_cell = |tech: &sim::TechDef| {
         let done = player.researched_techs.contains(&tech.id);
         let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
-        cell(&tech.id, &tech.name, &tech.description, done, locked)
+        let about = with_unlocks(&tech.description, &info.unlocked_by(&tech.id));
+        cell(&tech.id, &tech.name, &about, done, locked)
     };
     for line in lines {
         rows.push(ResearchRow {
@@ -1463,6 +1480,18 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_research_says_what_it_unlocks() {
+        let info = crate::session::MatchInfo::new(1, &shared::SkirmishSetup::default());
+        let tip = |tech: &str| with_unlocks("About", &info.unlocked_by(tech));
+        assert_eq!(tip("science_2"), "About");
+        assert_eq!(tip("science_1"), "About\nUnlocks the university");
+        assert_eq!(
+            tip("commerce_1"),
+            "About\nUnlocks the granary, lumber mill and smelter"
+        );
+    }
 
     #[test]
     fn train_buttons_say_why_they_are_disabled() {

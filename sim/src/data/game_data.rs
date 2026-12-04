@@ -34,11 +34,40 @@ impl GameData {
         let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
+        // A building unlocked by research is unlocked by a technology that
+        // exists, researched somewhere that is there from the start.
+        for def in &building_defs.buildings {
+            let Some(id) = &def.unlocked_by else {
+                continue;
+            };
+            let Some(tech) = tech_tree.get_tech(id) else {
+                return Err(format!(
+                    "buildings: {:?} is unlocked by {id}, which is not a technology",
+                    def.building_type
+                ));
+            };
+            let at = building_defs.for_type(tech.researched_at);
+            if at.is_none_or(|at| at.unlocked_by.is_some()) {
+                return Err(format!(
+                    "buildings: {:?} is unlocked by {id}, researched at {:?}, which is not there from the start",
+                    def.building_type, tech.researched_at
+                ));
+            }
+        }
         Ok(Self {
             tech_tree,
             unit_defs,
             building_defs,
         })
+    }
+
+    /// The buildings researching `tech` unlocks, in the data file's order.
+    pub fn unlocked_by(&self, tech: &str) -> Vec<&shared::BuildingDef> {
+        self.building_defs
+            .buildings
+            .iter()
+            .filter(|def| def.unlocked_by.as_deref() == Some(tech))
+            .collect()
     }
 
     /// The data files compiled into this build.
@@ -208,6 +237,60 @@ mod tests {
             let at = data.building_defs.for_type(age.researched_at);
             assert!(at.is_some_and(|def| def.researches), "{}", age.id);
         }
+    }
+
+    #[test]
+    fn some_buildings_are_unlocked_by_library_research() {
+        use shared::BuildingType::*;
+        let data = GameData::embedded();
+        let unlock = |building| {
+            data.building_defs
+                .for_type(building)
+                .unwrap()
+                .unlocked_by
+                .clone()
+        };
+        // The basics are there from the start.
+        for building in [
+            TownCenter, Farm, LumberCamp, Mine, Barracks, Library, Dockyard,
+        ] {
+            assert_eq!(unlock(building), None, "{building:?}");
+        }
+        assert_eq!(unlock(Granary).as_deref(), Some("commerce_1"));
+        assert_eq!(unlock(University).as_deref(), Some("science_1"));
+        assert_eq!(unlock(Stable).as_deref(), Some("military_1"));
+        assert_eq!(unlock(SiegeFactory).as_deref(), Some("military_2"));
+        let commerce: Vec<_> = data
+            .unlocked_by("commerce_1")
+            .iter()
+            .map(|def| def.building_type)
+            .collect();
+        assert_eq!(commerce, vec![Granary, LumberMill, Smelter]);
+        // Locked until researched.
+        let granary = data.building_defs.for_type(Granary).unwrap();
+        assert_eq!(granary.locked_for(&[]), Some("commerce_1"));
+        assert_eq!(granary.locked_for(&["commerce_1".to_owned()]), None);
+    }
+
+    #[test]
+    fn an_unlock_must_name_a_technology_researched_somewhere_unlocked() {
+        let unknown = BUILDINGS_ROE.replacen(
+            "unlocked_by: Some(\"commerce_1\")",
+            "unlocked_by: Some(\"alchemy\")",
+            1,
+        );
+        let err = GameData::load(TECHS_ROE, UNITS_ROE, &unknown)
+            .err()
+            .unwrap();
+        assert!(err.contains("alchemy"), "{err}");
+        // A library that research at a library would unlock: never.
+        let circular = BUILDINGS_ROE.replacen(
+            "            building_type: Library,\n",
+            "            building_type: Library,\n            unlocked_by: Some(\"science_1\"),\n",
+            1,
+        );
+        assert_ne!(circular, BUILDINGS_ROE);
+        assert!(GameData::load(TECHS_ROE, UNITS_ROE, &circular).is_err());
     }
 
     #[test]
