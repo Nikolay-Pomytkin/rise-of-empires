@@ -22,6 +22,12 @@ const RADIUS: f32 = 34.0;
 const PLAQUE: egui::Vec2 = egui::vec2(250.0, 46.0);
 /// The plaque tucks this far up under the medallion.
 const OVERLAP: f32 = 8.0;
+/// Gap from the top of the screen.
+const TOP: f32 = 6.0;
+/// The rim around the portrait.
+const RIM: f32 = RADIUS + 6.0;
+/// Where the plaque ends, from the top of the screen: notices go below it.
+pub const BOTTOM: f32 = TOP + 2.0 * RIM + PLAQUE.y - OVERLAP;
 
 pub fn ui_leader_medallion(
     mut contexts: EguiContexts,
@@ -67,10 +73,10 @@ pub fn ui_leader_medallion(
         return;
     };
 
-    let rim = RADIUS + 6.0;
-    let size = vec2(PLAQUE.x, 2.0 * rim + PLAQUE.y - OVERLAP);
+    let rim = RIM;
+    let size = vec2(PLAQUE.x, BOTTOM - TOP);
     theme::map_label("leader_medallion")
-        .anchor(Align2::CENTER_TOP, [0.0, 6.0])
+        .anchor(Align2::CENTER_TOP, [0.0, TOP])
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let center = pos2(rect.center().x, rect.top() + rim);

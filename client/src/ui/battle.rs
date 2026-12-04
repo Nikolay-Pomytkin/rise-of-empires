@@ -25,6 +25,10 @@ use crate::settings::Settings;
 
 /// How long a notice stays up, in seconds.
 const NOTICE_SECONDS: f32 = 8.0;
+/// The strip of notices, in logical pixels.
+const NEWS_WIDTH: f32 = 640.0;
+/// A notice's text size.
+const NEWS_TEXT: f32 = 14.0;
 /// The least time between two "under attack" notices, in seconds.
 const ALARM_EVERY: f32 = 20.0;
 /// Notices shown at once; older ones make way.
@@ -407,7 +411,7 @@ pub fn watch_the_war(
     }
 }
 
-/// The notices, in a strip under the top of the screen.
+/// The notices, in a strip under the leader's medallion.
 pub fn ui_battle_news(mut contexts: EguiContexts, news: Res<BattleNews>) {
     if news.notices.is_empty() {
         return;
@@ -416,23 +420,41 @@ pub fn ui_battle_news(mut contexts: EguiContexts, news: Res<BattleNews>) {
         return;
     };
     egui::Area::new(egui::Id::new("battle_news"))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 100.0))
+        .anchor(
+            egui::Align2::CENTER_TOP,
+            egui::vec2(0.0, super::leader_medallion::BOTTOM + 10.0),
+        )
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
+            // Wide enough for a new era's notice on one line.
+            ui.set_width(NEWS_WIDTH);
             ui.vertical_centered(|ui| {
                 for notice in &news.notices {
                     // Fades over its last second.
                     let fade = notice.left.clamp(0.0, 1.0);
-                    theme::hud_frame()
-                        .multiply_with_opacity(fade)
-                        .show(ui, |ui| {
+                    let colour = notice.colour.gamma_multiply(fade);
+                    // As wide as its line, centred in the strip.
+                    let line = ui
+                        .painter()
+                        .layout_no_wrap(
+                            notice.text.clone(),
+                            egui::FontId::proportional(NEWS_TEXT),
+                            colour,
+                        )
+                        .size()
+                        .x;
+                    let frame = theme::hud_frame().multiply_with_opacity(fade);
+                    let width = (line + frame.total_margin().sum().x + 4.0).min(NEWS_WIDTH);
+                    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                        frame.show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(&notice.text)
-                                    .size(14.0)
-                                    .color(notice.colour.gamma_multiply(fade)),
+                                    .size(NEWS_TEXT)
+                                    .color(colour),
                             );
                         });
+                    });
                     ui.add_space(4.0);
                 }
             });
