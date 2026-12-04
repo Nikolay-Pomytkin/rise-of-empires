@@ -1447,16 +1447,6 @@ impl<'a> Turn<'a> {
                 Progress::Underway | Progress::OutOfReach => {}
             }
         }
-        // In peace, with its army ready and its cities seen to, the ages:
-        // what the next one needs comes before anything more for its
-        // cities, saved up for if need be.
-        if army >= soldiers {
-            match self.climb_or_save() {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-        }
         // With its army ready, no city to found, and every rival over the
         // sea, a dockyard, so the army can sail.
         if self.needs_a_dockyard() && self.construct(BuildingType::Dockyard) {
@@ -1481,6 +1471,23 @@ impl<'a> Turn<'a> {
             return self.construct(BuildingType::Stable)
                 || (!improvements_locked
                     && self.unlock(BuildingType::Stable) == Progress::Ordered);
+        }
+        // In peace, with its army ready and its cities seen to, its first
+        // wonder once one is open, then the next age: what that needs, saved
+        // up for if need be.
+        if army >= soldiers {
+            if self.profile.wonders > 0 && self.wonders_held_or_building() == 0 {
+                match self.build_a_wonder() {
+                    Progress::Ordered => return true,
+                    Progress::Saving => return false,
+                    Progress::Underway | Progress::OutOfReach => {}
+                }
+            }
+            match self.climb_or_save() {
+                Progress::Ordered => return true,
+                Progress::Saving => return false,
+                Progress::Underway | Progress::OutOfReach => {}
+            }
         }
         self.profile.last_age > 1 && self.advance()
     }
@@ -1730,14 +1737,18 @@ impl<'a> Turn<'a> {
                 1
             }
         };
-        let mut choices: Vec<((u32, u32), &str, ResourceBundle)> = tree
+        // This age's research counts; a line's earlier level it skipped is
+        // a step toward this age's (each level needs the one before), so it
+        // comes after.
+        let mut choices: Vec<((u32, u32, u32), &str, ResourceBundle)> = tree
             .offered_at(BuildingType::Library, researched)
             .into_iter()
-            .filter(|tech| tree.age_of_tech(tech).id == current)
             .filter(|tech| tree.can_research(&tech.id, current, researched))
+            .filter(|tech| tree.age_of_tech(tech).id == current || tech.line.is_some())
             .filter_map(|tech| {
                 let (cost, _) = tree.research_price(&tech.id, discount)?;
-                Some(((rank(&tech.id), cost.total()), tech.id.as_str(), cost))
+                let step = u32::from(tree.age_of_tech(tech).id != current);
+                Some(((step, rank(&tech.id), cost.total()), tech.id.as_str(), cost))
             })
             .filter(|(_, _, cost)| self.can_come_by(cost))
             .collect();
