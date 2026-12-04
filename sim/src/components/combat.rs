@@ -77,3 +77,16 @@ pub struct Assimilating {
 
 /// How long a captured building takes to assimilate, in seconds.
 pub const ASSIMILATION_SECONDS: u32 = 60;
+
+/// A building that shoots (`attack` in buildings.roe): a castle. Once it is
+/// finished and settled, `combat_system` keeps it on the nearest enemy unit
+/// in reach and looses a volley on its cooldown.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tower {
+    /// The enemy unit it is shooting at.
+    pub target: Option<EntityId>,
+    /// Ticks until its next volley.
+    pub cooldown: u32,
+    /// Arrows loosed in its life, for the renderer.
+    pub strikes: u32,
+}

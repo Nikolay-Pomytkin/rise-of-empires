@@ -198,6 +198,13 @@ mod tests {
             building: EntityId(3),
             unit_type: shared::UnitType::Scout,
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Garrison {
+            entities: vec![EntityId(4), EntityId(5)],
+            building: EntityId(12),
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Ungarrison {
+            building: EntityId(12),
+        }));
     }
 
     #[test]

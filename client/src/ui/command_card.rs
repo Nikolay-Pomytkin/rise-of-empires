@@ -55,7 +55,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 21] = [
+const BUILD_MENU: [BuildingType; 22] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -70,6 +70,7 @@ const BUILD_MENU: [BuildingType; 21] = [
     BuildingType::Stable,
     BuildingType::SiegeFactory,
     BuildingType::Dockyard,
+    BuildingType::Castle,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -94,7 +95,9 @@ fn category_about(category: BuildingCategory) -> &'static str {
         BuildingCategory::Civilian => {
             "Town centers, workplaces, storehouses and places of learning."
         }
-        BuildingCategory::Military => "Where soldiers, siege engines and ships are made.",
+        BuildingCategory::Military => {
+            "Where soldiers, siege engines and ships are made, and castles."
+        }
         BuildingCategory::Wonder => {
             "Huge, costly and slow to raise, each with a bonus of its own. There is only one \
              of each in the world: the first empire to finish one keeps it, and everyone \
@@ -126,6 +129,14 @@ enum Card {
         units: Vec<EntityId>,
         /// Whether an attack-move is armed, waiting for a click.
         armed: bool,
+    },
+    /// A building that holds a garrison (a castle): who is inside, a tile
+    /// to let them out, and what it does.
+    Garrison {
+        building: EntityId,
+        inside: u32,
+        capacity: u32,
+        notes: Vec<String>,
     },
     /// Orders for units with one of their own: scouts, which explore.
     Orders {
@@ -582,6 +593,35 @@ pub fn ui_command_card(
                     "Right click to move. Scouts take no attrition inside other borders.",
                 );
             }
+            Card::Garrison {
+                building,
+                inside,
+                capacity,
+                notes,
+            } => {
+                heading(ui, "Garrison", width);
+                let tile = Tile {
+                    title: "Let out".to_owned(),
+                    subtitle: format!("{inside} of {capacity} inside"),
+                    tooltip: if *inside > 0 {
+                        "Let every soldier inside out, to stand round its walls.".to_owned()
+                    } else {
+                        "Nobody is inside. Select soldiers and right click it to send them in."
+                            .to_owned()
+                    },
+                    enabled: *inside > 0,
+                    ..Default::default()
+                };
+                if icon_grid(ui, std::iter::once(&tile), width).is_some() && *inside > 0 {
+                    order = Some(GameCommand::Ungarrison {
+                        building: *building,
+                    });
+                }
+                ui.add_space(6.0);
+                for line in notes {
+                    note_line(ui, line);
+                }
+            }
             Card::Army { units, armed } => {
                 heading(ui, "Orders", width);
                 let tiles = [
@@ -780,6 +820,9 @@ fn choose_card(
             lines: vec![format!("{:.0}% built.", progress * 100.0), help],
         };
     }
+    if let Some(garrison) = &def.garrison {
+        return garrison_card(snapshot, one, def, garrison, session.tick_rate);
+    }
     if !def.trains.is_empty() {
         let note = match (def.work, one.workplace.as_ref()) {
             // Units that work inside (scholars at a university).
@@ -861,6 +904,47 @@ fn choose_card(
     Card::Note {
         title: def.name.clone(),
         lines,
+    }
+}
+
+/// A castle's card: how many soldiers are inside, its arrows, its border.
+fn garrison_card(
+    snapshot: &WorldSnapshot,
+    one: &EntitySnapshot,
+    def: &BuildingDef,
+    garrison: &shared::GarrisonDef,
+    tick_rate: u32,
+) -> Card {
+    let inside = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.inside == Some(one.id))
+        .count() as u32;
+    let mut notes = vec![format!(
+        "{inside} of {} soldiers inside. Select soldiers and right click it to garrison them.",
+        garrison.capacity
+    )];
+    if let Some(attack) = def.attack {
+        let seconds = attack.cooldown_ticks as f32 / tick_rate.max(1) as f32;
+        notes.push(format!(
+            "Shoots {} arrows every {seconds:.0} s at enemies within {:.0} tiles of its walls, \
+             one more for each soldier inside (up to {}).",
+            attack.volley(inside),
+            attack.range,
+            attack.max_arrows
+        ));
+    }
+    if def.border_push > 0 {
+        notes.push(format!(
+            "Pushes this city's border {} tiles further out.",
+            def.border_push
+        ));
+    }
+    Card::Garrison {
+        building: one.id,
+        inside,
+        capacity: garrison.capacity,
+        notes,
     }
 }
 

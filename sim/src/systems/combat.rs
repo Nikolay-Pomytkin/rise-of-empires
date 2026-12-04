@@ -4,7 +4,9 @@
 //!   it was ordered to attack, an enemy that comes within sight of a
 //!   soldier standing idle or attack-moving, or whoever just hit it), walks
 //!   into reach and strikes on its cooldown. Missiles always hit, at once:
-//!   the client draws the arrow.
+//!   the client draws the arrow. Then every finished building that shoots
+//!   (a castle, [`Tower`]) looses a volley at the nearest enemy unit in
+//!   reach, an arrow more for each soldier garrisoned inside it.
 //! - [`capture_system`]: a finished town center brought to nothing changes
 //!   hands, with every building of its old owner on its land, and
 //!   assimilates for [`ASSIMILATION_SECONDS`]. Anything else at nothing is
@@ -27,7 +29,7 @@ use shared::{
 
 use crate::components::*;
 use crate::data::{GameData, PlayerModifiers, UnitDef};
-use crate::systems::TerritoryMap;
+use crate::systems::{garrison_exits, TerritoryMap};
 use crate::world::{SimWorld, Victory, WorldMap};
 use crate::TickScheduler;
 
@@ -141,6 +143,46 @@ impl Field {
         }
         best.map(|(.., index)| index)
     }
+
+    /// The nearest enemy of `player` within `reach` of the walls of a
+    /// building centred on `at`, `half` tiles each way, that `wanted`
+    /// accepts: nearest first, then lowest id.
+    fn nearest_to_walls(
+        &self,
+        player: PlayerId,
+        at: (f32, f32),
+        half: f32,
+        reach: f32,
+        wanted: impl Fn(&Mark) -> bool,
+    ) -> Option<usize> {
+        let span = reach + half + WIDEST;
+        let (lo, hi) = (
+            bucket(at.0 - span, at.1 - span),
+            bucket(at.0 + span, at.1 + span),
+        );
+        let mut best: Option<(f32, EntityId, usize)> = None;
+        for bx in lo.0..=hi.0 {
+            for bz in lo.1..=hi.1 {
+                let Some(indices) = self.grid.get(&(bx, bz)) else {
+                    continue;
+                };
+                for &index in indices {
+                    let mark = &self.marks[index];
+                    if mark.owner == player || !wanted(mark) {
+                        continue;
+                    }
+                    let gap = from_walls(at, half, mark);
+                    let better = best.is_none_or(|(d, id, _)| {
+                        gap.total_cmp(&d).then(mark.id.cmp(&id)) == std::cmp::Ordering::Less
+                    });
+                    if better {
+                        best = Some((gap, mark.id, index));
+                    }
+                }
+            }
+        }
+        best.map(|(.., index)| index)
+    }
 }
 
 fn bucket(x: f32, z: f32) -> (i32, i32) {
@@ -205,6 +247,20 @@ type Fighters<'w, 's> = Query<
     Without<Inside>,
 >;
 
+type Towers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static SimEntity,
+        &'static Owner,
+        &'static SimPosition,
+        &'static Building,
+        &'static mut Tower,
+    ),
+    (Without<UnderConstruction>, Without<Assimilating>),
+>;
+
 type Targets<'w, 's> = Query<
     'w,
     's,
@@ -231,6 +287,7 @@ pub fn combat_system(
     targets: Targets,
     mut fighters: Fighters,
     mut health: Query<&mut Health>,
+    (mut towers, garrisons): (Towers, Query<&Inside, With<Unit>>),
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<LandRegions>>,
 ) {
@@ -490,6 +547,17 @@ pub fn combat_system(
         }
     }
 
+    // Then the towers loose their volleys, in id order.
+    tower_volleys(
+        &game_data,
+        &modifiers,
+        &field,
+        &mut towers,
+        &garrisons,
+        &mut attack_bonus,
+        &mut hits,
+    );
+
     // The blows land, in the order they were struck.
     for hit in hits {
         let mark = &field.marks[hit.victim];
@@ -506,6 +574,91 @@ pub fn combat_system(
                 }
             }
         }
+    }
+}
+
+/// From the walls of a building centred on `at`, `half` tiles each way, to
+/// the edge of `mark` (a unit's room).
+fn from_walls(at: (f32, f32), half: f32, mark: &Mark) -> f32 {
+    let dx = ((mark.x - at.0).abs() - half).max(0.0);
+    let dz = ((mark.z - at.1).abs() - half).max(0.0);
+    ((dx * dx + dz * dz).sqrt() - mark.radius).max(0.0)
+}
+
+/// Every finished, settled building that shoots keeps on its target while
+/// it is still an enemy unit in reach of its walls, or else takes the
+/// nearest (lowest id on a tie), and looses a volley whenever its cooldown
+/// is up: its arrows, plus one per soldier garrisoned in it, each a blow
+/// from the building's attack and its owner's attack research, less the
+/// target's armour. The building counts as the striker, so the target turns
+/// on it.
+fn tower_volleys(
+    game_data: &GameData,
+    modifiers: &PlayerModifiers,
+    field: &Field,
+    towers: &mut Towers,
+    garrisons: &Query<&Inside, With<Unit>>,
+    attack_bonus: &mut BTreeMap<PlayerId, i32>,
+    hits: &mut Vec<Hit>,
+) {
+    let mut order: Vec<(EntityId, Entity)> = towers
+        .iter()
+        .map(|(entity, sim, ..)| (sim.id, entity))
+        .collect();
+    if order.is_empty() {
+        return;
+    }
+    order.sort_by_key(|(id, _)| *id);
+    let mut inside: BTreeMap<EntityId, u32> = BTreeMap::new();
+    for within in garrisons.iter() {
+        *inside.entry(within.0).or_default() += 1;
+    }
+    for (id, entity) in order {
+        let Ok((_, _, owner, pos, building, mut tower)) = towers.get_mut(entity) else {
+            continue;
+        };
+        let Some(attack) = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .and_then(|def| def.attack)
+        else {
+            continue;
+        };
+        tower.cooldown = tower.cooldown.saturating_sub(1);
+        let me = owner.player_id;
+        let at = (pos.x, pos.z);
+        let half = building.footprint as f32 / 2.0;
+        let in_reach = |mark: &Mark| {
+            matches!(mark.kind, MarkKind::Unit(_)) && from_walls(at, half, mark) <= attack.range
+        };
+        let current = tower
+            .target
+            .and_then(|target| field.enemy(target, me))
+            .filter(|&index| in_reach(&field.marks[index]))
+            .or_else(|| field.nearest_to_walls(me, at, half, attack.range, &in_reach));
+        tower.target = current.map(|index| field.marks[index].id);
+        let Some(index) = current else {
+            continue;
+        };
+        if tower.cooldown > 0 {
+            continue;
+        }
+        let mark = &field.marks[index];
+        let bonus = *attack_bonus
+            .entry(me)
+            .or_insert_with(|| modifiers.get(me).unit_attack_bonus);
+        let damage = crate::data::unit_data::blow(attack.attack, bonus, 100, mark.armor);
+        let arrows = attack.volley(inside.get(&id).copied().unwrap_or(0));
+        for _ in 0..arrows {
+            hits.push(Hit {
+                victim: index,
+                damage,
+                by_player: me,
+                by_unit: id,
+            });
+        }
+        tower.cooldown = attack.cooldown_ticks;
+        tower.strikes = tower.strikes.wrapping_add(arrows);
     }
 }
 
@@ -579,6 +732,50 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
             members
         });
 
+    // A garrison comes out first, still its owner's; those working inside
+    // (a university's scholars) go with the building.
+    let strongholds: BTreeMap<EntityId, ((f32, f32), u32)> = members
+        .iter()
+        .filter_map(|(id, entity)| {
+            let building = world.get::<Building>(*entity)?;
+            let holds = world
+                .resource::<GameData>()
+                .building_defs
+                .for_type(building.building_type)
+                .is_some_and(|def| def.garrison.is_some());
+            let pos = world.get::<SimPosition>(*entity)?;
+            holds.then_some((*id, ((pos.x, pos.z), building.footprint)))
+        })
+        .collect();
+    let mut garrisons: BTreeMap<EntityId, Vec<(EntityId, Entity)>> = BTreeMap::new();
+    let mut within = world.query::<(Entity, &SimEntity, &Inside)>();
+    for (entity, sim, inside) in within.iter(world) {
+        if strongholds.contains_key(&inside.0) {
+            garrisons
+                .entry(inside.0)
+                .or_default()
+                .push((sim.id, entity));
+        }
+    }
+    for (building, mut units) in garrisons {
+        let Some(&(at, footprint)) = strongholds.get(&building) else {
+            continue;
+        };
+        units.sort_by_key(|(id, _)| *id);
+        let spots = garrison_exits(
+            &world.resource::<WorldMap>().0,
+            world.resource::<crate::systems::Obstacles>(),
+            at,
+            footprint,
+            units.len(),
+        );
+        for ((_, entity), (x, z)) in units.into_iter().zip(spots) {
+            let mut unit = world.entity_mut(entity);
+            unit.remove::<Inside>();
+            unit.insert(SimPosition::new(x, z));
+        }
+    }
+
     let mut inside = world.query::<(&Inside, &Unit, &mut Owner)>();
     let mut moved_inside: Vec<(EntityId, UnitType)> = Vec::new();
     let member_ids: Vec<EntityId> = members.iter().map(|(id, _)| *id).collect();
@@ -610,6 +807,10 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
             ticks_left: ticks,
             from,
         });
+        // A castle forgets whom it was shooting at.
+        if let Some(mut tower) = e.get_mut::<Tower>() {
+            tower.target = None;
+        }
     }
     let cap_moved: u32 = finished_types
         .iter()
