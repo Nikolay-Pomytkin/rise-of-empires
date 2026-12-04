@@ -83,6 +83,11 @@ pub struct BuildingDef {
     /// Several in one city don't add up: the largest counts.
     #[serde(default)]
     pub border_push: u32,
+    /// Caravans trade here (a market, a town center): they walk between two
+    /// of their owner's trade posts in different cities, and are paid in
+    /// gold at each end (see [`crate::trade`]).
+    #[serde(default)]
+    pub trade_post: bool,
 }
 
 /// A building that shoots: volleys of arrows at the nearest enemy unit in

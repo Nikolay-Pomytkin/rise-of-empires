@@ -14,8 +14,8 @@ use crate::{
     components::*,
     data::{GameData, PlayerModifiers},
     systems::{
-        assign_build, formation_spots, free_slot, garrison_exits, occupied_slots, spawn_building,
-        work_spot, Obstacles, TerritoryMap,
+        assign_build, formation_spots, free_slot, garrison_exits, nearest_other, occupied_slots,
+        route_tiles_of, spawn_building, trade_posts, work_spot, Obstacles, TerritoryMap,
     },
     world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
@@ -86,7 +86,17 @@ pub fn process_commands(
     mut units: Units,
     mut buildings: Buildings,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
-    (domains, mut fishers, inside, mut explorers, mut fighters, targets, kinds, obstacles): (
+    (
+        domains,
+        mut fishers,
+        inside,
+        mut explorers,
+        mut fighters,
+        targets,
+        kinds,
+        obstacles,
+        mut traders,
+    ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
         Query<(Entity, &SimEntity, &Owner, &Inside)>,
@@ -104,6 +114,7 @@ pub fn process_commands(
         >,
         Query<&Unit>,
         Res<Obstacles>,
+        Query<&mut Trader>,
     ),
 ) {
     // Advance tick
@@ -166,6 +177,25 @@ pub fn process_commands(
         if let Some(ids) = ordered {
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
                 commands.entity(entity).remove::<Garrisoning>();
+            });
+        }
+        // And any order to a caravan other than to trade ends its trading.
+        let trade_ends = match &stamped.command {
+            GameCommand::Move { entities, .. }
+            | GameCommand::Stop { entities }
+            | GameCommand::Work { entities, .. }
+            | GameCommand::Attack { entities, .. }
+            | GameCommand::AttackMove { entities, .. } => Some(entities.as_slice()),
+            GameCommand::Build { builders, .. } => Some(builders.as_slice()),
+            GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
+            GameCommand::Explore { scouts } => Some(scouts.as_slice()),
+            _ => None,
+        };
+        if let Some(ids) = trade_ends {
+            for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
+                if let Ok(mut trader) = traders.get_mut(entity) {
+                    trader.stop();
+                }
             });
         }
         match stamped.command {
@@ -726,6 +756,56 @@ pub fn process_commands(
                             fighter.order = CombatOrder::AttackMove { x: sx, z: sz };
                         }
                         commands.entity(entity).insert(MoveTarget::new(sx, sz));
+                    },
+                );
+            }
+
+            GameCommand::Trade { caravans, to } => {
+                // Only to one of the player's own finished trade posts in a
+                // city.
+                let posts = trade_posts(
+                    &game_data,
+                    &territory.0,
+                    buildings
+                        .iter()
+                        .filter(|(.., site, _, _, _)| site.is_none())
+                        .map(|(sim, owner, building, pos, ..)| {
+                            (
+                                sim.id,
+                                owner.player_id,
+                                (pos.x, pos.z),
+                                building.building_type,
+                            )
+                        }),
+                );
+                let Some(destination) = posts
+                    .iter()
+                    .find(|post| post.id == to && post.owner == player)
+                    .copied()
+                else {
+                    continue;
+                };
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &caravans,
+                    player,
+                    |entity, at, _| {
+                        let Ok(mut trader) = traders.get_mut(entity) else {
+                            return; // only caravans trade
+                        };
+                        // Its other end: the post nearest it in another city.
+                        let Some(home) = nearest_other(&posts, player, destination.city, at) else {
+                            return;
+                        };
+                        *trader = Trader {
+                            home: Some(home.id),
+                            away: Some(destination.id),
+                            heading_away: true,
+                            route_tiles: route_tiles_of(home, &destination),
+                        };
+                        let (x, z) = destination.approach(at);
+                        commands.entity(entity).insert(MoveTarget::new(x, z));
                     },
                 );
             }

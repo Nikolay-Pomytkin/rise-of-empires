@@ -60,6 +60,10 @@
 //   still their owner's.
 // - border_push: its city's border reaches this many tiles further while it
 //   stands finished. Several in one city don't add up: the largest counts.
+// - trade_post: caravans trade here (a market, a town center). A caravan
+//   walks between two of its owner's finished trade posts in different
+//   cities and is paid in gold at each end, more the farther apart they
+//   are (shared/src/trade.rs).
 
 BuildingDefs(
     buildings: [
@@ -76,6 +80,7 @@ BuildingDefs(
             trains: [Citizen],
             armor: 2,
             storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300, oil: 300),
+            trade_post: true,
         ),
         (
             building_type: Farm,
@@ -210,6 +215,23 @@ BuildingDefs(
             researches: true,
             boost: Some((resource: Stone, percent: 25)),
             storage: (stone: 300),
+        ),
+        (
+            building_type: Market,
+            category: Civilian,
+            name: "Market",
+            description: "From the Classical Age, one per city. Trains caravans, who carry goods between your cities for gold, more the farther apart they are. Stores 300 more gold",
+            cost: (wood: 200, stone: 100),
+            build_ticks: 450,
+            hp: 1200,
+            footprint: 3,
+            sight: 6.0,
+            trains: [Caravan],
+            city_only: true,
+            per_city: Some(1),
+            storage: (gold: 300),
+            required_age: Some("classical_age"),
+            trade_post: true,
         ),
         (
             building_type: Dockyard,

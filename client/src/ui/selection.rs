@@ -10,7 +10,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use shared::{
-    CitizenActivity, EntitySnapshot, EntityType, PlayerId, QueueKind, ResourceType, UnitType,
+    CitizenActivity, EntityId, EntitySnapshot, EntityType, PlayerId, QueueKind, ResourceType,
+    UnitType,
 };
 
 use super::theme::{self, palette};
@@ -75,6 +76,10 @@ pub fn ui_selection_panel(
         [one] => cities.of(one.id).map(str::to_owned),
         _ => None,
     };
+    let trade = match selected.as_slice() {
+        [one] => trade_line(&session, one, &cities),
+        _ => None,
+    };
     let me = selection.active_player;
     let (stats, fight) = match selected.as_slice() {
         [one] => (
@@ -136,6 +141,7 @@ pub fn ui_selection_panel(
                     stats: stats.as_deref(),
                     fight: fight.as_deref(),
                     rival: rival(one).as_deref(),
+                    trade: trade.as_deref(),
                 },
             ),
             many => {
@@ -193,6 +199,8 @@ struct Lines<'a> {
     fight: Option<&'a str>,
     /// Whose it is, when it is a rival's.
     rival: Option<&'a str>,
+    /// A caravan's route.
+    trade: Option<&'a str>,
 }
 
 /// Large portrait on the left; name, health and activity on the right.
@@ -260,7 +268,7 @@ fn single(
         );
         y += 18.0;
     }
-    if let Some(status) = status_line(entity, names) {
+    if let Some(status) = status_line(entity, names).or(lines.trade.map(str::to_owned)) {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -285,6 +293,47 @@ fn single(
         );
         y += 18.0;
     }
+}
+
+/// A caravan's route: "Trading with Lyon · 3 gold a trip", or that it has
+/// none.
+fn trade_line(
+    session: &SimSession,
+    entity: &EntitySnapshot,
+    cities: &crate::cities::CityNames,
+) -> Option<String> {
+    let EntityType::Unit(unit) = entity.entity_type else {
+        return None;
+    };
+    let info = session.info.as_ref()?;
+    if !info.unit_def(unit)?.trades {
+        return None;
+    }
+    let Some(trade) = entity.trade else {
+        return Some("Waiting for a route".to_owned());
+    };
+    let snapshot = session.current.as_ref()?;
+    let at = |id: EntityId| {
+        snapshot
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| (e.position[0], e.position[2]))
+    };
+    let (home, away) = (at(trade.home)?, at(trade.away)?);
+    let pay = shared::gold_per_trip(shared::route_tiles(home, away));
+    // The far end's city: its own town center, or the one whose city a
+    // market stands in.
+    let city = entity
+        .owner
+        .and_then(|owner| info.territory().city_at(owner, away.0, away.1))
+        .and_then(|claim| cities.of(EntityId(claim.id)))
+        .unwrap_or("another city");
+    Some(match pay {
+        0 => format!("Trading with {city} · too near to pay"),
+        1 => format!("Trading with {city} · 1 gold a trip"),
+        _ => format!("Trading with {city} · {pay} gold a trip"),
+    })
 }
 
 /// "Attack 6 · Armour 1 · Range 5" for a unit that fights (at its tier);
@@ -396,6 +445,7 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
         (BuildingType::Granary, "granary"),
         (BuildingType::LumberMill, "lumber mill"),
         (BuildingType::Smelter, "smelter"),
+        (BuildingType::Market, "market"),
     ] {
         if in_city(kind, true) > 0 {
             parts.push(name.to_owned());
@@ -636,6 +686,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Scout) => "Scout",
         EntityType::Unit(UnitType::Catapult) => "Catapult",
         EntityType::Unit(UnitType::Trebuchet) => "Trebuchet",
+        EntityType::Unit(UnitType::Caravan) => "Caravan",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
@@ -658,6 +709,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::HagiaSophia) => "Hagia Sophia",
         EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
+        EntityType::Building(shared::BuildingType::Market) => "Market",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",
@@ -689,6 +741,7 @@ mod tests {
             exploring: false,
             combat: None,
             assimilating: None,
+            trade: None,
         }
     }
 

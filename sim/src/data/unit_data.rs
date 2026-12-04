@@ -60,6 +60,11 @@ pub struct UnitDef {
     /// every one they have.
     #[serde(default = "first_tier")]
     pub tier: u8,
+    /// Whether it trades: walks between two of its owner's trade posts in
+    /// different cities and is paid in gold at each end (a caravan; see
+    /// `GameCommand::Trade`).
+    #[serde(default)]
+    pub trades: bool,
 }
 
 fn first_tier() -> u8 {
@@ -125,7 +130,7 @@ impl UnitDef {
 /// Whether two tiers of a unit type do the same kind of thing, so that what
 /// they share can be read from the first: the place they take, where they
 /// go, what they gather, whether they explore, suffer attrition, board
-/// boats, fight and shoot.
+/// boats, trade, fight and shoot.
 fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
     a.population == b.population
         && a.domain == b.domain
@@ -133,6 +138,7 @@ fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
         && a.explores == b.explores
         && a.attrition_immune == b.attrition_immune
         && a.crosses_water == b.crosses_water
+        && a.trades == b.trades
         && a.fights() == b.fights()
         && a.is_ranged() == b.is_ranged()
 }
@@ -214,7 +220,7 @@ impl UnitDefs {
                 if !same_shape(first, other) {
                     return Err(format!(
                         "'{}' must be the same kind of unit as '{}' (population, domain, \
-                         fishing, exploring, attrition, water, fighting, range)",
+                         fishing, exploring, attrition, water, trade, fighting, range)",
                         other.id, first.id
                     ));
                 }
@@ -235,6 +241,9 @@ impl UnitDefs {
             }
             if unit.hp == 0 {
                 return Err(format!("unit '{}' has zero hp", unit.id));
+            }
+            if unit.trades && unit.fights() {
+                return Err(format!("unit '{}' trades, so it can't fight", unit.id));
             }
         }
         Ok(())
@@ -288,12 +297,21 @@ mod tests {
         attack_cooldown_ticks: 130, armor: 4, population: 4, vs_buildings: 400, vs_units: 25,
         crosses_water: false)"#;
 
+    const CARAVAN: &str = r#"(id: "caravan", name: "Caravan", unit_type: Caravan,
+        cost: (food: 60, wood: 80), train_time_ticks: 60, hp: 80, speed: 2.5, sight: 6.0,
+        attack: 0, attack_range: 0.0, attack_cooldown_ticks: 30, armor: 0, population: 1,
+        trades: true, crosses_water: false)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
         let defs = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}])"
         ))
         .expect("valid defs");
+        // Only the caravan trades.
+        for def in &defs.units {
+            assert_eq!(def.trades, def.unit_type == UnitType::Caravan);
+        }
         // Only the scout explores and is spared attrition.
         for def in &defs.units {
             let scout = def.unit_type == UnitType::Scout;
@@ -353,7 +371,7 @@ mod tests {
     fn a_unit_type_has_tiers_one_after_another_of_the_same_kind() {
         let all = |extra: &str| {
             format!(
-                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}{extra}])"
+                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}{extra}])"
             )
         };
         let pikeman = MILITIA
@@ -375,5 +393,18 @@ mod tests {
         assert!(UnitDefs::from_ron(&all(&format!(", {bigger}"))).is_err());
         let shooting = pikeman.replace("attack_range: 0.5", "attack_range: 4.0");
         assert!(UnitDefs::from_ron(&all(&format!(", {shooting}"))).is_err());
+        // A tier that trades where the first didn't.
+        let trading = pikeman.replace("tier: 2)", "tier: 2, trades: true)");
+        assert!(UnitDefs::from_ron(&all(&format!(", {trading}"))).is_err());
+    }
+
+    #[test]
+    fn a_trader_never_fights() {
+        let armed = CARAVAN.replace("attack: 0,", "attack: 2,");
+        let err = UnitDefs::from_ron(&format!(
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {armed}])"
+        ))
+        .unwrap_err();
+        assert!(err.contains("trades"), "{err}");
     }
 }

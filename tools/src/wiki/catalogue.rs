@@ -51,6 +51,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::MountedArcher => "An archer on horseback: fast, and strong against infantry.",
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
+        UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
     }
 }
 
@@ -253,6 +254,12 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     }
     if def.attrition_immune {
         notes.push("Takes no attrition inside other empires' borders.".to_owned());
+    }
+    if def.trades {
+        notes.push(
+            "Walks between two of your markets or town centers in different cities, and is paid gold at each: the farther apart they are, the more. A new one sets out by itself for your farthest city; right click your market or town center in another city to send it there. See <a href=\"economy.html#trade\">Trade</a>."
+                .to_owned(),
+        );
     }
     for building in BuildingType::ALL {
         if let Some(work) = &data.building(building).work {
