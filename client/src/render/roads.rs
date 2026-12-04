@@ -211,7 +211,8 @@ fn chunk_of(t: i32) -> i32 {
 }
 
 /// A fingerprint of what each chunk's mesh is built from: the road tiles in
-/// it and two tiles round it, which shape its edges, the building tiles
+/// it and two tiles round it, and which of them are joined, which shape its
+/// edges, the building tiles
 /// beside them, which the roads hug, and the alleys paved between
 /// buildings.
 fn chunk_prints(shape: &RoadShape) -> BTreeMap<(i32, i32), u64> {
@@ -232,7 +233,8 @@ fn chunk_prints(shape: &RoadShape) -> BTreeMap<(i32, i32), u64> {
         }
     };
     for (x, z) in roads.tiles() {
-        add(x, z, [0; 3], &mut hashers);
+        let links = u64::from(roads.joined(x, z, true)) | u64::from(roads.joined(x, z, false)) << 1;
+        add(x, z, [0, links, 0], &mut hashers);
     }
     // Only chunks with roads are drawn; a building counts where it does,
     // its walls and whether it is finished as well as where it stands.
@@ -314,8 +316,9 @@ fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
 }
 
 /// The shape roads are drawn in: within half a road's width of the lines
-/// joining the lines' points on neighbouring road tiles (a block of four
-/// road tiles is filled between them). A road tile's point is its middle,
+/// joining the lines' points on neighbouring road tiles the network joins
+/// ([`RoadNetwork::joined`]: two rings that only lie side by side are not), and
+/// a block of four road tiles joined all round is filled between them. A road tile's point is its middle,
 /// or beside a building just under half a road's width from the building's
 /// wall, so a ring of road runs right along the wall; in the inside corner
 /// where two walls meet, that far from both, so the road turns the corner
@@ -494,15 +497,21 @@ impl<'a> RoadShape<'a> {
                     let centre = (a + corner) / 2.0;
                     best = best.min(box_distance(p, centre, reach + Vec2::splat(UNDER_WALL)));
                 }
-                let east = self.roads.is_road(x + 1, z);
-                let north = self.roads.is_road(x, z + 1);
+                // Only tiles the network joins: two rings that merely lie
+                // side by side stay two roads.
+                let east = self.roads.joined(x, z, true);
+                let north = self.roads.joined(x, z, false);
                 if east {
                     best = best.min(segment_distance(p, a, anchor_of(x + 1, z).at) - half);
                 }
                 if north {
                     best = best.min(segment_distance(p, a, anchor_of(x, z + 1).at) - half);
                 }
-                if east && north && self.roads.is_road(x + 1, z + 1) {
+                if east
+                    && north
+                    && self.roads.joined(x + 1, z, false)
+                    && self.roads.joined(x, z + 1, true)
+                {
                     let quad = [
                         a,
                         anchor_of(x + 1, z).at,
@@ -918,6 +927,56 @@ mod tests {
             assert!(!road(0.9, 0.75), "{offset}");
             assert!(!road(0.8, 2.0), "{offset}");
             assert!(!road(2.0, 0.8), "{offset}");
+        }
+    }
+
+    #[test]
+    fn rings_three_tiles_apart_stay_two_roads() {
+        // A town center and a library three tiles off its wall, laid out by
+        // the game: their rings lie on neighbouring rows, but only the road
+        // between the two buildings crosses from one to the other, so the
+        // ground between the rings is not paved over.
+        let map = shared::GameMap::generate(shared::MapKind::Open, 1, 48);
+        let claims = [shared::Claim::new(1, shared::PlayerId::PLAYER_1, 0.0, 0.0)];
+        let territory = shared::Territory::compute(map.half(), &claims);
+        let site = |id: u64, x: f32, z: f32, footprint: u32| shared::RoadSite {
+            id,
+            owner: Some(shared::PlayerId::PLAYER_1),
+            town_center: id == 1,
+            x,
+            z,
+            footprint,
+            finished: true,
+        };
+        let sites = [site(1, 0.0, 0.0, 4), site(2, 0.5, 6.5, 3)];
+        let inputs = shared::RoadInputs::new(sites, std::iter::empty());
+        let roads = RoadNetwork::compute(&map, &territory, inputs);
+        let mut buildings = building(4, 0.0, 0.0);
+        buildings.extend(building(3, 0.5, 6.5));
+        let shape = RoadShape::new(&roads, &buildings, |_, _| false);
+        // The town center's wall is at z 2, the library's at 5, and the
+        // library spans x -1 to 2.
+        let crossing: Vec<i32> = (-12..=12).filter(|&x| roads.joined(x, 3, false)).collect();
+        let [across] = crossing[..] else {
+            panic!("one crossing, not {crossing:?}");
+        };
+        let mut grass = 0;
+        for x in (-1..=2).filter(|&x| (x - across).abs() > 1) {
+            let x = x as f32;
+            // Road along each wall.
+            assert!(distance(&shape, x, 2.3) < 0.0, "{x}");
+            assert!(distance(&shape, x, 4.7) < 0.0, "{x}");
+            // Grass between.
+            if distance(&shape, x, 3.5) > 0.0 {
+                grass += 1;
+            }
+        }
+        assert!(grass >= 2, "{grass}");
+        // And the road across, from one ring to the other.
+        let (a, b) = (shape.anchor(across, 3).at, shape.anchor(across, 4).at);
+        for k in 0..=8 {
+            let p = a.lerp(b, k as f32 / 8.0);
+            assert!(distance(&shape, p.x, p.y) < 0.0, "{p}");
         }
     }
 
