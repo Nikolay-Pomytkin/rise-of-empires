@@ -94,7 +94,23 @@ pub fn ui_multiplayer(
                     });
                     if let Some(notice) = net.notice.as_deref() {
                         ui.add_space(4.0);
-                        ui.vertical_centered(|ui| ui.colored_label(palette::DANGER, notice));
+                        ui.vertical_centered(|ui| {
+                            ui.colored_label(palette::DANGER, notice);
+                            // The browser game is updated by loading it
+                            // again; a desktop one has to be fetched.
+                            if cfg!(not(target_arch = "wasm32")) && notice == crate::net::OUTDATED {
+                                ui.add_space(6.0);
+                                let size = egui::vec2(260.0, 34.0);
+                                if theme::atlas_button(ui, "Get the latest version", size, true)
+                                    .on_hover_text("Opens its page in your browser.")
+                                    .clicked()
+                                {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                                        crate::update::DOWNLOAD_URL,
+                                    ));
+                                }
+                            }
+                        });
                     }
                 });
                 theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
