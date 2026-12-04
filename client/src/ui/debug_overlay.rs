@@ -1,4 +1,5 @@
-//! Small debug readout: sim tick versus render interpolation.
+//! Small debug readout: sim tick versus render interpolation, and how much
+//! texture memory the loaded art takes.
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -7,6 +8,7 @@ use bevy_egui::{egui, EguiContexts};
 use crate::camera::{CameraState, MainCamera};
 use crate::fog::FogOfWar;
 use crate::presentation::SimVisual;
+use crate::render::ArtAssets;
 use crate::session::SimSession;
 
 pub fn ui_debug_overlay(
@@ -15,6 +17,7 @@ pub fn ui_debug_overlay(
     camera: Query<(&Transform, &CameraState), With<MainCamera>>,
     visuals: Query<Entity, With<SimVisual>>,
     fog: Option<ResMut<FogOfWar>>,
+    (art, images): (Option<Res<ArtAssets>>, Res<Assets<Image>>),
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -52,6 +55,29 @@ pub fn ui_debug_overlay(
                 ui.label(format!(
                     "Camera ({:.0}, {:.0}) zoom {:.2}",
                     transform.translation.x, transform.translation.y, state.zoom
+                ));
+            }
+            if let Some(art) = art {
+                art_memory(ui, &art, &images);
+            }
+        });
+}
+
+/// Texture memory of the art loaded, by kind: what the loading rules in
+/// `render::ArtAssets` are measured by.
+fn art_memory(ui: &mut egui::Ui, art: &ArtAssets, images: &Assets<Image>) {
+    const MB: f64 = 1024.0 * 1024.0;
+    let rows = art.memory(images);
+    let total: u64 = rows.iter().map(|row| row.bytes).sum();
+    egui::CollapsingHeader::new(format!("Textures {:.0} MB", total as f64 / MB))
+        .id_salt("art_memory")
+        .show(ui, |ui| {
+            for row in rows.iter().filter(|row| row.images > 0) {
+                ui.label(format!(
+                    "{} {:.0} MB ({} images)",
+                    row.label,
+                    row.bytes as f64 / MB,
+                    row.images
                 ));
             }
         });
