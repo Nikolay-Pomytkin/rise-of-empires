@@ -57,6 +57,16 @@ pub struct MatchInfo {
     road_print: Option<RoadFingerprint>,
     /// How the match is won.
     victory: shared::VictoryCondition,
+    /// Each player's era and unit tiers, as of the last snapshot.
+    looks: BTreeMap<PlayerId, Looks>,
+}
+
+/// How a player's things look and what their units are: the era of their
+/// age, and the tier research has brought each unit type to.
+#[derive(Debug, Clone, Default)]
+struct Looks {
+    era: u8,
+    tiers: BTreeMap<UnitType, u8>,
 }
 
 impl MatchInfo {
@@ -78,6 +88,7 @@ impl MatchInfo {
             map,
             data: sim::GameData::embedded(),
             victory: setup.victory,
+            looks: BTreeMap::new(),
         }
     }
 
@@ -96,9 +107,54 @@ impl MatchInfo {
         self.data.building_defs.for_type(building)
     }
 
-    /// The definition for a unit type (stats from `units.roe`).
+    /// The definition for a unit type (stats from `units.roe`): its first
+    /// tier, which has everything every tier shares (population, domain,
+    /// range class). For a unit's own numbers and name, [`Self::unit_def_of`].
     pub fn unit_def(&self, unit: UnitType) -> Option<&sim::UnitDef> {
         self.data.unit_defs.for_type(unit)
+    }
+
+    /// A unit type as `owner` has it: at the tier their research has
+    /// brought it to, as of the last snapshot.
+    pub fn unit_def_of(&self, owner: Option<PlayerId>, unit: UnitType) -> Option<&sim::UnitDef> {
+        self.data
+            .unit_defs
+            .for_tier(unit, self.tier_of(owner, unit))
+    }
+
+    /// The tier `owner` has `unit` at (1 for nobody's).
+    pub fn tier_of(&self, owner: Option<PlayerId>, unit: UnitType) -> u8 {
+        owner
+            .and_then(|owner| self.looks.get(&owner))
+            .and_then(|looks| looks.tiers.get(&unit).copied())
+            .unwrap_or(1)
+    }
+
+    /// The era `owner` is in (from 1; 1 for nobody's), as of the last
+    /// snapshot: what their buildings and roads look like.
+    pub fn era_of(&self, owner: Option<PlayerId>) -> u8 {
+        owner
+            .and_then(|owner| self.looks.get(&owner))
+            .map_or(1, |looks| looks.era.max(1))
+    }
+
+    /// Every player's era, as of the last snapshot, in player order.
+    pub fn eras(&self) -> impl Iterator<Item = (PlayerId, u8)> + '_ {
+        self.looks
+            .iter()
+            .map(|(player, looks)| (*player, looks.era.max(1)))
+    }
+
+    /// What a unit or building of `owner`'s is called: a unit by its tier
+    /// ("Pikeman"), a building by its definition. `None` for resources.
+    pub fn name_of(&self, kind: EntityType, owner: Option<PlayerId>) -> Option<String> {
+        match kind {
+            EntityType::Unit(unit) => self.unit_def_of(owner, unit).map(|def| def.name.clone()),
+            EntityType::Building(building) => {
+                self.building_def(building).map(|def| def.name.clone())
+            }
+            EntityType::ResourceNode(_) => None,
+        }
     }
 
     /// Ages and technologies (from `techs.roe`).
@@ -169,35 +225,42 @@ impl MatchInfo {
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
-    /// center claims land, as far as its owner's research reaches, as in
-    /// the sim's `territory_system`.
+    /// center claims land, as far as its owner's research reaches and its
+    /// city's castle pushes it, as in the sim's `territory_system`.
     fn observe(&mut self, snapshot: &WorldSnapshot) {
-        let radius = |owner: PlayerId| {
-            snapshot
-                .players
-                .iter()
-                .find(|player| player.id == owner)
-                .map_or(shared::BORDER_RADIUS, |player| {
-                    sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data)
-                        .border_radius()
-                })
-        };
-        let mut claims: Vec<Claim> = snapshot
-            .entities
+        // Every player's modifiers, once: their borders, era and tiers.
+        let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
+            .players
             .iter()
-            .filter(|entity| {
-                entity.entity_type == EntityType::Building(BuildingType::TownCenter)
-                    && entity.construction.is_none()
-            })
-            .filter_map(|entity| {
-                let owner = entity.owner?;
-                Some(Claim {
-                    radius: radius(owner),
-                    ..Claim::new(entity.id.0, owner, entity.position[0], entity.position[2])
-                })
+            .map(|player| {
+                (
+                    player.id,
+                    sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data),
+                )
             })
             .collect();
-        claims.sort_by_key(|claim| claim.id);
+        self.looks = snapshot
+            .players
+            .iter()
+            .map(|player| {
+                let looks = Looks {
+                    era: self.data.tech_tree.era_of(&player.current_age.0),
+                    tiers: mods
+                        .get(&player.id)
+                        .map(|mods| mods.unit_tiers.clone())
+                        .unwrap_or_default(),
+                };
+                (player.id, looks)
+            })
+            .collect();
+        let radius = |owner: PlayerId| {
+            mods.get(&owner)
+                .map_or(shared::BORDER_RADIUS, sim::Modifiers::border_radius)
+        };
+        // Town centers' claims, pushed out by castles, as the sim works
+        // them out.
+        let claims: Vec<Claim> =
+            sim::systems::snapshot_claims(&snapshot.entities, &self.data, radius);
         if claims != self.territory.claims() {
             self.territory = Territory::compute(self.map.half(), &claims);
         }
@@ -855,6 +918,50 @@ mod tests {
             roads.tiles().collect::<Vec<_>>(),
             runtime.roads().tiles().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_castle_pushes_out_the_border_the_client_draws() {
+        let mut session = SimSession::default();
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &SkirmishSetup::default());
+        let mine = |session: &SimSession| {
+            session
+                .info
+                .as_ref()
+                .unwrap()
+                .territory()
+                .claims()
+                .iter()
+                .find(|claim| claim.owner == PlayerId::PLAYER_1)
+                .unwrap()
+                .radius
+        };
+        let before = mine(&session);
+        // A finished castle beside player 1's town center.
+        let mut snapshot = session.current.clone().unwrap();
+        let mut castle = snapshot
+            .entities
+            .iter()
+            .find(|e| {
+                e.entity_type == EntityType::Building(BuildingType::TownCenter)
+                    && e.owner == Some(PlayerId::PLAYER_1)
+            })
+            .unwrap()
+            .clone();
+        castle.id = shared::EntityId(u64::MAX - 1);
+        castle.entity_type = EntityType::Building(BuildingType::Castle);
+        castle.position[0] += 6.0;
+        snapshot.entities.push(castle);
+        session.show(snapshot, false);
+        let push = session
+            .info
+            .as_ref()
+            .unwrap()
+            .building_def(BuildingType::Castle)
+            .unwrap()
+            .border_push as f32;
+        assert!(push > 0.0);
+        assert_eq!(mine(&session), before + push);
     }
 
     #[test]

@@ -115,6 +115,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         exploring,
         combat,
         assimilating,
+        trade,
     } = a;
     *id == b.id
         && *entity_type == b.entity_type
@@ -132,6 +133,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         && *exploring == b.exploring
         && *combat == b.combat
         && *assimilating == b.assimilating
+        && *trade == b.trade
 }
 
 fn same_citizen(a: Option<&CitizenState>, b: Option<&CitizenState>) -> bool {

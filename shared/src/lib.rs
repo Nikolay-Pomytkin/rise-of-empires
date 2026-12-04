@@ -9,6 +9,7 @@
 //! - Generated maps (land and water)
 //! - Skirmish setup (computer opponents and their difficulty)
 //! - Roads, laid out from the buildings and borders
+//! - Trade: what a caravan earns between two cities
 
 pub mod buildings;
 pub mod commands;
@@ -23,6 +24,7 @@ pub mod roads;
 pub mod skirmish;
 pub mod snapshot;
 pub mod territory;
+pub mod trade;
 
 pub use buildings::*;
 pub use commands::*;
@@ -37,3 +39,4 @@ pub use roads::*;
 pub use skirmish::*;
 pub use snapshot::*;
 pub use territory::*;
+pub use trade::*;

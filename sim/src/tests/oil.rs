@@ -1,0 +1,89 @@
+//! Oil: seeps on the map, and oil wells beside them from the Industrial Age.
+
+use super::economy::{build, command, find_site, me, rich_runtime, snapshot, step, ME};
+use super::spawn_finished;
+use crate::*;
+use shared::*;
+
+#[test]
+fn every_start_has_oil_within_its_borders_and_more_lies_out_on_the_map() {
+    for kind in [MapKind::Open, MapKind::Islands, MapKind::EastWest] {
+        let setup = SkirmishSetup {
+            map: kind,
+            ..SkirmishSetup::against_ai(3, AiDifficulty::Medium)
+        };
+        let (mut runtime, _) = SimRuntime::start_skirmish(20, 4242, &setup);
+        runtime.capture_snapshot();
+        let seeps: Vec<(f32, f32)> = snapshot(&runtime)
+            .entities
+            .iter()
+            .filter(|e| e.entity_type == EntityType::ResourceNode(ResourceType::Oil))
+            .map(|e| (e.position[0], e.position[2]))
+            .collect();
+        // Seat n starts at the map's nth start.
+        let starts = runtime.map().starts().to_vec();
+        for (seat, &(sx, sz)) in starts.iter().enumerate() {
+            let player = PlayerId(seat as u8 + 1);
+            let near = seeps
+                .iter()
+                .filter(|&&(x, z)| runtime.territory().owner_at(x, z) == Some(player))
+                .filter(|&&(x, z)| shared::distance(x, z, sx, sz) > shared::CITY_RADIUS)
+                .count();
+            assert!(near >= 2, "{kind:?}: player {} has {near} seeps", player.0);
+        }
+        assert!(
+            seeps.len() > starts.len() * 2,
+            "{kind:?}: {} seeps",
+            seeps.len()
+        );
+        // And every one on dry land.
+        assert!(seeps.iter().all(|&(x, z)| runtime.map().is_land(x, z)));
+    }
+}
+
+#[test]
+fn an_oil_well_waits_for_the_industrial_age_and_pumps_oil_into_storage() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let site = find_site(&runtime, &layout, BuildingType::OilWell, |_, _| true);
+    let wells = |runtime: &SimRuntime| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .filter(|e| e.entity_type == EntityType::Building(BuildingType::OilWell))
+            .count()
+    };
+    // In the Ancient Age: refused.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        0,
+        build(&layout.citizens[..1], BuildingType::OilWell, site),
+    )]);
+    step(&mut runtime, 2);
+    assert_eq!(wells(&runtime), 0);
+
+    // In the Industrial Age: a finished well, worked by every citizen.
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .current_age = AgeId::new("industrial_age");
+    let def = runtime.building_def(BuildingType::OilWell).unwrap().clone();
+    let well = spawn_finished(&mut runtime, &def, ME, (site.0 as f32, site.1 as f32));
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        1,
+        GameCommand::Work {
+            entities: layout.citizens.clone(),
+            building: well,
+        },
+    )]);
+    step(&mut runtime, 20 * 60);
+    let state = me(&runtime).clone();
+    assert!(state.income.oil > 0, "income {:?}", state.income);
+    assert!(state.resources.oil > 0);
+    // The town center and the well store it, and the ages before add to it.
+    assert!(state.storage.oil >= 300 + def.storage.oil);
+    assert!(state.resources.oil <= state.storage.oil);
+}

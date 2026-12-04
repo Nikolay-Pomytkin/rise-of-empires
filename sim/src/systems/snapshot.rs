@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use shared::{
     CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
     PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher,
-    WorkplaceState, WorldSnapshot,
+    TradeState, UnitType, WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -34,17 +34,20 @@ type HiddenState<'a> = (
     Option<&'a Mobility>,
     Option<&'a Fisher>,
     Option<&'a IdleTicks>,
-    Option<&'a Explorer>,
+    // (Nested: a query holds fifteen at most.)
+    (Option<&'a Explorer>, Option<&'a Trader>),
 );
 
-/// Fighting state that the snapshot carries only in part, and the
-/// countdowns of wonders that send out soldiers.
+/// Fighting state that the snapshot carries only in part, the countdowns
+/// of wonders that send out soldiers, castles' aim and cooldown, and
+/// soldiers on their way into a garrison.
 type FightState<'a> = (
     &'a SimEntity,
     Option<&'a Combatant>,
     Option<&'a LastHit>,
     Option<&'a Assimilating>,
     Option<&'a Levy>,
+    (Option<&'a Tower>, Option<&'a Garrisoning>),
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -88,9 +91,15 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        explorer,
+        (explorer, trader),
     ) in rows
     {
+        h.option(trader, |h, trader| {
+            h.option(trader.home, |h, id| h.u64(id.0));
+            h.option(trader.away, |h, id| h.u64(id.0));
+            h.bool(trader.heading_away);
+            h.u32(trader.route_tiles);
+        });
         h.option(idle, |h, idle| h.u32(idle.0));
         h.option(explorer, |h, explorer| {
             let tile = |h: &mut StateHasher, (x, z): (i32, i32)| {
@@ -123,7 +132,10 @@ fn hidden_state_digest(
             h.f32(velocity.x);
             h.f32(velocity.z);
         });
-        h.option(unit, |h, unit| h.f32(unit.move_speed));
+        h.option(unit, |h, unit| {
+            h.u8(unit.tier);
+            h.f32(unit.move_speed);
+        });
         h.option(task, |h, task| {
             match task.task {
                 Task::Idle => h.u8(0),
@@ -187,17 +199,24 @@ fn hidden_state_digest(
     }
 
     // Who is fighting whom and under what orders, who last struck each
-    // building, whom each captured building was taken from, and when each
-    // wonder that raises soldiers sends out the next.
+    // building, whom each captured building was taken from, when each
+    // wonder that raises soldiers sends out the next, whom each castle is
+    // shooting at and when it next shoots, and which castle each soldier on
+    // its way to a garrison is making for.
     let mut fighting: Vec<_> = fights
         .iter()
-        .filter(|(_, c, hit, a, levy)| {
-            c.is_some() || hit.is_some() || a.is_some() || levy.is_some()
+        .filter(|(_, c, hit, a, levy, (tower, garrisoning))| {
+            c.is_some()
+                || hit.is_some()
+                || a.is_some()
+                || levy.is_some()
+                || tower.is_some()
+                || garrisoning.is_some()
         })
         .collect();
     fighting.sort_by_key(|row| row.0.id);
     h.len(fighting.len());
-    for (sim_entity, combatant, last_hit, assimilating, levy) in fighting {
+    for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning)) in fighting {
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
             match c.order {
@@ -229,6 +248,12 @@ fn hidden_state_digest(
             h.u32(levy.every);
             h.u32(levy.ticks_left);
         });
+        h.option(tower, |h, tower| {
+            h.option(tower.target, |h, target| h.u64(target.0));
+            h.u32(tower.cooldown);
+            h.u32(tower.strikes);
+        });
+        h.option(garrisoning, |h, garrisoning| h.u64(garrisoning.0 .0));
     }
 
     for value in rng.fingerprint() {
@@ -258,6 +283,9 @@ fn hidden_state_digest(
             h.u32(mods.tribute.get(resource));
         }
         h.u32(mods.attrition_bonus);
+        for unit in UnitType::ALL {
+            h.u8(mods.tier(unit));
+        }
     }
     // Matches won and lost are in the snapshot's player list.
 
@@ -299,7 +327,13 @@ pub fn generate_snapshot(
         Option<&Workplace>,
         Option<&Fisher>,
         Option<&Inside>,
-        (Option<&Explorer>, Option<&Combatant>, Option<&Assimilating>),
+        (
+            Option<&Explorer>,
+            Option<&Combatant>,
+            Option<&Assimilating>,
+            Option<&Tower>,
+            Option<&Trader>,
+        ),
     )>,
     hidden: Query<HiddenState>,
     fights: Query<FightState>,
@@ -346,7 +380,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating),
+        (explorer, combatant, assimilating, tower, trader),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -409,14 +443,32 @@ pub fn generate_snapshot(
             }),
             inside: inside.map(|inside| inside.0),
             exploring: explorer.is_some_and(|explorer| explorer.exploring),
-            combat: combatant.and_then(|c| {
-                c.target.map(|target| CombatState {
-                    target,
-                    strikes: c.strikes,
-                    in_range: c.in_range,
+            combat: combatant
+                .and_then(|c| {
+                    c.target.map(|target| CombatState {
+                        target,
+                        strikes: c.strikes,
+                        in_range: c.in_range,
+                    })
+                })
+                // A castle shoots only what is in its reach.
+                .or_else(|| {
+                    tower.and_then(|t| {
+                        t.target.map(|target| CombatState {
+                            target,
+                            strikes: t.strikes,
+                            in_range: true,
+                        })
+                    })
+                }),
+            assimilating: assimilating.map(|a| a.ticks_left),
+            trade: trader.and_then(|trader| {
+                Some(TradeState {
+                    home: trader.home?,
+                    away: trader.away?,
+                    heading_away: trader.heading_away,
                 })
             }),
-            assimilating: assimilating.map(|a| a.ticks_left),
         };
 
         snapshot.entities.push(entity_snapshot);

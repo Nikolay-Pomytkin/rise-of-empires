@@ -73,6 +73,65 @@ pub struct BuildingDef {
     /// before they can lay one; `None` if it is there from the start.
     #[serde(default)]
     pub unlocked_by: Option<String>,
+    /// Arrows it shoots at enemy units in reach once finished (a castle).
+    #[serde(default)]
+    pub attack: Option<BuildingAttack>,
+    /// Soldiers it can hold inside (a castle's garrison).
+    #[serde(default)]
+    pub garrison: Option<GarrisonDef>,
+    /// Tiles its city's border reaches further while it stands finished.
+    /// Several in one city don't add up: the largest counts.
+    #[serde(default)]
+    pub border_push: u32,
+    /// Caravans trade here (a market, a town center): they walk between two
+    /// of their owner's trade posts in different cities, and are paid in
+    /// gold at each end (see [`crate::trade`]).
+    #[serde(default)]
+    pub trade_post: bool,
+}
+
+/// A building that shoots: volleys of arrows at the nearest enemy unit in
+/// reach.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BuildingAttack {
+    /// Each arrow's attack, before the target's armour (as a unit's).
+    pub attack: u32,
+    /// Reach, in tiles from the edge of its footprint.
+    pub range: f32,
+    /// Ticks between volleys.
+    pub cooldown_ticks: u32,
+    /// Arrows in each volley with nobody inside.
+    pub arrows: u32,
+    /// More arrows for every soldier garrisoned inside.
+    #[serde(default)]
+    pub per_soldier: u32,
+    /// The most arrows a volley can have.
+    pub max_arrows: u32,
+}
+
+impl BuildingAttack {
+    /// Arrows in a volley with `soldiers` garrisoned inside.
+    pub fn volley(&self, soldiers: u32) -> u32 {
+        self.arrows
+            .saturating_add(self.per_soldier.saturating_mul(soldiers))
+            .min(self.max_arrows)
+    }
+}
+
+/// Units a building can hold inside: they go in out of sight, and come out
+/// when let out or when the building falls or is taken.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GarrisonDef {
+    /// How many at once.
+    pub capacity: u32,
+    /// Which unit types it admits.
+    pub units: Vec<UnitType>,
+}
+
+impl GarrisonDef {
+    pub fn admits(&self, unit: UnitType) -> bool {
+        self.units.contains(&unit)
+    }
 }
 
 /// The build menu's sections.

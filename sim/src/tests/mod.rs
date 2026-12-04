@@ -1,15 +1,19 @@
 //! Tests module
 
 mod ai;
+mod castle;
 mod combat;
 mod command_ordering;
 mod determinism;
 mod economy;
 mod idle;
 mod naval;
+mod oil;
 mod roads;
 mod runtime_flow;
 mod scout;
+mod tiers;
+mod trade;
 mod wonders;
 
 use crate::*;

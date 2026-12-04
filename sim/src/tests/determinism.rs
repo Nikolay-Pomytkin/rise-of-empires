@@ -168,13 +168,14 @@ fn test_snapshot_hash_consistency() {
             exploring: false,
             combat: None,
             assimilating: None,
+            trade: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
             resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec![],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
@@ -208,7 +209,7 @@ fn test_snapshot_hash_different() {
             resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec![],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
@@ -298,6 +299,7 @@ fn full_snapshot() -> WorldSnapshot {
                 exploring: false,
                 combat: None,
                 assimilating: None,
+                trade: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -328,6 +330,7 @@ fn full_snapshot() -> WorldSnapshot {
                 exploring: false,
                 combat: None,
                 assimilating: None,
+                trade: None,
             },
         ],
         players: vec![PlayerSnapshot {
@@ -335,7 +338,7 @@ fn full_snapshot() -> WorldSnapshot {
             resources: ResourceBundle::new(200, 200, 0),
             population: 1,
             population_cap: 5,
-            current_age: AgeId::new("dark_age"),
+            current_age: AgeId::new("ancient_age"),
             researched_techs: vec!["irrigation".to_string()],
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,
@@ -352,7 +355,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 29] = [
+    let edits: [(&str, Edit); 30] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -415,7 +418,7 @@ fn hash_covers_every_snapshot_field() {
         }),
         ("population cap", |s| s.players[0].population_cap += 5),
         ("age", |s| {
-            s.players[0].current_age = AgeId::new("feudal_age")
+            s.players[0].current_age = AgeId::new("classical_age")
         }),
         ("techs", |s| s.players[0].researched_techs.clear()),
         ("hidden sim state", |s| s.sim_digest ^= 1),
@@ -427,6 +430,13 @@ fn hash_covers_every_snapshot_field() {
             })
         }),
         ("assimilating", |s| s.entities[1].assimilating = Some(5)),
+        ("trade route", |s| {
+            s.entities[0].trade = Some(TradeState {
+                home: EntityId(2),
+                away: EntityId(9),
+                heading_away: true,
+            })
+        }),
         ("defeated", |s| s.players[0].status = PlayerStatus::Defeated),
         ("capital", |s| s.players[0].capital = Some(EntityId(2))),
         ("land share", |s| s.players[0].land_share = 1),

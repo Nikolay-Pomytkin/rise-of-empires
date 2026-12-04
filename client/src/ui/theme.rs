@@ -40,6 +40,8 @@ pub mod palette {
     pub const STONE: Color32 = Color32::from_rgb(168, 172, 182);
     pub const GOLD_COIN: Color32 = Color32::from_rgb(242, 196, 64);
     pub const KNOWLEDGE: Color32 = Color32::from_rgb(150, 178, 236);
+    /// Crude oil: near black, with a green-blue sheen.
+    pub const OIL: Color32 = Color32::from_rgb(38, 44, 46);
 }
 
 use palette::*;
@@ -839,6 +841,24 @@ fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceTyp
                 painter.line_segment([p(-6.0, y - 0.6), p(-1.5, y + 0.6)], ink);
                 painter.line_segment([p(1.5, y + 0.6), p(6.0, y - 0.6)], ink);
             }
+        }
+        shared::ResourceType::Oil => {
+            // A drop of crude: a round belly and a point, with a sheen.
+            let p = |x: f32, y: f32| c + vec2(x, y);
+            let rim = Color32::from_rgb(12, 14, 16);
+            let belly = p(0.0, 2.5);
+            painter.add(Shape::convex_polygon(
+                vec![p(0.0, -8.0), p(4.6, 0.0), p(-4.6, 0.0)],
+                palette::OIL,
+                Stroke::NONE,
+            ));
+            painter.circle(belly, 5.4, palette::OIL, Stroke::new(0.9_f32, rim));
+            painter.line_segment([p(0.0, -8.0), p(4.6, 0.0)], Stroke::new(0.9_f32, rim));
+            painter.line_segment([p(0.0, -8.0), p(-4.6, 0.0)], Stroke::new(0.9_f32, rim));
+            // The sheen: a curve of blue-green light, and a highlight.
+            let sheen = Stroke::new(1.1_f32, Color32::from_rgb(70, 140, 150));
+            painter.line_segment([p(-3.2, 3.4), p(-2.0, 5.4)], sheen);
+            painter.circle_filled(p(-2.2, 0.4), 1.1, Color32::from_rgb(190, 220, 225));
         }
     }
 }

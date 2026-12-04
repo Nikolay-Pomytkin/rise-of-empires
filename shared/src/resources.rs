@@ -1,17 +1,17 @@
 //! Resource types and bundles
 //!
-//! Resources are the core economy types: food, wood, stone, gold and
-//! knowledge.
+//! Resources are the core economy types: food, wood, stone, gold,
+//! knowledge and oil.
 
 use serde::{Deserialize, Serialize};
 
 /// The resource types in the game. Farms produce food, lumber camps wood,
-/// mines stone, fishing boats food and gold, and scholars at a university
-/// knowledge.
+/// mines stone, fishing boats food and gold, caravans gold, scholars at a
+/// university knowledge, and oil wells (from the Industrial Age) oil.
 ///
 /// As a map node (`EntityType::ResourceNode`), `Wood` is a tree, `Stone` a
-/// mountain peak and `Food` a fish site in the water. There are no gold or
-/// knowledge nodes.
+/// mountain peak, `Food` a fish site in the water and `Oil` a seep, which
+/// an oil well stands beside. There are no gold or knowledge nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ResourceType {
     Food,
@@ -19,16 +19,18 @@ pub enum ResourceType {
     Stone,
     Gold,
     Knowledge,
+    Oil,
 }
 
 impl ResourceType {
     /// All resource types for iteration
-    pub const ALL: [ResourceType; 5] = [
+    pub const ALL: [ResourceType; 6] = [
         ResourceType::Food,
         ResourceType::Wood,
         ResourceType::Stone,
         ResourceType::Gold,
         ResourceType::Knowledge,
+        ResourceType::Oil,
     ];
 
     /// Side of one of its nodes' square footprint, in tiles: a tree or a
@@ -36,6 +38,7 @@ impl ResourceType {
     pub fn footprint(self) -> u32 {
         match self {
             ResourceType::Stone => 3,
+            ResourceType::Oil => 2,
             _ => 1,
         }
     }
@@ -46,6 +49,7 @@ impl ResourceType {
     pub fn solid_half(self) -> f32 {
         match self {
             ResourceType::Stone => 1.3,
+            ResourceType::Oil => 0.6,
             ResourceType::Wood => 0.3,
             _ => 0.0,
         }
@@ -59,6 +63,7 @@ impl ResourceType {
             ResourceType::Stone => "stone",
             ResourceType::Gold => "gold",
             ResourceType::Knowledge => "knowledge",
+            ResourceType::Oil => "oil",
         }
     }
 }
@@ -76,6 +81,8 @@ pub struct ResourceBundle {
     pub gold: u32,
     #[serde(default)]
     pub knowledge: u32,
+    #[serde(default)]
+    pub oil: u32,
 }
 
 impl ResourceBundle {
@@ -85,6 +92,7 @@ impl ResourceBundle {
         stone: 0,
         gold: 0,
         knowledge: 0,
+        oil: 0,
     };
 
     /// Food, wood and stone, with no gold or knowledge.
@@ -105,6 +113,7 @@ impl ResourceBundle {
             stone: amount,
             gold: amount,
             knowledge: amount,
+            oil: amount,
         }
     }
 
@@ -118,6 +127,11 @@ impl ResourceBundle {
         Self { knowledge, ..self }
     }
 
+    /// This bundle with `oil` oil.
+    pub fn with_oil(self, oil: u32) -> Self {
+        Self { oil, ..self }
+    }
+
     /// Get the amount of a specific resource type
     pub fn get(&self, resource_type: ResourceType) -> u32 {
         match resource_type {
@@ -126,6 +140,7 @@ impl ResourceBundle {
             ResourceType::Stone => self.stone,
             ResourceType::Gold => self.gold,
             ResourceType::Knowledge => self.knowledge,
+            ResourceType::Oil => self.oil,
         }
     }
 
@@ -137,6 +152,7 @@ impl ResourceBundle {
             ResourceType::Stone => self.stone = amount,
             ResourceType::Gold => self.gold = amount,
             ResourceType::Knowledge => self.knowledge = amount,
+            ResourceType::Oil => self.oil = amount,
         }
     }
 

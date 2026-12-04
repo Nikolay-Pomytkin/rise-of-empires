@@ -56,4 +56,8 @@ pub enum Effect {
     /// The building sends out a `unit` of its owner's every `every_seconds`
     /// while they have room under their population cap. Buildings only.
     FreeUnit { unit: UnitType, every_seconds: u32 },
+    /// Every `unit` its researcher has, and every one they train from then
+    /// on, is of `tier` (`units.roe`): a new name and new numbers, and in
+    /// time a new look. Technologies only.
+    UnitUpgrade { unit: UnitType, tier: u8 },
 }

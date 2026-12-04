@@ -5,6 +5,20 @@ window (part of A0), units and wonders loaded on demand (A1.1), terrain,
 trees and peaks loaded by the map's climates (A1.3), and rival cultures loaded
 as they come near explored ground (A1.4; biomes still load with the map).
 
+Part B's framework is built, in a changed shape (December 2026): Rise of
+Nations' eight ages (Ancient, Classical | Medieval, Gunpowder |
+Enlightenment, Industrial | Modern, Information) in four eras of two, so
+antiquity opens and today's art is the Middle Ages' look; an advance needs two
+of the age before's Library techs; storage per age; Library lines to VIII and
+the city buildings' to IV; unit tiers per era that promote the units a player
+has; oil (a sixth resource, from the Industrial Age) instead of coal; the
+Castle, the Market with caravans, and roads per era; opponents that climb every
+age. Era art lookups fall back to today's art, and an era's art loads only while
+it is in play. What remains of Part B is the art for the other three eras (B5)
+and new wonders for the later ages. The sections below are the plan as first
+written (three eras, seven ages); README.md and AGENTS.md describe what was
+built.
+
 Two pieces of work that depend on each other. The ages are grouped into three
 eras, each with its own look for buildings, units, citizens and roads, as Rise
 of Nations does. That roughly triples the art, and the web build can't absorb

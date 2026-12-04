@@ -118,11 +118,11 @@ fn a_wonder_waits_for_its_age_and_each_player_lays_one() {
     let lay = |runtime: &mut SimRuntime, at: (i32, i32)| {
         order(runtime, ME, build(&layout.citizens[..1], GARDENS, at));
     };
-    // In the Dark Age: nothing.
+    // In the Ancient Age: nothing.
     lay(&mut runtime, site);
     assert!(all_of(&runtime, GARDENS).is_empty());
 
-    reach_age(&mut runtime, ME, "feudal_age");
+    reach_age(&mut runtime, ME, "classical_age");
     let before = stock(&runtime, ME);
     // Two in one tick: only the first is laid, and paid for.
     let tick = runtime.current_tick();
@@ -154,7 +154,7 @@ fn a_wonder_waits_for_its_age_and_each_player_lays_one() {
 fn the_first_to_finish_keeps_it_and_the_others_lose_their_foundations() {
     let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
     for player in [ME, RIVAL] {
-        reach_age(&mut runtime, player, "feudal_age");
+        reach_age(&mut runtime, player, "classical_age");
         give(&mut runtime, player, 2000);
     }
     let mine = city_site(&runtime, &bases[0], COLOSSUS);

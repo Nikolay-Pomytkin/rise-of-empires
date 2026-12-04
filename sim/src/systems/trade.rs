@@ -1,0 +1,344 @@
+//! Trade: caravans carrying goods between their owner's cities, for gold.
+//!
+//! A caravan ([`Trader`]) walks between two of its owner's finished trade
+//! posts (`trade_post` in buildings.roe: a market or a town center) that
+//! stand in different cities, and is paid [`shared::gold_per_trip`] at each,
+//! through `PlayerState::gather`, so storage caps it. [`trade_system`] runs
+//! right after `work_system`, every caravan in id order:
+//!
+//! - a new caravan waiting at the market that trained it sets out for its
+//!   owner's farthest trade post in another city, once there is one;
+//! - an end of a route that is lost (gone, taken, unfinished, or no longer
+//!   in a city of its owner's), or both ends in one city, is replaced by the
+//!   trade post nearest the other end in another city; with none, the
+//!   caravan stops trading;
+//! - one that arrives is paid and turns for the other end; one that stopped
+//!   short (it couldn't get there) gives up;
+//! - and what each trading caravan brings in a minute is added to its
+//!   owner's income, which `work_system` has just counted.
+
+use std::collections::BTreeMap;
+
+use bevy_ecs::prelude::*;
+use shared::{
+    gold_per_minute, gold_per_trip, route_tiles, BuildingType, EntityId, PlayerId, ResourceBundle,
+    Territory, TRADE_REACH,
+};
+
+use crate::components::*;
+use crate::data::GameData;
+use crate::systems::{build_spot, TerritoryMap};
+use crate::world::SimWorld;
+
+/// A finished trade post in a city of its owner's, as trade sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Post {
+    pub id: EntityId,
+    pub owner: PlayerId,
+    pub x: f32,
+    pub z: f32,
+    pub footprint: u32,
+    /// The town center whose city it stands in.
+    pub city: u64,
+}
+
+impl Post {
+    pub fn at(&self) -> (f32, f32) {
+        (self.x, self.z)
+    }
+
+    /// How far `at` is from the edge of its square footprint, in tiles.
+    fn edge_distance(&self, at: (f32, f32)) -> f32 {
+        let half = self.footprint as f32 / 2.0;
+        let dx = ((at.0 - self.x).abs() - half).max(0.0);
+        let dz = ((at.1 - self.z).abs() - half).max(0.0);
+        (dx * dx + dz * dz).sqrt()
+    }
+
+    /// Where a caravan at `from` makes for to reach it: the nearest point
+    /// of the building (pathfinding moves it to the nearest free spot
+    /// beside it).
+    pub fn approach(&self, from: (f32, f32)) -> (f32, f32) {
+        build_spot(self.at(), self.footprint, from)
+    }
+}
+
+/// A move order to `(x, z)`.
+fn toward((x, z): (f32, f32)) -> MoveTarget {
+    MoveTarget::new(x, z)
+}
+
+/// Every finished trade post among `buildings` (id, owner, position, type)
+/// that stands in a city of its owner's, in id order.
+pub(crate) fn trade_posts(
+    game_data: &GameData,
+    territory: &Territory,
+    buildings: impl Iterator<Item = (EntityId, PlayerId, (f32, f32), BuildingType)>,
+) -> Vec<Post> {
+    let mut posts: Vec<Post> = buildings
+        .filter_map(|(id, owner, (x, z), building_type)| {
+            let def = game_data.building_defs.for_type(building_type)?;
+            if !def.trade_post {
+                return None;
+            }
+            let city = territory.city_at(owner, x, z)?.id;
+            Some(Post {
+                id,
+                owner,
+                x,
+                z,
+                footprint: def.footprint,
+                city,
+            })
+        })
+        .collect();
+    posts.sort_by_key(|post| post.id);
+    posts
+}
+
+/// How long the route between two trade posts is, in tiles.
+pub(crate) fn route_tiles_of(a: &Post, b: &Post) -> u32 {
+    route_tiles(a.at(), b.at())
+}
+
+/// `owner`'s trade posts in a city other than `city`.
+fn elsewhere(posts: &[Post], owner: PlayerId, city: u64) -> impl Iterator<Item = &Post> {
+    posts
+        .iter()
+        .filter(move |post| post.owner == owner && post.city != city)
+}
+
+/// The trade post of `from`'s owner farthest from it in another city (the
+/// lower id on a tie): where a new caravan goes first.
+pub(crate) fn farthest_other<'a>(posts: &'a [Post], from: &Post) -> Option<&'a Post> {
+    elsewhere(posts, from.owner, from.city)
+        .map(|post| (route_tiles(from.at(), post.at()), post))
+        // Longest first; of equals, the lower id.
+        .max_by(|a, b| a.0.cmp(&b.0).then(b.1.id.cmp(&a.1.id)))
+        .map(|(_, post)| post)
+}
+
+/// The trade post of `owner`'s nearest `at` in a city other than `city`
+/// (the lower id on a tie).
+pub(crate) fn nearest_other(
+    posts: &[Post],
+    owner: PlayerId,
+    city: u64,
+    at: (f32, f32),
+) -> Option<&Post> {
+    elsewhere(posts, owner, city).min_by_key(|post| (route_tiles(at, post.at()), post.id))
+}
+
+/// Pay caravans that arrived, send new ones off, mend routes that lost an
+/// end, and count trade in each player's income. See the module docs.
+#[allow(clippy::type_complexity)]
+pub fn trade_system(
+    mut commands: Commands,
+    mut sim_world: ResMut<SimWorld>,
+    game_data: Res<GameData>,
+    territory: Res<TerritoryMap>,
+    buildings: Query<(&SimEntity, &Owner, &SimPosition, &Building), Without<UnderConstruction>>,
+    mut caravans: Query<(
+        Entity,
+        &SimEntity,
+        &Owner,
+        &SimPosition,
+        &Unit,
+        &mut Trader,
+        Has<MoveTarget>,
+    )>,
+) {
+    if caravans.is_empty() {
+        return;
+    }
+    let posts = trade_posts(
+        &game_data,
+        &territory.0,
+        buildings.iter().map(|(sim, owner, pos, building)| {
+            (
+                sim.id,
+                owner.player_id,
+                (pos.x, pos.z),
+                building.building_type,
+            )
+        }),
+    );
+    let mut order: Vec<(EntityId, Entity)> = caravans
+        .iter()
+        .map(|(entity, sim, ..)| (sim.id, entity))
+        .collect();
+    order.sort_by_key(|(id, _)| *id);
+
+    // Gold a minute from trade, by player.
+    let mut income: BTreeMap<u8, u32> = BTreeMap::new();
+    for (_, entity) in order {
+        let Ok((_, _, owner, pos, unit, mut trader, moving)) = caravans.get_mut(entity) else {
+            continue;
+        };
+        if trader.home.is_none() && trader.away.is_none() {
+            continue; // not trading
+        }
+        let player = owner.player_id;
+        let at = (pos.x, pos.z);
+        let find = |id: Option<EntityId>| {
+            id.and_then(|id| {
+                posts
+                    .iter()
+                    .find(|post| post.id == id && post.owner == player)
+            })
+        };
+        let mut home = find(trader.home);
+        let mut away = find(trader.away);
+        // Whether it was given somewhere new to go this tick.
+        let mut retargeted = false;
+
+        if trader.away.is_none() {
+            // Waiting at the market that trained it.
+            let Some(market) = home else {
+                trader.stop();
+                continue;
+            };
+            let Some(far) = farthest_other(&posts, market) else {
+                continue; // no other city yet
+            };
+            *trader = Trader {
+                home: Some(market.id),
+                away: Some(far.id),
+                heading_away: true,
+                route_tiles: route_tiles(market.at(), far.at()),
+            };
+            away = Some(far);
+            commands.entity(entity).insert(toward(far.approach(at)));
+            retargeted = true;
+        }
+
+        // An end lost, or both in one city: the post nearest the other end
+        // in another city takes its place.
+        let one_city = matches!((home, away), (Some(h), Some(a)) if h.city == a.city);
+        if home.is_none() || away.is_none() || one_city {
+            let (kept_home, survivor) = match (home, away) {
+                (Some(home), _) => (true, home),
+                (None, Some(away)) => (false, away),
+                (None, None) => {
+                    trader.stop();
+                    commands.entity(entity).remove::<(MoveTarget, Path)>();
+                    continue;
+                }
+            };
+            let Some(other) = nearest_other(&posts, player, survivor.city, survivor.at()) else {
+                trader.stop();
+                commands.entity(entity).remove::<(MoveTarget, Path)>();
+                continue;
+            };
+            if kept_home {
+                away = Some(other);
+                trader.away = Some(other.id);
+            } else {
+                home = Some(other);
+                trader.home = Some(other.id);
+            }
+            trader.route_tiles = route_tiles(survivor.at(), other.at());
+            // It was on its way to the end that was replaced.
+            if trader.heading_away == kept_home {
+                commands.entity(entity).insert(toward(other.approach(at)));
+                retargeted = true;
+            }
+        }
+        let (Some(home), Some(away)) = (home, away) else {
+            continue;
+        };
+
+        let destination = if trader.heading_away { away } else { home };
+        if destination.edge_distance(at) <= TRADE_REACH {
+            // Arrived: paid, and back to the other end.
+            let mut paid = ResourceBundle::ZERO;
+            paid.gold = gold_per_trip(trader.route_tiles);
+            if paid.gold > 0 {
+                if let Some(state) = sim_world.get_player_mut(player) {
+                    state.gather(&paid);
+                }
+            }
+            trader.heading_away = !trader.heading_away;
+            let next = if trader.heading_away { away } else { home };
+            commands.entity(entity).insert(toward(next.approach(at)));
+        } else if !moving && !retargeted {
+            // It stopped short: it can't get there.
+            trader.stop();
+            continue;
+        }
+
+        let speed_centi = (unit.move_speed * 100.0).round().max(0.0) as u32;
+        *income.entry(player.0).or_default() += gold_per_minute(trader.route_tiles, speed_centi);
+    }
+
+    for (player, gold) in income {
+        if let Some(state) = sim_world.players.get_mut(&player) {
+            state.income.gold = state.income.gold.saturating_add(gold);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::Claim;
+
+    const ME: PlayerId = PlayerId(1);
+
+    fn post(id: u64, x: f32, z: f32, city: u64) -> Post {
+        Post {
+            id: EntityId(id),
+            owner: ME,
+            x,
+            z,
+            footprint: 3,
+            city,
+        }
+    }
+
+    #[test]
+    fn only_finished_trade_posts_in_a_city_count() {
+        let data = GameData::default();
+        let territory = Territory::compute(
+            80,
+            &[Claim::new(1, ME, 0.0, 0.0), Claim::new(2, ME, 30.0, 0.0)],
+        );
+        let posts = trade_posts(
+            &data,
+            &territory,
+            [
+                (EntityId(2), ME, (30.0, 0.0), BuildingType::TownCenter),
+                (EntityId(1), ME, (0.0, 0.0), BuildingType::TownCenter),
+                (EntityId(5), ME, (5.0, 5.0), BuildingType::Market),
+                // Not a trade post.
+                (EntityId(6), ME, (-5.0, 5.0), BuildingType::Library),
+                // On its land, but outside every city.
+                (EntityId(7), ME, (15.0, 12.0), BuildingType::Market),
+            ]
+            .into_iter(),
+        );
+        let found: Vec<(u64, u64)> = posts.iter().map(|p| (p.id.0, p.city)).collect();
+        assert_eq!(found, vec![(1, 1), (2, 2), (5, 1)]);
+    }
+
+    #[test]
+    fn a_new_caravan_goes_to_the_farthest_city_and_a_lost_end_to_the_nearest() {
+        let market = post(5, 0.0, 0.0, 1);
+        let posts = [
+            post(1, 2.0, 0.0, 1),
+            post(2, 20.0, 0.0, 2),
+            post(3, -40.0, 0.0, 3),
+            post(4, 0.0, 40.0, 4),
+            market,
+        ];
+        // The farthest: 40 tiles either way, so the lower id.
+        assert_eq!(farthest_other(&posts, &market).map(|p| p.id.0), Some(3));
+        // Its own city's town center doesn't count.
+        assert_eq!(
+            nearest_other(&posts, ME, 1, market.at()).map(|p| p.id.0),
+            Some(2)
+        );
+        let alone = [market, post(1, 2.0, 0.0, 1)];
+        assert!(farthest_other(&alone, &market).is_none());
+    }
+}

@@ -25,6 +25,10 @@ use crate::settings::Settings;
 
 /// How long a notice stays up, in seconds.
 const NOTICE_SECONDS: f32 = 8.0;
+/// The strip of notices, in logical pixels.
+const NEWS_WIDTH: f32 = 640.0;
+/// A notice's text size.
+const NEWS_TEXT: f32 = 14.0;
 /// The least time between two "under attack" notices, in seconds.
 const ALARM_EVERY: f32 = 20.0;
 /// Notices shown at once; older ones make way.
@@ -113,6 +117,46 @@ fn wonder_news(
     news
 }
 
+/// Players reaching a new age between two looks (each player's age id):
+/// notices for `me`, louder for a new era. Ages and eras are named by
+/// `age` (its name, and its era's name if it is the first of one) and
+/// empires by `name`.
+fn age_news(
+    before: &BTreeMap<PlayerId, String>,
+    now: &BTreeMap<PlayerId, String>,
+    me: PlayerId,
+    age: impl Fn(&str) -> Option<(String, Option<String>)>,
+    name: impl Fn(PlayerId) -> String,
+) -> Vec<(String, Tone)> {
+    let mut news = Vec::new();
+    for (player, id) in now {
+        if before.get(player).is_none_or(|was| was == id) {
+            continue;
+        }
+        let Some((age, era)) = age(id) else {
+            continue;
+        };
+        let text = match (player == &me, era) {
+            (true, Some(era)) => format!("A new era: you have entered the {era} with the {age}!"),
+            (true, None) => format!("You have reached the {age}."),
+            (false, Some(era)) => format!(
+                "{} has entered the {era} with the {age}.",
+                capitalised(&name(*player))
+            ),
+            (false, None) => format!("{} has reached the {age}.", capitalised(&name(*player))),
+        };
+        news.push((
+            text,
+            if player == &me {
+                Tone::Good
+            } else {
+                Tone::Plain
+            },
+        ));
+    }
+    news
+}
+
 /// Good news, bad news, or neither: the notice's colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
@@ -150,6 +194,8 @@ pub struct BattleNews {
     /// Every wonder, finished or going up, as last seen.
     wonders: BTreeMap<EntityId, WonderSeen>,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
+    /// Every player's age, as last seen.
+    ages: BTreeMap<PlayerId, String>,
     /// Seconds until another "under attack" notice may show.
     alarm_in: f32,
     /// The end of the match, once the local player has won or lost.
@@ -290,6 +336,32 @@ pub fn watch_the_war(
     }
     news.wonders = wonders;
 
+    // Players going up the ages.
+    let ages: BTreeMap<PlayerId, String> = snapshot
+        .players
+        .iter()
+        .map(|p| (p.id, p.current_age.0.clone()))
+        .collect();
+    if !first {
+        if let Some(info) = session.info.as_ref() {
+            let tree = info.tech_tree();
+            let named = |id: &str| {
+                let age = tree.get_age(id)?;
+                let new_era = tree
+                    .age_before(age)
+                    .is_some_and(|before| before.era != age.era);
+                let era = new_era
+                    .then(|| tree.era(age.era).map(|era| era.name.clone()))
+                    .flatten();
+                Some((age.name.clone(), era))
+            };
+            for (text, tone) in age_news(&news.ages, &ages, me, named, |p| roster.empire_name(p)) {
+                news.tell(text, tone.colour());
+            }
+        }
+    }
+    news.ages = ages;
+
     // Players knocked out, and the end of the match.
     for player in &snapshot.players {
         let before = news.statuses.insert(player.id, player.status);
@@ -339,7 +411,7 @@ pub fn watch_the_war(
     }
 }
 
-/// The notices, in a strip under the top of the screen.
+/// The notices, in a strip under the leader's medallion.
 pub fn ui_battle_news(mut contexts: EguiContexts, news: Res<BattleNews>) {
     if news.notices.is_empty() {
         return;
@@ -348,23 +420,41 @@ pub fn ui_battle_news(mut contexts: EguiContexts, news: Res<BattleNews>) {
         return;
     };
     egui::Area::new(egui::Id::new("battle_news"))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 100.0))
+        .anchor(
+            egui::Align2::CENTER_TOP,
+            egui::vec2(0.0, super::leader_medallion::BOTTOM + 10.0),
+        )
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
+            // Wide enough for a new era's notice on one line.
+            ui.set_width(NEWS_WIDTH);
             ui.vertical_centered(|ui| {
                 for notice in &news.notices {
                     // Fades over its last second.
                     let fade = notice.left.clamp(0.0, 1.0);
-                    theme::hud_frame()
-                        .multiply_with_opacity(fade)
-                        .show(ui, |ui| {
+                    let colour = notice.colour.gamma_multiply(fade);
+                    // As wide as its line, centred in the strip.
+                    let line = ui
+                        .painter()
+                        .layout_no_wrap(
+                            notice.text.clone(),
+                            egui::FontId::proportional(NEWS_TEXT),
+                            colour,
+                        )
+                        .size()
+                        .x;
+                    let frame = theme::hud_frame().multiply_with_opacity(fade);
+                    let width = (line + frame.total_margin().sum().x + 4.0).min(NEWS_WIDTH);
+                    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                        frame.show(ui, |ui| {
                             ui.label(
                                 egui::RichText::new(&notice.text)
-                                    .size(14.0)
-                                    .color(notice.colour.gamma_multiply(fade)),
+                                    .size(NEWS_TEXT)
+                                    .color(colour),
                             );
                         });
+                    });
                     ui.add_space(4.0);
                 }
             });
@@ -504,6 +594,40 @@ mod tests {
 
     const ME: PlayerId = PlayerId(1);
     const RIVAL: PlayerId = PlayerId(2);
+
+    #[test]
+    fn everyone_hears_of_a_new_age_and_louder_of_a_new_era() {
+        let ages = |mine: &str, theirs: &str| {
+            BTreeMap::from([(ME, mine.to_owned()), (RIVAL, theirs.to_owned())])
+        };
+        let named = |id: &str| match id {
+            "classical" => Some(("Classical Age".to_owned(), None)),
+            "medieval" => Some(("Medieval Age".to_owned(), Some("Middle Ages".to_owned()))),
+            _ => None,
+        };
+        let name = |_| "the Franks".to_owned();
+        let news = age_news(
+            &ages("ancient", "classical"),
+            &ages("classical", "medieval"),
+            ME,
+            named,
+            name,
+        );
+        assert_eq!(
+            news,
+            [
+                ("You have reached the Classical Age.".to_owned(), Tone::Good),
+                (
+                    "The Franks has entered the Middle Ages with the Medieval Age.".to_owned(),
+                    Tone::Plain
+                ),
+            ]
+        );
+        // Nothing changed, or a player not seen before: nothing to tell.
+        let same = ages("classical", "medieval");
+        assert!(age_news(&same, &same, ME, named, name).is_empty());
+        assert!(age_news(&BTreeMap::new(), &same, ME, named, name).is_empty());
+    }
 
     fn seen(kind: BuildingType, owner: PlayerId, finished: bool) -> WonderSeen {
         WonderSeen {

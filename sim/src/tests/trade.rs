@@ -1,0 +1,389 @@
+//! The market and caravans: trade routes between a player's cities.
+
+use super::combat::{entity, order, until, RIVAL};
+use super::economy::{finish_at_nearest_site, me, set_stock, snapshot, step, ME};
+use super::{spawn_finished, spawn_site, spawn_unit_at};
+use crate::components::{Owner, Trader};
+use crate::*;
+use shared::*;
+
+/// An open map (all land), player 1 rich, and a finished market in the
+/// capital.
+fn trading_runtime() -> (SimRuntime, SkirmishLayout, EntityId) {
+    let mut runtime = SimRuntime::init_with_map(20, 77, MapKind::Open);
+    let layout = runtime.bootstrap_skirmish();
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::splat(5000);
+    runtime.capture_snapshot();
+    let (_, market) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Market);
+    (runtime, layout, market)
+}
+
+/// Land near `(x, z)` with room for a building `size` tiles across and a
+/// margin round it: no water, resource node or building.
+fn clear_spot(runtime: &SimRuntime, (x, z): (f32, f32), size: u32) -> (f32, f32) {
+    let reach = size as f32 / 2.0 + 2.0;
+    let things: Vec<(f32, f32)> = snapshot(runtime)
+        .entities
+        .iter()
+        .filter(|e| !matches!(e.entity_type, EntityType::Unit(_)))
+        .map(|e| (e.position[0], e.position[2]))
+        .collect();
+    for ring in 0i32..20 {
+        for dz in -ring..=ring {
+            for dx in -ring..=ring {
+                if dx.abs().max(dz.abs()) != ring {
+                    continue;
+                }
+                let (cx, cz) = ((x + dx as f32).round(), (z + dz as f32).round());
+                let land = (-3..=3).all(|tz| {
+                    (-3..=3).all(|tx| runtime.map().is_land(cx + tx as f32, cz + tz as f32))
+                });
+                let free = things.iter().all(|&(ox, oz)| {
+                    (ox - cx).abs() > reach + 1.0 || (oz - cz).abs() > reach + 1.0
+                });
+                if land && free {
+                    return (cx, cz);
+                }
+            }
+        }
+    }
+    panic!("no clear land near ({x}, {z})");
+}
+
+/// A finished town center of player 1's, about `dx` tiles east of the
+/// capital (west if negative): another city.
+fn city(runtime: &mut SimRuntime, layout: &SkirmishLayout, dx: f32) -> EntityId {
+    let town = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let (sx, sz) = layout.start;
+    let spot = clear_spot(runtime, (sx + dx, sz), town.footprint);
+    let id = spawn_finished(runtime, &town, ME, spot);
+    // Its borders, before anyone trades with it.
+    step(runtime, 1);
+    id
+}
+
+/// A caravan of player 1's at `post`, as if it had just been trained
+/// there: of its owner's trade posts, that one is the nearest.
+fn caravan_by(runtime: &mut SimRuntime, post: EntityId) -> EntityId {
+    let [x, _, z] = entity(runtime, post).expect("the post").position;
+    let id = spawn_unit_at(runtime, UnitType::Caravan, ME, (x, z));
+    runtime.capture_snapshot();
+    id
+}
+
+fn trade(caravans: &[EntityId], to: EntityId) -> GameCommand {
+    GameCommand::Trade {
+        caravans: caravans.to_vec(),
+        to,
+    }
+}
+
+fn route(runtime: &SimRuntime, id: EntityId) -> Option<TradeState> {
+    entity(runtime, id).and_then(|e| e.trade)
+}
+
+fn gold(runtime: &SimRuntime) -> u32 {
+    me(runtime).resources.gold
+}
+
+/// How long the route between two buildings is, in tiles.
+fn tiles_between(runtime: &SimRuntime, a: EntityId, b: EntityId) -> u32 {
+    let at = |id| {
+        let [x, _, z] = entity(runtime, id).expect("still there").position;
+        (x, z)
+    };
+    route_tiles(at(a), at(b))
+}
+
+/// Hand a building to player 2, as a capture would.
+fn give_away(runtime: &mut SimRuntime, id: EntityId) {
+    let world = runtime.world_mut();
+    let entity = world.resource::<SimWorld>().get_bevy_entity(id).unwrap();
+    world.get_mut::<Owner>(entity).unwrap().player_id = RIVAL;
+}
+
+/// The gold a caravan sent from the market to a city `dx` tiles away is
+/// paid on arriving there, and the route's length.
+fn first_pay(dx: f32) -> (u32, u32) {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, dx);
+    let caravan = caravan_by(&mut runtime, market);
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    let tiles = tiles_between(&runtime, route(&runtime, caravan).unwrap().home, far);
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    (gold(&runtime), tiles)
+}
+
+#[test]
+fn a_caravan_is_paid_at_each_end_of_its_route_and_counted_in_income() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 40.0);
+    let caravan = caravan_by(&mut runtime, market);
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    let state = route(&runtime, caravan).expect("trading");
+    // Off to the city it was sent to, from the post nearest it at home.
+    assert_eq!(state.away, far);
+    assert!(state.heading_away);
+    assert_eq!(state.home, market);
+    let tiles = tiles_between(&runtime, market, far);
+    let pay = gold_per_trip(tiles);
+    assert!(pay > 0, "{tiles} tiles pay nothing");
+    // The resource bar counts it.
+    let speed = runtime.unit_def(UnitType::Caravan).unwrap().speed;
+    assert_eq!(
+        me(&runtime).income.gold,
+        gold_per_minute(tiles, (speed * 100.0).round() as u32)
+    );
+    assert!(me(&runtime).income.gold > 0);
+
+    // Paid there…
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    assert_eq!(gold(&runtime), pay);
+    // …and paid again back home.
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| t.heading_away)
+    });
+    assert_eq!(gold(&runtime), 2 * pay);
+    assert_eq!(route(&runtime, caravan).unwrap().away, far);
+}
+
+#[test]
+fn a_longer_route_pays_more_a_trip() {
+    let (near_pay, near_tiles) = first_pay(26.0);
+    let (far_pay, far_tiles) = first_pay(55.0);
+    assert_eq!(near_pay, gold_per_trip(near_tiles));
+    assert_eq!(far_pay, gold_per_trip(far_tiles));
+    assert!(
+        far_pay > near_pay,
+        "{far_pay} for {far_tiles}, {near_pay} for {near_tiles}"
+    );
+}
+
+#[test]
+fn storage_caps_what_trade_brings_in() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 45.0);
+    let caravan = caravan_by(&mut runtime, market);
+    let limit = me(&runtime).storage.gold;
+    assert!(limit > 0);
+    set_stock(&mut runtime, ResourceType::Gold, limit - 1);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    assert_eq!(gold(&runtime), limit);
+}
+
+/// Queue a caravan at `market` and wait until it steps out.
+fn train_caravan(runtime: &mut SimRuntime, market: EntityId) -> EntityId {
+    let before: Vec<EntityId> = caravans(runtime);
+    order(
+        runtime,
+        ME,
+        GameCommand::QueueUnit {
+            building: market,
+            unit_type: UnitType::Caravan,
+        },
+    );
+    until(runtime, 20 * 30, |r| caravans(r).len() > before.len());
+    caravans(runtime)
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .unwrap()
+}
+
+fn caravans(runtime: &SimRuntime) -> Vec<EntityId> {
+    snapshot(runtime)
+        .entities
+        .iter()
+        .filter(|e| e.entity_type == EntityType::Unit(UnitType::Caravan) && e.owner == Some(ME))
+        .map(|e| e.id)
+        .collect()
+}
+
+#[test]
+fn a_new_caravan_sets_out_for_the_farthest_city() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let near = city(&mut runtime, &layout, 28.0);
+    let far = city(&mut runtime, &layout, -50.0);
+    assert!(tiles_between(&runtime, market, far) > tiles_between(&runtime, market, near));
+    let caravan = train_caravan(&mut runtime, market);
+    until(&mut runtime, 5, |r| route(r, caravan).is_some());
+    let state = route(&runtime, caravan).unwrap();
+    assert_eq!((state.home, state.away), (market, far));
+    assert!(state.heading_away);
+}
+
+#[test]
+fn with_one_city_a_new_caravan_waits_at_its_market_until_there_is_another() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let caravan = train_caravan(&mut runtime, market);
+    let start = entity(&runtime, caravan).unwrap().position;
+    step(&mut runtime, 40);
+    assert_eq!(route(&runtime, caravan), None);
+    assert_eq!(entity(&runtime, caravan).unwrap().position, start);
+    // A second city: it sets out for it.
+    let other = city(&mut runtime, &layout, 35.0);
+    until(&mut runtime, 5, |r| route(r, caravan).is_some());
+    assert_eq!(route(&runtime, caravan).unwrap().away, other);
+}
+
+#[test]
+fn trade_needs_an_own_finished_trade_post_in_another_city() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let caravan = caravan_by(&mut runtime, market);
+    // One city: nothing to trade with.
+    order(&mut runtime, ME, trade(&[caravan], layout.town_center));
+    assert_eq!(route(&runtime, caravan), None);
+    let far = city(&mut runtime, &layout, 40.0);
+    // Not a trade post.
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    order(&mut runtime, ME, trade(&[caravan], library));
+    assert_eq!(route(&runtime, caravan), None);
+    // A market still going up, in the far city.
+    let def = runtime.building_def(BuildingType::Market).unwrap().clone();
+    let [fx, _, fz] = entity(&runtime, far).unwrap().position;
+    let spot = clear_spot(&runtime, (fx, fz + 6.0), def.footprint);
+    let site = spawn_site(&mut runtime, &def, ME, spot);
+    order(&mut runtime, ME, trade(&[caravan], site));
+    assert_eq!(route(&runtime, caravan), None);
+    // A rival's town center.
+    let town = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let (sx, sz) = layout.start;
+    let spot = clear_spot(&runtime, (sx - 60.0, sz), town.footprint);
+    let theirs = spawn_finished(&mut runtime, &town, RIVAL, spot);
+    step(&mut runtime, 1);
+    order(&mut runtime, ME, trade(&[caravan], theirs));
+    assert_eq!(route(&runtime, caravan), None);
+    // Another unit than a caravan ignores it.
+    let citizen = layout.citizens[0];
+    order(&mut runtime, ME, trade(&[citizen], far));
+    assert_eq!(route(&runtime, citizen), None);
+    // Its own finished town center in another city: off it goes.
+    order(&mut runtime, ME, trade(&[caravan], far));
+    assert_eq!(route(&runtime, caravan).map(|t| t.away), Some(far));
+}
+
+#[test]
+fn any_other_order_ends_trading() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 40.0);
+    let caravan = caravan_by(&mut runtime, market);
+    let [x, _, z] = entity(&runtime, caravan).unwrap().position;
+    let orders = [
+        GameCommand::Move {
+            entities: vec![caravan],
+            target_x: x + 2.0,
+            target_z: z,
+        },
+        GameCommand::Stop {
+            entities: vec![caravan],
+        },
+        GameCommand::AttackMove {
+            entities: vec![caravan],
+            target_x: x,
+            target_z: z + 2.0,
+        },
+        GameCommand::Explore {
+            scouts: vec![caravan],
+        },
+        GameCommand::Work {
+            entities: vec![caravan],
+            building: market,
+        },
+    ];
+    for other in orders {
+        order(&mut runtime, ME, trade(&[caravan], far));
+        assert!(route(&runtime, caravan).is_some());
+        order(&mut runtime, ME, other.clone());
+        assert_eq!(route(&runtime, caravan), None, "{other:?}");
+        // And it doesn't set out again by itself.
+        step(&mut runtime, 5);
+        assert_eq!(route(&runtime, caravan), None, "{other:?}");
+    }
+}
+
+#[test]
+fn a_lost_end_is_replaced_by_the_nearest_city_or_the_caravan_stops() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let east = city(&mut runtime, &layout, 35.0);
+    let west = city(&mut runtime, &layout, -45.0);
+    let caravan = caravan_by(&mut runtime, market);
+    order(&mut runtime, ME, trade(&[caravan], east));
+    assert_eq!(route(&runtime, caravan).unwrap().home, market);
+
+    // The market is taken: the post nearest the east city in another city,
+    // the capital's town center, takes its place.
+    give_away(&mut runtime, market);
+    step(&mut runtime, 1);
+    let state = route(&runtime, caravan).unwrap();
+    assert_eq!((state.home, state.away), (layout.town_center, east));
+    // Then the capital: the west city.
+    give_away(&mut runtime, layout.town_center);
+    step(&mut runtime, 1);
+    let state = route(&runtime, caravan).unwrap();
+    assert_eq!((state.home, state.away), (west, east));
+    let tiles = tiles_between(&runtime, west, east);
+    let world = runtime.world_mut();
+    let mut traders = world.query::<&Trader>();
+    let route_tiles = traders
+        .iter(world)
+        .find(|t| t.home == Some(west))
+        .map(|t| t.route_tiles);
+    assert_eq!(route_tiles, Some(tiles));
+    // And the west city: nowhere left to trade with.
+    give_away(&mut runtime, west);
+    step(&mut runtime, 1);
+    assert_eq!(route(&runtime, caravan), None);
+    // For good: it doesn't set out again by itself.
+    step(&mut runtime, 10);
+    assert_eq!(route(&runtime, caravan), None);
+}
+
+#[test]
+fn a_medium_opponent_with_no_sea_trades_for_gold() {
+    // Open land: no fish, so caravans are its only gold. Against a player
+    // who does nothing, within forty minutes it has a second city (its own,
+    // or one it took), a market and caravans on the road.
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let ai = PlayerId(2);
+    for _ in 0..40 {
+        step(&mut runtime, 1200);
+        let snapshot = snapshot(&runtime);
+        let trading = snapshot
+            .entities
+            .iter()
+            .any(|e| e.owner == Some(ai) && e.trade.is_some());
+        let income = snapshot
+            .players
+            .iter()
+            .find(|p| p.id == ai)
+            .unwrap()
+            .income
+            .gold;
+        if trading && income > 0 {
+            return;
+        }
+    }
+    panic!("no trade in forty minutes");
+}

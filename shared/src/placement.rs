@@ -16,20 +16,23 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 20] = [
+    pub const ALL: [BuildingType; 23] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
         BuildingType::Mine,
+        BuildingType::OilWell,
         BuildingType::Granary,
         BuildingType::LumberMill,
         BuildingType::Smelter,
+        BuildingType::Market,
         BuildingType::Barracks,
         BuildingType::Library,
         BuildingType::Dockyard,
         BuildingType::University,
         BuildingType::Stable,
         BuildingType::SiegeFactory,
+        BuildingType::Castle,
         BuildingType::HangingGardens,
         BuildingType::GreatLibrary,
         BuildingType::Colossus,
@@ -55,6 +58,9 @@ impl BuildingType {
             BuildingType::University => "universities",
             BuildingType::Stable => "stables",
             BuildingType::SiegeFactory => "siege factories",
+            BuildingType::OilWell => "oil wells",
+            BuildingType::Castle => "castles",
+            BuildingType::Market => "markets",
             // One of each in the world; never counted in the plural.
             BuildingType::HangingGardens => "the Hanging Gardens",
             BuildingType::GreatLibrary => "the Great Library",
@@ -82,6 +88,9 @@ impl BuildingType {
             BuildingType::University => "university",
             BuildingType::Stable => "stable",
             BuildingType::SiegeFactory => "siege factory",
+            BuildingType::OilWell => "oil well",
+            BuildingType::Castle => "castle",
+            BuildingType::Market => "market",
             BuildingType::HangingGardens => "the Hanging Gardens",
             BuildingType::GreatLibrary => "the Great Library",
             BuildingType::Colossus => "the Colossus",
@@ -486,6 +495,10 @@ mod tests {
             max_builders: None,
             effects: Vec::new(),
             unlocked_by: None,
+            attack: None,
+            garrison: None,
+            border_push: 0,
+            trade_post: false,
         }
     }
 

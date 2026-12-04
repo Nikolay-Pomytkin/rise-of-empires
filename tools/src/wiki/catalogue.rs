@@ -41,9 +41,9 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Citizen => {
             "Builds and repairs, and works farms, lumber camps and mines. Strikes back with its tools when hit."
         }
-        UnitType::Infantry => "Spearmen. The answer to horsemen, and the best at bringing down buildings.",
+        UnitType::Infantry => "Foot soldiers with spears, then pikes and bayonets. The answer to horsemen, and the best at bringing down buildings.",
         UnitType::FishingBoat => "Nets food and gold at a fish site, and stays there.",
-        UnitType::Warship => "A war galley. Shoots whatever comes within reach of the water.",
+        UnitType::Warship => "A warship. Shoots whatever comes within reach of the water.",
         UnitType::Scholar => "Goes into a university and stays there, producing knowledge.",
         UnitType::Scout => "Quick and far-sighted, and spared attrition. Can explore by itself.",
         UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
@@ -51,6 +51,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::MountedArcher => "An archer on horseback: fast, and strong against infantry.",
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
+        UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
     }
 }
 
@@ -254,6 +255,12 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     if def.attrition_immune {
         notes.push("Takes no attrition inside other empires' borders.".to_owned());
     }
+    if def.trades {
+        notes.push(
+            "Walks between two of your markets or town centers in different cities, and is paid gold at each: the farther apart they are, the more. A new one sets out by itself for your farthest city; right click your market or town center in another city to send it there. See <a href=\"economy.html#trade\">Trade</a>."
+                .to_owned(),
+        );
+    }
     for building in BuildingType::ALL {
         if let Some(work) = &data.building(building).work {
             if work.workers == unit && unit != UnitType::Citizen {
@@ -279,6 +286,54 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
             let _ = writeln!(body, "<li>{note}</li>");
         }
         body.push_str("</ul>\n");
+    }
+
+    // Its tiers, an era each.
+    let tiers = data.game.unit_defs.tiers(unit);
+    if tiers > 1 {
+        let upgrade = |tier: u8| {
+            data.game.tech_tree.techs.iter().find(|tech| {
+                tech.effects.iter().any(|effect| {
+                    matches!(effect, Effect::UnitUpgrade { unit: u, tier: t } if *u == unit && *t == tier)
+                })
+            })
+        };
+        let place = upgrade(2).map(|tech| building_link(data, tech.researched_at));
+        let _ = writeln!(
+            body,
+            "<h2 id=\"tiers\">Upgrades</h2>\n<p>One each era, researched at the {}. Every one you have takes the new tier at once, with the same share of its hit points, and every one you train after comes out at it.</p>",
+            place.unwrap_or_default()
+        );
+        body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Tier</th><th>Era</th><th>Research</th><th>Hit points</th><th>Attack</th><th>Armour</th><th>Cost</th></tr></thead>\n<tbody>\n");
+        for tier in 1..=tiers {
+            let Some(at) = data.game.unit_defs.for_tier(unit, tier) else {
+                continue;
+            };
+            let era = data
+                .game
+                .tech_tree
+                .era(tier)
+                .map_or_else(String::new, |era| esc(&era.name));
+            let research = match upgrade(tier) {
+                Some(tech) => format!(
+                    "{} ({}, the {})",
+                    esc(&tech.name),
+                    cost(&tech.cost),
+                    esc(&data.game.tech_tree.age_of_tech(tech).name)
+                ),
+                None => "From the start".to_owned(),
+            };
+            let _ = writeln!(
+                body,
+                "<tr><td class=\"name\">{}</td><td>{era}</td><td>{research}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                esc(&at.name),
+                at.hp,
+                attack_line(at),
+                at.armor,
+                cost(&at.cost)
+            );
+        }
+        body.push_str("</tbody></table></div>\n");
     }
 
     // Who it beats, and who beats it.
@@ -487,6 +542,15 @@ fn effect_line(data: &Data, effect: &Effect) -> Option<String> {
             unit_link(data, *unit),
             seconds(every_seconds * super::TICKS_PER_SECOND)
         ),
+        Effect::UnitUpgrade { unit, tier } => {
+            let from = data.unit(*unit);
+            let to = data.game.unit_defs.for_tier(*unit, *tier).unwrap_or(from);
+            format!(
+                "Every {} you have becomes a {}, and so does every one you train",
+                unit_link(data, *unit),
+                esc(&to.name)
+            )
+        }
         Effect::UnlockUnit { .. } | Effect::UnlockBuilding { .. } => return None,
     })
 }
@@ -779,6 +843,35 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
                 esc(&tech.name)
             )
         });
+    // A castle's arrows, garrison and border.
+    let arrows = def.attack.as_ref().map_or(String::new(), |attack| {
+        format!(
+            "{} arrows of {} attack every {}, within {} tiles of its walls; \
+             +{} per soldier inside, up to {}",
+            attack.arrows,
+            attack.attack,
+            seconds(attack.cooldown_ticks),
+            tiles(attack.range),
+            attack.per_soldier,
+            attack.max_arrows
+        )
+    });
+    let garrison = def.garrison.as_ref().map_or(String::new(), |garrison| {
+        let units: Vec<String> = garrison
+            .units
+            .iter()
+            .map(|unit| unit_link(data, *unit))
+            .collect();
+        format!("Up to {}: {}", garrison.capacity, units.join(", "))
+    });
+    let border = if def.border_push > 0 {
+        format!(
+            "Its city's border reaches {} tiles further",
+            def.border_push
+        )
+    } else {
+        String::new()
+    };
     let rows = [
         (
             "Type",
@@ -796,6 +889,9 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         ("Bonus", bonus_lines(data, def).join("<br>")),
         ("Hit points", def.hp.to_string()),
         ("Armour", def.armor.to_string()),
+        ("Arrows", arrows),
+        ("Garrison", garrison),
+        ("Border", border),
         ("Size", format!("{n}×{n} tiles", n = def.footprint)),
         ("Sight", format!("{} tiles", tiles(def.sight))),
         ("Placement", placement_line(def)),
@@ -885,7 +981,9 @@ fn age_name(data: &Data, id: &str) -> String {
 fn effect_text(tech: &sim::TechDef) -> String {
     let mut text = tech.description.as_str();
     if let Some((head, rest)) = text.split_once(": ") {
-        if head.ends_with(" I") || head.ends_with(" II") || head.ends_with(" III") {
+        // "Military IV: ..." loses its line and level.
+        let level = head.rsplit_once(' ').map_or("", |(_, level)| level);
+        if (1..=12).any(|n| roman(n) == level) {
             text = rest;
         }
     }
@@ -952,6 +1050,32 @@ fn tech_table(data: &Data, techs: &[&sim::TechDef]) -> String {
     html
 }
 
+/// A small count in words ("eight"), or in figures past twelve.
+fn number_word(n: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    WORDS
+        .get(n)
+        .map_or_else(|| n.to_string(), |word| (*word).to_owned())
+}
+
+fn capitalised(text: String) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// `n` in Roman numerals (up to 39).
+fn roman(n: usize) -> String {
+    let mut out = "X".repeat(n / 10);
+    out.push_str(["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][n % 10]);
+    out
+}
+
 /// The lines, in the order the library's card shows them, then the city
 /// buildings' upgrade lines.
 const LINES: [(&str, &str); 7] = [
@@ -970,30 +1094,66 @@ fn technologies(data: &Data) -> Page {
         "<p>Ages and the Library's research count for your whole empire. Prices here are before <a href=\"#science\">Science</a> discounts.</p>\n",
     );
 
-    body.push_str("<h2 id=\"ages\">Ages</h2>\n<p>Advanced at a <a href=\"library.html\">Library</a>. Each age raises the population cap and opens the next level of every research line.</p>\n");
-    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Age</th><th>Cost</th><th>Time</th><th>Population cap</th></tr></thead>\n<tbody>\n");
+    let _ = writeln!(
+        body,
+        "<h2 id=\"ages\">Ages</h2>\n<p>{} ages, advanced one after another at a <a href=\"library.html\">Library</a>. Each needs some of the age before's Library research done, raises the population cap and storage, and opens the next level of every Library line. Every {} ages make an era, which changes how your buildings, soldiers and roads look and opens your soldiers' next upgrades.</p>",
+        capitalised(number_word(tree.ages.len())),
+        number_word(tree.ages.len() / tree.eras.len().max(1))
+    );
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Age</th><th>Era</th><th>Cost</th><th>Time</th><th>Needs</th><th>Population cap</th><th>Storage</th></tr></thead>\n<tbody>\n");
     let mut ages: Vec<&sim::AgeDef> = tree.ages.iter().collect();
     ages.sort_by_key(|age| age.order);
+    let mut storage = 0;
     for age in ages {
         let (price, time) = if age.order == 1 {
             ("Where everyone starts".to_owned(), "—".to_owned())
         } else {
             (cost(&age.cost), seconds(age.advance_time_ticks))
         };
+        let needs = match tree.age_before(age) {
+            Some(before) if age.needs_research > 0 => format!(
+                "{} of the {}'s Library research",
+                age.needs_research,
+                esc(&before.name)
+            ),
+            _ => "—".to_owned(),
+        };
+        storage += age
+            .effects
+            .iter()
+            .map(|effect| match effect {
+                Effect::StorageBonus { amount } => *amount,
+                _ => 0,
+            })
+            .sum::<u32>();
+        let era = tree
+            .era(age.era)
+            .map_or_else(String::new, |era| esc(&era.name));
         let _ = writeln!(
             body,
-            "<tr><td class=\"name\" id=\"{}\">{}</td><td>{price}</td><td>{time}</td><td>{}</td></tr>",
+            "<tr><td class=\"name\" id=\"{}\">{}</td><td>{era}</td><td>{price}</td><td>{time}</td><td>{needs}</td><td>{}</td><td>{}</td></tr>",
             age.id,
             esc(&age.name),
-            age.population_cap
+            age.population_cap,
+            if storage == 0 { "—".to_owned() } else { format!("+{storage} of each") }
         );
     }
     body.push_str("</tbody></table></div>\n");
 
     // The library's lines as the game shows them: a row per line, a
     // column per level.
-    body.push_str("<h2 id=\"library\">Library research</h2>\n<p>Four lines of three levels. Each level needs the one before; the second needs the Feudal Age, the third the Castle Age.</p>\n");
-    body.push_str("<div class=\"table-wrap\"><table class=\"tech-grid\">\n<thead><tr><th>Line</th><th>I</th><th>II</th><th>III</th></tr></thead>\n<tbody>\n");
+    let levels = line_levels(data, LINES[0].0).len();
+    let _ = writeln!(
+        body,
+        "<h2 id=\"library\">Library research</h2>\n<p>Four lines, a level for every age. Each level needs the one before, and its age.</p>"
+    );
+    body.push_str(
+        "<div class=\"table-wrap\"><table class=\"tech-grid\">\n<thead><tr><th>Line</th>",
+    );
+    for level in 1..=levels {
+        let _ = write!(body, "<th>{}</th>", roman(level));
+    }
+    body.push_str("</tr></thead>\n<tbody>\n");
     for (line, label) in &LINES[..4] {
         let _ = write!(body, "<tr><th scope=\"row\" id=\"{line}\">{label}</th>");
         for tech in line_levels(data, line) {
@@ -1024,7 +1184,7 @@ fn technologies(data: &Data) -> Page {
         body.push_str(&tech_table(data, &others));
     }
 
-    body.push_str("<h2 id=\"upgrades\">City upgrades</h2>\n<p>Each raises the boost of every granary, lumber mill or smelter you have.</p>\n");
+    body.push_str("<h2 id=\"upgrades\">City upgrades</h2>\n<p>A level every other age. Each raises the boost of every granary, lumber mill or smelter you have.</p>\n");
     for (line, label) in &LINES[4..] {
         let building = match *line {
             "granary" => BuildingType::Granary,
@@ -1041,6 +1201,33 @@ fn technologies(data: &Data) -> Page {
             let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
         }
         body.push_str(&tech_table(data, &levels));
+    }
+    // Unit upgrades, an era each, at the buildings that train them.
+    body.push_str("<h2 id=\"soldiers\">Unit upgrades</h2>\n<p>One each era for every line of soldiers, scouts, siege engines and warships, researched where they are trained. Every one you have takes the new tier at once.</p>\n");
+    for unit in UnitType::ALL {
+        let upgrades: Vec<&sim::TechDef> = tree
+            .techs
+            .iter()
+            .filter(|tech| {
+                tech.effects.iter().any(
+                    |effect| matches!(effect, Effect::UnitUpgrade { unit: u, .. } if *u == unit),
+                )
+            })
+            .collect();
+        let Some(first) = upgrades.first() else {
+            continue;
+        };
+        let line = first.line.as_deref().unwrap_or(&first.id);
+        let _ = writeln!(
+            body,
+            "<h3 id=\"{line}\">{}</h3>\n<p>At the {}.</p>",
+            unit_link(data, unit),
+            building_link(data, first.researched_at)
+        );
+        for tech in &upgrades {
+            let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
+        }
+        body.push_str(&tech_table(data, &upgrades));
     }
     Page {
         body,

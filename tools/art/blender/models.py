@@ -6507,6 +6507,619 @@ def dockyard_asian():
 
 
 
+# Oil -------------------------------------------------------------------------
+
+
+def _oil_mats(m):
+    """Crude, wet and glossy; the black stain it leaves; tarred timber;
+    riveted plate."""
+    return {
+        "crude": paint("crude", (0.035, 0.035, 0.04), (0.01, 0.012, 0.016), scale=4, roughness=0.08, metallic=0.1),
+        "stain": paint("oil_stain", (0.12, 0.11, 0.1), (0.05, 0.05, 0.05), scale=5, roughness=0.5),
+        "tarred": paint("tarred", (0.22, 0.17, 0.12), (0.12, 0.09, 0.07), scale=10),
+        "plate": paint("plate", (0.38, 0.36, 0.34), (0.24, 0.23, 0.22), scale=6, roughness=0.45, metallic=0.45),
+        "rust": paint("rust", (0.52, 0.28, 0.16), (0.34, 0.16, 0.09), scale=7, roughness=0.7),
+    }
+
+
+def _crude_pool(o, x, y, r, seed=0, squash=0.7):
+    """A puddle of crude: a flat glossy lens with a lumpy rim, a few bubbles
+    and a dull ring where it has soaked into the ground."""
+    stain = cylinder(r * 1.35, 0.008, (x, y, 0.003), o["stain"], verts=28, smooth=False)
+    stain.scale = (1.0, squash * 1.05, 1.0)
+    lumpy(stain, strength=0.04, size=0.2, seed=seed)
+    pool = sphere(r, (x, y, 0.004), o["crude"], scale=(1.0, squash, 0.05), subdiv=3)
+    lumpy(pool, strength=0.015, size=0.12, seed=seed + 1)
+    rng = random.Random(seed)
+    for _ in range(4):
+        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.1, 0.6) * r
+        b = rng.uniform(0.012, 0.03)
+        sphere(b, (x + d * math.cos(a), y + d * math.sin(a) * squash, 0.012), o["crude"], scale=(1, 1, 0.6), subdiv=2)
+
+
+def oil_seep():
+    """Crude welling up through blackened earth two tiles across: a glossy
+    pool with bubbles and two smaller ones, sooty cracked ground fading into
+    the terrain, a few dead reeds and dark stones."""
+    m = M()
+    o = _oil_mats(m)
+    rng = random.Random(61)
+    # Sooty ground, fading out raggedly into whatever the game draws.
+    soot = paint("soot", (0.16, 0.14, 0.12), (0.07, 0.065, 0.06), scale=6, roughness=0.7)
+    fading_pad(0.95, 0.85, soot, fade=0.75, opacity=0.9, round_=True, name="seep")
+    crack = tint(o["stain"], 0.5)
+    for _ in range(12):
+        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.3, 0.62)
+        box((rng.uniform(0.1, 0.22), 0.012, 0.004), (d * math.cos(a), d * math.sin(a) * 0.86, 0.012), crack, rot=(0, 0, a + rng.uniform(-0.6, 0.6)), bevel=False)
+    _crude_pool(o, 0.06, 0.04, 0.4, seed=62)
+    _crude_pool(o, -0.46, -0.3, 0.15, seed=63)
+    _crude_pool(o, 0.44, -0.42, 0.1, seed=64)
+    # Stones on the rim, dark with the oil that has crept up them.
+    for k in range(6):
+        a = rng.uniform(0, 2 * math.pi)
+        d = rng.uniform(0.5, 0.66)
+        r = rng.uniform(0.03, 0.055)
+        st = sphere(r, (d * math.cos(a), d * math.sin(a) * 0.86, r * 0.3), m["dark_stone"] if k % 2 else tint(m["rock"], 0.7), scale=(1.2, 1.0, 0.6), subdiv=2)
+        lumpy(st, strength=0.015, size=0.04, seed=70 + k)
+    # Dead reeds at one side.
+    reed = tint(m["straw"], 0.55)
+    for k in range(9):
+        x, y = -0.56 + rng.uniform(-0.1, 0.1), 0.32 + rng.uniform(-0.1, 0.1)
+        h = rng.uniform(0.14, 0.26)
+        cylinder(0.006, h, (x, y, h / 2), reed, verts=4, radius_top=0.002, rot=(rng.uniform(-0.25, 0.25), rng.uniform(-0.25, 0.25), 0))
+
+
+def _derrick(m, o, x, y, h=2.1, base=0.62):
+    """A timber derrick: four tapering legs braced in panels, a platform
+    at its foot, a crown block and pulley at the top and the drill line
+    hanging into the bore, with a team pennant on the crown."""
+    top = base * 0.28
+    legs = []
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        a = (x + sx * base / 2, y + sy * base / 2, 0.08)
+        b = (x + sx * top / 2, y + sy * top / 2, h)
+        stretch(rod(0.026, o["tarred"], verts=4), a, b)
+        legs.append((a, b))
+
+    def at(leg, t):
+        (ax, ay, az), (bx, by, bz) = leg
+        return (ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
+
+    panels = 5
+    for k in range(panels):
+        t0, t1 = k / panels, (k + 1) / panels
+        for i in range(4):
+            l0, l1 = legs[i], legs[(i + 1) % 4]
+            stretch(rod(0.012, m["timber"], verts=4), at(l0, t1), at(l1, t1))  # girt
+            stretch(rod(0.008, m["timber"], verts=4), at(l0, t0), at(l1, t1))  # brace
+    # Platform, crown, pulley, line.
+    box((base + 0.12, base + 0.12, 0.08), (x, y, 0.04), m["wood"])
+    box((top + 0.12, top + 0.12, 0.06), (x, y, h + 0.03), m["timber"])
+    cylinder(0.07, 0.03, (x, y - 0.0, h + 0.1), m["iron"], verts=12, rot=(math.radians(90), 0, 0))
+    cylinder(0.005, h - 0.12, (x, y, h / 2 + 0.06), m["rope"], verts=4)
+    cylinder(0.05, 0.12, (x, y, 0.14), m["iron"], verts=10)  # the casing head
+    _pennant(m, x + top / 2, y + top / 2, h + 0.45)
+
+
+def _pumpjack(m, o, x, y, rot=0.0):
+    """A walking-beam pump: an A-frame samson post, a beam with a
+    horse's-head end over the well and a crank and counterweight at the
+    other, on a timber sill."""
+    root = _root(x, y, 0.0, rot)
+    box((0.9, 0.18, 0.06), (0, 0, 0.03), m["timber"], parent=root)
+    for s in (-1, 1):
+        stretch(rod(0.022, o["tarred"], parent=root, verts=4), (-0.12, s * 0.07, 0.06), (0.0, s * 0.025, 0.52))
+        stretch(rod(0.022, o["tarred"], parent=root, verts=4), (0.12, s * 0.07, 0.06), (0.0, s * 0.025, 0.52))
+    beam = _root(0.0, 0.0, 0.54, 0.0)
+    beam.parent = root
+    beam.rotation_euler = (0.0, math.radians(-8), 0.0)
+    box((0.86, 0.05, 0.06), (0.0, 0, 0.0), o["plate"], parent=beam)
+    # The horse's head, curved over the well.
+    head = cylinder(0.12, 0.05, (0.43, 0, -0.04), o["plate"], verts=12, rot=(math.radians(90), 0, 0), parent=beam)
+    head.scale = (0.7, 1.0, 1.0)
+    cylinder(0.004, 0.46, (0.5, 0, -0.27), m["iron"], verts=4, parent=beam)  # the polished rod
+    # Crank and counterweight.
+    cylinder(0.1, 0.04, (-0.36, 0.06, 0.2), o["rust"], verts=14, rot=(math.radians(90), 0, 0), parent=root)
+    box((0.14, 0.05, 0.08), (-0.36, 0.1, 0.12), o["plate"], parent=root)
+    stretch(rod(0.012, m["iron"], parent=root, verts=4), (-0.36, 0.03, 0.22), (-0.4, 0.0, 0.52))
+    cylinder(0.04, 0.12, (0.5, 0, 0.06), m["iron"], verts=10, parent=root)  # the wellhead
+
+
+def oil_well():
+    """An oil field: a timber derrick over the bore at the back, a
+    walking-beam pump at work in front of it, a boiler shed with a smoking
+    stack, a riveted tank with a team band, barrels of crude, piping, and
+    black stains where it has spilt."""
+    m = BM()
+    o = _oil_mats(m)
+    dirt_patch(1.0, 1.0, seed=71)
+    rng = random.Random(71)
+    for k in range(5):
+        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.1, 0.7)
+        _crude_pool(o, d * math.cos(a), d * math.sin(a), rng.uniform(0.06, 0.14), seed=72 + k, squash=0.8)
+    _derrick(m, o, 0.42, 0.42, h=2.05, base=0.6)
+    _pumpjack(m, o, -0.2, -0.05, rot=math.radians(20))
+    # The boiler shed, planked under a tin roof, its stack smoking.
+    shed = (-0.6, 0.5)
+    box((0.5, 0.46, 0.42), (shed[0], shed[1], 0.21), m["wood"])
+    roof = box((0.58, 0.54, 0.03), (shed[0], shed[1], 0.45), o["plate"], rot=(math.radians(8), 0, 0))
+    roof.rotation_euler = (math.radians(8), 0, 0)
+    door = Wall("-y", shed[1] - 0.23)
+    door.box(shed[0] + 0.08, 0.15, 0.16, 0.28, 0.01, m["door"])
+    cylinder(0.045, 0.7, (shed[0] - 0.12, shed[1] + 0.08, 0.75), o["rust"], verts=10)
+    for k in range(3):
+        sphere(0.05 + k * 0.025, (shed[0] - 0.12 - k * 0.04, shed[1] + 0.08 + k * 0.03, 1.15 + k * 0.1), tint(m["stone"], 0.7 + 0.1 * k), scale=(1.0, 1.0, 0.8), subdiv=2)
+    # The tank: riveted plate on a timber ring, a team band and a ladder.
+    tx, ty = 0.55, -0.45
+    cylinder(0.32, 0.05, (tx, ty, 0.025), m["timber"], verts=20)
+    cylinder(0.28, 0.46, (tx, ty, 0.28), o["plate"], verts=20)
+    cylinder(0.29, 0.08, (tx, ty, 0.36), m["team"], verts=20)
+    cylinder(0.3, 0.05, (tx, ty, 0.52), o["rust"], verts=20, radius_top=0.08)
+    for z in (0.12, 0.22, 0.46):
+        ring(0.282, 0.006, (tx, ty, z), m["iron"], segments=20)
+    for z in (0.1, 0.2, 0.3, 0.4):
+        box((0.1, 0.012, 0.012), (tx - 0.25, ty - 0.12, z), m["iron"], bevel=False, rot=(0, 0, math.radians(-30)))
+    # Pipe from the pump to the tank, on trestles.
+    stretch(rod(0.018, o["rust"], verts=8), (0.3, -0.05, 0.12), (tx - 0.2, ty + 0.12, 0.12))
+    for (px, py) in ((0.12, -0.1), (0.25, -0.22)):
+        box((0.03, 0.08, 0.1), (px, py, 0.05), m["timber"])
+    # Barrels, some tarred, one on its side spilling.
+    for (bx, by) in ((-0.75, -0.55), (-0.62, -0.7), (-0.82, -0.36)):
+        _barrel(m, bx, by, r=0.07, h=0.18)
+    _barrel(m, -0.45, -0.78, r=0.07, h=0.18, lying=True, rot=0.4)
+    _crude_pool(o, -0.34, -0.82, 0.09, seed=80)
+    _crate(m, -0.85, 0.0, s=0.15, rot=0.2)
+
+
+# The oil well is an industrial site, the same in every culture.
+oil_well_mediterranean = oil_well
+oil_well_asian = oil_well
+
+
+# Markets ---------------------------------------------------------------------
+#
+# Three tiles square, like the library: stalls heaped with goods round an
+# open square, and a hall, a colonnade or a merchant's house behind them.
+# Awnings, cloths and banners take the team colour; the goods keep their own.
+
+
+def _market_mats():
+    """What the stalls sell."""
+    return {
+        "apple": paint("apple", (0.8, 0.17, 0.11), (0.55, 0.08, 0.06), scale=10, roughness=0.5),
+        "pear": paint("pear", (0.74, 0.72, 0.28), (0.52, 0.52, 0.16), scale=10, roughness=0.55),
+        "onion": paint("onion", (0.84, 0.6, 0.32), (0.62, 0.4, 0.2), scale=8),
+        "cheese": paint("cheese", (0.96, 0.8, 0.42), (0.82, 0.62, 0.26), scale=5),
+        "rind": paint("rind", (0.86, 0.56, 0.2), (0.66, 0.38, 0.12), scale=5),
+        "bread": paint("bread", (0.78, 0.52, 0.26), (0.56, 0.34, 0.14), scale=8),
+        "grape": paint("grape", (0.36, 0.16, 0.34), (0.2, 0.08, 0.2), scale=12, roughness=0.4),
+        "lemon": paint("lemon", (0.96, 0.84, 0.26), (0.8, 0.64, 0.12), scale=8, roughness=0.5),
+        "fig": paint("fig", (0.42, 0.3, 0.36), (0.26, 0.18, 0.22), scale=8, roughness=0.5),
+        "persimmon": paint("persimmon", (0.96, 0.5, 0.12), (0.78, 0.32, 0.06), scale=8, roughness=0.45),
+        "radish": paint("radish", (0.95, 0.94, 0.9), (0.8, 0.8, 0.76), scale=6),
+        "glaze": paint("glaze", (0.22, 0.2, 0.18), (0.1, 0.09, 0.08), roughness=0.3),
+        "celadon": paint("celadon", (0.62, 0.74, 0.64), (0.44, 0.56, 0.48), roughness=0.3),
+        "wool": paint("wool", (0.9, 0.87, 0.8), (0.74, 0.7, 0.62), scale=14),
+        "grain": paint("grain", (0.95, 0.93, 0.85), (0.8, 0.77, 0.66), scale=14),
+        "fish": paint("fish_silver", (0.74, 0.78, 0.82), (0.46, 0.5, 0.56), scale=10, roughness=0.3, metallic=0.3),
+    }
+
+
+def _heap(m, x, y, z, fill, r=0.09, parent=None, seed=0, tray="wood", n=4):
+    """A shallow tray (or a basket) heaped with fruit or vegetables."""
+    rng = random.Random(seed)
+    if tray == "basket":
+        cylinder(r * 0.85, 0.07, (x, y, z + 0.035), m["straw"], verts=12, radius_top=r, parent=parent)
+        ring(r, 0.01, (x, y, z + 0.07), m["straw"], parent=parent, segments=14)
+        top = z + 0.06
+    elif tray == "bamboo":
+        cylinder(r * 0.85, 0.07, (x, y, z + 0.035), m["bamboo"], verts=12, radius_top=r, parent=parent)
+        ring(r, 0.01, (x, y, z + 0.07), m["bamboo"], parent=parent, segments=14)
+        top = z + 0.06
+    else:
+        box((2 * r, 1.6 * r, 0.04), (x, y, z + 0.02), m["wood"], parent=parent)
+        top = z + 0.035
+    pile = sphere(r * 0.8, (x, y, top), fill, scale=(1.0, 0.85, 0.55), subdiv=2, parent=parent)
+    lumpy(pile, strength=0.012, size=0.03, seed=seed)
+    for k in range(n):
+        a = 2 * math.pi * k / n + rng.uniform(-0.3, 0.3)
+        d = r * rng.uniform(0.2, 0.5)
+        sphere(r * 0.28, (x + d * math.cos(a), y + d * math.sin(a) * 0.8, top + r * 0.32), fill, subdiv=1, parent=parent)
+
+
+def _sheet(corners, mats, sag=0.0, nu=6, nv=3, thickness=0.012, valance=0.0, parent=None, name="awning"):
+    """A cloth stretched between four corners (front left, front right, back
+    left, back right), sagging `sag` in the middle, in stripes of `mats`
+    across it (one material for a plain cloth); `valance` hangs a strip
+    that deep from its front edge."""
+    p00, p10, p01, p11 = (Vector(p) for p in corners)
+
+    def at(u, v):
+        p = p00 * (1 - u) * (1 - v) + p10 * u * (1 - v) + p01 * (1 - u) * v + p11 * u * v
+        p.z -= sag * 0.5 * (math.sin(math.pi * u) + math.sin(math.pi * v))
+        return p
+
+    up = Vector((0.0, 0.0, thickness))
+    mb = MeshBuilder(name)
+    for i in range(nu):
+        mat = mats[i % len(mats)]
+        u0, u1 = i / nu, (i + 1) / nu
+        for j in range(nv):
+            v0, v1 = j / nv, (j + 1) / nv
+            lo = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]
+            mb.hexa(lo + [p + up for p in lo], mat)
+        if valance:
+            a, b = at(u0, 0.0), at(u1, 0.0)
+            # Each strip ends in a point, like a pennant edge.
+            drop = Vector((0.0, 0.0, -valance))
+            mid = (a + b) / 2 + drop * 1.35
+            out = (a - at(u0, 0.08)).normalized() * 0.006
+            lo = [a, b, b + drop, mid]
+            mb.hexa(lo + [p + out for p in lo], mat)
+    return mb.finish(parent=parent)
+
+
+def _scales(m, x, y, z, parent=None):
+    """A merchant's balance hanging from a hook: a beam with two pans on cords."""
+    root = empty("scales", (x, y, z), parent=parent)
+    cylinder(0.005, 0.12, (0, 0, -0.06), m["rope"], verts=4, parent=root)
+    box((0.3, 0.018, 0.018), (0, 0, -0.12), m["gold"], parent=root)
+    box((0.016, 0.016, 0.05), (0, 0, -0.1), m["gold"], parent=root)
+    for s in (-1, 1):
+        for dy in (-0.03, 0.03):
+            stretch(rod(0.003, m["rope"], parent=root, verts=4), (s * 0.15, 0, -0.12), (s * 0.15 + dy * 0.6, dy, -0.26))
+        cylinder(0.055, 0.014, (s * 0.15, 0, -0.265), m["gold"], verts=14, radius_top=0.035, parent=root)
+    return root
+
+
+def _awning_stall(m, g, x, y, rot=0.0, w=0.66, d=0.34, goods=("apple", "cabbage", "onion"), stock="crates", seed=0):
+    """A market stall facing -Y before it is turned by `rot`: a trestle
+    counter with a cloth skirt, heaped trays on it, stock behind, and a
+    striped awning in the team colour and canvas sloping down over the
+    front on four posts, with a pointed valance."""
+    root = _root(x, y, 0.0, rot)
+    fy, by = -d / 2, d / 2
+    hf, hb = 0.56, 0.7
+    for px in (-w / 2, w / 2):
+        box((0.034, 0.034, hf), (px, fy, hf / 2), m["timber"], parent=root)
+        box((0.034, 0.034, hb), (px, by, hb / 2), m["timber"], parent=root)
+        box((0.03, d + 0.02, 0.03), (px, 0.0, hb - 0.08), m["timber"], parent=root)
+    # The counter: a board on trestles with a canvas skirt.
+    box((w - 0.05, 0.2, 0.03), (0, fy + 0.11, 0.23), m["wood"], parent=root)
+    box((w - 0.06, 0.012, 0.18), (0, fy + 0.012, 0.13), m["canvas"], parent=root)
+    for px in (-w / 2 + 0.06, w / 2 - 0.06):
+        box((0.03, 0.16, 0.2), (px, fy + 0.11, 0.11), m["timber"], parent=root)
+    n = len(goods)
+    for k, kind in enumerate(goods):
+        fill = g.get(kind) or m[kind]
+        _heap(m, -w / 2 + w * (k + 0.5) / n, fy + 0.11, 0.245, fill, r=min(0.085, w / n * 0.42), parent=root, seed=seed + k)
+    # Stock behind the counter.
+    if stock == "crates":
+        _crate(m, -w / 4, by - 0.09, s=0.15, rot=0.1).parent = root
+        _crate(m, w / 4, by - 0.08, s=0.13, rot=-0.2).parent = root
+        _sack(m, 0.0, by - 0.1, r=0.07).parent = root
+    elif stock == "barrels":
+        _barrel(m, -w / 4, by - 0.1, r=0.07, h=0.18).parent = root
+        _sack(m, w / 5, by - 0.1, r=0.075).parent = root
+    # The awning, sloping from the back posts out over the counter.
+    over = 0.12
+    _sheet(
+        ((-w / 2 - 0.03, fy - over, hf - 0.02), (w / 2 + 0.03, fy - over, hf - 0.02), (-w / 2 - 0.03, by + 0.02, hb + 0.01), (w / 2 + 0.03, by + 0.02, hb + 0.01)),
+        (m["team"], m["canvas"]),
+        sag=0.012,
+        nu=max(4, round(w / 0.11)),
+        nv=2,
+        valance=0.05,
+        parent=root,
+    )
+    return root
+
+
+def market():
+    """A market square: a timber-framed market hall at the back, its
+    jettied, half-timbered upper floor on an open ground floor of posts and
+    braces, a tiled roof with a louvred cupola and the colours; under it
+    sacks, barrels and a balance; in front, stalls under striped team
+    awnings heaped with produce, a well, crates, barrels and a handcart."""
+    m = BM()
+    g = _market_mats()
+    dirt_patch(1.5, 1.5, seed=81)
+    _path(m, [(-1.35, -0.2), (-0.7, -0.35), (-0.3, -0.7), (-0.2, -1.35)], seed=81, r=0.09, spacing=0.22)
+
+    # The hall.
+    hx, hy, hw, hd = 0.5, 0.66, 1.46, 0.96
+    x0, x1, y0, y1 = hx - hw / 2, hx + hw / 2, hy - hd / 2, hy + hd / 2
+    box((hw + 0.12, hd + 0.12, 0.07), (hx, hy, 0.035), tint(m["stone"], 0.75))
+    for wall, a, b in ((Wall("-y", y0 - 0.06), x0 - 0.06, x1 + 0.06), (Wall("-x", x0 - 0.06), y0 - 0.06, y1 + 0.06)):
+        masonry(wall, a, b, 0.0, 0.07, m["stone"], block=(0.22, 0.07), seed=81)
+    H1, H2 = 0.8, 1.32  # top of the posts, top of the upper floor
+    xs = [x0 + hw * k / 4 for k in range(5)]
+    ys = [y0 + hd * k / 2 for k in range(3)]
+    posts = sorted({(px, py) for px in xs for py in (y0, y1)} | {(px, py) for px in (x0, x1) for py in ys})
+    for px, py in posts:
+        box((0.13, 0.13, 0.05), (px, py, 0.095), m["cut_stone"])
+        box((0.08, 0.08, H1 - 0.12), (px, py, 0.12 + (H1 - 0.12) / 2), m["timber"])
+    for py in (y0, y1):
+        box((hw + 0.1, 0.1, 0.1), (hx, py, H1 - 0.05), m["timber"])
+    for px in (x0, x1):
+        box((0.1, hd + 0.1, 0.1), (px, hy, H1 - 0.05), m["timber"])
+    front, left = Wall("-y", y0 - 0.04), Wall("-x", x0 - 0.04)
+    for wall, us, lo, hi in ((front, xs, x0, x1), (left, ys, y0, y1)):
+        for u in us:
+            for s in (-1, 1):
+                if lo - 0.01 <= u + s * 0.19 <= hi + 0.01:
+                    wall.box(u + s * 0.1, H1 - 0.18, 0.24, 0.045, 0.045, m["timber"], tilt=s * 0.75)
+    # Under the hall: sacks, barrels, a table of cheeses and the balance.
+    _grain_sacks(m, x1 - 0.3, y1 - 0.3)
+    _barrel(m, x0 + 0.25, y1 - 0.22, r=0.075, h=0.2)
+    _barrel(m, x0 + 0.42, y1 - 0.18, r=0.07, h=0.19)
+    box((0.5, 0.22, 0.03), (hx - 0.05, hy, 0.26), m["wood"])
+    for dx in (-0.2, 0.2):
+        box((0.03, 0.18, 0.2), (hx - 0.05 + dx, hy, 0.15), m["timber"])
+    for k in range(3):
+        cylinder(0.06, 0.05, (hx - 0.22 + k * 0.13, hy, 0.3), g["rind"], verts=14)
+        cylinder(0.055, 0.008, (hx - 0.22 + k * 0.13, hy, 0.326), g["cheese"], verts=14)
+    _scales(m, (xs[2] + xs[3]) / 2, y0, H1 - 0.1)
+
+    # The upper floor, jettied out over the posts, half-timbered.
+    j = 0.09
+    box((hw + 2 * j + 0.04, hd + 2 * j + 0.04, 0.07), (hx, hy, H1 + 0.035), m["timber"])
+    box((hw + 2 * j, hd + 2 * j, H2 - H1 - 0.07), (hx, hy, (H1 + 0.07 + H2) / 2), m["plaster"])
+    front2, left2 = Wall("-y", y0 - j), Wall("-x", x0 - j)
+    _jetty_joists(m, front, x0, x1, H1 - 0.02, 8)
+    _jetty_joists(m, left, y0, y1, H1 - 0.02, 5)
+    _half_timber(m, front2, x0 - j, x1 + j, H1 + 0.07, H2, bays=5, braces=(0, -1), rail=0.0, skip=(1, 3))
+    _half_timber(m, left2, y0 - j, y1 + j, H1 + 0.07, H2, bays=3, braces=(0, -1), rail=0.0, skip=(1,))
+    for k in (1, 3):
+        u = x0 - j + (hw + 2 * j) * (k + 0.5) / 5
+        _window(m, front2, u, (H1 + H2) / 2 + 0.03, w=0.2, h=0.2, lit=k == 3, sill="timber")
+    _window(m, left2, hy, (H1 + H2) / 2 + 0.03, w=0.2, h=0.2, sill="timber")
+    tiled_gable(hw + 2 * j, hd + 2 * j, 0.5, (hx, hy, H2), m["roof_tile"], style="tile", overhang=0.12, end_mat=m["plaster"], trim=m["timber"], seed=81)
+    # Timbers in the gable end.
+    gable = Wall("-x", x0 - j - 0.005)
+    gable.box(hy, H2 + 0.2, 0.06, 0.36, 0.03, m["timber"])
+    for s in (-1, 1):
+        gable.box(hy + s * 0.22, H2 + 0.1, 0.05, 0.2, 0.03, m["timber"])
+    # A louvred cupola on the ridge, with the colours.
+    cz = H2 + 0.5
+    box((0.24, 0.24, 0.24), (hx, hy, cz + 0.08), m["plaster"])
+    for wall, u in ((Wall("-y", hy - 0.12), hx), (Wall("-x", hx - 0.12), hy)):
+        wall.box(u, cz + 0.1, 0.16, 0.14, 0.01, m["window"], out=-0.004, bevel=False)
+        for k in range(4):
+            wall.box(u, cz + 0.05 + k * 0.035, 0.17, 0.012, 0.03, m["timber"], tilt=0.0, bevel=False)
+        for s in (-1, 1):
+            wall.box(u + s * 0.11, cz + 0.08, 0.03, 0.24, 0.02, m["timber"])
+    tiled_hip(0.24, 0.24, 0.2, (hx, hy, cz + 0.2), m["slate"], style="slate", overhang=0.05, ridge=0.0, thickness=0.03, seed=82)
+    _flag(m, hx, hy, cz + 0.38, pole=0.38, w=0.36, h=0.22)
+
+    # The square: stalls, a well, a handcart, crates and barrels.
+    _awning_stall(m, g, -1.02, 0.62, rot=math.radians(-90), w=0.72, goods=("apple", "cabbage", "pumpkin"), seed=81)
+    _awning_stall(m, g, 0.5, -0.66, rot=0.0, w=0.72, goods=("bread", "pear", "onion"), stock="barrels", seed=84)
+    _awning_stall(m, g, -1.04, -0.62, rot=math.radians(-90), w=0.58, goods=("grape", "apple"), seed=87)
+    _well(m, -0.32, -0.42)
+    _cart(m, 1.08, -1.15, rot=math.radians(160), load="sacks", seed=81)
+    _sack(m, 1.32, -0.8, r=0.08, rot=0.6)
+    _sack(m, 1.38, -0.62, r=0.07, rot=1.4)
+    _heap(m, 0.15, -1.3, 0.0, g["apple"], r=0.09, tray="basket", seed=88)
+    _heap(m, 0.38, -1.36, 0.0, m["cabbage"], r=0.08, tray="basket", seed=89)
+    _crate(m, -0.55, -1.22, s=0.16, rot=0.3)
+    _crate(m, -0.42, -1.3, s=0.13, rot=-0.2)
+    _crate(m, -0.5, -1.26, s=0.12, rot=0.5, z=0.16)
+    _barrel(m, -0.12, -1.25, r=0.075, h=0.2)
+    _sack(m, -0.22, -1.08, r=0.08)
+
+
+def market_mediterranean():
+    """An agora: a two-storey stoa along the back, a Doric colonnade below
+    and a lighter one above a balustrade, shops in the back wall, a team
+    frieze and banners under a barrel-tiled roof with a pediment; in the
+    square, stalls under sagging team awnings with amphorae, baskets of
+    olives, grapes, figs and lemons, a fountain, a fishmonger's slab, an
+    olive tree and a cypress."""
+    m = BM()
+    g = _market_mats()
+    dirt_patch(1.5, 1.5, seed=82)
+    sx0, sx1, sy0, sy1 = -1.36, 1.36, 0.48, 1.36
+    cx, cy = (sx0 + sx1) / 2, (sy0 + sy1) / 2
+    # The stepped base.
+    box((sx1 - sx0 + 0.08, sy1 - sy0 + 0.08, 0.08), (cx, cy, 0.04), m["stone"])
+    box((sx1 - sx0, sy1 - sy0, 0.08), (cx, cy, 0.12), m["marble"])
+    for wall, a, b in ((Wall("-y", sy0 - 0.04), sx0 - 0.04, sx1 + 0.04), (Wall("-x", sx0 - 0.04), sy0 - 0.04, sy1 + 0.04)):
+        masonry(wall, a, b, 0.0, 0.08, m["stone"], block=(0.3, 0.08), seed=82)
+    Z0, H1, F1, H2 = 0.16, 0.86, 1.06, 1.62  # floor, column tops, upper floor, upper column tops
+    # Back wall with the shops' doors, and the end wall.
+    by = sy1 - 0.1
+    box((sx1 - sx0 - 0.1, 0.14, H2 + 0.1 - Z0), (cx, by, (Z0 + H2 + 0.1) / 2), tint(m["marble"], 0.92))
+    box((0.14, sy1 - sy0 - 0.34, H2 + 0.1 - Z0), (sx0 + 0.12, cy + 0.155, (Z0 + H2 + 0.1) / 2), tint(m["marble"], 0.92))
+    _wall_banner(m, Wall("-x", sx0 + 0.05), cy + 0.15, H1 - 0.05, w=0.22, h=0.5)
+    shops = Wall("-y", by - 0.07)
+    for k, u in enumerate((-0.75, 0.0, 0.75)):
+        shops.box(u, Z0 + 0.25, 0.3, 0.5, 0.02, m["lit"] if k != 1 else m["window"], out=-0.012, bevel=False)
+        for s in (-1, 1):
+            shops.box(u + s * 0.17, Z0 + 0.27, 0.05, 0.54, 0.04, m["cut_stone"])
+        shops.box(u, Z0 + 0.55, 0.42, 0.06, 0.05, m["cut_stone"])
+        for a in range(2):
+            _amphora(m, u - 0.22 + a * 0.44, by - 0.22, z=Z0, h=0.24)
+    # The lower colonnade, and the floor and frieze it carries.
+    cols = [sx0 + 0.13 + (sx1 - sx0 - 0.26) * k / 7 for k in range(8)]
+    _columns(m, cols, sy0 + 0.12, H1 - Z0, z0=Z0, radius=0.075)
+    box((sx1 - sx0 - 0.02, sy1 - sy0 - 0.02, 0.08), (cx, cy, H1 + 0.06), m["marble"])
+    box((sx1 - sx0, sy1 - sy0, 0.07), (cx, cy, H1 + 0.135), m["team"])
+    front, left = Wall("-y", sy0), Wall("-x", sx0)
+    for k in range(12):
+        front.box(sx0 + 0.12 + k * (sx1 - sx0 - 0.24) / 11, H1 + 0.135, 0.06, 0.07, 0.012, m["marble"], bevel=False)
+    for k in range(4):
+        left.box(sy0 + 0.12 + k * (sy1 - sy0 - 0.24) / 3, H1 + 0.135, 0.06, 0.07, 0.012, m["marble"], bevel=False)
+    box((sx1 - sx0 + 0.06, sy1 - sy0 + 0.06, 0.04), (cx, cy, F1 - 0.03), m["marble"])
+    # The upper colonnade behind a balustrade.
+    _columns(m, cols, sy0 + 0.12, H2 - F1, z0=F1 - 0.01, radius=0.055)
+    for a, b in zip(cols, cols[1:]):
+        n = 4
+        for k in range(n):
+            u = a + 0.07 + (b - a - 0.14) * (k + 0.5) / n
+            cylinder(0.02, 0.14, (u, sy0 + 0.12, F1 + 0.08), m["marble"], verts=8, radius_top=0.013)
+        box((b - a - 0.1, 0.07, 0.035), ((a + b) / 2, sy0 + 0.12, F1 + 0.17), m["marble"])
+    for u in (-0.75, 0.0, 0.75):
+        _wall_banner(m, Wall("-y", by - 0.07), u, H2 - 0.05, w=0.2, h=0.42)
+    box((sx1 - sx0 + 0.02, sy1 - sy0 + 0.02, 0.07), (cx, cy, H2 + 0.05), m["marble"])
+    box((sx1 - sx0 + 0.1, sy1 - sy0 + 0.1, 0.04), (cx, cy, H2 + 0.1), m["marble"])
+    tiled_gable(sx1 - sx0, sy1 - sy0, 0.34, (cx, cy, H2 + 0.12), m["roof_tile"], style="barrel", overhang=0.08, thickness=0.05, end_mat=m["marble"], trim=m["marble"], seed=82)
+    ped = Wall("-x", sx0 - 0.08)
+    _round_shield(m, ped, cy, H2 + 0.24, r=0.08, boss="gold")
+    for y in (sy0 - 0.06, cy, sy1 + 0.06):
+        sphere(0.04, (sx0 - 0.1, y, H2 + 0.17 + (0.33 if y == cy else 0.0)), m["gold"], subdiv=2)
+
+    # The square.
+    for k, (sx, sy, rot, goods) in enumerate(
+        (
+            (-0.95, -0.25, math.radians(-90), ("olive", "grape", "fig")),
+            (0.55, -1.0, 0.0, ("lemon", "grape", "olive")),
+        )
+    ):
+        root = _root(sx, sy, 0.0, rot)
+        w, d, h = 0.72, 0.42, 0.62
+        for px in (-w / 2, w / 2):
+            for py in (-d / 2, d / 2):
+                box((0.03, 0.03, h + (0.06 if py > 0 else 0.0)), (px, py, (h + (0.06 if py > 0 else 0.0)) / 2), m["wood"], parent=root)
+        _sheet(
+            ((-w / 2 - 0.02, -d / 2 - 0.02, h), (w / 2 + 0.02, -d / 2 - 0.02, h), (-w / 2 - 0.02, d / 2 + 0.02, h + 0.06), (w / 2 + 0.02, d / 2 + 0.02, h + 0.06)),
+            (m["team"],),
+            sag=0.07,
+            nu=6,
+            nv=4,
+            parent=root,
+        )
+        box((w - 0.06, 0.2, 0.2), (0, -d / 2 + 0.12, 0.1), m["marble"], parent=root)
+        for j, kind in enumerate(goods):
+            fill = g.get(kind) or m[kind]
+            _heap(m, -w / 3 + j * w / 3, -d / 2 + 0.12, 0.2, fill, r=0.085, parent=root, tray="basket", seed=90 + 3 * k + j)
+    # Amphorae stacked by the stalls, a fountain, a fishmonger's slab, trees.
+    for k, (x, y) in enumerate(((-1.3, 0.25), (-1.18, 0.34), (-1.32, 0.42), (-1.2, 0.14), (0.05, -1.3), (0.15, -1.2), (-0.05, -1.2))):
+        _amphora(m, x, y, h=0.28 - 0.03 * (k % 2))
+    _fountain(m, -0.2, -0.45, r=0.26)
+    table = _root(-0.72, -1.05, 0.0, math.radians(-20))
+    box((0.5, 0.22, 0.04), (0, 0, 0.24), m["marble"], parent=table)
+    for px in (-0.2, 0.2):
+        box((0.05, 0.16, 0.22), (px, 0, 0.11), m["marble"], parent=table)
+    for k in range(3):
+        fish = sphere(0.05, (-0.14 + k * 0.14, 0.0, 0.275), g["fish"], scale=(2.2, 0.7, 0.5), subdiv=2, parent=table)
+        fish.rotation_euler = (0, 0, 0.2 * (k - 1))
+    _amphora(m, -1.12, -1.18, h=0.26)
+    _amphora(m, -1.24, -1.04, h=0.23)
+    _cypress(m, 1.32, -1.3, h=1.0, seed=82)
+    _olive_tree(m, 1.2, 0.18, s=0.8, seed=84)
+    _heap(m, -0.32, -1.3, 0.0, g["lemon"], r=0.09, tray="basket", seed=95)
+    _heap(m, -0.1, -1.36, 0.0, g["fig"], r=0.08, tray="basket", seed=96)
+
+
+def _roofed_stall(m, g, x, y, rot=0.0, w=0.7, goods=("persimmon", "radish", "cabbage"), seed=0):
+    """A stall facing -Y before it is turned by `rot`: a small curved tile
+    roof with team eaves on four bamboo posts over a jar and a basket, a
+    red lantern hanging at its corner, and out in front, clear of the
+    eaves, a low counter of heaped bamboo trays."""
+    root = _root(x, y, 0.0, rot)
+    h, d = 0.6, 0.26
+    for px in (-w / 2, w / 2):
+        for py in (-d / 2, d / 2):
+            cylinder(0.02, h, (px, py, h / 2), m["bamboo"], verts=8, parent=root)
+    for py in (-d / 2, d / 2):
+        box((w + 0.04, 0.03, 0.03), (0, py, h - 0.03), m["timber"], parent=root)
+    tiled_pagoda(w, d, 0.15, (0, 0, h), m["tile_dark"], overhang=0.07, flare=0.05, ridge=w * 0.45, sag=0.05, thickness=0.025, trim=m["team"], ornaments=False, seed=seed, parent=root)
+    cy = -d / 2 - 0.17
+    box((w - 0.02, 0.2, 0.025), (0, cy, 0.2), m["bamboo"], parent=root)
+    for px in (-w / 2 + 0.06, w / 2 - 0.06):
+        box((0.03, 0.16, 0.19), (px, cy, 0.095), m["timber"], parent=root)
+    n = len(goods)
+    for k, kind in enumerate(goods):
+        _heap(m, -w / 2 + w * (k + 0.5) / n, cy, 0.212, g.get(kind) or m[kind], r=min(0.08, w / n * 0.42), parent=root, tray="bamboo", seed=seed + k)
+    cylinder(0.065, 0.18, (-w / 4, 0.03, 0.09), g["glaze"], verts=12, radius_top=0.045, parent=root)
+    cylinder(0.04, 0.025, (-w / 4, 0.03, 0.19), m["wood"], verts=10, parent=root)
+    _heap(m, w / 4, 0.03, 0.0, g["grain"], r=0.08, parent=root, tray="basket", seed=seed + 7)
+    lx, ly, lz = -w / 2, -d / 2 - 0.03, h - 0.13
+    cylinder(0.003, 0.08, (lx, ly, h - 0.05), m["iron"], verts=4, parent=root)
+    sphere(0.042, (lx, ly, lz), m["lacquer"], scale=(1, 1, 1.25), subdiv=2, parent=root)
+    sphere(0.03, (lx, ly, lz), m["lit"], subdiv=1, parent=root)
+    for dz in (-0.05, 0.05):
+        cylinder(0.019, 0.014, (lx, ly, lz + dz), m["timber"], verts=8, parent=root)
+    return root
+
+
+def market_asian():
+    """A market street: a merchant's house at the back, its shop front open
+    on lacquered posts under team noren and a tiled pent roof, its upper
+    floor latticed under a curved tile roof, with a gilt signboard; in
+    front, stalls under small curved roofs with team eaves, counters heaped
+    with rice, radishes, cabbages and persimmons, jars and rice bales,
+    strings of paper lanterns between them and team nobori banners."""
+    m = BM()
+    g = _market_mats()
+    dirt_patch(1.5, 1.5, seed=83)
+    # The merchant's house.
+    hx, hy, hw, hd = 0.44, 0.72, 1.5, 0.92
+    x0, x1, y0, y1 = hx - hw / 2, hx + hw / 2, hy - hd / 2, hy + hd / 2
+    _platform(m, hx, hy, hw + 0.12, hd + 0.12, 0.1, seed=83)
+    Z0, H1, H2 = 0.1, 0.82, 1.5
+    box((hw, 0.08, H1 - Z0), (hx, y1 - 0.04, (Z0 + H1) / 2), m["wood"])
+    box((0.08, hd, H1 - Z0), (x1 - 0.04, hy, (Z0 + H1) / 2), m["wood"])
+    left = Wall("-x", x0)
+    box((0.06, hd, H1 - Z0), (x0 + 0.03, hy, (Z0 + H1) / 2), m["paper"])
+    _shoji(m, left, y0 + 0.06, y1 - 0.06, Z0 + 0.1, H1 - 0.08, cols=5, rows=4, lit=True)
+    left.box(hy, Z0 + 0.06, hd, 0.1, 0.03, m["wood"])
+    front = Wall("-y", y0)
+    for k in range(5):
+        p = front.pt(x0 + hw * k / 4, 0.0, 0.03)
+        cylinder(0.04, H1 - Z0, (p[0], p[1], (Z0 + H1) / 2), m["lacquer"], verts=10)
+    front.box(hx, H1 - 0.04, hw + 0.06, 0.08, 0.06, m["lacquer"])
+    # Noren, split team curtains, hanging in the open shop front.
+    for k in range(4):
+        u0 = x0 + hw * k / 4
+        for s in range(3):
+            front.box(u0 + hw / 4 * (s + 0.5) / 3, H1 - 0.22, hw / 12 - 0.016, 0.28, 0.012, m["team"], out=0.035)
+    # Inside, jars on a shelf and a counter of goods.
+    box((hw - 0.1, 0.16, 0.03), (hx, y1 - 0.16, Z0 + 0.25), m["wood"])
+    for k in range(6):
+        cylinder(0.05, 0.14, (x0 + 0.16 + k * 0.24, y1 - 0.16, Z0 + 0.335), g["glaze"] if k % 2 else g["celadon"], verts=12, radius_top=0.035)
+    box((hw - 0.24, 0.18, 0.2), (hx, y0 + 0.2, Z0 + 0.1), m["wood"])
+    for k, kind in enumerate(("radish", "persimmon", "grain", "cabbage")):
+        _heap(m, x0 + 0.3 + k * 0.3, y0 + 0.2, Z0 + 0.2, g.get(kind) or m[kind], r=0.075, tray="bamboo", seed=83 + k)
+    # The upper floor, latticed, under a curved roof; a pent roof over the shop.
+    _asian_walls(m, hx, hy + 0.02, hw, hd - 0.04, H1, H2, bays_front=4, bays_left=3, lit=((True, 1), (False, 1)), post="timber")
+    tiled_lean_to(hw + 0.08, 0.24, 0.12, (hx, y0 + 0.02, H1 + 0.24), m["tile_dark"], style="pagoda", overhang=0.05, thickness=0.03, trim=m["team"], seed=85)
+    tiled_pagoda(hw, hd, 0.36, (hx, hy, H2), m["tile_dark"], overhang=0.2, flare=0.1, ridge=hw * 0.5, sag=0.08, thickness=0.04, trim=m["lacquer"], seed=84)
+    sign = Wall("-y", y0 - 0.005)
+    sign.box(hx, H1 + 0.42, 0.56, 0.15, 0.03, m["lacquer"])
+    sign.box(hx, H1 + 0.42, 0.5, 0.1, 0.01, m["gold"], out=0.03, bevel=False)
+    # Goods set out before the shop.
+    _rice_bales(m, x1 - 0.2, y0 - 0.32)
+    for k, (x, y) in enumerate(((x0 + 0.2, y0 - 0.22), (x0 + 0.36, y0 - 0.3))):
+        box((0.15, 0.15, 0.13), (x, y, 0.065 + 0.0), m["wood"])
+        box((0.152, 0.06, 0.06), (x, y - 0.046, 0.08), m["paper"], bevel=False)
+
+    # Stalls along the left and the front, and lanterns strung between.
+    _roofed_stall(m, g, -1.08, 0.52, rot=math.radians(-90), w=0.7, goods=("persimmon", "radish", "cabbage"), seed=85)
+    _roofed_stall(m, g, -1.08, -0.52, rot=math.radians(-90), w=0.62, goods=("grain", "persimmon"), seed=88)
+    _roofed_stall(m, g, 0.52, -1.08, rot=0.0, w=0.7, goods=("cabbage", "radish", "grain"), seed=91)
+    for a, b, n in (((-0.95, 0.17), (x0, y0 - 0.02), 2), ((-0.95, -0.83), (0.17, -0.95), 3), ((0.87, -0.95), (x1, y0 - 0.02), 2)):
+        a3, b3 = Vector((a[0], a[1], 0.6)), Vector((b[0], b[1], 0.66))
+        mb = MeshBuilder("lantern_string")
+        pts = [a3.lerp(b3, k / 8) - Vector((0, 0, 0.07 * math.sin(math.pi * k / 8))) for k in range(9)]
+        mb.tube(pts, 0.005, m["rope"], sides=4)
+        mb.finish()
+        for k in range(n):
+            p = pts[round(8 * (k + 1) / (n + 1))]
+            _paper_lantern(m, p.x, p.y, p.z - 0.07, r=0.042)
+    # Bales, jars, baskets, and the banners.
+    _rice_bales(m, -0.3, -1.25)
+    for k, (x, y) in enumerate(((1.25, -1.12), (1.1, -1.25), (1.3, -0.92))):
+        cylinder(0.08, 0.2, (x, y, 0.1), g["glaze"] if k != 1 else g["celadon"], verts=14, radius_top=0.055)
+        cylinder(0.05, 0.03, (x, y, 0.215), m["wood"], verts=12)
+    _baskets({**m, "grain": g["grain"]}, -0.4, -0.4, fill="grain", n=2)
+    _nobori(m, -1.4, -1.05, 1.4)
+    _nobori(m, -0.05, -1.42, 1.4)
+    _stone_lantern(m, -1.3, 1.22, s=0.8)
+    _bamboo_fence(m, (1.42, -0.55), (1.42, 0.1))
+
+
 # Fish ------------------------------------------------------------------------
 
 
@@ -6584,3 +7197,325 @@ def fish():
 
 
 FISH_SCALE = 1.35
+
+
+# Castles ----------------------------------------------------------------------
+#
+# 4 x 4 tiles, like a town center. The camera looks from the -X/-Y corner, so
+# the gate is on the -Y wall and the keep stands back toward +X/+Y.
+
+
+def _merlons(m, a, b, z, mat, depth=0.1, size=0.13, gap=0.09, h=0.13, skip=()):
+    """Merlons along the straight run from `a` to `b` (x, y) at height `z`:
+    blocks `size` long with `gap`s between, none within the (u0, u1) spans
+    of `skip`, measured along the run from `a`."""
+    (ax, ay), (bx, by) = a, b
+    length = math.hypot(bx - ax, by - ay)
+    ang = math.atan2(by - ay, bx - ax)
+    n = max(1, int((length + gap) / (size + gap)))
+    pitch = length / n
+    mb = MeshBuilder("merlons")
+    shades = variants(mat, 0.05)
+    for k in range(n):
+        u = pitch * (k + 0.5)
+        if any(u0 <= u <= u1 for u0, u1 in skip):
+            continue
+        t = u / length
+        mb.box((ax + (bx - ax) * t, ay + (by - ay) * t, z + h / 2), (min(size, pitch - 0.03), depth, h), shades[k % len(shades)], rot=(0, 0, ang))
+    return mb.finish()
+
+
+def _merlon_ring(m, x, y, r, z, mat, n=10, h=0.13, depth=0.08):
+    """Merlons round the top of a round tower."""
+    mb = MeshBuilder("merlon_ring")
+    w = 2 * math.pi * r / n * 0.55
+    for k in range(n):
+        a = 2 * math.pi * (k + 0.5) / n
+        mb.box((x + (r - depth / 2) * math.cos(a), y + (r - depth / 2) * math.sin(a), z + h / 2), (depth, w, h), mat, rot=(0, 0, a))
+    return mb.finish()
+
+
+def _tower_top(m, x, y, r, z, mat="stone", roof=None, roof_h=0.6, n=10):
+    """A round tower's crown: a corbelled parapet with merlons and, if
+    `roof` is given, a cone of that material inside it with a gilt knob."""
+    cylinder(r + 0.05, 0.1, (x, y, z + 0.05), tint(m[mat], 0.85), verts=20)
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        box((0.05, 0.05, 0.08), (x + (r + 0.01) * math.cos(a), y + (r + 0.01) * math.sin(a), z - 0.04), m["dark_stone"], rot=(0, 0, a))
+    _merlon_ring(m, x, y, r + 0.05, z + 0.1, m[mat], n=n)
+    if roof is not None:
+        cylinder(r + 0.02, roof_h, (x, y, z + 0.1 + roof_h / 2), m[roof], verts=18, radius_top=0.015)
+        sphere(0.03, (x, y, z + 0.12 + roof_h), m["gold"], subdiv=1)
+
+
+def _battlements(m, x, y, w, z, mat, size=0.12, gap=0.08, h=0.13, skip_front=()):
+    """Merlons round the top of a square block `w` across centred on (x, y)."""
+    e = w / 2 - 0.05
+    _merlons(m, (x - w / 2, y - e), (x + w / 2, y - e), z, mat, size=size, gap=gap, h=h, skip=skip_front)
+    _merlons(m, (x - e, y - w / 2), (x - e, y + w / 2), z, mat, size=size, gap=gap, h=h)
+    _merlons(m, (x - w / 2, y + e), (x + w / 2, y + e), z, mat, size=size, gap=gap, h=h)
+    _merlons(m, (x + e, y - w / 2), (x + e, y + w / 2), z, mat, size=size, gap=gap, h=h)
+
+
+def _portcullis(m, wall, u, z0, w, h):
+    """A dark gate passage under a round head, with an iron portcullis half
+    raised in it."""
+    wall.box(u, z0 + h / 2, w, h, 0.02, m["window"], out=-0.012, bevel=False)
+    _arch(wall, u, z0 + h, 0.003, w / 2, 0.02, m["window"], out=-0.012)
+    for k in range(5):
+        wall.box(u - w / 2 + w * (k + 0.5) / 5, z0 + h * 0.62, 0.018, h * 0.76, 0.015, m["iron"], out=-0.004, bevel=False)
+    for zz in (0.45, 0.75, 0.98):
+        wall.box(u, z0 + h * zz, w, 0.018, 0.015, m["iron"], out=-0.002, bevel=False)
+
+
+def castle():
+    """A stone castle: a crenellated curtain wall with round towers under
+    slate cones at its corners, a gatehouse between two drum towers with a
+    portcullis and a team banner, and behind it a tall square keep with
+    corner turrets, banners and its flag."""
+    m = BM()
+    dirt_patch(2.0, 2.0, seed=61)
+    S, T, H = 1.6, 0.22, 0.92
+    stone = m["stone"]
+    core = tint(stone, 0.78)
+    # The curtain wall, with a wall walk behind its merlons.
+    for cx, cy, w, d in ((0, -S + T / 2, 2 * S, T), (0, S - T / 2, 2 * S, T), (-S + T / 2, 0, T, 2 * S), (S - T / 2, 0, T, 2 * S)):
+        box((w, d, H), (cx, cy, H / 2), core)
+    gx, gate_w = -0.1, 0.42
+    front, left = Wall("-y", -S), Wall("-x", -S)
+    masonry(front, -S, S, 0.0, H, stone, block=(0.26, 0.11), seed=61, holes=((gx - 0.62, gx + 0.62, 0.0, H + 0.3),))
+    masonry(left, -S, S, 0.0, H, stone, block=(0.26, 0.11), seed=62)
+    edge = S - 0.05
+    _merlons(m, (-S, -edge), (S, -edge), H, stone, skip=((S + gx - 0.7, S + gx + 0.7),))
+    _merlons(m, (-edge, -S), (-edge, S), H, stone)
+    _merlons(m, (-S, edge), (S, edge), H, stone)
+    _merlons(m, (edge, -S), (edge, S), H, stone)
+    # Arrow slits along the walls the camera sees.
+    for u in (-1.05, 0.95):
+        front.box(u, H * 0.55, 0.045, 0.2, 0.02, m["window"], out=-0.006, bevel=False)
+    for u in (-0.6, 0.55):
+        left.box(u, H * 0.55, 0.045, 0.2, 0.02, m["window"], out=-0.006, bevel=False)
+    # Round towers at the corners.
+    for k, (x, y) in enumerate(((-S, -S), (S, -S), (-S, S), (S, S))):
+        top = 1.32
+        _round_tower(m, x, y, 0.38, 0.0, top, mat="stone", seed=63 + k, block=(0.22, 0.11))
+        _tower_top(m, x, y, 0.38, top, roof="slate", roof_h=0.62 if k else 0.5)
+        for a in (math.radians(200), math.radians(250)):
+            _slit(m, x, y, 0.38, a, top * 0.62, w=0.05, h=0.18, lit=False)
+
+    # The gatehouse: a block over the gate between two drum towers.
+    box((0.86, 0.5, 1.2), (gx, -S + 0.17, 0.6), core)
+    gate = Wall("-y", -S - 0.08)
+    masonry(gate, gx - 0.43, gx + 0.43, 0.0, 1.2, stone, block=(0.24, 0.11), seed=67, holes=((gx - gate_w / 2 - 0.03, gx + gate_w / 2 + 0.03, 0.0, 0.42 + gate_w / 2 + 0.1),))
+    _portcullis(m, gate, gx, 0.0, gate_w, 0.42)
+    _arch(gate, gx, 0.42, gate_w / 2, gate_w / 2 + 0.09, 0.05, m["cut_stone"])
+    for s in (-1, 1):
+        gate.box(gx + s * (gate_w / 2 + 0.045), 0.21, 0.09, 0.42, 0.05, m["cut_stone"])
+    _merlons(m, (gx - 0.43, -S - 0.03), (gx + 0.43, -S - 0.03), 1.2, stone, size=0.12, gap=0.08)
+    _wall_banner(m, gate, gx, 1.1, w=0.22, h=0.36, out=0.0)
+    for s in (-1, 1):
+        x = gx + s * 0.58
+        _round_tower(m, x, -S - 0.02, 0.27, 0.0, 1.3, mat="stone", seed=68 + s, block=(0.2, 0.11))
+        _tower_top(m, x, -S - 0.02, 0.27, 1.3, n=8)
+        _slit(m, x, -S - 0.02, 0.27, math.radians(270), 0.75, w=0.05, h=0.18, lit=True)
+    _path(m, [(gx, -S - 0.2), (gx + 0.05, -1.98)], seed=61, r=0.09)
+
+    # The keep, back and to the right, standing over everything.
+    kx, ky, kw, kh = 0.35, 0.4, 1.3, 2.35
+    box((kw, kw, kh), (kx, ky, kh / 2), core)
+    kfront, kleft = Wall("-y", ky - kw / 2), Wall("-x", kx - kw / 2)
+    for wall, a, b, seed in ((kfront, kx - kw / 2, kx + kw / 2, 71), (kleft, ky - kw / 2, ky + kw / 2, 72)):
+        masonry(wall, a, b, 0.0, kh, stone, block=(0.26, 0.12), seed=seed)
+        wall.box((a + b) / 2, kh - 0.06, b - a + 0.08, 0.06, 0.06, m["dark_stone"])  # string course
+        for u in (a + 0.3, b - 0.3):
+            _window(m, wall, u, 1.55, w=0.11, h=0.24, frame="cut_stone", shutters=False, mullion=False, lit=wall is kleft, arch=True, sill="cut_stone")
+        _wall_banner(m, wall, (a + b) / 2, 2.12, w=0.26, h=0.62, out=0.0)
+    quoins(kx - kw / 2, ky - kw / 2, 0.0, kh, m["cut_stone"], course=0.15, proud=0.02, seed=73)
+    # Battlements round its roof, turrets at its corners.
+    _battlements(m, kx, ky, kw, kh, stone)
+    box((kw - 0.2, kw - 0.2, 0.04), (kx, ky, kh + 0.02), m["dark_stone"])
+    for dx in (-1, 1):
+        for dy in (-1, 1):
+            tx, ty = kx + dx * (kw / 2 - 0.02), ky + dy * (kw / 2 - 0.02)
+            _round_tower(m, tx, ty, 0.17, kh - 0.4, kh + 0.3, mat="stone", seed=74 + dx + 2 * dy, block=(0.16, 0.1))
+            cylinder(0.2, 0.42, (tx, ty, kh + 0.3 + 0.21), m["slate"], verts=14, radius_top=0.012)
+    _flag(m, kx, ky, kh + 0.02, pole=0.85, w=0.48, h=0.3)
+
+    # Before the walls: a few barrels and a crate by the gate.
+    _barrel(m, gx + 0.45, -1.86, r=0.07, h=0.18)
+    _barrel(m, gx + 0.6, -1.9, r=0.065, h=0.17)
+    _crate(m, gx - 0.5, -1.88, s=0.14, rot=0.3)
+
+
+def castle_mediterranean():
+    """A fortress of dressed sandstone: a crenellated curtain wall with
+    square towers at three corners and a great round tower at the fourth,
+    a gate under a marble arch with team banners either side, and in the
+    courtyard a barrel-tiled hall behind a colonnade; cypresses and
+    amphorae outside."""
+    m = BM()
+    dirt_patch(2.0, 2.0, seed=81)
+    m["sand"] = paint("castle_sandstone", (0.88, 0.76, 0.56), (0.7, 0.57, 0.39), scale=6)
+    sand = m["sand"]
+    S, T, H = 1.6, 0.24, 1.0
+    core = tint(sand, 0.8)
+    for cx, cy, w, d in ((0, -S + T / 2, 2 * S, T), (0, S - T / 2, 2 * S, T), (-S + T / 2, 0, T, 2 * S), (S - T / 2, 0, T, 2 * S)):
+        box((w, d, H), (cx, cy, H / 2), core)
+    gx, gate_w = 0.1, 0.46
+    front, left = Wall("-y", -S), Wall("-x", -S)
+    masonry(front, -S, S, 0.08, H - 0.04, sand, block=(0.32, 0.12), proud=0.01, seed=81, holes=((gx - 0.42, gx + 0.42, 0.0, H + 0.3),), shade=0.05)
+    masonry(left, -S, S, 0.08, H - 0.04, sand, block=(0.32, 0.12), proud=0.01, seed=82, shade=0.05)
+    for wall in (front, left):
+        wall.box(0.0, 0.05, 2 * S + 0.04, 0.1, 0.06, m["stone"])
+        wall.box(0.0, H - 0.02, 2 * S + 0.06, 0.05, 0.05, m["stone"])
+    edge = S - 0.05
+    big = dict(size=0.16, gap=0.1, h=0.15)
+    _merlons(m, (-S, -edge), (S, -edge), H + 0.02, sand, skip=((S + gx - 0.5, S + gx + 0.5),), **big)
+    _merlons(m, (-edge, -S), (-edge, S), H + 0.02, sand, **big)
+    _merlons(m, (-S, edge), (S, edge), H + 0.02, sand, **big)
+    _merlons(m, (edge, -S), (edge, S), H + 0.02, sand, **big)
+    # The gate: a deep round arch, its doors of studded timber.
+    box((0.84, 0.3, H + 0.3), (gx, -S + 0.11, (H + 0.3) / 2), core)
+    gate = Wall("-y", -S - 0.04)
+    masonry(gate, gx - 0.42, gx + 0.42, 0.0, H + 0.3, sand, block=(0.3, 0.12), seed=83, holes=((gx - gate_w / 2 - 0.02, gx + gate_w / 2 + 0.02, 0.0, 0.5 + gate_w / 2 + 0.1),), shade=0.05)
+    gate.box(gx, 0.25, gate_w, 0.5, 0.02, m["door"], out=-0.01)
+    _arch(gate, gx, 0.5, 0.003, gate_w / 2, 0.02, m["door"], out=-0.01)
+    gate.box(gx, 0.25, 0.012, 0.5, 0.01, m["iron"], out=0.012, bevel=False)
+    for zz in (0.12, 0.38):
+        gate.box(gx, zz, gate_w, 0.02, 0.012, m["iron"], out=0.012, bevel=False)
+    _arch(gate, gx, 0.5, gate_w / 2, gate_w / 2 + 0.1, 0.05, m["marble"])
+    for s in (-1, 1):
+        gate.box(gx + s * (gate_w / 2 + 0.05), 0.25, 0.1, 0.5, 0.05, m["marble"])
+    _merlons(m, (gx - 0.42, -S - 0.02), (gx + 0.42, -S - 0.02), H + 0.3, sand, size=0.14, gap=0.08, h=0.14)
+    gate.box(gx, H + 0.2, 0.86, 0.05, 0.03, m["team"], bevel=False)  # a painted band
+    for s in (-1, 1):
+        _wall_banner(m, front, gx + s * 0.66, H - 0.1, w=0.18, h=0.55, out=0.0)
+    _path(m, [(gx, -S - 0.2), (gx - 0.05, -1.98)], seed=81, r=0.1)
+
+    # Square towers at three corners, a great round tower at the back.
+    for k, (x, y) in enumerate(((-S, -S), (S, -S), (-S, S))):
+        w, top = 0.64, 1.42
+        tf, tl = _ashlar_block(m, x, y, w, w, 0.0, top, mat="sand", seed=84 + k, cornice=False)
+        for wall, a, b in ((tf, x - w / 2, x + w / 2), (tl, y - w / 2, y + w / 2)):
+            wall.box((a + b) / 2, top * 0.65, 0.05, 0.2, 0.02, m["window"], out=-0.006, bevel=False)
+            wall.box((a + b) / 2, top - 0.03, b - a + 0.06, 0.06, 0.05, m["stone"])
+        _battlements(m, x, y, w, top, sand, size=0.12, gap=0.08, h=0.14)
+    rx, ry, rr, rtop = S - 0.08, S - 0.08, 0.62, 2.45
+    _round_tower(m, rx, ry, rr, 0.0, rtop, mat="sand", seed=88, block=(0.26, 0.12))
+    for a in (math.radians(190), math.radians(225), math.radians(260)):
+        _slit(m, rx, ry, rr, a, 1.1, w=0.06, h=0.22, lit=a == math.radians(225))
+        _slit(m, rx, ry, rr, a, 1.85, w=0.06, h=0.22, lit=False)
+    ring(rr + 0.01, 0.025, (rx, ry, 1.45), m["stone"], segments=28)
+    _tower_top(m, rx, ry, rr, rtop, mat="sand", n=14)
+    _flag(m, rx, ry, rtop + 0.1, pole=0.8, w=0.46, h=0.28)
+
+    # The hall in the courtyard, under barrel tiles, its colonnade facing
+    # the gate.
+    hx, hy, hw, hd = -0.3, 0.45, 1.6, 0.9
+    hfront, hleft = _med_walls(m, hx, hy, hw, hd, 0.0, 1.45, mat="plaster", seed=89, courses=False)
+    for u in (hx - 0.45, hx, hx + 0.45):
+        _window(m, hfront, u, 1.2, w=0.12, h=0.2, frame="stone", shutters=False, mullion=False, arch=True, lit=u == hx)
+    tiled_hip(hw, hd, 0.34, (hx, hy, 1.46), m["roof_tile"], style="barrel", overhang=0.12, ridge=0.6, trim=m["team"], seed=89)
+    _columns(m, [hx - 0.6, hx - 0.2, hx + 0.2, hx + 0.6], hy - hd / 2 - 0.22, 0.95, z0=0.0, radius=0.05)
+    box((hw, 0.3, 0.08), (hx, hy - hd / 2 - 0.15, 0.99), m["marble"])
+    _cypress(m, -1.86, 0.25, h=1.05, seed=81)
+    _cypress(m, 0.95, -1.86, h=0.9, seed=82)
+    for k, (x, y) in enumerate(((-0.62, -1.82), (-0.5, -1.9), (-0.72, -1.92))):
+        _amphora(m, x, y, h=0.24 - 0.03 * (k % 2))
+
+
+def castle_asian():
+    """A castle on a battered stone base: a white keep of three storeys
+    under curved, flaring tile roofs with team eaves and gilt ridge ends, a
+    lower wing beside it, and a white wall with a tiled coping round the
+    courtyard, its roofed gate flanked by stone lanterns and banners."""
+    m = BM()
+    dirt_patch(2.0, 2.0, seed=91)
+    white = tint(m["paper"], 1.02)
+    S, WH, WT = 1.7, 0.48, 0.14
+    gx = -0.1
+
+    # The courtyard wall: low and white on a stone footing, under a coping
+    # of dark tiles; the front split round the gate.
+    runs = (
+        ((-S, -S + WT / 2), (gx - 0.36, -S + WT / 2)),
+        ((gx + 0.36, -S + WT / 2), (S, -S + WT / 2)),
+        ((-S, S - WT / 2), (S, S - WT / 2)),
+        ((-S + WT / 2, -S), (-S + WT / 2, S)),
+        ((S - WT / 2, -S), (S - WT / 2, S)),
+    )
+    for k, ((ax, ay), (bx, by)) in enumerate(runs):
+        length = math.hypot(bx - ax, by - ay)
+        ang = math.atan2(by - ay, bx - ax)
+        cx, cy = (ax + bx) / 2, (ay + by) / 2
+        box((length, WT, WH), (cx, cy, WH / 2), white, rot=(0, 0, ang))
+        box((length + 0.01, WT + 0.02, 0.12), (cx, cy, 0.06), m["stone"], rot=(0, 0, ang))
+        root = _root(cx, cy, WH, ang)
+        tiled_gable(length, WT, 0.08, (0, 0, 0), m["tile_dark"], overhang=0.06, thickness=0.025, seed=91 + k, parent=root)
+    front = Wall("-y", -S)
+    for u in (-1.2, 0.8):
+        front.box(u, WH * 0.6, 0.12, 0.1, 0.02, m["window"], out=-0.004, bevel=False)  # gun ports
+    # The gate: posts and a little curved roof over a pair of doors.
+    for s in (-1, 1):
+        cylinder(0.05, 0.68, (gx + s * 0.34, -S + WT / 2, 0.34), m["timber"], verts=10)
+    box((0.66, 0.1, 0.06), (gx, -S + WT / 2, 0.62), m["timber"])
+    for s in (-1, 1):
+        box((0.32, 0.04, 0.56), (gx + s * 0.16, -S + WT / 2 + 0.03, 0.3), m["timber"])
+        for zz in (0.18, 0.42):
+            sphere(0.012, (gx + s * 0.16, -S + WT / 2, zz), m["gold"], subdiv=1)
+    tiled_pagoda(0.8, 0.36, 0.2, (gx, -S + WT / 2, 0.68), m["tile_dark"], overhang=0.12, flare=0.08, ridge=0.5, sag=0.05, trim=m["team"], seed=94)
+
+    # The keep's base: battered stone, in courses stepping in as it rises.
+    kx, ky = 0.35, 0.4
+    courses = 5
+    bh = 0.6
+    for k in range(courses):
+        w = 1.86 - 0.07 * k
+        z0, z1 = bh * k / courses, bh * (k + 1) / courses
+        box((w, w, z1 - z0), (kx, ky, (z0 + z1) / 2), tint(m["stone"], 0.8))
+        for wall, a, b in ((Wall("-y", ky - w / 2), kx - w / 2, kx + w / 2), (Wall("-x", kx - w / 2), ky - w / 2, ky + w / 2)):
+            masonry(wall, a, b, z0, z1, m["stone"], block=(0.3, z1 - z0), seed=95 + k, rough=0.35)
+
+    # Three storeys of white walls, each under its own flaring roof.
+    storeys = ((1.38, 0.66, 0.44), (1.04, 0.58, 0.38), (0.72, 0.5, 0.34))
+    z = bh
+    for k, (w, h, roof_h) in enumerate(storeys):
+        box((w, w, h), (kx, ky, z + h / 2), white)
+        sf, sl = Wall("-y", ky - w / 2), Wall("-x", kx - w / 2)
+        for wall, a, b in ((sf, kx - w / 2, kx + w / 2), (sl, ky - w / 2, ky + w / 2)):
+            wall.box((a + b) / 2, z + 0.05, b - a + 0.02, 0.1, 0.02, m["tile_dark"], bevel=False)  # dark skirting
+            n = 3 if k < 2 else 2
+            for i in range(n):
+                u = a + (b - a) * (i + 0.5) / n
+                lit = (k + i) % 3 == 1
+                wall.box(u, z + h * 0.58, 0.15, 0.16, 0.02, m["lit"] if lit else m["window"], out=-0.004, bevel=False)
+                for j in range(4):
+                    wall.box(u - 0.06 + 0.04 * j, z + h * 0.58, 0.012, 0.16, 0.014, m["timber"], out=0.0, bevel=False)
+        z += h
+        tiled_pagoda(w, w, roof_h, (kx, ky, z), m["tile_dark"], overhang=0.26 - 0.03 * k, flare=0.2 - 0.03 * k, ridge=0.3 if k == 2 else 0.2, trim=m["team"], seed=96 + k)
+        if k < 2:
+            # A gable over the roof's front slope, as on the great keeps.
+            tiled_gable(w * 0.42, 0.3, 0.2, (kx, ky - w / 2 + 0.05, z + 0.05), m["tile_dark"], overhang=0.05, end_mat=white, trim=m["team"], seed=99 + k)
+        z += roof_h * 0.4
+    top = z + storeys[-1][2] * 0.6
+    for s in (-1, 1):
+        # Golden fish on the ridge ends.
+        sphere(0.05, (kx + s * 0.17, ky, top + 0.06), m["gold"], scale=(0.6, 0.6, 1.4), subdiv=2)
+
+    # A lower wing to the left, on its own stone base.
+    wx, wy, ww, wd = -0.95, 0.7, 0.72, 1.15
+    _platform(m, wx, wy, ww + 0.1, wd + 0.1, 0.3, seed=97)
+    box((ww, wd, 0.48), (wx, wy, 0.54), white)
+    wf, wl = Wall("-y", wy - wd / 2), Wall("-x", wx - ww / 2)
+    for u in (wy - 0.28, wy + 0.28):
+        wl.box(u, 0.58, 0.14, 0.14, 0.02, m["window"], out=-0.004, bevel=False)
+    wf.box(wx, 0.58, 0.14, 0.14, 0.02, m["lit"], out=-0.004, bevel=False)
+    root = _root(wx, wy, 0.78, math.radians(90))
+    tiled_pagoda(wd, ww, 0.3, (0, 0, 0), m["tile_dark"], overhang=0.12, flare=0.1, ridge=0.5, trim=m["team"], seed=98, parent=root)
+
+    # The courtyard: banners, stone lanterns and a pine.
+    _nobori(m, -1.45, -1.45, 1.5)
+    _nobori(m, 1.4, -1.45, 1.5)
+    _stone_lantern(m, gx - 0.58, -1.88, s=0.7)
+    _stone_lantern(m, gx + 0.58, -1.88, s=0.7)
+    _pine(m, -1.3, -0.55, s=0.9, seed=91)

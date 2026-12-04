@@ -384,7 +384,8 @@ pub fn exploration_system(
     mut exploration: ResMut<Exploration>,
     moved: Query<
         (&Owner, &SimPosition, Option<&Unit>, Option<&Building>),
-        Or<(Changed<SimPosition>, Changed<Owner>)>,
+        // A unit promoted to a tier that sees further looks again.
+        Or<(Changed<SimPosition>, Changed<Owner>, Changed<Unit>)>,
     >,
     everyone: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>)>,
     sim_world: Res<crate::world::SimWorld>,
@@ -408,7 +409,7 @@ pub fn exploration_system(
         let sight = match (unit, building) {
             (Some(unit), _) => game_data
                 .unit_defs
-                .for_type(unit.unit_type)
+                .for_tier(unit.unit_type, unit.tier)
                 .map(|def| def.sight),
             (None, Some(building)) => game_data
                 .building_defs
@@ -636,7 +637,7 @@ pub fn explore_system(
     let sight_of = |unit: &Unit| {
         game_data
             .unit_defs
-            .for_type(unit.unit_type)
+            .for_tier(unit.unit_type, unit.tier)
             .map_or(0.0, |def| def.sight)
     };
     // In id order, each knowing where the others are going (and how far

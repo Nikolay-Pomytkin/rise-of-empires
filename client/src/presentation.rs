@@ -84,6 +84,9 @@ pub(crate) struct CitizenVisual {
     /// Smoothed ground speed in tiles per second, for pacing the walk cycle.
     pace: f32,
     culture: Culture,
+    /// The era of its tier, kept up to date: a promoted unit's look, where
+    /// the art has one.
+    era: u8,
     /// Blows struck, as last seen: a new one starts the attack over.
     strikes: u32,
 }
@@ -91,7 +94,7 @@ pub(crate) struct CitizenVisual {
 impl CitizenVisual {
     /// The sheets for this unit, while its culture's art is loaded.
     fn looks<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::CitizenArt> {
-        art.unit(self.kind, self.culture)
+        art.unit(self.kind, self.culture, self.era)
     }
 
     /// The sheet the unit is playing.
@@ -130,6 +133,22 @@ struct VisualLink {
     /// `render::load_match_cultures`), so with a stand-in or nothing: drawn
     /// again once that culture's art is there.
     stand_in: bool,
+    /// The era it was drawn for (its owner's, or a unit's tier's): a
+    /// building whose owner reaches an era with a look of its own is drawn
+    /// again.
+    era: u8,
+}
+
+/// The era a unit or building of `entity`'s owner is drawn in: a unit by
+/// its tier, anything else by its owner's era.
+fn era_of(info: Option<&crate::session::MatchInfo>, entity: &EntitySnapshot) -> u8 {
+    let Some(info) = info else {
+        return 1;
+    };
+    match entity.entity_type {
+        EntityType::Unit(unit) => info.tier_of(entity.owner, unit),
+        _ => info.era_of(entity.owner),
+    }
 }
 
 /// A unit or building that has died or been destroyed, fading out.
@@ -420,19 +439,38 @@ pub fn sync_presentation(
         };
 
         // A building that changed hands is drawn again in its new owner's
-        // colours and culture, and anything drawn before its owner's culture
-        // was loaded is drawn again once it is.
+        // colours and culture, anything drawn before its owner's culture
+        // was loaded is drawn again once it is, and a building whose owner
+        // reached an era with a look of its own in another.
+        let era = era_of(session.info.as_ref(), entity);
+        let new_look = |link: &VisualLink| {
+            link.era != era
+                && !matches!(entity.entity_type, EntityType::Unit(_))
+                && art.as_deref().is_some_and(|art| {
+                    let culture = cultures.of(entity.owner);
+                    let biome = shared::Biome::Temperate;
+                    let then =
+                        art.for_entity(entity.entity_type, entity.id, culture, biome, link.era);
+                    let now = art.for_entity(entity.entity_type, entity.id, culture, biome, era);
+                    !matches!((then, now), (Some(a), Some(b)) if std::ptr::eq(a, b))
+                        && (then.is_some() || now.is_some())
+                })
+        };
         let redraw = |link: &VisualLink| {
             link.owner != entity.owner
                 || (link.stand_in
                     && art.as_deref().is_some_and(|art| {
                         art.loaded_cultures().contains(&cultures.of(entity.owner))
                     }))
+                || new_look(link)
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
                 despawn_link(&mut commands, link, false);
             }
+        } else if let Some(link) = map.entities.get_mut(&entity.id) {
+            // A new era that looks the same: nothing to draw again.
+            link.era = era;
         }
         let Some(link) = map.entities.get(&entity.id).copied() else {
             let def = match entity.entity_type {
@@ -469,6 +507,7 @@ pub fn sync_presentation(
                 culture,
                 biome,
                 waterside,
+                era,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -476,7 +515,7 @@ pub fn sync_presentation(
                 .and_then(|(def, art)| {
                     Some((
                         def,
-                        art.for_entity(entity.entity_type, entity.id, culture, biome)?,
+                        art.for_entity(entity.entity_type, entity.id, culture, biome, era)?,
                     ))
                 });
             if let Some((def, sprite)) = wonder_art {
@@ -508,6 +547,10 @@ pub fn sync_presentation(
             visual.revealed = revealed;
             visibility.set_if_neq(shown_if(revealed));
             if let (Some((mut citizen, mut anchor)), Some(art)) = (citizen, art.as_deref()) {
+                // Promoted: the new tier's look, from this frame on.
+                if citizen.era != era {
+                    citizen.era = era;
+                }
                 let on_water = session
                     .info
                     .as_ref()
@@ -821,6 +864,7 @@ fn spawn_visual(
     culture: Culture,
     biome: shared::Biome,
     waterside: Option<shared::Side>,
+    era: u8,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -846,17 +890,19 @@ fn spawn_visual(
     let position = screen.extend(object_depth(entity.entity_type, grid));
 
     let unit_art = match entity.entity_type {
-        EntityType::Unit(unit) => art.and_then(|art| Some((unit, art.unit(unit, culture)?))),
+        EntityType::Unit(unit) => art.and_then(|art| Some((unit, art.unit(unit, culture, era)?))),
         _ => None,
     };
     let farm = entity.entity_type == EntityType::Building(BuildingType::Farm);
     let static_art = art.and_then(|art| match (entity.entity_type, waterside) {
-        (EntityType::Building(BuildingType::Dockyard), Some(side)) => art.dockyard(side, culture),
+        (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
+            art.dockyard(side, culture, era)
+        }
         // A new field starts the season bare (`crops.rs` grows it).
         _ if farm => art
-            .cultured_sprite(FarmStage::Tilled.art(), culture)
-            .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome)),
-        _ => art.for_entity(entity.entity_type, entity.id, culture, biome),
+            .cultured_sprite(FarmStage::Tilled.art(), culture, era)
+            .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome, era)),
+        _ => art.for_entity(entity.entity_type, entity.id, culture, biome, era),
     });
 
     let (root, top) = if let Some((kind, looks)) = unit_art {
@@ -900,6 +946,7 @@ fn spawn_visual(
                     still_for: 1.0,
                     pace: 0.0,
                     culture,
+                    era,
                     strikes: entity.combat.map_or(0, |c| c.strikes),
                 },
                 root_sprite.clone(),
@@ -988,7 +1035,7 @@ fn spawn_visual(
                 .id();
             commands
                 .entity(root)
-                .insert(FarmCrops::new(culture))
+                .insert(FarmCrops::new(culture, era))
                 .add_child(fade);
         }
         (root, top)
@@ -1093,6 +1140,7 @@ fn spawn_visual(
         bar_height,
         silhouette,
         owner: entity.owner,
+        era,
         stand_in: entity.owner.is_some_and(|owner| !owner.is_neutral())
             && art.is_some_and(|art| !art.loaded_cultures().contains(&culture)),
         fades: matches!(
@@ -1277,6 +1325,7 @@ fn footprint_px(kind: EntityType) -> f32 {
         EntityType::ResourceNode(ResourceType::Wood) => 56.0,
         EntityType::ResourceNode(ResourceType::Food) => 60.0,
         EntityType::ResourceNode(ResourceType::Stone) => 120.0,
+        EntityType::ResourceNode(ResourceType::Oil) => 90.0,
         EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => 60.0,
     }
 }

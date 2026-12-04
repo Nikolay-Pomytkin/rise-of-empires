@@ -9,6 +9,9 @@
 //! ([`CITY_RADIUS`]). Most buildings must stand inside a city border, and a
 //! city's granary and lumber mill boost the farms and lumber camps inside it.
 //!
+//! A finished castle ([`Bastion`]) pushes its city's border further out
+//! ([`push_borders`]).
+//!
 //! The sim enforces this and the client draws it, so both compute it here,
 //! with deterministic arithmetic only.
 
@@ -48,6 +51,50 @@ impl Claim {
             z,
             radius: BORDER_RADIUS,
         }
+    }
+}
+
+/// A finished building that pushes its city's border out (a castle).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bastion {
+    pub owner: PlayerId,
+    pub x: f32,
+    pub z: f32,
+    /// How much further the border reaches, in tiles.
+    pub tiles: f32,
+}
+
+/// Push each claim out by its city's bastions: a bastion belongs to the
+/// nearest claim of its owner's whose centre is within [`CITY_RADIUS`] (the
+/// lower id on a tie), by position alone, and a claim grows by the largest
+/// push among its bastions, not their sum. A bastion with no such claim
+/// pushes nothing. The sim (`territory_system`) and the client both call
+/// this, so borders agree.
+pub fn push_borders(claims: &mut [Claim], bastions: &[Bastion]) {
+    let limit = CITY_RADIUS * CITY_RADIUS;
+    let mut push = vec![0.0f32; claims.len()];
+    for bastion in bastions {
+        let mut best: Option<(usize, f32, u64)> = None;
+        for (index, claim) in claims.iter().enumerate() {
+            if claim.owner != bastion.owner {
+                continue;
+            }
+            let (dx, dz) = (bastion.x - claim.x, bastion.z - claim.z);
+            let d2 = dx * dx + dz * dz;
+            if d2 > limit {
+                continue;
+            }
+            let better = best.is_none_or(|(_, b, id)| d2 < b || (d2 == b && claim.id < id));
+            if better {
+                best = Some((index, d2, claim.id));
+            }
+        }
+        if let Some((index, ..)) = best {
+            push[index] = push[index].max(bastion.tiles);
+        }
+    }
+    for (claim, push) in claims.iter_mut().zip(push) {
+        claim.radius += push;
     }
 }
 
@@ -260,6 +307,66 @@ mod tests {
         assert_eq!(territory.owner(0, 0), Some(P1));
         assert!(territory.covers(P1, [(-10, 0), (-9, 1)]));
         assert!(!territory.covers(P1, [(-1, 0), (1, 0)]));
+    }
+
+    fn bastion(owner: PlayerId, x: f32, z: f32, tiles: f32) -> Bastion {
+        Bastion { owner, x, z, tiles }
+    }
+
+    #[test]
+    fn a_bastion_pushes_its_own_citys_border() {
+        let mut claims = [claim(1, P1, 0.0, 0.0), claim(2, P1, 40.0, 0.0)];
+        push_borders(&mut claims, &[bastion(P1, 5.0, 0.0, 4.0)]);
+        assert_eq!(claims[0].radius, BORDER_RADIUS + 4.0);
+        assert_eq!(claims[1].radius, BORDER_RADIUS);
+        let territory = Territory::compute(80, &claims);
+        let edge = BORDER_RADIUS as i32;
+        assert_eq!(territory.owner(-edge - 3, 0), Some(P1));
+        assert_eq!(territory.owner(-edge - 5, 0), None);
+    }
+
+    #[test]
+    fn the_largest_push_counts_not_the_sum() {
+        let mut claims = [claim(1, P1, 0.0, 0.0)];
+        push_borders(
+            &mut claims,
+            &[bastion(P1, 5.0, 0.0, 4.0), bastion(P1, -5.0, 0.0, 3.0)],
+        );
+        assert_eq!(claims[0].radius, BORDER_RADIUS + 4.0);
+    }
+
+    #[test]
+    fn a_bastion_counts_only_for_its_owners_city_within_reach() {
+        let mut claims = [claim(1, P1, 0.0, 0.0), claim(2, P2, 10.0, 0.0)];
+        // Another player's bastion doesn't push this city, even nearer.
+        push_borders(&mut claims, &[bastion(P2, 1.0, 0.0, 4.0)]);
+        assert_eq!(claims[0].radius, BORDER_RADIUS);
+        assert_eq!(claims[1].radius, BORDER_RADIUS + 4.0);
+        // Beyond the city's reach, it pushes nothing.
+        let mut claims = [claim(1, P1, 0.0, 0.0)];
+        push_borders(&mut claims, &[bastion(P1, CITY_RADIUS + 0.5, 0.0, 4.0)]);
+        assert_eq!(claims[0].radius, BORDER_RADIUS);
+        // No city of its owner's at all.
+        let mut claims = [claim(1, P2, 0.0, 0.0)];
+        push_borders(&mut claims, &[bastion(P1, 0.0, 0.0, 4.0)]);
+        assert_eq!(claims[0].radius, BORDER_RADIUS);
+    }
+
+    #[test]
+    fn a_bastion_between_two_cities_goes_to_the_nearer_then_the_older() {
+        let mut claims = [claim(2, P1, 0.0, 0.0), claim(1, P1, 20.0, 0.0)];
+        push_borders(&mut claims, &[bastion(P1, 9.0, 0.0, 4.0)]);
+        assert_eq!(
+            (claims[0].radius, claims[1].radius),
+            (BORDER_RADIUS + 4.0, BORDER_RADIUS)
+        );
+        // Exactly between them: the lower id, whatever the order.
+        let mut claims = [claim(2, P1, 0.0, 0.0), claim(1, P1, 20.0, 0.0)];
+        push_borders(&mut claims, &[bastion(P1, 10.0, 0.0, 4.0)]);
+        assert_eq!(
+            (claims[0].radius, claims[1].radius),
+            (BORDER_RADIUS, BORDER_RADIUS + 4.0)
+        );
     }
 
     #[test]

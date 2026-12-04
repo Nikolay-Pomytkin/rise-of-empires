@@ -1,11 +1,13 @@
-//! Roads on the ground: packed earth set with worn cobbles, wherever the
-//! client has worked out there are roads (`MatchInfo::roads`, the same ones
-//! the sim walks units along).
+//! Roads on the ground, wherever the client has worked out there are roads
+//! (`MatchInfo::roads`, the same ones the sim walks units along).
 //!
-//! The texture is painted here at startup, in Rust: a height field of
-//! earth, flat stones and gravel, lit from the top of the screen, repeating
-//! every [`TEXTURE_TILES`] tiles. It is mapped in grid space like the
-//! terrain's, so it runs on across tiles and chunks.
+//! A road's surface is its owner's era (`MatchInfo::era_of` of the player
+//! whose border it lies in, era 1 on unclaimed land): packed dirt in
+//! Antiquity, earth and gravel in the Middle Ages, cobbles in the Industrial
+//! era and asphalt in the Modern. The textures are painted here at startup,
+//! in Rust: a height field and a colour per texel, lit from the top of the
+//! screen, repeating every [`TEXTURE_TILES`] tiles. They are mapped in grid
+//! space like the terrain's, so they run on across tiles and chunks.
 //!
 //! A road is drawn narrower than the tiles it runs over ([`ROAD_WIDTH`]),
 //! with a clear edge ([`RoadShape`]): a band along the lines joining the
@@ -15,7 +17,10 @@
 //! split into chunks like the terrain, one mesh each: a lattice of points a
 //! quarter of a tile apart, each carrying its signed distance to the road's
 //! edge, which `road.wgsl` cuts sharply per pixel and lines in a darker
-//! shoulder. Only the chunks whose roads (or buildings) changed are rebuilt.
+//! shoulder. A chunk is one mesh per era present in it (each lattice cell
+//! belongs to the era of the tile it lies in, so the edges stay continuous
+//! where two eras meet). Only the chunks whose roads, buildings or eras
+//! changed are rebuilt.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -56,10 +61,25 @@ const EDGE_WAVER: f32 = 0.025;
 /// where the building's sprite covers it, so no grass shows along the wall.
 const UNDER_WALL: f32 = 0.06;
 
-/// The look `road.wgsl` gives a road: (signed range in tiles, the width of
-/// the darker shoulder inside its edge in tiles, how much darker the
-/// shoulder is, how strong the dark line just outside the edge is).
-const LOOK: Vec4 = Vec4::new(SIGNED_RANGE, 0.07, 0.3, 0.55);
+/// How many eras there are (`MatchInfo::era_of` runs from 1 to this).
+const ERAS: u8 = 4;
+
+/// The look `road.wgsl` gives a road of each era (index era - 1): (signed
+/// range in tiles, the width of the shoulder inside its edge in tiles, how
+/// much darker the shoulder is, how strong the dark line just outside the
+/// edge is). A negative darkness lightens the shoulder instead: the pale
+/// kerb of a cobbled or tarred road.
+const LOOKS: [Vec4; ERAS as usize] = [
+    Vec4::new(SIGNED_RANGE, 0.07, 0.22, 0.4),
+    Vec4::new(SIGNED_RANGE, 0.07, 0.3, 0.55),
+    Vec4::new(SIGNED_RANGE, 0.06, -0.3, 0.5),
+    Vec4::new(SIGNED_RANGE, 0.05, -0.8, 0.6),
+];
+
+/// The era's index into per-era lists, clamped to the eras there are.
+fn era_index(era: u8) -> usize {
+    usize::from(era.clamp(1, ERAS)) - 1
+}
 
 /// A road's material: the painted texture, cut to the road's shape.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -93,7 +113,8 @@ impl Plugin for RoadMaterialPlugin {
 /// The road material in use.
 #[derive(Resource)]
 pub struct RoadArt {
-    material: Handle<RoadMaterial>,
+    /// One per era, index era - 1.
+    materials: Vec<Handle<RoadMaterial>>,
 }
 
 /// Marker for road chunk meshes, so a match teardown can remove them.
@@ -103,44 +124,72 @@ pub struct RoadChunk;
 /// What the road meshes show.
 #[derive(Resource, Default)]
 pub struct DrawnRoads {
-    /// The roads and buildings drawn, by digest.
-    digest: Option<(u64, u64)>,
-    /// Per chunk: the fingerprint of the roads its mesh was built from, and
-    /// the mesh's entity.
-    chunks: BTreeMap<(i32, i32), (u64, Entity)>,
+    /// The roads, buildings and claims (with the eras) drawn, by digest.
+    digest: Option<(u64, u64, u64)>,
+    /// Per chunk and era: the fingerprint of what its mesh was built from,
+    /// and the mesh's entity.
+    chunks: BTreeMap<((i32, i32), u8), (u64, Entity)>,
 }
 
-/// Paint the road texture and make its material.
+/// Paint the road textures and make their materials, one per era.
 pub fn setup_road_art(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<RoadMaterial>>,
 ) {
     let side = TEXTURE_SIZE as u32;
-    let mut image = Image::new(
-        Extent3d {
-            width: side,
-            height: side,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        road_texels(TEXTURE_SIZE),
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        address_mode_v: ImageAddressMode::Repeat,
-        ..ImageSamplerDescriptor::linear()
-    });
-    let material = materials.add(RoadMaterial {
-        look: LOOK,
-        texture: images.add(image),
-    });
-    commands.insert_resource(RoadArt { material });
+    let materials = (1..=ERAS)
+        .map(|era| {
+            let mut image = Image::new(
+                Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                road_texels(TEXTURE_SIZE, era),
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::RENDER_WORLD,
+            );
+            image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                ..ImageSamplerDescriptor::linear()
+            });
+            materials.add(RoadMaterial {
+                look: LOOKS[era_index(era)],
+                texture: images.add(image),
+            })
+        })
+        .collect();
+    commands.insert_resource(RoadArt { materials });
 }
 
-/// Rebuild the road meshes of the chunks whose roads changed.
+/// A digest of the borders and the eras: what decides each road tile's
+/// surface besides the roads themselves.
+fn claims_digest(info: &crate::session::MatchInfo) -> u64 {
+    let mut h = StateHasher::default();
+    for claim in info.territory().claims() {
+        h.u64(claim.id);
+        h.u8(claim.owner.0);
+        h.u32(claim.x.to_bits());
+        h.u32(claim.z.to_bits());
+        h.u32(claim.radius.to_bits());
+    }
+    for (player, era) in info.eras() {
+        h.u8(player.0);
+        h.u8(era);
+    }
+    h.finish()
+}
+
+/// The era of the road on tile (x, z): its owner's, or the first on land
+/// nobody holds.
+fn era_at(info: &crate::session::MatchInfo, x: i32, z: i32) -> u8 {
+    info.era_of(info.territory().owner(x, z))
+}
+
+/// Rebuild the road meshes of the chunks whose roads, or eras, changed.
 pub fn update_roads(
     mut commands: Commands,
     session: NonSend<SimSession>,
@@ -152,7 +201,7 @@ pub fn update_roads(
         return;
     };
     let roads = info.roads();
-    let digest = (roads.digest(), info.buildings_digest());
+    let digest = (roads.digest(), info.buildings_digest(), claims_digest(info));
     if drawn.digest == Some(digest) {
         return;
     }
@@ -162,34 +211,43 @@ pub fn update_roads(
     let (map, nodes) = (info.map(), info.node_tiles());
     let blocked = |x: i32, z: i32| !map.is_land(x as f32, z as f32) || nodes.contains(&(x, z));
     let shape = RoadShape::new(roads, buildings, blocked);
-    let wanted = chunk_prints(&shape);
-    let gone: Vec<(i32, i32)> = drawn
+    let era = |x: i32, z: i32| era_at(info, x, z);
+    let wanted = chunk_prints(&shape, &era);
+    let gone: Vec<((i32, i32), u8)> = drawn
         .chunks
         .iter()
-        .filter(|(chunk, (print, _))| wanted.get(chunk) != Some(print))
-        .map(|(chunk, _)| *chunk)
+        .filter(|((chunk, _), (print, _))| wanted.get(chunk) != Some(print))
+        .map(|(key, _)| *key)
         .collect();
-    for chunk in gone {
-        if let Some((_, entity)) = drawn.chunks.remove(&chunk) {
+    for key in gone {
+        if let Some((_, entity)) = drawn.chunks.remove(&key) {
             commands.entity(entity).despawn();
         }
     }
     for (chunk, print) in wanted {
-        if drawn.chunks.contains_key(&chunk) {
+        let has = drawn
+            .chunks
+            .range((chunk, 0)..=(chunk, u8::MAX))
+            .next()
+            .is_some();
+        if has {
             continue;
         }
-        let Some(mesh) = chunk_mesh(&shape, chunk) else {
-            continue;
-        };
-        let entity = commands
-            .spawn((
-                RoadChunk,
-                Mesh2d(meshes.add(mesh)),
-                MeshMaterial2d(art.material.clone()),
-                Transform::from_xyz(0.0, 0.0, layers::ROADS),
-            ))
-            .id();
-        drawn.chunks.insert(chunk, (print, entity));
+        for era_number in 1..=ERAS {
+            let keep = |(x, z): (i32, i32)| era(x, z).clamp(1, ERAS) == era_number;
+            let Some(mesh) = chunk_mesh(&shape, chunk, keep) else {
+                continue;
+            };
+            let entity = commands
+                .spawn((
+                    RoadChunk,
+                    Mesh2d(meshes.add(mesh)),
+                    MeshMaterial2d(art.materials[era_index(era_number)].clone()),
+                    Transform::from_xyz(0.0, 0.0, layers::ROADS),
+                ))
+                .id();
+            drawn.chunks.insert((chunk, era_number), (print, entity));
+        }
     }
 }
 
@@ -214,13 +272,21 @@ fn chunk_of(t: i32) -> i32 {
 /// it and two tiles round it, and which of them are joined, which shape its
 /// edges, the building tiles
 /// beside them, which the roads hug, and the alleys paved between
-/// buildings.
-fn chunk_prints(shape: &RoadShape) -> BTreeMap<(i32, i32), u64> {
+/// buildings. Each also takes in the era of the tiles round them (`era`, by
+/// tile), since that decides which mesh a cell is in and what it is drawn
+/// with.
+fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i32, i32), u64> {
     let (roads, buildings) = (shape.roads, shape.buildings);
     let mut hashers: BTreeMap<(i32, i32), StateHasher> = BTreeMap::new();
     // Something at tile (x, z), described by `what`, shapes the chunks
     // within two tiles of it.
     let add = |x: i32, z: i32, what: [u64; 3], hashers: &mut BTreeMap<(i32, i32), StateHasher>| {
+        // The eras of the tile and those touching it, three bits each.
+        let eras = (-1..=1)
+            .flat_map(|dz| (-1..=1).map(move |dx| (dx, dz)))
+            .fold(0u64, |all, (dx, dz)| {
+                all << 3 | u64::from(era(x + dx, z + dz).clamp(1, ERAS))
+            });
         let cxs: BTreeSet<i32> = [x - 2, x, x + 2].map(chunk_of).into();
         let czs: BTreeSet<i32> = [z - 2, z, z + 2].map(chunk_of).into();
         for &cz in &czs {
@@ -229,6 +295,7 @@ fn chunk_prints(shape: &RoadShape) -> BTreeMap<(i32, i32), u64> {
                 h.i32(x);
                 h.i32(z);
                 what.iter().for_each(|&v| h.u64(v));
+                h.u64(eras);
             }
         }
     };
@@ -528,8 +595,24 @@ impl<'a> RoadShape<'a> {
     }
 }
 
-/// A road chunk's mesh, or `None` if no road reaches into it.
-fn chunk_mesh(shape: &RoadShape, (cx, cz): (i32, i32)) -> Option<Mesh> {
+/// The tile a lattice cell lies in, by its middle.
+fn cell_tile(i: i32, j: i32) -> (i32, i32) {
+    let steps = STEPS as f32;
+    (
+        ((i as f32 + 0.5) / steps).round() as i32,
+        ((j as f32 + 0.5) / steps).round() as i32,
+    )
+}
+
+/// A road chunk's mesh of the cells whose tile `keep` accepts, or `None` if
+/// no road reaches into it. Every cell is in the tile its middle lies in, so
+/// with `keep` choosing one era's tiles, each cell lands in exactly one era's
+/// mesh, and the signed distances at a seam are those of one road.
+fn chunk_mesh(
+    shape: &RoadShape,
+    (cx, cz): (i32, i32),
+    keep: impl Fn((i32, i32)) -> bool,
+) -> Option<Mesh> {
     let (x0, z0) = (cx * CHUNK, cz * CHUNK);
     let (x1, z1) = (x0 + CHUNK - 1, z0 + CHUNK - 1);
     // Lattice point (i, j) is grid (i, j) / STEPS. The chunk owns the cells
@@ -581,6 +664,9 @@ fn chunk_mesh(shape: &RoadShape, (cx, cz): (i32, i32)) -> Option<Mesh> {
     let mut colors: Vec<[f32; 4]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     for (i, j) in cells {
+        if !keep(cell_tile(i, j)) {
+            continue;
+        }
         let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
         let depth = corners.map(|(ci, cj)| inside(ci, cj));
         if depth.iter().all(|&d| d < -MARGIN) {
@@ -713,13 +799,205 @@ fn features(u: f32, v: f32, size: usize, cells: i32, seed: u32) -> (f32, f32, (i
     nearest
 }
 
-/// The road texture, `size` texels square, as sRGB bytes: packed earth with
-/// flat stones set into it where the road is well made, gravel, and the
-/// dust over it all, lit from the top of the screen.
-///
-/// Texture u runs along grid x and v along grid z, and the top of the
-/// screen is grid (+x, +z), so the light comes from (+u, +v).
-fn road_texels(size: usize) -> Vec<u8> {
+/// The road texture of `era`, `size` texels square, as sRGB bytes (see the
+/// painters it picks from). Texture u runs along grid x and v along grid z,
+/// and the top of the screen is grid (+x, +z), so the light comes from
+/// (+u, +v).
+fn road_texels(size: usize, era: u8) -> Vec<u8> {
+    match era.clamp(1, ERAS) {
+        1 => dirt_texels(size),
+        2 => earth_texels(size),
+        3 => cobble_texels(size),
+        _ => asphalt_texels(size),
+    }
+}
+
+/// Light a height field with an albedo and a shadow factor per texel, from
+/// the top of the screen, into sRGB bytes. `relief` is how strongly slopes
+/// catch the light.
+fn lit_texels(
+    size: usize,
+    height: &[f32],
+    albedo: &[[f32; 3]],
+    hollow: &[f32],
+    relief: f32,
+) -> Vec<u8> {
+    let at = |u: i32, v: i32| {
+        let (u, v) = (
+            u.rem_euclid(size as i32) as usize,
+            v.rem_euclid(size as i32) as usize,
+        );
+        height[v * size + u]
+    };
+    let light = Vec3::new(0.5, 0.5, 0.7).normalize();
+    let mut texels = Vec::with_capacity(size * size * 4);
+    for v in 0..size as i32 {
+        for u in 0..size as i32 {
+            let du = (at(u + 1, v) - at(u - 1, v)) * 2.0;
+            let dv = (at(u, v + 1) - at(u, v - 1)) * 2.0;
+            let normal = Vec3::new(-du, -dv, 1.0).normalize();
+            let lit = (1.0 + relief * (normal.dot(light) - light.z)).clamp(0.6, 1.3);
+            let i = v as usize * size + u as usize;
+            for c in 0..3 {
+                let value = albedo[i][c] * lit * hollow[i];
+                texels.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+            texels.push(255);
+        }
+    }
+    texels
+}
+
+/// Era 1, Antiquity: packed dirt, lighter and smoother than the earth of the
+/// Middle Ages, with no gravel, only a few shallow ruts worn along and across
+/// it and the odd pale, dry patch.
+fn dirt_texels(size: usize) -> Vec<u8> {
+    let mut height = vec![0.0f32; size * size];
+    let mut albedo = vec![[0.0f32; 3]; size * size];
+    let hollow = vec![1.0f32; size * size];
+    for v in 0..size {
+        for u in 0..size {
+            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
+            let earth = fractal(fu, fv, size, 4, 3, 131);
+            let fine = fractal(fu, fv, size, 32, 2, 133);
+            let grain = hash01(u as i32, v as i32, 141);
+            let dry = smoothstep((fractal(fu, fv, size, 4, 2, 151) - 0.45) / 0.3);
+            let dark = [0.55, 0.46, 0.34];
+            let light = [0.76, 0.67, 0.52];
+            let t = (0.25 + 0.5 * earth + 0.1 * dry + 0.1 * fine + 0.03 * (grain - 0.5))
+                .clamp(0.0, 1.0);
+            let mut colour: [f32; 3] = std::array::from_fn(|c| dark[c] + (light[c] - dark[c]) * t);
+            let mut h = 0.12 * earth + 0.03 * fine;
+            // Ruts: a few shallow, wavering grooves, in patches where
+            // traffic has worn them, along u in some and along v in others
+            // (a road runs both ways).
+            let sf = size as f32;
+            let waver = (fractal(fu, fv, size, 4, 2, 161) - 0.5) * 0.16;
+            let groove = |across: f32, seed: u32| {
+                let nearest = (across / sf + waver).fract() * 2.0 % 1.0 - 0.5;
+                let band = 1.0 - smoothstep((nearest.abs() - 0.05) / 0.12);
+                let worn = smoothstep((fractal(fu, fv, size, 2, 2, seed) - 0.42) / 0.3);
+                band * worn
+            };
+            let rut = groove(fv, 171).max(groove(fu, 173));
+            for c in colour.iter_mut() {
+                *c *= 1.0 - 0.09 * rut;
+            }
+            h -= 0.06 * rut;
+            let i = v * size + u;
+            height[i] = h;
+            albedo[i] = colour;
+        }
+    }
+    lit_texels(size, &height, &albedo, &hollow, 0.7)
+}
+
+/// Era 3, Industrial: cobbles. Rounded grey setts laid in courses, every
+/// other course shifted half a sett, with dark joints between them.
+fn cobble_texels(size: usize) -> Vec<u8> {
+    const ROWS: i32 = 18;
+    const COLS: i32 = 12;
+    let sf = size as f32;
+    // Joints and rounding are sized for a 256 texel texture.
+    let k = sf / 256.0;
+    let (rh, cw) = (sf / ROWS as f32, sf / COLS as f32);
+    let mut height = vec![0.0f32; size * size];
+    let mut albedo = vec![[0.0f32; 3]; size * size];
+    let mut hollow = vec![1.0f32; size * size];
+    for v in 0..size {
+        for u in 0..size {
+            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
+            let row = (fv / rh).floor() as i32;
+            let shift = if row % 2 == 1 { 0.5 } else { 0.0 };
+            let x = (fu + shift * cw).rem_euclid(sf);
+            let col = (x / cw).floor() as i32;
+            let (rw, rr) = (row.rem_euclid(ROWS), col.rem_euclid(COLS));
+            // Position within the sett, in texels from its middle.
+            let p = Vec2::new(
+                (x / cw - col as f32 - 0.5) * cw,
+                (fv / rh - row as f32 - 0.5) * rh,
+            );
+            // Each sett a little different in size, tone and wear.
+            let jitter = hash01(rr, rw, 211);
+            let half = Vec2::new(
+                cw / 2.0 - k * (0.8 + 0.8 * jitter),
+                rh / 2.0 - k * (0.7 + 0.6 * jitter),
+            );
+            let radius = 3.2 * k;
+            let q = p.abs() - (half - Vec2::splat(radius));
+            let d = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - radius;
+            let grain = hash01(u as i32, v as i32, 221);
+            let mottle = fractal(fu, fv, size, 16, 3, 231);
+            let tone = 0.5 + 0.2 * hash01(rr, rw, 213) + 0.1 * (mottle - 0.5);
+            let warm = 0.05 * (hash01(rr, rw, 215) - 0.5);
+            let stone = [
+                tone * (1.0 + warm) + 0.03 * (grain - 0.5),
+                tone + 0.03 * (grain - 0.5),
+                tone * (1.0 - warm) + 0.03 * (grain - 0.5),
+            ];
+            // Grit and mud in the joints.
+            let joint_tone = 0.14 + 0.07 * grain + 0.05 * mottle;
+            let joint = [joint_tone * 1.1, joint_tone, joint_tone * 0.9];
+            let on = 1.0 - smoothstep((d + 0.5 * k) / (1.2 * k));
+            let i = v * size + u;
+            albedo[i] = std::array::from_fn(|c| joint[c] + (stone[c] - joint[c]) * on);
+            // A low dome, highest in the middle of the sett, worn flat on top.
+            let dome = smoothstep(-d / (radius + 2.0 * k));
+            height[i] = 0.35 * dome + 0.02 * grain * on;
+            hollow[i] = 0.75 + 0.25 * on;
+        }
+    }
+    lit_texels(size, &height, &albedo, &hollow, 1.0)
+}
+
+/// Era 4, Modern: asphalt. Dark grey, speckled with fine aggregate, with a
+/// few paler and darker patches where it was laid or mended and some cracks.
+fn asphalt_texels(size: usize) -> Vec<u8> {
+    let mut height = vec![0.0f32; size * size];
+    let mut albedo = vec![[0.0f32; 3]; size * size];
+    let mut hollow = vec![1.0f32; size * size];
+    for v in 0..size {
+        for u in 0..size {
+            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
+            let broad = fractal(fu, fv, size, 4, 3, 311);
+            let mid = fractal(fu, fv, size, 16, 3, 313);
+            let grain = hash01(u as i32, v as i32, 321);
+            let grain2 = hash01(u as i32 / 2, v as i32 / 2, 323);
+            // A mended patch: a different tone with a clean edge.
+            let patch = smoothstep((fractal(fu, fv, size, 3, 2, 331) - 0.6) / 0.03);
+            let base = 0.2 + 0.07 * broad + 0.03 * (mid - 0.5) + 0.03 * patch;
+            let mut tone = base + 0.07 * (grain - 0.5);
+            // Fine aggregate: pale and dark flecks.
+            if grain > 0.93 {
+                tone += 0.12 * (grain2 + 0.3);
+            } else if grain < 0.06 {
+                tone -= 0.06;
+            }
+            let mut crack = 0.0;
+            // Cracks: the borders between cells of a coarse, wobbling grid,
+            // only some of them, and only in places.
+            let wobble = (fractal(fu, fv, size, 32, 2, 341) - 0.5) * 0.25;
+            let (d1, d2, cell) = features(fu, fv, size, 5, 351);
+            let seam = d2 - d1 + wobble;
+            let present =
+                hash01(cell.0, cell.1, 353) < 0.4 && fractal(fu, fv, size, 4, 2, 355) > 0.5;
+            if present && seam < 0.012 {
+                crack = 1.0 - smoothstep(seam.max(0.0) / 0.012);
+            }
+            tone *= 1.0 - 0.4 * crack;
+            let tint = [1.0, 1.0, 1.04];
+            albedo[v * size + u] = tint.map(|t| tone * t);
+            height[v * size + u] = 0.06 * grain + 0.04 * mid - 0.15 * crack;
+            hollow[v * size + u] = 1.0 - 0.12 * crack;
+        }
+    }
+    lit_texels(size, &height, &albedo, &hollow, 0.5)
+}
+
+/// Era 2, the Middle Ages: packed earth with flat stones set into it where
+/// the road is well made, gravel, and the dust over it all, lit from the top
+/// of the screen.
+fn earth_texels(size: usize) -> Vec<u8> {
     let mut height = vec![0.0f32; size * size];
     let mut albedo = vec![[0.0f32; 3]; size * size];
     let mut hollow = vec![0.0f32; size * size];
@@ -795,30 +1073,7 @@ fn road_texels(size: usize) -> Vec<u8> {
     }
 
     // Light it: slopes facing the top of the screen catch the light.
-    let at = |u: i32, v: i32| {
-        let (u, v) = (
-            u.rem_euclid(size as i32) as usize,
-            v.rem_euclid(size as i32) as usize,
-        );
-        height[v * size + u]
-    };
-    let light = Vec3::new(0.5, 0.5, 0.7).normalize();
-    let mut texels = Vec::with_capacity(size * size * 4);
-    for v in 0..size as i32 {
-        for u in 0..size as i32 {
-            let du = (at(u + 1, v) - at(u - 1, v)) * 2.0;
-            let dv = (at(u, v + 1) - at(u, v - 1)) * 2.0;
-            let normal = Vec3::new(-du, -dv, 1.0).normalize();
-            let lit = (1.0 + 0.8 * (normal.dot(light) - light.z)).clamp(0.6, 1.3);
-            let i = v as usize * size + u as usize;
-            for c in 0..3 {
-                let value = albedo[i][c] * lit * hollow[i];
-                texels.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
-            }
-            texels.push(255);
-        }
-    }
-    texels
+    lit_texels(size, &height, &albedo, &hollow, 0.8)
 }
 
 #[cfg(test)]
@@ -1061,8 +1316,8 @@ mod tests {
         let roads = line((0..5).map(|x| (x, 0)));
         let none = Buildings::new();
         let shape = RoadShape::new(&roads, &none, |_, _| false);
-        assert!(chunk_mesh(&shape, (5, 5)).is_none());
-        let mesh = chunk_mesh(&shape, (0, 0)).expect("roads in the first chunk");
+        assert!(chunk_mesh(&shape, (5, 5), |_| true).is_none());
+        let mesh = chunk_mesh(&shape, (0, 0), |_| true).expect("roads in the first chunk");
         let count = mesh.count_vertices();
         // Five tiles of road, three quarters of a tile wide plus its margin:
         // a strip of quarter-tile cells about 23 long and 4 to 5 across.
@@ -1070,8 +1325,8 @@ mod tests {
         // A road along the chunk's edge reaches into the next chunk too.
         let edge = line([(-1, 5), (0, 5)]);
         let shape = RoadShape::new(&edge, &none, |_, _| false);
-        assert!(chunk_mesh(&shape, (-1, 0)).is_some());
-        assert!(chunk_mesh(&shape, (0, 0)).is_some());
+        assert!(chunk_mesh(&shape, (-1, 0), |_| true).is_some());
+        assert!(chunk_mesh(&shape, (0, 0), |_| true).is_some());
     }
 
     #[test]
@@ -1079,8 +1334,9 @@ mod tests {
         let none = Buildings::new();
         let a = line((0..5).map(|x| (x, 0)).chain([(100, 100)]));
         let b = line((0..5).map(|x| (x, 0)).chain([(101, 100)]));
-        let prints =
-            |roads, buildings| chunk_prints(&RoadShape::new(roads, buildings, |_, _| false));
+        let prints = |roads, buildings| {
+            chunk_prints(&RoadShape::new(roads, buildings, |_, _| false), &|_, _| 1)
+        };
         let (pa, pb) = (prints(&a, &none), prints(&b, &none));
         // The far road moved within its chunk; the near one didn't.
         assert_eq!(pa[&(0, 0)], pb[&(0, 0)]);
@@ -1125,7 +1381,7 @@ mod tests {
         }
         // And the mesh covers it: cells round the middle of the gap, far
         // from any road tile, are drawn with the road inside them.
-        let mesh = chunk_mesh(&shape, (0, 0)).expect("roads in the first chunk");
+        let mesh = chunk_mesh(&shape, (0, 0), |_| true).expect("roads in the first chunk");
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -1147,14 +1403,140 @@ mod tests {
         assert!(distance(&over_water, 12.5, 0.0) > 0.0);
         // The chunk's fingerprint knows the alley is there.
         let alone = Buildings::new();
-        let without = chunk_prints(&RoadShape::new(&ring, &alone, |_, _| false));
-        assert_ne!(chunk_prints(&shape)[&(0, 0)], without[&(0, 0)]);
+        let without = chunk_prints(&RoadShape::new(&ring, &alone, |_, _| false), &|_, _| 1);
+        assert_ne!(chunk_prints(&shape, &|_, _| 1)[&(0, 0)], without[&(0, 0)]);
+    }
+
+    /// The triangles of a mesh, each as its corners' positions (as bits),
+    /// in order.
+    fn triangles(mesh: &Mesh) -> BTreeSet<[[u32; 2]; 3]> {
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("no indices");
+        };
+        let at = |i: u32| {
+            let p = positions[i as usize];
+            [p[0].to_bits(), p[1].to_bits()]
+        };
+        indices
+            .chunks(3)
+            .map(|t| [at(t[0]), at(t[1]), at(t[2])])
+            .collect()
+    }
+
+    #[test]
+    fn a_chunk_split_between_eras_puts_every_cell_in_one_mesh() {
+        // A road across a chunk whose west half is one owner's, the east
+        // half another's, and the far end a third's, the owners in
+        // different eras.
+        let roads = line((0..24).map(|x| (x, 0)));
+        let none = Buildings::new();
+        let shape = RoadShape::new(&roads, &none, |_, _| false);
+        let era = |x: i32| match x {
+            ..=7 => 1,
+            8..=15 => 3,
+            _ => 4,
+        };
+        let whole = triangles(&chunk_mesh(&shape, (0, 0), |_| true).expect("a road"));
+        let mut union = BTreeSet::new();
+        let mut total = 0;
+        for want in [1, 3, 4] {
+            let keep = |(x, _): (i32, i32)| era(x) == want;
+            let part = triangles(&chunk_mesh(&shape, (0, 0), keep).expect("a part"));
+            assert!(union.is_disjoint(&part), "era {want} shares a cell");
+            total += part.len();
+            union.extend(part);
+        }
+        assert_eq!(total, union.len());
+        assert_eq!(union, whole);
+        // A cell in the first era's tiles is not in a later era's mesh.
+        let first = triangles(&chunk_mesh(&shape, (0, 0), |(x, _)| era(x) == 1).unwrap());
+        let last = triangles(&chunk_mesh(&shape, (0, 0), |(x, _)| era(x) == 4).unwrap());
+        assert!(first.is_disjoint(&last));
+        assert!(first.len() < whole.len() && last.len() < whole.len());
+        // And an era with no tiles has no mesh.
+        assert!(chunk_mesh(&shape, (0, 0), |(x, _)| x > 100).is_none());
+    }
+
+    #[test]
+    fn a_chunks_print_follows_the_era_of_its_roads_owner() {
+        let none = Buildings::new();
+        let roads = line((0..5).map(|x| (x, 0)).chain([(100, 100)]));
+        let shape = RoadShape::new(&roads, &none, |_, _| false);
+        let before = chunk_prints(&shape, &|_, _| 1);
+        // The player holding the far road's land reaches the next era.
+        let after = chunk_prints(&shape, &|x, _| if x >= 64 { 2 } else { 1 });
+        assert_eq!(before[&(0, 0)], after[&(0, 0)]);
+        assert_ne!(before[&(3, 3)], after[&(3, 3)]);
+        // The land changing hands is the same as its era changing.
+        let handed = chunk_prints(&shape, &|x, _| if x >= 64 { 3 } else { 1 });
+        assert_ne!(handed[&(3, 3)], after[&(3, 3)]);
+        // A border moving past a road changes the chunk it shapes.
+        let near = chunk_prints(&shape, &|x, _| if (3..64).contains(&x) { 2 } else { 1 });
+        assert_ne!(near[&(0, 0)], before[&(0, 0)]);
+        assert_eq!(near[&(3, 3)], before[&(3, 3)]);
+    }
+
+    #[test]
+    fn the_middle_ages_road_is_unchanged() {
+        // A checksum of the texture as it was before the eras: the second
+        // era keeps today's earth and gravel.
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for byte in road_texels(64, 2) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        assert_eq!(hash, 0xb0a9_0a41_fef9_9fb2);
+    }
+
+    #[test]
+    fn every_era_has_its_own_seamless_surface() {
+        let size = 64;
+        let mean = |era: u8| {
+            let texels = road_texels(size, era);
+            assert_eq!(texels.len(), size * size * 4);
+            let pixel = |u: usize, v: usize| {
+                let i = (v * size + u) * 4;
+                [texels[i], texels[i + 1], texels[i + 2]].map(f32::from)
+            };
+            let step = |a: usize, b: usize| -> f32 {
+                (0..size)
+                    .map(|v| {
+                        let (p, q) = (pixel(a, v), pixel(b, v));
+                        (0..3).map(|c| (p[c] - q[c]).abs()).sum::<f32>()
+                    })
+                    .sum::<f32>()
+                    / size as f32
+            };
+            let seam = step(size - 1, 0);
+            let typical = (1..size).map(|u| step(u - 1, u)).sum::<f32>() / (size - 1) as f32;
+            assert!(
+                seam < typical * 2.0 + 1.0,
+                "era {era}: {seam} against {typical}"
+            );
+            texels
+                .chunks(4)
+                .map(|t| f32::from(t[0]) + f32::from(t[1]) + f32::from(t[2]))
+                .sum::<f32>()
+                / (3.0 * (size * size) as f32)
+        };
+        let means: Vec<f32> = (1..=ERAS).map(mean).collect();
+        // Dirt is lighter than earth, asphalt darker than all.
+        assert!(means[0] > means[1], "{means:?}");
+        assert!(means[3] < means[1] && means[3] < means[2], "{means:?}");
+        // A pale kerb for cobbles and asphalt, a dark shoulder before.
+        assert!(LOOKS[0].z > 0.0 && LOOKS[1].z > 0.0);
+        assert!(LOOKS[2].z < 0.0 && LOOKS[3].z < 0.0);
     }
 
     #[test]
     fn the_texture_is_earthy_and_tiles_seamlessly() {
         let size = 64;
-        let texels = road_texels(size);
+        let texels = road_texels(size, 2);
         assert_eq!(texels.len(), size * size * 4);
         let pixel = |u: usize, v: usize| {
             let i = (v * size + u) * 4;

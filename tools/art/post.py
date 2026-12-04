@@ -3,6 +3,13 @@
 
 Usage (from the repo root, after render_all.py):
     python3 tools/art/post.py target/art/raw
+    python3 tools/art/post.py target/art/raw --only oil_well oil_seep portrait:oil_well
+
+With `--only`, just the named sprites (and the rest of their frame group),
+units (`units.<key>`, or a unit's sheet key) and portraits (`portrait:<name>`)
+are processed, and their entries in art.roe are replaced or added; the rest
+of the manifest and every other image stay as they are. A full run rebuilds
+everything, and takes a long while and much memory.
 
 Steps per asset: team tint (from the mask pass), Kuwahara paint filter,
 colour grade, downsample, soft ground shadow, painted outline, crop. Citizen
@@ -53,6 +60,7 @@ ASSETS_CFG = {
     "barracks": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
     "siege_factory": ("buildings", 6, 0.0, 1.75),
+    "castle": ("buildings", 6, 0.0, 2.0),
     **{
         f"tree_{n}{suffix}": ("resources", 0, 0.0, 0.45)
         for suffix in ("", "_winter", "_desert")
@@ -60,6 +68,7 @@ ASSETS_CFG = {
     },
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
+    "oil_seep": ("resources", 3, 0.0, 0.95),
     **{
         f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.5)
         for suffix in ("", "_winter", "_desert")
@@ -68,11 +77,13 @@ ASSETS_CFG = {
     "farm": ("buildings", 5, 0.0, 1.5),
     "lumber_camp": ("buildings", 5, 0.0, 1.0),
     "mine": ("buildings", 5, 0.0, 1.0),
+    "oil_well": ("buildings", 5, 0.0, 1.0),
     "library": ("buildings", 6, 0.0, 1.5),
     "granary": ("buildings", 5, 0.0, 1.0),
     "lumber_mill": ("buildings", 5, 0.0, 1.0),
     "smelter": ("buildings", 5, 0.0, 1.0),
     "university": ("buildings", 6, 0.0, 1.5),
+    "market": ("buildings", 6, 0.0, 1.5),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -134,14 +145,17 @@ for _culture in CULTURES:
         "barracks",
         "stable",
         "siege_factory",
+        "castle",
         "farm",
         "lumber_camp",
         "mine",
+        "oil_well",
         "library",
         "granary",
         "lumber_mill",
         "smelter",
         "university",
+        "market",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 # Farms through the season: every stage of a culture's farm like the farm.
@@ -203,6 +217,11 @@ UNIT_CFG = {
     # back (the game holds the last frame until the next shot).
     "catapult": (CITIZEN_KUWAHARA, 0.55, 0.68, {"attack": 9.0, "walk": 10.0}),
     "trebuchet": (CITIZEN_KUWAHARA, 0.8, 0.95, {"attack": 7.0, "walk": 9.0}),
+    # The caravan: a mule and its cart, as long as a trebuchet. The walk is
+    # drawn for 16 fps (caravan.WALK_FPS: its wheels roll and its hooves
+    # stay planted at that ground per cycle); standing, the mule shifts
+    # slowly.
+    "caravan": (CITIZEN_KUWAHARA, 0.8, 0.95, {"idle": 4.0, "walk": 16.0}),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])
@@ -543,9 +562,11 @@ def ron_str(s):
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    if not args or (len(args) > 1 and args[1] != "--only"):
         sys.exit(__doc__)
-    raw = os.path.abspath(sys.argv[1])
+    raw = os.path.abspath(args[0])
+    only = set(args[2:]) if len(args) > 1 else None
     with open(os.path.join(raw, "meta.json")) as f:
         meta = json.load(f)
     ss = meta["_config"]["supersample"]
@@ -556,6 +577,8 @@ def main():
     for name in ASSETS_CFG:
         groups.setdefault(frame_group(name), []).append(name)
     for members in groups.values():
+        if only is not None and not any(name in only for name in members):
+            continue
         # Every sprite of a group is cropped to their shared bounds, so they
         # can stand in for one another in place.
         done = {}
@@ -584,6 +607,21 @@ def main():
             pick = (sx0, size[1] - sy1, sx1, size[1] - sy0)
             manifest_sprites.append((name, path, size, anchor, ring_width(ground, own), pick, own if own != density else None))
             print(f"[post] {name}: {size[0]}x{size[1]}")
+
+    if only is not None:
+        units = {
+            name: citizen_sheets(raw, name, meta[name], ss, density, radius, shadow_r, ground, fps)
+            for name, (radius, shadow_r, ground, fps) in UNIT_CFG.items()
+            if name in only or f"units.{name}" in only
+        }
+        wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
+        subjects = {n: s for n, s in meta["portraits"]["subjects"].items() if n in wanted}
+        missing = wanted - subjects.keys()
+        if missing:
+            sys.exit(f"no raw portraits for {sorted(missing)}")
+        portraits = portrait_images(raw, {"subjects": subjects}, ss)
+        update_manifest(manifest_sprites, units, portraits)
+        return
 
     manifest_sprites.append(selection_ring(density))
     manifest_sprites.append(selection_square(density))
@@ -1200,6 +1238,56 @@ def citizen_block(citizen, indent):
     return lines
 
 
+def sprite_line(name, path, size, anchor, footprint, *rest):
+    """One sprite's line in art.roe."""
+    pick = f", pick: Some(({rest[0][0]}, {rest[0][1]}, {rest[0][2]}, {rest[0][3]}))" if rest else ""
+    own = f", density: Some({rest[1]:.1f})" if len(rest) > 1 and rest[1] else ""
+    return (
+        f"        {ron_str(name)}: (path: {ron_str(path)}, size: ({size[0]}, {size[1]}), "
+        f"anchor: ({anchor[0]:.2f}, {anchor[1]:.2f}), footprint: {footprint:.1f}{pick}{own}),"
+    )
+
+
+def update_manifest(sprites, units, portraits):
+    """Replace or add these entries in the art.roe already written, and
+    leave everything else in it alone (`--only`)."""
+    path = os.path.join(ASSETS, "data", "art.roe")
+    with open(path) as f:
+        lines = f.read().split("\n")
+
+    def block(header):
+        start = lines.index(header)
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == "    },")
+        return start, end
+
+    def replace_lines(header, entries):
+        for key, new in entries:
+            start, end = block(header)
+            prefix = f"        {ron_str(key)}: "
+            at = next((i for i in range(start + 1, end) if lines[i].startswith(prefix)), None)
+            if at is None:
+                lines[end:end] = new
+                continue
+            # A one-line entry, or a block up to its closing line.
+            stop = at + 1
+            if lines[at].endswith("("):
+                stop = next(i for i in range(at + 1, end) if lines[i] == "        ),") + 1
+            lines[at:stop] = new
+
+    replace_lines("    sprites: {", [(entry[0], [sprite_line(*entry)]) for entry in sprites])
+    replace_lines(
+        "    units: {",
+        [(name, [f"        {ron_str(name)}: (", *citizen_block(unit, 12), "        ),"]) for name, unit in units.items()],
+    )
+    replace_lines(
+        "    portraits: {",
+        [(name, [f"        {ron_str(name)}: {ron_str(p)},"]) for name, p in portraits.items()],
+    )
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+    print(f"[post] updated {os.path.relpath(path, REPO)}: {len(sprites)} sprites, {len(units)} units, {len(portraits)} portraits")
+
+
 def write_manifest(density, sprites, citizen, variants, units, terrain, portraits):
     lines = [
         "// Generated by tools/art/post.py. Do not edit by hand.",
@@ -1213,13 +1301,8 @@ def write_manifest(density, sprites, citizen, variants, units, terrain, portrait
         f"    density: {density:.1f},",
         "    sprites: {",
     ]
-    for name, path, size, anchor, footprint, *rest in sprites:
-        pick = f", pick: Some(({rest[0][0]}, {rest[0][1]}, {rest[0][2]}, {rest[0][3]}))" if rest else ""
-        own = f", density: Some({rest[1]:.1f})" if len(rest) > 1 and rest[1] else ""
-        lines.append(
-            f"        {ron_str(name)}: (path: {ron_str(path)}, size: ({size[0]}, {size[1]}), "
-            f"anchor: ({anchor[0]:.2f}, {anchor[1]:.2f}), footprint: {footprint:.1f}{pick}{own}),"
-        )
+    for entry in sprites:
+        lines.append(sprite_line(*entry))
     lines += ["    },", "    citizen: ("]
     lines += citizen_block(citizen, 8)
     lines += ["    ),", "    // The same layout per culture; European is `citizen` above.", "    citizens: {"]

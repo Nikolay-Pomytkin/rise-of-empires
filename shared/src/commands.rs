@@ -34,11 +34,14 @@ pub enum UnitType {
     /// Built at a siege factory; the longest reach of all, and the heaviest
     /// stones, for knocking down buildings.
     Trebuchet,
+    /// Trained at a market; walks goods between two of its owner's cities
+    /// and is paid in gold at each end (`GameCommand::Trade`). Never fights.
+    Caravan,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 11] = [
+    pub const ALL: [UnitType; 12] = [
         UnitType::Citizen,
         UnitType::Infantry,
         UnitType::FishingBoat,
@@ -50,6 +53,7 @@ impl UnitType {
         UnitType::MountedArcher,
         UnitType::Catapult,
         UnitType::Trebuchet,
+        UnitType::Caravan,
     ];
 
     /// The units that make up an army: those trained to fight. Citizens
@@ -99,6 +103,15 @@ pub enum BuildingType {
     TerracottaArmy,
     GreatWall,
     HagiaSophia,
+    /// Beside an oil seep, from the Industrial Age: citizens pump oil.
+    OilWell,
+    /// From the Medieval Age, one per city: shoots arrows at enemies in
+    /// reach, more with soldiers garrisoned inside, and pushes its city's
+    /// border out.
+    Castle,
+    /// From the Classical Age, one per city: trains caravans, and is a trade
+    /// post they walk between (as is a town center).
+    Market,
 }
 
 /// Where a building sends the units it trains.
@@ -198,6 +211,28 @@ pub enum GameCommand {
         entities: Vec<EntityId>,
         target_x: f32,
         target_z: f32,
+    },
+
+    /// Send soldiers into one of the player's finished buildings that holds
+    /// a garrison (a castle; `garrison` in buildings.roe). Each walks to it
+    /// and goes in while there is room; inside, it is out of sight and
+    /// adds to the building's arrows. Units it doesn't admit ignore it.
+    Garrison {
+        entities: Vec<EntityId>,
+        building: EntityId,
+    },
+
+    /// Let every unit garrisoned in one of the player's buildings out, in
+    /// front of it.
+    Ungarrison { building: EntityId },
+    /// Send caravans trading between `to`, one of the player's finished
+    /// trade posts (a market or town center), and the trade post of theirs
+    /// nearest each caravan in another city. They go to `to` first, and are
+    /// paid in gold at each end. Any other order to a caravan ends its
+    /// trading; units that don't trade ignore it.
+    Trade {
+        caravans: Vec<EntityId>,
+        to: EntityId,
     },
 }
 

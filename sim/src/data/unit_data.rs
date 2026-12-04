@@ -54,6 +54,21 @@ pub struct UnitDef {
     /// finished dockyard (a siege engine doesn't fit in one).
     #[serde(default = "yes")]
     pub crosses_water: bool,
+    /// Which of its type's tiers this is, from 1: a type's tiers are its
+    /// name and numbers in each era. Research at its building
+    /// (`Effect::UnitUpgrade`) moves a player on to the next, and promotes
+    /// every one they have.
+    #[serde(default = "first_tier")]
+    pub tier: u8,
+    /// Whether it trades: walks between two of its owner's trade posts in
+    /// different cities and is paid in gold at each end (a caravan; see
+    /// `GameCommand::Trade`).
+    #[serde(default)]
+    pub trades: bool,
+}
+
+fn first_tier() -> u8 {
+    1
 }
 
 fn half() -> u32 {
@@ -112,8 +127,24 @@ impl UnitDef {
     }
 }
 
+/// Whether two tiers of a unit type do the same kind of thing, so that what
+/// they share can be read from the first: the place they take, where they
+/// go, what they gather, whether they explore, suffer attrition, board
+/// boats, trade, fight and shoot.
+fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
+    a.population == b.population
+        && a.domain == b.domain
+        && a.fishing.is_some() == b.fishing.is_some()
+        && a.explores == b.explores
+        && a.attrition_immune == b.attrition_immune
+        && a.crosses_water == b.crosses_water
+        && a.trades == b.trades
+        && a.fights() == b.fights()
+        && a.is_ranged() == b.is_ranged()
+}
+
 /// Integer damage: (attack + bonus) × percent / 100, less armour, at least 1.
-fn blow(attack: u32, bonus: i32, percent: u32, armor: u32) -> u32 {
+pub(crate) fn blow(attack: u32, bonus: i32, percent: u32, armor: u32) -> u32 {
     let attack = (i64::from(attack) + i64::from(bonus)).max(0) as u64;
     let raw = attack * u64::from(percent) / 100;
     raw.saturating_sub(u64::from(armor)).max(1) as u32
@@ -137,24 +168,62 @@ impl UnitDefs {
         self.units.iter().find(|u| u.id == id)
     }
 
-    /// The definition for a unit type. Always present once [`Self::validate`] passed.
+    /// The first tier of a unit type: what every tier shares (population,
+    /// domain, what it does) is read from it. Always present once
+    /// [`Self::validate`] passed.
     pub fn for_type(&self, unit_type: UnitType) -> Option<&UnitDef> {
-        self.units.iter().find(|u| u.unit_type == unit_type)
+        self.for_tier(unit_type, 1)
     }
 
-    /// Check that commands, which name units by `UnitType`, resolve to exactly
-    /// one definition and that the numbers are usable by the sim.
+    /// A unit type at `tier`, or at its highest tier below that.
+    pub fn for_tier(&self, unit_type: UnitType, tier: u8) -> Option<&UnitDef> {
+        self.units
+            .iter()
+            .filter(|u| u.unit_type == unit_type && u.tier <= tier)
+            .max_by_key(|u| u.tier)
+    }
+
+    /// How many tiers a unit type has.
+    pub fn tiers(&self, unit_type: UnitType) -> u8 {
+        self.units
+            .iter()
+            .filter(|u| u.unit_type == unit_type)
+            .map(|u| u.tier)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Check that commands, which name units by `UnitType`, resolve to one
+    /// definition per tier, tiers 1, 2, 3… that all do the same kind of
+    /// thing, and that the numbers are usable by the sim.
     pub fn validate(&self) -> Result<(), String> {
         for unit_type in UnitType::ALL {
-            let count = self
+            let mut tiers: Vec<u8> = self
                 .units
                 .iter()
                 .filter(|u| u.unit_type == unit_type)
-                .count();
-            if count != 1 {
+                .map(|u| u.tier)
+                .collect();
+            tiers.sort_unstable();
+            if tiers.is_empty() {
                 return Err(format!(
-                    "expected exactly one unit definition for {unit_type:?}, found {count}"
+                    "expected a unit definition for {unit_type:?}, found none"
                 ));
+            }
+            if !tiers.iter().copied().eq(1..=tiers.len() as u8) {
+                return Err(format!(
+                    "{unit_type:?}'s tiers are {tiers:?}: expected one each of 1, 2, 3…"
+                ));
+            }
+            let first = self.for_type(unit_type).expect("tier 1");
+            for other in self.units.iter().filter(|u| u.unit_type == unit_type) {
+                if !same_shape(first, other) {
+                    return Err(format!(
+                        "'{}' must be the same kind of unit as '{}' (population, domain, \
+                         fishing, exploring, attrition, water, trade, fighting, range)",
+                        other.id, first.id
+                    ));
+                }
             }
         }
         for (index, unit) in self.units.iter().enumerate() {
@@ -172,6 +241,9 @@ impl UnitDefs {
             }
             if unit.hp == 0 {
                 return Err(format!("unit '{}' has zero hp", unit.id));
+            }
+            if unit.trades && unit.fights() {
+                return Err(format!("unit '{}' trades, so it can't fight", unit.id));
             }
         }
         Ok(())
@@ -225,12 +297,21 @@ mod tests {
         attack_cooldown_ticks: 130, armor: 4, population: 4, vs_buildings: 400, vs_units: 25,
         crosses_water: false)"#;
 
+    const CARAVAN: &str = r#"(id: "caravan", name: "Caravan", unit_type: Caravan,
+        cost: (food: 60, wood: 80), train_time_ticks: 60, hp: 80, speed: 2.5, sight: 6.0,
+        attack: 0, attack_range: 0.0, attack_cooldown_ticks: 30, armor: 0, population: 1,
+        trades: true, crosses_water: false)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
         let defs = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}])"
         ))
         .expect("valid defs");
+        // Only the caravan trades.
+        for def in &defs.units {
+            assert_eq!(def.trades, def.unit_type == UnitType::Caravan);
+        }
         // Only the scout explores and is spared attrition.
         for def in &defs.units {
             let scout = def.unit_type == UnitType::Scout;
@@ -277,12 +358,53 @@ mod tests {
     }
 
     #[test]
-    fn two_definitions_for_one_unit_type_are_rejected() {
+    fn two_definitions_of_one_tier_are_rejected() {
         let second = MILITIA.replace("militia", "man_at_arms");
         let err = UnitDefs::from_ron(&format!(
             "UnitDefs(units: [{CITIZEN}, {MILITIA}, {second}])"
         ))
         .unwrap_err();
-        assert!(err.contains("found 2"), "{err}");
+        assert!(err.contains("[1, 1]"), "{err}");
+    }
+
+    #[test]
+    fn a_unit_type_has_tiers_one_after_another_of_the_same_kind() {
+        let all = |extra: &str| {
+            format!(
+                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}{extra}])"
+            )
+        };
+        let pikeman = MILITIA
+            .replace("\"militia\"", "\"pikeman\"")
+            .replace("hp: 40", "hp: 70")
+            .replace("population: 1)", "population: 1, tier: 2)");
+        let defs = UnitDefs::from_ron(&all(&format!(", {pikeman}"))).expect("valid tiers");
+        assert_eq!(defs.tiers(UnitType::Infantry), 2);
+        assert_eq!(defs.tiers(UnitType::Archer), 1);
+        assert_eq!(defs.for_type(UnitType::Infantry).unwrap().id, "militia");
+        assert_eq!(defs.for_tier(UnitType::Infantry, 2).unwrap().hp, 70);
+        // Past its last tier, its last.
+        assert_eq!(defs.for_tier(UnitType::Infantry, 4).unwrap().id, "pikeman");
+        // A tier skipped.
+        let skipped = pikeman.replace("tier: 2", "tier: 3");
+        assert!(UnitDefs::from_ron(&all(&format!(", {skipped}"))).is_err());
+        // A tier that takes more room, or shoots where the first didn't.
+        let bigger = pikeman.replace("population: 1,", "population: 2,");
+        assert!(UnitDefs::from_ron(&all(&format!(", {bigger}"))).is_err());
+        let shooting = pikeman.replace("attack_range: 0.5", "attack_range: 4.0");
+        assert!(UnitDefs::from_ron(&all(&format!(", {shooting}"))).is_err());
+        // A tier that trades where the first didn't.
+        let trading = pikeman.replace("tier: 2)", "tier: 2, trades: true)");
+        assert!(UnitDefs::from_ron(&all(&format!(", {trading}"))).is_err());
+    }
+
+    #[test]
+    fn a_trader_never_fights() {
+        let armed = CARAVAN.replace("attack: 0,", "attack: 2,");
+        let err = UnitDefs::from_ron(&format!(
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {armed}])"
+        ))
+        .unwrap_err();
+        assert!(err.contains("trades"), "{err}");
     }
 }

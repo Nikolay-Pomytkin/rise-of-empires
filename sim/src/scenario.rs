@@ -114,6 +114,8 @@ pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayou
         .collect();
     scatter_wilds(world, &map);
     scatter_fish(world, &map);
+    // Last of all, so everything before keeps its ids.
+    scatter_oil(world, &map);
     bases
 }
 
@@ -418,6 +420,92 @@ fn spawn_citizen(world: &mut World, player_id: PlayerId, x: f32, z: f32) -> Enti
     });
     world.flush();
     sim_id
+}
+
+/// Oil seeps within each start's borders but outside its city, a tile or
+/// two apart.
+const START_OIL: usize = 2;
+/// How far from a start its seeps lie, in tiles.
+const START_OIL_REACH: i32 = 17;
+/// Spacing of the grid oil is scattered on, in tiles.
+const OIL_STEP: i32 = 30;
+/// A seep keeps this far from any other resource node, in tiles.
+const OIL_CLEARANCE: f32 = 4.0;
+
+/// Oil seeps: a pair a little way out from every start (beyond its city,
+/// inside its borders), and more scattered over open land, away from the
+/// starts. Seeded from the terrain, like the forests.
+fn scatter_oil(world: &mut World, map: &GameMap) {
+    let mut taken: Vec<(f32, f32)> = {
+        let mut nodes = world.query::<(&SimPosition, &crate::components::ResourceNode)>();
+        nodes.iter(world).map(|(pos, _)| (pos.x, pos.z)).collect()
+    };
+    let mut rng = SplitMix(map.terrain_digest() ^ 0x0011_5eef_0000);
+    // Land under the whole seep and a tile round it, clear of other nodes.
+    let open = |taken: &[(f32, f32)], x: f32, z: f32| {
+        [-2.0, 0.0, 2.0].iter().all(|&dx| {
+            [-2.0, 0.0, 2.0]
+                .iter()
+                .all(|&dz| map.on_map(x + dx, z + dz) && map.is_land(x + dx, z + dz))
+        }) && taken
+            .iter()
+            .all(|&(tx, tz)| shared::distance(x, z, tx, tz) >= OIL_CLEARANCE)
+    };
+    let place = |world: &mut World, taken: &mut Vec<(f32, f32)>, x: f32, z: f32| {
+        let (x, z) = (x.round(), z.round());
+        if !open(taken, x, z) {
+            return false;
+        }
+        taken.push((x, z));
+        spawn_resource(world, ResourceType::Oil, x, z);
+        true
+    };
+
+    // Near each start: the pair along the first direction (from a seeded
+    // start) with room for both.
+    for &(sx, sz) in map.starts() {
+        let first = (rng.next() % 8) as usize;
+        'directions: for turn in 0..8 {
+            let (dx, dz) = STEPS[(first + turn) % 8];
+            let scale = if dx != 0 && dz != 0 { 0.71 } else { 1.0 };
+            let r = START_OIL_REACH as f32 * scale;
+            let (cx, cz) = (sx + dx as f32 * r, sz + dz as f32 * r);
+            // Two seeps side by side, across the direction.
+            let (px, pz) = (-dz as f32 * 2.0, dx as f32 * 2.0);
+            let spots = [(cx - px, cz - pz), (cx + px, cz + pz)];
+            if spots
+                .iter()
+                .all(|&(x, z)| open(&taken, x.round(), z.round()))
+            {
+                for (x, z) in spots.into_iter().take(START_OIL) {
+                    place(world, &mut taken, x, z);
+                }
+                break 'directions;
+            }
+        }
+    }
+
+    // Elsewhere: now and then, away from the starts.
+    let half = map.half();
+    let starts = map.starts().to_vec();
+    let mut z = -half + OIL_STEP / 2;
+    while z < half {
+        let mut x = -half + OIL_STEP / 2;
+        while x < half {
+            let jx = (rng.next() % 15) as i32 - 7;
+            let jz = (rng.next() % 15) as i32 - 7;
+            let roll = rng.next() % 100;
+            let (cx, cz) = ((x + jx) as f32, (z + jz) as f32);
+            x += OIL_STEP;
+            let clear = starts
+                .iter()
+                .all(|&(sx, sz)| shared::distance(cx, cz, sx, sz) > START_CLEARING);
+            if clear && roll < 35 {
+                place(world, &mut taken, cx, cz);
+            }
+        }
+        z += OIL_STEP;
+    }
 }
 
 pub(crate) fn spawn_resource(
