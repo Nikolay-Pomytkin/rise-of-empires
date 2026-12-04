@@ -105,6 +105,9 @@
         "oil_well": (path: "sprites/buildings/oil_well_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
         "oil_well_mediterranean": (path: "sprites/buildings/oil_well_mediterranean_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
         "oil_well_asian": (path: "sprites/buildings/oil_well_asian_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
+        "castle": (path: "sprites/buildings/castle_{layer}.png", size: (871, 655), anchor: (384.20, 193.60), footprint: 678.8, pick: Some((18, 14, 751, 652))),
+        "castle_mediterranean": (path: "sprites/buildings/castle_mediterranean_{layer}.png", size: (869, 753), anchor: (384.20, 193.60), footprint: 678.8, pick: Some((8, 8, 760, 750))),
+        "castle_asian": (path: "sprites/buildings/castle_asian_{layer}.png", size: (778, 630), anchor: (384.20, 193.60), footprint: 678.8, pick: Some((45, 32, 723, 628))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -370,5 +373,8 @@
         "oil_well": "sprites/portraits/oil_well_{layer}.png",
         "oil_well_asian": "sprites/portraits/oil_well_asian_{layer}.png",
         "oil_well_mediterranean": "sprites/portraits/oil_well_mediterranean_{layer}.png",
+        "castle": "sprites/portraits/castle_{layer}.png",
+        "castle_asian": "sprites/portraits/castle_asian_{layer}.png",
+        "castle_mediterranean": "sprites/portraits/castle_mediterranean_{layer}.png",
     },
 )

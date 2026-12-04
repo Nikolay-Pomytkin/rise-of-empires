@@ -6753,3 +6753,325 @@ def fish():
 
 
 FISH_SCALE = 1.35
+
+
+# Castles ----------------------------------------------------------------------
+#
+# 4 x 4 tiles, like a town center. The camera looks from the -X/-Y corner, so
+# the gate is on the -Y wall and the keep stands back toward +X/+Y.
+
+
+def _merlons(m, a, b, z, mat, depth=0.1, size=0.13, gap=0.09, h=0.13, skip=()):
+    """Merlons along the straight run from `a` to `b` (x, y) at height `z`:
+    blocks `size` long with `gap`s between, none within the (u0, u1) spans
+    of `skip`, measured along the run from `a`."""
+    (ax, ay), (bx, by) = a, b
+    length = math.hypot(bx - ax, by - ay)
+    ang = math.atan2(by - ay, bx - ax)
+    n = max(1, int((length + gap) / (size + gap)))
+    pitch = length / n
+    mb = MeshBuilder("merlons")
+    shades = variants(mat, 0.05)
+    for k in range(n):
+        u = pitch * (k + 0.5)
+        if any(u0 <= u <= u1 for u0, u1 in skip):
+            continue
+        t = u / length
+        mb.box((ax + (bx - ax) * t, ay + (by - ay) * t, z + h / 2), (min(size, pitch - 0.03), depth, h), shades[k % len(shades)], rot=(0, 0, ang))
+    return mb.finish()
+
+
+def _merlon_ring(m, x, y, r, z, mat, n=10, h=0.13, depth=0.08):
+    """Merlons round the top of a round tower."""
+    mb = MeshBuilder("merlon_ring")
+    w = 2 * math.pi * r / n * 0.55
+    for k in range(n):
+        a = 2 * math.pi * (k + 0.5) / n
+        mb.box((x + (r - depth / 2) * math.cos(a), y + (r - depth / 2) * math.sin(a), z + h / 2), (depth, w, h), mat, rot=(0, 0, a))
+    return mb.finish()
+
+
+def _tower_top(m, x, y, r, z, mat="stone", roof=None, roof_h=0.6, n=10):
+    """A round tower's crown: a corbelled parapet with merlons and, if
+    `roof` is given, a cone of that material inside it with a gilt knob."""
+    cylinder(r + 0.05, 0.1, (x, y, z + 0.05), tint(m[mat], 0.85), verts=20)
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        box((0.05, 0.05, 0.08), (x + (r + 0.01) * math.cos(a), y + (r + 0.01) * math.sin(a), z - 0.04), m["dark_stone"], rot=(0, 0, a))
+    _merlon_ring(m, x, y, r + 0.05, z + 0.1, m[mat], n=n)
+    if roof is not None:
+        cylinder(r + 0.02, roof_h, (x, y, z + 0.1 + roof_h / 2), m[roof], verts=18, radius_top=0.015)
+        sphere(0.03, (x, y, z + 0.12 + roof_h), m["gold"], subdiv=1)
+
+
+def _battlements(m, x, y, w, z, mat, size=0.12, gap=0.08, h=0.13, skip_front=()):
+    """Merlons round the top of a square block `w` across centred on (x, y)."""
+    e = w / 2 - 0.05
+    _merlons(m, (x - w / 2, y - e), (x + w / 2, y - e), z, mat, size=size, gap=gap, h=h, skip=skip_front)
+    _merlons(m, (x - e, y - w / 2), (x - e, y + w / 2), z, mat, size=size, gap=gap, h=h)
+    _merlons(m, (x - w / 2, y + e), (x + w / 2, y + e), z, mat, size=size, gap=gap, h=h)
+    _merlons(m, (x + e, y - w / 2), (x + e, y + w / 2), z, mat, size=size, gap=gap, h=h)
+
+
+def _portcullis(m, wall, u, z0, w, h):
+    """A dark gate passage under a round head, with an iron portcullis half
+    raised in it."""
+    wall.box(u, z0 + h / 2, w, h, 0.02, m["window"], out=-0.012, bevel=False)
+    _arch(wall, u, z0 + h, 0.003, w / 2, 0.02, m["window"], out=-0.012)
+    for k in range(5):
+        wall.box(u - w / 2 + w * (k + 0.5) / 5, z0 + h * 0.62, 0.018, h * 0.76, 0.015, m["iron"], out=-0.004, bevel=False)
+    for zz in (0.45, 0.75, 0.98):
+        wall.box(u, z0 + h * zz, w, 0.018, 0.015, m["iron"], out=-0.002, bevel=False)
+
+
+def castle():
+    """A stone castle: a crenellated curtain wall with round towers under
+    slate cones at its corners, a gatehouse between two drum towers with a
+    portcullis and a team banner, and behind it a tall square keep with
+    corner turrets, banners and its flag."""
+    m = BM()
+    dirt_patch(2.0, 2.0, seed=61)
+    S, T, H = 1.6, 0.22, 0.92
+    stone = m["stone"]
+    core = tint(stone, 0.78)
+    # The curtain wall, with a wall walk behind its merlons.
+    for cx, cy, w, d in ((0, -S + T / 2, 2 * S, T), (0, S - T / 2, 2 * S, T), (-S + T / 2, 0, T, 2 * S), (S - T / 2, 0, T, 2 * S)):
+        box((w, d, H), (cx, cy, H / 2), core)
+    gx, gate_w = -0.1, 0.42
+    front, left = Wall("-y", -S), Wall("-x", -S)
+    masonry(front, -S, S, 0.0, H, stone, block=(0.26, 0.11), seed=61, holes=((gx - 0.62, gx + 0.62, 0.0, H + 0.3),))
+    masonry(left, -S, S, 0.0, H, stone, block=(0.26, 0.11), seed=62)
+    edge = S - 0.05
+    _merlons(m, (-S, -edge), (S, -edge), H, stone, skip=((S + gx - 0.7, S + gx + 0.7),))
+    _merlons(m, (-edge, -S), (-edge, S), H, stone)
+    _merlons(m, (-S, edge), (S, edge), H, stone)
+    _merlons(m, (edge, -S), (edge, S), H, stone)
+    # Arrow slits along the walls the camera sees.
+    for u in (-1.05, 0.95):
+        front.box(u, H * 0.55, 0.045, 0.2, 0.02, m["window"], out=-0.006, bevel=False)
+    for u in (-0.6, 0.55):
+        left.box(u, H * 0.55, 0.045, 0.2, 0.02, m["window"], out=-0.006, bevel=False)
+    # Round towers at the corners.
+    for k, (x, y) in enumerate(((-S, -S), (S, -S), (-S, S), (S, S))):
+        top = 1.32
+        _round_tower(m, x, y, 0.38, 0.0, top, mat="stone", seed=63 + k, block=(0.22, 0.11))
+        _tower_top(m, x, y, 0.38, top, roof="slate", roof_h=0.62 if k else 0.5)
+        for a in (math.radians(200), math.radians(250)):
+            _slit(m, x, y, 0.38, a, top * 0.62, w=0.05, h=0.18, lit=False)
+
+    # The gatehouse: a block over the gate between two drum towers.
+    box((0.86, 0.5, 1.2), (gx, -S + 0.17, 0.6), core)
+    gate = Wall("-y", -S - 0.08)
+    masonry(gate, gx - 0.43, gx + 0.43, 0.0, 1.2, stone, block=(0.24, 0.11), seed=67, holes=((gx - gate_w / 2 - 0.03, gx + gate_w / 2 + 0.03, 0.0, 0.42 + gate_w / 2 + 0.1),))
+    _portcullis(m, gate, gx, 0.0, gate_w, 0.42)
+    _arch(gate, gx, 0.42, gate_w / 2, gate_w / 2 + 0.09, 0.05, m["cut_stone"])
+    for s in (-1, 1):
+        gate.box(gx + s * (gate_w / 2 + 0.045), 0.21, 0.09, 0.42, 0.05, m["cut_stone"])
+    _merlons(m, (gx - 0.43, -S - 0.03), (gx + 0.43, -S - 0.03), 1.2, stone, size=0.12, gap=0.08)
+    _wall_banner(m, gate, gx, 1.1, w=0.22, h=0.36, out=0.0)
+    for s in (-1, 1):
+        x = gx + s * 0.58
+        _round_tower(m, x, -S - 0.02, 0.27, 0.0, 1.3, mat="stone", seed=68 + s, block=(0.2, 0.11))
+        _tower_top(m, x, -S - 0.02, 0.27, 1.3, n=8)
+        _slit(m, x, -S - 0.02, 0.27, math.radians(270), 0.75, w=0.05, h=0.18, lit=True)
+    _path(m, [(gx, -S - 0.2), (gx + 0.05, -1.98)], seed=61, r=0.09)
+
+    # The keep, back and to the right, standing over everything.
+    kx, ky, kw, kh = 0.35, 0.4, 1.3, 2.35
+    box((kw, kw, kh), (kx, ky, kh / 2), core)
+    kfront, kleft = Wall("-y", ky - kw / 2), Wall("-x", kx - kw / 2)
+    for wall, a, b, seed in ((kfront, kx - kw / 2, kx + kw / 2, 71), (kleft, ky - kw / 2, ky + kw / 2, 72)):
+        masonry(wall, a, b, 0.0, kh, stone, block=(0.26, 0.12), seed=seed)
+        wall.box((a + b) / 2, kh - 0.06, b - a + 0.08, 0.06, 0.06, m["dark_stone"])  # string course
+        for u in (a + 0.3, b - 0.3):
+            _window(m, wall, u, 1.55, w=0.11, h=0.24, frame="cut_stone", shutters=False, mullion=False, lit=wall is kleft, arch=True, sill="cut_stone")
+        _wall_banner(m, wall, (a + b) / 2, 2.12, w=0.26, h=0.62, out=0.0)
+    quoins(kx - kw / 2, ky - kw / 2, 0.0, kh, m["cut_stone"], course=0.15, proud=0.02, seed=73)
+    # Battlements round its roof, turrets at its corners.
+    _battlements(m, kx, ky, kw, kh, stone)
+    box((kw - 0.2, kw - 0.2, 0.04), (kx, ky, kh + 0.02), m["dark_stone"])
+    for dx in (-1, 1):
+        for dy in (-1, 1):
+            tx, ty = kx + dx * (kw / 2 - 0.02), ky + dy * (kw / 2 - 0.02)
+            _round_tower(m, tx, ty, 0.17, kh - 0.4, kh + 0.3, mat="stone", seed=74 + dx + 2 * dy, block=(0.16, 0.1))
+            cylinder(0.2, 0.42, (tx, ty, kh + 0.3 + 0.21), m["slate"], verts=14, radius_top=0.012)
+    _flag(m, kx, ky, kh + 0.02, pole=0.85, w=0.48, h=0.3)
+
+    # Before the walls: a few barrels and a crate by the gate.
+    _barrel(m, gx + 0.45, -1.86, r=0.07, h=0.18)
+    _barrel(m, gx + 0.6, -1.9, r=0.065, h=0.17)
+    _crate(m, gx - 0.5, -1.88, s=0.14, rot=0.3)
+
+
+def castle_mediterranean():
+    """A fortress of dressed sandstone: a crenellated curtain wall with
+    square towers at three corners and a great round tower at the fourth,
+    a gate under a marble arch with team banners either side, and in the
+    courtyard a barrel-tiled hall behind a colonnade; cypresses and
+    amphorae outside."""
+    m = BM()
+    dirt_patch(2.0, 2.0, seed=81)
+    m["sand"] = paint("castle_sandstone", (0.88, 0.76, 0.56), (0.7, 0.57, 0.39), scale=6)
+    sand = m["sand"]
+    S, T, H = 1.6, 0.24, 1.0
+    core = tint(sand, 0.8)
+    for cx, cy, w, d in ((0, -S + T / 2, 2 * S, T), (0, S - T / 2, 2 * S, T), (-S + T / 2, 0, T, 2 * S), (S - T / 2, 0, T, 2 * S)):
+        box((w, d, H), (cx, cy, H / 2), core)
+    gx, gate_w = 0.1, 0.46
+    front, left = Wall("-y", -S), Wall("-x", -S)
+    masonry(front, -S, S, 0.08, H - 0.04, sand, block=(0.32, 0.12), proud=0.01, seed=81, holes=((gx - 0.42, gx + 0.42, 0.0, H + 0.3),), shade=0.05)
+    masonry(left, -S, S, 0.08, H - 0.04, sand, block=(0.32, 0.12), proud=0.01, seed=82, shade=0.05)
+    for wall in (front, left):
+        wall.box(0.0, 0.05, 2 * S + 0.04, 0.1, 0.06, m["stone"])
+        wall.box(0.0, H - 0.02, 2 * S + 0.06, 0.05, 0.05, m["stone"])
+    edge = S - 0.05
+    big = dict(size=0.16, gap=0.1, h=0.15)
+    _merlons(m, (-S, -edge), (S, -edge), H + 0.02, sand, skip=((S + gx - 0.5, S + gx + 0.5),), **big)
+    _merlons(m, (-edge, -S), (-edge, S), H + 0.02, sand, **big)
+    _merlons(m, (-S, edge), (S, edge), H + 0.02, sand, **big)
+    _merlons(m, (edge, -S), (edge, S), H + 0.02, sand, **big)
+    # The gate: a deep round arch, its doors of studded timber.
+    box((0.84, 0.3, H + 0.3), (gx, -S + 0.11, (H + 0.3) / 2), core)
+    gate = Wall("-y", -S - 0.04)
+    masonry(gate, gx - 0.42, gx + 0.42, 0.0, H + 0.3, sand, block=(0.3, 0.12), seed=83, holes=((gx - gate_w / 2 - 0.02, gx + gate_w / 2 + 0.02, 0.0, 0.5 + gate_w / 2 + 0.1),), shade=0.05)
+    gate.box(gx, 0.25, gate_w, 0.5, 0.02, m["door"], out=-0.01)
+    _arch(gate, gx, 0.5, 0.003, gate_w / 2, 0.02, m["door"], out=-0.01)
+    gate.box(gx, 0.25, 0.012, 0.5, 0.01, m["iron"], out=0.012, bevel=False)
+    for zz in (0.12, 0.38):
+        gate.box(gx, zz, gate_w, 0.02, 0.012, m["iron"], out=0.012, bevel=False)
+    _arch(gate, gx, 0.5, gate_w / 2, gate_w / 2 + 0.1, 0.05, m["marble"])
+    for s in (-1, 1):
+        gate.box(gx + s * (gate_w / 2 + 0.05), 0.25, 0.1, 0.5, 0.05, m["marble"])
+    _merlons(m, (gx - 0.42, -S - 0.02), (gx + 0.42, -S - 0.02), H + 0.3, sand, size=0.14, gap=0.08, h=0.14)
+    gate.box(gx, H + 0.2, 0.86, 0.05, 0.03, m["team"], bevel=False)  # a painted band
+    for s in (-1, 1):
+        _wall_banner(m, front, gx + s * 0.66, H - 0.1, w=0.18, h=0.55, out=0.0)
+    _path(m, [(gx, -S - 0.2), (gx - 0.05, -1.98)], seed=81, r=0.1)
+
+    # Square towers at three corners, a great round tower at the back.
+    for k, (x, y) in enumerate(((-S, -S), (S, -S), (-S, S))):
+        w, top = 0.64, 1.42
+        tf, tl = _ashlar_block(m, x, y, w, w, 0.0, top, mat="sand", seed=84 + k, cornice=False)
+        for wall, a, b in ((tf, x - w / 2, x + w / 2), (tl, y - w / 2, y + w / 2)):
+            wall.box((a + b) / 2, top * 0.65, 0.05, 0.2, 0.02, m["window"], out=-0.006, bevel=False)
+            wall.box((a + b) / 2, top - 0.03, b - a + 0.06, 0.06, 0.05, m["stone"])
+        _battlements(m, x, y, w, top, sand, size=0.12, gap=0.08, h=0.14)
+    rx, ry, rr, rtop = S - 0.08, S - 0.08, 0.62, 2.45
+    _round_tower(m, rx, ry, rr, 0.0, rtop, mat="sand", seed=88, block=(0.26, 0.12))
+    for a in (math.radians(190), math.radians(225), math.radians(260)):
+        _slit(m, rx, ry, rr, a, 1.1, w=0.06, h=0.22, lit=a == math.radians(225))
+        _slit(m, rx, ry, rr, a, 1.85, w=0.06, h=0.22, lit=False)
+    ring(rr + 0.01, 0.025, (rx, ry, 1.45), m["stone"], segments=28)
+    _tower_top(m, rx, ry, rr, rtop, mat="sand", n=14)
+    _flag(m, rx, ry, rtop + 0.1, pole=0.8, w=0.46, h=0.28)
+
+    # The hall in the courtyard, under barrel tiles, its colonnade facing
+    # the gate.
+    hx, hy, hw, hd = -0.3, 0.45, 1.6, 0.9
+    hfront, hleft = _med_walls(m, hx, hy, hw, hd, 0.0, 1.45, mat="plaster", seed=89, courses=False)
+    for u in (hx - 0.45, hx, hx + 0.45):
+        _window(m, hfront, u, 1.2, w=0.12, h=0.2, frame="stone", shutters=False, mullion=False, arch=True, lit=u == hx)
+    tiled_hip(hw, hd, 0.34, (hx, hy, 1.46), m["roof_tile"], style="barrel", overhang=0.12, ridge=0.6, trim=m["team"], seed=89)
+    _columns(m, [hx - 0.6, hx - 0.2, hx + 0.2, hx + 0.6], hy - hd / 2 - 0.22, 0.95, z0=0.0, radius=0.05)
+    box((hw, 0.3, 0.08), (hx, hy - hd / 2 - 0.15, 0.99), m["marble"])
+    _cypress(m, -1.86, 0.25, h=1.05, seed=81)
+    _cypress(m, 0.95, -1.86, h=0.9, seed=82)
+    for k, (x, y) in enumerate(((-0.62, -1.82), (-0.5, -1.9), (-0.72, -1.92))):
+        _amphora(m, x, y, h=0.24 - 0.03 * (k % 2))
+
+
+def castle_asian():
+    """A castle on a battered stone base: a white keep of three storeys
+    under curved, flaring tile roofs with team eaves and gilt ridge ends, a
+    lower wing beside it, and a white wall with a tiled coping round the
+    courtyard, its roofed gate flanked by stone lanterns and banners."""
+    m = BM()
+    dirt_patch(2.0, 2.0, seed=91)
+    white = tint(m["paper"], 1.02)
+    S, WH, WT = 1.7, 0.48, 0.14
+    gx = -0.1
+
+    # The courtyard wall: low and white on a stone footing, under a coping
+    # of dark tiles; the front split round the gate.
+    runs = (
+        ((-S, -S + WT / 2), (gx - 0.36, -S + WT / 2)),
+        ((gx + 0.36, -S + WT / 2), (S, -S + WT / 2)),
+        ((-S, S - WT / 2), (S, S - WT / 2)),
+        ((-S + WT / 2, -S), (-S + WT / 2, S)),
+        ((S - WT / 2, -S), (S - WT / 2, S)),
+    )
+    for k, ((ax, ay), (bx, by)) in enumerate(runs):
+        length = math.hypot(bx - ax, by - ay)
+        ang = math.atan2(by - ay, bx - ax)
+        cx, cy = (ax + bx) / 2, (ay + by) / 2
+        box((length, WT, WH), (cx, cy, WH / 2), white, rot=(0, 0, ang))
+        box((length + 0.01, WT + 0.02, 0.12), (cx, cy, 0.06), m["stone"], rot=(0, 0, ang))
+        root = _root(cx, cy, WH, ang)
+        tiled_gable(length, WT, 0.08, (0, 0, 0), m["tile_dark"], overhang=0.06, thickness=0.025, seed=91 + k, parent=root)
+    front = Wall("-y", -S)
+    for u in (-1.2, 0.8):
+        front.box(u, WH * 0.6, 0.12, 0.1, 0.02, m["window"], out=-0.004, bevel=False)  # gun ports
+    # The gate: posts and a little curved roof over a pair of doors.
+    for s in (-1, 1):
+        cylinder(0.05, 0.68, (gx + s * 0.34, -S + WT / 2, 0.34), m["timber"], verts=10)
+    box((0.66, 0.1, 0.06), (gx, -S + WT / 2, 0.62), m["timber"])
+    for s in (-1, 1):
+        box((0.32, 0.04, 0.56), (gx + s * 0.16, -S + WT / 2 + 0.03, 0.3), m["timber"])
+        for zz in (0.18, 0.42):
+            sphere(0.012, (gx + s * 0.16, -S + WT / 2, zz), m["gold"], subdiv=1)
+    tiled_pagoda(0.8, 0.36, 0.2, (gx, -S + WT / 2, 0.68), m["tile_dark"], overhang=0.12, flare=0.08, ridge=0.5, sag=0.05, trim=m["team"], seed=94)
+
+    # The keep's base: battered stone, in courses stepping in as it rises.
+    kx, ky = 0.35, 0.4
+    courses = 5
+    bh = 0.6
+    for k in range(courses):
+        w = 1.86 - 0.07 * k
+        z0, z1 = bh * k / courses, bh * (k + 1) / courses
+        box((w, w, z1 - z0), (kx, ky, (z0 + z1) / 2), tint(m["stone"], 0.8))
+        for wall, a, b in ((Wall("-y", ky - w / 2), kx - w / 2, kx + w / 2), (Wall("-x", kx - w / 2), ky - w / 2, ky + w / 2)):
+            masonry(wall, a, b, z0, z1, m["stone"], block=(0.3, z1 - z0), seed=95 + k, rough=0.35)
+
+    # Three storeys of white walls, each under its own flaring roof.
+    storeys = ((1.38, 0.66, 0.44), (1.04, 0.58, 0.38), (0.72, 0.5, 0.34))
+    z = bh
+    for k, (w, h, roof_h) in enumerate(storeys):
+        box((w, w, h), (kx, ky, z + h / 2), white)
+        sf, sl = Wall("-y", ky - w / 2), Wall("-x", kx - w / 2)
+        for wall, a, b in ((sf, kx - w / 2, kx + w / 2), (sl, ky - w / 2, ky + w / 2)):
+            wall.box((a + b) / 2, z + 0.05, b - a + 0.02, 0.1, 0.02, m["tile_dark"], bevel=False)  # dark skirting
+            n = 3 if k < 2 else 2
+            for i in range(n):
+                u = a + (b - a) * (i + 0.5) / n
+                lit = (k + i) % 3 == 1
+                wall.box(u, z + h * 0.58, 0.15, 0.16, 0.02, m["lit"] if lit else m["window"], out=-0.004, bevel=False)
+                for j in range(4):
+                    wall.box(u - 0.06 + 0.04 * j, z + h * 0.58, 0.012, 0.16, 0.014, m["timber"], out=0.0, bevel=False)
+        z += h
+        tiled_pagoda(w, w, roof_h, (kx, ky, z), m["tile_dark"], overhang=0.26 - 0.03 * k, flare=0.2 - 0.03 * k, ridge=0.3 if k == 2 else 0.2, trim=m["team"], seed=96 + k)
+        if k < 2:
+            # A gable over the roof's front slope, as on the great keeps.
+            tiled_gable(w * 0.42, 0.3, 0.2, (kx, ky - w / 2 + 0.05, z + 0.05), m["tile_dark"], overhang=0.05, end_mat=white, trim=m["team"], seed=99 + k)
+        z += roof_h * 0.4
+    top = z + storeys[-1][2] * 0.6
+    for s in (-1, 1):
+        # Golden fish on the ridge ends.
+        sphere(0.05, (kx + s * 0.17, ky, top + 0.06), m["gold"], scale=(0.6, 0.6, 1.4), subdiv=2)
+
+    # A lower wing to the left, on its own stone base.
+    wx, wy, ww, wd = -0.95, 0.7, 0.72, 1.15
+    _platform(m, wx, wy, ww + 0.1, wd + 0.1, 0.3, seed=97)
+    box((ww, wd, 0.48), (wx, wy, 0.54), white)
+    wf, wl = Wall("-y", wy - wd / 2), Wall("-x", wx - ww / 2)
+    for u in (wy - 0.28, wy + 0.28):
+        wl.box(u, 0.58, 0.14, 0.14, 0.02, m["window"], out=-0.004, bevel=False)
+    wf.box(wx, 0.58, 0.14, 0.14, 0.02, m["lit"], out=-0.004, bevel=False)
+    root = _root(wx, wy, 0.78, math.radians(90))
+    tiled_pagoda(wd, ww, 0.3, (0, 0, 0), m["tile_dark"], overhang=0.12, flare=0.1, ridge=0.5, trim=m["team"], seed=98, parent=root)
+
+    # The courtyard: banners, stone lanterns and a pine.
+    _nobori(m, -1.45, -1.45, 1.5)
+    _nobori(m, 1.4, -1.45, 1.5)
+    _stone_lantern(m, gx - 0.58, -1.88, s=0.7)
+    _stone_lantern(m, gx + 0.58, -1.88, s=0.7)
+    _pine(m, -1.3, -0.55, s=0.9, seed=91)

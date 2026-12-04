@@ -60,6 +60,7 @@ ASSETS_CFG = {
     "barracks": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
     "siege_factory": ("buildings", 6, 0.0, 1.75),
+    "castle": ("buildings", 6, 0.0, 2.0),
     **{
         f"tree_{n}{suffix}": ("resources", 0, 0.0, 0.45)
         for suffix in ("", "_winter", "_desert")
@@ -143,6 +144,7 @@ for _culture in CULTURES:
         "barracks",
         "stable",
         "siege_factory",
+        "castle",
         "farm",
         "lumber_camp",
         "mine",

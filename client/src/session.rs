@@ -225,8 +225,8 @@ impl MatchInfo {
     }
 
     /// Bring the borders up to date with `snapshot`: every finished town
-    /// center claims land, as far as its owner's research reaches, as in
-    /// the sim's `territory_system`.
+    /// center claims land, as far as its owner's research reaches and its
+    /// city's castle pushes it, as in the sim's `territory_system`.
     fn observe(&mut self, snapshot: &WorldSnapshot) {
         // Every player's modifiers, once: their borders, era and tiers.
         let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
@@ -257,22 +257,10 @@ impl MatchInfo {
             mods.get(&owner)
                 .map_or(shared::BORDER_RADIUS, sim::Modifiers::border_radius)
         };
-        let mut claims: Vec<Claim> = snapshot
-            .entities
-            .iter()
-            .filter(|entity| {
-                entity.entity_type == EntityType::Building(BuildingType::TownCenter)
-                    && entity.construction.is_none()
-            })
-            .filter_map(|entity| {
-                let owner = entity.owner?;
-                Some(Claim {
-                    radius: radius(owner),
-                    ..Claim::new(entity.id.0, owner, entity.position[0], entity.position[2])
-                })
-            })
-            .collect();
-        claims.sort_by_key(|claim| claim.id);
+        // Town centers' claims, pushed out by castles, as the sim works
+        // them out.
+        let claims: Vec<Claim> =
+            sim::systems::snapshot_claims(&snapshot.entities, &self.data, radius);
         if claims != self.territory.claims() {
             self.territory = Territory::compute(self.map.half(), &claims);
         }
@@ -930,6 +918,50 @@ mod tests {
             roads.tiles().collect::<Vec<_>>(),
             runtime.roads().tiles().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_castle_pushes_out_the_border_the_client_draws() {
+        let mut session = SimSession::default();
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &SkirmishSetup::default());
+        let mine = |session: &SimSession| {
+            session
+                .info
+                .as_ref()
+                .unwrap()
+                .territory()
+                .claims()
+                .iter()
+                .find(|claim| claim.owner == PlayerId::PLAYER_1)
+                .unwrap()
+                .radius
+        };
+        let before = mine(&session);
+        // A finished castle beside player 1's town center.
+        let mut snapshot = session.current.clone().unwrap();
+        let mut castle = snapshot
+            .entities
+            .iter()
+            .find(|e| {
+                e.entity_type == EntityType::Building(BuildingType::TownCenter)
+                    && e.owner == Some(PlayerId::PLAYER_1)
+            })
+            .unwrap()
+            .clone();
+        castle.id = shared::EntityId(u64::MAX - 1);
+        castle.entity_type = EntityType::Building(BuildingType::Castle);
+        castle.position[0] += 6.0;
+        snapshot.entities.push(castle);
+        session.show(snapshot, false);
+        let push = session
+            .info
+            .as_ref()
+            .unwrap()
+            .building_def(BuildingType::Castle)
+            .unwrap()
+            .border_push as f32;
+        assert!(push > 0.0);
+        assert_eq!(mine(&session), before + push);
     }
 
     #[test]

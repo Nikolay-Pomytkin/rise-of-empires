@@ -56,10 +56,17 @@ impl Fisher {
     }
 }
 
-/// A unit inside a building, working there out of sight (a scholar in its
-/// university). It takes no orders and doesn't move.
+/// A unit inside a building, out of sight: a scholar working in its
+/// university, or a soldier garrisoned in a castle. It takes no orders and
+/// doesn't move.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inside(pub EntityId);
+
+/// A soldier on its way into one of its owner's buildings to garrison it
+/// (`GameCommand::Garrison`). `garrison_system` lets it in once it gets
+/// there, if there is room; any other order calls it off.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Garrisoning(pub EntityId);
 
 /// A unit spared attrition inside other players' borders
 /// (`attrition_immune` in units.roe): a scout.

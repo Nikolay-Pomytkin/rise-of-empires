@@ -1,7 +1,8 @@
 //! Missiles in flight: each blow an archer, mounted archer or galley strikes
 //! looses an arrow from the shooter to its target, and each a siege engine
 //! strikes flings a stone, higher and slower, that raises a puff of dust
-//! where it lands.
+//! where it lands. A building that shoots (a castle) looses a volley of
+//! arrows from high on its walls.
 //!
 //! Presentation only. The sim lands a ranged blow the moment it is struck
 //! (missiles always hit); a new blow shows as a rise in the shooter's
@@ -31,6 +32,11 @@ const COLOR: Color = Color::srgb(0.32, 0.22, 0.12);
 /// px.
 const LOOSE_HEIGHT: f32 = 24.0;
 const STRIKE_HEIGHT: f32 = 18.0;
+
+/// How high on its walls a building looses its arrows, in world px.
+const WALL_HEIGHT: f32 = 60.0;
+/// The most arrows drawn for one volley.
+const MOST_IN_A_VOLLEY: u32 = 6;
 
 /// Tiles a stone covers in a second: slower than an arrow.
 const STONE_SPEED: f32 = 8.0;
@@ -149,12 +155,22 @@ pub fn loose_arrows(
     let me = selection.active_player;
     let mut now = HashMap::with_capacity(seen.len());
     for shooter in &current.entities {
-        let EntityType::Unit(unit) = shooter.entity_type else {
-            continue;
+        // What it looses, from how high, and how far from its centre the
+        // arrows of a volley may start (a building's walls), in tiles.
+        let (missile, height, walls) = match shooter.entity_type {
+            EntityType::Unit(unit) if info.unit_def(unit).is_some_and(|def| def.is_ranged()) => {
+                (Missile::of(unit), LOOSE_HEIGHT, None)
+            }
+            EntityType::Building(kind) => match info.building_def(kind) {
+                Some(def) if def.attack.is_some() => (
+                    Missile::Arrow,
+                    WALL_HEIGHT,
+                    Some(def.footprint as f32 / 2.0),
+                ),
+                _ => continue,
+            },
+            _ => continue,
         };
-        if !info.unit_def(unit).is_some_and(|def| def.is_ranged()) {
-            continue;
-        }
         let before = seen.get(&shooter.id).copied();
         let Some(combat) = shooter.combat else {
             now.insert(shooter.id, before.unwrap_or(0));
@@ -190,38 +206,64 @@ pub fn loose_arrows(
         if !shown(shooter.owner, from) && !shown(target.owner, to) {
             continue;
         }
-        let missile = Missile::of(unit);
-        let arrow = Arrow::new(
-            grid_to_screen(from.x, from.y) + Vec2::Y * LOOSE_HEIGHT,
-            grid_to_screen(to.x, to.y) + Vec2::Y * STRIKE_HEIGHT,
-            from.distance(to),
-            missile,
-        );
-        let (place, angle) = arrow.at(0.0);
-        let at = Transform::from_translation(place.extend(layers::OVERLAY - 0.5));
-        match missile {
-            Missile::Arrow => {
-                commands.spawn((
-                    Sprite {
-                        color: COLOR,
-                        custom_size: Some(SHAFT),
-                        ..default()
-                    },
-                    at.with_rotation(Quat::from_rotation_z(angle)),
-                    arrow,
-                ));
+        // A unit looses one at a time; a building a volley, its arrows
+        // from about its walls.
+        let flights: Vec<(Vec2, Vec2)> = match walls {
+            None => vec![(from, to)],
+            Some(half) => {
+                let arrows = combat
+                    .strikes
+                    .wrapping_sub(before.unwrap_or(0))
+                    .clamp(1, MOST_IN_A_VOLLEY);
+                (0..arrows)
+                    .map(|k| volley_spread(from, to, half, k))
+                    .collect()
             }
-            Missile::Stone(radius) => {
-                commands.spawn((
-                    Mesh2d(stone_art.circle.clone()),
-                    MeshMaterial2d(stone_art.stone.clone()),
-                    at.with_scale(Vec3::splat(radius)),
-                    arrow,
-                ));
+        };
+        for (from, to) in flights {
+            let arrow = Arrow::new(
+                grid_to_screen(from.x, from.y) + Vec2::Y * height,
+                grid_to_screen(to.x, to.y) + Vec2::Y * STRIKE_HEIGHT,
+                from.distance(to),
+                missile,
+            );
+            let (place, angle) = arrow.at(0.0);
+            let at = Transform::from_translation(place.extend(layers::OVERLAY - 0.5));
+            match missile {
+                Missile::Arrow => {
+                    commands.spawn((
+                        Sprite {
+                            color: COLOR,
+                            custom_size: Some(SHAFT),
+                            ..default()
+                        },
+                        at.with_rotation(Quat::from_rotation_z(angle)),
+                        arrow,
+                    ));
+                }
+                Missile::Stone(radius) => {
+                    commands.spawn((
+                        Mesh2d(stone_art.circle.clone()),
+                        MeshMaterial2d(stone_art.stone.clone()),
+                        at.with_scale(Vec3::splat(radius)),
+                        arrow,
+                    ));
+                }
             }
         }
     }
     *seen = now;
+}
+
+/// Where the `k`th arrow of a volley from a building centred on `from`,
+/// `half` tiles each way, starts and lands (grid): spread round its walls,
+/// and a little about the target, so the volley reads as many arrows.
+fn volley_spread(from: Vec2, to: Vec2, half: f32, k: u32) -> (Vec2, Vec2) {
+    // The golden angle keeps successive arrows apart.
+    let turn = k as f32 * 2.4;
+    let start = from + Vec2::new(turn.cos(), turn.sin()) * half * 0.6;
+    let land = to + Vec2::new((turn * 1.7).sin(), (turn * 1.3).cos()) * 0.25;
+    (start, land)
 }
 
 /// Move missiles along their arcs and remove those that have landed, a
@@ -295,6 +337,21 @@ mod tests {
         assert!((top.y - arrow.arc()).abs() < 0.01);
         assert!(rising > 0.0 && falling < 0.0 && level.abs() < 0.05);
         assert!((arrow.flight - 5.0 / SPEED).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_volleys_arrows_start_round_the_walls_and_land_about_the_target() {
+        let (from, to) = (Vec2::new(10.0, 10.0), Vec2::new(20.0, 10.0));
+        let flights: Vec<(Vec2, Vec2)> = (0..MOST_IN_A_VOLLEY)
+            .map(|k| volley_spread(from, to, 2.0, k))
+            .collect();
+        for (i, &(start, land)) in flights.iter().enumerate() {
+            assert!(start.distance(from) <= 1.2 + 1e-4);
+            assert!(land.distance(to) <= 0.36);
+            for &(other, _) in &flights[..i] {
+                assert!(start.distance(other) > 0.1);
+            }
+        }
     }
 
     #[test]

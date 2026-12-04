@@ -3,6 +3,14 @@
 use serde::{Deserialize, Serialize};
 use shared::{BuildingDef, BuildingType, Placement};
 
+/// The furthest a building may shoot, in tiles from its walls: combat looks
+/// for targets in buckets, and a reach this long still finds them cheaply.
+pub const MAX_BUILDING_RANGE: f32 = 16.0;
+/// The most arrows one volley may have.
+pub const MAX_ARROWS: u32 = 20;
+/// The most tiles a building may push its city's border.
+pub const MAX_BORDER_PUSH: u32 = 12;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildingDefs {
     pub buildings: Vec<BuildingDef>,
@@ -98,6 +106,35 @@ impl BuildingDefs {
                     return Err(format!("building '{name}' has an unusable work definition"));
                 }
             }
+            if let Some(attack) = b.attack {
+                let usable = attack.attack > 0
+                    && attack.range.is_finite()
+                    && attack.range > 0.0
+                    && attack.range <= MAX_BUILDING_RANGE
+                    && attack.cooldown_ticks > 0
+                    && attack.arrows > 0
+                    && attack.max_arrows >= attack.arrows
+                    && attack.max_arrows <= MAX_ARROWS;
+                if !usable {
+                    return Err(format!("building '{name}' has an unusable attack"));
+                }
+            }
+            if let Some(garrison) = &b.garrison {
+                if garrison.capacity == 0 || garrison.units.is_empty() {
+                    return Err(format!("building '{name}' has an unusable garrison"));
+                }
+                // Those inside a workplace are its workers; a garrison isn't.
+                if b.work.is_some() {
+                    return Err(format!(
+                        "building '{name}' can't both hold a garrison and be worked"
+                    ));
+                }
+            }
+            if b.border_push > MAX_BORDER_PUSH {
+                return Err(format!(
+                    "building '{name}' pushes its border more than {MAX_BORDER_PUSH} tiles"
+                ));
+            }
             let radius = match b.placement {
                 Placement::Anywhere => 1.0,
                 Placement::NearResource { count, radius, .. } if count > 0 => radius,
@@ -124,5 +161,30 @@ mod tests {
         let err =
             BuildingDefs::from_ron(&format!("BuildingDefs(buildings: [{farm}])")).unwrap_err();
         assert!(err.contains("TownCenter"), "{err}");
+    }
+
+    #[test]
+    fn a_castles_arrows_garrison_and_push_are_checked() {
+        let defs = crate::data::GameData::embedded().building_defs;
+        let castle = defs.for_type(BuildingType::Castle).unwrap();
+        assert!(castle.attack.is_some() && castle.garrison.is_some());
+        assert!(castle.border_push > 0);
+        let refused = |change: &dyn Fn(&mut shared::BuildingDef)| {
+            let mut defs = defs.clone();
+            let castle = defs
+                .buildings
+                .iter_mut()
+                .find(|b| b.building_type == BuildingType::Castle)
+                .unwrap();
+            change(castle);
+            defs.validate().is_err()
+        };
+        assert!(!refused(&|_| {}));
+        assert!(refused(&|b| b.attack.as_mut().unwrap().cooldown_ticks = 0));
+        assert!(refused(&|b| b.attack.as_mut().unwrap().range = f32::NAN));
+        assert!(refused(&|b| b.attack.as_mut().unwrap().max_arrows = 1));
+        assert!(refused(&|b| b.garrison.as_mut().unwrap().capacity = 0));
+        assert!(refused(&|b| b.garrison.as_mut().unwrap().units.clear()));
+        assert!(refused(&|b| b.border_push = MAX_BORDER_PUSH + 1));
     }
 }

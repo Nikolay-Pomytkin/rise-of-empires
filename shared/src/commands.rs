@@ -101,6 +101,10 @@ pub enum BuildingType {
     HagiaSophia,
     /// Beside an oil seep, from the Industrial Age: citizens pump oil.
     OilWell,
+    /// From the Medieval Age, one per city: shoots arrows at enemies in
+    /// reach, more with soldiers garrisoned inside, and pushes its city's
+    /// border out.
+    Castle,
 }
 
 /// Where a building sends the units it trains.
@@ -201,6 +205,19 @@ pub enum GameCommand {
         target_x: f32,
         target_z: f32,
     },
+
+    /// Send soldiers into one of the player's finished buildings that holds
+    /// a garrison (a castle; `garrison` in buildings.roe). Each walks to it
+    /// and goes in while there is room; inside, it is out of sight and
+    /// adds to the building's arrows. Units it doesn't admit ignore it.
+    Garrison {
+        entities: Vec<EntityId>,
+        building: EntityId,
+    },
+
+    /// Let every unit garrisoned in one of the player's buildings out, in
+    /// front of it.
+    Ungarrison { building: EntityId },
 }
 
 /// A command stamped with tick and player information for determinism

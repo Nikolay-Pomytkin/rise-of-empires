@@ -836,6 +836,35 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
                 esc(&tech.name)
             )
         });
+    // A castle's arrows, garrison and border.
+    let arrows = def.attack.as_ref().map_or(String::new(), |attack| {
+        format!(
+            "{} arrows of {} attack every {}, within {} tiles of its walls; \
+             +{} per soldier inside, up to {}",
+            attack.arrows,
+            attack.attack,
+            seconds(attack.cooldown_ticks),
+            tiles(attack.range),
+            attack.per_soldier,
+            attack.max_arrows
+        )
+    });
+    let garrison = def.garrison.as_ref().map_or(String::new(), |garrison| {
+        let units: Vec<String> = garrison
+            .units
+            .iter()
+            .map(|unit| unit_link(data, *unit))
+            .collect();
+        format!("Up to {}: {}", garrison.capacity, units.join(", "))
+    });
+    let border = if def.border_push > 0 {
+        format!(
+            "Its city's border reaches {} tiles further",
+            def.border_push
+        )
+    } else {
+        String::new()
+    };
     let rows = [
         (
             "Type",
@@ -853,6 +882,9 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         ("Bonus", bonus_lines(data, def).join("<br>")),
         ("Hit points", def.hp.to_string()),
         ("Armour", def.armor.to_string()),
+        ("Arrows", arrows),
+        ("Garrison", garrison),
+        ("Border", border),
         ("Size", format!("{n}×{n} tiles", n = def.footprint)),
         ("Sight", format!("{} tiles", tiles(def.sight))),
         ("Placement", placement_line(def)),

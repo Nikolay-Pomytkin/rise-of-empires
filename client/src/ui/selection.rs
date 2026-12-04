@@ -311,10 +311,35 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
             if def.is_wonder() && entity.construction.is_none() {
                 return Some("Wonder · can't be attacked".to_owned());
             }
-            (def.armor > 0).then(|| format!("Armour {}", def.armor))
+            // Soldiers garrisoned in it (a castle's).
+            let inside = session.current.as_ref().map(|snapshot| {
+                snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.inside == Some(entity.id))
+                    .count() as u32
+            });
+            building_stats(def, inside)
         }
         EntityType::ResourceNode(_) => None,
     }
+}
+
+/// "Armour 4 · Garrison 3 / 10": a building's armour, and for one that
+/// holds a garrison, how many of how many are `inside`.
+fn building_stats(def: &shared::BuildingDef, inside: Option<u32>) -> Option<String> {
+    let mut parts = Vec::new();
+    if def.armor > 0 {
+        parts.push(format!("Armour {}", def.armor));
+    }
+    if let Some(garrison) = &def.garrison {
+        parts.push(format!(
+            "Garrison {} / {}",
+            inside.unwrap_or(0),
+            garrison.capacity
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Whether it is fighting, or (a building just taken) still settling in.
@@ -555,7 +580,15 @@ fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
         );
     }
     if entity.inside.is_some() {
-        return Some("Studying · knowledge".to_owned());
+        // A scholar in its university, or a soldier in a castle.
+        return Some(
+            if entity.entity_type == EntityType::Unit(UnitType::Scholar) {
+                "Studying · knowledge"
+            } else {
+                "Garrisoned"
+            }
+            .to_owned(),
+        );
     }
     if entity.exploring {
         return Some("Exploring".to_owned());
@@ -624,6 +657,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::GreatWall) => "Great Wall",
         EntityType::Building(shared::BuildingType::HagiaSophia) => "Hagia Sophia",
         EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
+        EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",
@@ -760,5 +794,23 @@ mod tests {
             combat_line(&town, 20).as_deref(),
             Some("Assimilating · 41 s")
         );
+    }
+
+    #[test]
+    fn a_castles_stats_count_its_garrison() {
+        let data = sim::GameData::embedded();
+        let castle = data
+            .building_defs
+            .for_type(shared::BuildingType::Castle)
+            .unwrap();
+        assert_eq!(
+            building_stats(castle, Some(3)).as_deref(),
+            Some("Armour 4 · Garrison 3 / 10")
+        );
+        let farm = data
+            .building_defs
+            .for_type(shared::BuildingType::Farm)
+            .unwrap();
+        assert_eq!(building_stats(farm, Some(3)), None);
     }
 }

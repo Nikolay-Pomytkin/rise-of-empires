@@ -83,6 +83,9 @@ pub struct AiProfile {
     pub last_age: u32,
     /// Wonders it builds, one at a time, once it advances.
     pub wonders: u32,
+    /// Whether it raises a castle in its capital once its age allows one
+    /// (and its army is at strength), before going further up the ages.
+    pub fortifies: bool,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -114,6 +117,7 @@ impl AiProfile {
             rides: false,
             last_age: 1,
             wonders: 0,
+            fortifies: false,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -135,6 +139,7 @@ impl AiProfile {
                 rides: true,
                 last_age: 8,
                 wonders: 1,
+                fortifies: true,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -147,6 +152,7 @@ impl AiProfile {
                 rides: true,
                 last_age: 8,
                 wonders: 2,
+                fortifies: true,
                 ..plain
             },
         }
@@ -1325,6 +1331,50 @@ impl<'a> Turn<'a> {
         true
     }
 
+    /// Whether its age is one `def` may be laid in.
+    fn age_allows(&self, def: &BuildingDef) -> bool {
+        let tree = &self.rules.data.tech_tree;
+        def.required_age
+            .as_deref()
+            .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
+    }
+
+    /// A castle in its capital, if its profile fortifies and it has none:
+    /// once its age allows one and the price fits its storehouses and is
+    /// one it can gather, it saves up for it.
+    fn fortify(&mut self) -> Progress {
+        let Some(def) = self.def(BuildingType::Castle) else {
+            return Progress::OutOfReach;
+        };
+        let has_one = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::Castle);
+        let storage = self.state.storage;
+        let fits = ResourceType::ALL
+            .iter()
+            .all(|&r| def.cost.get(r) <= storage.get(r));
+        if !self.profile.fortifies
+            || has_one
+            || !self.age_allows(def)
+            || def.locked_for(&self.state.researched_techs).is_some()
+            || !fits
+            || !self.can_come_by(&def.cost)
+        {
+            return Progress::OutOfReach;
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return Progress::Saving;
+        }
+        let Some(capital) = self.towns().next() else {
+            return Progress::OutOfReach;
+        };
+        if self.construct_in(BuildingType::Castle, Some(capital)) {
+            Progress::Ordered
+        } else {
+            Progress::OutOfReach
+        }
+    }
+
     /// Lay a building that is not a workplace, taking a citizen to build it.
     fn construct(&mut self, building_type: BuildingType) -> bool {
         self.construct_in(building_type, None)
@@ -1339,6 +1389,7 @@ impl<'a> Turn<'a> {
         // a building that will really be laid. Not one research has yet to
         // unlock.
         if def.locked_for(&self.state.researched_techs).is_some()
+            || !self.age_allows(def)
             || !self.budget.can_afford(&def.cost)
         {
             return false;
@@ -1498,9 +1549,11 @@ impl<'a> Turn<'a> {
     /// when its price is only food, wood and stone; a dockyard and fishing
     /// boats, where there are fish in reach, for gold; a wonder; a
     /// university (after the research that unlocks it) and scholars, once
-    /// there is gold, for knowledge; the advance once it can gather what it
-    /// costs; then the next wonder. A step it can't take (no fish, so no
-    /// gold) is passed over; one it can't yet pay for keeps its resources.
+    /// there is gold, for knowledge; its soldiers' upgrades; a castle in the
+    /// capital (see [`AiProfile::fortifies`]); the advance once it can
+    /// gather what it costs; then the next wonder. A step it can't take (no
+    /// fish, so no gold) is passed over; one it can't yet pay for keeps its
+    /// resources.
     ///
     /// Returns whether anything was ordered.
     fn advance(&mut self) -> bool {
@@ -1574,6 +1627,12 @@ impl<'a> Turn<'a> {
         // Its soldiers, a tier up, as each era opens their upgrades.
         if self.upgrade_its_soldiers() {
             return true;
+        }
+        // A castle in the capital, once its age allows one.
+        match self.fortify() {
+            Progress::Ordered => return true,
+            Progress::Saving => return false,
+            Progress::Underway | Progress::OutOfReach => {}
         }
         if let Some(next) = next {
             if self.research_done_for(next) && self.can_come_by(&next.cost) {
@@ -3280,6 +3339,75 @@ mod tests {
     }
 
     #[test]
+    fn in_the_medieval_age_it_raises_a_castle_in_its_capital() {
+        let castle_age = |difficulty, age: &str| {
+            let mut table = advancing(difficulty);
+            table.building(BuildingType::Library, (-6.0, 6.0), false);
+            table.building(BuildingType::University, (6.0, 6.0), false);
+            for _ in 0..SCHOLARS {
+                table.unit(UnitType::Scholar, None);
+            }
+            table.state.population_cap = table.state.population;
+            in_age(&mut table, age);
+            // Its soldiers already a tier up, and its wonder up.
+            table.state.researched_techs.extend(
+                [
+                    "infantry_2",
+                    "archer_2",
+                    "scout_2",
+                    "cavalry_2",
+                    "mounted_archer_2",
+                ]
+                .map(String::from),
+            );
+            table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+            let profile = AiProfile {
+                expands: false,
+                last_age: 3,
+                ..AiProfile::for_difficulty(difficulty)
+            };
+            let commands = table.decide_as(&profile, 0, &mut fresh());
+            (table, commands)
+        };
+        let (table, commands) = castle_age(AiDifficulty::Medium, "medieval_age");
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Castle]);
+        // In the capital's city.
+        let (x, z) = commands
+            .iter()
+            .find_map(|command| match command {
+                GameCommand::Build { grid_x, grid_z, .. } => Some(grid_position(*grid_x, *grid_z)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            table.territory.city_at(ME, x, z).map(|city| city.id),
+            Some(1)
+        );
+        // Hard too; easy never does, and nobody before the Medieval Age.
+        let (table, commands) = castle_age(AiDifficulty::Hard, "medieval_age");
+        assert!(laid(&table, &commands).contains(&BuildingType::Castle));
+        let (table, commands) = castle_age(AiDifficulty::Easy, "medieval_age");
+        assert!(!laid(&table, &commands).contains(&BuildingType::Castle));
+        let (table, commands) = castle_age(AiDifficulty::Medium, "classical_age");
+        assert!(!laid(&table, &commands).contains(&BuildingType::Castle));
+
+        // With one already, no second; short of stone, it saves up.
+        let (mut table, _) = castle_age(AiDifficulty::Medium, "medieval_age");
+        table.state.resources.stone = 100;
+        let profile = AiProfile {
+            expands: false,
+            last_age: 3,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(laid(&table, &commands).is_empty());
+        table.state.resources.stone = 3000;
+        table.building(BuildingType::Castle, (12.0, 12.0), false);
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(!laid(&table, &commands).contains(&BuildingType::Castle));
+    }
+
+    #[test]
     fn medium_builds_one_wonder_and_hard_two() {
         let next_wonder = |difficulty| {
             let mut table = advancing(difficulty);
@@ -3302,11 +3430,12 @@ mod tests {
                 .map(String::from),
             );
             table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
-            // (One that founds no more cities and goes no further up the
-            // ages, so it gets this far.)
+            // (One that founds no more cities, raises no castle and goes no
+            // further up the ages, so it gets this far.)
             let profile = AiProfile {
                 expands: false,
                 last_age: 3,
+                fortifies: false,
                 ..AiProfile::for_difficulty(difficulty)
             };
             let commands = table.decide_as(&profile, 0, &mut fresh());

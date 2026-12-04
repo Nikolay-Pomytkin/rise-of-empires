@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, Claim, Domain, EntityId, LandRegions, Placement, PlayerId,
-    QueueKind, RallyPoint, ResourceBundle, ResourceType, Territory, UnitType,
+    push_borders, Bastion, BuildingDef, BuildingType, Claim, Domain, EntityId, EntitySnapshot,
+    EntityType, LandRegions, Placement, PlayerId, QueueKind, RallyPoint, ResourceBundle,
+    ResourceType, Territory, UnitType,
 };
 
 use crate::components::*;
@@ -152,15 +153,18 @@ pub fn free_slot(used: Option<&Vec<u32>>, slots: u32) -> Option<u32> {
 // -----------------------------------------------------------------------------
 
 /// Recompute borders when the set of finished town centers, or how far
-/// their owners' borders reach, changes.
+/// their owners' borders reach, changes. A finished castle pushes its
+/// city's border out (`push_borders`, which the client runs too).
 pub fn territory_system(
     mut territory: ResMut<TerritoryMap>,
     map: Res<WorldMap>,
     modifiers: Res<PlayerModifiers>,
+    game_data: Res<GameData>,
     town_centers: Query<
         (&SimEntity, &Owner, &SimPosition),
         (With<TownCenter>, Without<UnderConstruction>),
     >,
+    buildings: Query<(&SimEntity, &Owner, &SimPosition, &Building), Without<UnderConstruction>>,
 ) {
     let mut claims: Vec<Claim> = town_centers
         .iter()
@@ -170,9 +174,76 @@ pub fn territory_system(
         })
         .collect();
     claims.sort_by_key(|claim| claim.id);
+    let mut bastions: Vec<(EntityId, Bastion)> = buildings
+        .iter()
+        .filter_map(|(sim, owner, pos, building)| {
+            let push = game_data
+                .building_defs
+                .for_type(building.building_type)?
+                .border_push;
+            (push > 0).then_some((
+                sim.id,
+                Bastion {
+                    owner: owner.player_id,
+                    x: pos.x,
+                    z: pos.z,
+                    tiles: push as f32,
+                },
+            ))
+        })
+        .collect();
+    bastions.sort_by_key(|(id, _)| *id);
+    let bastions: Vec<Bastion> = bastions.into_iter().map(|(_, bastion)| bastion).collect();
+    push_borders(&mut claims, &bastions);
     if claims != territory.0.claims() || territory.0.half() != map.0.half() {
         territory.0 = Territory::compute(map.0.half(), &claims);
     }
+}
+
+/// The claims borders are worked out from, as a snapshot shows them: every
+/// finished town center's, reaching `radius(owner)`, each pushed out by its
+/// city's finished castles ([`push_borders`]), in id order. The client
+/// works its borders out with this, and they agree with
+/// [`territory_system`]'s.
+pub fn snapshot_claims(
+    entities: &[EntitySnapshot],
+    data: &GameData,
+    radius: impl Fn(PlayerId) -> f32,
+) -> Vec<Claim> {
+    let finished = entities.iter().filter(|e| e.construction.is_none());
+    let mut claims: Vec<Claim> = finished
+        .clone()
+        .filter(|e| e.entity_type == EntityType::Building(BuildingType::TownCenter))
+        .filter_map(|e| {
+            let owner = e.owner?;
+            Some(Claim {
+                radius: radius(owner),
+                ..Claim::new(e.id.0, owner, e.position[0], e.position[2])
+            })
+        })
+        .collect();
+    claims.sort_by_key(|claim| claim.id);
+    let mut bastions: Vec<(EntityId, Bastion)> = finished
+        .filter_map(|e| {
+            let EntityType::Building(building) = e.entity_type else {
+                return None;
+            };
+            let push = data.building_defs.for_type(building)?.border_push;
+            (push > 0).then_some((
+                e.id,
+                Bastion {
+                    owner: e.owner?,
+                    x: e.position[0],
+                    z: e.position[2],
+                    tiles: push as f32,
+                },
+            ))
+        })
+        .collect();
+    bastions.sort_by_key(|(id, _)| *id);
+    let bastions: Vec<Bastion> = bastions.into_iter().map(|(_, bastion)| bastion).collect();
+    push_borders(&mut claims, &bastions);
+    claims
 }
 
 /// Walk citizens to their task and notice when they arrive. A citizen whose
@@ -728,15 +799,17 @@ fn city_boosts(
 }
 
 /// Enemy units inside a player's borders lose health over time, except
-/// those that are immune (scouts) and those fighting someone within reach:
-/// an army besieging a city lives off the land it is taking.
+/// those that are immune (scouts), those garrisoned in a building, and those
+/// fighting someone within reach: an army besieging a city lives off the
+/// land it is taking.
 pub fn attrition_system(
     tick: Res<TickScheduler>,
     territory: Res<TerritoryMap>,
     modifiers: Res<PlayerModifiers>,
+    // Units inside a building (a garrison) are out of it.
     mut units: Query<
         (&Owner, &SimPosition, &mut Health, Option<&Combatant>),
-        (With<Unit>, Without<AttritionImmune>),
+        (With<Unit>, Without<AttritionImmune>, Without<Inside>),
     >,
 ) {
     if tick.tick() % u64::from(tick.tick_rate.max(1)) != 0 {
@@ -758,13 +831,17 @@ pub fn attrition_system(
 
 /// Remove units and buildings that have run out of health. A building's
 /// queue is lost (its units were never made, so their prices come down
-/// again), and anyone working inside it dies with it. A finished town
-/// center is never destroyed: it is captured (`capture_system`).
+/// again), and anyone working inside it dies with it; a garrison is put
+/// outside it instead, alive. A finished town center is never destroyed: it
+/// is captured (`capture_system`).
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub fn death_system(
     mut commands: Commands,
     mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
+    map: Res<WorldMap>,
+    obstacles: Res<crate::systems::Obstacles>,
     units: Query<(Entity, &SimEntity, &Owner, &Unit, &Health, Option<&Inside>)>,
     buildings: Query<
         (
@@ -779,6 +856,7 @@ pub fn death_system(
         ),
         Without<Unit>,
     >,
+    buildings_at: Query<(&SimPosition, &Building)>,
 ) {
     let mut fallen: Vec<(
         EntityId,
@@ -811,11 +889,53 @@ pub fn death_system(
         .collect();
     fallen.sort_by_key(|(id, ..)| *id);
     let gone: BTreeSet<EntityId> = fallen.iter().map(|(id, ..)| *id).collect();
+    // Fallen buildings that held a garrison, and where they stood.
+    let strongholds: BTreeMap<EntityId, ((f32, f32), u32)> = fallen
+        .iter()
+        .filter(|(.., building_type, _, _)| {
+            game_data
+                .building_defs
+                .for_type(*building_type)
+                .is_some_and(|def| def.garrison.is_some())
+        })
+        .filter_map(|(id, entity, ..)| {
+            let (pos, building) = buildings_at.get(*entity).ok()?;
+            Some((*id, ((pos.x, pos.z), building.footprint)))
+        })
+        .collect();
+    // Their garrisons come out, alive, in id order.
+    let mut freed: BTreeMap<EntityId, Vec<(EntityId, Entity)>> = BTreeMap::new();
+    for (entity, sim_entity, _, _, health, inside) in units.iter() {
+        if let Some(inside) = inside.filter(|i| strongholds.contains_key(&i.0)) {
+            if !health.is_dead() {
+                freed
+                    .entry(inside.0)
+                    .or_default()
+                    .push((sim_entity.id, entity));
+            }
+        }
+    }
+    for (building, mut within) in freed {
+        let Some(&(at, footprint)) = strongholds.get(&building) else {
+            continue;
+        };
+        within.sort_by_key(|(id, _)| *id);
+        let spots = crate::systems::garrison_exits(&map.0, &obstacles, at, footprint, within.len());
+        for ((_, entity), (x, z)) in within.into_iter().zip(spots) {
+            commands
+                .entity(entity)
+                .remove::<Inside>()
+                .insert(SimPosition::new(x, z));
+        }
+    }
 
     let mut dead: Vec<(EntityId, Entity, PlayerId, UnitType)> = units
         .iter()
         .filter(|(.., health, inside)| {
-            health.is_dead() || inside.is_some_and(|inside| gone.contains(&inside.0))
+            health.is_dead()
+                || inside.is_some_and(|inside| {
+                    gone.contains(&inside.0) && !strongholds.contains_key(&inside.0)
+                })
         })
         .map(|(entity, sim_entity, owner, unit, ..)| {
             (sim_entity.id, entity, owner.player_id, unit.unit_type)

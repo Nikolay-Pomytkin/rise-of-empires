@@ -50,6 +50,16 @@
 //     FreeUnit(unit, every_seconds): a unit steps out of it this often
 //       while its owner has room under the population cap.
 //   A wonder's extra population is `population`, as for any building.
+// - attack: once finished it shoots at the nearest enemy unit within `range`
+//   tiles of its walls, a volley every `cooldown_ticks`: `arrows` arrows,
+//   plus `per_soldier` for every soldier garrisoned inside, at most
+//   `max_arrows`. Each arrow strikes with `attack`, plus its owner's attack
+//   research, less the target's armour (at least 1), as a unit's blow.
+// - garrison: up to `capacity` of the `units` listed can go inside, out of
+//   sight and out of harm's way. When it falls or is taken they come out,
+//   still their owner's.
+// - border_push: its city's border reaches this many tiles further while it
+//   stands finished. Several in one city don't add up: the largest counts.
 
 BuildingDefs(
     buildings: [
@@ -265,6 +275,34 @@ BuildingDefs(
             // Its units' upgrades (techs.roe).
             researches: true,
             armor: 2,
+        ),
+        (
+            building_type: Castle,
+            category: Military,
+            name: "Castle",
+            description: "From the Medieval Age, one per city. Shoots arrows at enemies in reach, more with soldiers garrisoned inside, and pushes the city's border out",
+            cost: (wood: 300, stone: 700),
+            build_ticks: 1600,
+            hp: 4000,
+            footprint: 4,
+            sight: 13.0,
+            armor: 4,
+            city_only: true,
+            per_city: Some(1),
+            required_age: Some("medieval_age"),
+            attack: Some((
+                attack: 6,
+                range: 8.0,
+                cooldown_ticks: 40,
+                arrows: 2,
+                per_soldier: 1,
+                max_arrows: 10,
+            )),
+            garrison: Some((
+                capacity: 10,
+                units: [Infantry, Archer, Cavalry, MountedArcher, Scout],
+            )),
+            border_push: 4,
         ),
         // Wonders. Classical ones take 2.5 minutes with a full crew of 10,
         // Medieval ones 4; prices fit what a city can store with its

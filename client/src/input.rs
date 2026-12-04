@@ -395,17 +395,27 @@ pub fn handle_pointer(
                 return;
             }
             // Right click on one of your buildings: build it if unfinished,
-            // otherwise work in it (or repair it, if damaged). Anywhere else:
-            // move there.
+            // otherwise work in it (or repair it, if damaged); soldiers go
+            // into a finished castle. Anywhere else: move there.
             let own_building = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
                 matches!(kind, EntityType::Building(_))
             })
             .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
             if let Some(building) = own_building {
-                session.enqueue(GameCommand::Work {
-                    entities: selection.selected.clone(),
-                    building,
-                });
+                let (garrison, rest) =
+                    garrison_split(&session, snapshot.as_ref(), building, &selection.selected);
+                if !garrison.is_empty() {
+                    session.enqueue(GameCommand::Garrison {
+                        entities: garrison,
+                        building,
+                    });
+                }
+                if !rest.is_empty() {
+                    session.enqueue(GameCommand::Work {
+                        entities: rest,
+                        building,
+                    });
+                }
             } else if let Some(grid) = input_state.mouse_grid {
                 session.enqueue(GameCommand::Move {
                     entities: selection.selected.clone(),
@@ -579,6 +589,34 @@ fn finished_wonder(
             .as_ref()
             .and_then(|info| info.building_def(kind))
             .is_some_and(|def| def.is_wonder())
+}
+
+/// `selected` split into those that go into `building` as its garrison
+/// (it is finished and settled, holds a garrison, and admits their type),
+/// and the rest.
+fn garrison_split(
+    session: &SimSession,
+    snapshot: Option<&shared::WorldSnapshot>,
+    building: EntityId,
+    selected: &[EntityId],
+) -> (Vec<EntityId>, Vec<EntityId>) {
+    let find = |id: EntityId| snapshot.and_then(|s| s.entities.iter().find(|e| e.id == id));
+    let garrison = find(building)
+        .filter(|e| e.construction.is_none() && e.assimilating.is_none())
+        .and_then(|e| match e.entity_type {
+            EntityType::Building(kind) => session.info.as_ref()?.building_def(kind),
+            _ => None,
+        })
+        .and_then(|def| def.garrison.as_ref());
+    let Some(garrison) = garrison else {
+        return (Vec::new(), selected.to_vec());
+    };
+    selected.iter().partition(|id| {
+        find(**id).is_some_and(|e| match e.entity_type {
+            EntityType::Unit(unit) => garrison.admits(unit),
+            _ => false,
+        })
+    })
 }
 
 fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {

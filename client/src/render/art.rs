@@ -1095,6 +1095,7 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::GreatWall => "great_wall",
         BuildingType::HagiaSophia => "hagia_sophia",
         BuildingType::OilWell => "oil_well",
+        BuildingType::Castle => "castle",
     }
 }
 
