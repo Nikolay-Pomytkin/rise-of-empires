@@ -43,8 +43,9 @@ impl Plugin for RenderPlugin {
             .init_resource::<DrawnRally>()
             .init_resource::<DrawnRoads>()
             .init_resource::<MatchArtLoading>()
-            // Out of a match, nothing is waited for (a culture's art stays
-            // loaded, for a next match that has it).
+            // Out of a match, nothing is waited for, and its units and
+            // wonders are let go (a culture's art stays loaded, for a next
+            // match that has it).
             .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
             .add_systems(OnEnter(GameState::PlayMenu), reset_art_loading)
             .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
@@ -57,6 +58,17 @@ impl Plugin for RenderPlugin {
                 load_match_cultures
                     .after(crate::game_state::update_cultures)
                     .before(crate::session::drive_sim)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
+            // After the sim steps and before sprites spawn (a unit's sheets
+            // must exist as it appears) and before the placement ghost.
+            .add_systems(
+                Update,
+                load_needed_art
+                    .after(crate::session::drive_sim)
+                    .after(crate::game_state::update_cultures)
+                    .before(crate::presentation::sync_presentation)
+                    .before(update_placement_ghost)
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
             .add_systems(

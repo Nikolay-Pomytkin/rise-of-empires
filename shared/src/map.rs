@@ -360,6 +360,22 @@ impl GameMap {
         self.biomes[row * self.side + col]
     }
 
+    /// The climates the map has, each once, in [`Biome::ALL`] order: what
+    /// its terrain needs drawing in.
+    pub fn biomes_present(&self) -> Vec<Biome> {
+        if self.biomes.is_empty() {
+            return vec![Biome::Temperate];
+        }
+        let mut seen = [false; Biome::ALL.len()];
+        for &biome in &self.biomes {
+            seen[biome as usize] = true;
+        }
+        Biome::ALL
+            .into_iter()
+            .filter(|&biome| seen[biome as usize])
+            .collect()
+    }
+
     /// Climate under grid position (x, z), on the tile [`Self::is_land`]
     /// would read.
     pub fn biome_at(&self, x: f32, z: f32) -> Biome {
@@ -1796,6 +1812,19 @@ mod tests {
         let (terrain, whole) = thawed.compute_digests();
         assert_ne!(whole, map.digest());
         assert_eq!(terrain, map.terrain_digest());
+    }
+
+    #[test]
+    fn a_map_lists_each_climate_it_has_once() {
+        let mut map = sketch(&["...", "...", "..."]);
+        assert_eq!(map.biomes_present(), [Biome::Temperate]);
+        map.biomes[0] = Biome::Desert;
+        map.biomes[4] = Biome::Desert;
+        assert_eq!(map.biomes_present(), [Biome::Temperate, Biome::Desert]);
+        map.biomes = vec![Biome::Winter; 9];
+        assert_eq!(map.biomes_present(), [Biome::Winter]);
+        map.biomes.clear();
+        assert_eq!(map.biomes_present(), [Biome::Temperate]);
     }
 
     #[test]
