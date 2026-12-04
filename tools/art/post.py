@@ -170,6 +170,30 @@ for _culture in ("", *(f"_{c}" for c in CULTURES)):
     for _turn in DOCK_TURNS:
         ASSETS_CFG[f"dockyard_{_turn}{_culture}"] = ("buildings", 5, 0.0, 1.5)
 
+# Eras with looks of their own: the `art` keys of `eras` in
+# assets/data/techs.roe. An era's look adds its key last
+# (`town_center_asian_industrial`) and takes the settings of the plain one.
+ERAS = ("ancient", "industrial", "modern")
+
+
+def strip_era(name):
+    """`name` without its era key, and the key (None for the plain look)."""
+    for era in ERAS:
+        if name.endswith(f"_{era}"):
+            return name[: -len(era) - 1], era
+    return name, None
+
+
+def asset_cfg(name):
+    """A sprite's settings: its own, or its plain look's."""
+    return ASSETS_CFG.get(name) or ASSETS_CFG.get(strip_era(name)[0])
+
+
+def unit_cfg(name):
+    """A unit sheet's settings: its own, or its plain look's."""
+    return UNIT_CFG.get(name) or UNIT_CFG.get(strip_era(name)[0])
+
+
 CITIZEN_KUWAHARA = 3
 CITIZEN_SHADOW = 0.26
 CITIZEN_GROUND = 0.32
@@ -549,12 +573,30 @@ def crop(images, anchor, margin=2):
 
 
 def frame_group(name):
-    """Sprites that must share one frame: a farm's stages, which the game
-    swaps in place as its crops grow. Returns the group's key."""
-    if name == "farm" or name.startswith("farm_"):
-        culture = next((c for c in CULTURES if name.endswith(f"_{c}")), None)
-        return "farm" if culture is None else f"farm_{culture}"
+    """Sprites that must share one frame: a farm's stages (in a culture and
+    an era), which the game swaps in place as its crops grow. Returns the
+    group's key."""
+    plain, era = strip_era(name)
+    if plain == "farm" or plain.startswith("farm_"):
+        culture = next((c for c in CULTURES if plain.endswith(f"_{c}")), None)
+        key = "farm" if culture is None else f"farm_{culture}"
+        return key if era is None else f"{key}_{era}"
     return name
+
+
+def era_names(meta, animated):
+    """The era looks rendered into `meta` whose plain look has settings:
+    sprites, or (`animated`) unit and citizen sheets."""
+    names = []
+    for name, info in meta.items():
+        if name.startswith("_") or name == "portraits" or strip_era(name)[1] is None:
+            continue
+        if ("animations" in info) != animated:
+            continue
+        known = (name.startswith("citizen_") or unit_cfg(name) is not None) if animated else asset_cfg(name) is not None
+        if known:
+            names.append(name)
+    return sorted(names)
 
 
 def ron_str(s):
@@ -574,7 +616,7 @@ def main():
     manifest_sprites = []
 
     groups = {}
-    for name in ASSETS_CFG:
+    for name in [*ASSETS_CFG, *era_names(meta, animated=False)]:
         groups.setdefault(frame_group(name), []).append(name)
     for members in groups.values():
         if only is not None and not any(name in only for name in members):
@@ -582,16 +624,16 @@ def main():
         # Every sprite of a group is cropped to their shared bounds, so they
         # can stand in for one another in place.
         done = {}
-        own = SPRITE_DENSITY.get(members[0], density)
+        own = SPRITE_DENSITY.get(strip_era(members[0])[0], density)
         for name in members:
-            folder, radius, shadow_r, ground = ASSETS_CFG[name]
+            folder, radius, shadow_r, ground = asset_cfg(name)
             info = meta[name]
             images = process(raw, name, ss, density, radius, shadow_r, info["anchor"], info["team"], subject=True)
             done[name], start = at_density(images, info["anchor"], own / density)
         everything = [img for images in done.values() for layer, img in images.items() if layer != "_subject"]
         box, anchor = crop(everything, start)
         for name in members:
-            folder, radius, shadow_r, ground = ASSETS_CFG[name]
+            folder, radius, shadow_r, ground = asset_cfg(name)
             info = meta[name]
             images = done[name]
             subject = images.pop("_subject")
@@ -608,11 +650,18 @@ def main():
             manifest_sprites.append((name, path, size, anchor, ring_width(ground, own), pick, own if own != density else None))
             print(f"[post] {name}: {size[0]}x{size[1]}")
 
+    animated = [*UNIT_CFG, *era_names(meta, animated=True)]
+    citizen_looks = [n for n in animated if n.startswith("citizen")]
     if only is not None:
         units = {
-            name: citizen_sheets(raw, name, meta[name], ss, density, radius, shadow_r, ground, fps)
-            for name, (radius, shadow_r, ground, fps) in UNIT_CFG.items()
-            if name in only or f"units.{name}" in only
+            name: citizen_sheets(raw, name, meta[name], ss, density, *unit_cfg(name))
+            for name in animated
+            if name not in citizen_looks and (name in only or f"units.{name}" in only)
+        }
+        citizens = {
+            name.removeprefix("citizen_"): citizen_sheets(raw, name, meta[name], ss, density)
+            for name in citizen_looks
+            if name in only
         }
         wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
         subjects = {n: s for n, s in meta["portraits"]["subjects"].items() if n in wanted}
@@ -620,20 +669,23 @@ def main():
         if missing:
             sys.exit(f"no raw portraits for {sorted(missing)}")
         portraits = portrait_images(raw, {"subjects": subjects}, ss)
-        update_manifest(manifest_sprites, units, portraits)
+        update_manifest(manifest_sprites, units, portraits, citizens)
         return
 
     manifest_sprites.append(selection_ring(density))
     manifest_sprites.append(selection_square(density))
     citizen = citizen_sheets(raw, "citizen", meta["citizen"], ss, density)
+    # Each culture's citizens, and each era's (`citizen_industrial`), keyed
+    # by what their name adds to `citizen`.
     variants = {
-        culture: citizen_sheets(raw, f"citizen_{culture}", meta[f"citizen_{culture}"], ss, density)
-        for culture in CULTURES
-        if f"citizen_{culture}" in meta
+        key: citizen_sheets(raw, f"citizen_{key}", meta[f"citizen_{key}"], ss, density)
+        for key in (*CULTURES, *(n.removeprefix("citizen_") for n in citizen_looks))
+        if f"citizen_{key}" in meta
     }
     units = {}
-    for name, (radius, shadow_r, ground, fps) in UNIT_CFG.items():
-        units[name] = citizen_sheets(raw, name, meta[name], ss, density, radius, shadow_r, ground, fps)
+    for name in animated:
+        if name not in citizen_looks:
+            units[name] = citizen_sheets(raw, name, meta[name], ss, density, *unit_cfg(name))
     terrain = terrain_textures()
     portraits = portrait_images(raw, meta["portraits"], ss)
 
@@ -1248,9 +1300,10 @@ def sprite_line(name, path, size, anchor, footprint, *rest):
     )
 
 
-def update_manifest(sprites, units, portraits):
+def update_manifest(sprites, units, portraits, citizens=None):
     """Replace or add these entries in the art.roe already written, and
-    leave everything else in it alone (`--only`)."""
+    leave everything else in it alone (`--only`). `citizens` are citizen
+    looks other than the European, by what their name adds to `citizen`."""
     path = os.path.join(ASSETS, "data", "art.roe")
     with open(path) as f:
         lines = f.read().split("\n")
@@ -1283,9 +1336,16 @@ def update_manifest(sprites, units, portraits):
         "    portraits: {",
         [(name, [f"        {ron_str(name)}: {ron_str(p)},"]) for name, p in portraits.items()],
     )
+    replace_lines(
+        "    citizens: {",
+        [(key, [f"        {ron_str(key)}: (", *citizen_block(c, 12), "        ),"]) for key, c in (citizens or {}).items()],
+    )
     with open(path, "w") as f:
         f.write("\n".join(lines))
-    print(f"[post] updated {os.path.relpath(path, REPO)}: {len(sprites)} sprites, {len(units)} units, {len(portraits)} portraits")
+    print(
+        f"[post] updated {os.path.relpath(path, REPO)}: {len(sprites)} sprites, {len(units)} units, "
+        f"{len(portraits)} portraits, {len(citizens or {})} citizen looks"
+    )
 
 
 def write_manifest(density, sprites, citizen, variants, units, terrain, portraits):
@@ -1305,7 +1365,12 @@ def write_manifest(density, sprites, citizen, variants, units, terrain, portrait
         lines.append(sprite_line(*entry))
     lines += ["    },", "    citizen: ("]
     lines += citizen_block(citizen, 8)
-    lines += ["    ),", "    // The same layout per culture; European is `citizen` above.", "    citizens: {"]
+    lines += [
+        "    ),",
+        "    // The same layout per culture, and per era with a dress of its own;",
+        "    // European is `citizen` above.",
+        "    citizens: {",
+    ]
     for culture, variant in variants.items():
         lines.append(f"        {ron_str(culture)}: (")
         lines += citizen_block(variant, 12)
