@@ -3,7 +3,10 @@
 //! Initializes `SimRuntime`, optionally loads stamped commands, and steps.
 //!
 //! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
-//! [--map <islands|east-west|north-south|open>]`
+//! [--map <islands|east-west|north-south|open>] [--ages]`
+//!
+//! `--ages` also prints when each player reached each age (to the second),
+//! for balancing the pace of the ages.
 
 use std::fs;
 use std::path::PathBuf;
@@ -47,8 +50,61 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     Ok(setup)
 }
 
+/// Run the skirmish `ticks` ticks, noting the tick each player was first
+/// seen in each age (looked at once a second), and print it.
+fn print_ages(setup: &SkirmishSetup, seed: u64, ticks: u64) {
+    let (mut runtime, _) = sim::SimRuntime::start_skirmish(20, seed, setup);
+    let mut reached: std::collections::BTreeMap<(u8, String), u64> = Default::default();
+    let mut tick = 0;
+    while tick < ticks {
+        for _ in 0..20.min(ticks - tick) {
+            runtime.step();
+            tick += 1;
+        }
+        runtime.capture_snapshot();
+        if let Some(snapshot) = runtime.get_snapshot() {
+            for player in &snapshot.players {
+                reached
+                    .entry((player.id.0, player.current_age.0.clone()))
+                    .or_insert(tick);
+            }
+        }
+    }
+    let data = sim::GameData::default();
+    let mut ages: Vec<&sim::AgeDef> = data.tech_tree.ages.iter().collect();
+    ages.sort_by_key(|age| age.order);
+    println!("Ages reached (minutes:seconds):");
+    let players: std::collections::BTreeSet<u8> = reached.keys().map(|(p, _)| *p).collect();
+    for player in players {
+        let line: Vec<String> = ages
+            .iter()
+            .skip(1)
+            .filter_map(|age| {
+                let tick = reached.get(&(player, age.id.clone()))?;
+                let seconds = tick / 20;
+                Some(format!("{} {}:{:02}", age.name, seconds / 60, seconds % 60))
+            })
+            .collect();
+        println!(
+            "  Player {player}: {}",
+            if line.is_empty() {
+                "none".to_owned()
+            } else {
+                line.join(", ")
+            }
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().collect();
+    let ages = match args.iter().position(|arg| arg == "--ages") {
+        Some(at) => {
+            args.remove(at);
+            true
+        }
+        None => false,
+    };
     let setup = match parse_setup(&mut args) {
         Ok(setup) => setup,
         Err(err) => {
@@ -99,6 +155,9 @@ fn main() -> ExitCode {
     };
     println!("Loaded {} commands", commands.len());
 
+    if ages {
+        print_ages(&setup, seed, ticks);
+    }
     let checkpoints = if ticks == 0 { vec![0] } else { vec![ticks] };
     match simulate_skirmish(20, seed, &setup, commands, ticks, &checkpoints) {
         Ok(record) => {
