@@ -39,6 +39,7 @@ STATIC = {
     "barracks": (models.barracks, (-1.9, -1.45, 0), (1.9, 1.45, 2.3), True),
     "stable": (models.stable, (-1.9, -1.9, 0), (1.9, 1.9, 1.9), True),
     "siege_factory": (models.siege_factory, (-1.9, -1.9, 0), (1.9, 1.9, 2.1), True),
+    "castle": (models.castle, (-2.1, -2.1, 0), (2.1, 2.1, 3.45), True),
     # Trees: three species per biome (flora.py), `tree_<n>` temperate and
     # `tree_<n>_<biome>` for the others.
     **{
@@ -105,6 +106,7 @@ CULTURE_BUILDINGS = (
     "barracks",
     "stable",
     "siege_factory",
+    "castle",
     "farm",
     "lumber_camp",
     "mine",
@@ -120,6 +122,7 @@ for _culture in CULTURES:
         ("barracks", 2.2),
         ("stable", 1.9),
         ("siege_factory", 2.1),
+        ("castle", 3.45),
         ("farm", 1.15),
         ("lumber_camp", 1.2),
         ("mine", 1.6),
@@ -306,6 +309,7 @@ PORTRAITS = {
     "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
     "stable": (models.stable, (0, 0, 0.6), 4.0, 20, True),
     "siege_factory": (models.siege_factory, (0, 0, 0.7), 4.0, 20, True),
+    "castle": (models.castle, (0, 0, 1.4), 6.3, 20, True),
     "tree": (lambda: flora.tree(0), (0, 0, 1.45), 3.1, 12, False),
     "farm": (models.farm, (0, 0, 0.25), 3.6, 32, True),
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
