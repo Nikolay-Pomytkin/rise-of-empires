@@ -99,6 +99,8 @@ pub enum BuildingType {
     TerracottaArmy,
     GreatWall,
     HagiaSophia,
+    /// Beside an oil seep, from the Industrial Age: citizens pump oil.
+    OilWell,
 }
 
 /// Where a building sends the units it trains.

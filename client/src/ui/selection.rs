@@ -52,7 +52,12 @@ pub fn ui_selection_panel(
         .iter()
         .map(|entity| {
             let culture = cultures.of(entity.owner);
-            let layers = art.as_ref()?.portrait(entity.entity_type, culture)?;
+            let era = match (entity.entity_type, session.info.as_ref()) {
+                (EntityType::Unit(unit), Some(info)) => info.tier_of(entity.owner, unit),
+                (_, Some(info)) => info.era_of(entity.owner),
+                _ => 1,
+            };
+            let layers = art.as_ref()?.portrait(entity.entity_type, culture, era)?;
             Some(theme::Portrait::register(
                 &mut contexts,
                 &layers,
@@ -618,11 +623,13 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::TerracottaArmy) => "Terracotta Army",
         EntityType::Building(shared::BuildingType::GreatWall) => "Great Wall",
         EntityType::Building(shared::BuildingType::HagiaSophia) => "Hagia Sophia",
+        EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
         EntityType::ResourceNode(ResourceType::Stone) => "Mountain",
+        EntityType::ResourceNode(ResourceType::Oil) => "Oil Seep",
     }
 }
 

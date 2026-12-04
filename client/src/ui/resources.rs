@@ -71,7 +71,20 @@ pub fn ui_resources_panel(
                 ui.painter().galley(rect.min, label, palette::GOLD);
                 ui.add_space(4.0);
 
+                // Oil once it can be pumped: from the age that allows oil
+                // wells, or as soon as there is some.
+                let oil_shown = resources.oil > 0
+                    || session.info.as_ref().is_some_and(|info| {
+                        info.building_def(BuildingType::OilWell)
+                            .and_then(|def| def.required_age.as_deref())
+                            .is_none_or(|age| {
+                                info.tech_tree().age_reached(&player.current_age.0, age)
+                            })
+                    });
                 for resource in ResourceType::ALL {
+                    if resource == ResourceType::Oil && !oil_shown {
+                        continue;
+                    }
                     let amount = resources.get(resource);
                     let limit = player.storage.get(resource);
                     let rate = player.income.get(resource);
@@ -126,6 +139,7 @@ fn resource_name(resource: ResourceType) -> &'static str {
         ResourceType::Stone => "Stone",
         ResourceType::Gold => "Gold",
         ResourceType::Knowledge => "Knowledge",
+        ResourceType::Oil => "Oil",
     }
 }
 

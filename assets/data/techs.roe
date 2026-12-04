@@ -19,7 +19,8 @@
 // next. The Library's four lines have a level per age, each needing its age;
 // the city buildings' lines a level every other age. Times are in sim ticks
 // (20 per second). Later levels cost knowledge (from scholars), then gold
-// (from fishing boats and caravans). Science research discounts every cost
+// (from fishing boats and caravans), and in the Modern Age oil (from oil
+// wells, from the Industrial Age). Science research discounts every cost
 // and time here. Effects:
 //   GatherRateBonus: workers of that resource, and fishing boats catching
 //     it, produce `percent` more.
@@ -117,7 +118,7 @@ TechTree(
             name: "Modern Age",
             order: 7,
             era: 4,
-            cost: (food: 1600, wood: 1100, stone: 550, gold: 400, knowledge: 450),
+            cost: (food: 1600, wood: 1100, stone: 550, gold: 400, knowledge: 450, oil: 200),
             advance_time_ticks: 1000,
             requires: Some("industrial_age"),
             population_cap: 115,
@@ -129,7 +130,7 @@ TechTree(
             name: "Information Age",
             order: 8,
             era: 4,
-            cost: (food: 2000, wood: 1300, stone: 650, gold: 500, knowledge: 600),
+            cost: (food: 2000, wood: 1300, stone: 650, gold: 500, knowledge: 600, oil: 400),
             advance_time_ticks: 1100,
             requires: Some("modern_age"),
             population_cap: 130,
@@ -227,7 +228,7 @@ TechTree(
             id: "military_7",
             name: "General Staff",
             description: "Military VII: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 660, wood: 495, gold: 200, knowledge: 250),
+            cost: (food: 660, wood: 495, gold: 200, knowledge: 250, oil: 100),
             research_time_ticks: 1000,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -241,7 +242,7 @@ TechTree(
             id: "military_8",
             name: "Combined Arms",
             description: "Military VIII: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 800, wood: 600, gold: 250, knowledge: 300),
+            cost: (food: 800, wood: 600, gold: 250, knowledge: 300, oil: 150),
             research_time_ticks: 1100,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -338,7 +339,7 @@ TechTree(
             id: "civic_7",
             name: "Mass Suffrage",
             description: "Civic VII: borders reach 1 tile further",
-            cost: (food: 825, stone: 330, gold: 200, knowledge: 250),
+            cost: (food: 825, stone: 330, gold: 200, knowledge: 250, oil: 100),
             research_time_ticks: 1000,
             effects: [
                 BorderBonus(tiles: 1),
@@ -351,7 +352,7 @@ TechTree(
             id: "civic_8",
             name: "Digital Government",
             description: "Civic VIII: borders reach 1 tile further",
-            cost: (food: 1000, stone: 400, gold: 250, knowledge: 300),
+            cost: (food: 1000, stone: 400, gold: 250, knowledge: 300, oil: 150),
             research_time_ticks: 1100,
             effects: [
                 BorderBonus(tiles: 1),
@@ -442,7 +443,7 @@ TechTree(
             id: "commerce_7",
             name: "Corporations",
             description: "Commerce VII: store 800 more of each resource",
-            cost: (food: 330, wood: 660, gold: 200, knowledge: 250),
+            cost: (food: 330, wood: 660, gold: 200, knowledge: 250, oil: 100),
             research_time_ticks: 1000,
             effects: [
                 StorageBonus(amount: 800),
@@ -455,7 +456,7 @@ TechTree(
             id: "commerce_8",
             name: "Global Markets",
             description: "Commerce VIII: store 900 more of each resource",
-            cost: (food: 400, wood: 800, gold: 250, knowledge: 300),
+            cost: (food: 400, wood: 800, gold: 250, knowledge: 300, oil: 150),
             research_time_ticks: 1100,
             effects: [
                 StorageBonus(amount: 900),
@@ -546,7 +547,7 @@ TechTree(
             id: "science_7",
             name: "Research Laboratories",
             description: "Science VII: all research costs and takes a further 5% less",
-            cost: (food: 495, wood: 660, gold: 200, knowledge: 250),
+            cost: (food: 495, wood: 660, gold: 200, knowledge: 250, oil: 100),
             research_time_ticks: 1000,
             effects: [
                 ResearchDiscount(percent: 5),
@@ -559,7 +560,7 @@ TechTree(
             id: "science_8",
             name: "Computers",
             description: "Science VIII: all research costs and takes a further 5% less",
-            cost: (food: 600, wood: 800, gold: 250, knowledge: 300),
+            cost: (food: 600, wood: 800, gold: 250, knowledge: 300, oil: 150),
             research_time_ticks: 1100,
             effects: [
                 ResearchDiscount(percent: 5),
@@ -800,7 +801,7 @@ TechTree(
             id: "infantry_4",
             name: "Infantry",
             description: "Fusiliers become Infantry: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Infantry, tier: 4),
@@ -842,7 +843,7 @@ TechTree(
             id: "archer_4",
             name: "Machine Gunners",
             description: "Riflemen become Machine Gunners: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Archer, tier: 4),
@@ -884,7 +885,7 @@ TechTree(
             id: "scout_4",
             name: "Commandos",
             description: "Explorers become Commandos: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Scout, tier: 4),
@@ -926,7 +927,7 @@ TechTree(
             id: "cavalry_4",
             name: "Tanks",
             description: "Cuirassiers become Tanks: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Cavalry, tier: 4),
@@ -968,7 +969,7 @@ TechTree(
             id: "mounted_archer_4",
             name: "Armoured Cars",
             description: "Dragoons become Armoured Cars: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: MountedArcher, tier: 4),
@@ -1010,7 +1011,7 @@ TechTree(
             id: "catapult_4",
             name: "Artillery",
             description: "Field Guns become Artillery: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Catapult, tier: 4),
@@ -1052,7 +1053,7 @@ TechTree(
             id: "trebuchet_4",
             name: "Howitzers",
             description: "Siege Cannons become Howitzers: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Trebuchet, tier: 4),
@@ -1094,7 +1095,7 @@ TechTree(
             id: "galley_4",
             name: "Destroyers",
             description: "Ironclads become Destroyers: every one you have, and every one you train",
-            cost: (food: 600, wood: 450, gold: 300, knowledge: 300),
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
             research_time_ticks: 1000,
             effects: [
                 UnitUpgrade(unit: Warship, tier: 4),

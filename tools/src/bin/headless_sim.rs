@@ -157,7 +157,7 @@ fn main() -> ExitCode {
                     })
                     .collect();
                 println!(
-                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {}, income {} a minute{}",
+                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {} oil {}, income {} a minute{}",
                     player.id.0,
                     match player.status {
                         shared::PlayerStatus::Playing => "",
@@ -177,6 +177,7 @@ fn main() -> ExitCode {
                     resources.stone,
                     resources.gold,
                     resources.knowledge,
+                    resources.oil,
                     player.income.total(),
                     if wonders.is_empty() {
                         String::new()

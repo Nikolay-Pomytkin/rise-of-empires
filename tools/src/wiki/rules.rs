@@ -139,7 +139,7 @@ fn main_page(data: &Data) -> Page {
             start.forest,
             start.peaks
         ),
-        "Five resources: food, wood, stone, gold and knowledge. None of them runs out.".to_owned(),
+        "Six resources: food, wood, stone, gold, knowledge and, from the Industrial Age, oil. None of them runs out.".to_owned(),
         format!(
             "{} ages, from the first to the last: {}.",
             age_names.len(),

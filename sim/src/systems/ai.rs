@@ -352,6 +352,10 @@ const RIDDEN: [UnitType; 2] = [UnitType::Cavalry, UnitType::MountedArcher];
 /// Most town centers an expanding computer player builds.
 pub const MAX_TOWNS: usize = 3;
 
+/// A profile's share of the workforce for oil, once its age allows oil wells
+/// and a seep is in reach (the even-handed shares are 3, 3 and 2).
+const OIL_WORKERS: u32 = 2;
+
 /// Citizens a profile that advances trains beyond its own target, once it
 /// starts to (see [`AiProfile::last_age`]).
 const ADVANCING_CITIZENS: u32 = 6;
@@ -775,13 +779,37 @@ impl<'a> Turn<'a> {
             .find(|def| def.work.is_some_and(|work| work.resource == resource))
     }
 
-    /// This profile's share of the workforce for `resource`.
+    /// This profile's share of the workforce for `resource` (oil's, once it
+    /// pumps it, is [`OIL_WORKERS`]).
     fn weight_of(&self, resource: ResourceType) -> u32 {
+        if resource == ResourceType::Oil {
+            return OIL_WORKERS;
+        }
         self.profile
             .work
             .iter()
             .find(|(r, _)| *r == resource)
             .map_or(1, |(_, weight)| *weight)
+    }
+
+    /// Whether it pumps oil: its age allows oil wells, and a seep lies
+    /// within reach of one of its towns.
+    fn pumps_oil(&self) -> bool {
+        let Some(well) = self.workplace_for(ResourceType::Oil) else {
+            return false;
+        };
+        let tree = &self.rules.data.tech_tree;
+        let age_allows = well
+            .required_age
+            .as_deref()
+            .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age));
+        age_allows
+            && self.view.nodes.iter().any(|node| {
+                node.resource_type == ResourceType::Oil
+                    && self.towns().any(|town| {
+                        shared::distance(node.x, node.z, town.x, town.z) <= SITE_REACH as f32
+                    })
+            })
     }
 
     fn crew_of(&self, building: EntityId) -> u32 {
@@ -929,9 +957,11 @@ impl<'a> Turn<'a> {
         // worker before another gets its first). Compared by
         // cross-multiplying, so no division; the sort is stable, so ties
         // keep the order of the profile's list.
-        let mut needs: Vec<(ResourceType, u32, u32)> = self
-            .profile
-            .work
+        let mut jobs: Vec<(ResourceType, u32)> = self.profile.work.to_vec();
+        if self.pumps_oil() {
+            jobs.push((ResourceType::Oil, OIL_WORKERS));
+        }
+        let mut needs: Vec<(ResourceType, u32, u32)> = jobs
             .iter()
             .map(|&(resource, weight)| (resource, self.workforce(resource), weight))
             .collect();
@@ -1880,8 +1910,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Whether it has, or has a way to gather, every resource in `cost`:
-    /// workers bring in food, wood and stone, fishing boats gold, and
-    /// scholars knowledge.
+    /// workers bring in food, wood and stone, fishing boats gold, scholars
+    /// knowledge, and oil wells (with someone working them) oil.
     fn can_come_by(&self, cost: &ResourceBundle) -> bool {
         let gatherers = |unit| self.count_units(unit) > 0;
         ResourceType::ALL.iter().all(|&resource| {
@@ -1891,6 +1921,7 @@ impl<'a> Turn<'a> {
                 || match resource {
                     ResourceType::Gold => gatherers(UnitType::FishingBoat),
                     ResourceType::Knowledge => gatherers(UnitType::Scholar),
+                    ResourceType::Oil => self.workforce(ResourceType::Oil) > 0,
                     _ => true,
                 }
         })

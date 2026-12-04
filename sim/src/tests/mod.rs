@@ -7,6 +7,7 @@ mod determinism;
 mod economy;
 mod idle;
 mod naval;
+mod oil;
 mod roads;
 mod runtime_flow;
 mod scout;

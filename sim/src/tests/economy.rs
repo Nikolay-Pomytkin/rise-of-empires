@@ -1101,10 +1101,11 @@ fn storage_limits_what_is_gathered() {
     )]);
     step(&mut runtime, 200);
     // The town center stores 500 each of food, wood and stone, and 300 each
-    // of gold and knowledge.
+    // of gold, knowledge and oil.
     assert_eq!(
         me(&runtime).storage,
         ResourceBundle::new(500, 500, 500)
+            .with_oil(300)
             .with_gold(300)
             .with_knowledge(300)
     );
@@ -1126,6 +1127,7 @@ fn storage_limits_what_is_gathered() {
         ResourceBundle::new(800, 500, 500)
             .with_gold(300)
             .with_knowledge(300)
+            .with_oil(300)
     );
     assert!(me(&runtime).resources.food > 650);
 }

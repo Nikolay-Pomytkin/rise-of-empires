@@ -95,14 +95,18 @@ impl FarmStage {
 pub struct FarmCrops {
     pub progress: f32,
     culture: Culture,
+    /// Its owner's era, as when it was drawn (a farm is drawn again when
+    /// that changes its look).
+    era: u8,
     shown: Option<FarmStage>,
 }
 
 impl FarmCrops {
-    pub fn new(culture: Culture) -> Self {
+    pub fn new(culture: Culture, era: u8) -> Self {
         Self {
             progress: 0.0,
             culture,
+            era,
             shown: None,
         }
     }
@@ -183,7 +187,7 @@ pub fn grow_crops(
         let (stage, fade) = FarmStage::at(crops.progress);
         stages.0.insert(visual.sim_id, stage);
         if crops.shown != Some(stage) {
-            if let Some(look) = art.cultured_sprite(stage.art(), crops.culture) {
+            if let Some(look) = art.cultured_sprite(stage.art(), crops.culture, crops.era) {
                 sprite.image = look.layers.base.clone();
                 if let Some(team) = &look.layers.team {
                     for child in children.iter() {
@@ -196,7 +200,7 @@ pub fn grow_crops(
             crops.shown = Some(stage);
         }
         let next = art
-            .cultured_sprite(stage.next().art(), crops.culture)
+            .cultured_sprite(stage.next().art(), crops.culture, crops.era)
             .filter(|_| fade > 0.0);
         for child in children.iter() {
             let Ok((mut overlay, mut visibility)) = fades.get_mut(child) else {

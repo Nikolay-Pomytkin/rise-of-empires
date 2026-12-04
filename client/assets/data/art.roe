@@ -101,6 +101,10 @@
         "terracotta_army": (path: "sprites/buildings/terracotta_army_{layer}.png", size: (771, 507), anchor: (384.80, 193.40), footprint: 678.8, pick: Some((29, 12, 750, 504)), density: Some(2.0)),
         "great_wall": (path: "sprites/buildings/great_wall_{layer}.png", size: (771, 440), anchor: (384.80, 193.40), footprint: 678.8, pick: Some((5, 67, 649, 436)), density: Some(2.0)),
         "hagia_sophia": (path: "sprites/buildings/hagia_sophia_{layer}.png", size: (904, 677), anchor: (384.80, 193.40), footprint: 678.8, pick: Some((50, 28, 720, 672)), density: Some(2.0)),
+        "oil_seep": (path: "sprites/resources/oil_seep.png", size: (245, 127), anchor: (124.00, 62.00), footprint: 322.4, pick: Some((28, 21, 211, 106))),
+        "oil_well": (path: "sprites/buildings/oil_well_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
+        "oil_well_mediterranean": (path: "sprites/buildings/oil_well_mediterranean_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
+        "oil_well_asian": (path: "sprites/buildings/oil_well_asian_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -362,5 +366,9 @@
         "hagia_sophia": "sprites/portraits/hagia_sophia_{layer}.png",
         "hanging_gardens": "sprites/portraits/hanging_gardens_{layer}.png",
         "terracotta_army": "sprites/portraits/terracotta_army_{layer}.png",
+        "oil_seep": "sprites/portraits/oil_seep.png",
+        "oil_well": "sprites/portraits/oil_well_{layer}.png",
+        "oil_well_asian": "sprites/portraits/oil_well_asian_{layer}.png",
+        "oil_well_mediterranean": "sprites/portraits/oil_well_mediterranean_{layer}.png",
     },
 )

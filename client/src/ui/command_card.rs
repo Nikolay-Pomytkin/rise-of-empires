@@ -55,10 +55,11 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 20] = [
+const BUILD_MENU: [BuildingType; 21] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
+    BuildingType::OilWell,
     BuildingType::Granary,
     BuildingType::LumberMill,
     BuildingType::Smelter,
@@ -161,7 +162,7 @@ fn explore_toggle(scouts: &[EntityId], exploring: bool) -> GameCommand {
 }
 
 /// A clickable cell on the card.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tile {
     title: String,
     /// A short line under the title, for text cells with room for it.
@@ -248,14 +249,19 @@ pub fn ui_command_card(
     art_loading: Res<crate::render::MatchArtLoading>,
     roster: Res<crate::session::MatchRoster>,
 ) {
-    // Units to train, in the player's own look and colour.
+    // Units to train, in the player's own look (and their tier's) and
+    // colour.
+    let me = Some(selection.active_player);
     let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
         .iter()
         .filter_map(|&unit| {
-            let layers = art.as_ref()?.portrait(
-                EntityType::Unit(unit),
-                cultures.of(Some(selection.active_player)),
-            )?;
+            let tier = session
+                .info
+                .as_ref()
+                .map_or(1, |info| info.tier_of(me, unit));
+            let layers = art
+                .as_ref()?
+                .portrait(EntityType::Unit(unit), cultures.of(me), tier)?;
             Some((
                 unit,
                 theme::Portrait::register(&mut contexts, &layers, Some(selection.active_player)),
@@ -267,9 +273,12 @@ pub fn ui_command_card(
     let icons: HashMap<BuildingType, theme::Portrait> = BUILD_MENU
         .iter()
         .filter_map(|&building| {
-            let layers = art
-                .as_ref()?
-                .portrait(EntityType::Building(building), shared::Culture::European)?;
+            let era = session.info.as_ref().map_or(1, |info| info.era_of(me));
+            let layers = art.as_ref()?.portrait(
+                EntityType::Building(building),
+                shared::Culture::European,
+                era,
+            )?;
             Some((
                 building,
                 theme::Portrait::register(&mut contexts, &layers, Some(selection.active_player)),
@@ -868,6 +877,7 @@ fn workplaces_word(resource: shared::ResourceType) -> &'static str {
         shared::ResourceType::Stone => "Mines",
         shared::ResourceType::Gold => "Fishing boats",
         shared::ResourceType::Knowledge => "Scholars",
+        shared::ResourceType::Oil => "Oil wells",
     }
 }
 
@@ -956,6 +966,7 @@ fn storage_blocker(price: &ResourceBundle, storage: &ResourceBundle) -> Option<S
         ResourceType::Stone => BuildingType::Smelter,
         ResourceType::Gold => BuildingType::Dockyard,
         ResourceType::Knowledge => BuildingType::University,
+        ResourceType::Oil => BuildingType::OilWell,
     };
     Some(format!(
         "You can store only {} {}: build a {} or research Commerce",
@@ -1002,6 +1013,9 @@ struct ResearchRow {
     label: String,
     /// (age or tech id, cell)
     cells: Vec<(String, Tile)>,
+    /// For a ladder (the ages, a line): the level of its first cell, so a
+    /// table too wide for names can number its cells instead.
+    first_level: Option<usize>,
 }
 
 /// The heading for a research line.
@@ -1018,6 +1032,78 @@ fn line_label(line: &str) -> String {
                 .unwrap_or_default()
         }
     }
+}
+
+/// What advancing into `age` does, for its tooltip: a new era if it starts
+/// one, the population cap and storage it raises, and what it opens
+/// (buildings, wonders, unit upgrades, the next Library level).
+fn age_about(info: &crate::session::MatchInfo, age: &sim::AgeDef, raise: u32) -> String {
+    let tree = info.tech_tree();
+    let mut lines = vec![format!("Advance to the {}.", age.name)];
+    let new_era = tree
+        .age_before(age)
+        .is_some_and(|before| before.era != age.era);
+    if let Some(era) = tree.era(age.era).filter(|_| new_era) {
+        lines.push(format!("A new era: the {}.", era.name));
+    }
+    let storage: u32 = age
+        .effects
+        .iter()
+        .map(|effect| match effect {
+            shared::Effect::StorageBonus { amount } => *amount,
+            _ => 0,
+        })
+        .sum();
+    let mut raises = vec![format!("population cap +{raise}")];
+    if storage > 0 {
+        raises.push(format!("storage +{storage} of each resource"));
+    }
+    lines.push(format!("Raises the {}.", raises.join(", and the ")));
+    let defs: Vec<&shared::BuildingDef> = BuildingType::ALL
+        .into_iter()
+        .filter_map(|b| info.building_def(b))
+        .filter(|def| def.required_age.as_deref() == Some(age.id.as_str()))
+        .collect();
+    let named = |wonder: bool| -> Vec<String> {
+        defs.iter()
+            .filter(|def| def.is_wonder() == wonder)
+            .map(|def| def.name.clone())
+            .collect()
+    };
+    let (buildings, wonders) = (named(false), named(true));
+    if !buildings.is_empty() {
+        lines.push(format!("Opens: {}.", buildings.join(", ")));
+    }
+    if !wonders.is_empty() {
+        lines.push(format!("Wonders: {}.", wonders.join(", ")));
+    }
+    let upgrades: Vec<String> = tree
+        .techs
+        .iter()
+        .filter(|tech| tech.researched_at != BuildingType::Library)
+        .filter(|tech| tree.age_of_tech(tech).id == age.id)
+        .filter(|tech| {
+            tech.effects
+                .iter()
+                .any(|effect| matches!(effect, shared::Effect::UnitUpgrade { .. }))
+        })
+        .map(|tech| tech.name.clone())
+        .collect();
+    if !upgrades.is_empty() {
+        lines.push(format!("Upgrades: {}.", upgrades.join(", ")));
+    }
+    lines.push(format!(
+        "And level {} of the Library's research.",
+        roman(age.order as usize)
+    ));
+    lines.join("\n")
+}
+
+/// `n` in Roman numerals (to 39).
+fn roman(n: usize) -> String {
+    let mut out = "X".repeat(n / 10);
+    out.push_str(["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][n % 10]);
+    out
 }
 
 /// Everything researched at `building_type`, as a table: the ages (at a
@@ -1123,10 +1209,7 @@ fn research_rows(
                 let raise = age
                     .population_cap
                     .saturating_sub(before.map_or(0, |a| a.population_cap));
-                let about = format!(
-                    "Advance to the {}. Unlocks the next level of research, and raises the population cap by {raise}",
-                    age.name
-                );
+                let about = age_about(info, age, raise);
                 // The age before first; then, for the next one, this age's
                 // Library research.
                 let locked = if age.order > current + 1 {
@@ -1142,6 +1225,8 @@ fn research_rows(
         rows.push(ResearchRow {
             label: "Ages".to_owned(),
             cells,
+            // The first age everyone starts in has no cell.
+            first_level: Some(2),
         });
     }
     let here: Vec<_> = tree
@@ -1180,6 +1265,8 @@ fn research_rows(
                 .filter(|t| t.line.as_deref() == Some(line))
                 .map(|t| tech_cell(t))
                 .collect(),
+            // A unit's first upgrade is its second tier.
+            first_level: Some(if unit_line.is_some() { 2 } else { 1 }),
         });
     }
     let others: Vec<_> = here
@@ -1191,10 +1278,15 @@ fn research_rows(
         rows.push(ResearchRow {
             label: "Other".to_owned(),
             cells: others,
+            first_level: None,
         });
     }
     rows
 }
+
+/// The most columns a research table shows names in; a wider one numbers
+/// its ladders' cells.
+const COLUMNS_WITH_NAMES: usize = 4;
 
 /// Width of the research table's row labels.
 const ROW_LABEL_WIDTH: f32 = 92.0;
@@ -1208,7 +1300,11 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0).max(1);
     let room = ui.clip_rect().bottom() - (super::hud_bar::WELL_MARGIN.y - 1.0) - ui.cursor().top();
     let height = (room / rows.len().max(1) as f32).clamp(ROW_MIN, ROW_MAX);
-    let cell_width = ((width - ROW_LABEL_WIDTH) / columns as f32).max(40.0);
+    // Past four columns names don't fit: ladders show their levels in
+    // numerals (the tooltip names them), and cells may be narrower.
+    let numbered = columns > COLUMNS_WITH_NAMES;
+    let least = if numbered { 26.0 } else { 40.0 };
+    let cell_width = ((width - ROW_LABEL_WIDTH) / columns as f32).max(least);
     let origin = ui.cursor().min;
     ui.allocate_exact_size(
         vec2(
@@ -1233,7 +1329,18 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
                 continue;
             };
             let response = ui.interact(rect, ui.id().with(("research", id)), egui::Sense::click());
-            paint_cell(ui, rect, tile, response.hovered());
+            match row.first_level.filter(|_| numbered) {
+                Some(first) => {
+                    let short = Tile {
+                        title: roman(first + col),
+                        subtitle: String::new(),
+                        price: None,
+                        ..tile.clone()
+                    };
+                    paint_cell(ui, rect, &short, response.hovered());
+                }
+                None => paint_cell(ui, rect, tile, response.hovered()),
+            }
             if response.clicked() && tile.enabled {
                 clicked = Some(id.clone());
             }
@@ -1664,7 +1771,9 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
         shared::ResourceType::Wood => ("tree", "woodcutter"),
         shared::ResourceType::Stone => ("peak", "quarryman"),
         shared::ResourceType::Food => ("field", "farmer"),
-        shared::ResourceType::Gold | shared::ResourceType::Knowledge => ("site", "worker"),
+        shared::ResourceType::Gold
+        | shared::ResourceType::Knowledge
+        | shared::ResourceType::Oil => ("site", "worker"),
     };
     let plural = |n: u32, word: &str| match (n, word) {
         (1, _) => format!("{n} {word}"),

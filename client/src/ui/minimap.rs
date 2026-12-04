@@ -447,6 +447,7 @@ fn paint_entities(
                     ResourceType::Stone => palette::STONE,
                     ResourceType::Gold => palette::GOLD_COIN,
                     ResourceType::Knowledge => palette::KNOWLEDGE,
+                    ResourceType::Oil => palette::OIL,
                 };
                 let radius = if kind == ResourceType::Wood { 1.6 } else { 2.4 };
                 painter.circle_filled(at, radius, color);

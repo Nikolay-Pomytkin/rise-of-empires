@@ -61,10 +61,11 @@ pub struct MatchInfo {
     looks: BTreeMap<PlayerId, Looks>,
 }
 
-/// What a player's units are: the tier research has brought each unit type
-/// to.
+/// How a player's things look and what their units are: the era of their
+/// age, and the tier research has brought each unit type to.
 #[derive(Debug, Clone, Default)]
 struct Looks {
+    era: u8,
     tiers: BTreeMap<UnitType, u8>,
 }
 
@@ -127,6 +128,21 @@ impl MatchInfo {
             .and_then(|owner| self.looks.get(&owner))
             .and_then(|looks| looks.tiers.get(&unit).copied())
             .unwrap_or(1)
+    }
+
+    /// The era `owner` is in (from 1; 1 for nobody's), as of the last
+    /// snapshot: what their buildings and roads look like.
+    pub fn era_of(&self, owner: Option<PlayerId>) -> u8 {
+        owner
+            .and_then(|owner| self.looks.get(&owner))
+            .map_or(1, |looks| looks.era.max(1))
+    }
+
+    /// Every player's era, as of the last snapshot, in player order.
+    pub fn eras(&self) -> impl Iterator<Item = (PlayerId, u8)> + '_ {
+        self.looks
+            .iter()
+            .map(|(player, looks)| (*player, looks.era.max(1)))
     }
 
     /// What a unit or building of `owner`'s is called: a unit by its tier
@@ -212,7 +228,7 @@ impl MatchInfo {
     /// center claims land, as far as its owner's research reaches, as in
     /// the sim's `territory_system`.
     fn observe(&mut self, snapshot: &WorldSnapshot) {
-        // Every player's modifiers, once: their borders and tiers.
+        // Every player's modifiers, once: their borders, era and tiers.
         let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
             .players
             .iter()
@@ -228,6 +244,7 @@ impl MatchInfo {
             .iter()
             .map(|player| {
                 let looks = Looks {
+                    era: self.data.tech_tree.era_of(&player.current_age.0),
                     tiers: mods
                         .get(&player.id)
                         .map(|mods| mods.unit_tiers.clone())

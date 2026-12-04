@@ -311,6 +311,7 @@ pub(crate) fn resource_name(resource: ResourceType) -> &'static str {
         ResourceType::Stone => "Stone",
         ResourceType::Gold => "Gold",
         ResourceType::Knowledge => "Knowledge",
+        ResourceType::Oil => "Oil",
     }
 }
 
@@ -375,6 +376,7 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::TerracottaArmy => "terracotta-army.html",
         BuildingType::GreatWall => "great-wall.html",
         BuildingType::HagiaSophia => "hagia-sophia.html",
+        BuildingType::OilWell => "oil-well.html",
     }
 }
 
@@ -420,6 +422,7 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::TerracottaArmy => "terracotta_army",
         BuildingType::GreatWall => "great_wall",
         BuildingType::HagiaSophia => "hagia_sophia",
+        BuildingType::OilWell => "oil_well",
     }
 }
 
