@@ -55,7 +55,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 21] = [
+const BUILD_MENU: [BuildingType; 22] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -63,6 +63,7 @@ const BUILD_MENU: [BuildingType; 21] = [
     BuildingType::Granary,
     BuildingType::LumberMill,
     BuildingType::Smelter,
+    BuildingType::Market,
     BuildingType::Library,
     BuildingType::University,
     BuildingType::TownCenter,
@@ -208,6 +209,15 @@ enum TileClick {
     Secondary(usize),
 }
 
+/// Whether `unit` trades (a caravan).
+fn trades(session: &SimSession, unit: UnitType) -> bool {
+    session
+        .info
+        .as_ref()
+        .and_then(|info| info.unit_def(unit))
+        .is_some_and(|def| def.trades)
+}
+
 /// Keyboard shortcut for training a unit.
 fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
     match unit {
@@ -218,6 +228,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::Archer => Some((KeyCode::KeyH, "H")),
         UnitType::Cavalry => Some((KeyCode::KeyV, "V")),
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
+        UnitType::Caravan => Some((KeyCode::KeyT, "T")),
         UnitType::Warship | UnitType::Scout | UnitType::Catapult | UnitType::Trebuchet => None,
     }
 }
@@ -722,6 +733,22 @@ fn choose_card(
             armed,
         };
     }
+    // Caravans.
+    let caravans = mine.iter().all(|e| match e.entity_type {
+        EntityType::Unit(unit) => trades(session, unit),
+        _ => false,
+    });
+    if caravans {
+        return Card::Note {
+            title: "Trade".to_owned(),
+            lines: vec![
+                "Right click your market or town center in another city to trade with it."
+                    .to_owned(),
+                "Each trip pays gold, more the farther apart the cities are.".to_owned(),
+                "Any other order ends their trading.".to_owned(),
+            ],
+        };
+    }
     let [one] = mine[..] else {
         return Card::Note {
             title: "Commands".to_owned(),
@@ -792,6 +819,10 @@ fn choose_card(
             ),
             _ if building == BuildingType::Dockyard => {
                 "Right click the water to set a rally point.".to_owned()
+            }
+            _ if def.trains.iter().any(|&unit| trades(session, unit)) => {
+                "A caravan sets out at once for your farthest city. Select caravans and right                  click your market or town center in another city to trade with it: they are                  paid gold at each end, more the farther apart the cities are."
+                    .to_owned()
             }
             _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
         };

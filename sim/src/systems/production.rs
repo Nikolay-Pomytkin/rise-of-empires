@@ -191,7 +191,7 @@ pub fn production_system(
     spawns.sort_by_key(|(building, ..)| *building);
     research.sort_by_key(|(building, ..)| *building);
 
-    for (_, player_id, unit_type, x, z, rally, into) in spawns {
+    for (from, player_id, unit_type, x, z, rally, into) in spawns {
         // At its owner's tier (`promotion_system` moves it on if research
         // finishing this tick raises it).
         let tier = modifiers.get(player_id).tier(unit_type);
@@ -210,6 +210,11 @@ pub fn production_system(
         );
         if let (Some(building), Some(entity)) = (into, sim_world.get_bevy_entity(unit)) {
             commands.entity(entity).insert(Inside(building));
+        }
+        // A caravan waits at its market for a city to trade with
+        // (`trade_system` sends it off to the farthest).
+        if let (true, Some(entity)) = (def.trades, sim_world.get_bevy_entity(unit)) {
+            commands.entity(entity).insert(Trader::waiting_at(from));
         }
         // `rally_system` sends it on its way once it exists.
         if let (Some(rally), Some(entity)) = (rally, sim_world.get_bevy_entity(unit)) {
@@ -356,6 +361,9 @@ pub(crate) fn spawn_unit(
     }
     if def.attrition_immune {
         entity_commands.insert(AttritionImmune);
+    }
+    if def.trades {
+        entity_commands.insert(Trader::default());
     }
 
     if def.fights() {

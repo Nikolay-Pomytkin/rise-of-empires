@@ -14,6 +14,7 @@ mod roads;
 mod scouting;
 mod snapshot;
 mod tiers;
+mod trade;
 mod wonders;
 
 pub use ai::*;
@@ -28,4 +29,5 @@ pub use roads::*;
 pub use scouting::*;
 pub use snapshot::*;
 pub use tiers::*;
+pub use trade::*;
 pub use wonders::*;

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use shared::{
     CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
-    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher, UnitType,
-    WorkplaceState, WorldSnapshot,
+    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher,
+    TradeState, UnitType, WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -34,7 +34,8 @@ type HiddenState<'a> = (
     Option<&'a Mobility>,
     Option<&'a Fisher>,
     Option<&'a IdleTicks>,
-    Option<&'a Explorer>,
+    // (Nested: a query holds fifteen at most.)
+    (Option<&'a Explorer>, Option<&'a Trader>),
 );
 
 /// Fighting state that the snapshot carries only in part, and the
@@ -88,9 +89,15 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        explorer,
+        (explorer, trader),
     ) in rows
     {
+        h.option(trader, |h, trader| {
+            h.option(trader.home, |h, id| h.u64(id.0));
+            h.option(trader.away, |h, id| h.u64(id.0));
+            h.bool(trader.heading_away);
+            h.u32(trader.route_tiles);
+        });
         h.option(idle, |h, idle| h.u32(idle.0));
         h.option(explorer, |h, explorer| {
             let tile = |h: &mut StateHasher, (x, z): (i32, i32)| {
@@ -305,7 +312,12 @@ pub fn generate_snapshot(
         Option<&Workplace>,
         Option<&Fisher>,
         Option<&Inside>,
-        (Option<&Explorer>, Option<&Combatant>, Option<&Assimilating>),
+        (
+            Option<&Explorer>,
+            Option<&Combatant>,
+            Option<&Assimilating>,
+            Option<&Trader>,
+        ),
     )>,
     hidden: Query<HiddenState>,
     fights: Query<FightState>,
@@ -352,7 +364,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating),
+        (explorer, combatant, assimilating, trader),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -423,6 +435,13 @@ pub fn generate_snapshot(
                 })
             }),
             assimilating: assimilating.map(|a| a.ticks_left),
+            trade: trader.and_then(|trader| {
+                Some(TradeState {
+                    home: trader.home?,
+                    away: trader.away?,
+                    heading_away: trader.heading_away,
+                })
+            }),
         };
 
         snapshot.entities.push(entity_snapshot);

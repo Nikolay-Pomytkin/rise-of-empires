@@ -29,7 +29,10 @@
 //   never fights. `vs_units` (100 by default) scales its attack against
 //   units it has no `bonus_vs` for.
 // - crosses_water: false keeps it off the little boats land units cross
-//   water in (siege engines).
+//   water in (siege engines, caravans).
+// - trades: it walks between two of its owner's trade posts (markets and
+//   town centers, `trade_post` in buildings.roe) in different cities, and
+//   is paid in gold at each end (shared/src/trade.rs). It can't fight.
 
 UnitDefs(
     units: [
@@ -226,6 +229,25 @@ UnitDefs(
             population: 4,
             vs_buildings: 400,
             vs_units: 25,
+            crosses_water: false,
+        ),
+        (
+            id: "caravan",
+            name: "Caravan",
+            unit_type: Caravan,
+            cost: (food: 60, wood: 80),
+            train_time_ticks: 70,
+            hp: 80,
+            // Slow: a trip's pay (shared/src/trade.rs) is reckoned at this
+            // pace.
+            speed: 2.5,
+            sight: 6.0,
+            attack: 0,
+            attack_range: 0.0,
+            attack_cooldown_ticks: 30,
+            armor: 1,
+            population: 1,
+            trades: true,
             crosses_water: false,
         ),
         // Later tiers: one each era for the soldiers, scouts, siege engines and warships, the

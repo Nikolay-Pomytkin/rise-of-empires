@@ -112,6 +112,7 @@ mod tests {
             exploring: false,
             combat: None,
             assimilating: None,
+            trade: None,
         }
     }
 

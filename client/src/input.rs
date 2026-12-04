@@ -401,7 +401,29 @@ pub fn handle_pointer(
                 matches!(kind, EntityType::Building(_))
             })
             .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
-            if let Some(building) = own_building {
+            // A finished trade post (a market or town center) with caravans
+            // selected: they trade with it (the sim pairs it with the post
+            // nearest each in another city). Anyone else works there.
+            let caravans = caravans_selected(&session, &selection);
+            let trade_post = own_building.filter(|id| finished_trade_post(&session, *id));
+            if let (Some(to), false) = (trade_post, caravans.is_empty()) {
+                session.enqueue(GameCommand::Trade {
+                    caravans: caravans.clone(),
+                    to,
+                });
+                let others: Vec<EntityId> = selection
+                    .selected
+                    .iter()
+                    .copied()
+                    .filter(|id| !caravans.contains(id))
+                    .collect();
+                if !others.is_empty() {
+                    session.enqueue(GameCommand::Work {
+                        entities: others,
+                        building: to,
+                    });
+                }
+            } else if let Some(building) = own_building {
                 session.enqueue(GameCommand::Work {
                     entities: selection.selected.clone(),
                     building,
@@ -542,6 +564,42 @@ pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Ve
         })
         .map(|e| e.id)
         .collect()
+}
+
+/// The player's own selected units that trade (caravans).
+fn caravans_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return Vec::new();
+    };
+    selection
+        .selected
+        .iter()
+        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter(|e| e.owner == Some(selection.active_player))
+        .filter(|e| match e.entity_type {
+            EntityType::Unit(unit) => info.unit_def(unit).is_some_and(|def| def.trades),
+            _ => false,
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// Whether `id` is a finished building caravans trade at (a market or a
+/// town center).
+fn finished_trade_post(session: &SimSession, id: EntityId) -> bool {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return false;
+    };
+    snapshot
+        .entities
+        .iter()
+        .find(|e| e.id == id)
+        .is_some_and(|e| match e.entity_type {
+            EntityType::Building(kind) => {
+                e.construction.is_none() && info.building_def(kind).is_some_and(|d| d.trade_post)
+            }
+            _ => false,
+        })
 }
 
 /// Whether everything selected is the player's own (a rival's unit or

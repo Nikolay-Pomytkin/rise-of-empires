@@ -104,6 +104,16 @@ pub struct CombatState {
     pub in_range: bool,
 }
 
+/// A caravan's route: the two trade posts it walks between, and which it is
+/// heading for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TradeState {
+    pub home: EntityId,
+    pub away: EntityId,
+    /// On its way to `away` (otherwise back to `home`).
+    pub heading_away: bool,
+}
+
 /// Whether a player is still in the match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PlayerStatus {
@@ -149,6 +159,9 @@ pub struct EntitySnapshot {
     /// until it can train or be repaired.
     #[serde(default)]
     pub assimilating: Option<u32>,
+    /// A caravan's trade route, while it has one.
+    #[serde(default)]
+    pub trade: Option<TradeState>,
 }
 
 /// Snapshot of a player's state
@@ -315,6 +328,11 @@ impl WorldSnapshot {
                 h.bool(combat.in_range);
             });
             h.option(entity.assimilating, |h, ticks| h.u32(ticks));
+            h.option(entity.trade, |h, trade| {
+                h.u64(trade.home.0);
+                h.u64(trade.away.0);
+                h.bool(trade.heading_away);
+            });
         }
 
         h.len(self.players.len());

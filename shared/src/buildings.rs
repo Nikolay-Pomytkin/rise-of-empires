@@ -73,6 +73,11 @@ pub struct BuildingDef {
     /// before they can lay one; `None` if it is there from the start.
     #[serde(default)]
     pub unlocked_by: Option<String>,
+    /// Caravans trade here (a market, a town center): they walk between two
+    /// of their owner's trade posts in different cities, and are paid in
+    /// gold at each end (see [`crate::trade`]).
+    #[serde(default)]
+    pub trade_post: bool,
 }
 
 /// The build menu's sections.
