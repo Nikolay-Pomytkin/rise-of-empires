@@ -29,6 +29,10 @@
 //   side (a dockyard).
 // - work.workers: who works there, citizens by default; Scholar for a
 //   university, whose scholars are trained there and stay inside.
+// - unlocked_by: a technology (techs.roe) the player must have researched
+//   before they can build one. Without it, it can be built from the start:
+//   the town center, the farm, lumber camp and mine, the barracks, the
+//   library and the dockyard.
 
 BuildingDefs(
     buildings: [
@@ -109,6 +113,7 @@ BuildingDefs(
         (
             building_type: Granary,
             name: "Granary",
+            unlocked_by: Some("commerce_1"),
             description: "Farms in this city produce 25% more food, and it stores 300 more. Researches farming upgrades. One per city",
             cost: (wood: 120),
             build_ticks: 300,
@@ -124,6 +129,7 @@ BuildingDefs(
         (
             building_type: LumberMill,
             name: "Lumber Mill",
+            unlocked_by: Some("commerce_1"),
             description: "Lumber camps in this city cut 25% more wood, and it stores 300 more. Researches woodcutting upgrades. One per city",
             cost: (wood: 100, stone: 20),
             build_ticks: 300,
@@ -139,6 +145,7 @@ BuildingDefs(
         (
             building_type: Smelter,
             name: "Smelter",
+            unlocked_by: Some("commerce_1"),
             description: "Mines in this city quarry 25% more stone, and it stores 300 more. Researches quarrying upgrades. One per city",
             cost: (wood: 80, stone: 60),
             build_ticks: 300,
@@ -167,6 +174,7 @@ BuildingDefs(
         (
             building_type: University,
             name: "University",
+            unlocked_by: Some("science_1"),
             description: "Trains scholars, who work inside it for knowledge (12 a minute each, up to 6). Stores 300 more knowledge. One per city",
             cost: (wood: 175, stone: 125),
             build_ticks: 600,
@@ -182,6 +190,7 @@ BuildingDefs(
         (
             building_type: Stable,
             name: "Stable",
+            unlocked_by: Some("military_1"),
             description: "Trains cavalry and mounted archers",
             cost: (wood: 175, stone: 75),
             build_ticks: 450,
@@ -194,6 +203,7 @@ BuildingDefs(
         (
             building_type: SiegeFactory,
             name: "Siege Factory",
+            unlocked_by: Some("military_2"),
             description: "Builds catapults and trebuchets, to knock down buildings from afar",
             cost: (wood: 200, stone: 150),
             build_ticks: 500,
