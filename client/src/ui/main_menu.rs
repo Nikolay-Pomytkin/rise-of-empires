@@ -11,15 +11,19 @@ use super::theme::{self, palette};
 use crate::game_state::GameState;
 
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(300.0, 46.0);
+const UPDATE_BUTTON_SIZE: egui::Vec2 = egui::vec2(290.0, 42.0);
 const BUTTON_GAP: f32 = 12.0;
 
 pub fn ui_main_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<GameState>>,
-    mut exit: MessageWriter<AppExit>,
+    // Only the desktop build quits; the browser has nothing to exit to.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut exit: MessageWriter<AppExit>,
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
     mut setup: ResMut<crate::game_state::GameSetupData>,
     empires: Option<Res<sim::EmpireData>>,
+    settings: Res<crate::settings::Settings>,
+    update: Res<crate::update::UpdateNotice>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -114,6 +118,26 @@ pub fn ui_main_menu(
         egui::FontId::proportional(11.0),
         palette::PARCHMENT_DIM.gamma_multiply(0.7),
     );
+
+    // A newer version is out (the desktop game checks: update.rs). In the
+    // corner, where it is clear of the menu whatever the window's size.
+    if let Some(version) = update.newer(&settings) {
+        egui::Area::new(egui::Id::new("update_notice"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
+            .show(ctx, |ui| {
+                let label = format!("Download version {version}");
+                if theme::atlas_button_primary(ui, &label, UPDATE_BUTTON_SIZE, true)
+                    .on_hover_text(
+                        "A newer version of Rise of Empires is out.\n\
+                         Opens its page in your browser.",
+                    )
+                    .clicked()
+                {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(crate::update::DOWNLOAD_URL));
+                }
+            });
+    }
 }
 
 /// Open the website's download section in a new tab. The web game is served

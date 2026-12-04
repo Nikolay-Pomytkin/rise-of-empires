@@ -13,3 +13,6 @@ postcard = { workspace = true }
 
 [dev-dependencies]
 sim = { workspace = true }
+
+[lints]
+workspace = true

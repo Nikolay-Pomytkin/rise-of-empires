@@ -254,7 +254,7 @@ fn seat_row(
                 pos2(name.left() - 1.0, name.center().y),
                 pos2(name.right() + 1.0, name.center().y),
             ],
-            Stroke::new(1.0, palette::PARCHMENT_DIM),
+            Stroke::new(1.0_f32, palette::PARCHMENT_DIM),
         );
     }
     let (note, note_colour) = standing.note(role(seat));

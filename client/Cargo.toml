@@ -39,6 +39,8 @@ wasm-bindgen = { workspace = true }
 # Desktop: the cryptography behind `wss://`. The browser brings its own.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# One small request at startup: is a newer version out? (src/update.rs)
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 
 # Desktop on Unix: raising the open-file limit at startup (see main.rs).
 [target.'cfg(unix)'.dependencies]
@@ -116,3 +118,6 @@ features = [
     "png",
     "default_font",
 ]
+
+[lints]
+workspace = true

@@ -439,7 +439,7 @@ fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
             ui.painter().rect_stroke(
                 rect,
                 2.0,
-                egui::Stroke::new(1.5, egui::Color32::from_rgb(90, 220, 120)),
+                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(90, 220, 120)),
                 egui::StrokeKind::Outside,
             );
             ui.painter().rect_filled(
@@ -463,14 +463,14 @@ fn draw_attack_cursor(contexts: &mut EguiContexts, input: &InputState) {
         .interactable(false)
         .show(ctx, |ui| {
             let painter = ui.painter();
-            painter.circle_stroke(centre, 11.0, egui::Stroke::new(2.0, red));
+            painter.circle_stroke(centre, 11.0, egui::Stroke::new(2.0_f32, red));
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 painter.line_segment(
                     [
                         centre + egui::vec2(dx * 6.0, dy * 6.0),
                         centre + egui::vec2(dx * 15.0, dy * 15.0),
                     ],
-                    egui::Stroke::new(2.0, red),
+                    egui::Stroke::new(2.0_f32, red),
                 );
             }
             painter.text(

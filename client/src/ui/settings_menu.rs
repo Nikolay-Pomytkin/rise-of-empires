@@ -84,9 +84,14 @@ pub fn ui_settings_menu(
                     on_off(ui, &mut edited.show_debug)
                 });
 
+                // What only the downloaded game has: a window of its own,
+                // and versions to fall behind (the browser's is the newest).
                 if cfg!(not(target_arch = "wasm32")) {
-                    section(ui, "Display");
+                    section(ui, "Desktop app");
                     row(ui, "Fullscreen", |ui| on_off(ui, &mut edited.fullscreen));
+                    row(ui, "Check for updates", |ui| {
+                        on_off(ui, &mut edited.check_for_updates)
+                    });
                 }
 
                 ui.add_space(18.0);
@@ -149,7 +154,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
     let y = rect.bottom() - 1.0;
     ui.painter().line_segment(
         [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-        egui::Stroke::new(1.0, theme::with_alpha(palette::GOLD_DIM, 120)),
+        egui::Stroke::new(1.0_f32, theme::with_alpha(palette::GOLD_DIM, 120)),
     );
     ui.add_space(4.0);
 }

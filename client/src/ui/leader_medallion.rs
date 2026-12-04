@@ -92,7 +92,7 @@ pub fn ui_leader_medallion(
                 plaque,
                 3.0,
                 palette::HUD,
-                Stroke::new(1.0, palette::GOLD_DIM),
+                Stroke::new(1.0_f32, palette::GOLD_DIM),
                 egui::StrokeKind::Inside,
             );
             theme::paint_hud_ornaments(painter, plaque);
