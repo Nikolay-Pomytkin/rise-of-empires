@@ -485,6 +485,7 @@ mod tests {
             required_age: None,
             max_builders: None,
             effects: Vec::new(),
+            unlocked_by: None,
         }
     }
 

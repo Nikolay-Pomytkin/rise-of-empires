@@ -331,12 +331,14 @@ pub fn ui_command_card(
                             }
                             let mut tile = build_tile(def, &player, &placement);
                             tile.icon = icons.get(&building).copied();
-                            let blocker = if building == BuildingType::TownCenter {
-                                city_limit_reached(&session, &snapshot, &player)
-                            } else {
-                                None
-                            }
-                            .or_else(|| build_blocker(def, &player, &snapshot, info, &roster));
+                            let blocker = info
+                                .locked_because(building, &player.researched_techs)
+                                .or_else(|| {
+                                    (building == BuildingType::TownCenter)
+                                        .then(|| city_limit_reached(&session, &snapshot, &player))
+                                        .flatten()
+                                })
+                                .or_else(|| build_blocker(def, &player, &snapshot, info, &roster));
                             if def.is_wonder() {
                                 tile.time = crew_time(def, session.tick_rate);
                             }
@@ -861,6 +863,17 @@ fn city_limit_reached(
     })
 }
 
+/// A technology's description, and the buildings it unlocks if any: "…
+/// Unlocks the granary, lumber mill and smelter".
+fn with_unlocks(description: &str, unlocks: &[&BuildingDef]) -> String {
+    let names: Vec<String> = unlocks.iter().map(|def| def.name.to_lowercase()).collect();
+    match names.as_slice() {
+        [] => description.to_owned(),
+        [one] => format!("{description}\nUnlocks the {one}"),
+        [rest @ .., last] => format!("{description}\nUnlocks the {} and {last}", rest.join(", ")),
+    }
+}
+
 /// "Research: 40 seconds"
 fn seconds_label(ticks: u32, tick_rate: u32) -> String {
     let seconds = ticks as f32 / tick_rate.max(1) as f32;
@@ -1121,7 +1134,8 @@ fn research_rows(
     let tech_cell = |tech: &sim::TechDef| {
         let done = player.researched_techs.contains(&tech.id);
         let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
-        cell(&tech.id, &tech.name, &tech.description, done, locked)
+        let about = with_unlocks(&tech.description, &info.unlocked_by(&tech.id));
+        cell(&tech.id, &tech.name, &about, done, locked)
     };
     for line in lines {
         rows.push(ResearchRow {
@@ -1742,6 +1756,18 @@ mod tests {
             .for_type(BuildingType::GreatPyramid)
             .unwrap();
         assert_eq!(crew_time(pyramid, 20), "4 minutes with 10 builders");
+    }
+
+    #[test]
+    fn a_research_says_what_it_unlocks() {
+        let info = crate::session::MatchInfo::new(1, &shared::SkirmishSetup::default());
+        let tip = |tech: &str| with_unlocks("About", &info.unlocked_by(tech));
+        assert_eq!(tip("science_2"), "About");
+        assert_eq!(tip("science_1"), "About\nUnlocks the university");
+        assert_eq!(
+            tip("commerce_1"),
+            "About\nUnlocks the granary, lumber mill and smelter"
+        );
     }
 
     #[test]

@@ -778,9 +778,70 @@ fn a_lumber_mill_boosts_only_the_camps_in_its_city() {
     assert_eq!(city_boost_at(&runtime, outside), 0);
 }
 
+/// Count `tech` as researched by player 1, without the wait.
+pub(super) fn researched(runtime: &mut SimRuntime, tech: &str) {
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .researched_techs
+        .push(tech.to_owned());
+}
+
+#[test]
+fn a_building_research_unlocks_is_laid_only_once_it_is_researched() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    let site = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
+    let builders = vec![layout.citizens[0]];
+    runtime.enqueue_commands(vec![command(
+        1,
+        0,
+        build(&builders, BuildingType::Granary, site),
+    )]);
+    step(&mut runtime, 2);
+    assert!(
+        building_at(&runtime, site).is_none(),
+        "not before Commerce I"
+    );
+    assert_eq!(
+        me(&runtime).resources,
+        ResourceBundle::new(5000, 5000, 5000)
+    );
+
+    // Commerce I at the library unlocks it.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        1,
+        GameCommand::ResearchTech {
+            building: library,
+            tech_id: TechId::new("commerce_1"),
+        },
+    )]);
+    let ticks = runtime
+        .tech_tree()
+        .get_tech("commerce_1")
+        .unwrap()
+        .research_time_ticks;
+    step(&mut runtime, ticks + 3);
+    assert!(me(&runtime)
+        .researched_techs
+        .contains(&"commerce_1".to_owned()));
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        2,
+        build(&builders, BuildingType::Granary, site),
+    )]);
+    step(&mut runtime, 2);
+    assert!(building_at(&runtime, site).is_some());
+}
+
 #[test]
 fn a_granary_boosts_only_once_finished_and_one_per_city() {
     let (mut runtime, layout) = rich_runtime(12345);
+    researched(&mut runtime, "commerce_1");
     let (farm_site, _) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
     let site = find_site(&runtime, &layout, BuildingType::Granary, |_, _| true);
     let other = find_site(&runtime, &layout, BuildingType::Granary, |x, z| {

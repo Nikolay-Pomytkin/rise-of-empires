@@ -69,6 +69,10 @@ pub struct BuildingDef {
     /// bonus), in the same terms as research.
     #[serde(default)]
     pub effects: Vec<Effect>,
+    /// The technology (an id in techs.roe) a player must have researched
+    /// before they can lay one; `None` if it is there from the start.
+    #[serde(default)]
+    pub unlocked_by: Option<String>,
 }
 
 /// The build menu's sections.
@@ -127,6 +131,14 @@ impl BuildingDef {
             } => Some((*unit, *every_seconds)),
             _ => None,
         })
+    }
+
+    /// The technology a player who has `researched` these still needs before
+    /// they may build one, if any.
+    pub fn locked_for(&self, researched: &[String]) -> Option<&str> {
+        self.unlocked_by
+            .as_deref()
+            .filter(|tech| !researched.iter().any(|done| done == tech))
     }
 
     /// Whether some unit it trains comes out onto the map, so a rally point

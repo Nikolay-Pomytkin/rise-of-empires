@@ -578,8 +578,8 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                 tiles(shared::CITY_RADIUS)
             ),
             format!(
-                "At most {} town centers, more with Civic research.",
-                shared::BASE_CITY_LIMIT
+                "At most {} at first, more with Civic research.",
+                super::base_city_limit()
             ),
             "Brought to nothing, it is <a href=\"combat.html#capture\">captured</a>, not destroyed.".to_owned(),
         ],
@@ -768,6 +768,17 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         .max_builders
         .map(|most| format!("At most {most} count at once"))
         .unwrap_or_default();
+    let unlocked_by = def
+        .unlocked_by
+        .as_deref()
+        .and_then(|id| data.game.tech_tree.get_tech(id))
+        .map_or(String::new(), |tech| {
+            format!(
+                "<a href=\"technologies.html#{}\">{}</a> research",
+                tech.id,
+                esc(&tech.name)
+            )
+        });
     let rows = [
         (
             "Type",
@@ -778,6 +789,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
             ),
         ),
         ("Needs", age),
+        ("Unlocked by", unlocked_by),
         ("Cost", cost(&def.cost)),
         ("Build time", seconds(def.build_ticks)),
         ("Builders", builders),
@@ -887,6 +899,28 @@ fn effect_text(tech: &sim::TechDef) -> String {
     }
 }
 
+/// ". Unlocks the granary, lumber mill and smelter.", with links, for a tech
+/// that unlocks buildings; nothing otherwise.
+fn unlocks_text(data: &Data, tech: &str) -> String {
+    let links: Vec<String> = data
+        .game
+        .unlocked_by(tech)
+        .iter()
+        .map(|def| {
+            format!(
+                "<a href=\"{}\">{}</a>",
+                building_page(def.building_type),
+                esc(&def.name.to_lowercase())
+            )
+        })
+        .collect();
+    match links.as_slice() {
+        [] => String::new(),
+        [one] => format!(". Unlocks the {one}."),
+        [rest @ .., last] => format!(". Unlocks the {} and {last}.", rest.join(", ")),
+    }
+}
+
 fn tech_table(data: &Data, techs: &[&sim::TechDef]) -> String {
     let mut html = String::from("<div class=\"table-wrap\"><table class=\"stats techs\">\n<thead><tr><th>Technology</th><th>Effect</th><th>Cost</th><th>Time</th><th>Needs</th></tr></thead>\n<tbody>\n");
     for tech in techs {
@@ -908,7 +942,7 @@ fn tech_table(data: &Data, techs: &[&sim::TechDef]) -> String {
             "<tr><td class=\"name\"><a href=\"technologies.html#{id}\">{name}</a></td><td>{effect}</td><td>{cost}</td><td>{time}</td><td>{needs}</td></tr>",
             id = tech.id,
             name = esc(&tech.name),
-            effect = esc(&effect_text(tech)),
+            effect = esc(&effect_text(tech)) + &unlocks_text(data, &tech.id),
             cost = cost(&tech.cost),
             time = seconds(tech.research_time_ticks),
             needs = if needs.is_empty() { "—".to_owned() } else { needs.join(", ") },
@@ -968,7 +1002,7 @@ fn technologies(data: &Data) -> Page {
                 "<td id=\"{id}\"><strong>{name}</strong><span class=\"effect\">{effect}</span><span class=\"price\">{cost} · {time}</span></td>",
                 id = tech.id,
                 name = esc(&tech.name),
-                effect = esc(&effect_text(tech)),
+                effect = esc(&effect_text(tech)) + &unlocks_text(data, &tech.id),
                 cost = cost(&tech.cost),
                 time = seconds(tech.research_time_ticks),
             );

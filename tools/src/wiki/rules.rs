@@ -291,8 +291,8 @@ fn economy(data: &Data) -> Page {
             city_buildings(data)
         ),
         format!(
-            "At most {} town centers, plus one per level of <a href=\"technologies.html#civic\">Civic</a> research.",
-            shared::BASE_CITY_LIMIT
+            "At most {} at first, and one more per level of <a href=\"technologies.html#civic\">Civic</a> research at a library.",
+            super::base_city_limit()
         ),
         format!(
             "Enemy units inside your borders lose {} HP a second to attrition, except scouts, and except while they are fighting.",
@@ -607,6 +607,9 @@ fn opponents() -> Page {
         }
         if profile.improves {
             extras.push("builds granaries, lumber mills and smelters");
+        }
+        if profile.expands {
+            extras.push("researches Civic at a library to found more cities");
         }
         if profile.advances {
             extras.push("goes up the ages, fishes for gold and keeps scholars");

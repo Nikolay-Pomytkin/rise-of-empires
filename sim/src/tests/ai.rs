@@ -193,11 +193,16 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
         )
     };
 
-    // A medium opponent ends with one of each, and every farm and lumber
-    // camp stands inside the city, so all of them get at least the extra
-    // quarter. It researches upgrades there once it has its army, which
-    // raise that to a half.
-    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 12000);
+    // A medium opponent ends with one of each, once it has researched
+    // Commerce I at a library to unlock them, and every farm and lumber camp
+    // stands inside the city, so all of them get at least the extra quarter.
+    // It researches upgrades there once it has its army, which raise that to
+    // a half.
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Medium, 24000);
+    assert!(
+        researched.contains(&"commerce_1".to_owned()),
+        "{researched:?}"
+    );
     assert_eq!((granaries, mills), (1, 1));
     assert!(!boosts.is_empty());
     for (kind, boost) in &boosts {
@@ -209,7 +214,7 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
         "{researched:?}"
     );
 
-    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Easy, 12000);
+    let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Easy, 24000);
     assert_eq!((granaries, mills), (0, 0));
     assert!(boosts.iter().all(|(_, boost)| *boost == 0));
     assert!(researched.is_empty());
@@ -264,14 +269,17 @@ fn harder_opponents_get_further() {
 #[test]
 fn hard_opponents_expand_past_the_first_town_center() {
     let mut runtime = start(1, AiDifficulty::Hard);
-    // Fifteen minutes: the army is at strength after about ten, then a
-    // second city goes up.
-    let snapshot = run(&mut runtime, 18000);
+    // Twenty minutes: the army is at strength after about seven, then Town
+    // Charters and, once Commerce I unlocks them, its city's improvements,
+    // and a second city goes up at about seventeen.
+    let snapshot = run(&mut runtime, 24000);
     let me = PlayerId(2);
     assert!(count(&snapshot, me, TOWN_CENTER) >= 2);
     let state = player(&snapshot, me);
-    // Town centers found cities; the cap comes from the age.
-    assert_eq!(state.population_cap, 30);
+    // Town centers found cities; the cap comes from the age, and from
+    // Military I, researched to unlock its stable.
+    assert!(state.researched_techs.contains(&"military_1".to_owned()));
+    assert_eq!(state.population_cap, 30 + 10);
     assert!(state.population > 10, "population {}", state.population);
 }
 
@@ -495,14 +503,17 @@ fn a_builder_whose_path_clips_a_corner_still_gets_there() {
 
 #[test]
 fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
+    // One opponent, against a player who does nothing: two medium ones side
+    // by side fight on and on, refilling their armies, and may not save up
+    // for an age at all.
     let setup = SkirmishSetup {
         map: MapKind::Open,
-        ..SkirmishSetup::against_ai(2, AiDifficulty::Medium)
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
-    // Half an hour at most: about twenty-five minutes in, one has the
-    // Feudal Age and lays the wonder it can gather for (on open land, with
-    // no sea, one with neither gold nor knowledge in its price).
+    // Half an hour at most: about twenty-six minutes in, it has the Feudal
+    // Age and lays the wonder it can gather for (on open land, with no sea,
+    // one with neither gold nor knowledge in its price).
     let data = crate::data::GameData::embedded();
     for _ in 0..30 {
         let snapshot = run(&mut runtime, 1200);
