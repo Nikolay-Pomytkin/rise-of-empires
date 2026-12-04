@@ -62,7 +62,7 @@ pub fn ui_workplace_labels(
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(palette::HUD)
-                    .stroke(egui::Stroke::new(1.0, palette::GOLD_DIM))
+                    .stroke(egui::Stroke::new(1.0_f32, palette::GOLD_DIM))
                     .corner_radius(3.0)
                     .inner_margin(egui::Margin::symmetric(6, 2))
                     .show(ui, |ui| {

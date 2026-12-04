@@ -213,7 +213,7 @@ fn leader_card(
     y += 6.0;
     painter.line_segment(
         [pos2(inner.left(), y), pos2(inner.right(), y)],
-        egui::Stroke::new(1.0, palette::GOLD_DIM),
+        egui::Stroke::new(1.0_f32, palette::GOLD_DIM),
     );
     theme::paint_diamond(painter, pos2(inner.center().x, y), 3.5, palette::GOLD);
     y += 14.0;

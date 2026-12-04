@@ -40,7 +40,7 @@ pub fn ui_loading_note(
                 plaque,
                 3.0,
                 palette::HUD,
-                egui::Stroke::new(1.0, palette::GOLD_DIM),
+                egui::Stroke::new(1.0_f32, palette::GOLD_DIM),
                 egui::StrokeKind::Inside,
             );
             ui.painter()

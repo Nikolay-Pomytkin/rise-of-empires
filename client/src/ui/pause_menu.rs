@@ -138,7 +138,7 @@ fn save_dialog(
         ui.add_space(indent);
         egui::Frame::NONE
             .fill(palette::BUTTON)
-            .stroke(egui::Stroke::new(1.0, palette::GOLD_DIM))
+            .stroke(egui::Stroke::new(1.0_f32, palette::GOLD_DIM))
             .corner_radius(egui::CornerRadius::same(2))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {

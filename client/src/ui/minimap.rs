@@ -251,7 +251,7 @@ pub fn ui_minimap(
             }
             painter.add(Shape::closed_line(
                 d.corners(0.0).to_vec(),
-                Stroke::new(1.0, palette::GOLD),
+                Stroke::new(1.0_f32, palette::GOLD),
             ));
             if let (Ok(window), Ok((transform, camera_state))) = (windows.single(), camera.single())
             {
@@ -361,11 +361,11 @@ fn paint_crest(painter: &egui::Painter, d: Diamond) {
     ));
     painter.add(Shape::closed_line(
         d.corners(FRAME + CREST).to_vec(),
-        Stroke::new(1.5, palette::GOLD),
+        Stroke::new(1.5_f32, palette::GOLD),
     ));
     painter.add(Shape::closed_line(
         d.corners(FRAME + CREST - 4.5).to_vec(),
-        Stroke::new(1.0, palette::GOLD_DIM),
+        Stroke::new(1.0_f32, palette::GOLD_DIM),
     ));
     theme::paint_diamond(painter, d.corners(FRAME + CREST)[2], 4.0, palette::GOLD);
 }
@@ -374,7 +374,7 @@ fn paint_frame(painter: &egui::Painter, d: Diamond) {
     painter.add(Shape::convex_polygon(
         d.corners(FRAME).to_vec(),
         palette::HUD,
-        Stroke::new(1.0, palette::GOLD_DIM),
+        Stroke::new(1.0_f32, palette::GOLD_DIM),
     ));
     for corner in d.corners(FRAME - 1.0) {
         theme::paint_diamond(painter, corner, 3.5, palette::GOLD);
@@ -466,7 +466,7 @@ fn paint_entities(
                     painter.rect_stroke(
                         dot.expand(1.5),
                         0.0,
-                        Stroke::new(1.0, Color32::WHITE),
+                        Stroke::new(1.0_f32, Color32::WHITE),
                         egui::StrokeKind::Outside,
                     );
                 }
@@ -487,7 +487,7 @@ fn paint_borders(
 ) {
     for (player, segments) in border_segments(territory) {
         let color = theme::team_color(Some(player));
-        let stroke = Stroke::new(1.25, color);
+        let stroke = Stroke::new(1.25_f32, color);
         for [a, b] in segments {
             let mid = (a + b) * 0.5;
             if fog.is_some_and(|fog| !fog.shows_border(viewer, player, mid.x, mid.y)) {
@@ -506,7 +506,7 @@ fn outline_diamond(painter: &egui::Painter, at: Pos2, radius: f32) {
             at + vec2(0.0, radius),
             at + vec2(-radius, 0.0),
         ],
-        Stroke::new(1.0, Color32::WHITE),
+        Stroke::new(1.0_f32, Color32::WHITE),
     ));
 }
 
@@ -523,7 +523,7 @@ fn paint_view(painter: &egui::Painter, d: Diamond, window: &Window, camera: &Tra
     painter.with_clip_rect(clip).rect_stroke(
         view,
         0.0,
-        Stroke::new(1.25, palette::PARCHMENT),
+        Stroke::new(1.25_f32, palette::PARCHMENT),
         egui::StrokeKind::Middle,
     );
 }

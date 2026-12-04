@@ -223,7 +223,7 @@ fn color_swatch(ui: &mut egui::Ui, color: u8, selected: bool) -> egui::Response 
         painter.rect_stroke(
             swatch,
             3.0,
-            egui::Stroke::new(1.0, palette::INK_DEEP),
+            egui::Stroke::new(1.0_f32, palette::INK_DEEP),
             egui::StrokeKind::Outside,
         );
     }
@@ -424,7 +424,7 @@ fn map_card(
         painter.add(egui::Shape::mesh(mesh));
         painter.add(egui::Shape::closed_line(
             corners.to_vec(),
-            egui::Stroke::new(1.0, palette::GOLD_DIM),
+            egui::Stroke::new(1.0_f32, palette::GOLD_DIM),
         ));
         // Starts, in the colours the players will wear: you are player 1.
         let scale = radius / (2.0 * half);

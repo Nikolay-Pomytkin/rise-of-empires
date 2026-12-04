@@ -176,8 +176,8 @@ fn paint_button(
         palette::INK_DEEP
     };
     painter.circle_filled(centre, r, fill);
-    painter.circle_stroke(centre, r - 1.0, Stroke::new(2.0, palette::GOLD));
-    painter.circle_stroke(centre, r - 4.0, Stroke::new(1.0, palette::GOLD_DIM));
+    painter.circle_stroke(centre, r - 1.0, Stroke::new(2.0_f32, palette::GOLD));
+    painter.circle_stroke(centre, r - 4.0, Stroke::new(1.0_f32, palette::GOLD_DIM));
     let emblem = match (count, hovered) {
         (0, _) => palette::PARCHMENT_DIM.gamma_multiply(0.7),
         (_, true) => palette::GOLD_BRIGHT,
@@ -196,7 +196,7 @@ fn paint_button(
             plaque,
             3.0,
             palette::INK_DEEP,
-            Stroke::new(1.0, palette::GOLD_DIM),
+            Stroke::new(1.0_f32, palette::GOLD_DIM),
             egui::StrokeKind::Inside,
         );
         painter.galley(
@@ -213,11 +213,17 @@ fn paint_swords(painter: &egui::Painter, centre: Pos2, reach: f32, color: Color3
         let tip = centre + vec2(side * reach, -reach);
         let pommel = centre + vec2(-side * reach * 0.8, reach * 0.8);
         let guard = centre + vec2(-side * reach * 0.45, reach * 0.45);
-        painter.line_segment([guard, tip], Stroke::new(2.2, color));
-        painter.line_segment([guard, pommel], Stroke::new(1.6, color.gamma_multiply(0.8)));
+        painter.line_segment([guard, tip], Stroke::new(2.2_f32, color));
+        painter.line_segment(
+            [guard, pommel],
+            Stroke::new(1.6_f32, color.gamma_multiply(0.8)),
+        );
         // The crossguard, square to the blade.
         let across = vec2(reach * 0.28, side * reach * 0.28);
-        painter.line_segment([guard - across, guard + across], Stroke::new(2.0, color));
+        painter.line_segment(
+            [guard - across, guard + across],
+            Stroke::new(2.0_f32, color),
+        );
     }
 }
 

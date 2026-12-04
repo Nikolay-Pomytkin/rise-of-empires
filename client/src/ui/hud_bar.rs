@@ -132,14 +132,14 @@ pub(super) fn paint_section(painter: &Painter, rect: Rect) {
             pos2(rect.left(), rect.top() + 3.0),
             pos2(rect.right(), rect.top() + 3.0),
         ],
-        Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.45)),
+        Stroke::new(1.0_f32, palette::GOLD_DIM.gamma_multiply(0.45)),
     );
     painter.line_segment(
         [
             pos2(rect.left(), rect.top() + 0.75),
             pos2(rect.right(), rect.top() + 0.75),
         ],
-        Stroke::new(1.5, palette::GOLD),
+        Stroke::new(1.5_f32, palette::GOLD),
     );
 }
 
@@ -149,7 +149,7 @@ pub(super) fn paint_section(painter: &Painter, rect: Rect) {
 pub(super) fn paint_divider(painter: &Painter, x: f32, bar: Rect) {
     painter.line_segment(
         [pos2(x, bar.top() + 8.0), pos2(x, bar.bottom() - 8.0)],
-        Stroke::new(1.0, palette::GOLD_DIM),
+        Stroke::new(1.0_f32, palette::GOLD_DIM),
     );
     theme::paint_diamond(painter, pos2(x, bar.top() + 1.0), 3.5, palette::GOLD);
 }
@@ -179,7 +179,7 @@ pub(super) fn show_panel(
                 well,
                 4.0,
                 WELL_COLOR,
-                Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.35)),
+                Stroke::new(1.0_f32, palette::GOLD_DIM.gamma_multiply(0.35)),
                 egui::StrokeKind::Inside,
             );
             let inner = Rect::from_min_max(rect.min + WELL_MARGIN, rect.max - WELL_MARGIN);
@@ -236,7 +236,7 @@ pub fn ui_bar_tab(
                 BAR_TOP_COLOR,
                 Stroke::NONE,
             ));
-            painter.add(Shape::line(outline, Stroke::new(1.5, palette::GOLD)));
+            painter.add(Shape::line(outline, Stroke::new(1.5_f32, palette::GOLD)));
 
             // Pause.
             let button = Rect::from_center_size(
