@@ -1011,6 +1011,25 @@ fn tech_table(data: &Data, techs: &[&sim::TechDef]) -> String {
     html
 }
 
+/// A small count in words ("eight"), or in figures past twelve.
+fn number_word(n: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    WORDS
+        .get(n)
+        .map_or_else(|| n.to_string(), |word| (*word).to_owned())
+}
+
+fn capitalised(text: String) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// `n` in Roman numerals (up to 39).
 fn roman(n: usize) -> String {
     let mut out = "X".repeat(n / 10);
@@ -1039,8 +1058,8 @@ fn technologies(data: &Data) -> Page {
     let _ = writeln!(
         body,
         "<h2 id=\"ages\">Ages</h2>\n<p>{} ages, advanced one after another at a <a href=\"library.html\">Library</a>. Each needs some of the age before's Library research done, raises the population cap and storage, and opens the next level of every Library line. Every {} ages make an era, which changes how your buildings, soldiers and roads look and opens your soldiers' next upgrades.</p>",
-        tree.ages.len(),
-        tree.ages.len() / tree.eras.len().max(1)
+        capitalised(number_word(tree.ages.len())),
+        number_word(tree.ages.len() / tree.eras.len().max(1))
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Age</th><th>Era</th><th>Cost</th><th>Time</th><th>Needs</th><th>Population cap</th><th>Storage</th></tr></thead>\n<tbody>\n");
     let mut ages: Vec<&sim::AgeDef> = tree.ages.iter().collect();
