@@ -97,7 +97,8 @@ what it would anyway when art is missing: a stand-in, or the previous look.
 
 ### A2. Smaller textures (art pipeline and renderer)
 
-In order of value for effort:
+Worked out in more detail, with what each step changes and its risks, in
+`docs/texture-shrinking.md`. In order of value for effort:
 
 1. **Trim and pack frames** (`tools/art/`). Each frame cropped to its contents
    and packed into the sheet, with its own offset, which Bevy's
