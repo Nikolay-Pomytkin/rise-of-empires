@@ -16,7 +16,8 @@ const BUTTON_GAP: f32 = 12.0;
 pub fn ui_main_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<GameState>>,
-    mut exit: MessageWriter<AppExit>,
+    // Only the desktop build quits; the browser has nothing to exit to.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))] mut exit: MessageWriter<AppExit>,
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
     mut setup: ResMut<crate::game_state::GameSetupData>,
     empires: Option<Res<sim::EmpireData>>,

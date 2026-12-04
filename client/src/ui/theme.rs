@@ -161,7 +161,7 @@ fn apply_atlas_style(ctx: &egui::Context) {
     let v = &mut style.visuals;
     v.window_fill = HUD;
     v.panel_fill = HUD;
-    v.window_stroke = Stroke::new(1.0, GOLD_DIM);
+    v.window_stroke = Stroke::new(1.0_f32, GOLD_DIM);
     v.window_corner_radius = egui::CornerRadius::same(3);
     v.menu_corner_radius = egui::CornerRadius::same(3);
     v.window_shadow = shadow;
@@ -169,7 +169,7 @@ fn apply_atlas_style(ctx: &egui::Context) {
     v.extreme_bg_color = INK_DEEP;
     v.faint_bg_color = BUTTON;
     v.selection.bg_fill = with_alpha(GOLD, 90);
-    v.selection.stroke = Stroke::new(1.0, GOLD_BRIGHT);
+    v.selection.stroke = Stroke::new(1.0_f32, GOLD_BRIGHT);
     v.hyperlink_color = GOLD;
     // Text in the interface is to be read, not selected: no text cursor over
     // labels, and no dragging a selection across them.
@@ -179,8 +179,8 @@ fn apply_atlas_style(ctx: &egui::Context) {
     let radius = egui::CornerRadius::same(2);
     w.noninteractive.bg_fill = HUD;
     w.noninteractive.weak_bg_fill = HUD;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, GOLD_DIM);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, PARCHMENT);
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, GOLD_DIM);
+    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, PARCHMENT);
     for (widget, fill, border, text) in [
         (&mut w.inactive, BUTTON, GOLD_DIM, PARCHMENT),
         (&mut w.hovered, BUTTON_HOVER, GOLD, GOLD_BRIGHT),
@@ -189,8 +189,8 @@ fn apply_atlas_style(ctx: &egui::Context) {
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
-        widget.bg_stroke = Stroke::new(1.0, border);
-        widget.fg_stroke = Stroke::new(1.0, text);
+        widget.bg_stroke = Stroke::new(1.0_f32, border);
+        widget.fg_stroke = Stroke::new(1.0_f32, text);
         widget.corner_radius = radius;
     }
     ctx.set_style(style);
@@ -299,7 +299,7 @@ pub fn paint_atlas_backdrop(ctx: &egui::Context) {
     painter.add(Shape::mesh(mesh));
 
     // Graticule: straight parallels, meridians bowing gently outward.
-    let grid = Stroke::new(1.0, with_alpha(GOLD, 16));
+    let grid = Stroke::new(1.0_f32, with_alpha(GOLD, 16));
     let spacing = (rect.width().max(rect.height()) / 12.0).max(60.0);
     let mut y = center.y % spacing;
     while y < rect.bottom() {
@@ -335,9 +335,9 @@ pub fn paint_atlas_backdrop(ctx: &egui::Context) {
         for i in 0..32 {
             let alpha = if i % 4 == 0 { 26 } else { 12 };
             let end = hub + dir(i as f32 / 32.0 * TAU) * reach;
-            painter.line_segment([hub, end], Stroke::new(1.0, with_alpha(GOLD, alpha)));
+            painter.line_segment([hub, end], Stroke::new(1.0_f32, with_alpha(GOLD, alpha)));
         }
-        painter.circle_stroke(hub, 14.0, Stroke::new(1.0, with_alpha(GOLD, 40)));
+        painter.circle_stroke(hub, 14.0, Stroke::new(1.0_f32, with_alpha(GOLD, 40)));
         paint_diamond(&painter, hub, 4.0, with_alpha(GOLD, 70));
     }
 }
@@ -345,10 +345,10 @@ pub fn paint_atlas_backdrop(ctx: &egui::Context) {
 /// Eight-point compass rose with a ticked bezel. `sway` (radians) tilts the
 /// star slightly, like a needle settling.
 pub fn paint_compass_rose(painter: &Painter, center: Pos2, radius: f32, sway: f32) {
-    let bezel = Stroke::new(1.5, GOLD);
+    let bezel = Stroke::new(1.5_f32, GOLD);
     painter.circle_filled(center, radius, with_alpha(INK_DEEP, 200));
     painter.circle_stroke(center, radius, bezel);
-    painter.circle_stroke(center, radius * 0.86, Stroke::new(1.0, GOLD_DIM));
+    painter.circle_stroke(center, radius * 0.86, Stroke::new(1.0_f32, GOLD_DIM));
     for i in 0..64 {
         let angle = i as f32 / 64.0 * TAU;
         let inner = if i % 8 == 0 { 0.76 } else { 0.86 };
@@ -357,7 +357,7 @@ pub fn paint_compass_rose(painter: &Painter, center: Pos2, radius: f32, sway: f3
                 center + dir(angle) * radius * inner,
                 center + dir(angle) * radius * 0.97,
             ],
-            Stroke::new(1.0, if i % 8 == 0 { GOLD } else { GOLD_DIM }),
+            Stroke::new(1.0_f32, if i % 8 == 0 { GOLD } else { GOLD_DIM }),
         );
     }
 
@@ -382,7 +382,7 @@ pub fn paint_compass_rose(painter: &Painter, center: Pos2, radius: f32, sway: f3
         }
     }
     painter.circle_filled(center, radius * 0.07, INK_DEEP);
-    painter.circle_stroke(center, radius * 0.07, Stroke::new(1.0, GOLD));
+    painter.circle_stroke(center, radius * 0.07, Stroke::new(1.0_f32, GOLD));
 }
 
 /// Draw the plaque ornaments (inner gold rule and corner diamonds) on a frame.
@@ -391,7 +391,7 @@ pub fn paint_plaque_ornaments(painter: &Painter, rect: Rect) {
     painter.rect_stroke(
         inner,
         2.0,
-        Stroke::new(1.0, with_alpha(GOLD, 110)),
+        Stroke::new(1.0_f32, with_alpha(GOLD, 110)),
         egui::StrokeKind::Inside,
     );
     for corner in [
@@ -408,7 +408,7 @@ pub fn paint_plaque_ornaments(painter: &Painter, rect: Rect) {
 pub fn plaque_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(PLAQUE)
-        .stroke(Stroke::new(1.0, GOLD_DIM))
+        .stroke(Stroke::new(1.0_f32, GOLD_DIM))
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(32, 26))
 }
@@ -418,7 +418,7 @@ pub fn paint_divider(ui: &mut egui::Ui, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 12.0), egui::Sense::hover());
     let painter = ui.painter();
     let c = rect.center();
-    let stroke = Stroke::new(1.0, GOLD_DIM);
+    let stroke = Stroke::new(1.0_f32, GOLD_DIM);
     painter.line_segment([pos2(rect.left(), c.y), pos2(c.x - 10.0, c.y)], stroke);
     painter.line_segment([pos2(c.x + 10.0, c.y), pos2(rect.right(), c.y)], stroke);
     paint_diamond(painter, c, 4.0, GOLD);
@@ -464,7 +464,7 @@ pub fn paint_card(painter: &Painter, rect: Rect, hovered: bool, selected: bool) 
         painter.rect_stroke(
             rect.expand(3.0),
             4.0,
-            Stroke::new(3.0, with_alpha(GOLD, alpha)),
+            Stroke::new(3.0_f32, with_alpha(GOLD, alpha)),
             egui::StrokeKind::Outside,
         );
     }
@@ -482,7 +482,7 @@ pub fn paint_card(painter: &Painter, rect: Rect, hovered: bool, selected: bool) 
         rect,
         3.0,
         fill,
-        Stroke::new(if selected { 1.5 } else { 1.0 }, border),
+        Stroke::new(if selected { 1.5 } else { 1.0_f32 }, border),
         egui::StrokeKind::Inside,
     );
     if selected {
@@ -540,7 +540,7 @@ fn button_impl(
             painter.rect_stroke(
                 rect.expand(grow),
                 3.0,
-                Stroke::new(2.0, with_alpha(GOLD, (alpha * strength) as u8)),
+                Stroke::new(2.0_f32, with_alpha(GOLD, (alpha * strength) as u8)),
                 egui::StrokeKind::Outside,
             );
         }
@@ -554,7 +554,7 @@ fn button_impl(
         rect,
         2.0,
         fill,
-        Stroke::new(1.0, if lit { GOLD } else { GOLD_DIM }),
+        Stroke::new(1.0_f32, if lit { GOLD } else { GOLD_DIM }),
         egui::StrokeKind::Inside,
     );
 
@@ -612,7 +612,7 @@ pub fn wrapped_galley(
 pub fn hud_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(HUD)
-        .stroke(Stroke::new(1.0, GOLD_DIM))
+        .stroke(Stroke::new(1.0_f32, GOLD_DIM))
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(12, 9))
         .shadow(egui::Shadow {
@@ -704,10 +704,10 @@ impl Pen {
 
 fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceType) {
     let c = center;
-    let outline = Stroke::new(1.0, Color32::from_rgb(40, 30, 22));
+    let outline = Stroke::new(1.0_f32, Color32::from_rgb(40, 30, 22));
     match resource {
         shared::ResourceType::Food => {
-            let stalk = Stroke::new(1.4, Color32::from_rgb(170, 128, 54));
+            let stalk = Stroke::new(1.4_f32, Color32::from_rgb(170, 128, 54));
             let tops = [vec2(-4.5, -5.5), vec2(0.0, -7.5), vec2(4.5, -5.5)];
             for top in tops {
                 painter.line_segment([c + vec2(0.0, 8.0), c + top], stalk);
@@ -726,19 +726,23 @@ fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceTyp
             // The tie around the sheaf.
             painter.line_segment(
                 [c + vec2(-2.6, 3.0), c + vec2(2.6, 3.0)],
-                Stroke::new(2.0, Color32::from_rgb(140, 84, 44)),
+                Stroke::new(2.0_f32, Color32::from_rgb(140, 84, 44)),
             );
         }
         shared::ResourceType::Wood => {
             let body = Rect::from_min_max(c + vec2(-8.5, -4.0), c + vec2(4.0, 4.0));
             painter.rect(body, 2.5, palette::WOOD, outline, egui::StrokeKind::Inside);
-            let grain = Stroke::new(1.0, Color32::from_rgb(120, 82, 48));
+            let grain = Stroke::new(1.0_f32, Color32::from_rgb(120, 82, 48));
             painter.line_segment([c + vec2(-7.0, -1.3), c + vec2(1.5, -1.3)], grain);
             painter.line_segment([c + vec2(-5.5, 1.6), c + vec2(2.5, 1.6)], grain);
             // The cut end, with its rings.
             let end = c + vec2(4.5, 0.0);
             painter.circle(end, 4.2, Color32::from_rgb(226, 190, 138), outline);
-            painter.circle_stroke(end, 2.3, Stroke::new(1.0, Color32::from_rgb(160, 112, 66)));
+            painter.circle_stroke(
+                end,
+                2.3,
+                Stroke::new(1.0_f32, Color32::from_rgb(160, 112, 66)),
+            );
             painter.circle_filled(end, 0.8, Color32::from_rgb(160, 112, 66));
         }
         shared::ResourceType::Stone => {
@@ -770,15 +774,15 @@ fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceTyp
             ));
             painter.line_segment(
                 [p(-7.0, -3.5), p(0.0, 0.0)],
-                Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
+                Stroke::new(0.8_f32, Color32::from_rgb(90, 92, 100)),
             );
             painter.line_segment(
                 [p(0.0, 0.0), p(7.0, -3.5)],
-                Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
+                Stroke::new(0.8_f32, Color32::from_rgb(90, 92, 100)),
             );
             painter.line_segment(
                 [p(0.0, 0.0), p(0.0, 7.0)],
-                Stroke::new(0.8, Color32::from_rgb(90, 92, 100)),
+                Stroke::new(0.8_f32, Color32::from_rgb(90, 92, 100)),
             );
         }
         shared::ResourceType::Gold => {
@@ -792,12 +796,12 @@ fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceTyp
                     center: at,
                     radius: vec2(6.5, 2.4),
                     fill: palette::GOLD_COIN,
-                    stroke: Stroke::new(0.8, rim),
+                    stroke: Stroke::new(0.8_f32, rim),
                 });
             }
             let top = c + vec2(2.5, -4.0);
-            painter.circle(top, 5.0, palette::GOLD_COIN, Stroke::new(1.0, rim));
-            painter.circle_stroke(top, 3.0, Stroke::new(0.9, rim));
+            painter.circle(top, 5.0, palette::GOLD_COIN, Stroke::new(1.0_f32, rim));
+            painter.circle_stroke(top, 3.0, Stroke::new(0.9_f32, rim));
             painter.circle_filled(
                 top + vec2(-1.6, -1.6),
                 1.0,
@@ -829,7 +833,7 @@ fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceTyp
                 page,
                 outline,
             ));
-            let ink = Stroke::new(0.8, palette::KNOWLEDGE);
+            let ink = Stroke::new(0.8_f32, palette::KNOWLEDGE);
             for k in 0..3 {
                 let y = -2.5 + k as f32 * 2.4;
                 painter.line_segment([p(-6.0, y - 0.6), p(-1.5, y + 0.6)], ink);
@@ -876,7 +880,7 @@ pub fn paint_meter(painter: &Painter, rect: Rect, fraction: f32) {
     painter.rect_stroke(
         rect,
         1.0,
-        Stroke::new(1.0, GOLD_DIM),
+        Stroke::new(1.0_f32, GOLD_DIM),
         egui::StrokeKind::Outside,
     );
 }
@@ -895,9 +899,9 @@ pub fn paint_medallion(
     painter.circle_stroke(
         center,
         rim,
-        Stroke::new(1.5, if lit { GOLD_BRIGHT } else { GOLD }),
+        Stroke::new(1.5_f32, if lit { GOLD_BRIGHT } else { GOLD }),
     );
-    painter.circle_stroke(center, rim - 3.0, Stroke::new(1.0, GOLD_DIM));
+    painter.circle_stroke(center, rim - 3.0, Stroke::new(1.0_f32, GOLD_DIM));
     for angle in [0.0, FRAC_PI_2, PI, PI + FRAC_PI_2] {
         paint_diamond(
             painter,
@@ -932,7 +936,7 @@ pub fn paint_medallion(
         }
         None => paint_compass_rose(painter, center, radius, 0.0),
     }
-    painter.circle_stroke(center, radius, Stroke::new(1.25, GOLD));
+    painter.circle_stroke(center, radius, Stroke::new(1.25_f32, GOLD));
 }
 
 /// Keep the atlas backdrop behind the settings screen when it is opened from

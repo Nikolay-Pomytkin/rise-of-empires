@@ -1018,7 +1018,7 @@ fn paint_row_label(ui: &egui::Ui, rect: egui::Rect, text: &str) {
     painter.rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.8)),
+        Stroke::new(1.0_f32, palette::GOLD_DIM.gamma_multiply(0.8)),
         egui::StrokeKind::Inside,
     );
     // Smaller until it fits ("Woodcutting" is long for the column).
@@ -1043,7 +1043,7 @@ fn paint_empty_cell(ui: &egui::Ui, rect: egui::Rect) {
     painter.rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, palette::GOLD_DIM.gamma_multiply(0.35)),
+        Stroke::new(1.0_f32, palette::GOLD_DIM.gamma_multiply(0.35)),
         egui::StrokeKind::Inside,
     );
 }
@@ -1252,7 +1252,7 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
     if tile.done {
         // A tick in the corner.
         let c = rect.right_top() + vec2(-8.0, 8.0);
-        let tick = Stroke::new(1.8, palette::GOLD_BRIGHT);
+        let tick = Stroke::new(1.8_f32, palette::GOLD_BRIGHT);
         painter.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0)], tick);
         painter.line_segment([c + vec2(-1.2, 3.0), c + vec2(4.0, -3.5)], tick);
     } else if let Some(progress) = tile.progress {
@@ -1283,7 +1283,7 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             center,
             8.0,
             palette::GOLD_DIM,
-            Stroke::new(1.0, palette::GOLD),
+            Stroke::new(1.0_f32, palette::GOLD),
         );
         painter.text(
             center,
@@ -1307,7 +1307,7 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
     } else if hovered {
         (palette::GOLD, 1.0)
     } else {
-        (palette::GOLD_DIM.gamma_multiply(0.8), 1.0)
+        (palette::GOLD_DIM.gamma_multiply(0.8), 1.0_f32)
     };
     painter.rect_stroke(
         rect,

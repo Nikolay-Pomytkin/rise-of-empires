@@ -420,7 +420,7 @@ fn grid(
             rect,
             2.0,
             palette::INK_DEEP,
-            Stroke::new(1.0, palette::GOLD_DIM),
+            Stroke::new(1.0_f32, palette::GOLD_DIM),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
@@ -462,7 +462,7 @@ fn paint_portrait(
         rect,
         2.0,
         Stroke::new(
-            if lit { 1.5 } else { 1.0 },
+            if lit { 1.5 } else { 1.0_f32 },
             if lit {
                 palette::GOLD
             } else {
