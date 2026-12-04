@@ -359,6 +359,9 @@ const OIL_WORKERS: u32 = 2;
 /// Citizens a profile that advances trains beyond its own target, once it
 /// starts to (see [`AiProfile::last_age`]).
 const ADVANCING_CITIZENS: u32 = 6;
+/// And this many more for every age past the first: each age's prices
+/// are bigger.
+const CITIZENS_PER_AGE: u32 = 3;
 /// Fishing boats it keeps, for gold.
 const FISHING_BOATS: u32 = 3;
 /// Scholars it keeps in its university, for knowledge.
@@ -1418,8 +1421,9 @@ impl<'a> Turn<'a> {
             return true;
         }
         // At war its army never stays at strength; once it has half of it,
-        // an advance it can pay for now comes before more soldiers.
-        if army * 2 >= soldiers && self.advance_now() {
+        // the next age's research and the advance, when it can pay for them
+        // now, come before more soldiers (unless it is after a city).
+        if army * 2 >= soldiers && army < soldiers && !at_the_limit && self.climb() {
             return true;
         }
         if self.train_army(soldiers) {
@@ -1438,6 +1442,10 @@ impl<'a> Turn<'a> {
                 Progress::Saving => return false,
                 Progress::Underway | Progress::OutOfReach => {}
             }
+        }
+        // In peace, with its army ready and its cities seen to, the ages.
+        if army >= soldiers && self.climb() {
+            return true;
         }
         // With its army ready, no city to found, and every rival over the
         // sea, a dockyard, so the army can sail.
@@ -1481,7 +1489,14 @@ impl<'a> Turn<'a> {
     fn advance(&mut self) -> bool {
         self.staff_wonders();
         self.go_fishing();
-        let citizens = self.profile.citizens + ADVANCING_CITIZENS;
+        let order = self
+            .rules
+            .data
+            .tech_tree
+            .get_age(&self.state.current_age.0)
+            .map_or(1, |age| age.order);
+        let citizens =
+            self.profile.citizens + ADVANCING_CITIZENS + CITIZENS_PER_AGE * order.saturating_sub(1);
         if self.train(UnitType::Citizen, citizens) {
             return true;
         }
@@ -1522,12 +1537,6 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
-        let has_gold = |turn: &Self| {
-            let mut a_little = ResourceBundle::ZERO;
-            a_little.gold = 1;
-            turn.can_come_by(&a_little)
-        };
-
         if self.profile.wonders > 0 && self.wonders_held_or_building() == 0 {
             match self.build_a_wonder() {
                 Progress::Ordered => return true,
@@ -1536,8 +1545,8 @@ impl<'a> Turn<'a> {
             }
         }
 
-        // Knowledge, from scholars, who are paid in gold.
-        if has_gold(self) && self.state.current_age.0 != first {
+        // Knowledge, from scholars, once past the first age.
+        if self.state.current_age.0 != first {
             if !has_any(self, BuildingType::University) {
                 // The research that unlocks it first.
                 return match self.unlock(BuildingType::University) {
@@ -1683,6 +1692,34 @@ impl<'a> Turn<'a> {
             return self.research_commerce();
         }
         self.research_at(BuildingType::Library, &next.id)
+    }
+
+    /// Go on up the ages ahead of the rest of its plans: a library, the next
+    /// age's Library research, then the advance, each only once it can pay
+    /// for it now (nothing is saved up for here).
+    fn climb(&mut self) -> bool {
+        if self.profile.last_age <= 1 {
+            return false;
+        }
+        let Some(next) = self.next_age() else {
+            return false;
+        };
+        let has_library = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::Library);
+        if !has_library {
+            let Some(capital) = self.towns().next() else {
+                return false;
+            };
+            let affordable = self
+                .def(BuildingType::Library)
+                .is_some_and(|def| self.budget.can_afford(&def.cost));
+            return affordable && self.construct_in(BuildingType::Library, Some(capital));
+        }
+        if !self.has_a_finished(BuildingType::Library) {
+            return false;
+        }
+        self.research_for_the_advance(next) == Progress::Ordered || self.advance_now()
     }
 
     /// Advance now, if its profile goes on, the research for it is done, and
@@ -3239,10 +3276,10 @@ mod tests {
         let commands = table.decide(AiDifficulty::Hard);
         assert!(!researches(&commands).contains(&"civic_2".to_owned()));
 
-        // An opponent that doesn't expand doesn't bother.
+        // An opponent that doesn't expand doesn't research charters (it may
+        // lay a library to go up the ages).
         let table = ready_to_expand(AiDifficulty::Medium, 1, &[]);
         let commands = table.decide(AiDifficulty::Medium);
-        assert!(!laid(&table, &commands).contains(&BuildingType::Library));
         assert!(!charter(&commands));
     }
 
@@ -3373,7 +3410,16 @@ mod tests {
         }
         table.resources(1000, 1000, 1000);
         let commands = table.decide(AiDifficulty::Easy);
-        assert!(laid(&table, &commands).is_empty());
+        // It may go up the ages (a library), but no granary, lumber mill or
+        // smelter.
+        let improvements = [
+            BuildingType::Granary,
+            BuildingType::LumberMill,
+            BuildingType::Smelter,
+        ];
+        assert!(laid(&table, &commands)
+            .iter()
+            .all(|kind| !improvements.contains(kind)));
     }
 
     #[test]

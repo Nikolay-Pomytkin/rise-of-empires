@@ -107,7 +107,9 @@ UnitDefs(
             id: "scholar",
             name: "Scholar",
             unit_type: Scholar,
-            cost: (food: 40, gold: 40),
+            // No gold: knowledge, which the Medieval Age needs, can be had
+            // on land with no fish.
+            cost: (food: 50, wood: 40),
             train_time_ticks: 80,
             hp: 20,
             speed: 3.0,
