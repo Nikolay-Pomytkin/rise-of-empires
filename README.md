@@ -81,6 +81,8 @@ Other ways to run it:
 
 The Linux builds are made inside Ubuntu 22.04, so they run wherever the C library is at least that new (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36 and later), and they need a graphics driver with Vulkan. `scripts/package-linux.sh` and `scripts/package-macos.sh` make the same packages from a local build.
 
+A downloaded game doesn't update itself. Once at startup it asks GitHub which release is the latest, and if that is newer the main menu offers it (a button that opens the release's page); the settings can switch the check off. The browser game is always the newest.
+
 The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and macOS Gatekeeper ask players to allow them on first launch, as the download page explains.
 
 ### Controls
