@@ -84,9 +84,14 @@ pub fn ui_settings_menu(
                     on_off(ui, &mut edited.show_debug)
                 });
 
+                // What only the downloaded game has: a window of its own,
+                // and versions to fall behind (the browser's is the newest).
                 if cfg!(not(target_arch = "wasm32")) {
-                    section(ui, "Display");
+                    section(ui, "Desktop app");
                     row(ui, "Fullscreen", |ui| on_off(ui, &mut edited.fullscreen));
+                    row(ui, "Check for updates", |ui| {
+                        on_off(ui, &mut edited.check_for_updates)
+                    });
                 }
 
                 ui.add_space(18.0);

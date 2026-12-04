@@ -80,6 +80,9 @@ pub struct Settings {
     pub player_name: String,
     /// The multiplayer server last connected to; empty for the default.
     pub server_url: String,
+    /// Ask at startup whether a newer version is out, and say so on the
+    /// main menu (desktop only; see `update.rs`).
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -96,6 +99,7 @@ impl Default for Settings {
             selection_panel_size: 1.0,
             player_name: String::new(),
             server_url: String::new(),
+            check_for_updates: true,
         }
     }
 }
@@ -280,6 +284,7 @@ mod tests {
             selection_panel_size: 1.0,
             player_name: "Ada".to_owned(),
             server_url: "wss://play.example/ws".to_owned(),
+            check_for_updates: false,
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));

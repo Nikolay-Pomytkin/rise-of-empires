@@ -27,6 +27,7 @@ mod save_load;
 mod session;
 mod settings;
 mod ui;
+mod update;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_assets;
 
@@ -90,6 +91,7 @@ fn main() {
             settings::SettingsPlugin,
             cities::CitiesPlugin,
             cursor::CursorPlugin,
+            update::UpdatePlugin,
         ))
         .add_systems(Startup, load_game_data)
         .run();

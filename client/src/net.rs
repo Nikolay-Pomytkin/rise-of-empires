@@ -295,11 +295,13 @@ fn seat_colours(humans: &[SeatInfo]) -> [u8; 8] {
     out
 }
 
+/// What the player is told when the server speaks another version of the
+/// protocol. The multiplayer screen offers the download under it.
+pub const OUTDATED: &str = "This version of the game cannot play on that server. Update the game.";
+
 fn refusal(code: ErrorCode, message: String) -> String {
     match code {
-        ErrorCode::ProtocolMismatch => {
-            "This version of the game cannot play on that server. Update the game.".to_owned()
-        }
+        ErrorCode::ProtocolMismatch => OUTDATED.to_owned(),
         ErrorCode::LobbyNotFound => "No lobby has that code.".to_owned(),
         ErrorCode::LobbyFull => "That lobby is full.".to_owned(),
         ErrorCode::MatchInProgress => "That lobby's match has already started.".to_owned(),
