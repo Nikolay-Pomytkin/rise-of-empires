@@ -55,6 +55,7 @@ impl std::fmt::Display for Version {
 /// The version in the address GitHub sends `releases/latest` on to, which
 /// ends `/releases/tag/v0.2.0`. A repository with no release yet is sent to
 /// `/releases`, which has none.
+#[cfg(not(target_arch = "wasm32"))]
 fn version_in(address: &str) -> Option<Version> {
     let (_, tag) = address.rsplit_once("/releases/tag/")?;
     Version::parse(tag.split(['/', '?', '#']).next()?)
