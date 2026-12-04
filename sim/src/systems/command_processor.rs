@@ -342,6 +342,17 @@ pub fn process_commands(
                 let Some(def) = game_data.building_defs.for_type(building_type) else {
                     continue;
                 };
+                // Not before the research that unlocks it.
+                let researched = sim_world
+                    .get_player(player)
+                    .map_or(&[][..], |state| state.researched_techs.as_slice());
+                if let Some(tech) = def.locked_for(researched) {
+                    bevy_log::debug!(
+                        "player {} can't build {building_type:?} before researching {tech}",
+                        player.0
+                    );
+                    continue;
+                }
                 let mut occupants: Vec<Occupant> = buildings
                     .iter()
                     .map(|(_, owner, b, pos, ..)| Occupant {
