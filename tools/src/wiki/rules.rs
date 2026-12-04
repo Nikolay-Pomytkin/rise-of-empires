@@ -300,7 +300,12 @@ fn economy(data: &Data) -> Page {
             super::base_city_limit()
         ),
         format!(
-            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, and except while they are fighting.",
+            "A finished {castle} pushes its city's border {} tiles further out. Two in one city don't add up: the larger push counts.",
+            data.building(BuildingType::Castle).border_push,
+            castle = name_of(data, BuildingType::Castle)
+        ),
+        format!(
+            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, and those fighting.",
             sim::systems::ATTRITION_PER_SECOND
         ),
         "Every city gets a name from its empire's list: the first a capital, later ones a city, never repeated.".to_owned(),
@@ -462,6 +467,37 @@ fn combat(data: &Data) -> Page {
         "A building brought to nothing is gone, with whatever it was training, except a town center (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
         "Right click a damaged building of yours with citizens to repair it, free, at the pace of construction.".to_owned(),
     ]));
+
+    body.push_str("<h2 id=\"castles\">Castles</h2>\n");
+    let castle = data.building(BuildingType::Castle);
+    let mut castle_lines = vec![format!(
+        "From the {}, one per city. A finished {} shoots at the nearest enemy unit within reach of its walls, and the unit it hits turns on it.",
+        castle
+            .required_age
+            .as_deref()
+            .and_then(|age| data.game.tech_tree.get_age(age))
+            .map_or("Medieval Age", |age| age.name.as_str()),
+        name_of(data, BuildingType::Castle)
+    )];
+    if let Some(attack) = castle.attack {
+        castle_lines.push(format!(
+            "Every {} it looses {} arrows, and one more for each soldier garrisoned inside, up to {}.",
+            seconds(attack.cooldown_ticks),
+            attack.arrows,
+            attack.max_arrows
+        ));
+    }
+    if let Some(garrison) = &castle.garrison {
+        castle_lines.push(format!(
+            "Select soldiers and right click your castle to garrison them: up to {} go inside, out of sight, out of the fighting and spared attrition. They take no orders until you let them out from its command card.",
+            garrison.capacity
+        ));
+    }
+    castle_lines.push(
+        "If the castle falls, or its city is taken, its garrison comes out alive and still yours."
+            .to_owned(),
+    );
+    body.push_str(&list(&castle_lines));
 
     body.push_str("<h2 id=\"capture\">Capturing cities</h2>\n");
     let assimilation = sim::ASSIMILATION_SECONDS;
@@ -682,7 +718,7 @@ fn controls() -> Page {
         ("Left click", "Select. A rival's unit or building can be selected to look at"),
         ("Drag", "Box select"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
-        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair. On a fish site with fishing boats, fish"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish"),
         ("Right click, building selected", "Set the rally point of a town center, barracks or dockyard; on the building itself, clear it"),
         ("Wheel", "Zoom"),
         ("Screen edge", "Pan"),
