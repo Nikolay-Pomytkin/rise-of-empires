@@ -693,6 +693,14 @@ impl ArtAssets {
         changed
     }
 
+    /// Let go of every unit and wonder loaded on demand.
+    fn let_go_of_needs(&mut self) {
+        for (name, _) in self.on_demand.drain() {
+            self.units.remove(&name);
+            self.sprites.remove(&name);
+        }
+    }
+
     /// The texture memory of what is loaded, by kind. Sizes come from the
     /// manifest where it gives them, and from the image once it has arrived
     /// otherwise (terrain and portraits).
@@ -1226,8 +1234,17 @@ fn load_terrain(asset_server: &AssetServer, path: &str) -> Handle<Image> {
 #[derive(Resource, Default)]
 pub struct MatchArtLoading(pub bool);
 
-pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>) {
+/// Out of a match: nothing is waited for, and the units and wonders it
+/// needed are let go (`load_needed_art` doesn't run in the menus to let
+/// them go itself). A culture's art and the map's climates stay loaded, for
+/// a next match that has them.
+pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>, art: Option<ResMut<ArtAssets>>) {
     loading.0 = false;
+    if let Some(mut art) = art {
+        if !art.on_demand.is_empty() {
+            art.let_go_of_needs();
+        }
+    }
 }
 
 /// The cultures of a match's players, each once, in [`Culture::ALL`] order.

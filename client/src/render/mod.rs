@@ -43,8 +43,9 @@ impl Plugin for RenderPlugin {
             .init_resource::<DrawnRally>()
             .init_resource::<DrawnRoads>()
             .init_resource::<MatchArtLoading>()
-            // Out of a match, nothing is waited for (a culture's art stays
-            // loaded, for a next match that has it).
+            // Out of a match, nothing is waited for, and its units and
+            // wonders are let go (a culture's art stays loaded, for a next
+            // match that has it).
             .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
             .add_systems(OnEnter(GameState::PlayMenu), reset_art_loading)
             .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
