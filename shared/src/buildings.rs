@@ -55,9 +55,21 @@ pub struct BuildingDef {
     /// Taken off every blow it suffers, down to a minimum of 1.
     #[serde(default)]
     pub armor: u32,
+    /// The technology (an id in techs.roe) a player must have researched
+    /// before they can lay one; `None` if it is there from the start.
+    #[serde(default)]
+    pub unlocked_by: Option<String>,
 }
 
 impl BuildingDef {
+    /// The technology a player who has `researched` these still needs before
+    /// they may build one, if any.
+    pub fn locked_for(&self, researched: &[String]) -> Option<&str> {
+        self.unlocked_by
+            .as_deref()
+            .filter(|tech| !researched.iter().any(|done| done == tech))
+    }
+
     /// Whether some unit it trains comes out onto the map, so a rally point
     /// means something. A university's scholars stay inside it.
     pub fn sends_units_out(&self) -> bool {

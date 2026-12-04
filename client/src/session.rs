@@ -106,6 +106,32 @@ impl MatchInfo {
         &self.data.tech_tree
     }
 
+    /// The buildings researching `tech` unlocks (`unlocked_by` in
+    /// `buildings.roe`).
+    pub fn unlocked_by(&self, tech: &str) -> Vec<&shared::BuildingDef> {
+        self.data.unlocked_by(tech)
+    }
+
+    /// Why `building` can't be built yet by a player who has `researched`
+    /// these: "Needs Market Days (Commerce research at a library)".
+    pub fn locked_because(&self, building: BuildingType, researched: &[String]) -> Option<String> {
+        let tech = self.building_def(building)?.locked_for(researched)?;
+        let Some(def) = self.tech_tree().get_tech(tech) else {
+            return Some(format!("Needs {tech}"));
+        };
+        let place = self
+            .building_def(def.researched_at)
+            .map_or_else(|| "library".to_owned(), |at| at.name.to_lowercase());
+        let line = def.line.as_deref().map_or(String::new(), |line| {
+            let mut chars = line.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect::<String>() + " ")
+                .unwrap_or_default()
+        });
+        Some(format!("Needs {} ({line}research at a {place})", def.name))
+    }
+
     /// Every player's borders, as of the last snapshot.
     pub fn territory(&self) -> &Territory {
         &self.territory
@@ -717,6 +743,30 @@ mod tests {
         (2..2 + count)
             .map(|id| (PlayerId(id), AiDifficulty::Hard))
             .collect()
+    }
+
+    #[test]
+    fn a_building_research_unlocks_says_what_it_needs() {
+        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default());
+        let none: Vec<String> = Vec::new();
+        assert_eq!(info.locked_because(BuildingType::Farm, &none), None);
+        assert_eq!(
+            info.locked_because(BuildingType::Granary, &none).as_deref(),
+            Some("Needs Market Days (Commerce research at a library)")
+        );
+        assert_eq!(
+            info.locked_because(BuildingType::SiegeFactory, &none)
+                .as_deref(),
+            Some("Needs Professional Army (Military research at a library)")
+        );
+        let done = vec!["commerce_1".to_owned()];
+        assert_eq!(info.locked_because(BuildingType::Granary, &done), None);
+        let names: Vec<&str> = info
+            .unlocked_by("commerce_1")
+            .iter()
+            .map(|def| def.name.as_str())
+            .collect();
+        assert_eq!(names, ["Granary", "Lumber Mill", "Smelter"]);
     }
 
     #[test]

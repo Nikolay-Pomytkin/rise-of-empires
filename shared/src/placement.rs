@@ -428,6 +428,7 @@ mod tests {
             boost: None,
             storage: ResourceBundle::ZERO,
             armor: 0,
+            unlocked_by: None,
         }
     }
 
