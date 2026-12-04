@@ -82,6 +82,7 @@ ASSETS_CFG = {
     "lumber_mill": ("buildings", 5, 0.0, 1.0),
     "smelter": ("buildings", 5, 0.0, 1.0),
     "university": ("buildings", 6, 0.0, 1.5),
+    "market": ("buildings", 6, 0.0, 1.5),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -152,6 +153,7 @@ for _culture in CULTURES:
         "lumber_mill",
         "smelter",
         "university",
+        "market",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 # Farms through the season: every stage of a culture's farm like the farm.
@@ -213,6 +215,11 @@ UNIT_CFG = {
     # back (the game holds the last frame until the next shot).
     "catapult": (CITIZEN_KUWAHARA, 0.55, 0.68, {"attack": 9.0, "walk": 10.0}),
     "trebuchet": (CITIZEN_KUWAHARA, 0.8, 0.95, {"attack": 7.0, "walk": 9.0}),
+    # The caravan: a mule and its cart, as long as a trebuchet. The walk is
+    # drawn for 16 fps (caravan.WALK_FPS: its wheels roll and its hooves
+    # stay planted at that ground per cycle); standing, the mule shifts
+    # slowly.
+    "caravan": (CITIZEN_KUWAHARA, 0.8, 0.95, {"idle": 4.0, "walk": 16.0}),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])

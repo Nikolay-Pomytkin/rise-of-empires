@@ -1814,6 +1814,19 @@ mod tests {
                 "missing portrait {name}"
             );
         }
+        // The caravan, one look for every culture, walks and stands: it
+        // never fights, and never boards a boat.
+        let caravan = manifest.units.get("caravan").expect("no caravan sheets");
+        for anim in ["idle", "walk"] {
+            assert!(
+                caravan.animations.contains_key(anim),
+                "caravan can't {anim}"
+            );
+        }
+        assert!(
+            manifest.portraits.contains_key("caravan"),
+            "missing portrait caravan"
+        );
         for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             // They row on the water, work four ways and build two.
             for anim in ["row", "chop", "mine", "sow", "reap", "saw", "hammer"] {

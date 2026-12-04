@@ -105,6 +105,9 @@
         "oil_well": (path: "sprites/buildings/oil_well_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
         "oil_well_mediterranean": (path: "sprites/buildings/oil_well_mediterranean_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
         "oil_well_asian": (path: "sprites/buildings/oil_well_asian_{layer}.png", size: (390, 456), anchor: (192.20, 98.60), footprint: 339.4, pick: Some((33, 33, 331, 453))),
+        "market": (path: "sprites/buildings/market_{layer}.png", size: (579, 518), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((65, 43, 539, 516))),
+        "market_mediterranean": (path: "sprites/buildings/market_mediterranean_{layer}.png", size: (628, 513), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((5, 34, 558, 510))),
+        "market_asian": (path: "sprites/buildings/market_asian_{layer}.png", size: (579, 485), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((23, 28, 526, 482))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -275,6 +278,17 @@
                 "walk": (frames: 8, fps: 9.0, frame: (147, 128), anchor: (67.05, 28.91)),
             },
         ),
+        "caravan": (
+            sheet: "sprites/units/caravan_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.8778),
+            footprint: 171.5,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (252, 160), anchor: (105.42, 38.75)),
+                "walk": (frames: 8, fps: 16.0, frame: (256, 162), anchor: (107.66, 39.41)),
+            },
+        ),
     },
     terrain: (
         layers: {
@@ -370,5 +384,9 @@
         "oil_well": "sprites/portraits/oil_well_{layer}.png",
         "oil_well_asian": "sprites/portraits/oil_well_asian_{layer}.png",
         "oil_well_mediterranean": "sprites/portraits/oil_well_mediterranean_{layer}.png",
+        "caravan": "sprites/portraits/caravan_{layer}.png",
+        "market": "sprites/portraits/market_{layer}.png",
+        "market_asian": "sprites/portraits/market_asian_{layer}.png",
+        "market_mediterranean": "sprites/portraits/market_mediterranean_{layer}.png",
     },
 )

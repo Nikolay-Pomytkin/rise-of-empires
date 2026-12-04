@@ -254,6 +254,19 @@ fn economy(data: &Data) -> Page {
             fishing.gold_per_minute.to_string(),
         ));
     }
+    let caravan = data.unit(UnitType::Caravan);
+    rows.push((
+        shared::ResourceType::Gold,
+        format!(
+            "{} between two of your cities",
+            unit_of(data, UnitType::Caravan)
+        ),
+        format!(
+            "{} on a {}-tile route (more the farther)",
+            shared::gold_per_minute(30, (caravan.speed * 100.0).round() as u32),
+            30
+        ),
+    ));
     rows.sort_by_key(|(resource, ..)| *resource as u8);
     for (resource, from, rate) in rows {
         let _ = writeln!(
@@ -329,7 +342,7 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"storage\">Storage</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Each town center stores {}. Granaries, lumber mills, smelters, dockyards and universities add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
+        "<p>Each town center stores {}. Granaries, lumber mills, smelters, markets, dockyards and universities add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
         cost(&town_center.storage)
     );
 
@@ -352,6 +365,37 @@ fn economy(data: &Data) -> Page {
         sim::systems::ROAD_SPEED_PERCENT - 100
     );
 
+    body.push_str("<h2 id=\"trade\">Trade</h2>\n");
+    let _ = writeln!(
+        body,
+        "<p>Gold comes from {boat}s at fish sites and from {caravan}s. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and {town}s) in different cities and is paid gold each time it arrives at one.</p>",
+        boat = unit_of(data, UnitType::FishingBoat),
+        caravan = unit_of(data, UnitType::Caravan),
+        market = name_of(data, BuildingType::Market),
+        town = name_of(data, BuildingType::TownCenter),
+        age = data
+            .building(BuildingType::Market)
+            .required_age
+            .as_deref()
+            .and_then(|id| data.game.tech_tree.get_age(id))
+            .map_or_else(|| "start".to_owned(), |age| esc(&age.name)),
+    );
+    let trip = |route: u32| shared::gold_per_trip(route);
+    body.push_str(&list(&[
+        format!(
+            "A trip pays the route's length in tiles (along its longer side) squared, over {}, and at most {} gold: {} for 20 tiles, {} for 30, {} for 60. Cities too close together pay nothing.",
+            shared::TRADE_DIVISOR,
+            shared::MAX_GOLD_PER_TRIP,
+            trip(20),
+            trip(30),
+            trip(60)
+        ),
+        "So a far city pays more a minute, not just more a trip: a caravan makes fewer trips on a long route, but each pays more by more.".to_owned(),
+        "A new caravan sets out by itself for your farthest city. Select caravans and right click your market or town center in another city to send them there; any other order ends their trading.".to_owned(),
+        "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight, and don't cross water.".to_owned(),
+        "What trade brings in counts in your income, like work, and storage limits it.".to_owned(),
+    ]));
+
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,
@@ -365,7 +409,7 @@ fn economy(data: &Data) -> Page {
         body,
         ..Page::new(
             "Economy",
-            "How the economy works in Rise of Empires: resources, building, borders, storage and roads.",
+            "How the economy works in Rise of Empires: resources, building, borders, storage, roads and trade.",
         )
     }
 }
@@ -619,7 +663,7 @@ fn opponents() -> Page {
         let tree = &sim::GameData::embedded().tech_tree;
         let ages = match tree.ages.iter().find(|age| age.order == profile.last_age) {
             Some(last) if last.order as usize == tree.ages.len() => {
-                "goes up every age, fishes for gold and keeps scholars".to_owned()
+                "goes up every age, fishes or trades for gold and keeps scholars".to_owned()
             }
             Some(last) if last.order > 1 => format!("goes up the ages as far as the {}", last.name),
             _ => String::new(),
@@ -682,7 +726,7 @@ fn controls() -> Page {
         ("Left click", "Select. A rival's unit or building can be selected to look at"),
         ("Drag", "Box select"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
-        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair. On a fish site with fishing boats, fish"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
         ("Right click, building selected", "Set the rally point of a town center, barracks or dockyard; on the building itself, clear it"),
         ("Wheel", "Zoom"),
         ("Screen edge", "Pan"),

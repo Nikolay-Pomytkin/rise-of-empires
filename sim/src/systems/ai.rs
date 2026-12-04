@@ -79,7 +79,7 @@ pub struct AiProfile {
     /// The last age it goes up to (its order; 1 stays in the first). Once
     /// its army is at strength it goes up the ages: more citizens, a
     /// library, each age's Library research and then the advance, fishing
-    /// boats for gold, a university with scholars for knowledge, and
+    /// boats or caravans for gold, a university with scholars for knowledge, and
     /// Commerce research when a price won't fit in its storehouses.
     pub last_age: u32,
     /// Wonders it builds, one at a time, once it advances.
@@ -1485,8 +1485,9 @@ impl<'a> Turn<'a> {
     /// are no fish, a city far enough away to trade with, a market and
     /// caravans, for gold; a university (after the research that unlocks
     /// it) and scholars, once there is gold, for knowledge; the advance once
-    /// it can gather what it costs; then the next wonder. A step it can't take (no fish, so no
-    /// gold) is passed over; one it can't yet pay for keeps its resources.
+    /// it can gather what it costs; then the next wonder. A step it can't
+    /// take (no fish, so no boats) is passed over; one it can't yet pay for
+    /// keeps its resources.
     ///
     /// Returns whether anything was ordered.
     fn advance(&mut self) -> bool {
