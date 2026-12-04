@@ -125,15 +125,11 @@ pub fn process_commands(
         return;
     }
 
-    let node_list: Vec<(f32, f32, ResourceType)> = nodes
-        .iter()
-        .map(|(_, pos, node)| (pos.x, pos.z, node.resource_type))
-        .collect();
     // Nodes a workplace already claimed, which placement rules skip.
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
         .filter_map(|(.., workplace, _)| workplace)
-        .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
+        .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
         .collect();
     // Buildings laid this tick are spawned through deferred commands, so the
     // building query can't see them yet.
@@ -356,9 +352,7 @@ pub fn process_commands(
                 }
                 let mut used = occupied_slots(units.iter().filter_map(|(.., task)| task));
                 let slots = workplace.map_or(0, |w| w.slots);
-                let work_nodes = workplace
-                    .map(|w| w.work_nodes(&node_list))
-                    .unwrap_or_default();
+                let claims = workplace.map_or(&[][..], |w| &w.nodes[..]);
                 for_each_unit(&sim_world, &mut units, &entities, player, |_, at, task| {
                     let Some(mut task) = task else {
                         return; // only citizens build and work
@@ -379,7 +373,7 @@ pub fn process_commands(
                         return;
                     };
                     used.entry(building).or_default().push(slot);
-                    let (goal, facing) = work_spot(def, pos, slot, &work_nodes, &map);
+                    let (goal, facing) = work_spot(def, pos, slot, claims, &map);
                     *task = CitizenTask {
                         task: Task::Work { building, slot },
                         goal,
