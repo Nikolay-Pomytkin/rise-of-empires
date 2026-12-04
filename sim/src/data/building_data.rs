@@ -66,14 +66,16 @@ impl BuildingDefs {
                 return Err(format!("wonder '{name}' must be city_only"));
             }
             for effect in &b.effects {
-                // Research's once-only and unlock effects mean nothing on a
-                // building; unit hit points aren't applied anywhere yet.
+                // Research's once-only, unlock and upgrade effects mean
+                // nothing on a building; unit hit points aren't applied
+                // anywhere yet.
                 if matches!(
                     effect,
                     shared::Effect::PopulationCapBonus { .. }
                         | shared::Effect::UnlockUnit { .. }
                         | shared::Effect::UnlockBuilding { .. }
                         | shared::Effect::UnitHpBonus { .. }
+                        | shared::Effect::UnitUpgrade { .. }
                 ) {
                     return Err(format!(
                         "building '{name}' has an effect buildings can't have: {effect:?}"

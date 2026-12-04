@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use shared::{
     CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
-    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher,
+    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher, UnitType,
     WorkplaceState, WorldSnapshot,
 };
 
@@ -123,7 +123,10 @@ fn hidden_state_digest(
             h.f32(velocity.x);
             h.f32(velocity.z);
         });
-        h.option(unit, |h, unit| h.f32(unit.move_speed));
+        h.option(unit, |h, unit| {
+            h.u8(unit.tier);
+            h.f32(unit.move_speed);
+        });
         h.option(task, |h, task| {
             match task.task {
                 Task::Idle => h.u8(0),
@@ -258,6 +261,9 @@ fn hidden_state_digest(
             h.u32(mods.tribute.get(resource));
         }
         h.u32(mods.attrition_bonus);
+        for unit in UnitType::ALL {
+            h.u8(mods.tier(unit));
+        }
     }
     // Matches won and lost are in the snapshot's player list.
 

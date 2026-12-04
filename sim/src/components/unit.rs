@@ -11,6 +11,9 @@ use crate::data::UnitDef;
 #[derive(Component, Clone, Debug)]
 pub struct Unit {
     pub unit_type: UnitType,
+    /// Its tier (`UnitDef::tier`): its owner's, kept up to date by
+    /// `promotion_system`. Its numbers are that tier's.
+    pub tier: u8,
     /// Base movement speed (tiles per second)
     pub move_speed: f32,
 }
@@ -19,6 +22,7 @@ impl Unit {
     pub fn from_def(def: &UnitDef) -> Self {
         Self {
             unit_type: def.unit_type,
+            tier: def.tier,
             move_speed: def.speed,
         }
     }

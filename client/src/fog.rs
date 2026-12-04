@@ -392,7 +392,7 @@ fn viewers(snapshot: &WorldSnapshot, session: &SimSession, player: PlayerId) -> 
                 return Some((at, info?.building_def(building)?.revealed_radius()?));
             }
             let sight = match entity.entity_type {
-                EntityType::Unit(unit) => info?.unit_def(unit)?.sight,
+                EntityType::Unit(unit) => info?.unit_def_of(entity.owner, unit)?.sight,
                 EntityType::Building(building) => info?.building_def(building)?.sight,
                 EntityType::ResourceNode(_) => return None,
             };

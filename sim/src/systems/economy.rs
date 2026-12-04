@@ -630,7 +630,7 @@ pub fn work_system(
     for (_, owner, unit, mut fisher) in boats {
         let Some(catch) = game_data
             .unit_defs
-            .for_type(unit.unit_type)
+            .for_tier(unit.unit_type, unit.tier)
             .and_then(|def| def.fishing)
         else {
             continue;

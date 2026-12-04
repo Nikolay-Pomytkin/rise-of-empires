@@ -243,8 +243,9 @@ pub fn track_events(
             return;
         }
     };
+    // The player's own units, by the tier they have them at.
     let unit = |unit: shared::UnitType| {
-        info.unit_def(unit)
+        info.unit_def_of(Some(session.player), unit)
             .map_or_else(|| format!("{unit:?}"), |def| def.name.clone())
     };
     let building = |building: BuildingType| {

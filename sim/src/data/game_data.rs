@@ -3,9 +3,9 @@
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
-    ResourceType,
+    ResourceType, UnitType,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::data::{BuildingDefs, TechEffect, TechTree, UnitDefs};
 
@@ -38,6 +38,7 @@ impl GameData {
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
         validate_ages(&tech_tree)?;
+        validate_upgrades(&tech_tree, &unit_defs, &building_defs)?;
         for def in &building_defs.buildings {
             if let Some(age) = &def.required_age {
                 if tech_tree.get_age(age).is_none() {
@@ -179,6 +180,75 @@ fn validate_ages(tree: &TechTree) -> Result<(), String> {
     Ok(())
 }
 
+/// Every tier of a unit type past the first is reached by exactly one
+/// technology, researched at a building that trains it, once its era has
+/// come; each needs the one before. No more tiers than eras, and no upgrade
+/// to a tier there isn't.
+fn validate_upgrades(
+    tree: &TechTree,
+    units: &crate::data::UnitDefs,
+    buildings: &crate::data::BuildingDefs,
+) -> Result<(), String> {
+    let upgrade_of = |tech: &crate::data::TechDef| {
+        tech.effects.iter().find_map(|effect| match effect {
+            TechEffect::UnitUpgrade { unit, tier } => Some((*unit, *tier)),
+            _ => None,
+        })
+    };
+    for tech in &tree.techs {
+        if let Some((unit, tier)) = upgrade_of(tech) {
+            if tier < 2 || tier > units.tiers(unit) {
+                return Err(format!(
+                    "techs: '{}' upgrades {unit:?} to tier {tier}, which it doesn't have",
+                    tech.id
+                ));
+            }
+        }
+    }
+    for unit in UnitType::ALL {
+        let tiers = units.tiers(unit);
+        if usize::from(tiers) > tree.eras.len().max(1) {
+            return Err(format!(
+                "units: {unit:?} has more tiers than there are eras"
+            ));
+        }
+        let mut before: Option<&str> = None;
+        for tier in 2..=tiers {
+            let upgrades: Vec<&crate::data::TechDef> = tree
+                .techs
+                .iter()
+                .filter(|tech| upgrade_of(tech) == Some((unit, tier)))
+                .collect();
+            let [tech] = upgrades[..] else {
+                return Err(format!(
+                    "techs: {unit:?}'s tier {tier} needs exactly one upgrade, found {}",
+                    upgrades.len()
+                ));
+            };
+            let place = buildings.for_type(tech.researched_at);
+            if !place.is_some_and(|def| def.researches && def.trains.contains(&unit)) {
+                return Err(format!(
+                    "techs: '{}' must be researched where {unit:?} is trained",
+                    tech.id
+                ));
+            }
+            if tree.age_of_tech(tech).era != tier {
+                return Err(format!(
+                    "techs: '{}' must need an age of era {tier}",
+                    tech.id
+                ));
+            }
+            if let Some(previous) = before {
+                if !tech.requires.iter().any(|id| id == previous) {
+                    return Err(format!("techs: '{}' must require '{previous}'", tech.id));
+                }
+            }
+            before = Some(&tech.id);
+        }
+    }
+    Ok(())
+}
+
 /// The wonders `player` holds as `entities` show them: finished, and not
 /// still assimilating after a capture. Their bonuses count.
 pub fn wonders_held(
@@ -273,6 +343,9 @@ pub struct Modifiers {
     /// Hit points a second enemy units on the player's land lose beyond the
     /// usual attrition.
     pub attrition_bonus: u32,
+    /// The tier each unit type is at, where research has raised it past the
+    /// first ([`Modifiers::tier`]).
+    pub unit_tiers: BTreeMap<UnitType, u8>,
 }
 
 impl Modifiers {
@@ -351,6 +424,11 @@ impl Modifiers {
         shared::BORDER_RADIUS + self.border_bonus as f32
     }
 
+    /// The tier a unit type is at (1 until researched further).
+    pub fn tier(&self, unit: UnitType) -> u8 {
+        self.unit_tiers.get(&unit).copied().unwrap_or(1)
+    }
+
     /// The extra boost from a city building that boosts `resource`.
     pub fn boost_bonus(&self, resource: ResourceType) -> u32 {
         self.boost_bonus.get(&resource).copied().unwrap_or(0)
@@ -389,6 +467,10 @@ impl Modifiers {
                 self.tribute.set(*resource, more);
             }
             TechEffect::AttritionBonus { per_second } => self.attrition_bonus += per_second,
+            TechEffect::UnitUpgrade { unit, tier } => {
+                let at = self.unit_tiers.entry(*unit).or_insert(1);
+                *at = (*at).max(*tier);
+            }
             // The building's own doing (`production_system`).
             TechEffect::FreeUnit { .. } => {}
             // Raises the cap once, when researched (`production_system`).
@@ -664,6 +746,38 @@ mod tests {
             tree.advance_needs("classical_age", medieval, &done(&["masonry", "tools"])),
             None
         );
+    }
+
+    #[test]
+    fn every_tier_past_the_first_has_one_upgrade_where_the_unit_is_trained() {
+        let data = GameData::embedded();
+        for unit in UnitType::MILITARY.iter().chain(&[UnitType::Scout]) {
+            assert_eq!(data.unit_defs.tiers(*unit), 4, "{unit:?}");
+        }
+        for unit in [UnitType::Citizen, UnitType::Scholar, UnitType::FishingBoat] {
+            assert_eq!(data.unit_defs.tiers(unit), 1, "{unit:?}");
+        }
+        let mods = Modifiers::from_techs(
+            &["infantry_2".to_owned(), "infantry_3".to_owned()],
+            &data.tech_tree,
+        );
+        assert_eq!(mods.tier(UnitType::Infantry), 3);
+        assert_eq!(mods.tier(UnitType::Archer), 1);
+        // Two upgrades to one tier, and none to the next: refused.
+        let doubled = TECHS_ROE.replacen(
+            "UnitUpgrade(unit: Infantry, tier: 3)",
+            "UnitUpgrade(unit: Infantry, tier: 2)",
+            1,
+        );
+        assert!(GameData::load(&doubled, UNITS_ROE, BUILDINGS_ROE).is_err());
+        // Researched somewhere that doesn't train it: refused.
+        let elsewhere = TECHS_ROE.replacen(
+            "researched_at: Barracks,\n            line: Some(\"infantry\")",
+            "researched_at: Stable,\n            line: Some(\"infantry\")",
+            1,
+        );
+        assert_ne!(elsewhere, TECHS_ROE);
+        assert!(GameData::load(&elsewhere, UNITS_ROE, BUILDINGS_ROE).is_err());
     }
 
     #[test]

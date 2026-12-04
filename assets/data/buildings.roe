@@ -118,6 +118,8 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Infantry, Archer, Scout],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             armor: 2,
         ),
         (
@@ -195,6 +197,8 @@ BuildingDefs(
             footprint: 3,
             sight: 8.0,
             trains: [FishingBoat, Warship],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             placement: Coast,
             storage: (gold: 200),
         ),
@@ -227,6 +231,8 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Cavalry, MountedArcher],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             armor: 2,
         ),
         (
@@ -241,6 +247,8 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Catapult, Trebuchet],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             armor: 2,
         ),
         // Wonders. Classical ones take 2.5 minutes with a full crew of 10,

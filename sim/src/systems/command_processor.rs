@@ -481,13 +481,14 @@ pub fn process_commands(
                 unit_type,
             } => {
                 let inside_now = inside.iter().filter(|i| i.0 == building).count() as u32;
+                let tier = modifiers.get(player).tier(unit_type);
                 queue_unit(
                     &mut sim_world,
                     &game_data,
                     &mut buildings,
                     building,
                     player,
-                    unit_type,
+                    (unit_type, tier),
                     inside_now,
                 )
             }
@@ -730,10 +731,11 @@ fn queue_unit(
     buildings: &mut Buildings,
     building_id: EntityId,
     player: PlayerId,
-    unit_type: UnitType,
+    (unit_type, tier): (UnitType, u8),
     inside_now: u32,
 ) {
-    let Some(def) = game_data.unit_defs.for_type(unit_type) else {
+    // At the player's tier: its price and training time.
+    let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
         return;
     };
 

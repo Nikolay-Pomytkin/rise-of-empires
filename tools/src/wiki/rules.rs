@@ -94,7 +94,7 @@ fn blurb(file: &str) -> &'static str {
         "maps.html" => "Islands, East–West, North–South, climates and starts",
         "units.html" => "Every unit's cost and stats, and who beats whom",
         "buildings.html" => "Every building, what it does and where it goes, and the wonders",
-        "technologies.html" => "The three ages and every research line",
+        "technologies.html" => "The eight ages, every research line and the unit upgrades",
         "empires.html" => "Six empires, their leaders and their cities",
         "opponents.html" => "Computer opponents and multiplayer",
         "controls.html" => "Mouse, hotkeys and the interface",
@@ -140,7 +140,11 @@ fn main_page(data: &Data) -> Page {
             start.peaks
         ),
         "Five resources: food, wood, stone, gold and knowledge. None of them runs out.".to_owned(),
-        format!("Three ages: {}.", age_names.join(", ")),
+        format!(
+            "{} ages, from the first to the last: {}.",
+            age_names.len(),
+            age_names.join(", ")
+        ),
         {
             let wonders = BuildingType::ALL
                 .into_iter()
@@ -181,7 +185,8 @@ fn main_page(data: &Data) -> Page {
             unit_of(data, UnitType::Scout)
         ),
         format!(
-            "Advance to the {} for a higher population cap and the next research.",
+            "Research two things at the {}, then advance to the {} for a higher population cap, more storage and the next research.",
+            name_of(data, BuildingType::Library),
             esc(ages.get(1).map_or("next age", |age| age.name.as_str()))
         ),
         "Found more cities to claim land, then go and take theirs.".to_owned(),
@@ -324,7 +329,7 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"storage\">Storage</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Each town center stores {}. Granaries, lumber mills, smelters, dockyards and universities add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research adds to every resource. Income past the limit is lost; refunds are paid in full.</p>",
+        "<p>Each town center stores {}. Granaries, lumber mills, smelters, dockyards and universities add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
         cost(&town_center.storage)
     );
 
@@ -338,7 +343,7 @@ fn economy(data: &Data) -> Page {
             age.population_cap
         );
     }
-    body.push_str("</tbody></table></div>\n<p><a href=\"technologies.html#military\">Military</a> research raises it further. Every unit takes one place.</p>\n");
+    body.push_str("</tbody></table></div>\n<p><a href=\"technologies.html#military\">Military</a> research raises it further. Most units take one place; a warship takes two, and siege engines three or four.</p>\n");
 
     body.push_str("<h2 id=\"roads\">Roads</h2>\n");
     let _ = writeln!(

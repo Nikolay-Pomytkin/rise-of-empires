@@ -10,6 +10,7 @@ mod naval;
 mod roads;
 mod runtime_flow;
 mod scout;
+mod tiers;
 mod wonders;
 
 use crate::*;

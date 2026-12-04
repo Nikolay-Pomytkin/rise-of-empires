@@ -9,7 +9,9 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
-use shared::{CitizenActivity, EntitySnapshot, EntityType, QueueKind, ResourceType, UnitType};
+use shared::{
+    CitizenActivity, EntitySnapshot, EntityType, PlayerId, QueueKind, ResourceType, UnitType,
+};
 
 use super::theme::{self, palette};
 use crate::input::SelectionState;
@@ -96,6 +98,18 @@ pub fn ui_selection_panel(
             })
             .unwrap_or_else(|| id.to_owned())
     };
+    // A unit by its owner's tier ("Pikeman"), a building by its name.
+    let thing_name = |kind: EntityType, owner: Option<PlayerId>| -> String {
+        session
+            .info
+            .as_ref()
+            .and_then(|info| info.name_of(kind, owner))
+            .unwrap_or_else(|| kind_label(kind).to_owned())
+    };
+    let names = Names {
+        tech: &tech_name,
+        thing: &thing_name,
+    };
 
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -110,7 +124,7 @@ pub fn ui_selection_panel(
                 one,
                 portraits[0],
                 width,
-                &tech_name,
+                &names,
                 Lines {
                     city: city.as_deref(),
                     city_name: city_name.as_deref(),
@@ -120,7 +134,7 @@ pub fn ui_selection_panel(
                 },
             ),
             many => {
-                if let Some(index) = grid(ui, many, &portraits, width) {
+                if let Some(index) = grid(ui, many, &portraits, width, &names) {
                     selection.select(vec![many[index].id]);
                 }
             }
@@ -154,6 +168,14 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
     }
 }
 
+/// Display names for what is selected.
+struct Names<'a> {
+    /// Research, by id: "Classical Age", "Militia Drill".
+    tech: &'a dyn Fn(&str) -> String,
+    /// A unit, by its owner's tier, or a building.
+    thing: &'a dyn Fn(EntityType, Option<PlayerId>) -> String,
+}
+
 /// Lines under a single selection's name, where they apply.
 struct Lines<'a> {
     /// A town center's city: its farms and improvements.
@@ -174,20 +196,20 @@ fn single(
     entity: &EntitySnapshot,
     portrait: Option<theme::Portrait>,
     width: f32,
-    tech_name: &dyn Fn(&str) -> String,
+    names: &Names,
     lines: Lines,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
-    paint_portrait(ui.painter(), frame, entity, portrait, true);
+    let kind = (names.thing)(entity.entity_type, entity.owner);
+    paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
 
     let painter = ui.painter();
     let left = frame.right() + 14.0;
     let text_width = rect.right() - left;
-    let kind = kind_label(entity.entity_type);
     let galley = theme::display_galley(
         ui,
-        lines.city_name.unwrap_or(kind),
+        lines.city_name.unwrap_or(&kind),
         16.0,
         1.0,
         palette::GOLD_BRIGHT,
@@ -233,7 +255,7 @@ fn single(
         );
         y += 18.0;
     }
-    if let Some(status) = status_line(entity, tech_name) {
+    if let Some(status) = status_line(entity, names) {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -260,13 +282,13 @@ fn single(
     }
 }
 
-/// "Attack 6 · Armour 1 · Range 5" for a unit that fights; a building's
-/// armour.
+/// "Attack 6 · Armour 1 · Range 5" for a unit that fights (at its tier);
+/// a building's armour.
 fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
     let info = session.info.as_ref()?;
     match entity.entity_type {
         EntityType::Unit(unit) => {
-            let def = info.unit_def(unit)?;
+            let def = info.unit_def_of(entity.owner, unit)?;
             if !def.fights() {
                 return None;
             }
@@ -358,6 +380,7 @@ fn grid(
     entities: &[EntitySnapshot],
     portraits: &[Option<theme::Portrait>],
     width: f32,
+    names: &Names,
 ) -> Option<usize> {
     title(
         ui,
@@ -386,17 +409,14 @@ fn grid(
         let (row, col) = (index / columns, index % columns);
         let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
         let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
+        let kind = (names.thing)(entity.entity_type, entity.owner);
         let response = ui
             .interact(
                 rect,
                 ui.id().with(("portrait", entity.id.0)),
                 egui::Sense::click(),
             )
-            .on_hover_text(format!(
-                "{} #{}",
-                kind_label(entity.entity_type),
-                entity.id.0
-            ))
+            .on_hover_text(format!("{kind} #{}", entity.id.0))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         paint_portrait(
             ui.painter(),
@@ -404,6 +424,7 @@ fn grid(
             entity,
             portraits[index],
             response.hovered(),
+            &kind,
         );
         if let Some((current, max)) = entity.health {
             let bar = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 3.0), vec2(SMALL, 4.0));
@@ -445,6 +466,7 @@ fn paint_portrait(
     entity: &EntitySnapshot,
     texture: Option<theme::Portrait>,
     lit: bool,
+    kind: &str,
 ) {
     match texture {
         Some(portrait) => portrait.paint(painter, rect, Color32::WHITE),
@@ -455,7 +477,7 @@ fn paint_portrait(
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                &kind_label(entity.entity_type)[..1],
+                kind.get(..1).unwrap_or("?"),
                 FontId::proportional(rect.width() * 0.32),
                 palette::PARCHMENT,
             );
@@ -477,7 +499,7 @@ fn paint_portrait(
 }
 
 /// What the entity is doing, in a few words.
-fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> Option<String> {
+fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
     if let Some(progress) = entity.construction {
         return Some(format!("Under construction · {:.0}%", progress * 100.0));
     }
@@ -485,8 +507,11 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
         if let Some(first) = queue.items.first() {
             let more = queue.items.len() - 1;
             let doing = match &first.kind {
-                QueueKind::Unit(unit) => format!("Training {}", unit_name(*unit)),
-                QueueKind::Research(id) => format!("Researching {}", tech_name(id)),
+                QueueKind::Unit(unit) => format!(
+                    "Training {}",
+                    (names.thing)(EntityType::Unit(*unit), entity.owner)
+                ),
+                QueueKind::Research(id) => format!("Researching {}", (names.tech)(id)),
             };
             return Some(if more > 0 {
                 format!("{doing} (+{more} queued)")
@@ -554,14 +579,12 @@ fn production_progress(entity: &EntitySnapshot) -> Option<f32> {
     Some(1.0 - item.ticks_remaining as f32 / total)
 }
 
-fn unit_name(unit: UnitType) -> &'static str {
-    kind_label(EntityType::Unit(unit))
-}
-
 fn resource_name(resource: ResourceType) -> &'static str {
     resource.word()
 }
 
+/// A thing's name without the match's data: a unit's first tier's, as a
+/// stand-in (`MatchInfo::name_of` names units by their owner's tier).
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
@@ -606,9 +629,7 @@ fn kind_label(kind: EntityType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{
-        CitizenState, EntityId, PlayerId, ProductionQueueState, QueueItem, WorkplaceState,
-    };
+    use shared::{CitizenState, EntityId, ProductionQueueState, QueueItem, WorkplaceState};
 
     fn entity(kind: EntityType) -> EntitySnapshot {
         EntitySnapshot {
@@ -630,9 +651,18 @@ mod tests {
         }
     }
 
-    fn names(id: &str) -> String {
+    fn tech(id: &str) -> String {
         format!("<{id}>")
     }
+
+    fn thing(kind: EntityType, _: Option<PlayerId>) -> String {
+        kind_label(kind).to_owned()
+    }
+
+    const NAMES: Names = Names {
+        tech: &tech,
+        thing: &thing,
+    };
 
     #[test]
     fn status_describes_work_construction_and_queues() {
@@ -642,7 +672,7 @@ mod tests {
             building: Some(EntityId::new(3)),
             facing: None,
         });
-        assert_eq!(status_line(&citizen, &names).as_deref(), Some("Working"));
+        assert_eq!(status_line(&citizen, &NAMES).as_deref(), Some("Working"));
 
         let mut farm = entity(EntityType::Building(shared::BuildingType::Farm));
         farm.workplace = Some(WorkplaceState {
@@ -653,12 +683,12 @@ mod tests {
             nodes: vec![],
         });
         assert_eq!(
-            status_line(&farm, &names).as_deref(),
+            status_line(&farm, &NAMES).as_deref(),
             Some("1 of 2 workers · food")
         );
         farm.workplace.as_mut().unwrap().city_boost = 25;
         assert_eq!(
-            status_line(&farm, &names).as_deref(),
+            status_line(&farm, &NAMES).as_deref(),
             Some("1 of 2 workers · food · +25%")
         );
 
@@ -671,12 +701,12 @@ mod tests {
             nodes: vec![],
         });
         assert_eq!(
-            status_line(&university, &names).as_deref(),
+            status_line(&university, &NAMES).as_deref(),
             Some("2 of 6 scholars · knowledge")
         );
         farm.construction = Some(0.25);
         assert_eq!(
-            status_line(&farm, &names).as_deref(),
+            status_line(&farm, &NAMES).as_deref(),
             Some("Under construction · 25%")
         );
         assert_eq!(production_progress(&farm), Some(0.25));
@@ -698,7 +728,7 @@ mod tests {
             ],
         });
         assert_eq!(
-            status_line(&library, &names).as_deref(),
+            status_line(&library, &NAMES).as_deref(),
             Some("Researching <irrigation> (+1 queued)")
         );
         assert_eq!(production_progress(&library), Some(0.75));

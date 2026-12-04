@@ -110,6 +110,9 @@ enum Card {
         units: Vec<UnitType>,
         /// What the building does with them, under the tiles.
         note: String,
+        /// Its units' upgrades are researched here (a barracks): shown under
+        /// the tiles, as a research table.
+        upgrades: Option<BuildingType>,
     },
     Research {
         building: EntityId,
@@ -380,6 +383,7 @@ pub fn ui_command_card(
                 building,
                 units,
                 note,
+                upgrades,
             } => {
                 heading(ui, "Train", width);
                 let trainer = snapshot.entities.iter().find(|e| e.id == *building);
@@ -401,7 +405,8 @@ pub fn ui_command_card(
                 let tiles: Vec<(UnitType, Tile)> = units
                     .iter()
                     .filter_map(|&unit| {
-                        let def = session.info.as_ref()?.unit_def(unit)?;
+                        // At the tier the player has it: its name and price.
+                        let def = session.info.as_ref()?.unit_def_of(Some(me), unit)?;
                         // The price of the next one: some units grow dearer
                         // with every one ordered.
                         let cost = def.cost_for(player.ordered(unit));
@@ -490,6 +495,18 @@ pub fn ui_command_card(
                 }
                 ui.add_space(6.0);
                 note_line(ui, note);
+                if let Some(here) = upgrades {
+                    ui.add_space(6.0);
+                    heading(ui, "Upgrades", width);
+                    let queue_full = queue.items.len() >= QUEUE_SIZE;
+                    let rows = research_rows(&session, &snapshot, &player, *here, queue_full);
+                    if let Some(id) = research_grid(ui, &rows, width) {
+                        order = Some(GameCommand::ResearchTech {
+                            building: *building,
+                            tech_id: TechId::new(id),
+                        });
+                    }
+                }
             }
             Card::Research {
                 building,
@@ -754,6 +771,30 @@ fn choose_card(
             lines: vec![format!("{:.0}% built.", progress * 100.0), help],
         };
     }
+    if !def.trains.is_empty() {
+        let note = match (def.work, one.workplace.as_ref()) {
+            // Units that work inside (scholars at a university).
+            (Some(work), Some(place)) if work.workers != UnitType::Citizen => format!(
+                "{} of {} scholars inside · {} {} a minute.",
+                place.workers,
+                place.slots,
+                place.workers * work.per_minute,
+                resource_word(work.resource)
+            ),
+            _ if building == BuildingType::Dockyard => {
+                "Right click the water to set a rally point.".to_owned()
+            }
+            _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
+        };
+        return Card::Train {
+            building: one.id,
+            units: def.trains.clone(),
+            note,
+            // A building that trains and researches (a barracks) researches
+            // its units' upgrades.
+            upgrades: def.researches.then_some(building),
+        };
+    }
     if def.researches {
         let researched = one
             .owner
@@ -782,27 +823,6 @@ fn choose_card(
             building: one.id,
             building_type: building,
             notes,
-        };
-    }
-    if !def.trains.is_empty() {
-        let note = match (def.work, one.workplace.as_ref()) {
-            // Units that work inside (scholars at a university).
-            (Some(work), Some(place)) if work.workers != UnitType::Citizen => format!(
-                "{} of {} scholars inside · {} {} a minute.",
-                place.workers,
-                place.slots,
-                place.workers * work.per_minute,
-                resource_word(work.resource)
-            ),
-            _ if building == BuildingType::Dockyard => {
-                "Right click the water to set a rally point.".to_owned()
-            }
-            _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
-        };
-        return Card::Train {
-            building: one.id,
-            units: def.trains.clone(),
-            note,
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
@@ -1144,8 +1164,17 @@ fn research_rows(
         cell(&tech.id, &tech.name, &about, done, locked)
     };
     for line in lines {
+        // A unit line goes by its first tier's name ("Hoplite").
+        let unit_line = here
+            .iter()
+            .filter(|t| t.line.as_deref() == Some(line))
+            .flat_map(|t| &t.effects)
+            .find_map(|effect| match effect {
+                shared::Effect::UnitUpgrade { unit, .. } => info.unit_def(*unit),
+                _ => None,
+            });
         rows.push(ResearchRow {
-            label: line_label(line),
+            label: unit_line.map_or_else(|| line_label(line), |def| def.name.clone()),
             cells: here
                 .iter()
                 .filter(|t| t.line.as_deref() == Some(line))

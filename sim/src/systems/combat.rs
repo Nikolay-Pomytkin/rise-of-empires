@@ -62,6 +62,8 @@ struct Mark {
     /// From its centre to its edge, in tiles.
     radius: f32,
     kind: MarkKind,
+    /// Taken off every blow it suffers: its tier's, for a unit.
+    armor: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,11 +245,22 @@ pub fn combat_system(
             // A finished wonder can't be attacked.
             .filter(|(.., (wonder, site))| !wonder || *site)
             .filter_map(|(entity, sim, owner, pos, unit, building, _)| {
-                let (kind, radius) = match (unit, building) {
-                    (Some(unit), _) => (MarkKind::Unit(unit.unit_type), UNIT_RADIUS),
+                let (kind, radius, armor) = match (unit, building) {
+                    (Some(unit), _) => (
+                        MarkKind::Unit(unit.unit_type),
+                        UNIT_RADIUS,
+                        game_data
+                            .unit_defs
+                            .for_tier(unit.unit_type, unit.tier)
+                            .map_or(0, |d| d.armor),
+                    ),
                     (None, Some(b)) => (
                         MarkKind::Building(b.building_type),
                         b.footprint as f32 / 2.0,
+                        game_data
+                            .building_defs
+                            .for_type(b.building_type)
+                            .map_or(0, |d| d.armor),
                     ),
                     (None, None) => return None,
                 };
@@ -259,14 +272,11 @@ pub fn combat_system(
                     z: pos.z,
                     radius,
                     kind,
+                    armor,
                 })
             })
             .collect(),
     );
-    let armor_of = |kind: MarkKind| match kind {
-        MarkKind::Unit(unit) => game_data.unit_defs.for_type(unit).map_or(0, |d| d.armor),
-        MarkKind::Building(b) => game_data.building_defs.for_type(b).map_or(0, |d| d.armor),
-    };
     let mut attack_bonus: BTreeMap<PlayerId, i32> = BTreeMap::new();
 
     let mut order: Vec<(EntityId, Entity)> = fighters
@@ -295,7 +305,7 @@ pub fn combat_system(
             continue;
         };
         stats.tick_cooldown();
-        let Some(def) = game_data.unit_defs.for_type(unit.unit_type) else {
+        let Some(def) = game_data.unit_defs.for_tier(unit.unit_type, unit.tier) else {
             continue;
         };
         if !def.fights() {
@@ -413,7 +423,7 @@ pub fn combat_system(
                             .or_insert_with(|| modifiers.get(me).unit_attack_bonus);
                         hits.push(Hit {
                             victim: index,
-                            damage: blow(def, mark.kind, armor_of(mark.kind), bonus),
+                            damage: blow(def, mark.kind, mark.armor, bonus),
                             by_player: me,
                             by_unit: id,
                         });

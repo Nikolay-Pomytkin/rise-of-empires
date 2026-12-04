@@ -57,6 +57,15 @@ pub struct MatchInfo {
     road_print: Option<RoadFingerprint>,
     /// How the match is won.
     victory: shared::VictoryCondition,
+    /// Each player's era and unit tiers, as of the last snapshot.
+    looks: BTreeMap<PlayerId, Looks>,
+}
+
+/// What a player's units are: the tier research has brought each unit type
+/// to.
+#[derive(Debug, Clone, Default)]
+struct Looks {
+    tiers: BTreeMap<UnitType, u8>,
 }
 
 impl MatchInfo {
@@ -78,6 +87,7 @@ impl MatchInfo {
             map,
             data: sim::GameData::embedded(),
             victory: setup.victory,
+            looks: BTreeMap::new(),
         }
     }
 
@@ -96,9 +106,39 @@ impl MatchInfo {
         self.data.building_defs.for_type(building)
     }
 
-    /// The definition for a unit type (stats from `units.roe`).
+    /// The definition for a unit type (stats from `units.roe`): its first
+    /// tier, which has everything every tier shares (population, domain,
+    /// range class). For a unit's own numbers and name, [`Self::unit_def_of`].
     pub fn unit_def(&self, unit: UnitType) -> Option<&sim::UnitDef> {
         self.data.unit_defs.for_type(unit)
+    }
+
+    /// A unit type as `owner` has it: at the tier their research has
+    /// brought it to, as of the last snapshot.
+    pub fn unit_def_of(&self, owner: Option<PlayerId>, unit: UnitType) -> Option<&sim::UnitDef> {
+        self.data
+            .unit_defs
+            .for_tier(unit, self.tier_of(owner, unit))
+    }
+
+    /// The tier `owner` has `unit` at (1 for nobody's).
+    pub fn tier_of(&self, owner: Option<PlayerId>, unit: UnitType) -> u8 {
+        owner
+            .and_then(|owner| self.looks.get(&owner))
+            .and_then(|looks| looks.tiers.get(&unit).copied())
+            .unwrap_or(1)
+    }
+
+    /// What a unit or building of `owner`'s is called: a unit by its tier
+    /// ("Pikeman"), a building by its definition. `None` for resources.
+    pub fn name_of(&self, kind: EntityType, owner: Option<PlayerId>) -> Option<String> {
+        match kind {
+            EntityType::Unit(unit) => self.unit_def_of(owner, unit).map(|def| def.name.clone()),
+            EntityType::Building(building) => {
+                self.building_def(building).map(|def| def.name.clone())
+            }
+            EntityType::ResourceNode(_) => None,
+        }
     }
 
     /// Ages and technologies (from `techs.roe`).
@@ -172,15 +212,33 @@ impl MatchInfo {
     /// center claims land, as far as its owner's research reaches, as in
     /// the sim's `territory_system`.
     fn observe(&mut self, snapshot: &WorldSnapshot) {
+        // Every player's modifiers, once: their borders and tiers.
+        let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
+            .players
+            .iter()
+            .map(|player| {
+                (
+                    player.id,
+                    sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data),
+                )
+            })
+            .collect();
+        self.looks = snapshot
+            .players
+            .iter()
+            .map(|player| {
+                let looks = Looks {
+                    tiers: mods
+                        .get(&player.id)
+                        .map(|mods| mods.unit_tiers.clone())
+                        .unwrap_or_default(),
+                };
+                (player.id, looks)
+            })
+            .collect();
         let radius = |owner: PlayerId| {
-            snapshot
-                .players
-                .iter()
-                .find(|player| player.id == owner)
-                .map_or(shared::BORDER_RADIUS, |player| {
-                    sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data)
-                        .border_radius()
-                })
+            mods.get(&owner)
+                .map_or(shared::BORDER_RADIUS, sim::Modifiers::border_radius)
         };
         let mut claims: Vec<Claim> = snapshot
             .entities

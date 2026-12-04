@@ -1261,7 +1261,8 @@ impl<'a> Turn<'a> {
         if self.count_units(unit_type) >= target {
             return false;
         }
-        let Some(def) = self.rules.data.unit_defs.for_type(unit_type) else {
+        let tier = self.modifiers().tier(unit_type);
+        let Some(def) = self.rules.data.unit_defs.for_tier(unit_type, tier) else {
             return false;
         };
         let cost = def.cost_for(self.state.ordered(unit_type));
@@ -1521,6 +1522,10 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
+        // Its soldiers, a tier up, as each era opens their upgrades.
+        if self.upgrade_its_soldiers() {
+            return true;
+        }
         if let Some(next) = next {
             if self.research_done_for(next) && self.can_come_by(&next.cost) {
                 return self.age_up(next);
@@ -1529,6 +1534,46 @@ impl<'a> Turn<'a> {
 
         self.wonders_held_or_building() < self.profile.wonders
             && self.build_a_wonder() == Progress::Ordered
+    }
+
+    /// Research the cheapest upgrade it may for a line it fields, at a
+    /// finished building that trains that line and isn't researching, if it
+    /// can be paid for now.
+    fn upgrade_its_soldiers(&mut self) -> bool {
+        let tree = &self.rules.data.tech_tree;
+        let current = self.state.current_age.0.as_str();
+        let researched = &self.state.researched_techs;
+        let discount = self.modifiers().research_discount();
+        let mut choices: Vec<(u32, BuildingType, &str, ResourceBundle)> = Vec::new();
+        for place in self
+            .own_buildings()
+            .filter(|b| !b.under_construction && !b.assimilating && !b.queue_full)
+            .filter(|b| {
+                !b.queue
+                    .iter()
+                    .any(|(kind, _)| matches!(kind, QueueKind::Research(_)))
+            })
+        {
+            for tech in tree.offered_at(place.building_type, researched) {
+                let fielded = tech.effects.iter().any(|effect| match effect {
+                    TechEffect::UnitUpgrade { unit, .. } => self.count_units(*unit) > 0,
+                    _ => false,
+                });
+                if !fielded || !tree.can_research(&tech.id, current, researched) {
+                    continue;
+                }
+                if let Some((cost, _)) = tree.research_price(&tech.id, discount) {
+                    if self.can_come_by(&cost) {
+                        choices.push((cost.total(), place.building_type, tech.id.as_str(), cost));
+                    }
+                }
+            }
+        }
+        choices.sort_by_key(|(total, ..)| *total);
+        let Some(&(_, place, id, cost)) = choices.first() else {
+            return false;
+        };
+        self.budget.can_afford(&cost) && self.research_at(place, id)
     }
 
     /// The age after its own, if its profile goes that far.
@@ -3007,6 +3052,27 @@ mod tests {
     }
 
     #[test]
+    fn in_a_new_era_it_upgrades_the_soldiers_it_fields() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        // A profile that goes no further up the ages, with its wonder up.
+        let profile = AiProfile {
+            last_age: 3,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        in_age(&mut table, "medieval_age");
+        table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+        table.building(BuildingType::University, (6.0, 6.0), false);
+        for _ in 0..SCHOLARS {
+            table.unit(UnitType::Scholar, None);
+        }
+        table.state.population_cap = table.state.population;
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        // Its army is infantry: their upgrade, not the archers'.
+        assert_eq!(researches(&commands), vec!["infantry_2".to_owned()]);
+    }
+
+    #[test]
     fn medium_builds_one_wonder_and_hard_two() {
         let next_wonder = |difficulty| {
             let mut table = advancing(difficulty);
@@ -3017,6 +3083,17 @@ mod tests {
             }
             table.state.population_cap = table.state.population;
             in_age(&mut table, "medieval_age");
+            // Its soldiers already a tier up.
+            table.state.researched_techs.extend(
+                [
+                    "infantry_2",
+                    "archer_2",
+                    "scout_2",
+                    "cavalry_2",
+                    "mounted_archer_2",
+                ]
+                .map(String::from),
+            );
             table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
             // (One that founds no more cities and goes no further up the
             // ages, so it gets this far.)

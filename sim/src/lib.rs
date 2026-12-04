@@ -123,7 +123,9 @@ impl bevy_app::Plugin for SimPlugin {
                     (systems::citizen_system, systems::fishing_system),
                     systems::construction_system,
                     systems::work_system,
-                    systems::production_system,
+                    // Training and research, then every unit at its
+                    // owner's tier.
+                    (systems::production_system, systems::promotion_system).chain(),
                     systems::rally_system,
                     systems::find_work_system,
                     // What everyone sees from where they now stand, then
