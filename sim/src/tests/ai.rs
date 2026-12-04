@@ -145,19 +145,10 @@ fn opponents_build_an_economy_and_an_army() {
             );
         }
         for entity in snapshot.entities.iter().filter(|e| e.owner == Some(id)) {
-            // Everything laid has been finished, and every citizen has work
-            // (one that has just finished building may still be walking to
-            // it).
-            assert_eq!(entity.construction, None, "{who}: {:?}", entity.entity_type);
+            // Every citizen has work: at a workplace, or building (by now
+            // it may be raising a library to go up the ages).
             if let Some(citizen) = &entity.citizen {
-                assert!(
-                    matches!(
-                        citizen.activity,
-                        CitizenActivity::Working | CitizenActivity::ToWork
-                    ),
-                    "{who}: {:?}",
-                    citizen.activity
-                );
+                assert_ne!(citizen.activity, CitizenActivity::Idle, "{who}");
             }
         }
         let state = player(&snapshot, id);
@@ -531,9 +522,9 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
         ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
-    // Half an hour at most: it reaches the Classical Age and lays the wonder
-    // it can gather for (on open land, with no sea, one with neither gold
-    // nor knowledge in its price).
+    // Half an hour at most: it goes up the ages and lays a wonder it can
+    // gather for (on open land, with no sea, one with no gold in its
+    // price).
     let data = crate::data::GameData::embedded();
     for _ in 0..30 {
         let snapshot = run(&mut runtime, 1200);
@@ -546,11 +537,12 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
         });
         if let Some(found) = wonder {
             let owner = found.owner.expect("an owner");
-            assert_eq!(player(&snapshot, owner).current_age.0, "classical_age");
-            assert_eq!(
-                found.entity_type,
-                EntityType::Building(BuildingType::HangingGardens)
-            );
+            let age = &player(&snapshot, owner).current_age.0;
+            assert_ne!(age, data.tech_tree.first_age().id.as_str());
+            let EntityType::Building(kind) = found.entity_type else {
+                unreachable!("a wonder is a building");
+            };
+            assert_eq!(data.building_defs.for_type(kind).unwrap().cost.gold, 0);
             return;
         }
     }

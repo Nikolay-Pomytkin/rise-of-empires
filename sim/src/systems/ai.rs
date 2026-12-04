@@ -366,6 +366,8 @@ const CITIZENS_PER_AGE: u32 = 3;
 const FISHING_BOATS: u32 = 3;
 /// Scholars it keeps in its university, for knowledge.
 const SCHOLARS: u32 = 3;
+/// The most scholars it keeps: one university's places.
+const MOST_SCHOLARS: u32 = 6;
 /// A wonder's crew: a third of its citizens, within these bounds (the most
 /// is the data's `max_builders`, past which more add nothing).
 const WONDER_CREW: (u32, u32) = (2, 10);
@@ -1365,7 +1367,9 @@ impl<'a> Turn<'a> {
     /// Returns whether anything was ordered.
     fn spend(&mut self) -> bool {
         let citizens = self.profile.citizens;
-        if self.train(UnitType::Citizen, citizens) {
+        // A profile that goes up the ages grows its workforce with them,
+        // while it has room (only its own number holds the rest back).
+        if self.train(UnitType::Citizen, citizens + self.citizens_for_the_age()) {
             return true;
         }
         let has_barracks = self
@@ -1443,9 +1447,15 @@ impl<'a> Turn<'a> {
                 Progress::Underway | Progress::OutOfReach => {}
             }
         }
-        // In peace, with its army ready and its cities seen to, the ages.
-        if army >= soldiers && self.climb() {
-            return true;
+        // In peace, with its army ready and its cities seen to, the ages:
+        // what the next one needs comes before anything more for its
+        // cities, saved up for if need be.
+        if army >= soldiers {
+            match self.climb_or_save() {
+                Progress::Ordered => return true,
+                Progress::Saving => return false,
+                Progress::Underway | Progress::OutOfReach => {}
+            }
         }
         // With its army ready, no city to found, and every rival over the
         // sea, a dockyard, so the army can sail.
@@ -1489,14 +1499,7 @@ impl<'a> Turn<'a> {
     fn advance(&mut self) -> bool {
         self.staff_wonders();
         self.go_fishing();
-        let order = self
-            .rules
-            .data
-            .tech_tree
-            .get_age(&self.state.current_age.0)
-            .map_or(1, |age| age.order);
-        let citizens =
-            self.profile.citizens + ADVANCING_CITIZENS + CITIZENS_PER_AGE * order.saturating_sub(1);
+        let citizens = self.profile.citizens + ADVANCING_CITIZENS + self.citizens_for_the_age();
         if self.train(UnitType::Citizen, citizens) {
             return true;
         }
@@ -1615,6 +1618,62 @@ impl<'a> Turn<'a> {
         self.budget.can_afford(&cost) && self.research_at(place, id)
     }
 
+    /// The order of its age (1 for the first).
+    fn age_order(&self) -> u32 {
+        self.rules
+            .data
+            .tech_tree
+            .get_age(&self.state.current_age.0)
+            .map_or(1, |age| age.order)
+    }
+
+    /// Citizens it trains beyond its profile's for the ages it has
+    /// advanced (none for a profile that stays in the first).
+    fn citizens_for_the_age(&self) -> u32 {
+        if self.profile.last_age <= 1 {
+            return 0;
+        }
+        CITIZENS_PER_AGE * self.age_order().saturating_sub(1)
+    }
+
+    /// Knowledge for the ages to come, once past the first: the research
+    /// that unlocks a university, then a university and scholars, more of
+    /// them each age.
+    fn keep_scholars(&mut self) -> Progress {
+        if self.age_order() <= 1 {
+            return Progress::OutOfReach;
+        }
+        let has_any = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::University);
+        if !has_any {
+            return match self.unlock(BuildingType::University) {
+                Progress::OutOfReach => {
+                    let Some(capital) = self.towns().next() else {
+                        return Progress::OutOfReach;
+                    };
+                    let affordable = self
+                        .def(BuildingType::University)
+                        .is_some_and(|def| self.budget.can_afford(&def.cost));
+                    if !affordable {
+                        Progress::Saving
+                    } else if self.construct_in(BuildingType::University, Some(capital)) {
+                        Progress::Ordered
+                    } else {
+                        Progress::OutOfReach
+                    }
+                }
+                progress => progress,
+            };
+        }
+        let wanted = (SCHOLARS + self.age_order()).min(MOST_SCHOLARS);
+        if self.train(UnitType::Scholar, wanted) {
+            Progress::Ordered
+        } else {
+            Progress::Underway
+        }
+    }
+
     /// The age after its own, if its profile goes that far.
     fn next_age(&self) -> Option<&'a AgeDef> {
         let tree = &self.rules.data.tech_tree;
@@ -1655,19 +1714,35 @@ impl<'a> Turn<'a> {
             return Progress::Underway;
         }
         let discount = self.modifiers().research_discount();
-        let mut choices: Vec<(u32, &str, ResourceBundle)> = tree
+        // What it unlocks first: a university (knowledge, which later ages
+        // cost), then any building, then the rest.
+        let data = self.rules.data;
+        let rank = |id: &str| {
+            let unlocks = data.unlocked_by(id);
+            if unlocks
+                .iter()
+                .any(|def| def.building_type == BuildingType::University)
+            {
+                0
+            } else if unlocks.is_empty() {
+                2
+            } else {
+                1
+            }
+        };
+        let mut choices: Vec<((u32, u32), &str, ResourceBundle)> = tree
             .offered_at(BuildingType::Library, researched)
             .into_iter()
             .filter(|tech| tree.age_of_tech(tech).id == current)
             .filter(|tech| tree.can_research(&tech.id, current, researched))
             .filter_map(|tech| {
                 let (cost, _) = tree.research_price(&tech.id, discount)?;
-                Some((cost.total(), tech.id.as_str(), cost))
+                Some(((rank(&tech.id), cost.total()), tech.id.as_str(), cost))
             })
             .filter(|(_, _, cost)| self.can_come_by(cost))
             .collect();
         // Cheapest first; the sort is stable, so ties keep the data's order.
-        choices.sort_by_key(|(total, ..)| *total);
+        choices.sort_by_key(|(key, ..)| *key);
         let Some(&(_, id, cost)) = choices.first() else {
             return Progress::OutOfReach;
         };
@@ -1719,7 +1794,54 @@ impl<'a> Turn<'a> {
         if !self.has_a_finished(BuildingType::Library) {
             return false;
         }
-        self.research_for_the_advance(next) == Progress::Ordered || self.advance_now()
+        if self.research_for_the_advance(next) == Progress::Ordered {
+            return true;
+        }
+        // Knowledge, which every age after the second costs.
+        if self.keep_scholars() == Progress::Ordered {
+            return true;
+        }
+        self.advance_now()
+    }
+
+    /// [`Self::climb`], or, if it ordered nothing, whether to save up for
+    /// what the next age needs: its Library research, or the advance
+    /// itself once that research is done and its price is one it can
+    /// gather.
+    fn climb_or_save(&mut self) -> Progress {
+        if self.climb() {
+            return Progress::Ordered;
+        }
+        let Some(next) = self.next_age() else {
+            return Progress::OutOfReach;
+        };
+        if !self.has_a_finished(BuildingType::Library) {
+            return Progress::OutOfReach;
+        }
+        if !self.research_done_for(next) {
+            // The research it can gather for, waiting for the resources.
+            return match self.research_for_the_advance(next) {
+                Progress::Saving => Progress::Saving,
+                _ => Progress::OutOfReach,
+            };
+        }
+        let discount = self.modifiers().research_discount();
+        let price = self
+            .rules
+            .data
+            .tech_tree
+            .research_price(&next.id, discount)
+            .map(|(cost, _)| cost);
+        let storage = self.state.storage;
+        let fits = |cost: &ResourceBundle| {
+            ResourceType::ALL
+                .iter()
+                .all(|&r| cost.get(r) <= storage.get(r))
+        };
+        match price {
+            Some(cost) if fits(&cost) && self.can_come_by(&cost) => Progress::Saving,
+            _ => Progress::OutOfReach,
+        }
     }
 
     /// Advance now, if its profile goes on, the research for it is done, and
@@ -2051,6 +2173,11 @@ impl<'a> Turn<'a> {
         let Some((cost, _)) = tree.research_price(&tech.id, discount) else {
             return Progress::OutOfReach;
         };
+        // Saving up for what it has no way to gather (knowledge with no
+        // scholars) would hold everything else back for ever.
+        if !self.can_come_by(&cost) {
+            return Progress::OutOfReach;
+        }
         if !self.budget.subtract(&cost) {
             return Progress::Saving;
         }
@@ -2957,13 +3084,14 @@ mod tests {
         assert!(researches(&commands).is_empty());
 
         // Then the Library research the advance needs: it has Commerce I,
-        // and the cheapest of the rest is Military I.
+        // and of the rest it takes Scribes first, which unlocks a university
+        // (knowledge, which the ages after next cost).
         table.view.buildings.last_mut().unwrap().under_construction = false;
         let commands = table.decide(AiDifficulty::Medium);
-        assert_eq!(researches(&commands), vec!["military_1".to_owned()]);
+        assert_eq!(researches(&commands), vec!["science_1".to_owned()]);
 
         // With two of the age's techs done, the Classical Age.
-        table.state.researched_techs.push("military_1".to_owned());
+        table.state.researched_techs.push("science_1".to_owned());
         let commands = table.decide(AiDifficulty::Medium);
         assert!(commands.iter().any(|command| matches!(
             command,
@@ -3316,16 +3444,22 @@ mod tests {
             table.unit(UnitType::Infantry, None);
         }
         table.resources(1000, 1000, 1000);
-        // Its granary upgrades come first; with those done, Military I.
+        // Its granary upgrades come first; with those done, Military I. (A
+        // profile that stays in the first age, so going up the ages doesn't
+        // come first.)
         table.state.researched_techs = ["commerce_1", "granary_1", "lumber_mill_1", "smelter_1"]
             .map(str::to_owned)
             .to_vec();
-        let commands = table.decide(AiDifficulty::Medium);
+        let profile = AiProfile {
+            last_age: 1,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        let commands = table.decide_as(&profile, 0, &mut fresh());
         assert!(!laid(&table, &commands).contains(&BuildingType::Stable));
         assert_eq!(researches(&commands), vec!["military_1".to_owned()]);
         // And once that is done, the stable.
         table.state.researched_techs.push("military_1".to_owned());
-        let commands = table.decide(AiDifficulty::Medium);
+        let commands = table.decide_as(&profile, 0, &mut fresh());
         assert_eq!(laid(&table, &commands), vec![BuildingType::Stable]);
     }
 

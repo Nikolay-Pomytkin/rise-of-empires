@@ -58,7 +58,7 @@ TechTree(
             name: "Classical Age",
             order: 2,
             era: 1,
-            cost: (food: 200, wood: 150),
+            cost: (food: 250, wood: 100),
             advance_time_ticks: 300,
             requires: Some("ancient_age"),
             population_cap: 40,
@@ -70,7 +70,7 @@ TechTree(
             name: "Medieval Age",
             order: 3,
             era: 2,
-            cost: (food: 400, wood: 250, stone: 100, knowledge: 50),
+            cost: (food: 500, wood: 150, stone: 150, knowledge: 50),
             advance_time_ticks: 450,
             requires: Some("classical_age"),
             population_cap: 55,
@@ -82,7 +82,7 @@ TechTree(
             name: "Gunpowder Age",
             order: 4,
             era: 2,
-            cost: (food: 600, wood: 400, stone: 200, gold: 75, knowledge: 100),
+            cost: (food: 750, wood: 250, stone: 250, gold: 75, knowledge: 100),
             advance_time_ticks: 550,
             requires: Some("medieval_age"),
             population_cap: 70,
@@ -94,7 +94,7 @@ TechTree(
             name: "Enlightenment Age",
             order: 5,
             era: 3,
-            cost: (food: 800, wood: 550, stone: 300, gold: 150, knowledge: 175),
+            cost: (food: 1000, wood: 350, stone: 350, gold: 150, knowledge: 175),
             advance_time_ticks: 650,
             requires: Some("gunpowder_age"),
             population_cap: 85,
@@ -106,7 +106,7 @@ TechTree(
             name: "Industrial Age",
             order: 6,
             era: 3,
-            cost: (food: 1000, wood: 700, stone: 400, gold: 225, knowledge: 250),
+            cost: (food: 1250, wood: 450, stone: 450, gold: 225, knowledge: 250),
             advance_time_ticks: 750,
             requires: Some("enlightenment_age"),
             population_cap: 100,
@@ -118,7 +118,7 @@ TechTree(
             name: "Modern Age",
             order: 7,
             era: 4,
-            cost: (food: 1250, wood: 850, stone: 500, gold: 300, knowledge: 325, oil: 150),
+            cost: (food: 1500, wood: 550, stone: 550, gold: 300, knowledge: 325, oil: 150),
             advance_time_ticks: 850,
             requires: Some("industrial_age"),
             population_cap: 115,
@@ -130,7 +130,7 @@ TechTree(
             name: "Information Age",
             order: 8,
             era: 4,
-            cost: (food: 1500, wood: 1000, stone: 600, gold: 400, knowledge: 450, oil: 300),
+            cost: (food: 1800, wood: 650, stone: 650, gold: 400, knowledge: 450, oil: 300),
             advance_time_ticks: 950,
             requires: Some("modern_age"),
             population_cap: 130,
@@ -144,7 +144,7 @@ TechTree(
             id: "military_1",
             name: "Militia Drill",
             description: "Military I: the population cap rises by 10, and units train 10% faster",
-            cost: (food: 100, wood: 75),
+            cost: (food: 125, wood: 50),
             research_time_ticks: 400,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -158,7 +158,7 @@ TechTree(
             id: "military_2",
             name: "Professional Army",
             description: "Military II: the population cap rises by 10, and units train 10% faster",
-            cost: (food: 140, wood: 105, knowledge: 25),
+            cost: (food: 175, wood: 70, knowledge: 25),
             research_time_ticks: 450,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -172,7 +172,7 @@ TechTree(
             id: "military_3",
             name: "Feudal Levies",
             description: "Military III: the population cap rises by 10, and units train 10% faster",
-            cost: (food: 190, wood: 140, knowledge: 50),
+            cost: (food: 240, wood: 95, knowledge: 50),
             research_time_ticks: 500,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -186,7 +186,7 @@ TechTree(
             id: "military_4",
             name: "Standing Army",
             description: "Military IV: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 250, wood: 190, gold: 40, knowledge: 75),
+            cost: (food: 310, wood: 125, gold: 40, knowledge: 75),
             research_time_ticks: 550,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -200,7 +200,7 @@ TechTree(
             id: "military_5",
             name: "Drill Manuals",
             description: "Military V: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 320, wood: 240, gold: 75, knowledge: 110),
+            cost: (food: 400, wood: 160, gold: 75, knowledge: 110),
             research_time_ticks: 600,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -214,7 +214,7 @@ TechTree(
             id: "military_6",
             name: "Conscription",
             description: "Military VI: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 400, wood: 300, gold: 110, knowledge: 150),
+            cost: (food: 500, wood: 200, gold: 110, knowledge: 150),
             research_time_ticks: 650,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -228,7 +228,7 @@ TechTree(
             id: "military_7",
             name: "General Staff",
             description: "Military VII: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 490, wood: 370, gold: 150, knowledge: 190, oil: 75),
+            cost: (food: 610, wood: 245, gold: 150, knowledge: 190, oil: 75),
             research_time_ticks: 700,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -242,7 +242,7 @@ TechTree(
             id: "military_8",
             name: "Combined Arms",
             description: "Military VIII: the population cap rises by 10, and units train 5% faster",
-            cost: (food: 590, wood: 440, gold: 200, knowledge: 240, oil: 120),
+            cost: (food: 740, wood: 295, gold: 200, knowledge: 240, oil: 120),
             research_time_ticks: 750,
             effects: [
                 PopulationCapBonus(amount: 10),
@@ -365,7 +365,7 @@ TechTree(
             id: "commerce_1",
             name: "Market Days",
             description: "Commerce I: store 200 more of each resource",
-            cost: (food: 50, wood: 100),
+            cost: (food: 100, wood: 50),
             research_time_ticks: 400,
             effects: [
                 StorageBonus(amount: 200),
@@ -378,7 +378,7 @@ TechTree(
             id: "commerce_2",
             name: "Merchant Guilds",
             description: "Commerce II: store 300 more of each resource",
-            cost: (food: 70, wood: 140, knowledge: 25),
+            cost: (food: 140, wood: 70, knowledge: 25),
             research_time_ticks: 450,
             effects: [
                 StorageBonus(amount: 300),
@@ -391,7 +391,7 @@ TechTree(
             id: "commerce_3",
             name: "Trade Fairs",
             description: "Commerce III: store 400 more of each resource",
-            cost: (food: 95, wood: 190, knowledge: 50),
+            cost: (food: 190, wood: 95, knowledge: 50),
             research_time_ticks: 500,
             effects: [
                 StorageBonus(amount: 400),
@@ -404,7 +404,7 @@ TechTree(
             id: "commerce_4",
             name: "Banking Houses",
             description: "Commerce IV: store 500 more of each resource",
-            cost: (food: 125, wood: 250, gold: 40, knowledge: 75),
+            cost: (food: 250, wood: 125, gold: 40, knowledge: 75),
             research_time_ticks: 550,
             effects: [
                 StorageBonus(amount: 500),
@@ -417,7 +417,7 @@ TechTree(
             id: "commerce_5",
             name: "Joint-Stock Companies",
             description: "Commerce V: store 600 more of each resource",
-            cost: (food: 160, wood: 320, gold: 75, knowledge: 110),
+            cost: (food: 320, wood: 160, gold: 75, knowledge: 110),
             research_time_ticks: 600,
             effects: [
                 StorageBonus(amount: 600),
@@ -430,7 +430,7 @@ TechTree(
             id: "commerce_6",
             name: "Stock Exchanges",
             description: "Commerce VI: store 700 more of each resource",
-            cost: (food: 200, wood: 400, gold: 110, knowledge: 150),
+            cost: (food: 400, wood: 200, gold: 110, knowledge: 150),
             research_time_ticks: 650,
             effects: [
                 StorageBonus(amount: 700),
@@ -443,7 +443,7 @@ TechTree(
             id: "commerce_7",
             name: "Corporations",
             description: "Commerce VII: store 800 more of each resource",
-            cost: (food: 245, wood: 490, gold: 150, knowledge: 190, oil: 75),
+            cost: (food: 490, wood: 245, gold: 150, knowledge: 190, oil: 75),
             research_time_ticks: 700,
             effects: [
                 StorageBonus(amount: 800),
@@ -456,7 +456,7 @@ TechTree(
             id: "commerce_8",
             name: "Global Markets",
             description: "Commerce VIII: store 900 more of each resource",
-            cost: (food: 295, wood: 590, gold: 200, knowledge: 240, oil: 120),
+            cost: (food: 590, wood: 295, gold: 200, knowledge: 240, oil: 120),
             research_time_ticks: 750,
             effects: [
                 StorageBonus(amount: 900),
@@ -469,7 +469,7 @@ TechTree(
             id: "science_1",
             name: "Scribes",
             description: "Science I: all research, ages included, costs 10% less and takes 10% less time",
-            cost: (food: 75, wood: 100),
+            cost: (food: 100, wood: 60),
             research_time_ticks: 400,
             effects: [
                 ResearchDiscount(percent: 10),
@@ -482,7 +482,7 @@ TechTree(
             id: "science_2",
             name: "Academies",
             description: "Science II: all research costs and takes a further 10% less",
-            cost: (food: 105, wood: 140, knowledge: 25),
+            cost: (food: 140, wood: 85, knowledge: 25),
             research_time_ticks: 450,
             effects: [
                 ResearchDiscount(percent: 10),
@@ -495,7 +495,7 @@ TechTree(
             id: "science_3",
             name: "Monastic Schools",
             description: "Science III: all research costs and takes a further 10% less",
-            cost: (food: 140, wood: 190, knowledge: 50),
+            cost: (food: 190, wood: 115, knowledge: 50),
             research_time_ticks: 500,
             effects: [
                 ResearchDiscount(percent: 10),
@@ -508,7 +508,7 @@ TechTree(
             id: "science_4",
             name: "Printing Press",
             description: "Science IV: all research costs and takes a further 5% less",
-            cost: (food: 190, wood: 250, gold: 40, knowledge: 75),
+            cost: (food: 250, wood: 150, gold: 40, knowledge: 75),
             research_time_ticks: 550,
             effects: [
                 ResearchDiscount(percent: 5),
@@ -521,7 +521,7 @@ TechTree(
             id: "science_5",
             name: "Scientific Method",
             description: "Science V: all research costs and takes a further 5% less",
-            cost: (food: 240, wood: 320, gold: 75, knowledge: 110),
+            cost: (food: 320, wood: 190, gold: 75, knowledge: 110),
             research_time_ticks: 600,
             effects: [
                 ResearchDiscount(percent: 5),
@@ -534,7 +534,7 @@ TechTree(
             id: "science_6",
             name: "Engineering Schools",
             description: "Science VI: all research costs and takes a further 5% less",
-            cost: (food: 300, wood: 400, gold: 110, knowledge: 150),
+            cost: (food: 400, wood: 240, gold: 110, knowledge: 150),
             research_time_ticks: 650,
             effects: [
                 ResearchDiscount(percent: 5),
@@ -547,7 +547,7 @@ TechTree(
             id: "science_7",
             name: "Research Laboratories",
             description: "Science VII: all research costs and takes a further 5% less",
-            cost: (food: 370, wood: 490, gold: 150, knowledge: 190, oil: 75),
+            cost: (food: 490, wood: 295, gold: 150, knowledge: 190, oil: 75),
             research_time_ticks: 700,
             effects: [
                 ResearchDiscount(percent: 5),
@@ -560,7 +560,7 @@ TechTree(
             id: "science_8",
             name: "Computers",
             description: "Science VIII: all research costs and takes a further 5% less",
-            cost: (food: 440, wood: 590, gold: 200, knowledge: 240, oil: 120),
+            cost: (food: 590, wood: 355, gold: 200, knowledge: 240, oil: 120),
             research_time_ticks: 750,
             effects: [
                 ResearchDiscount(percent: 5),
