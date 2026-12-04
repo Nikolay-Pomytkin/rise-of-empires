@@ -117,14 +117,14 @@ Citizens build everything and work in what they build:
   - **Mine** (next to a mountain): stone. When laid it claims up to 9 free peaks within 7 tiles, one quarryman per peak (a mountain has 3 to 9); each adds 18 stone a minute.
   - The trees or peaks a camp or mine would claim turn red while you place it. Hover or select a workplace to see its workers over its capacity above it.
 - **Idle citizens find work:** a citizen that has stood idle for 15 seconds (no job, not walking anywhere) goes to the nearest of your buildings that can use it: a site under construction, or a Farm, Lumber Camp or Mine with a free place. If there is none it looks again every second. Without a dockyard it only looks on its own stretch of land.
-- **Library:** advances the age, and researches four lines of three levels each (the second level needs the Feudal Age, the third the Castle Age). Its card is a table, a row per line and a column per level, showing everything: what is done, under way, ready, short of resources, or locked (hover a cell for what it needs).
-- **Unlocking buildings:** the town center, farm, lumber camp, mine, barracks, library and dockyard can be built from the start. The rest wait for research at a library: Commerce I (Market Days) unlocks the granary, lumber mill and smelter, Science I (Scribes) the university, Military I (Militia Drill) the stable, and Military II (Professional Army, Feudal Age) the siege factory. A locked building is greyed out in the build menu, saying what it needs, and a research's tooltip says what it unlocks.
-  - **Military:** the population cap rises by 10, 15 and 20, and units train faster.
-  - **Civic:** one more city allowed per level, and borders reach 2, 2 and 3 tiles further.
-  - **Commerce:** store 200, 300 and 500 more of each resource.
-  - **Science:** all research, ages included, costs and takes 10% less per level.
-  - Also Masonry (faster construction) and Better Tools (+10% food, wood and stone from workers and fishing boats), from the Feudal Age.
-- **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research and some wonders.
+- **Library:** advances the age (see [Ages and eras](#ages-and-eras)), and researches four lines with a level for every age, each level needing its age. Its card is a table, a row per line and a column per level, showing everything: what is done, under way, ready, short of resources, or locked (hover a cell for what it needs and, for an age, what it opens). With more levels than fit by name, the cells are numbered.
+- **Unlocking buildings:** the town center, farm, lumber camp, mine, barracks, library and dockyard can be built from the start. The rest wait for research at a library: Commerce I (Market Days) unlocks the granary, lumber mill and smelter, Science I (Scribes) the university, Military I (Militia Drill) the stable, and Military II (Professional Army, Classical Age) the siege factory. A locked building is greyed out in the build menu, saying what it needs, and a research's tooltip says what it unlocks.
+  - **Military:** the population cap rises by 10 a level, and units train faster.
+  - **Civic:** one more city allowed at each of the first five levels, and borders reach further at every level.
+  - **Commerce:** store more of each resource, more at each level.
+  - **Science:** all research, ages included, costs and takes 10% less at each of the first three levels and 5% less at each after.
+  - Also Masonry (faster construction) and Better Tools (+10% food, wood and stone from workers and fishing boats), from the Classical Age.
+- **Population cap:** 30 in the first age, more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research and some wonders.
 - **Other buildings:** the Town Center trains citizens, the Barracks infantry, archers and scouts, the Stable cavalry and mounted archers, and the Siege Factory catapults and trebuchets. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Scouts** (barracks, 50 food): quick and far-sighted (a scout sees 12 tiles, a citizen 7), and spared attrition, so they can look inside other borders. Select scouts and press **E**, or the Explore button, to send them exploring by themselves. A scout keeps making for somewhere it can reach from which it will see ground you have not, going round water and whatever stands in the way, until you give it another order or there is nothing left it can find. Without a dockyard that is its own stretch of land; with one it rows out to the rest of the map. Scouts sent together go different ways.
 - **Borders:** each town center claims the land within 22 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second (attrition), except scouts, and except while they are fighting within reach of their enemy (otherwise an army besieging a town center would wear away before it fell).
@@ -132,35 +132,45 @@ Citizens build everything and work in what they build:
 - **City names:** every city has a name, on a plaque under its town center and as the title of its panel. An empire's first city is named for one of its historical capitals (Moscow, Kyoto, Chang'an, Roma, ...); each city it founds after that takes one of its other cities' names, drawn at random and never repeated.
 - **Cities:** each town center is a city with its own border, 13 tiles out, drawn as a dashed ring when you select the town center or place a city building. Its panel shows the city's farm count.
 - **Roads** lay themselves: every finished building gets a ring of road on the free ground round it (round the whole block where buildings stand side by side), and a road joins each building inside your borders to your nearest town center, sharing the way with the roads already there. Roads go round water, buildings, trees and peaks, never block anything, and move when you build over them. A road is drawn as a track three quarters of a tile wide with a clear edge, and a ring runs right up against its building's walls.
-- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource, and researches three upgrades that raise that bonus to 50%, 100% and 150% (the second needs the Feudal Age, the third the Castle Age). An upgrade researched at one granary counts for every granary you have, so each city still needs its own.
+- **Granary, Lumber Mill and Smelter** (one each per city): farms, lumber camps or mines inside the same city produce 25% more. Each also stores 300 more of its resource, and researches four upgrades, one every other age, that raise that bonus to 50%, 75%, 125% and 175%. An upgrade researched at one granary counts for every granary you have, so each city still needs its own.
 - **Dockyard** (on the shore, with open water along one side): trains fishing boats (60 wood) and galleys (140 wood, 60 gold), and once finished lets your units row across water. Stores 200 more gold. Right click a fish site with fishing boats to send them fishing: each casts its nets at a site of its own (boats sent together spread over the nearby fish) and stays there, netting 24 food and 12 gold a minute.
 - **University** (one per city): trains scholars (40 food, 40 gold), who go inside and stay there, each producing 12 knowledge a minute, up to 6. Stores 300 more knowledge.
-- **Gold and knowledge** pay for later research: the second level of each research line needs knowledge, the third knowledge and gold, and so does the Castle Age.
-- **Storage:** each town center stores 500 each of food, wood and stone and 300 each of gold and knowledge, plus Commerce research. Whatever workers produce past the limit is lost. Refunds are always paid in full.
+- **Oil Well** (beside an oil seep, from the Industrial Age): up to 5 citizens each pump 15 oil a minute, and it stores 200 more. Every start has a pair of seeps inside its borders, beyond its city, and more lie scattered over the open land.
+- **Gold, knowledge and oil** pay for later research and units: knowledge from the Classical Age's Library research and the Medieval Age's advance on, gold from the Gunpowder Age's, oil from the Modern Age's and for the Modern era's soldiers.
+- **Storage:** each town center stores 500 each of food, wood and stone and 300 each of gold, knowledge and oil, plus what every age reached and Commerce research add. Whatever workers produce past the limit is lost. Refunds are always paid in full.
 - **Resource bar** (top left): each resource's stock, its limit, and what comes in per minute (from your workers, and from a wonder that pays one). It turns red when full. Hover an icon for its name and details.
 - **Prices** on the command card are written with the resource bar's icons (a sheaf for food, logs for wood, ...) rather than words; an amount you are short of is red, and the tooltip says how much more you need.
 - **Limits** (top right): your population and its cap, and your cities and the city limit. Each turns red when reached; hover for how to raise it.
 - **Empires panel** (bottom right, above the bar): each empire on a band of its colour, with who plays it, its age (I, II, III, ...) and its score; who is out of the match, and in a territory match each empire's share of the land. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier or galley, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
 
+### Ages and eras
+
+Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, Medieval, Gunpowder, Enlightenment, Industrial, Modern and Information. Every two ages make an era (Antiquity, the Middle Ages, the Industrial era and the Modern era), which is the look of your buildings, soldiers and roads. Today's art is the Middle Ages'; until the other eras have art of their own, they are drawn with it.
+
+- **Advancing:** at a library, one age after another. Each advance costs more, and needs two of the age before's Library techs researched (the line levels of that age, or Masonry and Better Tools in the Classical Age): the research card says how many are still missing. Each age raises the population cap and storage, and opens the next level of every Library line; the tooltip lists what an age opens.
+- **News:** everyone is told when any empire reaches an age, and louder when it enters a new era.
+- **Unit upgrades:** soldiers, scouts, siege engines and warships have a tier each era (Hoplite, Pikeman, Fusilier, Infantry; Horseman, Knight, Cuirassier, Tank; Catapult, Bombard, Field Gun, Artillery; Trireme, Galley, Ironclad, Destroyer; ...). The next tier is researched where the unit is trained, once its era has come (the barracks, stable, siege factory and dockyard show their upgrades under their train buttons), and then every one you have becomes it at once, keeping its share of its hit points, and so does every one you train after. Each tier hits harder, takes more and costs more; the Modern era's runs on oil. Units go by their tier's name everywhere.
+- **Numbers** live in `assets/data/techs.roe` (eras, ages, research) and `assets/data/units.roe` (every tier).
+
 ### Wonders
 
 Seven wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders** in the build menu. Any empire may build any of them, but there is only one of each in the whole world.
 
-- **Building one:** lay it inside a city once you have reached its age. It costs a great deal and takes long: at most 10 builders count at once (2½ minutes with a full crew for a Feudal wonder, 4 for a Castle one). You may have one foundation of each wonder at a time. A price bigger than you can store says so on its button: research Commerce or found another city first.
+- **Building one:** lay it inside a city once you have reached its age. It costs a great deal and takes long: at most 10 builders count at once (2½ minutes with a full crew for a Classical wonder, 4 for a Medieval one). You may have one foundation of each wonder at a time. A price bigger than you can store says so on its button: research Commerce or found another city first.
 - **The race:** everyone is told when a wonder is begun and when it is finished. If two empires build the same one, the first to finish keeps it; everyone else's foundation of it is lost, with nothing paid back. Once it stands, nobody else may lay it.
 - **Seen by all:** a finished wonder shows through the fog of war to everyone, with the land right round it.
 - **Safe:** a finished wonder can't be attacked. It changes hands only with its city, and its bonus goes to the new owner once the city has assimilated. A foundation can be attacked like any building.
 
 | Wonder | Age | Cost | Bonus while you hold it |
 |---|---|---|---|
-| Hanging Gardens | Feudal | 500 food, 600 wood, 400 stone | Farms and fishing boats bring in 25% more food; +10 population |
-| Great Library | Feudal | 400 wood, 700 stone, 200 knowledge | Research costs 25% less and takes 25% less time; +20 knowledge a minute |
-| Colossus | Feudal | 600 wood, 700 stone, 100 gold | +40 gold a minute |
-| Great Pyramid | Castle | 800 food, 600 wood, 1000 stone, 150 gold | +40 population |
-| Terracotta Army | Castle | 600 food, 800 wood, 800 stone, 300 gold | A free infantryman every 30 seconds while there is room under the population cap; units train 25% faster |
-| Great Wall | Castle | 400 food, 500 wood, 1000 stone, 200 gold | Borders reach 5 tiles further; enemies on your land lose 3 HP a second instead of 1 |
-| Hagia Sophia | Castle | 600 food, 700 wood, 900 stone, 200 gold | 2 more cities allowed; buildings go up 30% faster |
+| Hanging Gardens | Classical | 500 food, 600 wood, 400 stone | Farms and fishing boats bring in 25% more food; +10 population |
+| Great Library | Classical | 400 wood, 700 stone, 200 knowledge | Research costs 25% less and takes 25% less time; +20 knowledge a minute |
+| Colossus | Classical | 600 wood, 700 stone, 100 gold | +40 gold a minute |
+| Great Pyramid | Medieval | 800 food, 600 wood, 1000 stone, 150 gold | +40 population |
+| Terracotta Army | Medieval | 600 food, 800 wood, 800 stone, 300 gold | A free infantryman every 30 seconds while there is room under the population cap; units train 25% faster |
+| Great Wall | Medieval | 400 food, 500 wood, 1000 stone, 200 gold | Borders reach 5 tiles further; enemies on your land lose 3 HP a second instead of 1 |
+| Hagia Sophia | Medieval | 600 food, 700 wood, 900 stone, 200 gold | 2 more cities allowed; buildings go up 30% faster |
 
 The empires panel lists the wonders each empire holds when you hover its row.
 

@@ -27,7 +27,9 @@ python3 tools/art/post.py target/art/raw
 python3 tools/art/preview.py   # writes target/art/preview_scene.png
 ```
 
-To re-render only some assets, list them after the output folder, e.g. `-- target/art/raw town_center tree_0`, or `-- target/art/raw portraits` for just the portraits. `portrait:<name>` renders a single portrait, e.g. `-- target/art/raw granary portrait:granary`. `post.py` always rebuilds everything from the raw folder.
+To re-render only some assets, list them after the output folder, e.g. `-- target/art/raw town_center tree_0`, or `-- target/art/raw portraits` for just the portraits. `portrait:<name>` renders a single portrait, e.g. `-- target/art/raw granary portrait:granary`. A plain `post.py` run rebuilds everything from the raw folder, which then needs every render (it takes half an hour and several gigabytes). To process only what you re-rendered, name it: `python3 tools/art/post.py target/art/raw --only granary granary_asian portrait:granary` (a unit by its sheet key, e.g. `catapult`). That writes only those images and replaces or adds only their lines in `art.roe`, so it also works with a raw folder holding nothing but them.
+
+**Eras.** The game has four eras (`techs.roe`), and art may have a look per era: the era's `art` key goes after the culture (`town_center_asian_industrial`, `barracks_modern`, `infantry_ancient`). Today's art is the Middle Ages' look, whose key is none. Anything without a look of its own in an era is drawn with the plain one, so an era's art can come one building at a time.
 
 Raw renders go to `target/art/` (ignored by git). The outputs that ship are committed:
 
