@@ -281,6 +281,9 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
         }
         EntityType::Building(building) => {
             let def = info.building_def(building)?;
+            if def.is_wonder() && entity.construction.is_none() {
+                return Some("Wonder · can't be attacked".to_owned());
+            }
             (def.armor > 0).then(|| format!("Armour {}", def.armor))
         }
         EntityType::ResourceNode(_) => None,
@@ -585,6 +588,13 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::University) => "University",
         EntityType::Building(shared::BuildingType::Stable) => "Stable",
         EntityType::Building(shared::BuildingType::SiegeFactory) => "Siege Factory",
+        EntityType::Building(shared::BuildingType::HangingGardens) => "Hanging Gardens",
+        EntityType::Building(shared::BuildingType::GreatLibrary) => "Great Library",
+        EntityType::Building(shared::BuildingType::Colossus) => "Colossus",
+        EntityType::Building(shared::BuildingType::GreatPyramid) => "Great Pyramid",
+        EntityType::Building(shared::BuildingType::TerracottaArmy) => "Terracotta Army",
+        EntityType::Building(shared::BuildingType::GreatWall) => "Great Wall",
+        EntityType::Building(shared::BuildingType::HagiaSophia) => "Hagia Sophia",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",

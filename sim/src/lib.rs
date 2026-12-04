@@ -110,7 +110,8 @@ impl bevy_app::Plugin for SimPlugin {
             .add_systems(
                 FixedUpdate,
                 (
-                    systems::territory_system,
+                    // Modifiers first: borders reach as far as they say.
+                    (systems::modifiers_system, systems::territory_system).chain(),
                     systems::road_system,
                     systems::process_commands,
                     systems::claim_nodes_system,
@@ -128,13 +129,15 @@ impl bevy_app::Plugin for SimPlugin {
                     // What everyone sees from where they now stand, then
                     // where the exploring scouts go next.
                     (systems::exploration_system, systems::explore_system).chain(),
-                    // Blows land, a fallen city changes hands, the dead are
-                    // removed, and then who is out of the match is settled.
+                    // Blows land, a fallen city changes hands, foundations of
+                    // wonders finished elsewhere fall, the dead are removed,
+                    // and then who is out of the match is settled.
                     // (Grouped only because a list holds twenty at most.)
                     (
                         systems::attrition_system,
                         systems::combat_system,
                         systems::capture_system,
+                        systems::wonder_system,
                         systems::death_system,
                         systems::victory_system,
                     )

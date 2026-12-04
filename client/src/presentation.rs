@@ -15,7 +15,7 @@ use shared::{
 };
 
 use crate::crops::{CropFade, FarmCrops, FarmStage, FarmStages};
-use crate::fog::{spawn_fog, teardown_fog, FogOfWar};
+use crate::fog::{spawn_fog, teardown_fog, FogOfWar, Knowledge};
 use crate::game_state::{GameState, PlayerCultures};
 use crate::input::{BuildingPlacementState, SelectionState};
 use crate::iso::{self, grid_to_screen};
@@ -141,6 +141,18 @@ const FADE_SECONDS: f32 = 0.6;
 #[derive(Component)]
 pub(crate) struct Scaffold;
 
+/// A finished wonder's top, drawn again above the fog. Every player sees a
+/// finished wonder, but only the ground right round it, so the fog over the
+/// land behind would cut off whatever stands higher (the Colossus's head).
+/// It is shown only while that land is out of sight ([`show_wonder_tops`]),
+/// so it never covers the silhouette of a unit the player can see there.
+#[derive(Component)]
+pub(crate) struct WonderTop {
+    sim_id: EntityId,
+    /// A point on the ground behind the wonder, under its top.
+    behind: Vec2,
+}
+
 #[derive(Resource, Default)]
 pub struct VisualMap {
     entities: HashMap<EntityId, VisualLink>,
@@ -181,6 +193,7 @@ impl Plugin for PresentationPlugin {
                 Update,
                 (
                     sync_presentation,
+                    show_wonder_tops,
                     crate::crops::grow_crops,
                     sync_team_layers,
                     update_silhouettes,
@@ -408,14 +421,14 @@ pub fn sync_presentation(
             }
         }
         let Some(link) = map.entities.get(&entity.id).copied() else {
-            let tiles = match entity.entity_type {
+            let def = match entity.entity_type {
                 EntityType::Building(building) => session
                     .info
                     .as_ref()
-                    .and_then(|info| info.building_def(building))
-                    .map(|def| def.footprint),
+                    .and_then(|info| info.building_def(building)),
                 _ => None,
             };
+            let tiles = def.map(|def| def.footprint);
             let culture = cultures.of(entity.owner);
             // Trees and peaks dress for the climate they stand in.
             let biome = session
@@ -443,6 +456,26 @@ pub fn sync_presentation(
                 biome,
                 waterside,
             );
+            let wonder_art = def
+                .filter(|def| def.is_wonder())
+                .zip(art.as_deref())
+                .and_then(|(def, art)| {
+                    Some((
+                        def,
+                        art.for_entity(entity.entity_type, entity.id, culture, biome)?,
+                    ))
+                });
+            if let Some((def, sprite)) = wonder_art {
+                spawn_wonder_top(
+                    &mut commands,
+                    sprite,
+                    link.root,
+                    entity,
+                    shown,
+                    def.footprint,
+                    z,
+                );
+            }
             if !revealed {
                 // Hidden from the first frame, so nothing flashes up in the fog.
                 commands.entity(link.root).insert(Visibility::Hidden);
@@ -1050,6 +1083,79 @@ fn spawn_visual(
             entity.entity_type,
             EntityType::Unit(_) | EntityType::Building(_)
         ),
+    }
+}
+
+/// Draw the part of a wonder higher on screen than its footprint's back
+/// corner as children of its sprite, above the fog (see [`WonderTop`]).
+/// Only the land behind the wonder lies under that part, and the wonder
+/// hides it anyway.
+fn spawn_wonder_top(
+    commands: &mut Commands,
+    sprite: &crate::render::ArtSprite,
+    root: Entity,
+    entity: &EntitySnapshot,
+    grid: Vec2,
+    tiles: u32,
+    root_z: f32,
+) {
+    let half = tiles as f32 * 0.5;
+    let Some((rect, size, bottom)) = sprite.above(half * iso::TILE_H) else {
+        return;
+    };
+    // Higher on screen is further along +x and +z.
+    let behind = grid + Vec2::splat(half + 1.0);
+    let mut part = |image: Handle<Image>, color: Color, dz: f32| {
+        let part = commands
+            .spawn((
+                WonderTop {
+                    sim_id: entity.id,
+                    behind,
+                },
+                Sprite {
+                    image,
+                    color,
+                    rect: Some(rect),
+                    custom_size: Some(size),
+                    ..default()
+                },
+                Anchor::BOTTOM_CENTER,
+                Transform::from_translation(bottom.extend(layers::ABOVE_FOG - root_z + dz)),
+                Visibility::Hidden,
+            ))
+            .id();
+        commands.entity(root).add_child(part);
+    };
+    part(sprite.layers.base.clone(), Color::WHITE, 0.0);
+    // Not a `TeamLayer`, which is kept the size of its root's whole image.
+    if let Some(team) = &sprite.layers.team {
+        part(team.clone(), team_tint(entity.owner), 0.00001);
+    }
+}
+
+/// Show each finished wonder's top over the fog while the land behind it is
+/// out of the player's sight (see [`WonderTop`]).
+pub(crate) fn show_wonder_tops(
+    session: NonSend<SimSession>,
+    fog: Option<Res<FogOfWar>>,
+    mut tops: Query<(&WonderTop, &mut Visibility)>,
+) {
+    let Some(current) = session.current.as_ref() else {
+        return;
+    };
+    for (top, mut visibility) in &mut tops {
+        let finished = current
+            .entities
+            .binary_search_by_key(&top.sim_id.0, |entity| entity.id.0)
+            .is_ok_and(|index| current.entities[index].construction.is_none());
+        let fogged = fog
+            .as_deref()
+            .is_some_and(|fog| fog.at(top.behind.x, top.behind.y) != Knowledge::InSight);
+        visibility.set_if_neq(if finished && fogged {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

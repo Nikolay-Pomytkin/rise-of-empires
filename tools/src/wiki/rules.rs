@@ -54,9 +54,11 @@ fn ages(data: &Data) -> Vec<&sim::AgeDef> {
 
 /// The buildings that must stand in a city, as a sentence's subject.
 fn city_buildings(data: &Data) -> String {
+    // Wonders stand in a city too, but they have their own page.
     let names: Vec<String> = BuildingType::ALL
         .into_iter()
         .filter(|building| data.building(*building).city_only)
+        .filter(|building| !data.building(*building).is_wonder())
         .map(|building| plural(&data.building(building).name))
         .collect();
     let mut sentence = match names.split_last() {
@@ -91,7 +93,7 @@ fn blurb(file: &str) -> &'static str {
         "victory.html" => "Capital, Conquest and Territory, and the score",
         "maps.html" => "Islands, East–West, North–South, climates and starts",
         "units.html" => "Every unit's cost and stats, and who beats whom",
-        "buildings.html" => "Every building, what it does and where it goes",
+        "buildings.html" => "Every building, what it does and where it goes, and the wonders",
         "technologies.html" => "The three ages and every research line",
         "empires.html" => "Six empires, their leaders and their cities",
         "opponents.html" => "Computer opponents and multiplayer",
@@ -139,11 +141,17 @@ fn main_page(data: &Data) -> Page {
         ),
         "Five resources: food, wood, stone, gold and knowledge. None of them runs out.".to_owned(),
         format!("Three ages: {}.", age_names.join(", ")),
-        format!(
-            "{} units and {} buildings.",
-            UnitType::ALL.len(),
-            BuildingType::ALL.len()
-        ),
+        {
+            let wonders = BuildingType::ALL
+                .into_iter()
+                .filter(|&b| data.building(b).is_wonder())
+                .count();
+            format!(
+                "{} units and {} buildings, {wonders} of them <a href=\"wonders.html\">wonders</a>.",
+                UnitType::ALL.len(),
+                BuildingType::ALL.len()
+            )
+        },
         format!(
             "Up to {} players: you and as many as {} computer opponents, or other people online.",
             shared::MAX_PLAYERS,
@@ -446,7 +454,7 @@ fn combat(data: &Data) -> Page {
 
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
-        "A building brought to nothing is gone, with whatever it was training.".to_owned(),
+        "A building brought to nothing is gone, with whatever it was training, except a town center (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
         "Right click a damaged building of yours with citizens to repair it, free, at the pace of construction.".to_owned(),
     ]));
 
@@ -601,7 +609,18 @@ fn opponents() -> Page {
             extras.push("builds granaries, lumber mills and smelters");
         }
         if profile.expands {
-            extras.push("researches Civic at a library to found a second city");
+            extras.push("researches Civic at a library to found more cities");
+        }
+        if profile.advances {
+            extras.push("goes up the ages, fishes for gold and keeps scholars");
+        }
+        let wonders = match profile.wonders {
+            0 => String::new(),
+            1 => "raises a wonder".to_owned(),
+            n => format!("raises up to {n} wonders"),
+        };
+        if !wonders.is_empty() {
+            extras.push(&wonders);
         }
         let extras = if extras.is_empty() {
             String::new()

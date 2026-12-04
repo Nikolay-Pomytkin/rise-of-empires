@@ -28,6 +28,7 @@ import kit  # noqa: E402
 import leaders  # noqa: E402
 import models  # noqa: E402
 import terra  # noqa: E402
+import wonders  # noqa: E402
 
 SUPERSAMPLE = 2  # rendered at 2x the final size; post.py filters and downsamples
 DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoomed in)
@@ -77,7 +78,22 @@ STATIC = {
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
+    "scaffold_6": (lambda: models.scaffold(6), (-3.25, -3.25, 0), (3.1, 3.1, 3.75), False),
 }
+
+# Wonders (wonders.py): 6 x 6 tiles, one look for every culture, so they sit
+# outside the culture loop below. name -> (builder, height).
+WONDERS = {
+    "hanging_gardens": (wonders.hanging_gardens, 4.8),
+    "great_library": (wonders.great_library, 3.9),
+    "colossus": (wonders.colossus, 7.4),
+    "great_pyramid": (wonders.great_pyramid, 3.9),
+    "terracotta_army": (wonders.terracotta_army, 2.6),
+    "great_wall": (wonders.great_wall, 3.0),
+    "hagia_sophia": (wonders.hagia_sophia, 4.3),
+}
+for _name, (_builder, _top) in WONDERS.items():
+    STATIC[_name] = (_builder, (-3.1, -3.1, 0), (3.1, 3.1, _top), True)
 
 # Cultures. European art uses the plain names above; the others add a suffix:
 # town_center_mediterranean, citizen_asian, ...
@@ -314,6 +330,17 @@ PORTRAITS = {
     "catapult": (lambda: _engine(siege.Catapult), (0.0, 0, 0.6), 2.5, 14, True),
     "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
 }
+# Wonders, framed a little wider than a town center (look-at height, size).
+for _name, (_z, _size) in {
+    "hanging_gardens": (1.7, 7.2),
+    "great_library": (1.4, 7.0),
+    "colossus": (3.5, 8.8),
+    "great_pyramid": (1.8, 7.8),
+    "terracotta_army": (0.5, 6.6),
+    "great_wall": (1.1, 7.0),
+    "hagia_sophia": (2.0, 8.0),
+}.items():
+    PORTRAITS[_name] = (WONDERS[_name][0], (0, 0, _z), _size, 22, True)
 # Portraits on water instead of grass.
 WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}
 # Culture variants of the building and citizen portraits.

@@ -92,7 +92,7 @@ pub fn ui_resources_panel(
                     response.on_hover_ui(|ui| {
                         tooltip_title(ui, resource_name(resource));
                         tooltip_line(ui, &format!("{amount} stored of {limit}"));
-                        tooltip_line(ui, &format!("+{rate} per minute from your workers"));
+                        tooltip_line(ui, &format!("+{rate} per minute"));
                         if full {
                             ui.label(
                                 egui::RichText::new("Storage full: anything more is lost.")

@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use shared::{BuildingType, Culture, Domain, Placement, UnitType};
+use shared::{BuildingCategory, BuildingType, Culture, Domain, Effect, Placement, UnitType};
 
 use super::{
     building_art, building_page, cost, culture_name, esc, in_culture, infobox, navbox,
@@ -16,6 +16,7 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
         wiki.add(unit_page(unit), unit_article(data, unit));
     }
     wiki.add("buildings.html", buildings_index(data));
+    wiki.add("wonders.html", wonders_page(data));
     for building in BuildingType::ALL {
         wiki.add(building_page(building), building_article(data, building));
     }
@@ -419,8 +420,92 @@ fn culture_gallery(picture: impl Fn(Culture) -> String) -> String {
 // Buildings
 // ---------------------------------------------------------------------------
 
-fn building_portrait(building: BuildingType, culture: Culture, name: &str, class: &str) -> String {
-    portrait(&in_culture(building_art(building), culture), name, class)
+/// A building's portrait in `culture`'s look; a wonder has one look for
+/// every culture.
+fn building_portrait(
+    data: &Data,
+    building: BuildingType,
+    culture: Culture,
+    name: &str,
+    class: &str,
+) -> String {
+    if data.building(building).is_wonder() {
+        portrait(building_art(building), name, class)
+    } else {
+        portrait(&in_culture(building_art(building), culture), name, class)
+    }
+}
+
+/// What a wonder (or anything else with effects) does for its owner, one
+/// line each, its population included.
+fn bonus_lines(data: &Data, def: &shared::BuildingDef) -> Vec<String> {
+    let mut lines: Vec<String> = def
+        .effects
+        .iter()
+        .filter_map(|effect| effect_line(data, effect))
+        .collect();
+    if def.is_wonder() && def.population > 0 {
+        lines.push(format!("+{} population", def.population));
+    }
+    lines
+}
+
+/// One effect, in a few words. Effects a building can't have (unlocks)
+/// have none.
+fn effect_line(data: &Data, effect: &Effect) -> Option<String> {
+    Some(match effect {
+        Effect::GatherRateBonus { resource, percent } => {
+            format!("+{percent}% {} gathered", resource.word())
+        }
+        Effect::BuildSpeedBonus { percent } => format!("Buildings go up {percent}% faster"),
+        Effect::ProductionSpeedBonus { percent } => format!("Units train {percent}% faster"),
+        Effect::UnitHpBonus { percent } => format!("+{percent}% unit hit points"),
+        Effect::UnitAttackBonus { amount } => format!("+{amount} unit attack"),
+        Effect::BoostBonus { resource, percent } => {
+            format!("+{percent}% to every {} boost", resource.word())
+        }
+        Effect::PopulationCapBonus { amount } => format!("+{amount} population"),
+        Effect::CityLimitBonus { amount } => format!("{amount} more cities allowed"),
+        Effect::BorderBonus { tiles } => format!("Borders reach {tiles} tiles further"),
+        Effect::StorageBonus { amount } => format!("+{amount} storage of each resource"),
+        Effect::ResearchDiscount { percent } => {
+            format!("Research {percent}% cheaper and faster")
+        }
+        Effect::Tribute {
+            resource,
+            per_minute,
+        } => format!("+{per_minute} {} a minute", resource.word()),
+        Effect::AttritionBonus { per_second } => format!(
+            "Enemies on your land lose {} more hit points a second",
+            per_second
+        ),
+        Effect::FreeUnit {
+            unit,
+            every_seconds,
+        } => format!(
+            "A free {} every {} while there is room under the population cap",
+            unit_link(data, *unit),
+            seconds(every_seconds * super::TICKS_PER_SECOND)
+        ),
+        Effect::UnlockUnit { .. } | Effect::UnlockBuilding { .. } => return None,
+    })
+}
+
+/// How long a wonder takes with its full crew, as people say it.
+fn crew_time(def: &shared::BuildingDef) -> String {
+    let crew = def.max_builders.unwrap_or(1).max(1);
+    format!(
+        "{} with {crew} builders",
+        seconds(def.build_ticks.div_ceil(crew))
+    )
+}
+
+fn category_id(category: BuildingCategory) -> &'static str {
+    match category {
+        BuildingCategory::Civilian => "civilian",
+        BuildingCategory::Military => "military",
+        BuildingCategory::Wonder => "wonders",
+    }
 }
 
 /// Where it may stand, in a few words.
@@ -516,31 +601,108 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             let _ = data;
             vec!["Its field grows through the seasons while it is worked. Units walk across farms.".to_owned()]
         }
+        _ if data.building(building).is_wonder() => vec![
+            "A <a href=\"wonders.html\">wonder</a>: one in the whole world. The first empire to finish it keeps it, and everyone else's foundation of it is lost."
+                .to_owned(),
+            "Once finished it can't be attacked: it changes hands only with its city.".to_owned(),
+        ],
         _ => Vec::new(),
+    }
+}
+
+/// The wonders: their rules, and each one's price and bonus.
+fn wonders_page(data: &Data) -> Page {
+    let wonders: Vec<BuildingType> = BuildingType::ALL
+        .into_iter()
+        .filter(|&b| data.building(b).is_wonder())
+        .collect();
+    let crew = wonders
+        .iter()
+        .filter_map(|&b| data.building(b).max_builders)
+        .max()
+        .unwrap_or(1);
+    let mut body = format!(
+        "<p>Wonders are huge buildings, {n}×{n} tiles, each with a bonus of its own. Any empire may build any of them, but there is only one of each in the whole world.</p>\n",
+        n = data.building(wonders[0]).footprint
+    );
+    body.push_str("<ul>\n");
+    for line in [
+        "Lay one inside a city, once you have reached its age. You may have one foundation of each wonder at a time.".to_owned(),
+        format!("They cost a great deal and take long to build: at most {crew} builders count at once, and more add nothing."),
+        "Everyone is told when a wonder is begun, and when it is finished.".to_owned(),
+        "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Once it stands, nobody else may lay it.".to_owned(),
+        "A finished wonder shows through the fog of war to everyone: the building and the land right round it.".to_owned(),
+        "A finished wonder can't be attacked. It changes hands only with the city it stands in, and its bonus goes to the new owner once the city has <a href=\"combat.html#capture\">assimilated</a>. Its foundation can be attacked like any building.".to_owned(),
+    ] {
+        let _ = writeln!(body, "<li>{line}</li>");
+    }
+    body.push_str("</ul>\n");
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Wonder</th><th>Needs</th><th>Cost</th><th>Build time</th><th>Bonus</th></tr></thead>\n<tbody>\n");
+    for &building in &wonders {
+        let def = data.building(building);
+        let age = def
+            .required_age
+            .as_deref()
+            .map(|age| age_name(data, age))
+            .unwrap_or_default();
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\">{icon}{link}</td><td>{age}</td><td>{cost}</td><td>{time}</td><td class=\"does\">{bonus}</td></tr>",
+            icon = building_portrait(data, building, Culture::European, "", "icon"),
+            link = building_link(data, building),
+            age = esc(&age),
+            cost = cost(&def.cost),
+            time = crew_time(def),
+            bonus = bonus_lines(data, def).join("<br>"),
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    body.push_str("<p class=\"note\">A bonus lasts while its owner holds the wonder.</p>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Wonders",
+            "The seven wonders of Rise of Empires: their rules, prices and bonuses.",
+        )
+        .under("buildings.html", "Buildings")
     }
 }
 
 fn buildings_index(data: &Data) -> Page {
     let mut body = String::from(
-        "<p>Citizens build everything. More builders build faster: each adds as much as the first.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Building</th><th>Cost</th><th>Build time</th><th>HP</th><th>Size</th><th>Does</th></tr></thead>\n<tbody>\n",
+        "<p>Citizens build everything. More builders build faster: each adds as much as the first. The build menu groups buildings by type: pick a type, then a building.</p>\n",
     );
-    for building in BuildingType::ALL {
-        let def = data.building(building);
+    for category in BuildingCategory::ALL {
         let _ = writeln!(
             body,
-            "<tr><td class=\"name\">{icon}{link}</td><td>{cost}</td><td>{time}</td><td>{hp}</td><td>{n}×{n}</td><td class=\"does\">{does}</td></tr>",
-            icon = building_portrait(building, Culture::European, "", "icon"),
-            link = building_link(data, building),
-            cost = cost(&def.cost),
-            time = seconds(def.build_ticks),
-            hp = def.hp,
-            n = def.footprint,
-            does = esc(&def.description),
+            "<h2 id=\"{}\">{}</h2>",
+            category_id(category),
+            category.name()
         );
+        if category == BuildingCategory::Wonder {
+            body.push_str("<p>One of each in the whole world, each with a bonus of its own. See <a href=\"wonders.html\">Wonders</a>.</p>\n");
+        }
+        body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Building</th><th>Cost</th><th>Build time</th><th>HP</th><th>Size</th><th>Does</th></tr></thead>\n<tbody>\n");
+        for building in BuildingType::ALL {
+            let def = data.building(building);
+            if def.category != category {
+                continue;
+            }
+            let _ = writeln!(
+                body,
+                "<tr><td class=\"name\">{icon}{link}</td><td>{cost}</td><td>{time}</td><td>{hp}</td><td>{n}×{n}</td><td class=\"does\">{does}</td></tr>",
+                icon = building_portrait(data, building, Culture::European, "", "icon"),
+                link = building_link(data, building),
+                cost = cost(&def.cost),
+                time = seconds(def.build_ticks),
+                hp = def.hp,
+                n = def.footprint,
+                does = esc(&def.description),
+            );
+        }
+        body.push_str("</tbody></table></div>\n");
     }
-    body.push_str(
-        "</tbody></table></div>\n<p class=\"note\">Build times are for one builder.</p>\n",
-    );
+    body.push_str("<p class=\"note\">Build times are for one builder.</p>\n");
     Page {
         body,
         ..Page::new(
@@ -592,6 +754,20 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         };
         format!("+{}% from {of} in its city", boost.percent)
     });
+    let age = def
+        .required_age
+        .as_deref()
+        .map(|age| {
+            format!(
+                "<a href=\"technologies.html#{age}\">{}</a>",
+                esc(&age_name(data, age))
+            )
+        })
+        .unwrap_or_default();
+    let builders = def
+        .max_builders
+        .map(|most| format!("At most {most} count at once"))
+        .unwrap_or_default();
     let unlocked_by = def
         .unlocked_by
         .as_deref()
@@ -604,9 +780,20 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
             )
         });
     let rows = [
+        (
+            "Type",
+            format!(
+                "<a href=\"buildings.html#{}\">{}</a>",
+                category_id(def.category),
+                def.category.name()
+            ),
+        ),
+        ("Needs", age),
         ("Unlocked by", unlocked_by),
         ("Cost", cost(&def.cost)),
         ("Build time", seconds(def.build_ticks)),
+        ("Builders", builders),
+        ("Bonus", bonus_lines(data, def).join("<br>")),
         ("Hit points", def.hp.to_string()),
         ("Armour", def.armor.to_string()),
         ("Size", format!("{n}×{n} tiles", n = def.footprint)),
@@ -621,7 +808,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         ("Researches", researches.join(", ")),
     ];
     let mut body = infobox(
-        &building_portrait(building, Culture::European, &name, "large"),
+        &building_portrait(data, building, Culture::European, &name, "large"),
         &rows,
     );
     let _ = writeln!(body, "<p class=\"lead\">{}.</p>", esc(&def.description));
@@ -647,15 +834,19 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         }
     }
 
-    body.push_str("<h2 id=\"looks\">Looks</h2>\n");
-    body.push_str(&culture_gallery(|culture| {
-        building_portrait(
-            building,
-            culture,
-            &format!("{name}, {}", culture_name(culture)),
-            "",
-        )
-    }));
+    // A wonder looks the same whoever builds it.
+    if !def.is_wonder() {
+        body.push_str("<h2 id=\"looks\">Looks</h2>\n");
+        body.push_str(&culture_gallery(|culture| {
+            building_portrait(
+                data,
+                building,
+                culture,
+                &format!("{name}, {}", culture_name(culture)),
+                "",
+            )
+        }));
+    }
 
     let links: Vec<(String, String)> = BuildingType::ALL
         .into_iter()
@@ -925,7 +1116,7 @@ fn empires_index(data: &Data) -> Page {
             "<tr><td class=\"name\">{}</td><td>{}</td><td>{}</td></tr>",
             culture_name(culture),
             members.join(", "),
-            building_portrait(BuildingType::TownCenter, culture, "", "icon wide")
+            building_portrait(data, BuildingType::TownCenter, culture, "", "icon wide")
         );
     }
     body.push_str("</tbody></table></div>\n");
@@ -955,6 +1146,7 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         ),
     ];
     let picture = building_portrait(
+        data,
         BuildingType::TownCenter,
         empire.culture,
         &empire.name,
@@ -1001,13 +1193,17 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
         }
     );
     body.push_str("<div class=\"gallery-grid\">\n");
+    // Its own look of every building; wonders look the same for everyone.
     for building in BuildingType::ALL {
+        if data.building(building).is_wonder() {
+            continue;
+        }
         let name = &data.building(building).name;
         let _ = writeln!(
             body,
             "<figure><a href=\"{}\">{}</a><figcaption>{}</figcaption></figure>",
             building_page(building),
-            building_portrait(building, empire.culture, name, ""),
+            building_portrait(data, building, empire.culture, name, ""),
             esc(name)
         );
     }

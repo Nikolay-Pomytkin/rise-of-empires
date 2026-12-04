@@ -24,8 +24,7 @@ pub fn cities(
     player: &PlayerSnapshot,
 ) -> Option<(usize, usize)> {
     let info = session.info.as_ref()?;
-    let limit = sim::Modifiers::from_techs(&player.researched_techs, info.tech_tree()).city_limit()
-        as usize;
+    let limit = info.modifiers(player, snapshot).city_limit() as usize;
     let towns = snapshot
         .entities
         .iter()

@@ -10,6 +10,7 @@ mod naval;
 mod roads;
 mod runtime_flow;
 mod scout;
+mod wonders;
 
 use crate::*;
 use shared::{BuildingDef, EntityId, PlayerId, UnitType};

@@ -75,6 +75,13 @@ pub struct AiProfile {
     pub first_attack: u64,
     /// Whether it builds a stable and trains horsemen.
     pub rides: bool,
+    /// Whether, once its army is at strength, it goes up the ages: more
+    /// citizens, a library, the Feudal Age, a dockyard with fishing boats
+    /// for gold, a university with scholars, the Castle Age, and Commerce
+    /// research when a price won't fit in its storehouses.
+    pub advances: bool,
+    /// Wonders it builds, one at a time, once it advances.
+    pub wonders: u32,
 }
 
 /// The even-handed workforce: food pays for every unit, wood for every
@@ -104,6 +111,8 @@ impl AiProfile {
             breather: 0,
             first_attack: 0,
             rides: false,
+            advances: false,
+            wonders: 0,
         };
         match difficulty {
             // Minutes, at 20 ticks a second.
@@ -121,6 +130,8 @@ impl AiProfile {
                 improves: true,
                 first_attack: 10 * 60 * 20,
                 rides: true,
+                advances: true,
+                wonders: 1,
                 ..plain
             },
             AiDifficulty::Hard => Self {
@@ -131,6 +142,8 @@ impl AiProfile {
                 improves: true,
                 first_attack: 6 * 60 * 20,
                 rides: true,
+                advances: true,
+                wonders: 2,
                 ..plain
             },
         }
@@ -146,7 +159,8 @@ impl AiProfile {
     /// towards one resource, raise its barracks early, found its next city
     /// before its army is complete, or put its city before its army. It never gains what
     /// its level does not have: an easy opponent still neither improves its
-    /// city nor expands. It also assigns some of its citizens on a whim and
+    /// city nor expands, and how far it goes up the ages and how many wonders
+    /// it builds are its level's alone. It also assigns some of its citizens on a whim and
     /// pauses for a different while after each purchase, so two opponents
     /// with the same leanings still drift apart.
     pub fn for_opponent(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
@@ -335,6 +349,16 @@ const RIDDEN: [UnitType; 2] = [UnitType::Cavalry, UnitType::MountedArcher];
 /// Most town centers an expanding computer player builds.
 pub const MAX_TOWNS: usize = 3;
 
+/// Citizens a profile that advances trains beyond its own target, once it
+/// starts to (see [`AiProfile::advances`]).
+const ADVANCING_CITIZENS: u32 = 6;
+/// Fishing boats it keeps, for gold.
+const FISHING_BOATS: u32 = 3;
+/// Scholars it keeps in its university, for knowledge.
+const SCHOLARS: u32 = 3;
+/// A wonder's crew: a third of its citizens, within these bounds (the most
+/// is the data's `max_builders`, past which more add nothing).
+const WONDER_CREW: (u32, u32) = (2, 10);
 /// How working toward a piece of research stands
 /// ([`Turn::research_toward`]): one that raises the city limit, or one that
 /// unlocks a building.
@@ -381,6 +405,8 @@ struct UnitView {
     moving: bool,
     /// Fighting, or under orders to.
     engaged: bool,
+    /// A fishing boat sent to a fish site.
+    fishing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -392,6 +418,8 @@ struct BuildingView {
     building_type: BuildingType,
     footprint: u32,
     under_construction: bool,
+    /// Taken with its city a moment ago and not yet settled.
+    assimilating: bool,
     /// What the building's queue holds, with each entry's population.
     /// Empty for buildings without a queue.
     queue: Vec<(QueueKind, u32)>,
@@ -440,6 +468,7 @@ type AiUnits<'w, 's> = Query<
         Option<&'static CitizenTask>,
         Option<&'static MoveTarget>,
         Option<&'static Combatant>,
+        Option<&'static Fisher>,
     ),
 >;
 
@@ -454,6 +483,7 @@ type AiBuildings<'w, 's> = Query<
         Option<&'static ProductionQueue>,
         Option<&'static UnderConstruction>,
         Option<&'static Workplace>,
+        Has<Assimilating>,
     ),
 >;
 
@@ -538,7 +568,7 @@ pub fn ai_system(
 
 fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> WorldView {
     let mut view = WorldView::default();
-    for (sim, owner, pos, unit, task, target, fighter) in units.iter() {
+    for (sim, owner, pos, unit, task, target, fighter, fisher) in units.iter() {
         view.units.push(UnitView {
             id: sim.id,
             owner: owner.player_id,
@@ -548,14 +578,15 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             task: task.map(|task| task.task),
             moving: target.is_some(),
             engaged: fighter.is_some_and(|f| f.engaged()),
+            fishing: fisher.is_some_and(|f| f.node.is_some()),
         });
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
-        .filter_map(|(.., workplace)| workplace)
+        .filter_map(|(.., workplace, _)| workplace)
         .flat_map(|workplace| workplace.nodes.iter().map(|node| node.0))
         .collect();
-    for (sim, owner, pos, building, queue, site, workplace) in buildings.iter() {
+    for (sim, owner, pos, building, queue, site, workplace, assimilating) in buildings.iter() {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -564,6 +595,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             building_type: building.building_type,
             footprint: building.footprint,
             under_construction: site.is_some(),
+            assimilating,
             queue: queue.map_or_else(Vec::new, |queue| {
                 queue
                     .items
@@ -695,6 +727,18 @@ fn decide(
 }
 
 impl<'a> Turn<'a> {
+    /// This player's modifiers: research, and the wonders they hold
+    /// finished and settled (as `modifiers_system` works them out).
+    fn modifiers(&self) -> Modifiers {
+        let wonders: Vec<BuildingType> = self
+            .own_buildings()
+            .filter(|b| !b.under_construction && !b.assimilating)
+            .filter(|b| self.def(b.building_type).is_some_and(|def| def.is_wonder()))
+            .map(|b| b.building_type)
+            .collect();
+        Modifiers::compute(&self.state.researched_techs, &wonders, self.rules.data)
+    }
+
     fn own_buildings(&self) -> impl Iterator<Item = &'a BuildingView> + '_ {
         let player = self.player;
         self.view
@@ -1313,8 +1357,7 @@ impl<'a> Turn<'a> {
         let growing = self
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
-        let limit = Modifiers::from_techs(&self.state.researched_techs, &self.rules.data.tech_tree)
-            .city_limit() as usize;
+        let limit = self.modifiers().city_limit() as usize;
         let wants_a_city = self.profile.expands && !growing && towns < MAX_TOWNS;
         let may_found = wants_a_city && towns < limit;
         // A profile that looks ahead founds its next city a few soldiers
@@ -1372,10 +1415,324 @@ impl<'a> Turn<'a> {
             && self.rules.data.building_defs.buildings.iter().any(|def| {
                 def.boost.is_some() && def.locked_for(&self.state.researched_techs).is_some()
             });
-        self.profile.rides
-            && !has_stable
-            && (self.construct(BuildingType::Stable)
-                || (!improvements_locked && self.unlock(BuildingType::Stable) == Progress::Ordered))
+        if self.profile.rides && !has_stable {
+            return self.construct(BuildingType::Stable)
+                || (!improvements_locked
+                    && self.unlock(BuildingType::Stable) == Progress::Ordered);
+        }
+        self.profile.advances && self.advance()
+    }
+
+    /// Go up the ages and build wonders (see [`AiProfile::advances`]), one
+    /// step at a time: more citizens; a library in the capital; the Feudal
+    /// Age; a dockyard and fishing boats, where there are fish in reach,
+    /// for gold; the first wonder; a university (after the research that
+    /// unlocks it) and scholars, once there is gold, for knowledge; the
+    /// Castle Age; then the next wonder. A step it
+    /// can't take (no fish, so no gold) is passed over; one it can't yet
+    /// pay for keeps its resources.
+    ///
+    /// Returns whether anything was ordered.
+    fn advance(&mut self) -> bool {
+        self.staff_wonders();
+        self.go_fishing();
+        let citizens = self.profile.citizens + ADVANCING_CITIZENS;
+        if self.train(UnitType::Citizen, citizens) {
+            return true;
+        }
+        let Some(capital) = self.towns().next() else {
+            return false;
+        };
+        let has_any =
+            |turn: &Self, kind: BuildingType| turn.own_buildings().any(|b| b.building_type == kind);
+        if !has_any(self, BuildingType::Library) {
+            return self.construct_in(BuildingType::Library, Some(capital));
+        }
+        if !self.has_a_finished(BuildingType::Library) {
+            return false;
+        }
+        if !self.reached("feudal_age") {
+            return self.research_at(BuildingType::Library, "feudal_age");
+        }
+
+        // Gold, from the sea.
+        let gold = self.fish_in_reach() && self.coast_in_reach();
+        if gold {
+            if !has_any(self, BuildingType::Dockyard) {
+                return self.construct(BuildingType::Dockyard);
+            }
+            if self.train(UnitType::FishingBoat, FISHING_BOATS) {
+                return true;
+            }
+        }
+        let has_gold = |turn: &Self| {
+            let mut a_little = ResourceBundle::ZERO;
+            a_little.gold = 1;
+            turn.can_come_by(&a_little)
+        };
+
+        if self.wonders_held_or_building() == 0 {
+            return self.build_a_wonder();
+        }
+
+        // Knowledge, from scholars, who are paid in gold.
+        if has_gold(self) {
+            if !has_any(self, BuildingType::University) {
+                // The research that unlocks it first.
+                return match self.unlock(BuildingType::University) {
+                    Progress::Ordered => true,
+                    Progress::Saving | Progress::Underway => false,
+                    Progress::OutOfReach => {
+                        self.construct_in(BuildingType::University, Some(capital))
+                    }
+                };
+            }
+            if self.train(UnitType::Scholar, SCHOLARS) {
+                return true;
+            }
+        }
+        let scholars = self.count_units(UnitType::Scholar) > 0;
+        if !self.reached("castle_age") && scholars && has_gold(self) {
+            return self.research_at(BuildingType::Library, "castle_age");
+        }
+
+        self.wonders_held_or_building() < self.profile.wonders && self.build_a_wonder()
+    }
+
+    /// Whether it has reached age `id`.
+    fn reached(&self, id: &str) -> bool {
+        self.rules
+            .data
+            .tech_tree
+            .age_reached(&self.state.current_age.0, id)
+    }
+
+    /// Research `id` (a technology or an age) at its finished `place`, if it
+    /// can be paid for and isn't already under way. One thing at a time
+    /// there.
+    fn research_at(&mut self, place: BuildingType, id: &str) -> bool {
+        let tree = &self.rules.data.tech_tree;
+        let Some((cost, _)) = tree.research_price(id, self.modifiers().research_discount()) else {
+            return false;
+        };
+        let Some(building) = self
+            .own_buildings()
+            .find(|b| b.building_type == place && !b.under_construction && !b.assimilating)
+        else {
+            return false;
+        };
+        let busy = building
+            .queue
+            .iter()
+            .any(|(kind, _)| matches!(kind, QueueKind::Research(_)));
+        if busy || building.queue_full || !self.budget.subtract(&cost) {
+            return false;
+        }
+        self.commands.push(GameCommand::ResearchTech {
+            building: building.id,
+            tech_id: TechId::new(id),
+        });
+        true
+    }
+
+    /// Fish sites (food in the water) near one of its town centers.
+    fn fish_sites(&self) -> Vec<&'a NodeView> {
+        let towns: Vec<&BuildingView> = self.towns().collect();
+        self.view
+            .nodes
+            .iter()
+            .filter(|node| node.resource_type == ResourceType::Food)
+            .filter(|node| {
+                towns.iter().any(|town| {
+                    shared::distance(node.x, node.z, town.x, town.z) <= (SITE_REACH + 8) as f32
+                })
+            })
+            .collect()
+    }
+
+    fn fish_in_reach(&self) -> bool {
+        !self.fish_sites().is_empty()
+    }
+
+    /// Whether it has a dockyard, or somewhere on its shore to lay one.
+    fn coast_in_reach(&self) -> bool {
+        self.own_buildings()
+            .any(|b| b.building_type == BuildingType::Dockyard)
+            || self
+                .def(BuildingType::Dockyard)
+                .is_some_and(|def| self.find_site(def).is_some())
+    }
+
+    /// Send fishing boats with nothing to do to the fish site nearest its
+    /// first dockyard (the others spread out to sites of their own).
+    fn go_fishing(&mut self) {
+        let idle: Vec<EntityId> = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner == self.player && u.unit_type == UnitType::FishingBoat)
+            .filter(|u| !u.fishing && !u.moving && !u.engaged)
+            .map(|u| u.id)
+            .collect();
+        if idle.is_empty() {
+            return;
+        }
+        let Some(dock) = self
+            .own_buildings()
+            .find(|b| b.building_type == BuildingType::Dockyard && !b.under_construction)
+        else {
+            return;
+        };
+        let nearest = self.fish_sites().into_iter().min_by(|a, b| {
+            let da = shared::distance(a.x, a.z, dock.x, dock.z);
+            let db = shared::distance(b.x, b.z, dock.x, dock.z);
+            da.total_cmp(&db).then(a.id.cmp(&b.id))
+        });
+        if let Some(site) = nearest {
+            self.commands.push(GameCommand::Fish {
+                boats: idle,
+                node: site.id,
+            });
+        }
+    }
+
+    fn is_wonder(&self, kind: BuildingType) -> bool {
+        self.def(kind).is_some_and(|def| def.is_wonder())
+    }
+
+    /// Its wonders, finished or going up.
+    fn wonders_held_or_building(&self) -> u32 {
+        self.own_buildings()
+            .filter(|b| self.is_wonder(b.building_type))
+            .count() as u32
+    }
+
+    /// How many builders a wonder of its gets.
+    fn wonder_crew(&self, def: &BuildingDef) -> u32 {
+        let citizens = self.count_units(UnitType::Citizen);
+        let most = def.max_builders.unwrap_or(WONDER_CREW.1).min(WONDER_CREW.1);
+        (citizens / 3).clamp(WONDER_CREW.0, most)
+    }
+
+    /// Bring each of its wonder foundations up to its crew, one builder a
+    /// turn.
+    fn staff_wonders(&mut self) {
+        let sites: Vec<(EntityId, BuildingType)> = self
+            .own_buildings()
+            .filter(|b| b.under_construction && self.is_wonder(b.building_type))
+            .map(|b| (b.id, b.building_type))
+            .collect();
+        for (site, kind) in sites {
+            let Some(def) = self.def(kind) else { continue };
+            if self.crew_of(site) >= self.wonder_crew(def) {
+                continue;
+            }
+            let Some(builder) = self.take_builder() else {
+                return;
+            };
+            *self.crew.entry(site).or_default() += 1;
+            self.commands.push(GameCommand::Work {
+                entities: vec![builder],
+                building: site,
+            });
+        }
+    }
+
+    /// Lay the cheapest wonder it may build that fits in its storehouses,
+    /// once it can pay for it; if none fits, research the next Commerce
+    /// level to store more. Nothing while a wonder of its is going up.
+    fn build_a_wonder(&mut self) -> bool {
+        let building = self
+            .own_buildings()
+            .any(|b| b.under_construction && self.is_wonder(b.building_type));
+        if building {
+            return false;
+        }
+        let tree = &self.rules.data.tech_tree;
+        let standing: Vec<(BuildingType, Option<PlayerId>, bool)> = self
+            .view
+            .buildings
+            .iter()
+            .map(|b| (b.building_type, Some(b.owner), !b.under_construction))
+            .collect();
+        let mut open: Vec<&'a BuildingDef> = self
+            .rules
+            .data
+            .building_defs
+            .buildings
+            .iter()
+            .filter(|def| def.is_wonder())
+            .filter(|def| {
+                def.required_age
+                    .as_ref()
+                    .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
+            })
+            .filter(|def| {
+                shared::wonder_problem(def.building_type, self.player, standing.iter().copied())
+                    .is_none()
+            })
+            .filter(|def| self.can_come_by(&def.cost))
+            .collect();
+        // Cheapest first; the sort is stable, so ties keep the data's order.
+        open.sort_by_key(|def| def.cost.total());
+        let storage = self.state.storage;
+        let fits = |def: &&BuildingDef| {
+            ResourceType::ALL
+                .iter()
+                .all(|&r| def.cost.get(r) <= storage.get(r))
+        };
+        let Some(def) = open.iter().copied().find(fits) else {
+            // Somewhere to keep more, if there is one it wants.
+            return !open.is_empty() && self.research_commerce();
+        };
+        if !self.budget.can_afford(&def.cost) {
+            return false;
+        }
+        let Some(site) = self.find_site(def) else {
+            return false;
+        };
+        let mut builders = Vec::new();
+        for _ in 0..self.wonder_crew(def) {
+            match self.take_builder() {
+                Some(builder) => builders.push(builder),
+                None => break,
+            }
+        }
+        if builders.is_empty() {
+            return false;
+        }
+        self.lay_at(def, builders, site);
+        true
+    }
+
+    /// Whether it has, or has a way to gather, every resource in `cost`:
+    /// workers bring in food, wood and stone, fishing boats gold, and
+    /// scholars knowledge.
+    fn can_come_by(&self, cost: &ResourceBundle) -> bool {
+        let gatherers = |unit| self.count_units(unit) > 0;
+        ResourceType::ALL.iter().all(|&resource| {
+            let need = cost.get(resource);
+            need == 0
+                || need <= self.state.resources.get(resource)
+                || match resource {
+                    ResourceType::Gold => gatherers(UnitType::FishingBoat),
+                    ResourceType::Knowledge => gatherers(UnitType::Scholar),
+                    _ => true,
+                }
+        })
+    }
+
+    /// Research the next level of the Commerce line it may, for storage.
+    fn research_commerce(&mut self) -> bool {
+        let tree = &self.rules.data.tech_tree;
+        let researched = &self.state.researched_techs;
+        let next = tree
+            .offered_at(BuildingType::Library, researched)
+            .into_iter()
+            .find(|tech| tech.line.as_deref() == Some("commerce"))
+            .filter(|tech| tree.can_research(&tech.id, &self.state.current_age.0, researched))
+            .map(|tech| tech.id.clone());
+        next.is_some_and(|id| self.research_at(BuildingType::Library, &id))
     }
 
     /// Work toward one more city allowed: a library if it has none, then
@@ -1448,7 +1805,7 @@ impl<'a> Turn<'a> {
         if place.under_construction || place.queue_full || researching {
             return Progress::Underway;
         }
-        let discount = tree.research_discount(researched);
+        let discount = self.modifiers().research_discount();
         let Some((cost, _)) = tree.research_price(&tech.id, discount) else {
             return Progress::OutOfReach;
         };
@@ -1476,7 +1833,7 @@ impl<'a> Turn<'a> {
         }
         let tree = &self.rules.data.tech_tree;
         let researched = &self.state.researched_techs;
-        let discount = tree.research_discount(researched);
+        let discount = self.modifiers().research_discount();
         let places: Vec<&'a BuildingView> = self
             .own_buildings()
             .filter(|b| !b.under_construction && !b.queue_full)
@@ -1646,8 +2003,12 @@ impl<'a> Turn<'a> {
 
         let offsets = site_offsets();
         // Free-standing buildings keep a gap from the others if they can;
-        // when the city is too full for that, they go wherever they fit.
-        let gaps: &[f32] = if free_standing {
+        // when the city is too full for that, they go wherever they fit. A
+        // wonder always keeps it: it is too big to squeeze in without
+        // walling something in.
+        let gaps: &[f32] = if def.is_wonder() {
+            &[BUILDING_GAP]
+        } else if free_standing {
             &[BUILDING_GAP, 0.0]
         } else {
             &[0.0]
@@ -1830,6 +2191,7 @@ mod tests {
                 building_type: kind,
                 footprint,
                 under_construction: site,
+                assimilating: false,
                 queue: Vec::new(),
                 queue_full: false,
                 slots: None,
@@ -1848,6 +2210,7 @@ mod tests {
                 task,
                 moving: false,
                 engaged: false,
+                fishing: false,
             });
             self.state.population += 1;
             id
@@ -2284,6 +2647,209 @@ mod tests {
         (table, farm, camp)
     }
 
+    /// [`garrisoned`], with its army at strength, every city improvement
+    /// up (one researching, so no upgrade is bought) and no room to train
+    /// another citizen: what is left for it is to advance.
+    fn advancing(difficulty: AiDifficulty) -> Table {
+        let (mut table, ..) = garrisoned(difficulty);
+        let profile = AiProfile::for_difficulty(difficulty);
+        for _ in 0..profile.soldiers {
+            table.unit(UnitType::Infantry, None);
+        }
+        let granary = table.building(BuildingType::Granary, (12.0, 0.0), false);
+        table.building(BuildingType::LumberMill, (-12.0, 0.0), false);
+        table.building(BuildingType::Smelter, (0.0, 12.0), false);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == granary)
+            .unwrap()
+            .queue
+            .push((QueueKind::Research("granary_1".into()), 0));
+        table.state.population_cap = table.state.population;
+        table.state.resources = ResourceBundle::splat(3000);
+        table.state.storage = ResourceBundle::splat(3000);
+        table
+    }
+
+    fn in_age(table: &mut Table, age: &str) {
+        table.state.current_age = shared::AgeId::new(age);
+    }
+
+    /// No gold and no knowledge, and no way to gather either (the table's
+    /// map has no sea).
+    fn without_gold_or_knowledge(table: &mut Table) {
+        table.state.resources.gold = 0;
+        table.state.resources.knowledge = 0;
+    }
+
+    #[test]
+    fn an_advancing_profile_raises_a_library_then_the_feudal_age() {
+        let mut table = advancing(AiDifficulty::Medium);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Library]);
+
+        // Going up, it waits for it.
+        let library = table.building(BuildingType::Library, (-6.0, 6.0), true);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(laid(&table, &commands).is_empty());
+        assert!(researches(&commands).is_empty());
+
+        table.view.buildings.last_mut().unwrap().under_construction = false;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(commands.iter().any(|command| matches!(
+            command,
+            GameCommand::ResearchTech { building, tech_id }
+                if *building == library && tech_id.0 == "feudal_age"
+        )));
+
+        // An easy opponent stays where it is.
+        let table = advancing(AiDifficulty::Easy);
+        let commands = table.decide(AiDifficulty::Easy);
+        assert!(laid(&table, &commands).is_empty());
+        assert!(researches(&commands).is_empty());
+    }
+
+    #[test]
+    fn it_lays_the_cheapest_wonder_it_can_gather_for_with_a_crew() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "feudal_age");
+        without_gold_or_knowledge(&mut table);
+        // The Great Library and the Colossus are cheaper, but cost knowledge
+        // and gold it has no way to come by.
+        let commands = table.decide(AiDifficulty::Medium);
+        let laid = table.foundations(&commands);
+        assert_eq!(laid.len(), 1);
+        let (kind, builders) = &laid[0];
+        assert_eq!(*kind, BuildingType::HangingGardens);
+        assert_eq!(builders.len() as u32, WONDER_CREW.0);
+
+        // With gold in store it goes for the cheaper Colossus.
+        table.state.resources.gold = 200;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid_kinds(&table, &commands), vec![BuildingType::Colossus]);
+    }
+
+    fn laid_kinds(table: &Table, commands: &[GameCommand]) -> Vec<BuildingType> {
+        laid(table, commands)
+    }
+
+    #[test]
+    fn a_wonder_someone_finished_is_passed_over() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "feudal_age");
+        without_gold_or_knowledge(&mut table);
+        table.state.resources.gold = 200;
+        // A rival's, far away.
+        let theirs = table.building(BuildingType::Colossus, (200.0, 200.0), false);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == theirs)
+            .unwrap()
+            .owner = PlayerId(3);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
+    }
+
+    #[test]
+    fn a_price_too_big_to_store_means_commerce_first() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "feudal_age");
+        without_gold_or_knowledge(&mut table);
+        // The Hanging Gardens need 600 wood.
+        table.state.storage = ResourceBundle::splat(500);
+        // Commerce I is done (its storehouses need it), so the next level,
+        // Commerce II, which takes a little knowledge.
+        table.state.resources.knowledge = 100;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(laid(&table, &commands).is_empty());
+        assert_eq!(researches(&commands), vec!["commerce_2".to_owned()]);
+    }
+
+    #[test]
+    fn it_researches_scribes_before_it_lays_a_university() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "feudal_age");
+        table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+        // Nothing else being researched, and no upgrades it wants to buy.
+        for building in &mut table.view.buildings {
+            building.queue.clear();
+        }
+        let profile = AiProfile {
+            improves: false,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(laid(&table, &commands).is_empty());
+        assert_eq!(researches(&commands), vec!["science_1".to_owned()]);
+    }
+
+    #[test]
+    fn with_its_wonder_up_and_scholars_at_work_it_goes_for_the_castle_age() {
+        let mut table = advancing(AiDifficulty::Medium);
+        let library = table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age(&mut table, "feudal_age");
+        table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+        // No university yet, though Scribes unlocked it: it lays one, since
+        // it has gold to pay scholars.
+        table.state.researched_techs.push("science_1".to_owned());
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::University]);
+
+        table.building(BuildingType::University, (6.0, 6.0), false);
+        for _ in 0..SCHOLARS {
+            table.unit(UnitType::Scholar, None);
+        }
+        table.state.population_cap = table.state.population;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(commands.iter().any(|command| matches!(
+            command,
+            GameCommand::ResearchTech { building, tech_id }
+                if *building == library && tech_id.0 == "castle_age"
+        )));
+    }
+
+    #[test]
+    fn medium_builds_one_wonder_and_hard_two() {
+        let next_wonder = |difficulty| {
+            let mut table = advancing(difficulty);
+            table.building(BuildingType::Library, (-6.0, 6.0), false);
+            table.building(BuildingType::University, (6.0, 6.0), false);
+            for _ in 0..SCHOLARS {
+                table.unit(UnitType::Scholar, None);
+            }
+            table.state.population_cap = table.state.population;
+            in_age(&mut table, "castle_age");
+            table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+            // (One that founds no more cities, so it gets this far.)
+            let profile = AiProfile {
+                expands: false,
+                ..AiProfile::for_difficulty(difficulty)
+            };
+            let commands = table.decide_as(&profile, 0, &mut fresh());
+            laid(&table, &commands)
+                .into_iter()
+                .filter(|kind| {
+                    table
+                        .data
+                        .building_defs
+                        .for_type(*kind)
+                        .unwrap()
+                        .is_wonder()
+                })
+                .count()
+        };
+        assert_eq!(next_wonder(AiDifficulty::Medium), 0);
+        assert_eq!(next_wonder(AiDifficulty::Hard), 1);
+    }
+
     fn laid(table: &Table, commands: &[GameCommand]) -> Vec<BuildingType> {
         table
             .foundations(commands)
@@ -2367,7 +2933,7 @@ mod tests {
             GameCommand::ResearchTech { building, .. } if *building == library
         )));
 
-        // The next level wants a later age, which it never reaches.
+        // The next level wants the Feudal Age, which it hasn't reached yet.
         let mut table = ready_to_expand(AiDifficulty::Hard, 2, &["civic_1"]);
         table.building(BuildingType::Library, (-6.0, 6.0), false);
         let commands = table.decide(AiDifficulty::Hard);
@@ -2482,7 +3048,7 @@ mod tests {
         // A lumber mill is going up: the granary waits for it.
         let mill = table.building(BuildingType::LumberMill, (-6.0, 0.0), true);
         table.citizen(Task::Build(mill));
-        assert!(laid(&table, &table.decide(AiDifficulty::Medium)).is_empty());
+        assert!(!laid(&table, &table.decide(AiDifficulty::Medium)).contains(&BuildingType::Granary));
         table.view.buildings.last_mut().unwrap().under_construction = false;
         assert_eq!(
             laid(&table, &table.decide(AiDifficulty::Medium)),

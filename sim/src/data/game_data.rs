@@ -1,7 +1,10 @@
 //! Game data resource - holds all loaded RON data and computed modifiers
 
 use bevy_ecs::prelude::*;
-use shared::{PlayerId, ResourceType};
+use shared::{
+    BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
+    ResourceType,
+};
 use std::collections::HashMap;
 
 use crate::data::{BuildingDefs, TechEffect, TechTree, UnitDefs};
@@ -34,6 +37,26 @@ impl GameData {
         let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
+        for def in &building_defs.buildings {
+            if let Some(age) = &def.required_age {
+                if tech_tree.get_age(age).is_none() {
+                    return Err(format!(
+                        "buildings: '{}' needs unknown age '{age}'",
+                        def.name
+                    ));
+                }
+            }
+        }
+        // A unit sent out every so often is a building's doing.
+        for tech in &tech_tree.techs {
+            if tech
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, TechEffect::FreeUnit { .. }))
+            {
+                return Err(format!("techs: '{}' can't send out units", tech.id));
+            }
+        }
         // A building unlocked by research is unlocked by a technology that
         // exists, researched somewhere that is there from the start.
         for def in &building_defs.buildings {
@@ -80,10 +103,35 @@ impl GameData {
     }
 }
 
-/// Per-player modifiers computed from researched techs
+/// The wonders `player` holds as `entities` show them: finished, and not
+/// still assimilating after a capture. Their bonuses count.
+pub fn wonders_held(
+    entities: &[EntitySnapshot],
+    player: PlayerId,
+    data: &GameData,
+) -> Vec<BuildingType> {
+    entities
+        .iter()
+        .filter(|e| e.owner == Some(player) && e.construction.is_none() && e.assimilating.is_none())
+        .filter_map(|e| match e.entity_type {
+            EntityType::Building(kind) => Some(kind),
+            _ => None,
+        })
+        .filter(|&kind| {
+            data.building_defs
+                .for_type(kind)
+                .is_some_and(|def| def.is_wonder())
+        })
+        .collect()
+}
+
+/// Per-player modifiers computed from researched techs and wonders held
 #[derive(Resource, Default)]
 pub struct PlayerModifiers {
     pub modifiers: HashMap<PlayerId, Modifiers>,
+    /// The wonders each player holds finished and settled, as of the start
+    /// of the tick (`modifiers_system`).
+    wonders: HashMap<PlayerId, Vec<BuildingType>>,
 }
 
 impl PlayerModifiers {
@@ -95,14 +143,25 @@ impl PlayerModifiers {
         self.modifiers.entry(player_id).or_default()
     }
 
-    /// Recalculate modifiers for a player based on their researched techs
+    /// Recalculate a player's modifiers from their research and the wonders
+    /// they were last found holding ([`Self::set_wonders`]).
     pub fn recalculate(
         &mut self,
         player_id: PlayerId,
         researched_techs: &[String],
-        tech_tree: &TechTree,
+        data: &GameData,
     ) {
-        *self.get_mut(player_id) = Modifiers::from_techs(researched_techs, tech_tree);
+        let wonders = self.wonders(player_id).to_vec();
+        *self.get_mut(player_id) = Modifiers::compute(researched_techs, &wonders, data);
+    }
+
+    /// The wonders `player_id` holds, finished and settled.
+    pub fn wonders(&self, player_id: PlayerId) -> &[BuildingType] {
+        self.wonders.get(&player_id).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn set_wonders(&mut self, player_id: PlayerId, wonders: Vec<BuildingType>) {
+        self.wonders.insert(player_id, wonders);
     }
 }
 
@@ -128,8 +187,14 @@ pub struct Modifiers {
     /// Extra storage for each resource.
     pub storage_bonus: u32,
     /// Discount on research cost and time (percent, uncapped here; see
-    /// [`TechTree::research_discount`]).
+    /// [`Modifiers::research_discount`]).
     pub research_discount: u32,
+    /// Resources paid to the player every minute, besides what their workers
+    /// bring in (a wonder's tribute).
+    pub tribute: ResourceBundle,
+    /// Hit points a second enemy units on the player's land lose beyond the
+    /// usual attrition.
+    pub attrition_bonus: u32,
 }
 
 impl Modifiers {
@@ -138,7 +203,8 @@ impl Modifiers {
         Self::default()
     }
 
-    /// The modifiers of a player who has researched `researched`.
+    /// The modifiers of a player who has researched `researched` and holds
+    /// no wonder.
     pub fn from_techs(researched: &[String], tech_tree: &TechTree) -> Self {
         let mut mods = Self::default();
         for tech in researched.iter().filter_map(|id| tech_tree.get_tech(id)) {
@@ -147,6 +213,38 @@ impl Modifiers {
             }
         }
         mods
+    }
+
+    /// The modifiers of a player who has researched `researched` and holds
+    /// the finished, settled wonders `wonders`.
+    pub fn compute(researched: &[String], wonders: &[BuildingType], data: &GameData) -> Self {
+        let mut mods = Self::from_techs(researched, &data.tech_tree);
+        for def in wonders
+            .iter()
+            .filter_map(|&wonder| data.building_defs.for_type(wonder))
+        {
+            for effect in &def.effects {
+                mods.apply_effect(effect);
+            }
+        }
+        mods
+    }
+
+    /// A player's modifiers as a snapshot shows them: their research, and
+    /// the wonders they hold ([`wonders_held`]).
+    pub fn of_snapshot(
+        player: &PlayerSnapshot,
+        entities: &[EntitySnapshot],
+        data: &GameData,
+    ) -> Self {
+        let wonders = wonders_held(entities, player.id, data);
+        Self::compute(&player.researched_techs, &wonders, data)
+    }
+
+    /// Research's discount, in percent, up to the most allowed.
+    pub fn research_discount(&self) -> u32 {
+        self.research_discount
+            .min(crate::data::tech_data::MAX_RESEARCH_DISCOUNT)
     }
 
     /// How many cities (town centers) the player may have.
@@ -189,6 +287,16 @@ impl Modifiers {
             TechEffect::BorderBonus { tiles } => self.border_bonus += tiles,
             TechEffect::StorageBonus { amount } => self.storage_bonus += amount,
             TechEffect::ResearchDiscount { percent } => self.research_discount += percent,
+            TechEffect::Tribute {
+                resource,
+                per_minute,
+            } => {
+                let more = self.tribute.get(*resource) + per_minute;
+                self.tribute.set(*resource, more);
+            }
+            TechEffect::AttritionBonus { per_second } => self.attrition_bonus += per_second,
+            // The building's own doing (`production_system`).
+            TechEffect::FreeUnit { .. } => {}
             // Raises the cap once, when researched (`production_system`).
             TechEffect::PopulationCapBonus { .. } => {}
             TechEffect::UnlockUnit { .. } | TechEffect::UnlockBuilding { .. } => {

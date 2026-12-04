@@ -87,6 +87,9 @@ impl SelectionState {
 #[derive(Resource, Default)]
 pub struct BuildingPlacementState {
     pub placing: Option<BuildingType>,
+    /// The building type whose page of the build menu is open, if one is
+    /// (the menu starts with the types).
+    pub category: Option<shared::BuildingCategory>,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,
@@ -169,6 +172,9 @@ pub fn handle_pointer(
         input_state.attack_move = false;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
         placement.placing = None;
+    } else if keyboard.just_pressed(KeyCode::Escape) && placement.category.is_some() {
+        // Back from a page of the build menu to the building types.
+        placement.category = None;
     } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
         input_state.attack_move = false;
         session.enqueue(GameCommand::Stop {
@@ -374,11 +380,13 @@ pub fn handle_pointer(
                 return;
             }
             // Right click a rival's unit or building: attack it. Those that
-            // can't fight stay where they are.
+            // can't fight stay where they are. A finished wonder can't be
+            // attacked: a click on one is a move.
             let enemy = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
                 matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
             })
-            .filter(|id| enemy_of(snapshot.as_ref(), *id, me));
+            .filter(|id| enemy_of(snapshot.as_ref(), *id, me))
+            .filter(|id| !finished_wonder(&session, snapshot.as_ref(), *id));
             if let Some(target) = enemy {
                 session.enqueue(GameCommand::Attack {
                     entities: selection.selected.clone(),
@@ -551,6 +559,26 @@ fn enemy_of(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: Play
         .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
         .and_then(|entity| entity.owner)
         .is_some_and(|owner| owner != player && !owner.is_neutral())
+}
+
+/// Whether `id` is a finished wonder, which nobody can attack.
+fn finished_wonder(
+    session: &SimSession,
+    snapshot: Option<&shared::WorldSnapshot>,
+    id: EntityId,
+) -> bool {
+    let Some(entity) = snapshot.and_then(|s| s.entities.iter().find(|e| e.id == id)) else {
+        return false;
+    };
+    let EntityType::Building(kind) = entity.entity_type else {
+        return false;
+    };
+    entity.construction.is_none()
+        && session
+            .info
+            .as_ref()
+            .and_then(|info| info.building_def(kind))
+            .is_some_and(|def| def.is_wonder())
 }
 
 fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
