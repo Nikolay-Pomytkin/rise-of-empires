@@ -4,7 +4,10 @@
 //!   it was ordered to attack, an enemy that comes within sight of a
 //!   soldier standing idle or attack-moving, or whoever just hit it), walks
 //!   into reach and strikes on its cooldown. Missiles always hit, at once:
-//!   the client draws the arrow. Then every finished building that shoots
+//!   the client draws the arrow. Only ships fight on the water: anyone else
+//!   rows across it (a land unit whose owner has a dockyard) but strikes only
+//!   standing on land, comes ashore to fight, and takes on nothing out on
+//!   the water that it can't hit from where it stands ashore. Then every finished building that shoots
 //!   (a castle, [`Tower`]) looses a volley at the nearest enemy unit in
 //!   reach, an arrow more for each soldier garrisoned inside it.
 //! - [`capture_system`]: a finished town center brought to nothing changes
@@ -23,13 +26,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingType, Domain, EntityId, LandRegions, PlayerId, PlayerStatus, UnitType,
+    BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus, UnitType,
     VictoryCondition, TERRITORY_WIN_PERMILLE,
 };
 
 use crate::components::*;
 use crate::data::{GameData, PlayerModifiers, UnitDef};
-use crate::systems::{garrison_exits, TerritoryMap};
+use crate::systems::{cell_of, garrison_exits, Obstacles, TerritoryMap};
 use crate::world::{SimWorld, Victory, WorldMap};
 use crate::TickScheduler;
 
@@ -220,6 +223,38 @@ fn chase_goal(at: (f32, f32), mark: &Mark) -> (f32, f32) {
     }
 }
 
+/// Where a unit afloat at `at` comes ashore to fight `mark`: the middle of
+/// the land tile nearest it, clear of buildings, trees and peaks, from which
+/// `mark` is within `range`. `None` if no such tile is near the mark.
+fn landing(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    at: (f32, f32),
+    mark: &Mark,
+    range: f32,
+) -> Option<(f32, f32)> {
+    let reach = (range + mark.radius + UNIT_RADIUS).ceil() as i32 + 1;
+    let (cx, cz) = (mark.x.round() as i32, mark.z.round() as i32);
+    let mut best: Option<(f32, (i32, i32))> = None;
+    for tz in cz - reach..=cz + reach {
+        for tx in cx - reach..=cx + reach {
+            let (x, z) = (tx as f32, tz as f32);
+            if !map.is_land(x, z)
+                || obstacles.building_at(cell_of(x, z)).is_some()
+                || edge_distance((x, z), mark) > range
+            {
+                continue;
+            }
+            let d = (x - at.0) * (x - at.0) + (z - at.1) * (z - at.1);
+            // Ties keep the first in row order.
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, (tx, tz)));
+            }
+        }
+    }
+    best.map(|(_, (tx, tz))| (tx as f32, tz as f32))
+}
+
 /// A blow about to land.
 struct Hit {
     victim: usize,
@@ -284,6 +319,7 @@ pub fn combat_system(
     game_data: Res<GameData>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
+    obstacles: Res<Obstacles>,
     targets: Targets,
     mut fighters: Fighters,
     mut health: Query<&mut Health>,
@@ -372,25 +408,41 @@ pub fn combat_system(
         let here = (pos.x, pos.z);
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let citizen = task.is_some();
+        // Only ships fight on the water. Anyone else rowing across it strikes
+        // nothing until it is ashore, and takes on only what it can hit from
+        // land: anything on land, or something on the water already in its
+        // reach from where it stands ashore (archers at a ship by the beach).
+        let ship = def.domain == Domain::Sea;
+        let afloat = !ship && !map.0.is_land(here.0, here.1);
+        let from_land = |mark: &Mark| {
+            ship || map.0.is_land(mark.x, mark.z)
+                || (!afloat && edge_distance(here, mark) <= def.attack_range)
+        };
         // Somewhere it can fight from: within reach, or where it can go (on
         // foot, only on the land it stands on).
         let reachable = |mark: &Mark| {
-            edge_distance(here, mark) <= def.attack_range
-                || (domain.allows(&map.0, mark.x, mark.z)
-                    && (domain != Domain::Land
-                        || regions.at(here.0, here.1) == regions.at(mark.x, mark.z)))
+            from_land(mark)
+                && (edge_distance(here, mark) <= def.attack_range
+                    || (domain.allows(&map.0, mark.x, mark.z)
+                        && (domain != Domain::Land
+                            || regions.at(here.0, here.1) == regions.at(mark.x, mark.z))))
         };
 
-        // The target it already has, if that is still an enemy standing.
+        // The target it already has, if that is still an enemy standing
+        // where it can fight it.
         if let CombatOrder::Attack(target) = fighter.order {
-            if field.enemy(target, me).is_some() {
-                fighter.target = Some(target);
-            } else {
-                fighter.order = CombatOrder::None;
-                fighter.target = None;
+            match field.enemy(target, me) {
+                Some(index) if from_land(&field.marks[index]) => fighter.target = Some(target),
+                _ => {
+                    fighter.order = CombatOrder::None;
+                    fighter.target = None;
+                }
             }
         }
-        let mut current = fighter.target.and_then(|t| field.enemy(t, me));
+        let mut current = fighter
+            .target
+            .and_then(|t| field.enemy(t, me))
+            .filter(|&index| from_land(&field.marks[index]));
         // A chase that lost its way (water, or no path) is given up.
         if let (Some(_), Some(chase)) = (current, fighter.chase) {
             if move_target.is_none()
@@ -465,7 +517,7 @@ pub fn combat_system(
                     }
                 }
                 fighter.target = Some(mark.id);
-                if edge_distance(here, mark) <= def.attack_range {
+                if edge_distance(here, mark) <= def.attack_range && !afloat {
                     fighter.in_range = true;
                     fighter.chase = None;
                     if move_target.is_some() {
@@ -489,7 +541,11 @@ pub fn combat_system(
                     }
                 } else {
                     fighter.in_range = false;
-                    let goal = chase_goal(here, mark);
+                    // Afloat, it makes for the shore it can strike from.
+                    let goal = afloat
+                        .then(|| landing(&map.0, &obstacles, here, mark, def.attack_range))
+                        .flatten()
+                        .unwrap_or_else(|| chase_goal(here, mark));
                     // Plan a new path only once the target has moved well
                     // away from where the last one led.
                     let slack = (shared::distance(here.0, here.1, goal.0, goal.1) * 0.25).max(1.0);

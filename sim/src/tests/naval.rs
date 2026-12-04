@@ -1,6 +1,7 @@
 //! Water and learning: dockyards, units rowing across the sea, fishing, and
 //! scholars at a university.
 
+use super::combat::{hp, order, RIVAL};
 use super::economy::{
     command, finish_at_nearest_site, me, rich_runtime, set_stock, snapshot, step, ME,
 };
@@ -335,4 +336,159 @@ fn later_research_costs_knowledge() {
             "{line}"
         );
     }
+}
+
+// Fighting by the water: only ships fight on it.
+
+/// A dockyard near the start (so player 1's soldiers row), with a point on
+/// the water `out` tiles beyond its waterside and the shore beside it: land
+/// a tile in from the water, three tiles along the coast from the dockyard
+/// so it isn't inside it.
+fn by_the_water(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    out: i32,
+) -> ((f32, f32), (f32, f32)) {
+    let (site, _) = finish_at_nearest_site(runtime, layout, BuildingType::Dockyard);
+    let side = coast_side(runtime.map(), 3, site.0 as f32, site.1 as f32).expect("on the coast");
+    let (dx, dz) = side.step();
+    // Along the coast: across the way to the water.
+    let (ax, az) = (dz, dx);
+    let water = (
+        (site.0 + dx * (1 + out)) as f32,
+        (site.1 + dz * (1 + out)) as f32,
+    );
+    assert!(
+        !runtime.map().is_land(water.0, water.1),
+        "{water:?} is water"
+    );
+    let shore = [3, -3, 4, -4]
+        .into_iter()
+        .map(|along| ((site.0 + ax * along) as f32, (site.1 + az * along) as f32))
+        .find(|&(x, z)| {
+            runtime.map().is_land(x, z)
+                && !runtime
+                    .map()
+                    .is_land(x + dx as f32 * 2.0, z + dz as f32 * 2.0)
+        })
+        .expect("shore beside the dockyard");
+    (water, shore)
+}
+
+/// How many blows `id` has struck in its current fight (0 with none).
+fn strikes(runtime: &SimRuntime, id: EntityId) -> u32 {
+    entity(runtime, id).combat.map_or(0, |c| c.strikes)
+}
+
+/// Step `ticks` ticks, checking after each that `id` struck nothing.
+#[track_caller]
+fn never_strikes(runtime: &mut SimRuntime, id: EntityId, ticks: u32) {
+    for _ in 0..ticks {
+        step(runtime, 1);
+        assert_eq!(strikes(runtime, id), 0, "it struck");
+    }
+}
+
+#[test]
+fn soldiers_on_the_water_come_ashore_before_they_strike() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (water, shore) = by_the_water(&mut runtime, &layout, 2);
+    let archer = super::spawn_unit_at(&mut runtime, UnitType::Archer, ME, water);
+    // A scout can't fight back, and it stands still.
+    let scout = super::spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, shore);
+    let range = runtime.unit_def(UnitType::Archer).unwrap().attack_range;
+    assert!(
+        distance(water.0, water.1, shore.0, shore.1) < range,
+        "in reach from the water"
+    );
+    step(&mut runtime, 2);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![archer],
+            target: scout,
+        },
+    );
+    for _ in 0..400 {
+        if strikes(&runtime, archer) > 0 {
+            break;
+        }
+        step(&mut runtime, 1);
+    }
+    assert!(strikes(&runtime, archer) > 0, "it struck in the end");
+    // It loosed that first arrow standing on land, not from the boat.
+    let [x, _, z] = entity(&runtime, archer).position;
+    assert!(runtime.map().is_land(x, z), "struck from ({x}, {z})");
+}
+
+#[test]
+fn soldiers_leave_what_is_out_on_the_water_alone() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (water, shore) = by_the_water(&mut runtime, &layout, 2);
+    // A rival's fishing boat out on the water, a few tiles off the beach.
+    let boat = super::spawn_unit_at(&mut runtime, UnitType::FishingBoat, RIVAL, water);
+    let spearman = super::spawn_unit_at(&mut runtime, UnitType::Infantry, ME, shore);
+    // Idle on the beach, with the boat in sight: it stays ashore.
+    never_strikes(&mut runtime, spearman, 200);
+    // Ordered to attack it, it lets the order go rather than row out.
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![spearman],
+            target: boat,
+        },
+    );
+    never_strikes(&mut runtime, spearman, 200);
+    let [x, _, z] = entity(&runtime, spearman).position;
+    assert!(runtime.map().is_land(x, z), "stayed ashore at ({x}, {z})");
+
+    // An archer on the beach with the boat in reach shoots it, all the same.
+    let archer = super::spawn_unit_at(&mut runtime, UnitType::Archer, ME, shore);
+    let range = runtime.unit_def(UnitType::Archer).unwrap().attack_range;
+    let [bx, _, bz] = entity(&runtime, boat).position;
+    assert!(distance(shore.0, shore.1, bx, bz) < range);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![archer],
+            target: boat,
+        },
+    );
+    step(&mut runtime, 100);
+    assert!(strikes(&runtime, archer) > 0, "shot from the beach");
+}
+
+#[test]
+fn warships_fight_on_the_water_and_rowers_cannot_strike_back() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (water, _) = by_the_water(&mut runtime, &layout, 3);
+    let warship = super::spawn_unit_at(&mut runtime, UnitType::Warship, ME, water);
+    // A rival spearman afloat beside it, which would strike back on land.
+    let beside = (water.0 + 0.5, water.1 + 0.5);
+    assert!(!runtime.map().is_land(beside.0, beside.1));
+    let rower = super::spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, beside);
+    step(&mut runtime, 2);
+    let full = hp(&runtime, warship).unwrap();
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: vec![warship],
+            target: rower,
+        },
+    );
+    for _ in 0..200 {
+        step(&mut runtime, 1);
+        if hp(&runtime, rower).is_some() {
+            assert_eq!(strikes(&runtime, rower), 0, "the rower struck back");
+        }
+    }
+    assert!(
+        strikes(&runtime, warship) > 0 || hp(&runtime, rower).is_none(),
+        "the warship struck"
+    );
+    assert_eq!(hp(&runtime, warship), Some(full));
 }

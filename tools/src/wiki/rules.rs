@@ -404,7 +404,8 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your citizens, soldiers and scouts row across water. A {boat} fishes and a {galley} fights; both only sail.</p>",
+        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your citizens, soldiers and scouts row across water. A {boat} fishes and a {galley} fights; both only sail.</p>\
+        <p>Only ships fight on the water. A unit rowing strikes nothing, not even back; sent to attack, it comes ashore first. It never rows out after something on the water, though archers on the beach can shoot a boat in reach.</p>",
         dock = name_of(data, BuildingType::Dockyard),
         boat = unit_of(data, UnitType::FishingBoat),
         galley = unit_of(data, UnitType::Warship),

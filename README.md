@@ -105,6 +105,8 @@ The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak t
 
 Units find their way around buildings, trees, mountains and lakes (they cross farms). On a road, citizens, soldiers and scouts walk half as fast again, and they take a road when it is only a little out of their way. Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, their citizens, soldiers and scouts cross water too, each rowing a little boat of its own. Fishing boats and galleys sail the water only.
 
+Only ships fight on the water. A soldier or citizen rowing strikes nothing and doesn't strike back; sent to attack, it comes ashore first, at the nearest spot it can strike from. Nothing out on the water is worth its while unless it stands on the beach with it in reach (archers can shoot a boat close in), so it never rows out after a ship.
+
 ### Economy
 
 Citizens build everything and work in what they build:
