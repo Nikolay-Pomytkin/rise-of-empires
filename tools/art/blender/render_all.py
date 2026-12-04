@@ -21,6 +21,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import army  # noqa: E402
+import caravan  # noqa: E402
 import siege  # noqa: E402
 import fields  # noqa: E402
 import flora  # noqa: E402
@@ -39,6 +40,7 @@ STATIC = {
     "barracks": (models.barracks, (-1.9, -1.45, 0), (1.9, 1.45, 2.3), True),
     "stable": (models.stable, (-1.9, -1.9, 0), (1.9, 1.9, 1.9), True),
     "siege_factory": (models.siege_factory, (-1.9, -1.9, 0), (1.9, 1.9, 2.1), True),
+    "castle": (models.castle, (-2.1, -2.1, 0), (2.1, 2.1, 3.45), True),
     # Trees: three species per biome (flora.py), `tree_<n>` temperate and
     # `tree_<n>_<biome>` for the others.
     **{
@@ -53,6 +55,7 @@ STATIC = {
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
+    "oil_seep": (models.oil_seep, (-1.0, -1.0, 0), (1.0, 1.0, 0.4), False),
     # Mountain peaks: 2x2-tile resource nodes, clustered into ranges; one
     # rock per biome (terra.py), named like the trees.
     **{
@@ -68,6 +71,7 @@ STATIC = {
     "farm": (models.farm, (-1.6, -1.6, 0), (1.6, 1.6, 0.95), True),
     "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
     "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
+    "oil_well": (models.oil_well, (-1.1, -1.1, 0), (1.1, 1.1, 2.75), True),
     "library": (models.library, (-1.6, -1.6, 0), (1.6, 1.6, 2.5), True),
     "granary": (models.granary, (-1.1, -1.1, 0), (1.1, 1.1, 1.45), True),
     "lumber_mill": (models.lumber_mill, (-1.1, -1.1, 0), (1.1, 1.1, 1.3), True),
@@ -75,6 +79,7 @@ STATIC = {
     "university": (models.university, (-1.6, -1.6, 0), (1.6, 1.6, 3.1), True),
     "university_mediterranean": (models.university_mediterranean, (-1.6, -1.6, 0), (1.6, 1.6, 3.2), True),
     "university_asian": (models.university_asian, (-1.6, -1.6, 0), (1.6, 1.6, 2.6), True),
+    "market": (models.market, (-1.6, -1.6, 0), (1.6, 1.6, 2.7), True),
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
@@ -103,13 +108,16 @@ CULTURE_BUILDINGS = (
     "barracks",
     "stable",
     "siege_factory",
+    "castle",
     "farm",
     "lumber_camp",
     "mine",
+    "oil_well",
     "library",
     "granary",
     "lumber_mill",
     "smelter",
+    "market",
 )
 for _culture in CULTURES:
     for _building, _top in (
@@ -117,13 +125,16 @@ for _culture in CULTURES:
         ("barracks", 2.2),
         ("stable", 1.9),
         ("siege_factory", 2.1),
+        ("castle", 3.45),
         ("farm", 1.15),
         ("lumber_camp", 1.2),
         ("mine", 1.6),
+        ("oil_well", 2.75),
         ("library", 2.9),
         ("granary", 1.45),
         ("lumber_mill", 1.3),
         ("smelter", 1.6),
+        ("market", 2.3),
     ):
         _, _lo, _hi, _team = STATIC[_building]
         STATIC[f"{_building}_{_culture}"] = (
@@ -202,6 +213,11 @@ SIEGE_ANIMS = {"idle": 6, "walk": 8, "attack": 8}
 CATAPULT_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.35))
 # The beam swings high and the sling whips out well past the frame.
 TREBUCHET_BOUNDS = ((-1.7, -1.7, 0.0), (1.7, 1.7, 2.7))
+# The caravan (caravan.py): a mule and its cart, about two and a half tiles
+# long before the map's scale, with the trader on the cart. It never fights
+# and never boards a boat: no `attack`, no `row`.
+CARAVAN_ANIMS = {"idle": 6, "walk": 8}
+CARAVAN_BOUNDS = ((-1.25, -1.25, 0.0), (1.25, 1.25, 1.5))
 
 # Other animated units: name -> (rig factory, animations {name: frames},
 # world bounds (lo, hi), scale). Each gets the citizen's sheet layout.
@@ -223,6 +239,7 @@ UNITS = {
     "mounted_archer": (army.MountedArcher, SOLDIER_ANIMS, MOUNTED_BOUNDS, CITIZEN_SCALE),
     "catapult": (siege.Catapult, SIEGE_ANIMS, CATAPULT_BOUNDS, CITIZEN_SCALE),
     "trebuchet": (siege.Trebuchet, SIEGE_ANIMS, TREBUCHET_BOUNDS, CITIZEN_SCALE),
+    "caravan": (caravan.Caravan, CARAVAN_ANIMS, CARAVAN_BOUNDS, CITIZEN_SCALE),
 }
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
@@ -302,10 +319,13 @@ PORTRAITS = {
     "barracks": (models.barracks, (0, 0, 0.95), 4.4, 20, True),
     "stable": (models.stable, (0, 0, 0.6), 4.0, 20, True),
     "siege_factory": (models.siege_factory, (0, 0, 0.7), 4.0, 20, True),
+    "castle": (models.castle, (0, 0, 1.4), 6.3, 20, True),
     "tree": (lambda: flora.tree(0), (0, 0, 1.45), 3.1, 12, False),
     "farm": (models.farm, (0, 0, 0.25), 3.6, 32, True),
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
     "mine": (models.mine, (0, 0, 0.45), 2.4, 22, True),
+    "oil_well": (models.oil_well, (0.1, 0.1, 0.8), 3.0, 20, True),
+    "oil_seep": (models.oil_seep, (0, 0, 0.05), 2.0, 32, False),
     "library": (models.library, (0, 0, 1.05), 3.6, 20, True),
     "granary": (models.granary, (0, 0, 0.55), 2.4, 22, True),
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
@@ -316,6 +336,7 @@ PORTRAITS = {
     "university": (models.university, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_asian": (models.university_asian, (0.1, 0.1, 1.05), 4.0, 18, True),
+    "market": (models.market, (0, 0, 0.8), 4.2, 20, True),
     "dockyard": (lambda: _dockyard_scene(""), (0.45, -0.45, 0.45), 5.0, 22, True),
     "dockyard_mediterranean": (lambda: _dockyard_scene("_mediterranean"), (0.45, -0.45, 0.45), 5.0, 22, True),
     "dockyard_asian": (lambda: _dockyard_scene("_asian"), (0.45, -0.45, 0.45), 5.0, 22, True),
@@ -329,6 +350,7 @@ PORTRAITS = {
     "mounted_archer": (lambda: _rider(army.MountedArcher), (0.08, 0, 1.3), 1.75, 10, True),
     "catapult": (lambda: _engine(siege.Catapult), (0.0, 0, 0.6), 2.5, 14, True),
     "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
+    "caravan": (lambda: _engine(caravan.Caravan, 265), (0.0, 0, 0.7), 2.5, 12, True),
 }
 # Wonders, framed a little wider than a town center (look-at height, size).
 for _name, (_z, _size) in {

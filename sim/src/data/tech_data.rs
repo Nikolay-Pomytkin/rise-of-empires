@@ -10,6 +10,10 @@ fn library() -> BuildingType {
     BuildingType::Library
 }
 
+fn first_era() -> u8 {
+    1
+}
+
 /// What a technology (or a wonder) does: see [`shared::Effect`].
 pub use shared::Effect as TechEffect;
 
@@ -40,6 +44,18 @@ pub struct TechDef {
 /// knowledge and gold included.
 pub type TechCost = ResourceBundle;
 
+/// An era: a run of ages that share one look for buildings, units and
+/// roads. Eras are numbered from 1, in the order they are listed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EraDef {
+    pub name: String,
+    /// What art of this era adds to a sprite's name, after its culture
+    /// (`town_center_asian_industrial`). `None` for the era today's plain
+    /// art belongs to.
+    #[serde(default)]
+    pub art: Option<String>,
+}
+
 /// An age in the tech tree
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgeDef {
@@ -58,11 +74,25 @@ pub struct AgeDef {
     /// The building the advance is researched at.
     #[serde(default = "library")]
     pub researched_at: BuildingType,
+    /// The era it belongs to (from 1; see [`TechTree::eras`]).
+    #[serde(default = "first_era")]
+    pub era: u8,
+    /// What reaching it does for the player, on top of the ages before
+    /// (storage and borders only; see `GameData::load`).
+    #[serde(default)]
+    pub effects: Vec<TechEffect>,
+    /// How many Library techs of the age before must be researched before
+    /// advancing into this one ([`TechTree::age_of_tech`]).
+    #[serde(default)]
+    pub needs_research: u32,
 }
 
 /// Complete tech tree definition
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TechTree {
+    /// The eras, in order: the first is era 1.
+    #[serde(default)]
+    pub eras: Vec<EraDef>,
     pub ages: Vec<AgeDef>,
     pub techs: Vec<TechDef>,
 }
@@ -81,6 +111,92 @@ impl TechTree {
     /// Get an age by ID
     pub fn get_age(&self, id: &str) -> Option<&AgeDef> {
         self.ages.iter().find(|a| a.id == id)
+    }
+
+    /// The age every player starts in: the first.
+    pub fn first_age(&self) -> &AgeDef {
+        self.ages
+            .iter()
+            .min_by_key(|age| age.order)
+            .expect("the tech tree has an age")
+    }
+
+    /// The age after `current`, or `None` in the last (or an unknown) age.
+    pub fn next_age(&self, current: &str) -> Option<&AgeDef> {
+        let order = self.get_age(current)?.order;
+        self.ages.iter().find(|age| age.order == order + 1)
+    }
+
+    /// The age before `age`, or `None` for the first.
+    pub fn age_before(&self, age: &AgeDef) -> Option<&AgeDef> {
+        self.ages.iter().find(|a| a.order + 1 == age.order)
+    }
+
+    /// Every age up to and including `current`, in order.
+    pub fn ages_through(&self, current: &str) -> Vec<&AgeDef> {
+        let order = self.get_age(current).map_or(0, |age| age.order);
+        let mut ages: Vec<&AgeDef> = self.ages.iter().filter(|a| a.order <= order).collect();
+        ages.sort_by_key(|age| age.order);
+        ages
+    }
+
+    /// The era of age `age` (1 for an unknown age).
+    pub fn era_of(&self, age: &str) -> u8 {
+        self.get_age(age).map_or(1, |age| age.era)
+    }
+
+    /// Era `era` (from 1), if there is one.
+    pub fn era(&self, era: u8) -> Option<&EraDef> {
+        self.eras.get(usize::from(era).checked_sub(1)?)
+    }
+
+    /// The first age of era `era`, if it has one.
+    pub fn first_age_of_era(&self, era: u8) -> Option<&AgeDef> {
+        self.ages
+            .iter()
+            .filter(|age| age.era == era)
+            .min_by_key(|age| age.order)
+    }
+
+    /// The age a technology belongs to: the one it needs, or the first age
+    /// for one that needs none.
+    pub fn age_of_tech(&self, tech: &TechDef) -> &AgeDef {
+        tech.required_age
+            .as_deref()
+            .and_then(|id| self.get_age(id))
+            .unwrap_or_else(|| self.first_age())
+    }
+
+    /// How many of `age`'s Library techs (by [`Self::age_of_tech`]) are among
+    /// `researched`: an advance out of `age` needs the next age's
+    /// [`AgeDef::needs_research`] of them.
+    pub fn researched_in(&self, age: &str, researched: &[String]) -> u32 {
+        let count = researched
+            .iter()
+            .filter_map(|id| self.get_tech(id))
+            .filter(|tech| tech.researched_at == BuildingType::Library)
+            .filter(|tech| self.age_of_tech(tech).id == age)
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
+    /// Why a player in `current` with `researched` done can't advance into
+    /// `next` yet, for want of research, or `None` if research isn't what
+    /// holds them back.
+    pub fn advance_needs(
+        &self,
+        current: &str,
+        next: &AgeDef,
+        researched: &[String],
+    ) -> Option<String> {
+        let done = self.researched_in(current, researched);
+        let age = self.get_age(current)?;
+        (done < next.needs_research).then(|| {
+            format!(
+                "Needs {} of the {}'s Library research ({done} done)",
+                next.needs_research, age.name
+            )
+        })
     }
 
     /// Whether a player in age `current` has reached age `required` (an
@@ -217,6 +333,10 @@ impl TechTree {
 impl Default for TechTree {
     fn default() -> Self {
         Self {
+            eras: vec![EraDef {
+                name: "Middle Ages".to_string(),
+                art: None,
+            }],
             ages: vec![
                 AgeDef {
                     id: "dark_age".to_string(),
@@ -227,6 +347,9 @@ impl Default for TechTree {
                     requires: None,
                     population_cap: 30,
                     researched_at: BuildingType::Library,
+                    era: 1,
+                    effects: Vec::new(),
+                    needs_research: 0,
                 },
                 AgeDef {
                     id: "feudal_age".to_string(),
@@ -237,6 +360,9 @@ impl Default for TechTree {
                     requires: Some("dark_age".to_string()),
                     population_cap: 60,
                     researched_at: BuildingType::Library,
+                    era: 1,
+                    effects: Vec::new(),
+                    needs_research: 0,
                 },
             ],
             techs: vec![

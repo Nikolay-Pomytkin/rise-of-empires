@@ -9,7 +9,10 @@ use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
-use shared::{CitizenActivity, EntitySnapshot, EntityType, QueueKind, ResourceType, UnitType};
+use shared::{
+    CitizenActivity, EntityId, EntitySnapshot, EntityType, PlayerId, QueueKind, ResourceType,
+    UnitType,
+};
 
 use super::theme::{self, palette};
 use crate::input::SelectionState;
@@ -50,7 +53,12 @@ pub fn ui_selection_panel(
         .iter()
         .map(|entity| {
             let culture = cultures.of(entity.owner);
-            let layers = art.as_ref()?.portrait(entity.entity_type, culture)?;
+            let era = match (entity.entity_type, session.info.as_ref()) {
+                (EntityType::Unit(unit), Some(info)) => info.tier_of(entity.owner, unit),
+                (_, Some(info)) => info.era_of(entity.owner),
+                _ => 1,
+            };
+            let layers = art.as_ref()?.portrait(entity.entity_type, culture, era)?;
             Some(theme::Portrait::register(
                 &mut contexts,
                 &layers,
@@ -66,6 +74,10 @@ pub fn ui_selection_panel(
     // A town center goes by its city's name.
     let city_name = match selected.as_slice() {
         [one] => cities.of(one.id).map(str::to_owned),
+        _ => None,
+    };
+    let trade = match selected.as_slice() {
+        [one] => trade_line(&session, one, &cities),
         _ => None,
     };
     let me = selection.active_player;
@@ -96,6 +108,18 @@ pub fn ui_selection_panel(
             })
             .unwrap_or_else(|| id.to_owned())
     };
+    // A unit by its owner's tier ("Pikeman"), a building by its name.
+    let thing_name = |kind: EntityType, owner: Option<PlayerId>| -> String {
+        session
+            .info
+            .as_ref()
+            .and_then(|info| info.name_of(kind, owner))
+            .unwrap_or_else(|| kind_label(kind).to_owned())
+    };
+    let names = Names {
+        tech: &tech_name,
+        thing: &thing_name,
+    };
 
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -110,17 +134,18 @@ pub fn ui_selection_panel(
                 one,
                 portraits[0],
                 width,
-                &tech_name,
+                &names,
                 Lines {
                     city: city.as_deref(),
                     city_name: city_name.as_deref(),
                     stats: stats.as_deref(),
                     fight: fight.as_deref(),
                     rival: rival(one).as_deref(),
+                    trade: trade.as_deref(),
                 },
             ),
             many => {
-                if let Some(index) = grid(ui, many, &portraits, width) {
+                if let Some(index) = grid(ui, many, &portraits, width, &names) {
                     selection.select(vec![many[index].id]);
                 }
             }
@@ -154,6 +179,14 @@ fn empty_state(ui: &mut egui::Ui, width: f32) {
     }
 }
 
+/// Display names for what is selected.
+struct Names<'a> {
+    /// Research, by id: "Classical Age", "Militia Drill".
+    tech: &'a dyn Fn(&str) -> String,
+    /// A unit, by its owner's tier, or a building.
+    thing: &'a dyn Fn(EntityType, Option<PlayerId>) -> String,
+}
+
 /// Lines under a single selection's name, where they apply.
 struct Lines<'a> {
     /// A town center's city: its farms and improvements.
@@ -166,6 +199,8 @@ struct Lines<'a> {
     fight: Option<&'a str>,
     /// Whose it is, when it is a rival's.
     rival: Option<&'a str>,
+    /// A caravan's route.
+    trade: Option<&'a str>,
 }
 
 /// Large portrait on the left; name, health and activity on the right.
@@ -174,20 +209,20 @@ fn single(
     entity: &EntitySnapshot,
     portrait: Option<theme::Portrait>,
     width: f32,
-    tech_name: &dyn Fn(&str) -> String,
+    names: &Names,
     lines: Lines,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
-    paint_portrait(ui.painter(), frame, entity, portrait, true);
+    let kind = (names.thing)(entity.entity_type, entity.owner);
+    paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
 
     let painter = ui.painter();
     let left = frame.right() + 14.0;
     let text_width = rect.right() - left;
-    let kind = kind_label(entity.entity_type);
     let galley = theme::display_galley(
         ui,
-        lines.city_name.unwrap_or(kind),
+        lines.city_name.unwrap_or(&kind),
         16.0,
         1.0,
         palette::GOLD_BRIGHT,
@@ -233,7 +268,7 @@ fn single(
         );
         y += 18.0;
     }
-    if let Some(status) = status_line(entity, tech_name) {
+    if let Some(status) = status_line(entity, names).or(lines.trade.map(str::to_owned)) {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -260,13 +295,54 @@ fn single(
     }
 }
 
-/// "Attack 6 · Armour 1 · Range 5" for a unit that fights; a building's
-/// armour.
+/// A caravan's route: "Trading with Lyon · 3 gold a trip", or that it has
+/// none.
+fn trade_line(
+    session: &SimSession,
+    entity: &EntitySnapshot,
+    cities: &crate::cities::CityNames,
+) -> Option<String> {
+    let EntityType::Unit(unit) = entity.entity_type else {
+        return None;
+    };
+    let info = session.info.as_ref()?;
+    if !info.unit_def(unit)?.trades {
+        return None;
+    }
+    let Some(trade) = entity.trade else {
+        return Some("Waiting for a route".to_owned());
+    };
+    let snapshot = session.current.as_ref()?;
+    let at = |id: EntityId| {
+        snapshot
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| (e.position[0], e.position[2]))
+    };
+    let (home, away) = (at(trade.home)?, at(trade.away)?);
+    let pay = shared::gold_per_trip(shared::route_tiles(home, away));
+    // The far end's city: its own town center, or the one whose city a
+    // market stands in.
+    let city = entity
+        .owner
+        .and_then(|owner| info.territory().city_at(owner, away.0, away.1))
+        .and_then(|claim| cities.of(EntityId(claim.id)))
+        .unwrap_or("another city");
+    Some(match pay {
+        0 => format!("Trading with {city} · too near to pay"),
+        1 => format!("Trading with {city} · 1 gold a trip"),
+        _ => format!("Trading with {city} · {pay} gold a trip"),
+    })
+}
+
+/// "Attack 6 · Armour 1 · Range 5" for a unit that fights (at its tier);
+/// a building's armour.
 fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
     let info = session.info.as_ref()?;
     match entity.entity_type {
         EntityType::Unit(unit) => {
-            let def = info.unit_def(unit)?;
+            let def = info.unit_def_of(entity.owner, unit)?;
             if !def.fights() {
                 return None;
             }
@@ -284,10 +360,35 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
             if def.is_wonder() && entity.construction.is_none() {
                 return Some("Wonder · can't be attacked".to_owned());
             }
-            (def.armor > 0).then(|| format!("Armour {}", def.armor))
+            // Soldiers garrisoned in it (a castle's).
+            let inside = session.current.as_ref().map(|snapshot| {
+                snapshot
+                    .entities
+                    .iter()
+                    .filter(|e| e.inside == Some(entity.id))
+                    .count() as u32
+            });
+            building_stats(def, inside)
         }
         EntityType::ResourceNode(_) => None,
     }
+}
+
+/// "Armour 4 · Garrison 3 / 10": a building's armour, and for one that
+/// holds a garrison, how many of how many are `inside`.
+fn building_stats(def: &shared::BuildingDef, inside: Option<u32>) -> Option<String> {
+    let mut parts = Vec::new();
+    if def.armor > 0 {
+        parts.push(format!("Armour {}", def.armor));
+    }
+    if let Some(garrison) = &def.garrison {
+        parts.push(format!(
+            "Garrison {} / {}",
+            inside.unwrap_or(0),
+            garrison.capacity
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Whether it is fighting, or (a building just taken) still settling in.
@@ -344,6 +445,7 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
         (BuildingType::Granary, "granary"),
         (BuildingType::LumberMill, "lumber mill"),
         (BuildingType::Smelter, "smelter"),
+        (BuildingType::Market, "market"),
     ] {
         if in_city(kind, true) > 0 {
             parts.push(name.to_owned());
@@ -358,6 +460,7 @@ fn grid(
     entities: &[EntitySnapshot],
     portraits: &[Option<theme::Portrait>],
     width: f32,
+    names: &Names,
 ) -> Option<usize> {
     title(
         ui,
@@ -386,17 +489,14 @@ fn grid(
         let (row, col) = (index / columns, index % columns);
         let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
         let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
+        let kind = (names.thing)(entity.entity_type, entity.owner);
         let response = ui
             .interact(
                 rect,
                 ui.id().with(("portrait", entity.id.0)),
                 egui::Sense::click(),
             )
-            .on_hover_text(format!(
-                "{} #{}",
-                kind_label(entity.entity_type),
-                entity.id.0
-            ))
+            .on_hover_text(format!("{kind} #{}", entity.id.0))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         paint_portrait(
             ui.painter(),
@@ -404,6 +504,7 @@ fn grid(
             entity,
             portraits[index],
             response.hovered(),
+            &kind,
         );
         if let Some((current, max)) = entity.health {
             let bar = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 3.0), vec2(SMALL, 4.0));
@@ -445,6 +546,7 @@ fn paint_portrait(
     entity: &EntitySnapshot,
     texture: Option<theme::Portrait>,
     lit: bool,
+    kind: &str,
 ) {
     match texture {
         Some(portrait) => portrait.paint(painter, rect, Color32::WHITE),
@@ -455,7 +557,7 @@ fn paint_portrait(
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
-                &kind_label(entity.entity_type)[..1],
+                kind.get(..1).unwrap_or("?"),
                 FontId::proportional(rect.width() * 0.32),
                 palette::PARCHMENT,
             );
@@ -477,7 +579,7 @@ fn paint_portrait(
 }
 
 /// What the entity is doing, in a few words.
-fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> Option<String> {
+fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
     if let Some(progress) = entity.construction {
         return Some(format!("Under construction · {:.0}%", progress * 100.0));
     }
@@ -485,8 +587,11 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
         if let Some(first) = queue.items.first() {
             let more = queue.items.len() - 1;
             let doing = match &first.kind {
-                QueueKind::Unit(unit) => format!("Training {}", unit_name(*unit)),
-                QueueKind::Research(id) => format!("Researching {}", tech_name(id)),
+                QueueKind::Unit(unit) => format!(
+                    "Training {}",
+                    (names.thing)(EntityType::Unit(*unit), entity.owner)
+                ),
+                QueueKind::Research(id) => format!("Researching {}", (names.tech)(id)),
             };
             return Some(if more > 0 {
                 format!("{doing} (+{more} queued)")
@@ -525,7 +630,15 @@ fn status_line(entity: &EntitySnapshot, tech_name: &dyn Fn(&str) -> String) -> O
         );
     }
     if entity.inside.is_some() {
-        return Some("Studying · knowledge".to_owned());
+        // A scholar in its university, or a soldier in a castle.
+        return Some(
+            if entity.entity_type == EntityType::Unit(UnitType::Scholar) {
+                "Studying · knowledge"
+            } else {
+                "Garrisoned"
+            }
+            .to_owned(),
+        );
     }
     if entity.exploring {
         return Some("Exploring".to_owned());
@@ -554,14 +667,12 @@ fn production_progress(entity: &EntitySnapshot) -> Option<f32> {
     Some(1.0 - item.ticks_remaining as f32 / total)
 }
 
-fn unit_name(unit: UnitType) -> &'static str {
-    kind_label(EntityType::Unit(unit))
-}
-
 fn resource_name(resource: ResourceType) -> &'static str {
     resource.word()
 }
 
+/// A thing's name without the match's data: a unit's first tier's, as a
+/// stand-in (`MatchInfo::name_of` names units by their owner's tier).
 fn kind_label(kind: EntityType) -> &'static str {
     match kind {
         EntityType::Unit(UnitType::Citizen) => "Citizen",
@@ -575,6 +686,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Scout) => "Scout",
         EntityType::Unit(UnitType::Catapult) => "Catapult",
         EntityType::Unit(UnitType::Trebuchet) => "Trebuchet",
+        EntityType::Unit(UnitType::Caravan) => "Caravan",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
@@ -595,20 +707,22 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::TerracottaArmy) => "Terracotta Army",
         EntityType::Building(shared::BuildingType::GreatWall) => "Great Wall",
         EntityType::Building(shared::BuildingType::HagiaSophia) => "Hagia Sophia",
+        EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
+        EntityType::Building(shared::BuildingType::Castle) => "Castle",
+        EntityType::Building(shared::BuildingType::Market) => "Market",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",
         EntityType::ResourceNode(ResourceType::Wood) => "Tree",
         EntityType::ResourceNode(ResourceType::Stone) => "Mountain",
+        EntityType::ResourceNode(ResourceType::Oil) => "Oil Seep",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{
-        CitizenState, EntityId, PlayerId, ProductionQueueState, QueueItem, WorkplaceState,
-    };
+    use shared::{CitizenState, EntityId, ProductionQueueState, QueueItem, WorkplaceState};
 
     fn entity(kind: EntityType) -> EntitySnapshot {
         EntitySnapshot {
@@ -627,12 +741,22 @@ mod tests {
             exploring: false,
             combat: None,
             assimilating: None,
+            trade: None,
         }
     }
 
-    fn names(id: &str) -> String {
+    fn tech(id: &str) -> String {
         format!("<{id}>")
     }
+
+    fn thing(kind: EntityType, _: Option<PlayerId>) -> String {
+        kind_label(kind).to_owned()
+    }
+
+    const NAMES: Names = Names {
+        tech: &tech,
+        thing: &thing,
+    };
 
     #[test]
     fn status_describes_work_construction_and_queues() {
@@ -642,7 +766,7 @@ mod tests {
             building: Some(EntityId::new(3)),
             facing: None,
         });
-        assert_eq!(status_line(&citizen, &names).as_deref(), Some("Working"));
+        assert_eq!(status_line(&citizen, &NAMES).as_deref(), Some("Working"));
 
         let mut farm = entity(EntityType::Building(shared::BuildingType::Farm));
         farm.workplace = Some(WorkplaceState {
@@ -653,12 +777,12 @@ mod tests {
             nodes: vec![],
         });
         assert_eq!(
-            status_line(&farm, &names).as_deref(),
+            status_line(&farm, &NAMES).as_deref(),
             Some("1 of 2 workers · food")
         );
         farm.workplace.as_mut().unwrap().city_boost = 25;
         assert_eq!(
-            status_line(&farm, &names).as_deref(),
+            status_line(&farm, &NAMES).as_deref(),
             Some("1 of 2 workers · food · +25%")
         );
 
@@ -671,12 +795,12 @@ mod tests {
             nodes: vec![],
         });
         assert_eq!(
-            status_line(&university, &names).as_deref(),
+            status_line(&university, &NAMES).as_deref(),
             Some("2 of 6 scholars · knowledge")
         );
         farm.construction = Some(0.25);
         assert_eq!(
-            status_line(&farm, &names).as_deref(),
+            status_line(&farm, &NAMES).as_deref(),
             Some("Under construction · 25%")
         );
         assert_eq!(production_progress(&farm), Some(0.25));
@@ -691,14 +815,14 @@ mod tests {
                     total_ticks: 100,
                 },
                 QueueItem {
-                    kind: QueueKind::Research("feudal_age".into()),
+                    kind: QueueKind::Research("classical_age".into()),
                     ticks_remaining: 100,
                     total_ticks: 100,
                 },
             ],
         });
         assert_eq!(
-            status_line(&library, &names).as_deref(),
+            status_line(&library, &NAMES).as_deref(),
             Some("Researching <irrigation> (+1 queued)")
         );
         assert_eq!(production_progress(&library), Some(0.75));
@@ -723,5 +847,23 @@ mod tests {
             combat_line(&town, 20).as_deref(),
             Some("Assimilating · 41 s")
         );
+    }
+
+    #[test]
+    fn a_castles_stats_count_its_garrison() {
+        let data = sim::GameData::embedded();
+        let castle = data
+            .building_defs
+            .for_type(shared::BuildingType::Castle)
+            .unwrap();
+        assert_eq!(
+            building_stats(castle, Some(3)).as_deref(),
+            Some("Armour 4 · Garrison 3 / 10")
+        );
+        let farm = data
+            .building_defs
+            .for_type(shared::BuildingType::Farm)
+            .unwrap();
+        assert_eq!(building_stats(farm, Some(3)), None);
     }
 }

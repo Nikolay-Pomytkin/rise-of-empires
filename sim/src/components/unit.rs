@@ -11,6 +11,9 @@ use crate::data::UnitDef;
 #[derive(Component, Clone, Debug)]
 pub struct Unit {
     pub unit_type: UnitType,
+    /// Its tier (`UnitDef::tier`): its owner's, kept up to date by
+    /// `promotion_system`. Its numbers are that tier's.
+    pub tier: u8,
     /// Base movement speed (tiles per second)
     pub move_speed: f32,
 }
@@ -19,6 +22,7 @@ impl Unit {
     pub fn from_def(def: &UnitDef) -> Self {
         Self {
             unit_type: def.unit_type,
+            tier: def.tier,
             move_speed: def.speed,
         }
     }
@@ -52,10 +56,17 @@ impl Fisher {
     }
 }
 
-/// A unit inside a building, working there out of sight (a scholar in its
-/// university). It takes no orders and doesn't move.
+/// A unit inside a building, out of sight: a scholar working in its
+/// university, or a soldier garrisoned in a castle. It takes no orders and
+/// doesn't move.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inside(pub EntityId);
+
+/// A soldier on its way into one of its owner's buildings to garrison it
+/// (`GameCommand::Garrison`). `garrison_system` lets it in once it gets
+/// there, if there is room; any other order calls it off.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Garrisoning(pub EntityId);
 
 /// A unit spared attrition inside other players' borders
 /// (`attrition_immune` in units.roe): a scout.
@@ -96,5 +107,52 @@ impl Explorer {
     /// Stop exploring (any other order, or nothing left to find).
     pub fn stop(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// A unit that trades (`trades` in units.roe): a caravan. It walks between
+/// two of its owner's trade posts in different cities, `home` and `away`,
+/// and is paid in gold at each (`trade_system`).
+///
+/// With `home` and no `away` it is waiting at `home` (the market that
+/// trained it) for a city to trade with, and sets out for the farthest as
+/// soon as there is one. With neither it is idle: any other order ends its
+/// trading, and so does losing both ends of its route.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Trader {
+    pub home: Option<EntityId>,
+    pub away: Option<EntityId>,
+    /// On its way to `away` (otherwise back to `home`).
+    pub heading_away: bool,
+    /// How long the route is (`shared::route_tiles`), which sets the pay.
+    pub route_tiles: u32,
+}
+
+impl Trader {
+    /// Waiting at `home`, a market that just trained it, for a route.
+    pub fn waiting_at(home: EntityId) -> Self {
+        Self {
+            home: Some(home),
+            ..Self::default()
+        }
+    }
+
+    /// Stop trading (any other order, or nowhere left to trade with).
+    pub fn stop(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether it is walking a route between two posts.
+    pub fn trading(&self) -> bool {
+        self.home.is_some() && self.away.is_some()
+    }
+
+    /// The post it is heading for, while it trades.
+    pub fn destination(&self) -> Option<EntityId> {
+        if self.heading_away {
+            self.away
+        } else {
+            self.home
+        }
     }
 }

@@ -55,13 +55,15 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 20] = [
+const BUILD_MENU: [BuildingType; 23] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
+    BuildingType::OilWell,
     BuildingType::Granary,
     BuildingType::LumberMill,
     BuildingType::Smelter,
+    BuildingType::Market,
     BuildingType::Library,
     BuildingType::University,
     BuildingType::TownCenter,
@@ -69,6 +71,7 @@ const BUILD_MENU: [BuildingType; 20] = [
     BuildingType::Stable,
     BuildingType::SiegeFactory,
     BuildingType::Dockyard,
+    BuildingType::Castle,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -93,7 +96,9 @@ fn category_about(category: BuildingCategory) -> &'static str {
         BuildingCategory::Civilian => {
             "Town centers, workplaces, storehouses and places of learning."
         }
-        BuildingCategory::Military => "Where soldiers, siege engines and ships are made.",
+        BuildingCategory::Military => {
+            "Where soldiers, siege engines and ships are made, and castles."
+        }
         BuildingCategory::Wonder => {
             "Huge, costly and slow to raise, each with a bonus of its own. There is only one \
              of each in the world: the first empire to finish one keeps it, and everyone \
@@ -110,6 +115,9 @@ enum Card {
         units: Vec<UnitType>,
         /// What the building does with them, under the tiles.
         note: String,
+        /// Its units' upgrades are researched here (a barracks): shown under
+        /// the tiles, as a research table.
+        upgrades: Option<BuildingType>,
     },
     Research {
         building: EntityId,
@@ -122,6 +130,14 @@ enum Card {
         units: Vec<EntityId>,
         /// Whether an attack-move is armed, waiting for a click.
         armed: bool,
+    },
+    /// A building that holds a garrison (a castle): who is inside, a tile
+    /// to let them out, and what it does.
+    Garrison {
+        building: EntityId,
+        inside: u32,
+        capacity: u32,
+        notes: Vec<String>,
     },
     /// Orders for units with one of their own: scouts, which explore.
     Orders {
@@ -158,7 +174,7 @@ fn explore_toggle(scouts: &[EntityId], exploring: bool) -> GameCommand {
 }
 
 /// A clickable cell on the card.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tile {
     title: String,
     /// A short line under the title, for text cells with room for it.
@@ -204,6 +220,15 @@ enum TileClick {
     Secondary(usize),
 }
 
+/// Whether `unit` trades (a caravan).
+fn trades(session: &SimSession, unit: UnitType) -> bool {
+    session
+        .info
+        .as_ref()
+        .and_then(|info| info.unit_def(unit))
+        .is_some_and(|def| def.trades)
+}
+
 /// Keyboard shortcut for training a unit.
 fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
     match unit {
@@ -214,6 +239,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::Archer => Some((KeyCode::KeyH, "H")),
         UnitType::Cavalry => Some((KeyCode::KeyV, "V")),
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
+        UnitType::Caravan => Some((KeyCode::KeyT, "T")),
         UnitType::Warship | UnitType::Scout | UnitType::Catapult | UnitType::Trebuchet => None,
     }
 }
@@ -245,14 +271,19 @@ pub fn ui_command_card(
     art_loading: Res<crate::render::MatchArtLoading>,
     roster: Res<crate::session::MatchRoster>,
 ) {
-    // Units to train, in the player's own look and colour.
+    // Units to train, in the player's own look (and their tier's) and
+    // colour.
+    let me = Some(selection.active_player);
     let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
         .iter()
         .filter_map(|&unit| {
-            let layers = art.as_ref()?.portrait(
-                EntityType::Unit(unit),
-                cultures.of(Some(selection.active_player)),
-            )?;
+            let tier = session
+                .info
+                .as_ref()
+                .map_or(1, |info| info.tier_of(me, unit));
+            let layers = art
+                .as_ref()?
+                .portrait(EntityType::Unit(unit), cultures.of(me), tier)?;
             Some((
                 unit,
                 theme::Portrait::register(&mut contexts, &layers, Some(selection.active_player)),
@@ -264,9 +295,12 @@ pub fn ui_command_card(
     let icons: HashMap<BuildingType, theme::Portrait> = BUILD_MENU
         .iter()
         .filter_map(|&building| {
-            let layers = art
-                .as_ref()?
-                .portrait(EntityType::Building(building), shared::Culture::European)?;
+            let era = session.info.as_ref().map_or(1, |info| info.era_of(me));
+            let layers = art.as_ref()?.portrait(
+                EntityType::Building(building),
+                shared::Culture::European,
+                era,
+            )?;
             Some((
                 building,
                 theme::Portrait::register(&mut contexts, &layers, Some(selection.active_player)),
@@ -380,116 +414,149 @@ pub fn ui_command_card(
                 building,
                 units,
                 note,
+                upgrades,
             } => {
-                heading(ui, "Train", width);
-                let trainer = snapshot.entities.iter().find(|e| e.id == *building);
-                let queue = trainer
-                    .and_then(|e| e.production_queue.clone())
-                    .unwrap_or_default();
-                // For the units that work inside it (a university's
-                // scholars): who they are, how many are inside, and how many
-                // places there are.
-                let inside = trainer.and_then(|e| {
-                    let EntityType::Building(kind) = e.entity_type else {
-                        return None;
-                    };
-                    let work = session.info.as_ref()?.building_def(kind)?.work?;
-                    let place = e.workplace.as_ref()?;
-                    Some((work.workers, place.workers, place.slots))
-                });
-                let queued_population = queued_population(&snapshot, &session, me);
-                let tiles: Vec<(UnitType, Tile)> = units
-                    .iter()
-                    .filter_map(|&unit| {
-                        let def = session.info.as_ref()?.unit_def(unit)?;
-                        // The price of the next one: some units grow dearer
-                        // with every one ordered.
-                        let cost = def.cost_for(player.ordered(unit));
-                        let room = player.population + queued_population + def.population
-                            <= player.population_cap;
-                        let here = queue
-                            .items
+                // With upgrades, the units on the left and their upgrades on
+                // the right: stacked, the upgrades fall off the bottom.
+                let (train_width, upgrades_width) = match upgrades {
+                    Some(_) => {
+                        let left = (units.len() as f32 * ICON_MAX).min(width * TRAIN_SHARE);
+                        (left, width - left - SIDE_GAP)
+                    }
+                    None => (width, 0.0),
+                };
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(train_width);
+                        heading(ui, "Train", train_width);
+                        let trainer = snapshot.entities.iter().find(|e| e.id == *building);
+                        let queue = trainer
+                            .and_then(|e| e.production_queue.clone())
+                            .unwrap_or_default();
+                        // For the units that work inside it (a university's
+                        // scholars): who they are, how many are inside, and how many
+                        // places there are.
+                        let inside = trainer.and_then(|e| {
+                            let EntityType::Building(kind) = e.entity_type else {
+                                return None;
+                            };
+                            let work = session.info.as_ref()?.building_def(kind)?.work?;
+                            let place = e.workplace.as_ref()?;
+                            Some((work.workers, place.workers, place.slots))
+                        });
+                        let queued_population = queued_population(&snapshot, &session, me);
+                        let tiles: Vec<(UnitType, Tile)> = units
                             .iter()
-                            .filter(|item| item.kind == QueueKind::Unit(unit))
-                            .count();
-                        // Places inside taken, counting those in training.
-                        let places = inside
-                            .filter(|(workers, ..)| *workers == unit)
-                            .map(|(_, now, slots)| (now + here as u32, slots));
-                        let blocker = train_blocker(queue.items.len(), places, room);
-                        let short = cost::shortfall(&cost, &player.resources);
-                        let mut tooltip = format!("Train a {}", def.name);
-                        let step: ResourceBundle = def.cost_step.clone().into();
-                        if here > 0 {
-                            tooltip.push_str("\nRight click to cancel one (refunded)");
+                            .filter_map(|&unit| {
+                                // At the tier the player has it: its name and price.
+                                let def = session.info.as_ref()?.unit_def_of(Some(me), unit)?;
+                                // The price of the next one: some units grow dearer
+                                // with every one ordered.
+                                let cost = def.cost_for(player.ordered(unit));
+                                let room = player.population + queued_population + def.population
+                                    <= player.population_cap;
+                                let here = queue
+                                    .items
+                                    .iter()
+                                    .filter(|item| item.kind == QueueKind::Unit(unit))
+                                    .count();
+                                // Places inside taken, counting those in training.
+                                let places = inside
+                                    .filter(|(workers, ..)| *workers == unit)
+                                    .map(|(_, now, slots)| (now + here as u32, slots));
+                                let blocker = train_blocker(queue.items.len(), places, room);
+                                let short = cost::shortfall(&cost, &player.resources);
+                                let mut tooltip = format!("Train a {}", def.name);
+                                let step: ResourceBundle = def.cost_step.clone().into();
+                                if here > 0 {
+                                    tooltip.push_str("\nRight click to cancel one (refunded)");
+                                }
+                                // The one being trained now.
+                                let progress = queue
+                                    .items
+                                    .first()
+                                    .filter(|item| item.kind == QueueKind::Unit(unit))
+                                    .map(|item| {
+                                        1.0 - item.ticks_remaining as f32
+                                            / item.total_ticks.max(1) as f32
+                                    });
+                                Some((
+                                    unit,
+                                    Tile {
+                                        title: def.name.clone(),
+                                        subtitle: blocker.clone().unwrap_or_default(),
+                                        tooltip,
+                                        price: Some(cost),
+                                        price_step: (step != ResourceBundle::ZERO).then_some(step),
+                                        short,
+                                        enabled: blocker.is_none() && short == ResourceBundle::ZERO,
+                                        blocker,
+                                        progress,
+                                        badge: Some(here),
+                                        hotkey: train_hotkey(unit).map(|(_, label)| label),
+                                        icon: unit_icons.get(&unit).copied(),
+                                        ..Default::default()
+                                    },
+                                ))
+                            })
+                            .collect();
+                        match icon_grid_clicks(ui, tiles.iter().map(|(_, t)| t), train_width) {
+                            Some(TileClick::Primary(index)) => {
+                                order = Some(GameCommand::QueueUnit {
+                                    building: *building,
+                                    unit_type: tiles[index].0,
+                                });
+                            }
+                            Some(TileClick::Secondary(index)) => {
+                                // Cancel the most recently queued one of this unit.
+                                let unit = tiles[index].0;
+                                if let Some(queue_index) = queue
+                                    .items
+                                    .iter()
+                                    .rposition(|item| item.kind == QueueKind::Unit(unit))
+                                {
+                                    order = Some(GameCommand::CancelProduction {
+                                        building: *building,
+                                        queue_index,
+                                    });
+                                }
+                            }
+                            None => {}
                         }
-                        // The one being trained now.
-                        let progress = queue
-                            .items
-                            .first()
-                            .filter(|item| item.kind == QueueKind::Unit(unit))
-                            .map(|item| {
-                                1.0 - item.ticks_remaining as f32 / item.total_ticks.max(1) as f32
-                            });
-                        Some((
-                            unit,
-                            Tile {
-                                title: def.name.clone(),
-                                subtitle: blocker.clone().unwrap_or_default(),
-                                tooltip,
-                                price: Some(cost),
-                                price_step: (step != ResourceBundle::ZERO).then_some(step),
-                                short,
-                                enabled: blocker.is_none() && short == ResourceBundle::ZERO,
-                                blocker,
-                                progress,
-                                badge: Some(here),
-                                hotkey: train_hotkey(unit).map(|(_, label)| label),
-                                icon: unit_icons.get(&unit).copied(),
-                                ..Default::default()
-                            },
-                        ))
-                    })
-                    .collect();
-                match icon_grid_clicks(ui, tiles.iter().map(|(_, t)| t), width) {
-                    Some(TileClick::Primary(index)) => {
-                        order = Some(GameCommand::QueueUnit {
-                            building: *building,
-                            unit_type: tiles[index].0,
+                        // Keyboard shortcuts, unless a text field has the keyboard.
+                        // (Orders are dropped while paused; see below.)
+                        if !ctx.wants_keyboard_input() {
+                            for (unit, tile) in &tiles {
+                                let pressed = train_hotkey(*unit)
+                                    .is_some_and(|(key, _)| keyboard.just_pressed(key));
+                                if pressed && tile.enabled && order.is_none() {
+                                    order = Some(GameCommand::QueueUnit {
+                                        building: *building,
+                                        unit_type: *unit,
+                                    });
+                                }
+                            }
+                        }
+                        ui.add_space(6.0);
+                        note_line(ui, note);
+                    });
+                    if let Some(here) = upgrades {
+                        ui.add_space(SIDE_GAP);
+                        ui.vertical(|ui| {
+                            ui.set_width(upgrades_width);
+                            heading(ui, "Upgrades", upgrades_width);
+                            let queue_full = queue_length(&snapshot, *building) >= QUEUE_SIZE;
+                            let rows =
+                                research_rows(&session, &snapshot, &player, *here, queue_full);
+                            if let Some(id) = research_grid(ui, &rows, upgrades_width) {
+                                order = Some(GameCommand::ResearchTech {
+                                    building: *building,
+                                    tech_id: TechId::new(id),
+                                });
+                            }
                         });
                     }
-                    Some(TileClick::Secondary(index)) => {
-                        // Cancel the most recently queued one of this unit.
-                        let unit = tiles[index].0;
-                        if let Some(queue_index) = queue
-                            .items
-                            .iter()
-                            .rposition(|item| item.kind == QueueKind::Unit(unit))
-                        {
-                            order = Some(GameCommand::CancelProduction {
-                                building: *building,
-                                queue_index,
-                            });
-                        }
-                    }
-                    None => {}
-                }
-                // Keyboard shortcuts, unless a text field has the keyboard.
-                // (Orders are dropped while paused; see below.)
-                if !ctx.wants_keyboard_input() {
-                    for (unit, tile) in &tiles {
-                        let pressed =
-                            train_hotkey(*unit).is_some_and(|(key, _)| keyboard.just_pressed(key));
-                        if pressed && tile.enabled && order.is_none() {
-                            order = Some(GameCommand::QueueUnit {
-                                building: *building,
-                                unit_type: *unit,
-                            });
-                        }
-                    }
-                }
-                ui.add_space(6.0);
-                note_line(ui, note);
+                });
             }
             Card::Research {
                 building,
@@ -502,12 +569,7 @@ pub fn ui_command_card(
                     "Upgrades"
                 };
                 heading(ui, title, width);
-                let queue_full = snapshot
-                    .entities
-                    .iter()
-                    .find(|e| e.id == *building)
-                    .and_then(|e| e.production_queue.as_ref())
-                    .is_some_and(|queue| queue.items.len() >= QUEUE_SIZE);
+                let queue_full = queue_length(&snapshot, *building) >= QUEUE_SIZE;
                 let rows = research_rows(&session, &snapshot, &player, *building_type, queue_full);
                 if let Some(id) = research_grid(ui, &rows, width) {
                     order = Some(GameCommand::ResearchTech {
@@ -555,6 +617,42 @@ pub fn ui_command_card(
                     ui,
                     "Right click to move. Scouts take no attrition inside other borders.",
                 );
+            }
+            Card::Garrison {
+                building,
+                inside,
+                capacity,
+                notes,
+            } => {
+                heading(ui, "Garrison", width);
+                let tile = Tile {
+                    title: "Let out".to_owned(),
+                    subtitle: format!("{inside} of {capacity} inside"),
+                    tooltip: if *inside > 0 {
+                        "Let every soldier inside out, to stand round its walls.".to_owned()
+                    } else {
+                        "Nobody is inside. Select soldiers and right click it to send them in."
+                            .to_owned()
+                    },
+                    enabled: *inside > 0,
+                    ..Default::default()
+                };
+                // The notes beside the tile: under it, they fall off the
+                // bottom.
+                ui.horizontal_top(|ui| {
+                    if icon_grid(ui, std::iter::once(&tile), ICON_MAX).is_some() && *inside > 0 {
+                        order = Some(GameCommand::Ungarrison {
+                            building: *building,
+                        });
+                    }
+                    ui.add_space(SIDE_GAP);
+                    ui.vertical(|ui| {
+                        ui.set_width(width - ICON_MAX - SIDE_GAP);
+                        for line in notes {
+                            note_line(ui, line);
+                        }
+                    });
+                });
             }
             Card::Army { units, armed } => {
                 heading(ui, "Orders", width);
@@ -696,6 +794,23 @@ fn choose_card(
             armed,
         };
     }
+    // Caravans (and only caravans: `all` of nothing would be true).
+    let caravans = !mine.is_empty()
+        && mine.iter().all(|e| match e.entity_type {
+            EntityType::Unit(unit) => trades(session, unit),
+            _ => false,
+        });
+    if caravans {
+        return Card::Note {
+            title: "Trade".to_owned(),
+            lines: vec![
+                "Right click your market or town center in another city to trade with it."
+                    .to_owned(),
+                "Each trip pays gold, more the farther apart the cities are.".to_owned(),
+                "Any other order ends their trading.".to_owned(),
+            ],
+        };
+    }
     let [one] = mine[..] else {
         return Card::Note {
             title: "Commands".to_owned(),
@@ -754,6 +869,39 @@ fn choose_card(
             lines: vec![format!("{:.0}% built.", progress * 100.0), help],
         };
     }
+    if let Some(garrison) = &def.garrison {
+        return garrison_card(snapshot, one, def, garrison, session.tick_rate);
+    }
+    if !def.trains.is_empty() {
+        let note = match (def.work, one.workplace.as_ref()) {
+            // Units that work inside (scholars at a university).
+            (Some(work), Some(place)) if work.workers != UnitType::Citizen => format!(
+                "{} of {} scholars inside · {} {} a minute.",
+                place.workers,
+                place.slots,
+                place.workers * work.per_minute,
+                resource_word(work.resource)
+            ),
+            _ if building == BuildingType::Dockyard => {
+                "Right click the water to set a rally point.".to_owned()
+            }
+            _ if def.trains.iter().any(|&unit| trades(session, unit)) => {
+                "A caravan sets out at once for your farthest city. Select caravans and right \
+                 click your market or town center in another city to trade with it: they are \
+                 paid gold at each end, more the farther apart the cities are."
+                    .to_owned()
+            }
+            _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
+        };
+        return Card::Train {
+            building: one.id,
+            units: def.trains.clone(),
+            note,
+            // A building that trains and researches (a barracks) researches
+            // its units' upgrades.
+            upgrades: def.researches.then_some(building),
+        };
+    }
     if def.researches {
         let researched = one
             .owner
@@ -782,27 +930,6 @@ fn choose_card(
             building: one.id,
             building_type: building,
             notes,
-        };
-    }
-    if !def.trains.is_empty() {
-        let note = match (def.work, one.workplace.as_ref()) {
-            // Units that work inside (scholars at a university).
-            (Some(work), Some(place)) if work.workers != UnitType::Citizen => format!(
-                "{} of {} scholars inside · {} {} a minute.",
-                place.workers,
-                place.slots,
-                place.workers * work.per_minute,
-                resource_word(work.resource)
-            ),
-            _ if building == BuildingType::Dockyard => {
-                "Right click the water to set a rally point.".to_owned()
-            }
-            _ => "Right click the map or a farm, camp or mine to set a rally point.".to_owned(),
-        };
-        return Card::Train {
-            building: one.id,
-            units: def.trains.clone(),
-            note,
         };
     }
     if let (Some(work), Some(place)) = (def.work, one.workplace.as_ref()) {
@@ -835,6 +962,47 @@ fn choose_card(
     }
 }
 
+/// A castle's card: how many soldiers are inside, its arrows, its border.
+fn garrison_card(
+    snapshot: &WorldSnapshot,
+    one: &EntitySnapshot,
+    def: &BuildingDef,
+    garrison: &shared::GarrisonDef,
+    tick_rate: u32,
+) -> Card {
+    let inside = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.inside == Some(one.id))
+        .count() as u32;
+    let mut notes = vec![format!(
+        "{inside} of {} soldiers inside. Select soldiers and right click it to garrison them.",
+        garrison.capacity
+    )];
+    if let Some(attack) = def.attack {
+        let seconds = attack.cooldown_ticks as f32 / tick_rate.max(1) as f32;
+        notes.push(format!(
+            "Shoots {} arrows every {seconds:.0} s at enemies within {:.0} tiles of its walls, \
+             one more for each soldier inside (up to {}).",
+            attack.volley(inside),
+            attack.range,
+            attack.max_arrows
+        ));
+    }
+    if def.border_push > 0 {
+        notes.push(format!(
+            "Pushes this city's border {} tiles further out.",
+            def.border_push
+        ));
+    }
+    Card::Garrison {
+        building: one.id,
+        inside,
+        capacity: garrison.capacity,
+        notes,
+    }
+}
+
 /// What a finished wonder's card says about attacking it.
 const WONDER_UNTOUCHABLE: &str =
     "A wonder can't be attacked: it changes hands only with the city it stands in.";
@@ -848,6 +1016,7 @@ fn workplaces_word(resource: shared::ResourceType) -> &'static str {
         shared::ResourceType::Stone => "Mines",
         shared::ResourceType::Gold => "Fishing boats",
         shared::ResourceType::Knowledge => "Scholars",
+        shared::ResourceType::Oil => "Oil wells",
     }
 }
 
@@ -936,6 +1105,7 @@ fn storage_blocker(price: &ResourceBundle, storage: &ResourceBundle) -> Option<S
         ResourceType::Stone => BuildingType::Smelter,
         ResourceType::Gold => BuildingType::Dockyard,
         ResourceType::Knowledge => BuildingType::University,
+        ResourceType::Oil => BuildingType::OilWell,
     };
     Some(format!(
         "You can store only {} {}: build a {} or research Commerce",
@@ -982,6 +1152,9 @@ struct ResearchRow {
     label: String,
     /// (age or tech id, cell)
     cells: Vec<(String, Tile)>,
+    /// For a ladder (the ages, a line): the level of its first cell, so a
+    /// table too wide for names can number its cells instead.
+    first_level: Option<usize>,
 }
 
 /// The heading for a research line.
@@ -998,6 +1171,78 @@ fn line_label(line: &str) -> String {
                 .unwrap_or_default()
         }
     }
+}
+
+/// What advancing into `age` does, for its tooltip: a new era if it starts
+/// one, the population cap and storage it raises, and what it opens
+/// (buildings, wonders, unit upgrades, the next Library level).
+fn age_about(info: &crate::session::MatchInfo, age: &sim::AgeDef, raise: u32) -> String {
+    let tree = info.tech_tree();
+    let mut lines = vec![format!("Advance to the {}.", age.name)];
+    let new_era = tree
+        .age_before(age)
+        .is_some_and(|before| before.era != age.era);
+    if let Some(era) = tree.era(age.era).filter(|_| new_era) {
+        lines.push(format!("A new era: the {}.", era.name));
+    }
+    let storage: u32 = age
+        .effects
+        .iter()
+        .map(|effect| match effect {
+            shared::Effect::StorageBonus { amount } => *amount,
+            _ => 0,
+        })
+        .sum();
+    let mut raises = vec![format!("population cap +{raise}")];
+    if storage > 0 {
+        raises.push(format!("storage +{storage} of each resource"));
+    }
+    lines.push(format!("Raises the {}.", raises.join(", and the ")));
+    let defs: Vec<&shared::BuildingDef> = BuildingType::ALL
+        .into_iter()
+        .filter_map(|b| info.building_def(b))
+        .filter(|def| def.required_age.as_deref() == Some(age.id.as_str()))
+        .collect();
+    let named = |wonder: bool| -> Vec<String> {
+        defs.iter()
+            .filter(|def| def.is_wonder() == wonder)
+            .map(|def| def.name.clone())
+            .collect()
+    };
+    let (buildings, wonders) = (named(false), named(true));
+    if !buildings.is_empty() {
+        lines.push(format!("Opens: {}.", buildings.join(", ")));
+    }
+    if !wonders.is_empty() {
+        lines.push(format!("Wonders: {}.", wonders.join(", ")));
+    }
+    let upgrades: Vec<String> = tree
+        .techs
+        .iter()
+        .filter(|tech| tech.researched_at != BuildingType::Library)
+        .filter(|tech| tree.age_of_tech(tech).id == age.id)
+        .filter(|tech| {
+            tech.effects
+                .iter()
+                .any(|effect| matches!(effect, shared::Effect::UnitUpgrade { .. }))
+        })
+        .map(|tech| tech.name.clone())
+        .collect();
+    if !upgrades.is_empty() {
+        lines.push(format!("Upgrades: {}.", upgrades.join(", ")));
+    }
+    lines.push(format!(
+        "And level {} of the Library's research.",
+        roman(age.order as usize)
+    ));
+    lines.join("\n")
+}
+
+/// `n` in Roman numerals (to 39).
+fn roman(n: usize) -> String {
+    let mut out = "X".repeat(n / 10);
+    out.push_str(["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"][n % 10]);
+    out
 }
 
 /// Everything researched at `building_type`, as a table: the ages (at a
@@ -1103,19 +1348,24 @@ fn research_rows(
                 let raise = age
                     .population_cap
                     .saturating_sub(before.map_or(0, |a| a.population_cap));
-                let about = format!(
-                    "Advance to the {}. Unlocks the next level of research, and raises the population cap by {raise}",
-                    age.name
-                );
-                let locked = (age.order > current + 1)
-                    .then(|| before.map(|a| format!("Needs the {}", a.name)))
-                    .flatten();
+                let about = age_about(info, age, raise);
+                // The age before first; then, for the next one, this age's
+                // Library research.
+                let locked = if age.order > current + 1 {
+                    before.map(|a| format!("Needs the {}", a.name))
+                } else if age.order == current + 1 {
+                    tree.advance_needs(&player.current_age.0, age, &player.researched_techs)
+                } else {
+                    None
+                };
                 cell(&age.id, &age.name, &about, age.order <= current, locked)
             })
             .collect();
         rows.push(ResearchRow {
             label: "Ages".to_owned(),
             cells,
+            // The first age everyone starts in has no cell.
+            first_level: Some(2),
         });
     }
     let here: Vec<_> = tree
@@ -1138,13 +1388,24 @@ fn research_rows(
         cell(&tech.id, &tech.name, &about, done, locked)
     };
     for line in lines {
+        // A unit line goes by its first tier's name ("Hoplite").
+        let unit_line = here
+            .iter()
+            .filter(|t| t.line.as_deref() == Some(line))
+            .flat_map(|t| &t.effects)
+            .find_map(|effect| match effect {
+                shared::Effect::UnitUpgrade { unit, .. } => info.unit_def(*unit),
+                _ => None,
+            });
         rows.push(ResearchRow {
-            label: line_label(line),
+            label: unit_line.map_or_else(|| line_label(line), |def| def.name.clone()),
             cells: here
                 .iter()
                 .filter(|t| t.line.as_deref() == Some(line))
                 .map(|t| tech_cell(t))
                 .collect(),
+            // A unit's first upgrade is its second tier.
+            first_level: Some(if unit_line.is_some() { 2 } else { 1 }),
         });
     }
     let others: Vec<_> = here
@@ -1156,13 +1417,35 @@ fn research_rows(
         rows.push(ResearchRow {
             label: "Other".to_owned(),
             cells: others,
+            first_level: None,
         });
     }
     rows
 }
 
+/// The most columns a research table shows names in; a wider one numbers
+/// its ladders' cells.
+const COLUMNS_WITH_NAMES: usize = 4;
+
+/// The most of the card a trainer's units take beside their upgrades.
+const TRAIN_SHARE: f32 = 0.5;
+/// Between the units and their upgrades.
+const SIDE_GAP: f32 = 8.0;
+
+/// How many orders wait in a building's queue.
+fn queue_length(snapshot: &WorldSnapshot, building: EntityId) -> usize {
+    snapshot
+        .entities
+        .iter()
+        .find(|e| e.id == building)
+        .and_then(|e| e.production_queue.as_ref())
+        .map_or(0, |queue| queue.items.len())
+}
+
 /// Width of the research table's row labels.
 const ROW_LABEL_WIDTH: f32 = 92.0;
+/// The narrowest cell a name goes in; narrower ones show numerals.
+const NAMED_CELL: f32 = 40.0;
 /// Height bounds of a research row.
 const ROW_MAX: f32 = 44.0;
 const ROW_MIN: f32 = 20.0;
@@ -1173,7 +1456,12 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
     let columns = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0).max(1);
     let room = ui.clip_rect().bottom() - (super::hud_bar::WELL_MARGIN.y - 1.0) - ui.cursor().top();
     let height = (room / rows.len().max(1) as f32).clamp(ROW_MIN, ROW_MAX);
-    let cell_width = ((width - ROW_LABEL_WIDTH) / columns as f32).max(40.0);
+    // Past four columns names don't fit: ladders show their levels in
+    // numerals (the tooltip names them), and cells may be narrower.
+    let numbered =
+        columns > COLUMNS_WITH_NAMES || (width - ROW_LABEL_WIDTH) / (columns as f32) < NAMED_CELL;
+    let least = if numbered { 26.0 } else { NAMED_CELL };
+    let cell_width = ((width - ROW_LABEL_WIDTH) / columns as f32).max(least);
     let origin = ui.cursor().min;
     ui.allocate_exact_size(
         vec2(
@@ -1198,7 +1486,18 @@ fn research_grid(ui: &mut egui::Ui, rows: &[ResearchRow], width: f32) -> Option<
                 continue;
             };
             let response = ui.interact(rect, ui.id().with(("research", id)), egui::Sense::click());
-            paint_cell(ui, rect, tile, response.hovered());
+            match row.first_level.filter(|_| numbered) {
+                Some(first) => {
+                    let short = Tile {
+                        title: roman(first + col),
+                        subtitle: String::new(),
+                        price: None,
+                        ..tile.clone()
+                    };
+                    paint_cell(ui, rect, &short, response.hovered());
+                }
+                None => paint_cell(ui, rect, tile, response.hovered()),
+            }
             if response.clicked() && tile.enabled {
                 clicked = Some(id.clone());
             }
@@ -1629,7 +1928,9 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
         shared::ResourceType::Wood => ("tree", "woodcutter"),
         shared::ResourceType::Stone => ("peak", "quarryman"),
         shared::ResourceType::Food => ("field", "farmer"),
-        shared::ResourceType::Gold | shared::ResourceType::Knowledge => ("site", "worker"),
+        shared::ResourceType::Gold
+        | shared::ResourceType::Knowledge
+        | shared::ResourceType::Oil => ("site", "worker"),
     };
     let plural = |n: u32, word: &str| match (n, word) {
         (1, _) => format!("{n} {word}"),

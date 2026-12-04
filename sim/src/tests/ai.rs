@@ -145,19 +145,10 @@ fn opponents_build_an_economy_and_an_army() {
             );
         }
         for entity in snapshot.entities.iter().filter(|e| e.owner == Some(id)) {
-            // Everything laid has been finished, and every citizen has work
-            // (one that has just finished building may still be walking to
-            // it).
-            assert_eq!(entity.construction, None, "{who}: {:?}", entity.entity_type);
+            // Every citizen has work: at a workplace, or building (by now
+            // it may be raising a library to go up the ages).
             if let Some(citizen) = &entity.citizen {
-                assert!(
-                    matches!(
-                        citizen.activity,
-                        CitizenActivity::Working | CitizenActivity::ToWork
-                    ),
-                    "{who}: {:?}",
-                    citizen.activity
-                );
+                assert_ne!(citizen.activity, CitizenActivity::Idle, "{who}");
             }
         }
         let state = player(&snapshot, id);
@@ -214,10 +205,19 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
         "{researched:?}"
     );
 
+    // An easy one builds none and researches no upgrades for them (it does
+    // research at its library, to go up the ages).
     let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Easy, 24000);
     assert_eq!((granaries, mills), (0, 0));
     assert!(boosts.iter().all(|(_, boost)| *boost == 0));
-    assert!(researched.is_empty());
+    assert!(
+        researched
+            .iter()
+            .all(|id| ["granary", "lumber_mill", "smelter"]
+                .iter()
+                .all(|line| !id.starts_with(line))),
+        "{researched:?}"
+    );
 }
 
 #[test]
@@ -276,10 +276,21 @@ fn hard_opponents_expand_past_the_first_town_center() {
     let me = PlayerId(2);
     assert!(count(&snapshot, me, TOWN_CENTER) >= 2);
     let state = player(&snapshot, me);
-    // Town centers found cities; the cap comes from the age, and from
-    // Military I, researched to unlock its stable.
+    // Town centers found cities; the cap comes from the age, and from the
+    // Military research (the first level unlocks its stable).
     assert!(state.researched_techs.contains(&"military_1".to_owned()));
-    assert_eq!(state.population_cap, 30 + 10);
+    let data = crate::data::GameData::embedded();
+    let age_cap = data
+        .tech_tree
+        .get_age(&state.current_age.0)
+        .unwrap()
+        .population_cap;
+    let military = state
+        .researched_techs
+        .iter()
+        .filter(|id| id.starts_with("military_"))
+        .count() as u32;
+    assert_eq!(state.population_cap, age_cap + 10 * military);
     assert!(state.population > 10, "population {}", state.population);
 }
 
@@ -511,9 +522,9 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
         ..SkirmishSetup::against_ai(1, AiDifficulty::Medium)
     };
     let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
-    // Half an hour at most: about twenty-six minutes in, it has the Feudal
-    // Age and lays the wonder it can gather for (on open land, with no sea,
-    // one with neither gold nor knowledge in its price).
+    // Half an hour at most: it goes up the ages and lays a wonder it can
+    // gather for (on open land, with no sea, one with no gold in its
+    // price).
     let data = crate::data::GameData::embedded();
     for _ in 0..30 {
         let snapshot = run(&mut runtime, 1200);
@@ -526,11 +537,12 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
         });
         if let Some(found) = wonder {
             let owner = found.owner.expect("an owner");
-            assert_eq!(player(&snapshot, owner).current_age.0, "feudal_age");
-            assert_eq!(
-                found.entity_type,
-                EntityType::Building(BuildingType::HangingGardens)
-            );
+            let age = &player(&snapshot, owner).current_age.0;
+            assert_ne!(age, data.tech_tree.first_age().id.as_str());
+            let EntityType::Building(kind) = found.entity_type else {
+                unreachable!("a wonder is a building");
+            };
+            assert_eq!(data.building_defs.for_type(kind).unwrap().cost.gold, 0);
             return;
         }
     }

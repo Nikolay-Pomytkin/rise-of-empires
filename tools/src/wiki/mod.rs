@@ -311,6 +311,7 @@ pub(crate) fn resource_name(resource: ResourceType) -> &'static str {
         ResourceType::Stone => "Stone",
         ResourceType::Gold => "Gold",
         ResourceType::Knowledge => "Knowledge",
+        ResourceType::Oil => "Oil",
     }
 }
 
@@ -349,6 +350,7 @@ pub(crate) fn unit_page(unit: UnitType) -> &'static str {
         UnitType::MountedArcher => "mounted-archer.html",
         UnitType::Catapult => "catapult.html",
         UnitType::Trebuchet => "trebuchet.html",
+        UnitType::Caravan => "caravan.html",
     }
 }
 
@@ -375,6 +377,9 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::TerracottaArmy => "terracotta-army.html",
         BuildingType::GreatWall => "great-wall.html",
         BuildingType::HagiaSophia => "hagia-sophia.html",
+        BuildingType::OilWell => "oil-well.html",
+        BuildingType::Castle => "castle.html",
+        BuildingType::Market => "market.html",
     }
 }
 
@@ -393,6 +398,7 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::MountedArcher => ("mounted_archer", false),
         UnitType::Catapult => ("catapult", false),
         UnitType::Trebuchet => ("trebuchet", false),
+        UnitType::Caravan => ("caravan", false),
     }
 }
 
@@ -420,6 +426,9 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::TerracottaArmy => "terracotta_army",
         BuildingType::GreatWall => "great_wall",
         BuildingType::HagiaSophia => "hagia_sophia",
+        BuildingType::OilWell => "oil_well",
+        BuildingType::Castle => "castle",
+        BuildingType::Market => "market",
     }
 }
 

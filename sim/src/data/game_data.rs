@@ -3,9 +3,9 @@
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
-    ResourceType,
+    ResourceType, UnitType,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::data::{BuildingDefs, TechEffect, TechTree, UnitDefs};
 
@@ -37,6 +37,8 @@ impl GameData {
         let unit_defs = UnitDefs::from_ron(units_ron).map_err(|err| format!("units: {err}"))?;
         let building_defs =
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
+        validate_ages(&tech_tree)?;
+        validate_upgrades(&tech_tree, &unit_defs, &building_defs)?;
         for def in &building_defs.buildings {
             if let Some(age) = &def.required_age {
                 if tech_tree.get_age(age).is_none() {
@@ -103,6 +105,150 @@ impl GameData {
     }
 }
 
+/// The ages run 1, 2, 3… with unique ids, each requiring the one before;
+/// their eras start at 1, never go down and skip none; caps never fall; an
+/// age's effects are only those an age may have (storage and borders); and
+/// the research an advance needs is research the age before offers.
+fn validate_ages(tree: &TechTree) -> Result<(), String> {
+    if tree.ages.is_empty() {
+        return Err("techs: there are no ages".into());
+    }
+    let mut ages: Vec<&crate::data::AgeDef> = tree.ages.iter().collect();
+    ages.sort_by_key(|age| age.order);
+    let mut previous: Option<&crate::data::AgeDef> = None;
+    for (index, age) in ages.iter().enumerate() {
+        let order = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        if age.order != order {
+            return Err(format!(
+                "techs: ages must be numbered 1, 2, 3…; '{}' is {}",
+                age.id, age.order
+            ));
+        }
+        if tree.ages.iter().filter(|a| a.id == age.id).count() > 1 {
+            return Err(format!("techs: two ages are called '{}'", age.id));
+        }
+        if age.requires.as_deref() != previous.map(|p| p.id.as_str()) {
+            return Err(format!(
+                "techs: '{}' must require the age before it",
+                age.id
+            ));
+        }
+        let era_count = u8::try_from(tree.eras.len()).unwrap_or(u8::MAX).max(1);
+        let first_era = previous.is_none() && age.era != 1;
+        let era_jump = previous.is_some_and(|p| age.era != p.era && age.era != p.era + 1);
+        if first_era || era_jump || age.era == 0 || age.era > era_count {
+            return Err(format!("techs: '{}' is in era {}", age.id, age.era));
+        }
+        if previous.is_some_and(|p| age.population_cap < p.population_cap) {
+            return Err(format!("techs: '{}' lowers the population cap", age.id));
+        }
+        for effect in &age.effects {
+            if !matches!(
+                effect,
+                TechEffect::StorageBonus { .. } | TechEffect::BorderBonus { .. }
+            ) {
+                return Err(format!(
+                    "techs: an age can raise storage or borders, not {effect:?} ('{}')",
+                    age.id
+                ));
+            }
+        }
+        let offered = previous.map_or(0, |p| {
+            tree.techs
+                .iter()
+                .filter(|tech| tech.researched_at == BuildingType::Library)
+                .filter(|tech| tree.age_of_tech(tech).id == p.id)
+                .count()
+        });
+        if age.needs_research as usize > offered {
+            return Err(format!(
+                "techs: '{}' needs {} techs of the age before, which offers {offered}",
+                age.id, age.needs_research
+            ));
+        }
+        previous = Some(age);
+    }
+    if let Some(last) = previous {
+        if usize::from(last.era) != tree.eras.len().max(1) {
+            return Err(format!(
+                "techs: there are {} eras, but the last age is in era {}",
+                tree.eras.len(),
+                last.era
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every tier of a unit type past the first is reached by exactly one
+/// technology, researched at a building that trains it, once its era has
+/// come; each needs the one before. No more tiers than eras, and no upgrade
+/// to a tier there isn't.
+fn validate_upgrades(
+    tree: &TechTree,
+    units: &crate::data::UnitDefs,
+    buildings: &crate::data::BuildingDefs,
+) -> Result<(), String> {
+    let upgrade_of = |tech: &crate::data::TechDef| {
+        tech.effects.iter().find_map(|effect| match effect {
+            TechEffect::UnitUpgrade { unit, tier } => Some((*unit, *tier)),
+            _ => None,
+        })
+    };
+    for tech in &tree.techs {
+        if let Some((unit, tier)) = upgrade_of(tech) {
+            if tier < 2 || tier > units.tiers(unit) {
+                return Err(format!(
+                    "techs: '{}' upgrades {unit:?} to tier {tier}, which it doesn't have",
+                    tech.id
+                ));
+            }
+        }
+    }
+    for unit in UnitType::ALL {
+        let tiers = units.tiers(unit);
+        if usize::from(tiers) > tree.eras.len().max(1) {
+            return Err(format!(
+                "units: {unit:?} has more tiers than there are eras"
+            ));
+        }
+        let mut before: Option<&str> = None;
+        for tier in 2..=tiers {
+            let upgrades: Vec<&crate::data::TechDef> = tree
+                .techs
+                .iter()
+                .filter(|tech| upgrade_of(tech) == Some((unit, tier)))
+                .collect();
+            let [tech] = upgrades[..] else {
+                return Err(format!(
+                    "techs: {unit:?}'s tier {tier} needs exactly one upgrade, found {}",
+                    upgrades.len()
+                ));
+            };
+            let place = buildings.for_type(tech.researched_at);
+            if !place.is_some_and(|def| def.researches && def.trains.contains(&unit)) {
+                return Err(format!(
+                    "techs: '{}' must be researched where {unit:?} is trained",
+                    tech.id
+                ));
+            }
+            if tree.age_of_tech(tech).era != tier {
+                return Err(format!(
+                    "techs: '{}' must need an age of era {tier}",
+                    tech.id
+                ));
+            }
+            if let Some(previous) = before {
+                if !tech.requires.iter().any(|id| id == previous) {
+                    return Err(format!("techs: '{}' must require '{previous}'", tech.id));
+                }
+            }
+            before = Some(&tech.id);
+        }
+    }
+    Ok(())
+}
+
 /// The wonders `player` holds as `entities` show them: finished, and not
 /// still assimilating after a capture. Their bonuses count.
 pub fn wonders_held(
@@ -143,16 +289,18 @@ impl PlayerModifiers {
         self.modifiers.entry(player_id).or_default()
     }
 
-    /// Recalculate a player's modifiers from their research and the wonders
-    /// they were last found holding ([`Self::set_wonders`]).
+    /// Recalculate a player's modifiers from their research, their age, and
+    /// the wonders they were last found holding ([`Self::set_wonders`]).
     pub fn recalculate(
         &mut self,
         player_id: PlayerId,
         researched_techs: &[String],
+        current_age: &str,
         data: &GameData,
     ) {
         let wonders = self.wonders(player_id).to_vec();
-        *self.get_mut(player_id) = Modifiers::compute(researched_techs, &wonders, data);
+        *self.get_mut(player_id) =
+            Modifiers::compute(researched_techs, current_age, &wonders, data);
     }
 
     /// The wonders `player_id` holds, finished and settled.
@@ -195,6 +343,9 @@ pub struct Modifiers {
     /// Hit points a second enemy units on the player's land lose beyond the
     /// usual attrition.
     pub attrition_bonus: u32,
+    /// The tier each unit type is at, where research has raised it past the
+    /// first ([`Modifiers::tier`]).
+    pub unit_tiers: BTreeMap<UnitType, u8>,
 }
 
 impl Modifiers {
@@ -215,10 +366,21 @@ impl Modifiers {
         mods
     }
 
-    /// The modifiers of a player who has researched `researched` and holds
-    /// the finished, settled wonders `wonders`.
-    pub fn compute(researched: &[String], wonders: &[BuildingType], data: &GameData) -> Self {
+    /// The modifiers of a player who has researched `researched`, is in age
+    /// `current_age` (each age up to it adds its effects) and holds the
+    /// finished, settled wonders `wonders`.
+    pub fn compute(
+        researched: &[String],
+        current_age: &str,
+        wonders: &[BuildingType],
+        data: &GameData,
+    ) -> Self {
         let mut mods = Self::from_techs(researched, &data.tech_tree);
+        for age in data.tech_tree.ages_through(current_age) {
+            for effect in &age.effects {
+                mods.apply_effect(effect);
+            }
+        }
         for def in wonders
             .iter()
             .filter_map(|&wonder| data.building_defs.for_type(wonder))
@@ -230,15 +392,20 @@ impl Modifiers {
         mods
     }
 
-    /// A player's modifiers as a snapshot shows them: their research, and
-    /// the wonders they hold ([`wonders_held`]).
+    /// A player's modifiers as a snapshot shows them: their research, their
+    /// age, and the wonders they hold ([`wonders_held`]).
     pub fn of_snapshot(
         player: &PlayerSnapshot,
         entities: &[EntitySnapshot],
         data: &GameData,
     ) -> Self {
         let wonders = wonders_held(entities, player.id, data);
-        Self::compute(&player.researched_techs, &wonders, data)
+        Self::compute(
+            &player.researched_techs,
+            &player.current_age.0,
+            &wonders,
+            data,
+        )
     }
 
     /// Research's discount, in percent, up to the most allowed.
@@ -255,6 +422,11 @@ impl Modifiers {
     /// How far each of the player's town centers claims land, in tiles.
     pub fn border_radius(&self) -> f32 {
         shared::BORDER_RADIUS + self.border_bonus as f32
+    }
+
+    /// The tier a unit type is at (1 until researched further).
+    pub fn tier(&self, unit: UnitType) -> u8 {
+        self.unit_tiers.get(&unit).copied().unwrap_or(1)
     }
 
     /// The extra boost from a city building that boosts `resource`.
@@ -295,6 +467,10 @@ impl Modifiers {
                 self.tribute.set(*resource, more);
             }
             TechEffect::AttritionBonus { per_second } => self.attrition_bonus += per_second,
+            TechEffect::UnitUpgrade { unit, tier } => {
+                let at = self.unit_tiers.entry(*unit).or_insert(1);
+                *at = (*at).max(*tier);
+            }
             // The building's own doing (`production_system`).
             TechEffect::FreeUnit { .. } => {}
             // Raises the cap once, when researched (`production_system`).
@@ -327,7 +503,7 @@ mod tests {
         for building_type in shared::BuildingType::ALL {
             assert!(data.building_defs.for_type(building_type).is_some());
         }
-        assert!(data.tech_tree.get_age("dark_age").is_some());
+        assert!(data.tech_tree.get_age("ancient_age").is_some());
         assert!(data.tech_tree.get_tech("science_1").is_some());
         // Every tech's prerequisites and age exist, and it is researched at
         // a building that researches.
@@ -447,7 +623,208 @@ mod tests {
         assert_eq!(mods.city_limit(), shared::BASE_CITY_LIMIT + 2);
         assert_eq!(mods.border_radius(), shared::BORDER_RADIUS + 4.0);
         assert_eq!(mods.storage_bonus, 200);
-        assert_eq!(mods.boost_bonus(ResourceType::Food), 75);
+        assert_eq!(mods.boost_bonus(ResourceType::Food), 50);
         assert_eq!(mods.boost_bonus(ResourceType::Wood), 0);
+    }
+
+    #[test]
+    fn eight_ages_in_four_eras_each_needing_two_of_the_last_ages_research() {
+        let tree = GameData::embedded().tech_tree;
+        let ids: Vec<&str> = tree.ages.iter().map(|age| age.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "ancient_age",
+                "classical_age",
+                "medieval_age",
+                "gunpowder_age",
+                "enlightenment_age",
+                "industrial_age",
+                "modern_age",
+                "information_age",
+            ]
+        );
+        let eras: Vec<u8> = tree.ages.iter().map(|age| age.era).collect();
+        assert_eq!(eras, [1, 1, 2, 2, 3, 3, 4, 4]);
+        assert_eq!(tree.eras.len(), 4);
+        // Today's art is the Middle Ages' look; the others add their key.
+        assert_eq!(tree.era(2).and_then(|era| era.art.as_deref()), None);
+        assert_eq!(
+            tree.era(3).and_then(|era| era.art.as_deref()),
+            Some("industrial")
+        );
+        assert_eq!(tree.first_age().id, "ancient_age");
+        assert_eq!(
+            tree.next_age("ancient_age").map(|age| age.id.as_str()),
+            Some("classical_age")
+        );
+        assert!(tree.next_age("information_age").is_none());
+        for age in tree.ages.iter().skip(1) {
+            assert_eq!(age.needs_research, 2, "{}", age.id);
+        }
+    }
+
+    #[test]
+    fn each_age_fits_what_a_town_center_stores_in_the_age_before() {
+        let data = GameData::embedded();
+        let tree = &data.tech_tree;
+        let town = data
+            .building_defs
+            .for_type(shared::BuildingType::TownCenter)
+            .unwrap()
+            .storage;
+        for age in tree.ages.iter().skip(1) {
+            let before = tree.age_before(age).unwrap();
+            let mods = Modifiers::compute(&[], &before.id, &[], &data);
+            let mut room = town;
+            room.add(&ResourceBundle::splat(mods.storage_bonus));
+            for resource in ResourceType::ALL {
+                assert!(
+                    age.cost.get(resource) <= room.get(resource),
+                    "{} costs {} {resource:?}, but {} stores {}",
+                    age.id,
+                    age.cost.get(resource),
+                    before.id,
+                    room.get(resource)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_librarys_lines_have_a_level_per_age() {
+        let tree = GameData::embedded().tech_tree;
+        for line in ["military", "civic", "commerce", "science"] {
+            let levels: Vec<_> = tree
+                .techs
+                .iter()
+                .filter(|t| t.line.as_deref() == Some(line))
+                .collect();
+            assert_eq!(levels.len(), tree.ages.len(), "{line}");
+            for (level, tech) in levels.iter().enumerate() {
+                assert_eq!(
+                    tree.age_of_tech(tech).order as usize,
+                    level + 1,
+                    "{}",
+                    tech.id
+                );
+            }
+        }
+        // Each age offers at least what its advance needs.
+        for age in tree.ages.iter().skip(1) {
+            let before = tree.age_before(age).unwrap();
+            let all: Vec<String> = tree.techs.iter().map(|t| t.id.clone()).collect();
+            assert!(tree.researched_in(&before.id, &all) >= age.needs_research);
+        }
+    }
+
+    #[test]
+    fn an_advance_waits_for_two_of_the_ages_library_research() {
+        let tree = GameData::embedded().tech_tree;
+        let classical = tree.get_age("classical_age").unwrap();
+        let done = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            tree.advance_needs("ancient_age", classical, &done(&["military_1"]))
+                .as_deref(),
+            Some("Needs 2 of the Ancient Age's Library research (1 done)")
+        );
+        // A granary's upgrade is not Library research.
+        assert!(tree
+            .advance_needs(
+                "ancient_age",
+                classical,
+                &done(&["military_1", "granary_1"])
+            )
+            .is_some());
+        assert_eq!(
+            tree.advance_needs("ancient_age", classical, &done(&["military_1", "civic_1"])),
+            None
+        );
+        // Masonry belongs to the Classical Age, whose advance it counts for.
+        let medieval = tree.get_age("medieval_age").unwrap();
+        assert_eq!(
+            tree.advance_needs("classical_age", medieval, &done(&["masonry", "tools"])),
+            None
+        );
+    }
+
+    #[test]
+    fn every_tier_past_the_first_has_one_upgrade_where_the_unit_is_trained() {
+        let data = GameData::embedded();
+        for unit in UnitType::MILITARY.iter().chain(&[UnitType::Scout]) {
+            assert_eq!(data.unit_defs.tiers(*unit), 4, "{unit:?}");
+        }
+        for unit in [UnitType::Citizen, UnitType::Scholar, UnitType::FishingBoat] {
+            assert_eq!(data.unit_defs.tiers(unit), 1, "{unit:?}");
+        }
+        let mods = Modifiers::from_techs(
+            &["infantry_2".to_owned(), "infantry_3".to_owned()],
+            &data.tech_tree,
+        );
+        assert_eq!(mods.tier(UnitType::Infantry), 3);
+        assert_eq!(mods.tier(UnitType::Archer), 1);
+        // Two upgrades to one tier, and none to the next: refused.
+        let doubled = TECHS_ROE.replacen(
+            "UnitUpgrade(unit: Infantry, tier: 3)",
+            "UnitUpgrade(unit: Infantry, tier: 2)",
+            1,
+        );
+        assert!(GameData::load(&doubled, UNITS_ROE, BUILDINGS_ROE).is_err());
+        // Researched somewhere that doesn't train it: refused.
+        let elsewhere = TECHS_ROE.replacen(
+            "researched_at: Barracks,\n            line: Some(\"infantry\")",
+            "researched_at: Stable,\n            line: Some(\"infantry\")",
+            1,
+        );
+        assert_ne!(elsewhere, TECHS_ROE);
+        assert!(GameData::load(&elsewhere, UNITS_ROE, BUILDINGS_ROE).is_err());
+    }
+
+    #[test]
+    fn an_ages_effects_count_from_that_age_on() {
+        let data = GameData::embedded();
+        let first = Modifiers::compute(&[], "ancient_age", &[], &data);
+        let third = Modifiers::compute(&[], "medieval_age", &[], &data);
+        assert_eq!(first.storage_bonus, 0);
+        let expected: u32 = data
+            .tech_tree
+            .ages_through("medieval_age")
+            .iter()
+            .flat_map(|age| &age.effects)
+            .map(|effect| match effect {
+                TechEffect::StorageBonus { amount } => *amount,
+                _ => 0,
+            })
+            .sum();
+        assert!(expected > 0);
+        assert_eq!(third.storage_bonus, expected);
+    }
+
+    #[test]
+    fn badly_made_ages_are_refused() {
+        let refused = |from: &str, to: &str| {
+            let techs = TECHS_ROE.replacen(from, to, 1);
+            assert_ne!(techs, TECHS_ROE, "{from}");
+            GameData::load(&techs, UNITS_ROE, BUILDINGS_ROE).is_err()
+        };
+        // Out of order.
+        assert!(refused("order: 2,", "order: 5,"));
+        // An era skipped.
+        assert!(refused(
+            "order: 3,\n            era: 2,",
+            "order: 3,\n            era: 3,"
+        ));
+        // An effect an age can't have.
+        assert!(refused(
+            "effects: [StorageBonus(amount: 100)]",
+            "effects: [PopulationCapBonus(amount: 100)]"
+        ));
+        // More research than the age before offers.
+        assert!(refused("needs_research: 2,", "needs_research: 9,"));
+        // Not requiring the age before.
+        assert!(refused(
+            "requires: Some(\"ancient_age\")",
+            "requires: Some(\"medieval_age\")"
+        ));
     }
 }

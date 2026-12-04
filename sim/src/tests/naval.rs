@@ -217,7 +217,14 @@ fn better_tools_make_fishing_boats_catch_more() {
     assert_eq!(me(&runtime).income.food, 24);
 
     let (_, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
-    for (sequence, id, ticks) in [(2, "feudal_age", 600), (3, "tools", 400)] {
+    // Two of the Ancient Age's Library techs, the Classical Age, then the
+    // tools.
+    for (sequence, id, ticks) in [
+        (2, "military_1", 400),
+        (3, "science_1", 400),
+        (4, "classical_age", 400),
+        (5, "tools", 400),
+    ] {
         let tick = runtime.current_tick();
         runtime.enqueue_commands(vec![command(
             tick + 1,
@@ -302,16 +309,29 @@ fn scholars_work_inside_their_university_for_knowledge() {
 #[test]
 fn later_research_costs_knowledge() {
     let tree = GameData::embedded().tech_tree;
-    let (castle, _) = tree.research_price("castle_age", 0).unwrap();
-    assert!(castle.knowledge > 0 && castle.gold > 0);
-    for line in ["military", "civic", "commerce", "science", "granary"] {
-        let (first, _) = tree.research_price(&format!("{line}_1"), 0).unwrap();
-        let (second, _) = tree.research_price(&format!("{line}_2"), 0).unwrap();
-        let (third, _) = tree.research_price(&format!("{line}_3"), 0).unwrap();
-        assert_eq!(first.knowledge, 0, "{line}");
-        assert!(second.knowledge > 0, "{line}");
+    let price = |id: &str| tree.research_price(id, 0).unwrap().0;
+    // Knowledge from the Medieval Age's advance, gold from the Gunpowder Age's.
+    assert!(price("classical_age").knowledge == 0);
+    assert!(price("medieval_age").knowledge > 0 && price("medieval_age").gold == 0);
+    assert!(price("gunpowder_age").gold > 0);
+    // The Library's lines: knowledge from level II, gold from level IV, and
+    // every level dearer in knowledge than the one before.
+    for line in ["military", "civic", "commerce", "science"] {
+        let levels: Vec<ResourceBundle> = (1..=8).map(|n| price(&format!("{line}_{n}"))).collect();
+        assert_eq!(levels[0].knowledge, 0, "{line}");
+        assert!(levels[1].knowledge > 0 && levels[2].gold == 0, "{line}");
+        assert!(levels[3].gold > 0, "{line}");
+        for pair in levels[1..].windows(2) {
+            assert!(pair[1].knowledge > pair[0].knowledge, "{line}");
+        }
+    }
+    // The city buildings' lines: knowledge from level II, gold from III.
+    for line in ["granary", "lumber_mill", "smelter"] {
+        let levels: Vec<ResourceBundle> = (1..=4).map(|n| price(&format!("{line}_{n}"))).collect();
+        assert_eq!(levels[0].knowledge, 0, "{line}");
+        assert!(levels[1].knowledge > 0 && levels[1].gold == 0, "{line}");
         assert!(
-            third.knowledge > second.knowledge && third.gold > 0,
+            levels[2].gold > 0 && levels[3].gold > levels[2].gold,
             "{line}"
         );
     }

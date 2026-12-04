@@ -351,7 +351,10 @@ mod tests {
         }
         // A name that is no resource gets the list of them.
         let resources = resource_list();
-        assert_eq!(resources, "Resources: food, wood, stone, gold, knowledge");
+        assert_eq!(
+            resources,
+            "Resources: food, wood, stone, gold, knowledge, oil"
+        );
         for line in ["give silver 500", "give silver 0", "give 500 food"] {
             let problem = parse(line).expect_err(line);
             assert!(problem.contains(&resources), "{line}: {problem}");
@@ -429,7 +432,7 @@ mod tests {
             [
                 "> give silver 5",
                 "'silver' is not a resource.",
-                "Resources: food, wood, stone, gold, knowledge"
+                "Resources: food, wood, stone, gold, knowledge, oil"
             ]
         );
         assert_eq!(console.log[1].color, palette::DANGER);

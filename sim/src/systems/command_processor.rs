@@ -14,8 +14,8 @@ use crate::{
     components::*,
     data::{GameData, PlayerModifiers},
     systems::{
-        assign_build, formation_spots, free_slot, occupied_slots, spawn_building, work_spot,
-        TerritoryMap,
+        assign_build, formation_spots, free_slot, garrison_exits, nearest_other, occupied_slots,
+        route_tiles_of, spawn_building, trade_posts, work_spot, Obstacles, TerritoryMap,
     },
     world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
@@ -86,10 +86,20 @@ pub fn process_commands(
     mut units: Units,
     mut buildings: Buildings,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
-    (domains, mut fishers, inside, mut explorers, mut fighters, targets): (
+    (
+        domains,
+        mut fishers,
+        inside,
+        mut explorers,
+        mut fighters,
+        targets,
+        kinds,
+        obstacles,
+        mut traders,
+    ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
-        Query<&Inside>,
+        Query<(Entity, &SimEntity, &Owner, &Inside)>,
         Query<&mut Explorer>,
         Query<&mut Combatant>,
         Query<
@@ -102,6 +112,9 @@ pub fn process_commands(
             ),
             Without<Inside>,
         >,
+        Query<&Unit>,
+        Res<Obstacles>,
+        Query<&mut Trader>,
     ),
 ) {
     // Advance tick
@@ -139,7 +152,8 @@ pub fn process_commands(
         let fight_ends = match &stamped.command {
             GameCommand::Move { entities, .. }
             | GameCommand::Stop { entities }
-            | GameCommand::Work { entities, .. } => Some(entities.as_slice()),
+            | GameCommand::Work { entities, .. }
+            | GameCommand::Garrison { entities, .. } => Some(entities.as_slice()),
             GameCommand::Build { builders, .. } => Some(builders.as_slice()),
             GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
             GameCommand::Explore { scouts } => Some(scouts.as_slice()),
@@ -149,6 +163,38 @@ pub fn process_commands(
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
                 if let Ok(mut fighter) = fighters.get_mut(entity) {
                     fighter.stand_down();
+                }
+            });
+        }
+        // And any order to a unit calls off its way into a garrison (a new
+        // Garrison order gives it a new one).
+        let ordered = match &stamped.command {
+            GameCommand::Attack { entities, .. } | GameCommand::AttackMove { entities, .. } => {
+                Some(entities.as_slice())
+            }
+            _ => fight_ends,
+        };
+        if let Some(ids) = ordered {
+            for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
+                commands.entity(entity).remove::<Garrisoning>();
+            });
+        }
+        // And any order to a caravan other than to trade ends its trading.
+        let trade_ends = match &stamped.command {
+            GameCommand::Move { entities, .. }
+            | GameCommand::Stop { entities }
+            | GameCommand::Work { entities, .. }
+            | GameCommand::Attack { entities, .. }
+            | GameCommand::AttackMove { entities, .. } => Some(entities.as_slice()),
+            GameCommand::Build { builders, .. } => Some(builders.as_slice()),
+            GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
+            GameCommand::Explore { scouts } => Some(scouts.as_slice()),
+            _ => None,
+        };
+        if let Some(ids) = trade_ends {
+            for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
+                if let Ok(mut trader) = traders.get_mut(entity) {
+                    trader.stop();
                 }
             });
         }
@@ -476,18 +522,94 @@ pub fn process_commands(
                 });
             }
 
+            GameCommand::Garrison { entities, building } => {
+                // Only into the player's own finished, settled building that
+                // holds a garrison.
+                let Some(((bx, bz), def, false, _)) =
+                    own_building(&sim_world, &buildings, &game_data, building, player)
+                else {
+                    continue;
+                };
+                let settled = sim_world
+                    .get_bevy_entity(building)
+                    .and_then(|entity| buildings.get(entity).ok())
+                    .is_some_and(|(.., (_, assimilating))| !assimilating);
+                let Some(garrison) = def.garrison.as_ref().filter(|_| settled) else {
+                    continue;
+                };
+                let half = def.footprint as f32 / 2.0;
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, at, task| {
+                        if !kinds
+                            .get(entity)
+                            .is_ok_and(|unit| garrison.admits(unit.unit_type))
+                        {
+                            return;
+                        }
+                        if let Some(mut task) = task {
+                            *task = CitizenTask::idle();
+                        }
+                        if let Ok(mut fisher) = fishers.get_mut(entity) {
+                            fisher.stop();
+                        }
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
+                        }
+                        // To the nearest point of its walls (pathfinding
+                        // stops it just outside).
+                        let goal = (
+                            at.0.clamp(bx - half, bx + half),
+                            at.1.clamp(bz - half, bz + half),
+                        );
+                        commands
+                            .entity(entity)
+                            .insert((Garrisoning(building), MoveTarget::new(goal.0, goal.1)));
+                    },
+                );
+            }
+
+            GameCommand::Ungarrison { building } => {
+                let Some((at, def, ..)) =
+                    own_building(&sim_world, &buildings, &game_data, building, player)
+                else {
+                    continue;
+                };
+                let mut within: Vec<(EntityId, Entity)> = inside
+                    .iter()
+                    .filter(|(.., owner, i)| i.0 == building && owner.player_id == player)
+                    .map(|(entity, sim, ..)| (sim.id, entity))
+                    .collect();
+                // Only a garrison comes out (not a university's scholars).
+                if def.garrison.is_none() || within.is_empty() {
+                    continue;
+                }
+                within.sort_by_key(|(id, _)| *id);
+                let spots = garrison_exits(&map.0, &obstacles, at, def.footprint, within.len());
+                for ((_, entity), (x, z)) in within.into_iter().zip(spots) {
+                    commands
+                        .entity(entity)
+                        .remove::<Inside>()
+                        .insert(SimPosition::new(x, z));
+                }
+            }
+
             GameCommand::QueueUnit {
                 building,
                 unit_type,
             } => {
-                let inside_now = inside.iter().filter(|i| i.0 == building).count() as u32;
+                let inside_now = inside.iter().filter(|(.., i)| i.0 == building).count() as u32;
+                let tier = modifiers.get(player).tier(unit_type);
                 queue_unit(
                     &mut sim_world,
                     &game_data,
                     &mut buildings,
                     building,
                     player,
-                    unit_type,
+                    (unit_type, tier),
                     inside_now,
                 )
             }
@@ -638,6 +760,56 @@ pub fn process_commands(
                 );
             }
 
+            GameCommand::Trade { caravans, to } => {
+                // Only to one of the player's own finished trade posts in a
+                // city.
+                let posts = trade_posts(
+                    &game_data,
+                    &territory.0,
+                    buildings
+                        .iter()
+                        .filter(|(.., site, _, _, _)| site.is_none())
+                        .map(|(sim, owner, building, pos, ..)| {
+                            (
+                                sim.id,
+                                owner.player_id,
+                                (pos.x, pos.z),
+                                building.building_type,
+                            )
+                        }),
+                );
+                let Some(destination) = posts
+                    .iter()
+                    .find(|post| post.id == to && post.owner == player)
+                    .copied()
+                else {
+                    continue;
+                };
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &caravans,
+                    player,
+                    |entity, at, _| {
+                        let Ok(mut trader) = traders.get_mut(entity) else {
+                            return; // only caravans trade
+                        };
+                        // Its other end: the post nearest it in another city.
+                        let Some(home) = nearest_other(&posts, player, destination.city, at) else {
+                            return;
+                        };
+                        *trader = Trader {
+                            home: Some(home.id),
+                            away: Some(destination.id),
+                            heading_away: true,
+                            route_tiles: route_tiles_of(home, &destination),
+                        };
+                        let (x, z) = destination.approach(at);
+                        commands.entity(entity).insert(MoveTarget::new(x, z));
+                    },
+                );
+            }
+
             GameCommand::GrantResources { resources } => {
                 if !cheats.0 {
                     bevy_log::warn!(
@@ -730,10 +902,11 @@ fn queue_unit(
     buildings: &mut Buildings,
     building_id: EntityId,
     player: PlayerId,
-    unit_type: UnitType,
+    (unit_type, tier): (UnitType, u8),
     inside_now: u32,
 ) {
-    let Some(def) = game_data.unit_defs.for_type(unit_type) else {
+    // At the player's tier: its price and training time.
+    let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
         return;
     };
 
@@ -822,7 +995,9 @@ fn research(
     let tree = &game_data.tech_tree;
     if let Some(age) = tree.get_age(id) {
         let current = tree.get_age(&state.current_age.0).map_or(0, |a| a.order);
-        if age.order != current + 1 {
+        // One age at a time, once enough of this age's Library research is done.
+        let short = tree.advance_needs(&state.current_age.0, age, &state.researched_techs);
+        if age.order != current + 1 || short.is_some() {
             return;
         }
     } else if !tree.can_research(id, &state.current_age.0, &state.researched_techs) {

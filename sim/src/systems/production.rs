@@ -191,8 +191,11 @@ pub fn production_system(
     spawns.sort_by_key(|(building, ..)| *building);
     research.sort_by_key(|(building, ..)| *building);
 
-    for (_, player_id, unit_type, x, z, rally, into) in spawns {
-        let Some(def) = game_data.unit_defs.for_type(unit_type) else {
+    for (from, player_id, unit_type, x, z, rally, into) in spawns {
+        // At its owner's tier (`promotion_system` moves it on if research
+        // finishing this tick raises it).
+        let tier = modifiers.get(player_id).tier(unit_type);
+        let Some(def) = game_data.unit_defs.for_tier(unit_type, tier) else {
             bevy_log::warn!("no unit definition for {unit_type:?}; nothing spawned");
             continue;
         };
@@ -207,6 +210,11 @@ pub fn production_system(
         );
         if let (Some(building), Some(entity)) = (into, sim_world.get_bevy_entity(unit)) {
             commands.entity(entity).insert(Inside(building));
+        }
+        // A caravan waits at its market for a city to trade with
+        // (`trade_system` sends it off to the farthest).
+        if let (true, Some(entity)) = (def.trades, sim_world.get_bevy_entity(unit)) {
+            commands.entity(entity).insert(Trader::waiting_at(from));
         }
         // `rally_system` sends it on its way once it exists.
         if let (Some(rally), Some(entity)) = (rally, sim_world.get_bevy_entity(unit)) {
@@ -228,6 +236,8 @@ pub fn production_system(
             state.population_cap =
                 (state.population_cap + age.population_cap).saturating_sub(before);
             state.current_age = AgeId::new(&id);
+            // The age's own effects (storage) count from this tick.
+            modifiers.recalculate(player_id, &state.researched_techs, &id, &game_data);
         } else if !state.researched_techs.contains(&id) {
             if let Some(tech) = game_data.tech_tree.get_tech(&id) {
                 for effect in &tech.effects {
@@ -237,7 +247,12 @@ pub fn production_system(
                 }
             }
             state.researched_techs.push(id);
-            modifiers.recalculate(player_id, &state.researched_techs, &game_data);
+            modifiers.recalculate(
+                player_id,
+                &state.researched_techs,
+                &state.current_age.0,
+                &game_data,
+            );
         }
     }
 }
@@ -298,6 +313,10 @@ pub(crate) fn spawn_building(
     if def.is_wonder() {
         entity_commands.insert(Wonder);
     }
+    // It shoots only once finished (`combat_system` skips foundations).
+    if def.attack.is_some() {
+        entity_commands.insert(Tower::default());
+    }
     if let Some((unit, every_seconds)) = def.free_unit() {
         let every = every_seconds * tick_rate.max(1);
         entity_commands.insert(Levy {
@@ -346,6 +365,9 @@ pub(crate) fn spawn_unit(
     }
     if def.attrition_immune {
         entity_commands.insert(AttritionImmune);
+    }
+    if def.trades {
+        entity_commands.insert(Trader::default());
     }
 
     if def.fights() {

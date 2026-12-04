@@ -50,6 +50,20 @@
 //     FreeUnit(unit, every_seconds): a unit steps out of it this often
 //       while its owner has room under the population cap.
 //   A wonder's extra population is `population`, as for any building.
+// - attack: once finished it shoots at the nearest enemy unit within `range`
+//   tiles of its walls, a volley every `cooldown_ticks`: `arrows` arrows,
+//   plus `per_soldier` for every soldier garrisoned inside, at most
+//   `max_arrows`. Each arrow strikes with `attack`, plus its owner's attack
+//   research, less the target's armour (at least 1), as a unit's blow.
+// - garrison: up to `capacity` of the `units` listed can go inside, out of
+//   sight and out of harm's way. When it falls or is taken they come out,
+//   still their owner's.
+// - border_push: its city's border reaches this many tiles further while it
+//   stands finished. Several in one city don't add up: the largest counts.
+// - trade_post: caravans trade here (a market, a town center). A caravan
+//   walks between two of its owner's finished trade posts in different
+//   cities and is paid in gold at each end, more the farther apart they
+//   are (shared/src/trade.rs).
 
 BuildingDefs(
     buildings: [
@@ -65,7 +79,8 @@ BuildingDefs(
             sight: 10.0,
             trains: [Citizen],
             armor: 2,
-            storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300),
+            storage: (food: 500, wood: 500, stone: 500, gold: 300, knowledge: 300, oil: 300),
+            trade_post: true,
         ),
         (
             building_type: Farm,
@@ -108,6 +123,21 @@ BuildingDefs(
             placement: NearResource(resource: Stone, count: 1, radius: 7.0),
         ),
         (
+            building_type: OilWell,
+            category: Civilian,
+            name: "Oil Well",
+            description: "Build beside an oil seep, from the Industrial Age. Up to 5 workers each pump 15 oil a minute, and it stores 200",
+            cost: (wood: 200, stone: 150),
+            build_ticks: 400,
+            hp: 900,
+            footprint: 2,
+            sight: 6.0,
+            storage: (oil: 200),
+            work: Some((resource: Oil, slots: 5, per_minute: 15)),
+            placement: NextToDeposit(resource: Oil, radius: 2.6),
+            required_age: Some("industrial_age"),
+        ),
+        (
             building_type: Barracks,
             category: Military,
             name: "Barracks",
@@ -118,6 +148,8 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Infantry, Archer, Scout],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             armor: 2,
         ),
         (
@@ -185,6 +217,23 @@ BuildingDefs(
             storage: (stone: 300),
         ),
         (
+            building_type: Market,
+            category: Civilian,
+            name: "Market",
+            description: "From the Classical Age, one per city. Trains caravans, who carry goods between your cities for gold, more the farther apart they are. Stores 300 more gold",
+            cost: (wood: 200, stone: 100),
+            build_ticks: 450,
+            hp: 1200,
+            footprint: 3,
+            sight: 6.0,
+            trains: [Caravan],
+            city_only: true,
+            per_city: Some(1),
+            storage: (gold: 300),
+            required_age: Some("classical_age"),
+            trade_post: true,
+        ),
+        (
             building_type: Dockyard,
             category: Military,
             name: "Dockyard",
@@ -195,6 +244,8 @@ BuildingDefs(
             footprint: 3,
             sight: 8.0,
             trains: [FishingBoat, Warship],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             placement: Coast,
             storage: (gold: 200),
         ),
@@ -227,6 +278,8 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Cavalry, MountedArcher],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             armor: 2,
         ),
         (
@@ -241,11 +294,42 @@ BuildingDefs(
             footprint: 3,
             sight: 7.0,
             trains: [Catapult, Trebuchet],
+            // Its units' upgrades (techs.roe).
+            researches: true,
             armor: 2,
         ),
-        // Wonders. Feudal ones take 2.5 minutes with a full crew of 10, Castle
-        // ones 4; prices fit what a city can store with its storehouses
-        // (Feudal) or with Commerce research or a second town center (Castle).
+        (
+            building_type: Castle,
+            category: Military,
+            name: "Castle",
+            description: "From the Medieval Age, one per city. Shoots arrows at enemies in reach, more with soldiers garrisoned inside, and pushes the city's border out",
+            cost: (wood: 300, stone: 700),
+            build_ticks: 1600,
+            hp: 4000,
+            footprint: 4,
+            sight: 13.0,
+            armor: 4,
+            city_only: true,
+            per_city: Some(1),
+            required_age: Some("medieval_age"),
+            attack: Some((
+                attack: 6,
+                range: 8.0,
+                cooldown_ticks: 40,
+                arrows: 2,
+                per_soldier: 1,
+                max_arrows: 10,
+            )),
+            garrison: Some((
+                capacity: 10,
+                units: [Infantry, Archer, Cavalry, MountedArcher, Scout],
+            )),
+            border_push: 4,
+        ),
+        // Wonders. Classical ones take 2.5 minutes with a full crew of 10,
+        // Medieval ones 4; prices fit what a city can store with its
+        // storehouses (Classical) or with Commerce research or a second town
+        // center (Medieval).
         (
             building_type: HangingGardens,
             category: Wonder,
@@ -258,7 +342,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("feudal_age"),
+            required_age: Some("classical_age"),
             max_builders: Some(10),
             population: 10,
             effects: [
@@ -277,7 +361,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("feudal_age"),
+            required_age: Some("classical_age"),
             max_builders: Some(10),
             effects: [
                 ResearchDiscount(percent: 25),
@@ -296,7 +380,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("feudal_age"),
+            required_age: Some("classical_age"),
             max_builders: Some(10),
             effects: [
                 Tribute(resource: Gold, per_minute: 40),
@@ -314,7 +398,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             population: 40,
         ),
@@ -330,7 +414,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             effects: [
                 FreeUnit(unit: Infantry, every_seconds: 30),
@@ -349,7 +433,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             effects: [
                 BorderBonus(tiles: 5),
@@ -368,7 +452,7 @@ BuildingDefs(
             sight: 8.0,
             armor: 4,
             city_only: true,
-            required_age: Some("castle_age"),
+            required_age: Some("medieval_age"),
             max_builders: Some(10),
             effects: [
                 CityLimitBonus(amount: 2),

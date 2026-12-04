@@ -1,6 +1,6 @@
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
-use shared::{GameCommand, PlayerId, StampedCommand, WorldSnapshot};
+use shared::{AgeId, GameCommand, PlayerId, StampedCommand, WorldSnapshot};
 
 use crate::scenario::SkirmishLayout;
 use crate::{
@@ -176,17 +176,16 @@ impl SimRuntime {
     /// cap.
     pub fn add_player(&mut self, player_id: PlayerId) {
         let world = self.app.world_mut();
-        world.resource_mut::<SimWorld>().add_player(player_id);
-        let cap = {
-            let tree = &world.resource::<crate::data::GameData>().tech_tree;
-            let age = world
-                .resource::<SimWorld>()
-                .get_player(player_id)
-                .map(|state| state.current_age.0.clone());
-            age.and_then(|age| tree.get_age(&age))
-                .map_or(0, |age| age.population_cap)
+        let (start, cap) = {
+            let first = world
+                .resource::<crate::data::GameData>()
+                .tech_tree
+                .first_age();
+            (AgeId::new(&first.id), first.population_cap)
         };
-        if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player_id) {
+        let mut sim_world = world.resource_mut::<SimWorld>();
+        sim_world.add_player(player_id, start);
+        if let Some(state) = sim_world.get_player_mut(player_id) {
             state.population_cap = cap;
         }
     }

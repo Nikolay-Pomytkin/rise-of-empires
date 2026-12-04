@@ -214,9 +214,9 @@ pub fn update_placement_ghost(
                 (shared::BuildingType::Dockyard, Some(step), Some(info), Some(art)) => {
                     let (x, z) = grid_position(step.x, step.y);
                     let footprint = info.building_def(building).map_or(3, |d| d.footprint);
-                    shared::coast_side(info.map(), footprint, x, z).and_then(|side| {
-                        art.dockyard(side, cultures.of(Some(selection.active_player)))
-                    })
+                    let me = Some(selection.active_player);
+                    shared::coast_side(info.map(), footprint, x, z)
+                        .and_then(|side| art.dockyard(side, cultures.of(me), info.era_of(me)))
                 }
                 _ => None,
             };
@@ -233,11 +233,13 @@ pub fn update_placement_ghost(
             let kind = shared::EntityType::Building(building);
             // A translucent copy of the real building, or a block if art is missing.
             let (sprite, anchor) = match art.as_deref().and_then(|art| {
+                let me = Some(selection.active_player);
                 art.for_entity(
                     kind,
                     shared::EntityId(0),
-                    cultures.of(Some(selection.active_player)),
+                    cultures.of(me),
                     shared::Biome::Temperate,
+                    session.info.as_ref().map_or(1, |info| info.era_of(me)),
                 )
             }) {
                 Some(art_sprite) => (
@@ -309,16 +311,21 @@ mod tests {
         let anywhere = IVec2::new(0, 0);
         let me = PlayerId::PLAYER_1;
         assert_eq!(
-            placement_problem(&session("dark_age", None), me, gardens, anywhere).as_deref(),
-            Some("Needs the Feudal Age")
+            placement_problem(&session("ancient_age", None), me, gardens, anywhere).as_deref(),
+            Some("Needs the Classical Age")
         );
         assert_eq!(
-            placement_problem(&session("feudal_age", Some(gardens)), me, gardens, anywhere),
+            placement_problem(
+                &session("classical_age", Some(gardens)),
+                me,
+                gardens,
+                anywhere
+            ),
             Some(shared::SiteProblem::WonderBuilt.describe())
         );
         // Someone else's wonder doesn't stop this one.
         let other = placement_problem(
-            &session("feudal_age", Some(BuildingType::Colossus)),
+            &session("classical_age", Some(BuildingType::Colossus)),
             me,
             gardens,
             anywhere,
