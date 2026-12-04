@@ -359,6 +359,13 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::University => "university.html",
         BuildingType::Stable => "stable.html",
         BuildingType::SiegeFactory => "siege-factory.html",
+        BuildingType::HangingGardens => "hanging-gardens.html",
+        BuildingType::GreatLibrary => "great-library.html",
+        BuildingType::Colossus => "colossus.html",
+        BuildingType::GreatPyramid => "great-pyramid.html",
+        BuildingType::TerracottaArmy => "terracotta-army.html",
+        BuildingType::GreatWall => "great-wall.html",
+        BuildingType::HagiaSophia => "hagia-sophia.html",
     }
 }
 
@@ -397,6 +404,13 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::University => "university",
         BuildingType::Stable => "stable",
         BuildingType::SiegeFactory => "siege_factory",
+        BuildingType::HangingGardens => "hanging_gardens",
+        BuildingType::GreatLibrary => "great_library",
+        BuildingType::Colossus => "colossus",
+        BuildingType::GreatPyramid => "great_pyramid",
+        BuildingType::TerracottaArmy => "terracotta_army",
+        BuildingType::GreatWall => "great_wall",
+        BuildingType::HagiaSophia => "hagia_sophia",
     }
 }
 

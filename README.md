@@ -8,6 +8,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
 - **Economy**: food, wood, stone, gold and knowledge; citizens, fishing boats and scholars; production queues and research
 - **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals, every city, or most of the land
+- **Wonders**: seven huge, one-of-a-kind buildings, each with a bonus of its own, for the empires to race for
 - **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
@@ -106,7 +107,7 @@ Units find their way around buildings, trees, mountains and lakes (they cross fa
 
 Citizens build everything and work in what they build:
 
-- **Building:** select citizens, pick a building from the command bar (hover a picture for its name, what it does and its cost), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders: some kneel and saw planks, sawdust falling, others hammer at a trestle.
+- **Building:** select citizens, pick a type of building from the command bar (Civilian, Military or Wonders), then a building of that type (hover a picture for its name, what it does and its cost; Back or Esc returns to the types), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders: some kneel and saw planks, sawdust falling, others hammer at a trestle.
 - **Where you can build:** on dry land, inside your borders, and clear of other buildings and resources. Everything except mines, lumber camps, barracks, stables, siege factories and town centers must also have its centre inside a city's borders, so it may straddle the city line. Buildings snap to half tiles. The placement ghost turns red and says why when a spot is refused.
 - **Worker buildings:** citizens who finish a Farm, Lumber Camp or Mine stay on as its workers (woodcutters swing axes, miners pickaxes, and farmers sow the field while it grows and mow it with scythes once it is ripe), and finishing one gives you its first load: 30 food, wood or stone (up to your storage). Right click a building with citizens to send them to build or work there. Resources never run out.
   - **Farm** (3 by 3 tiles, in a city, at most 6 per city, paid in wood): food, 2 workers. While it is worked, its field goes through the seasons: bare earth, shoots, a green crop, ripe, harvested and round again, faster with both workers (wheat in European and Mediterranean fields, with vines at the back of a Mediterranean one; rice paddies in Asian ones).
@@ -120,7 +121,7 @@ Citizens build everything and work in what they build:
   - **Commerce:** store 200, 300 and 500 more of each resource.
   - **Science:** all research, ages included, costs and takes 10% less per level.
   - Also Masonry (faster construction) and Better Tools (+10% food, wood and stone from workers and fishing boats), from the Feudal Age.
-- **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research.
+- **Population cap:** 30 in the first age, 30 more with each age advanced at the library (`population_cap` per age in `assets/data/techs.roe`), and more with Military research and some wonders.
 - **Other buildings:** the Town Center trains citizens, the Barracks infantry, archers and scouts, the Stable cavalry and mounted archers, and the Siege Factory catapults and trebuchets. A citizen costs 50 food plus 1 for every citizen you have ordered before it (a cancelled one gives its place back).
 - **Scouts** (barracks, 50 food): quick and far-sighted (a scout sees 12 tiles, a citizen 7), and spared attrition, so they can look inside other borders. Select scouts and press **E**, or the Explore button, to send them exploring by themselves. A scout keeps making for somewhere it can reach from which it will see ground you have not, going round water and whatever stands in the way, until you give it another order or there is nothing left it can find. Without a dockyard that is its own stretch of land; with one it rows out to the rest of the map. Scouts sent together go different ways.
 - **Borders:** each town center claims the land within 22 tiles, further with Civic research. Enemy units inside your borders lose 1 HP a second (attrition), except scouts, and except while they are fighting within reach of their enemy (otherwise an army besieging a town center would wear away before it fell).
@@ -133,11 +134,32 @@ Citizens build everything and work in what they build:
 - **University** (one per city): trains scholars (40 food, 40 gold), who go inside and stay there, each producing 12 knowledge a minute, up to 6. Stores 300 more knowledge.
 - **Gold and knowledge** pay for later research: the second level of each research line needs knowledge, the third knowledge and gold, and so does the Castle Age.
 - **Storage:** each town center stores 500 each of food, wood and stone and 300 each of gold and knowledge, plus Commerce research. Whatever workers produce past the limit is lost. Refunds are always paid in full.
-- **Resource bar** (top left): each resource's stock, its limit, and what your workers produce per minute. It turns red when full. Hover an icon for its name and details.
+- **Resource bar** (top left): each resource's stock, its limit, and what comes in per minute (from your workers, and from a wonder that pays one). It turns red when full. Hover an icon for its name and details.
 - **Prices** on the command card are written with the resource bar's icons (a sheaf for food, logs for wood, ...) rather than words; an amount you are short of is red, and the tooltip says how much more you need.
 - **Limits** (top right): your population and its cap, and your cities and the city limit. Each turns red when reached; hover for how to raise it.
 - **Empires panel** (bottom right, above the bar): each empire on a band of its colour, with who plays it, its age (I, II, III, ...) and its score; who is out of the match, and in a territory match each empire's share of the land. Hover a row for the breakdown: 10 per unit of population, 5 more per soldier or galley, 1 per 10 resources spent on finished buildings, 1 per 2 resources a minute of income, 1 per 10 resources in store, 150 per age advanced and 30 per technology.
 - **Stats** live in `assets/data/buildings.roe`.
+
+### Wonders
+
+Seven wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders** in the build menu. Any empire may build any of them, but there is only one of each in the whole world.
+
+- **Building one:** lay it inside a city once you have reached its age. It costs a great deal and takes long: at most 10 builders count at once (2½ minutes with a full crew for a Feudal wonder, 4 for a Castle one). You may have one foundation of each wonder at a time. A price bigger than you can store says so on its button: research Commerce or found another city first.
+- **The race:** everyone is told when a wonder is begun and when it is finished. If two empires build the same one, the first to finish keeps it; everyone else's foundation of it is lost, with nothing paid back. Once it stands, nobody else may lay it.
+- **Seen by all:** a finished wonder shows through the fog of war to everyone, with the land right round it.
+- **Safe:** a finished wonder can't be attacked. It changes hands only with its city, and its bonus goes to the new owner once the city has assimilated. A foundation can be attacked like any building.
+
+| Wonder | Age | Cost | Bonus while you hold it |
+|---|---|---|---|
+| Hanging Gardens | Feudal | 500 food, 600 wood, 400 stone | Farms and fishing boats bring in 25% more food; +10 population |
+| Great Library | Feudal | 400 wood, 700 stone, 200 knowledge | Research costs 25% less and takes 25% less time; +20 knowledge a minute |
+| Colossus | Feudal | 600 wood, 700 stone, 100 gold | +40 gold a minute |
+| Great Pyramid | Castle | 800 food, 600 wood, 1000 stone, 150 gold | +40 population |
+| Terracotta Army | Castle | 600 food, 800 wood, 800 stone, 300 gold | A free infantryman every 30 seconds while there is room under the population cap; units train 25% faster |
+| Great Wall | Castle | 400 food, 500 wood, 1000 stone, 200 gold | Borders reach 5 tiles further; enemies on your land lose 3 HP a second instead of 1 |
+| Hagia Sophia | Castle | 600 food, 700 wood, 900 stone, 200 gold | 2 more cities allowed; buildings go up 30% faster |
+
+The empires panel lists the wonders each empire holds when you hover its row.
 
 ### Combat
 
@@ -145,7 +167,7 @@ Citizens build everything and work in what they build:
 - **Siege engines:** catapults (160 wood, 80 stone) and trebuchets (260 wood, 160 stone) at the siege factory. They pick targets like any soldier, but their stones do several times their attack to a building and only a fraction of it to a person, so they belong behind an army. The trebuchet throws from farther than anything else. Both are slow, slow to reload, and easy prey for infantry and cavalry, and they never board boats.
 - **Damage:** a blow does its attack (plus Military research), raised by its bonus against that kind of unit, less the target's armour; never less than 1. Against a building it does a share of its attack (`vs_buildings`): infantry hit buildings hard, cavalry fully, arrows barely, siege engines several times over. Against a unit with no bonus it does `vs_units` (all of it, except for siege engines). Arrows always hit. Numbers are in `assets/data/units.roe` and armour for buildings in `assets/data/buildings.roe`.
 - **Fighting:** idle soldiers take on enemies they see, and go back to where they stood once the fight is over or has drawn them 12 tiles away. A plain move walks past enemies; an attack-move fights on the way; a right click on an enemy fights that one until it falls. Citizens strike back at whoever hits them, chase at most 6 tiles, then go back to work. Galleys shoot what comes within reach. Buildings don't shoot.
-- **Destroyed buildings:** a building brought to nothing is gone, with what it was training.
+- **Destroyed buildings:** a building brought to nothing is gone, with what it was training. A finished wonder can't be attacked at all.
 - **Repair:** right click a damaged building of yours with citizens: they mend it for free, at the pace of construction.
 - **Capture:** a finished town center brought to nothing is not destroyed. It passes to whoever struck the last blow, at a third of its health, with the old owner's buildings in its city (and units inside them); what they were training is refunded to the old owner. The borders follow. It then **assimilates** for a minute: it trains nothing, researches nothing and can't be repaired, and its old owner can still take it back.
 - **Victory**, chosen on the match settings screen or in the lobby:
@@ -155,18 +177,18 @@ Citizens build everything and work in what they build:
 
   A player who is out loses the rest of their cities to whoever took the last one, and everything else of theirs is removed. The last empire standing wins. The match carries on afterwards, to watch or to play on.
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. The fog's edges fade over a few tiles, following the circles of sight and your borders. Scouts are the quick way to uncover it. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. A finished wonder, anyone's, is always in sight, with the land right round it. The fog's edges fade over a few tiles, following the circles of sight and your borders. Scouts are the quick way to uncover it. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building. A rival's can be selected too, to look at
 - **Drag**: box select
 - **Shift + click**: add to the selection
 - **Event log**: under your resources, a light see-through list of what has just happened: units trained or lost, buildings finished or destroyed, a new workplace's first load, cities founded, research done and ages reached. Lines fade after about fifteen seconds.
 - **Idle units**: the round buttons under the minimap's left and right corners find your idle citizens and your idle military (soldiers, scouts and galleys standing still; a scout exploring isn't idle). Click one to select the idle unit nearest the middle of the screen, double-click it to select them all; each shows how many there are.
-- **Right click**: move; on a rival's unit or building, attack it; on one of your buildings, build it, work in it, or (if it is damaged) repair it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. A red ring marks the spot you clicked, and four red arrows swoop down onto its edge.
+- **Right click**: move; on a rival's unit or building, attack it (a finished wonder can't be attacked, so a right click on one is a move); on one of your buildings, build it, work in it, or (if it is damaged) repair it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. A red ring marks the spot you clicked, and four red arrows swoop down onto its edge.
 - **S**: stop
 - **A**, then left click (soldiers or galleys selected): attack-move. They go there, fighting whatever they meet on the way. Right click or Esc puts it away
 - **E** (scouts selected): explore. Press it again, or give any other order, to call them off
-- **Esc**: pause
+- **Esc**: pause; while placing a building, cancel it; on a page of the build menu, back to the building types
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **I**, **H** (barracks selected): train infantry, an archer. **V**, **M** (stable selected): train cavalry, a mounted archer
 - **Right click** with only a town center, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
@@ -223,7 +245,7 @@ Grid coordinates stay in sim space (`x`, `z`). The client projects them to an is
 
 A computer player lives in the sim (`sim/src/systems/ai.rs`). On its turn it reads the world and queues ordinary stamped commands for the next tick, so it follows the same rules as a human and a match replays from its seed, its `SkirmishSetup`, and the human's commands. Its only source of chance is a generator of its own, seeded from the match seed and its player id.
 
-Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains a mixed army and musters it by its town center. It sends its army against enemy soldiers inside its borders. Once its army is at strength and its grace time has passed (15 minutes for easy, 10 for medium, 6 for hard, a little more for a patient temperament) it attack-moves on the nearest enemy city it can reach, again and again; when every rival is over the sea it builds a dockyard first, so the army can row across. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents build a stable and add cavalry and mounted archers. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of, and research the upgrades there once nothing else is wanted; a hard opponent founds more cities (up to three town centers) once its army is at strength. No level gets free resources.
+Each opponent starts with the same base as the player, at its own start position. It lays farms, lumber camps and mines inside its borders and staffs them, trains citizens, builds a barracks, trains a mixed army and musters it by its town center. It sends its army against enemy soldiers inside its borders. Once its army is at strength and its grace time has passed (15 minutes for easy, 10 for medium, 6 for hard, a little more for a patient temperament) it attack-moves on the nearest enemy city it can reach, again and again; when every rival is over the sea it builds a dockyard first, so the army can row across. Difficulty sets how often it decides and how large an economy and army it aims for. Medium and hard opponents build a stable and add cavalry and mounted archers. Medium and hard opponents also give each city a granary, a lumber mill and a smelter, starting with the one for the resource they are short of, and research the upgrades there once nothing else is wanted; a hard opponent founds more cities (up to three town centers) once its army is at strength. Medium and hard opponents also go up the ages: they build a library in their capital and reach the Feudal Age; where their borders reach fish they build a dockyard and send three fishing boats out for gold; then they raise a wonder in their capital (the cheapest one nobody has finished whose price they can store and come by, researching Commerce when one is too dear to store), keep three scholars at a university for knowledge once gold comes in, and reach the Castle Age. A medium opponent raises one wonder, a hard one up to two. Without fish in its land an opponent has no gold, so it stays in the Feudal Age. No level gets free resources.
 
 Opponents at one level do not play alike. Each has a temperament, drawn from the match seed and its player id and kept within what its level means: how quickly and how steadily it decides, one citizen more or not, a somewhat larger or smaller army, its own split of the workforce between food, wood and stone, whether it raises its barracks early, founds its next city before its army is complete, or improves its city before training its army. It also sends some citizens to the second most needed job on a whim, and pauses for a different while after each purchase. The opening minute still looks alike, since everyone starts with the same base and is held back by the same food; after that their scores pull apart. Every match starts from a new seed, so the map and the opponents' temperaments differ from one match to the next; the debug overlay shows the seed.
 
@@ -238,13 +260,14 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 
 ### Buildings
 
-1. Add the variant to `BuildingType`
-2. Add the component and spawn path in `sim`
-3. Map the sprite in the presentation module
+1. Add the variant to `BuildingType` (and `BuildingType::ALL`)
+2. Add exactly one definition for it to `assets/data/buildings.roe`, with its `category` (Civilian, Military or Wonder: the page of the build menu it is on) and, if it waits for an age, its `required_age`
+3. Add the component and spawn path in `sim`
+4. Add it to `BUILD_MENU` in `client/src/ui/command_card.rs`, and map the sprite in `client/src/render/art.rs`. A wonder has one look for every culture (`tools/art/blender/wonders.py`); any other building has one per culture
 
 ### Technologies
 
-Edit `assets/data/techs.roe`. Each technology names the building it is researched at (`researched_at`, a library by default) and may belong to a `line`, a ladder of levels each needing the one before. Effects are summed per player by `Modifiers::from_techs` (`sim/src/data/game_data.rs`); the client uses the same function for its prices and tooltips.
+Edit `assets/data/techs.roe`. Each technology names the building it is researched at (`researched_at`, a library by default) and may belong to a `line`, a ladder of levels each needing the one before. Effects are summed per player by `Modifiers::compute` (`sim/src/data/game_data.rs`), from their research and the wonders they hold (a wonder's `effects` in `buildings.roe` are the same `shared::Effect`s); the client works them out the same way from the snapshot (`MatchInfo::modifiers`) for its prices and tooltips.
 
 ## Limits
 
@@ -252,7 +275,7 @@ Edit `assets/data/techs.roe`. Each technology names the building it is researche
 - Save writes a snapshot file. Loading that file does not restore `SimRuntime`
 - Pathfinding is direct steering
 - Arrows always hit, and buildings don't shoot
-- Computer opponents don't repair, build universities, or train galleys; they build a dockyard only to reach rivals over the sea
+- Computer opponents don't repair or train galleys; they build a dockyard only to reach rivals over the sea or to fish for gold
 - In multiplayer every client is sent the whole world, enemies in the fog included (the fog is drawn by the client)
 - Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
 
