@@ -1487,8 +1487,12 @@ impl<'a> Turn<'a> {
         // At war its army never stays at strength; once it has half of it,
         // the next age's research and the advance, when it can pay for them
         // now, come before more soldiers (unless it is after a city).
-        if army * 2 >= soldiers && army < soldiers && !at_the_limit && self.climb() {
-            return true;
+        if army * 2 >= soldiers && army < soldiers && !at_the_limit {
+            match self.climb_or_save() {
+                Progress::Ordered => return true,
+                Progress::Saving => return false,
+                Progress::Underway | Progress::OutOfReach => {}
+            }
         }
         if self.train_army(soldiers) {
             return true;

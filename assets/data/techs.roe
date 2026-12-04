@@ -58,7 +58,7 @@ TechTree(
             name: "Classical Age",
             order: 2,
             era: 1,
-            cost: (food: 250, wood: 100),
+            cost: (food: 200, wood: 50, stone: 100),
             advance_time_ticks: 300,
             requires: Some("ancient_age"),
             population_cap: 40,
