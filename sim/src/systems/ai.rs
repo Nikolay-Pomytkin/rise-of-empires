@@ -2286,6 +2286,19 @@ impl<'a> Turn<'a> {
         if building {
             return Progress::Underway;
         }
+        // One to a city: nothing to save up for while every city has one.
+        let with_wonders: Vec<EntityId> = self
+            .own_buildings()
+            .filter(|b| self.is_wonder(b.building_type))
+            .filter_map(|b| self.city_of(b.x, b.z))
+            .collect();
+        let room = self.towns().any(|town| {
+            self.city_of(town.x, town.z)
+                .is_some_and(|city| !with_wonders.contains(&city))
+        });
+        if !room {
+            return Progress::OutOfReach;
+        }
         let tree = &self.rules.data.tech_tree;
         let standing: Vec<(BuildingType, Option<PlayerId>, bool)> = self
             .view

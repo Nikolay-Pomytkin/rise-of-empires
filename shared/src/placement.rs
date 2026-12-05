@@ -42,6 +42,23 @@ impl BuildingType {
         BuildingType::HagiaSophia,
     ];
 
+    /// The wonders (`category: Wonder` in buildings.roe, which the sim checks
+    /// against this list when it loads the data).
+    pub const WONDERS: [BuildingType; 7] = [
+        BuildingType::HangingGardens,
+        BuildingType::GreatLibrary,
+        BuildingType::Colossus,
+        BuildingType::GreatPyramid,
+        BuildingType::TerracottaArmy,
+        BuildingType::GreatWall,
+        BuildingType::HagiaSophia,
+    ];
+
+    /// Whether it is a wonder: one of each in the world, one to a city.
+    pub fn is_wonder(self) -> bool {
+        Self::WONDERS.contains(&self)
+    }
+
     /// Lower-case plural for messages ("farms", "libraries").
     pub fn plural(self) -> &'static str {
         match self {
@@ -345,6 +362,8 @@ pub enum SiteProblem {
     WonderBuilt,
     /// A wonder the player is already building (one foundation each).
     AlreadyBuilding,
+    /// The city already has a wonder, finished or going up: one to a city.
+    CityHasWonder,
 }
 
 impl SiteProblem {
@@ -363,6 +382,7 @@ impl SiteProblem {
             SiteProblem::NeedsCoast => "Build it on the shore, with water along one side",
             SiteProblem::WonderBuilt => "It has already been built: there is only one",
             SiteProblem::AlreadyBuilding => "You are already building it",
+            SiteProblem::CityHasWonder => "This city already has a wonder: one to a city",
             SiteProblem::CityLimit { building, limit: 1 } => {
                 return format!("This city already has a {}", building.noun());
             }
@@ -507,8 +527,8 @@ pub fn coast_side(map: &GameMap, size: u32, x: f32, z: f32) -> Option<Side> {
 /// Check whether `player` may place the building `def` centred on placement
 /// grid step (x, z) (see [`GRID_STEPS`]): on dry land, inside their borders
 /// (with its centre in a city, for city buildings), clear of everything,
-/// under the city's limit for the building, and meeting the building's own
-/// placement rule.
+/// under the city's limit for the building (and, for a wonder, in a city
+/// without one), and meeting the building's own placement rule.
 pub fn check_site(
     map: &GameMap,
     territory: &Territory,
@@ -572,6 +592,19 @@ pub fn check_site(
                 building: def.building_type,
                 limit,
             });
+        }
+    }
+    // One wonder to a city, finished or a foundation.
+    if def.building_type.is_wonder() {
+        let Some(city) = territory.city_at(player, cx, cz) else {
+            return Err(SiteProblem::OutsideCity);
+        };
+        let has_one = occupants.iter().any(|o| {
+            matches!(o.kind, OccupantKind::Building(other) if other.is_wonder())
+                && territory.city_at(player, o.x, o.z).map(|c| c.id) == Some(city.id)
+        });
+        if has_one {
+            return Err(SiteProblem::CityHasWonder);
         }
     }
 
@@ -1141,6 +1174,38 @@ mod tests {
             check_site(&map, &land, ME, &farm, 2 * 40 + 1, 0, &[]),
             Err(SiteProblem::OffMap)
         );
+    }
+
+    #[test]
+    fn a_city_holds_one_wonder_of_any_kind() {
+        let map = GameMap::generate(MapKind::Open, 1, 60);
+        let land = Territory::compute(
+            map.half(),
+            &[Claim::new(1, ME, 0.0, 0.0), Claim::new(2, ME, 24.0, 0.0)],
+        );
+        let mut pyramid = def(BuildingType::GreatPyramid, 6, Placement::Anywhere);
+        pyramid.city_only = true;
+        // A foundation of another wonder in the first city (finished or not,
+        // it is in the occupants all the same).
+        let gardens = [building(-5.0, 5.0, BuildingType::HangingGardens, ME)];
+        assert_eq!(check_tile(&map, &land, ME, &pyramid, 5, 5, &[]), Ok(()));
+        assert_eq!(
+            check_tile(&map, &land, ME, &pyramid, 5, 5, &gardens),
+            Err(SiteProblem::CityHasWonder)
+        );
+        // The other city has room for it.
+        assert_eq!(
+            check_tile(&map, &land, ME, &pyramid, 29, 5, &gardens),
+            Ok(())
+        );
+        // Other buildings don't count.
+        let library = [building(-5.0, 5.0, BuildingType::Library, ME)];
+        assert_eq!(
+            check_tile(&map, &land, ME, &pyramid, 5, 5, &library),
+            Ok(())
+        );
+        assert!(BuildingType::GreatPyramid.is_wonder());
+        assert!(!BuildingType::Castle.is_wonder());
     }
 
     #[test]
