@@ -29,6 +29,7 @@ mod selection;
 mod settings_menu;
 pub mod theme;
 mod tips;
+mod unit_icons;
 mod workplace_label;
 
 pub use battle::*;
@@ -52,6 +53,7 @@ pub use resources::*;
 pub use selection::*;
 pub use settings_menu::*;
 pub use tips::Tips;
+pub use unit_icons::UnitIcons;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
@@ -64,7 +66,10 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
-            .add_systems(Startup, build_icons::load_build_icons)
+            .add_systems(
+                Startup,
+                (build_icons::load_build_icons, unit_icons::load_unit_icons),
+            )
             .init_resource::<BattleNews>()
             // News of the war, from the snapshots.
             .add_systems(
