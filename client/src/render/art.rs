@@ -2084,19 +2084,23 @@ mod tests {
                 "missing portrait {name}"
             );
         }
-        // The caravan, one look for every culture, walks and stands: it
-        // never fights, and never boards a boat.
-        let caravan = manifest.units.get("caravan").expect("no caravan sheets");
-        for anim in ["idle", "walk"] {
+        // The caravan, one look for every culture (a mule cart, and in
+        // later eras a lorry and a truck), stands, drives and crosses
+        // water: it never fights.
+        assert!(manifest.units.contains_key("caravan"), "no caravan sheets");
+        for (name, caravan) in manifest
+            .units
+            .iter()
+            .filter(|(name, _)| name.starts_with("caravan"))
+        {
+            for anim in ["idle", "walk", "row"] {
+                assert!(caravan.animations.contains_key(anim), "{name} can't {anim}");
+            }
             assert!(
-                caravan.animations.contains_key(anim),
-                "caravan can't {anim}"
+                manifest.portraits.contains_key(name.as_str()),
+                "missing portrait {name}"
             );
         }
-        assert!(
-            manifest.portraits.contains_key("caravan"),
-            "missing portrait caravan"
-        );
         for sheet in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
             // They row on the water, work four ways and build two.
             for anim in ["row", "chop", "mine", "sow", "reap", "saw", "hammer"] {
@@ -2512,6 +2516,33 @@ mod tests {
         assert_eq!(industrial_only["farm_tilled_asian"], [Asian]);
         // Players in both: both looks.
         assert_eq!(wanted(&[2, 3]).len(), 5);
+    }
+
+    #[test]
+    fn caravans_drive_a_lorry_then_a_truck_in_the_later_eras() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let keys = era_keys();
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        for culture in Culture::ALL {
+            let caravan =
+                |era| catalog.need_name(Need::Unit(UnitType::Caravan, culture, era), &keys);
+            // The mule cart until the Industrial era.
+            for era in [1, 2] {
+                assert_eq!(
+                    caravan(era).as_deref(),
+                    Some("caravan"),
+                    "{culture:?}, era {era}"
+                );
+            }
+            for era in [3, 4] {
+                let key = era_key(&keys, era).expect("the era has its own art");
+                assert_eq!(
+                    caravan(era),
+                    Some(format!("caravan_{key}")),
+                    "{culture:?}, era {era}"
+                );
+            }
+        }
     }
 
     #[test]
