@@ -92,6 +92,8 @@ impl Portrait {
 }
 
 const DISPLAY_FONT: &str = "display";
+/// Seconds the pointer rests on something before its tooltip shows.
+const TOOLTIP_DELAY: f32 = 0.15;
 
 fn display_family() -> FontFamily {
     FontFamily::Name(DISPLAY_FONT.into())
@@ -176,6 +178,9 @@ fn apply_atlas_style(ctx: &egui::Context) {
     // Text in the interface is to be read, not selected: no text cursor over
     // labels, and no dragging a selection across them.
     style.interaction.selectable_labels = false;
+    // Tooltips name buttons and explain costs, so they come up soon after
+    // the pointer settles on something (egui waits half a second).
+    style.interaction.tooltip_delay = TOOLTIP_DELAY;
 
     let w = &mut v.widgets;
     let radius = egui::CornerRadius::same(2);
@@ -1024,5 +1029,13 @@ mod tests {
         let ctx = egui::Context::default();
         frame(&ctx, pos2(720.0, 120.0));
         assert!(!ctx.style().interaction.selectable_labels);
+    }
+
+    #[test]
+    fn tooltips_come_up_soon() {
+        let ctx = egui::Context::default();
+        frame(&ctx, pos2(720.0, 120.0));
+        assert_eq!(ctx.style().interaction.tooltip_delay, TOOLTIP_DELAY);
+        assert!(TOOLTIP_DELAY < 0.5);
     }
 }
