@@ -129,7 +129,7 @@ jobs:
           # Cloudflare Pages takes no file over 25 MiB. Fail here, with the
           # size in the log, rather than at the upload.
           limit=$((25 * 1024 * 1024))
-          if [ "$size" -ge "$limit" ]; then
+          if [ "$size" -gt "$limit" ]; then
             echo "The game's wasm is $size bytes, and Cloudflare Pages takes at most $limit a file."
             echo "See the note on [profile.release] in Cargo.toml for what it is compiled for."
             exit 1
