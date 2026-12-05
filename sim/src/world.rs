@@ -75,6 +75,9 @@ pub struct PlayerState {
     pub status: shared::PlayerStatus,
     /// Share of the map's land, in thousandths: kept in a territory match.
     pub land_share: u32,
+    /// Pairs of trade posts (the lower id first) a caravan of theirs has
+    /// walked between: a road is laid between each (`trade_system`).
+    pub trade_roads: std::collections::BTreeSet<(EntityId, EntityId)>,
 }
 
 impl PlayerState {
@@ -95,6 +98,7 @@ impl PlayerState {
             capital: None,
             status: shared::PlayerStatus::Playing,
             land_share: 0,
+            trade_roads: Default::default(),
         }
     }
 

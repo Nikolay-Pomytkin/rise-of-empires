@@ -183,6 +183,7 @@ fn test_snapshot_hash_consistency() {
             status: PlayerStatus::Playing,
             capital: None,
             land_share: 0,
+            trade_roads: Vec::new(),
         }],
         sim_digest: 0,
     };
@@ -217,6 +218,7 @@ fn test_snapshot_hash_different() {
             status: PlayerStatus::Playing,
             capital: None,
             land_share: 0,
+            trade_roads: Vec::new(),
         }],
         sim_digest: 0,
     };
@@ -346,6 +348,7 @@ fn full_snapshot() -> WorldSnapshot {
             status: PlayerStatus::Playing,
             capital: None,
             land_share: 0,
+            trade_roads: Vec::new(),
         }],
         sim_digest: 0,
     }
@@ -355,7 +358,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 30] = [
+    let edits: [(&str, Edit); 31] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -440,6 +443,9 @@ fn hash_covers_every_snapshot_field() {
         ("defeated", |s| s.players[0].status = PlayerStatus::Defeated),
         ("capital", |s| s.players[0].capital = Some(EntityId(2))),
         ("land share", |s| s.players[0].land_share = 1),
+        ("trade roads", |s| {
+            s.players[0].trade_roads = vec![(EntityId(2), EntityId(9))]
+        }),
     ];
 
     let base = full_snapshot();
