@@ -43,7 +43,9 @@ fn wound(runtime: &mut SimRuntime, id: EntityId, to: u32) {
 fn an_upgrade_promotes_every_one_of_the_line_and_those_trained_after() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (sx, sz) = layout.start;
-    let mine = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, (sx + 4.0, sz + 4.0));
+    // Out of anyone's borders, so it doesn't heal while the research runs.
+    let outside = super::combat::no_mans_land(&runtime, &layout, 0.0);
+    let mine = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, outside);
     let theirs = spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, (sx - 40.0, sz));
     let first = runtime.unit_def(UnitType::Infantry).unwrap().clone();
     wound(&mut runtime, mine, first.hp / 2);
