@@ -1,0 +1,64 @@
+//! The units' icons: a painted picture per unit and tier (a Hoplite, then a
+//! Pikeman…), the same for every player and culture
+//! (`assets/sprites/unit_icons/`), loaded at startup. Each is named after its
+//! tier's name in `units.roe`. A unit without one is shown by its portrait
+//! instead.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use shared::UnitType;
+
+/// Each unit tier's icon, for those that have one: (unit, tier).
+#[derive(Resource, Default)]
+pub struct UnitIcons(pub HashMap<(UnitType, u8), Handle<Image>>);
+
+/// The icon's file in `sprites/unit_icons/`, without `.png`: the tier's
+/// name in snake case ("Machine Gunner" is `machine_gunner`).
+fn file_name(name: &str) -> String {
+    name.to_lowercase().replace(' ', "_")
+}
+
+/// Every unit tier there is, with its name.
+fn tiers() -> Vec<(UnitType, u8, String)> {
+    sim::GameData::embedded()
+        .unit_defs
+        .units
+        .iter()
+        .map(|def| (def.unit_type, def.tier, def.name.clone()))
+        .collect()
+}
+
+pub fn load_unit_icons(mut commands: Commands, server: Res<AssetServer>) {
+    let icons = tiers()
+        .into_iter()
+        .map(|(unit, tier, name)| {
+            let path = format!("sprites/unit_icons/{}.png", file_name(&name));
+            ((unit, tier), server.load(path))
+        })
+        .collect();
+    commands.insert_resource(UnitIcons(icons));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn every_tier_has_an_icon_and_every_icon_a_tier() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sprites/unit_icons");
+        let named: Vec<String> = tiers().iter().map(|(_, _, name)| file_name(name)).collect();
+        for name in &named {
+            assert!(dir.join(format!("{name}.png")).is_file(), "{name}.png");
+        }
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let file = entry.unwrap().file_name().into_string().unwrap();
+            let stem = file.strip_suffix(".png").unwrap_or(&file);
+            assert!(
+                named.iter().any(|n| n == stem),
+                "{file} is not any unit's icon"
+            );
+        }
+    }
+}
