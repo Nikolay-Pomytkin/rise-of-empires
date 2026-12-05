@@ -2118,7 +2118,7 @@ mod tests {
 
     #[test]
     fn a_research_says_what_it_unlocks() {
-        let info = crate::session::MatchInfo::new(1, &shared::SkirmishSetup::default());
+        let info = crate::session::MatchInfo::new(1, &shared::SkirmishSetup::default(), Vec::new());
         let tip = |tech: &str| with_unlocks("About", &info.unlocked_by(tech));
         assert_eq!(tip("science_2"), "About");
         assert_eq!(tip("science_1"), "About\nUnlocks the university");

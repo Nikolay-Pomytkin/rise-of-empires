@@ -53,12 +53,11 @@ fn init_steps_advance_one_tick_at_a_time() {
     assert_eq!(snapshot.tick, 0);
     // Town center, three citizens, the home forest and two stone deposits,
     // plus the forests and deposits scattered over the map.
-    let home = 1 + 3 + layout.forest.len() + layout.stone.len();
-    assert!(
-        snapshot.entities.len() > home,
-        "{}",
-        snapshot.entities.len()
-    );
+    // Only the first four are in the snapshot: trees and peaks never
+    // change, so they are read once, from the runtime.
+    assert_eq!(snapshot.entities.len(), 1 + 3);
+    let home = layout.forest.len() + layout.stone.len();
+    assert!(runtime.nodes().len() > home, "{}", runtime.nodes().len());
     assert_eq!(snapshot.players.len(), 2);
     let player = snapshot
         .players
@@ -477,11 +476,10 @@ fn every_seed_starts_on_land() {
         let mut runtime = SimRuntime::init(20, seed);
         let layout = runtime.bootstrap_skirmish();
         runtime.capture_snapshot();
-        let snapshot = runtime.get_snapshot().unwrap();
         // Everything but the fish sites, which are out on the water.
         let fish = EntityType::ResourceNode(ResourceType::Food);
         let mut fishing = 0;
-        for entity in &snapshot.entities {
+        for entity in &super::everything(&runtime) {
             if entity.entity_type == fish {
                 let [x, _, z] = entity.position;
                 assert!(

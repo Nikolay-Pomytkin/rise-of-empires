@@ -14,7 +14,7 @@ use crate::{
     data::PlayerModifiers,
     rng::SimRng,
     systems::{AiPlayers, Exploration, Roads},
-    world::{EntityIdGenerator, SimWorld, WorldMap},
+    world::{EntityIdGenerator, MapNodes, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
 
@@ -56,8 +56,9 @@ type FightState<'a> = (
 /// here (or to the snapshot) so a divergence is caught by checkpoint hashes.
 #[allow(clippy::too_many_arguments)]
 fn hidden_state_digest(
-    hidden: &Query<HiddenState>,
-    fights: &Query<FightState>,
+    hidden: &Query<HiddenState, Without<ResourceNode>>,
+    fights: &Query<FightState, Without<ResourceNode>>,
+    nodes: &MapNodes,
     sim_world: &SimWorld,
     rng: &SimRng,
     id_gen: &EntityIdGenerator,
@@ -69,6 +70,9 @@ fn hidden_state_digest(
 ) -> u64 {
     let mut h = StateHasher::new();
     h.u64(map.0.digest());
+    // The nodes never change, so their digest is worked out as they are
+    // placed and not again.
+    h.u64(nodes.digest());
     // Roads speed units up and steer their paths.
     h.u64(roads.network().digest());
 
@@ -320,31 +324,36 @@ fn hidden_state_digest(
 pub fn generate_snapshot(
     tick: Res<TickScheduler>,
     sim_world: Res<SimWorld>,
-    entities: Query<(
-        &SimEntity,
-        &SimPosition,
-        Option<&Owner>,
-        Option<&Health>,
-        Option<&Selected>,
-        Option<&Unit>,
-        Option<&Building>,
-        Option<&ResourceNode>,
-        Option<&CitizenTask>,
-        Option<&ProductionQueue>,
-        Option<&UnderConstruction>,
-        Option<&Workplace>,
-        Option<&Fisher>,
-        Option<&Inside>,
+    // Resource nodes are part of the map (`MapNodes`), not of the snapshot:
+    // none of these queries visits one.
+    entities: Query<
         (
-            Option<&Explorer>,
-            Option<&Combatant>,
-            Option<&Assimilating>,
-            Option<&Tower>,
-            Option<&Trader>,
+            &SimEntity,
+            &SimPosition,
+            Option<&Owner>,
+            Option<&Health>,
+            Option<&Selected>,
+            Option<&Unit>,
+            Option<&Building>,
+            Option<&CitizenTask>,
+            Option<&ProductionQueue>,
+            Option<&UnderConstruction>,
+            Option<&Workplace>,
+            Option<&Fisher>,
+            Option<&Inside>,
+            (
+                Option<&Explorer>,
+                Option<&Combatant>,
+                Option<&Assimilating>,
+                Option<&Tower>,
+                Option<&Trader>,
+            ),
         ),
-    )>,
-    hidden: Query<HiddenState>,
-    fights: Query<FightState>,
+        Without<ResourceNode>,
+    >,
+    hidden: Query<HiddenState, Without<ResourceNode>>,
+    fights: Query<FightState, Without<ResourceNode>>,
+    nodes: Res<MapNodes>,
     rng: Res<SimRng>,
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
@@ -355,6 +364,7 @@ pub fn generate_snapshot(
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
+    snapshot.entities.reserve(entities.iter().len());
 
     // Citizens assigned to each workplace, working or on their way.
     let mut workers: BTreeMap<EntityId, u32> = BTreeMap::new();
@@ -381,7 +391,6 @@ pub fn generate_snapshot(
         selected,
         unit,
         building,
-        resource_node,
         task,
         queue,
         site,
@@ -395,8 +404,6 @@ pub fn generate_snapshot(
             EntityType::Unit(u.unit_type)
         } else if let Some(b) = building {
             EntityType::Building(b.building_type)
-        } else if let Some(r) = resource_node {
-            EntityType::ResourceNode(r.resource_type)
         } else {
             continue;
         };
@@ -506,13 +513,14 @@ pub fn generate_snapshot(
         snapshot.players.push(player_snapshot);
     }
 
-    // Sort for determinism
-    snapshot.entities.sort_by_key(|e| e.id.0);
+    // Sort for determinism. Ids are unique, so any sort gives one order.
+    snapshot.entities.sort_unstable_by_key(|e| e.id.0);
     snapshot.players.sort_by_key(|p| p.id.0);
 
     snapshot.sim_digest = hidden_state_digest(
         &hidden,
         &fights,
+        &nodes,
         &sim_world,
         &rng,
         &id_gen,

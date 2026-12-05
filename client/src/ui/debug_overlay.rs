@@ -15,6 +15,7 @@ pub fn ui_debug_overlay(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     camera: Query<(&Transform, &CameraState), With<MainCamera>>,
+    map_camera: Query<&Camera, With<crate::render::MapCamera>>,
     visuals: Query<Entity, With<SimVisual>>,
     fog: Option<ResMut<FogOfWar>>,
     (art, images): (Option<Res<ArtAssets>>, Res<Assets<Image>>),
@@ -56,6 +57,12 @@ pub fn ui_debug_overlay(
                     "Camera ({:.0}, {:.0}) zoom {:.2}",
                     transform.translation.x, transform.translation.y, state.zoom
                 ));
+            }
+            // Only while the map is drawn with fewer pixels than the
+            // window has (`Settings::render_scale`).
+            let picture = map_camera.single().ok();
+            if let Some(size) = picture.and_then(Camera::physical_target_size) {
+                ui.label(format!("Map drawn at {} x {}", size.x, size.y));
             }
             if let Some(art) = art {
                 art_memory(ui, &art, &images);

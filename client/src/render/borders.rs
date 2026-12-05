@@ -12,16 +12,13 @@
 
 use std::f32::consts::TAU;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::NonSend;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::sprite_render::AlphaMode2d;
 use shared::{Claim, PlayerId, Territory, CITY_RADIUS};
 
 use super::layers;
+use super::lines::{ribbon, LineMaterial};
 use crate::input::{BuildingPlacementState, SelectionState};
-use crate::iso::grid_to_screen;
 use crate::session::SimSession;
 
 /// The city edge, like [`EDGE`] for the national border.
@@ -98,39 +95,6 @@ pub fn border_segments(territory: &Territory) -> Vec<(PlayerId, Vec<[Vec2; 2]>)>
         .collect()
 }
 
-/// A ribbon of quads along `segments`, `width` world pixels wide.
-pub(super) fn ribbon(segments: &[[Vec2; 2]], width: f32, color: Color) -> Mesh {
-    let mut positions = Vec::with_capacity(segments.len() * 4);
-    let mut indices = Vec::with_capacity(segments.len() * 6);
-    let rgba = color.to_linear().to_f32_array();
-    for [a, b] in segments {
-        let (a, b) = (grid_to_screen(a.x, a.y), grid_to_screen(b.x, b.y));
-        let normal = (b - a).perp().normalize_or_zero() * width * 0.5;
-        // Stretch each quad a little along the line so joints don't gap.
-        let along = (b - a).normalize_or_zero() * width * 0.25;
-        let base = positions.len() as u32;
-        for p in [
-            a - along + normal,
-            b + along + normal,
-            b + along - normal,
-            a - along - normal,
-        ] {
-            positions.push([p.x, p.y, 0.0]);
-        }
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    let count = positions.len();
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; count])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; count])
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![rgba; count])
-    .with_inserted_indices(Indices::U32(indices))
-}
-
 /// Rebuild the border lines whenever the borders change.
 pub fn update_borders(
     mut commands: Commands,
@@ -138,7 +102,7 @@ pub fn update_borders(
     mut drawn: ResMut<DrawnBorders>,
     lines: Query<Entity, With<BorderLine>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut materials: ResMut<Assets<LineMaterial>>,
 ) {
     let Some(info) = session.info.as_ref() else {
         return;
@@ -151,10 +115,7 @@ pub fn update_borders(
     for line in &lines {
         commands.entity(line).despawn();
     }
-    let material = materials.add(ColorMaterial {
-        alpha_mode: AlphaMode2d::Blend,
-        ..default()
-    });
+    let material = materials.add(LineMaterial::default());
     for (player, segments) in border_segments(territory) {
         let color = border_color(player);
         // A soft wide glow under a crisp line.
@@ -220,7 +181,7 @@ pub fn update_city_borders(
     mut drawn: ResMut<DrawnCities>,
     lines: Query<Entity, With<CityLine>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut materials: ResMut<Assets<LineMaterial>>,
 ) {
     let cities = shown_cities(&session, &selection, &placement);
     if cities == drawn.0 {
@@ -233,10 +194,7 @@ pub fn update_city_borders(
     if drawn.0.is_empty() {
         return;
     }
-    let material = materials.add(ColorMaterial {
-        alpha_mode: AlphaMode2d::Blend,
-        ..default()
-    });
+    let material = materials.add(LineMaterial::default());
     for city in &drawn.0 {
         let team = border_color(city.owner);
         // Paler than the national border, so the two read apart.

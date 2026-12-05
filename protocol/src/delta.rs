@@ -1,10 +1,12 @@
 //! Snapshot deltas: what changed in the world from one tick to the next.
 //!
-//! Most of a world never changes: every tree and mountain peak is an
-//! entity, and so is every idle unit. A client receives the whole world
-//! once (a keyframe) and after that only the entities that differ from the
-//! tick before. The connection is ordered and reliable, so a delta is
-//! always against the snapshot the client already holds.
+//! Most of a world doesn't change from one tick to the next: every building
+//! and every idle unit is as it was. (Trees, mountain peaks and fish never
+//! change at all, so they aren't in a snapshot: each side places them itself
+//! from the match's seed.) A client receives the whole world once (a
+//! keyframe) and after that only the entities that differ from the tick
+//! before. The connection is ordered and reliable, so a delta is always
+//! against the snapshot the client already holds.
 
 use serde::{Deserialize, Serialize};
 use shared::{
@@ -251,9 +253,11 @@ mod tests {
             .and_then(|e| e.health)
             .expect("the town center");
         assert!(raided.0 < raided.1, "the raid reached it");
-        // A minute of play, with a computer opponent building a town.
+        // A minute of play, with a computer opponent building a town and a
+        // raid under way: little stands still, and deltas are still well
+        // under a third of what whole snapshots would be.
         assert!(
-            delta_bytes * 20 < keyframe_bytes,
+            delta_bytes * 3 < keyframe_bytes,
             "deltas {delta_bytes} bytes, keyframes {keyframe_bytes} bytes"
         );
     }

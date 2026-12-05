@@ -97,6 +97,7 @@ impl bevy_app::Plugin for SimPlugin {
                 usize::from(self.players),
             )))
             .insert_resource(EntityIdGenerator::default())
+            .insert_resource(world::MapNodes::default())
             .insert_resource(GameData::default())
             .insert_resource(PlayerModifiers::default())
             .insert_resource(systems::AiPlayers::default())

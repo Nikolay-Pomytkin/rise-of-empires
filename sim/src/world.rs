@@ -51,6 +51,43 @@ impl EntityIdGenerator {
     }
 }
 
+/// The resource nodes on the map, in id order: everything
+/// `scenario::spawn_resource` has placed. Nodes never move, change or go, so
+/// they are kept here once and left out of the snapshots
+/// ([`shared::MapNode`]); their digest is part of the state hash.
+#[derive(Resource)]
+pub struct MapNodes {
+    nodes: Vec<shared::MapNode>,
+    hasher: shared::StateHasher,
+}
+
+impl Default for MapNodes {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            hasher: shared::StateHasher::new(),
+        }
+    }
+}
+
+impl MapNodes {
+    /// Record a node just placed. Ids only grow, so the list stays in order.
+    pub(crate) fn add(&mut self, node: shared::MapNode) {
+        debug_assert!(self.nodes.last().is_none_or(|last| last.id < node.id));
+        node.hash_into(&mut self.hasher);
+        self.nodes.push(node);
+    }
+
+    pub fn all(&self) -> &[shared::MapNode] {
+        &self.nodes
+    }
+
+    /// A digest of every node, in order.
+    pub fn digest(&self) -> u64 {
+        self.hasher.finish()
+    }
+}
+
 /// Player state in the simulation
 #[derive(Clone, Debug)]
 pub struct PlayerState {

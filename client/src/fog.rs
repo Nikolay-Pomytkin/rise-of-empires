@@ -128,7 +128,7 @@ pub struct FogOfWar {
 }
 
 impl FogOfWar {
-    fn new(half: i32, image: Handle<Image>, material: Handle<ColorMaterial>) -> Self {
+    pub(crate) fn new(half: i32, image: Handle<Image>, material: Handle<ColorMaterial>) -> Self {
         let side = (half * 2 + 1) as usize;
         Self {
             half,
@@ -255,7 +255,10 @@ impl FogOfWar {
 
     /// Recompute sight from `viewers` (grid position, sight radius in tiles).
     /// Returns the tile area that changed, if any.
-    fn restamp(&mut self, viewers: &[(Vec2, f32)]) -> Option<(usize, usize, usize, usize)> {
+    pub(crate) fn restamp(
+        &mut self,
+        viewers: &[(Vec2, f32)],
+    ) -> Option<(usize, usize, usize, usize)> {
         if let Some((c0, r0, c1, r1)) = self.stamped {
             for row in r0..=r1 {
                 self.sight[row * self.side + c0..=row * self.side + c1].fill(0.0);

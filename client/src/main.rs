@@ -21,6 +21,7 @@ mod input;
 mod iso;
 mod net;
 mod overlays;
+mod pacing;
 mod presentation;
 mod render;
 mod save_load;

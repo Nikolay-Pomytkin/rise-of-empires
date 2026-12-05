@@ -23,7 +23,7 @@ use shared::{
     check_site, gold_per_trip, route_tiles, tile_grid_step, AiDifficulty, BuildingDef,
     BuildingType, EntityId, GameCommand, GameMap, LandRegions, Occupant, OccupantKind, Placement,
     PlayerId, QueueKind, ResourceBundle, ResourceType, StampedCommand, TechId, Territory, UnitType,
-    BORDER_RADIUS,
+    WorkDef, BORDER_RADIUS,
 };
 
 use crate::{
@@ -2675,6 +2675,26 @@ impl<'a> Turn<'a> {
         offsets: &[(i32, i32)],
         wanted: impl Fn((i32, i32)) -> bool,
     ) -> Option<(i32, i32)> {
+        self.search_sites(def, city, offsets, wanted, true)
+    }
+
+    /// [`Self::find_site_among`]. A workplace that claims its nodes is
+    /// tried on a couple of thousand sites, and telling what one would claim
+    /// floods the ground around it (`shared::claim_nodes`, in `check_site`
+    /// and in [`Self::claimable`]). `quick` leaves out the work that can't
+    /// change the answer: a site with no more free nodes in reach than the
+    /// best site so far claims is passed over unchecked, and the nodes are
+    /// narrowed once a town to those near it ([`ClaimNodes`]). Without
+    /// `quick` every site is checked, against every node; the answer is the
+    /// same (a test compares them).
+    fn search_sites(
+        &self,
+        def: &BuildingDef,
+        city: Option<&BuildingView>,
+        offsets: &[(i32, i32)],
+        wanted: impl Fn((i32, i32)) -> bool,
+        quick: bool,
+    ) -> Option<(i32, i32)> {
         let towns: Vec<&BuildingView> = match city {
             Some(town) => vec![town],
             None => self.towns().collect(),
@@ -2729,12 +2749,25 @@ impl<'a> Turn<'a> {
         } else {
             &[0.0]
         };
+        // The furthest a site is from its town, in tiles along either axis.
+        let reach = offsets
+            .iter()
+            .map(|&(dx, dz)| dx.abs().max(dz.abs()))
+            .max()
+            .unwrap_or(0);
         for &gap in gaps {
             // (nodes it would claim, site), for workplaces that claim nodes.
             let mut best: Option<(u32, (i32, i32))> = None;
             'towns: for town in &towns {
                 let (home_x, home_z) =
                     ((town.x + 0.5).floor() as i32, (town.z + 0.5).floor() as i32);
+                // The nodes a site around this town could claim.
+                let nodes = quick
+                    .then(|| {
+                        let home = (home_x as f32, home_z as f32);
+                        ClaimNodes::new(def, &self.view.nodes, Some((home, reach as f32)))
+                    })
+                    .flatten();
                 for &(dx, dz) in offsets {
                     if free_standing {
                         // On the grid, off the lane below the town center where
@@ -2766,6 +2799,15 @@ impl<'a> Turn<'a> {
                     {
                         continue;
                     }
+                    // A site claims no more nodes than it has free ones in
+                    // reach. With no more of those than the best site claims
+                    // it can't become the best, clear or not (nor end the
+                    // search: a best that claimed every slot already has).
+                    if let (Some(nodes), Some((most, _))) = (&nodes, best) {
+                        if nodes.in_reach((x, z)) <= most {
+                            continue;
+                        }
+                    }
                     let clear = check_site(
                         self.rules.map,
                         self.rules.territory,
@@ -2783,7 +2825,10 @@ impl<'a> Turn<'a> {
                     let Some(max) = def.work.filter(|w| w.per_node).map(|w| w.slots) else {
                         return Some((x, z));
                     };
-                    let claims = self.claimable(def, (x, z));
+                    let claims = match &nodes {
+                        Some(nodes) => nodes.claims(self.rules.map, (x, z)),
+                        None => self.claimable(def, (x, z)),
+                    };
                     if best.is_none_or(|(most, _)| claims > most) {
                         best = Some((claims, (x, z)));
                     }
@@ -2802,48 +2847,10 @@ impl<'a> Turn<'a> {
     /// How many nodes a workplace laid at `site` would claim (see
     /// `claim_nodes_system`), or its data's slots if it doesn't claim nodes.
     fn claimable(&self, def: &BuildingDef, site: (i32, i32)) -> u32 {
-        let Some(work) = def.work else {
-            return 0;
-        };
-        if !work.per_node {
-            return work.slots;
+        match ClaimNodes::new(def, &self.view.nodes, None) {
+            Some(nodes) => nodes.claims(self.rules.map, site),
+            None => def.work.map_or(0, |work| work.slots),
         }
-        let radius = match def.placement {
-            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
-                radius
-            }
-            Placement::Anywhere | Placement::Coast => 0.0,
-        };
-        let (x, z) = (site.0 as f32, site.1 as f32);
-        let free = self
-            .view
-            .nodes
-            .iter()
-            .filter(|n| n.resource_type == work.resource && !n.claimed)
-            .map(|n| (n.id, n.x, n.z));
-        // Every tree and peak near enough to stand in a worker's way.
-        let near = radius + CLAIM_LOOKS_AROUND;
-        let solids: Vec<(f32, f32, f32)> = self
-            .view
-            .nodes
-            .iter()
-            .filter(|n| {
-                n.resource_type.solid_half() > 0.0
-                    && (n.x - x).abs() <= near
-                    && (n.z - z).abs() <= near
-            })
-            .map(|n| (n.x, n.z, n.resource_type.solid_half()))
-            .collect();
-        shared::claim_nodes(
-            self.rules.map,
-            (x, z),
-            radius,
-            work.slots,
-            free,
-            work.resource.solid_half(),
-            &solids,
-        )
-        .len() as u32
     }
 }
 
@@ -2851,6 +2858,97 @@ impl<'a> Turn<'a> {
 /// stand in its workers' way can be, in tiles: more than `claim_nodes` looks
 /// for a way round.
 const CLAIM_LOOKS_AROUND: f32 = 8.0;
+
+/// What decides how many nodes a workplace that claims its own would get on
+/// a site: the free nodes of its resource, and every tree and peak, which
+/// may stand in its workers' way.
+struct ClaimNodes {
+    work: WorkDef,
+    /// How far from the workplace a node it claims may be, in tiles.
+    radius: f32,
+    /// Nodes of its resource no workplace has claimed: (id, x, z).
+    free: Vec<(EntityId, f32, f32)>,
+    /// Every tree and peak: (x, z, half the side of its solid square).
+    solids: Vec<(f32, f32, f32)>,
+}
+
+impl ClaimNodes {
+    /// For `def`, from `nodes`; `None` unless it is a workplace that claims
+    /// its nodes. `around`, a point and a distance in tiles, leaves out the
+    /// nodes that can't matter to any site within that distance of the point
+    /// along both axes: free ones further from every such site than the
+    /// claim radius, and solid ones further than [`Self::claims`] looks. A
+    /// tile is added to both, so rounding can't lose one.
+    fn new(
+        def: &BuildingDef,
+        nodes: &[NodeView],
+        around: Option<((f32, f32), f32)>,
+    ) -> Option<Self> {
+        let work = def.work.filter(|work| work.per_node)?;
+        let radius = match def.placement {
+            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
+                radius
+            }
+            Placement::Anywhere | Placement::Coast => 0.0,
+        };
+        let within = |node: &NodeView, reach: f32| {
+            around.is_none_or(|((x, z), sites)| {
+                let most = sites + reach + 1.0;
+                (node.x - x).abs() <= most && (node.z - z).abs() <= most
+            })
+        };
+        Some(Self {
+            work,
+            radius,
+            free: nodes
+                .iter()
+                .filter(|n| n.resource_type == work.resource && !n.claimed && within(n, radius))
+                .map(|n| (n.id, n.x, n.z))
+                .collect(),
+            solids: nodes
+                .iter()
+                .filter(|n| {
+                    n.resource_type.solid_half() > 0.0 && within(n, radius + CLAIM_LOOKS_AROUND)
+                })
+                .map(|n| (n.x, n.z, n.resource_type.solid_half()))
+                .collect(),
+        })
+    }
+
+    /// How many free nodes are within the claim radius of `site`: the most
+    /// a workplace there could claim (`shared::claim_nodes` picks among
+    /// these, by the same distance).
+    fn in_reach(&self, site: (i32, i32)) -> u32 {
+        let (x, z) = (site.0 as f32, site.1 as f32);
+        self.free
+            .iter()
+            .filter(|&&(_, nx, nz)| shared::distance(x, z, nx, nz) <= self.radius)
+            .count() as u32
+    }
+
+    /// How many nodes a workplace laid at `site` would claim.
+    fn claims(&self, map: &GameMap, site: (i32, i32)) -> u32 {
+        let (x, z) = (site.0 as f32, site.1 as f32);
+        // Every tree and peak near enough to stand in a worker's way.
+        let near = self.radius + CLAIM_LOOKS_AROUND;
+        let solids: Vec<(f32, f32, f32)> = self
+            .solids
+            .iter()
+            .copied()
+            .filter(|&(sx, sz, _)| (sx - x).abs() <= near && (sz - z).abs() <= near)
+            .collect();
+        shared::claim_nodes(
+            map,
+            (x, z),
+            self.radius,
+            self.work.slots,
+            self.free.iter().copied(),
+            self.work.resource.solid_half(),
+            &solids,
+        )
+        .len() as u32
+    }
+}
 
 /// Tile offsets around a town center, nearest first. Equal distances are
 /// ordered by row then column, so the order is the same everywhere.
@@ -4571,5 +4669,159 @@ mod tests {
         table.view.units.last_mut().unwrap().owner = PlayerId(3);
         let commands = table.decide(AiDifficulty::Medium);
         assert!(commands.is_empty(), "{commands:?} ({theirs:?}, {camp:?})");
+    }
+
+    /// A table with a second city, woods and ranges scattered by `dice`
+    /// (some of their nodes claimed), and a few buildings among them.
+    fn scattered(dice: &mut Dice) -> Table {
+        let mut table = Table::new();
+        let mut roll = |bound: u64| dice.below(bound) as f32;
+        let second = (10.0 + roll(12), -(8.0 + roll(12)));
+        let town = table.building(BuildingType::TownCenter, second, false);
+        table.territory = Territory::compute(
+            table.map.half(),
+            &[
+                Claim::new(1, ME, 0.0, 0.0),
+                Claim::new(town.0, ME, second.0, second.1),
+            ],
+        );
+        // Woods: blocks of trees with gaps, some too thick to stand in.
+        for _ in 0..7 {
+            let (x0, z0) = (roll(70) - 35.0, roll(70) - 35.0);
+            let (wide, deep) = (2.0 + roll(7), 2.0 + roll(7));
+            let thin = roll(4);
+            let (mut dx, mut dz) = (0.0, 0.0);
+            while dz < deep {
+                if roll(4) >= thin {
+                    table.node(ResourceType::Wood, x0 + dx, z0 + dz);
+                    table.view.nodes.last_mut().unwrap().claimed = roll(5) == 0.0;
+                }
+                dx += 1.0;
+                if dx >= wide {
+                    (dx, dz) = (0.0, dz + 1.0);
+                }
+            }
+        }
+        // Ranges: peaks in a row, or alone.
+        for _ in 0..5 {
+            let (x0, z0) = (roll(60) - 30.0, roll(60) - 30.0);
+            let peaks = roll(3) as i32;
+            for i in 0..=peaks {
+                table.node(ResourceType::Stone, x0 + 3.0 * i as f32, z0 + roll(2));
+                table.view.nodes.last_mut().unwrap().claimed = roll(6) == 0.0;
+            }
+        }
+        for kind in [
+            BuildingType::Barracks,
+            BuildingType::LumberCamp,
+            BuildingType::Mine,
+            BuildingType::Farm,
+        ] {
+            let at = (roll(40) - 20.0, roll(40) - 20.0);
+            table.building(kind, at, roll(2) == 0.0);
+        }
+        table
+    }
+
+    #[test]
+    fn the_quick_site_search_picks_the_same_sites_as_the_thorough_one() {
+        let mut dice = Dice(11);
+        let profile = AiProfile::for_difficulty(AiDifficulty::Hard);
+        // Sites found for workplaces that claim nodes, so the test can't
+        // pass by finding nothing.
+        let mut claiming = 0;
+        for _ in 0..10 {
+            let table = scattered(&mut dice);
+            let rules = Rules {
+                data: &table.data,
+                map: &table.map,
+                territory: &table.territory,
+                regions: None,
+            };
+            let mut turn = Turn {
+                player: ME,
+                profile: &profile,
+                state: &table.state,
+                view: &table.view,
+                rules: &rules,
+                commands: Vec::new(),
+                budget: table.state.resources,
+                idle: Vec::new(),
+                crew: BTreeMap::new(),
+                laid: Vec::new(),
+                reassigned: Vec::new(),
+                dice: Dice(1),
+                now: 0,
+            };
+            // A foundation laid earlier in the turn is in the way too.
+            let granary = turn.def(BuildingType::Granary).unwrap();
+            turn.laid.push(Foundation {
+                command: 0,
+                resource: None,
+                open_slots: 0,
+                ground: Occupant {
+                    x: dice.below(20) as f32 - 10.0,
+                    z: dice.below(20) as f32 - 10.0,
+                    size: granary.footprint,
+                    kind: OccupantKind::Building(BuildingType::Granary),
+                    owner: Some(ME),
+                    claimed: false,
+                },
+            });
+            let nearest_first = site_offsets();
+            let mut farthest_first = nearest_first.clone();
+            farthest_first.reverse();
+            let towns: Vec<&BuildingView> = turn.towns().collect();
+            assert_eq!(towns.len(), 2);
+            for def in &table.data.building_defs.buildings {
+                let anywhere = |_: (i32, i32)| true;
+                let some = |(x, z): (i32, i32)| (x + 2 * z).rem_euclid(3) != 0;
+                for city in [None, Some(towns[0]), Some(towns[1])] {
+                    let name = def.building_type;
+                    let quick = turn.search_sites(def, city, &nearest_first, anywhere, true);
+                    let thorough = turn.search_sites(def, city, &nearest_first, anywhere, false);
+                    assert_eq!(quick, thorough, "{name:?} in {:?}", city.map(|c| c.id));
+                    if def.work.is_some_and(|work| work.per_node) && quick.is_some() {
+                        claiming += 1;
+                    }
+                    let quick = turn.search_sites(def, city, &farthest_first, some, true);
+                    let thorough = turn.search_sites(def, city, &farthest_first, some, false);
+                    assert_eq!(quick, thorough, "{name:?} far in {:?}", city.map(|c| c.id));
+                }
+            }
+        }
+        assert!(claiming >= 20, "{claiming}");
+    }
+
+    #[test]
+    fn nodes_narrowed_to_a_town_claim_as_all_of_them_do() {
+        let mut dice = Dice(5);
+        for _ in 0..4 {
+            let table = scattered(&mut dice);
+            for kind in [BuildingType::LumberCamp, BuildingType::Mine] {
+                let def = table.data.building_defs.for_type(kind).unwrap();
+                let all = ClaimNodes::new(def, &table.view.nodes, None).unwrap();
+                // Around one of its free nodes, so there is something to claim.
+                let (_, x, z) = all.free[dice.below(all.free.len() as u64) as usize];
+                let home = (x as i32 + 4, z as i32 - 3);
+                let reach = 9;
+                let around = Some(((home.0 as f32, home.1 as f32), reach as f32));
+                let near = ClaimNodes::new(def, &table.view.nodes, around).unwrap();
+                assert!(near.solids.len() < all.solids.len());
+                let mut claimed = 0;
+                for dz in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let site = (home.0 + dx, home.1 + dz);
+                        let claims = all.claims(&table.map, site);
+                        assert_eq!(near.claims(&table.map, site), claims, "{kind:?} {site:?}");
+                        assert_eq!(near.in_reach(site), all.in_reach(site));
+                        // Never more than there are in reach.
+                        assert!(claims <= all.in_reach(site), "{kind:?} {site:?}");
+                        claimed += claims;
+                    }
+                }
+                assert!(claimed > 0, "{kind:?} around {home:?}");
+            }
+        }
     }
 }

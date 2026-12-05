@@ -643,9 +643,12 @@ fn chunk_mesh(
         if x < x0 - 1 || x > x1 + 1 || z < z0 - 1 || z > z1 + 1 {
             continue;
         }
-        // A road reaches at most a little past its own tile.
-        for j in (z - 1) * STEPS..(z + 1) * STEPS {
-            for i in (x - 1) * STEPS..(x + 1) * STEPS {
+        // A road reaches at most a little past its own tile; a cell more,
+        // so that where it runs in under a wall a tile from its middle the
+        // mesh ends beyond the road's edge and the shader cuts it, not the
+        // mesh's own hard edge.
+        for j in (z - 1) * STEPS - 1..(z + 1) * STEPS + 1 {
+            for i in (x - 1) * STEPS - 1..(x + 1) * STEPS + 1 {
                 if (i0..i1).contains(&i) && (j0..j1).contains(&j) {
                     cells.insert((i, j));
                 }

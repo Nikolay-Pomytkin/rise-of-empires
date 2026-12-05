@@ -314,8 +314,15 @@ impl SimRuntime {
             .resource_mut::<Messages<SnapshotEvent>>();
 
         for event in events.drain() {
-            self.latest_snapshot = Some(event.snapshot.clone());
+            self.latest_snapshot = Some(event.snapshot);
         }
+    }
+
+    /// The resource nodes on the map (trees, peaks, fish sites, oil seeps),
+    /// in id order. They are placed when the match starts and never move,
+    /// change or go, so no snapshot carries them: read them once per match.
+    pub fn nodes(&self) -> &[shared::MapNode] {
+        self.app.world().resource::<crate::world::MapNodes>().all()
     }
 
     /// Read the latest generated snapshot.

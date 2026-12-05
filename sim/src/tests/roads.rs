@@ -29,8 +29,7 @@ fn ring(size: u32, x: f32, z: f32) -> Vec<(i32, i32)> {
 /// land.
 fn open_tiles(runtime: &SimRuntime) -> impl Fn((i32, i32)) -> bool {
     let map = runtime.map().clone();
-    let taken: std::collections::BTreeSet<(i32, i32)> = snapshot(runtime)
-        .entities
+    let taken: std::collections::BTreeSet<(i32, i32)> = super::everything(runtime)
         .iter()
         .flat_map(|e| {
             let (x, z) = (e.position[0], e.position[2]);

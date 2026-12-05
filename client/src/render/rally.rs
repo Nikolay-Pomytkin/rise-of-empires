@@ -8,8 +8,9 @@ use bevy::prelude::*;
 use bevy::sprite_render::AlphaMode2d;
 use shared::{PlayerId, RallyPoint, WorldSnapshot};
 
-use super::borders::{border_color, ribbon};
+use super::borders::border_color;
 use super::layers;
+use super::lines::{ribbon, LineMaterial};
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
 use crate::session::SimSession;
@@ -119,6 +120,7 @@ pub fn update_rally_markers(
     markers: Query<Entity, With<RallyMarker>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut line_materials: ResMut<Assets<LineMaterial>>,
 ) {
     let lines = session
         .current
@@ -139,6 +141,7 @@ pub fn update_rally_markers(
         alpha_mode: AlphaMode2d::Blend,
         ..default()
     });
+    let dashed = line_materials.add(LineMaterial::default());
     for line in &drawn.0 {
         let color = border_color(line.owner).mix(&Color::WHITE, 0.3);
         let dashes = dashes(line.from, line.to);
@@ -146,7 +149,7 @@ pub fn update_rally_markers(
             commands.spawn((
                 RallyMarker,
                 Mesh2d(meshes.add(ribbon(&dashes, 2.5, color.with_alpha(0.85)))),
-                MeshMaterial2d(material.clone()),
+                MeshMaterial2d(dashed.clone()),
                 Transform::from_xyz(0.0, 0.0, layers::GROUND_DECAL + 0.05),
             ));
         }

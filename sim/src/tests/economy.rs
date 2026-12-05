@@ -98,8 +98,7 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
         .filter_map(|e| e.workplace.as_ref())
         .flat_map(|w| w.nodes.iter().copied())
         .collect();
-    snapshot(runtime)
-        .entities
+    super::everything(runtime)
         .iter()
         .filter_map(|e| {
             let (size, kind) = match e.entity_type {
@@ -284,11 +283,11 @@ fn a_farms_two_workers_stand_side_by_side() {
 #[test]
 fn lumber_camps_need_a_forest_and_cut_wood() {
     let (mut runtime, layout) = rich_runtime(12345);
-    let forest: Vec<(f32, f32)> = snapshot(&runtime)
-        .entities
+    let forest: Vec<(f32, f32)> = runtime
+        .nodes()
         .iter()
-        .filter(|e| layout.forest.contains(&e.id))
-        .map(|e| (e.position[0], e.position[2]))
+        .filter(|node| layout.forest.contains(&node.id))
+        .map(|node| (node.position[0], node.position[2]))
         .collect();
     let near_forest = |x: i32, z: i32| {
         forest
@@ -330,11 +329,11 @@ fn lumber_camps_need_a_forest_and_cut_wood() {
 #[test]
 fn a_mine_works_one_peak_per_quarryman() {
     let (mut runtime, layout) = rich_runtime(12345);
-    let peaks: Vec<(EntityId, f32, f32)> = snapshot(&runtime)
-        .entities
+    let peaks: Vec<(EntityId, f32, f32)> = runtime
+        .nodes()
         .iter()
-        .filter(|e| layout.stone.contains(&e.id))
-        .map(|e| (e.id, e.position[0], e.position[2]))
+        .filter(|node| layout.stone.contains(&node.id))
+        .map(|node| (node.id, node.position[0], node.position[2]))
         .collect();
     // The start's mountain: a cluster of 2x2 peaks.
     assert_eq!(peaks.len(), 6);
@@ -1601,11 +1600,11 @@ fn workplace_of(runtime: &SimRuntime, id: EntityId) -> WorkplaceState {
 #[test]
 fn lumber_camps_claim_their_own_trees() {
     let (mut runtime, layout) = rich_runtime(12345);
-    let trees: Vec<(EntityId, f32, f32)> = snapshot(&runtime)
-        .entities
+    let trees: Vec<(EntityId, f32, f32)> = runtime
+        .nodes()
         .iter()
-        .filter(|e| layout.forest.contains(&e.id))
-        .map(|e| (e.id, e.position[0], e.position[2]))
+        .filter(|node| layout.forest.contains(&node.id))
+        .map(|node| (node.id, node.position[0], node.position[2]))
         .collect();
     let in_reach = |x: i32, z: i32| {
         trees
@@ -1751,20 +1750,23 @@ fn every_citizen_ordered_makes_the_next_one_dearer() {
 #[test]
 fn units_walk_around_trees_and_mountains() {
     let (mut runtime, layout) = rich_runtime(12345);
-    let nodes: Vec<(f32, f32, f32)> = snapshot(&runtime)
-        .entities
+    let nodes: Vec<(f32, f32, f32)> = runtime
+        .nodes()
         .iter()
-        .filter_map(|e| match e.entity_type {
-            EntityType::ResourceNode(r) => Some((e.position[0], e.position[2], r.solid_half())),
-            _ => None,
+        .map(|node| {
+            (
+                node.position[0],
+                node.position[2],
+                node.resource.solid_half(),
+            )
         })
         .collect();
     let centre = |runtime: &SimRuntime, ids: &[EntityId]| {
-        let points: Vec<[f32; 3]> = snapshot(runtime)
-            .entities
+        let points: Vec<[f32; 3]> = runtime
+            .nodes()
             .iter()
-            .filter(|e| ids.contains(&e.id))
-            .map(|e| e.position)
+            .filter(|node| ids.contains(&node.id))
+            .map(|node| node.position)
             .collect();
         let n = points.len() as f32;
         (
@@ -2007,12 +2009,12 @@ fn every_quarryman_gets_to_a_peak_the_mine_claimed() {
     let (mut runtime, _) = rich_runtime(3);
     let def = runtime.building_def(BuildingType::Mine).unwrap().clone();
     let site = (-47.0, -99.0);
-    let peaks_in_reach = snapshot(&runtime)
-        .entities
+    let peaks_in_reach = runtime
+        .nodes()
         .iter()
-        .filter(|e| {
-            e.entity_type == EntityType::ResourceNode(ResourceType::Stone)
-                && distance(e.position[0], e.position[2], site.0, site.1) <= 7.0
+        .filter(|node| {
+            node.resource == ResourceType::Stone
+                && distance(node.position[0], node.position[2], site.0, site.1) <= 7.0
         })
         .count() as u32;
     let mine = spawn_finished(&mut runtime, &def, ME, site);

@@ -125,12 +125,12 @@ fn fishing_boats_spread_over_the_fish_and_net_food_and_gold() {
 
     // Both sent to the fish site nearest the first boat.
     let [bx, _, bz] = entity(&runtime, boats[0]).position;
-    let node = snapshot(&runtime)
-        .entities
+    let node = runtime
+        .nodes()
         .iter()
-        .filter(|e| e.entity_type == EntityType::ResourceNode(ResourceType::Food))
+        .filter(|node| node.resource == ResourceType::Food)
         .min_by(|a, b| {
-            let d = |e: &EntitySnapshot| distance(e.position[0], e.position[2], bx, bz);
+            let d = |node: &MapNode| distance(node.position[0], node.position[2], bx, bz);
             d(a).total_cmp(&d(b))
         })
         .expect("fish near the dockyard")
@@ -195,12 +195,12 @@ fn better_tools_make_fishing_boats_catch_more() {
     step(&mut runtime, 60 + 5);
     let boat = units_of(&runtime, UnitType::FishingBoat)[0].id;
     let [bx, _, bz] = entity(&runtime, boat).position;
-    let node = snapshot(&runtime)
-        .entities
+    let node = runtime
+        .nodes()
         .iter()
-        .filter(|e| e.entity_type == EntityType::ResourceNode(ResourceType::Food))
+        .filter(|node| node.resource == ResourceType::Food)
         .min_by(|a, b| {
-            let d = |e: &EntitySnapshot| distance(e.position[0], e.position[2], bx, bz);
+            let d = |node: &MapNode| distance(node.position[0], node.position[2], bx, bz);
             d(a).total_cmp(&d(b))
         })
         .expect("fish near the dockyard")
