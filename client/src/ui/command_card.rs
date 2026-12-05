@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingCategory, BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand,
@@ -270,6 +270,7 @@ pub fn ui_command_card(
     mut input: ResMut<crate::input::InputState>,
     art_loading: Res<crate::render::MatchArtLoading>,
     roster: Res<crate::session::MatchRoster>,
+    build_icons: Res<super::BuildIcons>,
 ) {
     // Units to train, in the player's own look (and their tier's) and
     // colour.
@@ -290,11 +291,16 @@ pub fn ui_command_card(
             ))
         })
         .collect();
-    // Build menu art: every culture sees the same (European) buildings, in
-    // the player's colour. Registered before borrowing the egui context.
+    // Build menu art: each building's painted icon, the same for everyone,
+    // or else its (European) portrait in the player's colour. Registered
+    // before borrowing the egui context.
     let icons: HashMap<BuildingType, theme::Portrait> = BUILD_MENU
         .iter()
         .filter_map(|&building| {
+            if let Some(image) = build_icons.0.get(&building) {
+                let base = contexts.add_image(EguiTextureHandle::Strong(image.clone()));
+                return Some((building, theme::Portrait { base, team: None }));
+            }
             let era = session.info.as_ref().map_or(1, |info| info.era_of(me));
             let layers = art.as_ref()?.portrait(
                 EntityType::Building(building),
