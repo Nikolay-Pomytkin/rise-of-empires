@@ -122,6 +122,12 @@ pub const TIPS: &[Tip] = &[
         text: "Select a building and right click the map to send what it trains there. \
                Right click a workplace to put new citizens straight to work in it.",
     },
+    Tip {
+        title: "Population",
+        text: "Every unit counts against your population cap. At the cap, select units you \
+               can spare and press Delete (or the cross by the selection) to make room. \
+               Scholars let out of a university become citizens.",
+    },
 ];
 
 /// The tips plaque.

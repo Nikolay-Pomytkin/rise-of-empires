@@ -818,6 +818,27 @@ pub fn attrition_system(
     }
 }
 
+/// Take a unit of `player`'s out of the world (dead, or deleted by its
+/// owner), and its place out of their population.
+pub(crate) fn remove_unit(
+    commands: &mut Commands,
+    sim_world: &mut SimWorld,
+    game_data: &GameData,
+    (id, entity): (EntityId, Entity),
+    player: PlayerId,
+    unit_type: UnitType,
+) {
+    commands.entity(entity).despawn();
+    sim_world.unregister_entity(id);
+    let population = game_data
+        .unit_defs
+        .for_type(unit_type)
+        .map_or(1, |def| def.population);
+    if let Some(state) = sim_world.get_player_mut(player) {
+        state.population = state.population.saturating_sub(population);
+    }
+}
+
 /// Remove units and buildings that have run out of health. A building's
 /// queue is lost (its units were never made, so their prices come down
 /// again), and anyone working inside it dies with it; a garrison is put
@@ -932,15 +953,14 @@ pub fn death_system(
         .collect();
     dead.sort_by_key(|(id, ..)| *id);
     for (id, entity, player, unit_type) in dead {
-        commands.entity(entity).despawn();
-        sim_world.unregister_entity(id);
-        let population = game_data
-            .unit_defs
-            .for_type(unit_type)
-            .map_or(1, |def| def.population);
-        if let Some(state) = sim_world.get_player_mut(player) {
-            state.population = state.population.saturating_sub(population);
-        }
+        remove_unit(
+            &mut commands,
+            &mut sim_world,
+            &game_data,
+            (id, entity),
+            player,
+            unit_type,
+        );
     }
 
     for (id, entity, player, building_type, finished, queued) in fallen {

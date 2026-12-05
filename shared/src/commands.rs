@@ -222,9 +222,11 @@ pub enum GameCommand {
         building: EntityId,
     },
 
-    /// Let every unit garrisoned in one of the player's buildings out, in
-    /// front of it.
+    /// Let every unit inside one of the player's buildings out, in front of
+    /// it: a castle's garrison, or a university's scholars, who come out as
+    /// citizens (and work, build and fight back like any other).
     Ungarrison { building: EntityId },
+
     /// Send caravans trading between `to`, one of the player's finished
     /// trade posts (a market or town center), and the trade post of theirs
     /// nearest each caravan in another city. They go to `to` first, and are
@@ -242,6 +244,11 @@ pub enum GameCommand {
     /// Like [`GameCommand::GrantResources`], the client's developer console
     /// sends it, and the sim ignores it in a match with more than one human.
     ReachAge { age: AgeId },
+
+    /// Kill some of the player's own units, at once and for nothing back:
+    /// to make room under the population limit for others. Units inside a
+    /// building are left alone.
+    Delete { entities: Vec<EntityId> },
 }
 
 /// A command stamped with tick and player information for determinism

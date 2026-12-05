@@ -5,13 +5,13 @@
 //! doing. Several show a grid of small portraits; clicking one narrows the
 //! selection to it.
 
-use bevy::ecs::system::NonSend;
+use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use shared::{
-    CitizenActivity, EntityId, EntitySnapshot, EntityType, PlayerId, QueueKind, ResourceType,
-    UnitType,
+    CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId, QueueKind,
+    ResourceType, UnitType,
 };
 
 use super::theme::{self, palette};
@@ -26,16 +26,24 @@ const SMALL: f32 = 52.0;
 const GAP: f32 = 6.0;
 /// Grid rows that fit in the well under the title.
 const GRID_ROWS: usize = 2;
+/// The Delete button, in the panel's top right corner.
+const DELETE_SIDE: f32 = 20.0;
+const DELETE_TIP: &str = "Delete (Delete key): kill the selected units at once, to make room \
+     under the population limit. Nothing is refunded.";
 
 pub fn ui_selection_panel(
     mut contexts: EguiContexts,
     mut selection: ResMut<SelectionState>,
-    session: NonSend<SimSession>,
+    mut session: NonSendMut<SimSession>,
     art: Option<Res<ArtAssets>>,
     cultures: Res<crate::game_state::PlayerCultures>,
     settings: Res<crate::settings::Settings>,
     cities: Res<crate::cities::CityNames>,
+    state: Res<State<crate::game_state::GameState>>,
+    art_loading: Res<crate::render::MatchArtLoading>,
 ) {
+    // The player's own units among them, which they may delete.
+    let doomed = crate::input::own_units_selected(&session, &selection);
     let selected: Vec<EntitySnapshot> = session
         .current
         .as_ref()
@@ -126,6 +134,7 @@ pub fn ui_selection_panel(
     };
     let well = super::bar_layout(ctx.screen_rect(), &settings).selection;
 
+    let mut delete = false;
     super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
         match selected.as_slice() {
             [] => empty_state(ui, width),
@@ -150,7 +159,50 @@ pub fn ui_selection_panel(
                 }
             }
         }
+        // Over what is under it, so it takes the pointer.
+        if !doomed.is_empty() {
+            delete = delete_button(ui);
+        }
     });
+    // Behind the pause menu, or while a local match waits for its art, it
+    // takes no orders (as the command card).
+    let running =
+        *state.get() == crate::game_state::GameState::InGame && !(art_loading.0 && !session.remote);
+    if delete && running {
+        session.enqueue(GameCommand::Delete { entities: doomed });
+    }
+}
+
+/// A small cross in the panel's top right corner, which deletes the
+/// selected units of the player's own. Whether it was clicked.
+fn delete_button(ui: &mut egui::Ui) -> bool {
+    let corner = ui.max_rect().right_top();
+    let rect = Rect::from_min_size(
+        pos2(corner.x - DELETE_SIDE, corner.y),
+        vec2(DELETE_SIDE, DELETE_SIDE),
+    );
+    let response = ui
+        .interact(rect, ui.id().with("delete"), egui::Sense::click())
+        .on_hover_text(DELETE_TIP)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let (ink, edge) = if response.hovered() {
+        (palette::DANGER, palette::DANGER)
+    } else {
+        (palette::PARCHMENT_DIM, palette::GOLD_DIM)
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        3.0,
+        palette::INK_DEEP,
+        Stroke::new(1.0_f32, edge),
+        egui::StrokeKind::Inside,
+    );
+    let arm = rect.shrink(6.0);
+    let stroke = Stroke::new(1.8_f32, ink);
+    painter.line_segment([arm.left_top(), arm.right_bottom()], stroke);
+    painter.line_segment([arm.right_top(), arm.left_bottom()], stroke);
+    response.clicked()
 }
 
 fn title(ui: &mut egui::Ui, text: &str, width: f32, color: Color32) {
