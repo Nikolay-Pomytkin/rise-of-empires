@@ -1,8 +1,8 @@
 //! Trade: caravans carrying goods between their owner's cities, for gold.
 //!
 //! A caravan ([`Trader`]) walks between two of its owner's finished trade
-//! posts (`trade_post` in buildings.roe: a market or a town center) that
-//! stand in different cities, and is paid [`shared::gold_per_trip`] at each,
+//! posts (`trade_post` in buildings.roe: a market or a town center; a
+//! captured one once it has assimilated) that stand in different cities, and is paid [`shared::gold_per_trip`] at each,
 //! through `PlayerState::gather`, so storage caps it. [`trade_system`] runs
 //! right after `work_system`, every caravan in id order:
 //!
@@ -12,12 +12,15 @@
 //!   a city of its owner's, or across water it can't cross), or both ends in
 //!   one city, is replaced by the trade post nearest the other end in
 //!   another city; with none, the caravan stops trading;
-//! - one that arrives is paid and turns for the other end; one that stopped
-//!   short (it couldn't get there) gives up;
-//! - the first arrival between two trade posts opens a trade road between
-//!   them (`PlayerState::trade_roads`), which `road_system` lays from the
-//!   next tick and the caravans then walk, as roads are quicker; one whose
-//!   post is gone is forgotten;
+//! - one that arrives is paid and turns for the other end (paid at each end
+//!   in turn: never twice running at one post, so re-sending a caravan to
+//!   where it was just paid pays nothing); one that stopped short (it
+//!   couldn't get there) gives up;
+//! - an arrival that is paid for (a trip, not a return to where it was last
+//!   paid) opens a trade road between the two posts the first time
+//!   (`PlayerState::trade_roads`), which `road_system` lays from the next
+//!   tick and the caravans then walk, as roads are quicker; one whose post
+//!   is gone is forgotten;
 //! - and what each trading caravan brings in a minute is added to its
 //!   owner's income, which `work_system` has just counted.
 //!
@@ -165,7 +168,12 @@ pub fn trade_system(
     game_data: Res<GameData>,
     territory: Res<TerritoryMap>,
     map: Res<WorldMap>,
-    buildings: Query<(&SimEntity, &Owner, &SimPosition, &Building), Without<UnderConstruction>>,
+    // A captured post trades once it has settled in, as it trains and
+    // researches only then.
+    buildings: Query<
+        (&SimEntity, &Owner, &SimPosition, &Building),
+        (Without<UnderConstruction>, Without<Assimilating>),
+    >,
     mut caravans: Query<(
         Entity,
         &SimEntity,
@@ -259,6 +267,7 @@ pub fn trade_system(
                 away: Some(far.id),
                 heading_away: true,
                 route_tiles: route_tiles(market.at(), far.at()),
+                paid_at: trader.paid_at,
             };
             away = Some(far);
             commands.entity(entity).insert(toward(far.approach(at)));
@@ -304,16 +313,23 @@ pub fn trade_system(
 
         let destination = if trader.heading_away { away } else { home };
         if destination.edge_distance(at) <= TRADE_REACH {
-            // Arrived: paid, and back to the other end.
+            // Arrived: paid (unless it was paid here last), and back to the
+            // other end.
             let mut paid = ResourceBundle::ZERO;
-            paid.gold = gold_per_trip(trader.route_tiles);
+            let trip = trader.paid_at != Some(destination.id);
+            if trip {
+                paid.gold = gold_per_trip(trader.route_tiles);
+            }
+            trader.paid_at = Some(destination.id);
             if let Some(state) = sim_world.get_player_mut(player) {
                 if paid.gold > 0 {
                     state.gather(&paid);
                 }
                 // The first trip between the two opens a road.
-                let (a, b) = (home.id.min(away.id), home.id.max(away.id));
-                state.trade_roads.insert((a, b));
+                if trip {
+                    let (a, b) = (home.id.min(away.id), home.id.max(away.id));
+                    state.trade_roads.insert((a, b));
+                }
             }
             trader.heading_away = !trader.heading_away;
             let next = if trader.heading_away { away } else { home };

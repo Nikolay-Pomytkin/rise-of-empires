@@ -141,6 +141,16 @@ impl MatchInfo {
         }
     }
 
+    /// Every era a player's units are drawn in ([`Self::look_era`]): their
+    /// tiers, which can lag their owners' era (Fusiliers in the Modern era,
+    /// until their upgrade).
+    pub fn unit_eras(&self) -> BTreeSet<u8> {
+        self.looks
+            .keys()
+            .flat_map(|&player| UnitType::ALL.map(|unit| self.look_era(Some(player), unit)))
+            .collect()
+    }
+
     /// The era `owner` is in (from 1; 1 for nobody's), as of the last
     /// snapshot: what their buildings and roads look like.
     pub fn era_of(&self, owner: Option<PlayerId>) -> u8 {
@@ -863,6 +873,8 @@ mod tests {
             assert_eq!(info.look_era(Some(me), unit), 4, "{unit:?}");
         }
         assert_eq!(info.look_era(None, UnitType::Citizen), 1);
+        // Both eras' units are on show, so both keep their portraits.
+        assert!(info.unit_eras().is_superset(&BTreeSet::from([3, 4])));
     }
 
     #[test]
