@@ -300,7 +300,7 @@ mod tests {
     const CARAVAN: &str = r#"(id: "caravan", name: "Caravan", unit_type: Caravan,
         cost: (food: 60, wood: 80), train_time_ticks: 60, hp: 80, speed: 2.5, sight: 6.0,
         attack: 0, attack_range: 0.0, attack_cooldown_ticks: 30, armor: 0, population: 1,
-        trades: true, crosses_water: false)"#;
+        trades: true)"#;
 
     #[test]
     fn one_definition_per_unit_type_is_accepted() {

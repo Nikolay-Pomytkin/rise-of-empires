@@ -29,7 +29,7 @@
 //   never fights. `vs_units` (100 by default) scales its attack against
 //   units it has no `bonus_vs` for.
 // - crosses_water: false keeps it off the little boats land units cross
-//   water in (siege engines, caravans).
+//   water in (siege engines).
 // - trades: it walks between two of its owner's trade posts (markets and
 //   town centers, `trade_post` in buildings.roe) in different cities, and
 //   is paid in gold at each end (shared/src/trade.rs). It can't fight.
@@ -249,8 +249,9 @@ UnitDefs(
             attack_cooldown_ticks: 30,
             armor: 1,
             population: 1,
+            // Rows across water like other land units once its owner has a
+            // dockyard, so cities on other islands trade too.
             trades: true,
-            crosses_water: false,
         ),
         // Later tiers: one each era for the soldiers, scouts, siege engines and warships, the
         // next researched at their building (techs.roe), which promotes every
