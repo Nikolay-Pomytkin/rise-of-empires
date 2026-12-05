@@ -12,7 +12,7 @@ use shared::{
 use crate::{
     components::*,
     data::{GameData, PlayerModifiers, TechEffect, UnitDef},
-    world::{EntityIdGenerator, SimWorld, WorldMap},
+    world::{EntityIdGenerator, PlayerState, SimWorld, WorldMap},
 };
 
 /// How far, in tiles, a finished unit may be moved to find dry land.
@@ -236,37 +236,50 @@ pub fn production_system(
     }
 
     for (_, player_id, id) in research {
-        let Some(state) = sim_world.get_player_mut(player_id) else {
-            continue;
-        };
-        if let Some(age) = game_data.tech_tree.get_age(&id) {
-            // A new age raises the cap by the difference between the ages'
-            // caps (keeping anything else that raised it).
-            let before = game_data
-                .tech_tree
-                .get_age(&state.current_age.0)
-                .map_or(0, |old| old.population_cap);
-            state.population_cap =
-                (state.population_cap + age.population_cap).saturating_sub(before);
-            state.current_age = AgeId::new(&id);
-            // The age's own effects (storage) count from this tick.
-            modifiers.recalculate(player_id, &state.researched_techs, &id, &game_data);
-        } else if !state.researched_techs.contains(&id) {
-            if let Some(tech) = game_data.tech_tree.get_tech(&id) {
-                for effect in &tech.effects {
-                    if let TechEffect::PopulationCapBonus { amount } = effect {
-                        state.population_cap += amount;
-                    }
+        if let Some(state) = sim_world.get_player_mut(player_id) {
+            complete_research(state, &id, &game_data, &mut modifiers);
+        }
+    }
+}
+
+/// Apply research `id` that `state`'s player has finished: a technology, or
+/// the next age. Research already done, and an age not after the player's
+/// own, change nothing.
+pub(crate) fn complete_research(
+    state: &mut PlayerState,
+    id: &str,
+    game_data: &GameData,
+    modifiers: &mut PlayerModifiers,
+) {
+    let tree = &game_data.tech_tree;
+    let player_id = state.id;
+    if let Some(age) = tree.get_age(id) {
+        let before = tree.get_age(&state.current_age.0);
+        if before.is_some_and(|old| old.order >= age.order) {
+            return;
+        }
+        // A new age raises the cap by the difference between the ages'
+        // caps (keeping anything else that raised it).
+        let before = before.map_or(0, |old| old.population_cap);
+        state.population_cap = (state.population_cap + age.population_cap).saturating_sub(before);
+        state.current_age = AgeId::new(id);
+        // The age's own effects (storage) count from this tick.
+        modifiers.recalculate(player_id, &state.researched_techs, id, game_data);
+    } else if !state.researched_techs.iter().any(|done| done == id) {
+        if let Some(tech) = tree.get_tech(id) {
+            for effect in &tech.effects {
+                if let TechEffect::PopulationCapBonus { amount } = effect {
+                    state.population_cap += amount;
                 }
             }
-            state.researched_techs.push(id);
-            modifiers.recalculate(
-                player_id,
-                &state.researched_techs,
-                &state.current_age.0,
-                &game_data,
-            );
         }
+        state.researched_techs.push(id.to_owned());
+        modifiers.recalculate(
+            player_id,
+            &state.researched_techs,
+            &state.current_age.0,
+            game_data,
+        );
     }
 }
 

@@ -1236,6 +1236,129 @@ fn a_grant_is_ignored_in_a_match_with_several_humans() {
 }
 
 #[test]
+fn the_age_cheat_reaches_an_age_with_its_library_research() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (site, library) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    let before = me(&runtime).resources;
+    // Research the cheat makes moot, queued and paid for.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        research_at(tick + 1, 0, library, "science_1"),
+        research_at(tick + 1, 1, library, "military_1"),
+    ]);
+    step(&mut runtime, 2);
+    assert_ne!(me(&runtime).resources, before);
+
+    let reach = |runtime: &mut SimRuntime, sequence, age: &str| {
+        let tick = runtime.current_tick();
+        runtime.enqueue_commands(vec![command(
+            tick + 1,
+            sequence,
+            GameCommand::ReachAge {
+                age: AgeId::new(age),
+            },
+        )]);
+        step(runtime, 1);
+    };
+    reach(&mut runtime, 2, "medieval_age");
+
+    let tree = runtime.tech_tree().clone();
+    let medieval = tree.get_age("medieval_age").unwrap();
+    let player = me(&runtime).clone();
+    assert_eq!(player.current_age, AgeId::new("medieval_age"));
+    // The age's cap, and what the research it came with adds.
+    let cap_of = |age: &str, researched: &[String]| {
+        let bonus: u32 = researched
+            .iter()
+            .filter_map(|id| tree.get_tech(id))
+            .flat_map(|tech| &tech.effects)
+            .map(|effect| match effect {
+                shared::Effect::PopulationCapBonus { amount } => *amount,
+                _ => 0,
+            })
+            .sum();
+        tree.get_age(age).unwrap().population_cap + bonus
+    };
+    assert_eq!(
+        player.population_cap,
+        cap_of("medieval_age", &player.researched_techs)
+    );
+    // Every Library tech of the first three ages, and nothing else.
+    let mut expected: Vec<&str> = tree
+        .techs
+        .iter()
+        .filter(|tech| tech.researched_at == BuildingType::Library)
+        .filter(|tech| tree.age_of_tech(tech).order <= medieval.order)
+        .map(|tech| tech.id.as_str())
+        .collect();
+    let mut researched: Vec<&str> = player.researched_techs.iter().map(String::as_str).collect();
+    expected.sort_unstable();
+    researched.sort_unstable();
+    assert_eq!(researched, expected);
+    assert!(researched.contains(&"science_3"));
+    // The queued research was refunded and taken off.
+    assert_eq!(player.resources, before);
+    let queue = building_at(&runtime, site)
+        .unwrap()
+        .production_queue
+        .clone();
+    assert!(queue.unwrap().items.is_empty());
+
+    // The next advance is open at once.
+    let gunpowder = tree.get_age("gunpowder_age").unwrap();
+    assert_eq!(
+        tree.advance_needs("medieval_age", gunpowder, &player.researched_techs),
+        None
+    );
+
+    // An age already passed changes nothing.
+    reach(&mut runtime, 3, "classical_age");
+    assert_eq!(me(&runtime).current_age, AgeId::new("medieval_age"));
+    assert_eq!(me(&runtime).researched_techs, player.researched_techs);
+
+    // Straight to the last age, from wherever the player is.
+    let last = tree.ages.iter().max_by_key(|age| age.order).unwrap();
+    reach(&mut runtime, 4, &last.id);
+    assert_eq!(me(&runtime).current_age, AgeId::new(&last.id));
+    assert_eq!(
+        me(&runtime).population_cap,
+        cap_of(&last.id, &me(&runtime).researched_techs)
+    );
+    let library_techs = tree
+        .techs
+        .iter()
+        .filter(|tech| tech.researched_at == BuildingType::Library);
+    for tech in library_techs {
+        assert!(
+            me(&runtime).researched_techs.contains(&tech.id),
+            "{}",
+            tech.id
+        );
+    }
+}
+
+#[test]
+fn the_age_cheat_is_ignored_in_a_match_with_several_humans() {
+    let versus = SkirmishSetup {
+        extra_humans: 1,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
+    };
+    let (mut runtime, _) = SimRuntime::start_match(20, 12345, &versus);
+    step(&mut runtime, 1);
+    let first = runtime.tech_tree().first_age().id.clone();
+    runtime.enqueue_commands(vec![command(
+        2,
+        0,
+        GameCommand::ReachAge {
+            age: AgeId::new("industrial_age"),
+        },
+    )]);
+    step(&mut runtime, 1);
+    assert_eq!(me(&runtime).current_age, AgeId::new(first));
+    assert!(me(&runtime).researched_techs.is_empty());
+}
+
+#[test]
 fn farms_go_on_half_tiles_and_may_straddle_the_city_line() {
     let (mut runtime, layout) = rich_runtime(12345);
     let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
