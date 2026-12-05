@@ -2,9 +2,9 @@
 //! (`MatchInfo::roads`, the same ones the sim walks units along).
 //!
 //! A road's surface is its owner's era (`MatchInfo::era_of` of the player
-//! whose border it lies in, era 1 on unclaimed land): packed dirt in
-//! Antiquity, earth and gravel in the Middle Ages, cobbles in the Industrial
-//! era and asphalt in the Modern. The textures are painted here at startup,
+//! whose border it lies in, era 1 on unclaimed land): a sandy track in
+//! Antiquity, gravel in the Middle Ages, cobbles in the Industrial era and
+//! asphalt in the Modern. The textures are painted here at startup,
 //! in Rust: a height field and a colour per texel, lit from the top of the
 //! screen, repeating every [`TEXTURE_TILES`] tiles. They are mapped in grid
 //! space like the terrain's, so they run on across tiles and chunks.
@@ -16,8 +16,8 @@
 //! with no grass between. The map is
 //! split into chunks like the terrain, one mesh each: a lattice of points a
 //! quarter of a tile apart, each carrying its signed distance to the road's
-//! edge, which `road.wgsl` cuts sharply per pixel and lines in a darker
-//! shoulder. A chunk is one mesh per era present in it (each lattice cell
+//! edge, which `road.wgsl` cuts per pixel and lines with a shoulder: a
+//! track's edge soft and ragged ([`EDGES`]), cobbles' sharp. A chunk is one mesh per era present in it (each lattice cell
 //! belongs to the era of the tile it lies in, so the edges stay continuous
 //! where two eras meet). Only the chunks whose roads, buildings or eras
 //! changed are rebuilt.
@@ -52,8 +52,9 @@ const STEPS: i32 = 4;
 /// How far either way the signed distance a vertex carries reaches, in
 /// tiles.
 const SIGNED_RANGE: f32 = 1.0;
-/// How far past a road's edge its mesh reaches, for the line along it.
-const MARGIN: f32 = 0.12;
+/// How far past a road's edge its mesh reaches, for the line along it and a
+/// soft edge's fade (`EDGES`: its softness and raggedness together).
+const MARGIN: f32 = 0.2;
 /// How far a road's edge wavers either way, in tiles: enough that it isn't
 /// ruler-straight, not enough to blur it.
 const EDGE_WAVER: f32 = 0.025;
@@ -70,10 +71,23 @@ const ERAS: u8 = 4;
 /// edge is). A negative darkness lightens the shoulder instead: the pale
 /// kerb of a cobbled or tarred road.
 const LOOKS: [Vec4; ERAS as usize] = [
-    Vec4::new(SIGNED_RANGE, 0.07, 0.22, 0.4),
-    Vec4::new(SIGNED_RANGE, 0.07, 0.3, 0.55),
+    Vec4::new(SIGNED_RANGE, 0.09, 0.06, 0.0),
+    Vec4::new(SIGNED_RANGE, 0.08, 0.14, 0.12),
     Vec4::new(SIGNED_RANGE, 0.06, -0.3, 0.5),
-    Vec4::new(SIGNED_RANGE, 0.05, -0.8, 0.6),
+    Vec4::new(SIGNED_RANGE, 0.05, -0.8, 0.45),
+];
+
+/// How each era's road meets the grass in `road.wgsl` (index era - 1): (how
+/// far either side of its edge it fades, in tiles; how far the noise in the
+/// texture's alpha moves its edge in and out, in tiles; unused; unused).
+/// Sand and gravel spill into the grass along a soft, ragged line, asphalt's
+/// edge is a little soft, and cobbles are laid to a sharp one. Together they
+/// stay within `MARGIN`, where the mesh ends.
+const EDGES: [Vec4; ERAS as usize] = [
+    Vec4::new(0.11, 0.03, 0.0, 0.0),
+    Vec4::new(0.08, 0.025, 0.0, 0.0),
+    Vec4::ZERO,
+    Vec4::new(0.035, 0.008, 0.0, 0.0),
 ];
 
 /// The era's index into per-era lists, clamped to the eras there are.
@@ -89,6 +103,8 @@ pub struct RoadMaterial {
     #[texture(1)]
     #[sampler(2)]
     texture: Handle<Image>,
+    #[uniform(3)]
+    edge: Vec4,
 }
 
 impl Material2d for RoadMaterial {
@@ -159,6 +175,7 @@ pub fn setup_road_art(
             materials.add(RoadMaterial {
                 look: LOOKS[era_index(era)],
                 texture: images.add(image),
+                edge: EDGES[era_index(era)],
             })
         })
         .collect();
@@ -800,13 +817,13 @@ fn features(u: f32, v: f32, size: usize, cells: i32, seed: u32) -> (f32, f32, (i
 }
 
 /// The road texture of `era`, `size` texels square, as sRGB bytes (see the
-/// painters it picks from). Texture u runs along grid x and v along grid z,
-/// and the top of the screen is grid (+x, +z), so the light comes from
-/// (+u, +v).
+/// painters it picks from), its alpha the noise a soft edge wavers by
+/// (`EDGES`). Texture u runs along grid x and v along grid z, and the top of
+/// the screen is grid (+x, +z), so the light comes from (+u, +v).
 fn road_texels(size: usize, era: u8) -> Vec<u8> {
     match era.clamp(1, ERAS) {
-        1 => dirt_texels(size),
-        2 => earth_texels(size),
+        1 => sand_texels(size),
+        2 => gravel_texels(size),
         3 => cobble_texels(size),
         _ => asphalt_texels(size),
     }
@@ -814,13 +831,15 @@ fn road_texels(size: usize, era: u8) -> Vec<u8> {
 
 /// Light a height field with an albedo and a shadow factor per texel, from
 /// the top of the screen, into sRGB bytes. `relief` is how strongly slopes
-/// catch the light.
+/// catch the light; `edge` (0 to 1) is written to the alpha, where
+/// `road.wgsl` reads how far a soft edge wavers (0.5: not at all).
 fn lit_texels(
     size: usize,
     height: &[f32],
     albedo: &[[f32; 3]],
     hollow: &[f32],
     relief: f32,
+    edge: &[f32],
 ) -> Vec<u8> {
     let at = |u: i32, v: i32| {
         let (u, v) = (
@@ -842,54 +861,149 @@ fn lit_texels(
                 let value = albedo[i][c] * lit * hollow[i];
                 texels.push((value.clamp(0.0, 1.0) * 255.0).round() as u8);
             }
-            texels.push(255);
+            texels.push((edge[i].clamp(0.0, 1.0) * 255.0).round() as u8);
         }
     }
     texels
 }
 
-/// Era 1, Antiquity: packed dirt, lighter and smoother than the earth of the
-/// Middle Ages, with no gravel, only a few shallow ruts worn along and across
-/// it and the odd pale, dry patch.
-fn dirt_texels(size: usize) -> Vec<u8> {
+/// Where a soft edge wavers in and out, from 0 to 1 (0.5 on the line):
+/// smooth noise a tile or so across, so the grass meets a track along a
+/// gently wandering line rather than a ruled one.
+fn edge_noise(fu: f32, fv: f32, size: usize, seed: u32) -> f32 {
+    ((fractal(fu, fv, size, 6, 2, seed) - 0.5) * 2.0 + 0.5).clamp(0.0, 1.0)
+}
+
+/// Era 1, Antiquity: a sandy track. Pale, warm sand, mottled and finely
+/// grained, in low ripples a fifth of a tile apart (across one way in some
+/// patches and the other way in others), packed harder and a little darker
+/// where feet and wheels have gone, with the odd pebble.
+fn sand_texels(size: usize) -> Vec<u8> {
+    let sf = size as f32;
     let mut height = vec![0.0f32; size * size];
     let mut albedo = vec![[0.0f32; 3]; size * size];
-    let hollow = vec![1.0f32; size * size];
+    let mut hollow = vec![1.0f32; size * size];
+    let mut edge = vec![0.5f32; size * size];
     for v in 0..size {
         for u in 0..size {
             let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
-            let earth = fractal(fu, fv, size, 4, 3, 131);
-            let fine = fractal(fu, fv, size, 32, 2, 133);
-            let grain = hash01(u as i32, v as i32, 141);
-            let dry = smoothstep((fractal(fu, fv, size, 4, 2, 151) - 0.45) / 0.3);
-            let dark = [0.55, 0.46, 0.34];
-            let light = [0.76, 0.67, 0.52];
-            let t = (0.25 + 0.5 * earth + 0.1 * dry + 0.1 * fine + 0.03 * (grain - 0.5))
-                .clamp(0.0, 1.0);
-            let mut colour: [f32; 3] = std::array::from_fn(|c| dark[c] + (light[c] - dark[c]) * t);
-            let mut h = 0.12 * earth + 0.03 * fine;
-            // Ruts: a few shallow, wavering grooves, in patches where
-            // traffic has worn them, along u in some and along v in others
-            // (a road runs both ways).
-            let sf = size as f32;
-            let waver = (fractal(fu, fv, size, 4, 2, 161) - 0.5) * 0.16;
-            let groove = |across: f32, seed: u32| {
-                let nearest = (across / sf + waver).fract() * 2.0 % 1.0 - 0.5;
-                let band = 1.0 - smoothstep((nearest.abs() - 0.05) / 0.12);
-                let worn = smoothstep((fractal(fu, fv, size, 2, 2, seed) - 0.42) / 0.3);
-                band * worn
-            };
-            let rut = groove(fv, 171).max(groove(fu, 173));
-            for c in colour.iter_mut() {
-                *c *= 1.0 - 0.09 * rut;
-            }
-            h -= 0.06 * rut;
             let i = v * size + u;
+            let broad = fractal(fu, fv, size, 4, 3, 131);
+            let mid = fractal(fu, fv, size, 16, 3, 133);
+            let grain = hash01(u as i32, v as i32, 141);
+            let dark = [0.66, 0.56, 0.4];
+            let light = [0.9, 0.81, 0.62];
+            let t = (0.2 + 0.55 * broad + 0.2 * mid + 0.08 * (grain - 0.5)).clamp(0.0, 1.0);
+            let mut colour: [f32; 3] = std::array::from_fn(|c| dark[c] + (light[c] - dark[c]) * t);
+            // Ripples: a whole number of them across the texture, so it
+            // tiles, wavering.
+            let waver = (fractal(fu, fv, size, 6, 2, 151) - 0.5) * 0.25;
+            let ripple = |across: f32| {
+                0.5 + 0.5 * (std::f32::consts::TAU * (30.0 * across / sf + waver)).sin()
+            };
+            let which = smoothstep((fractal(fu, fv, size, 3, 2, 153) - 0.5) / 0.1);
+            let rippled = ripple(fv) * (1.0 - which) + ripple(fu) * which;
+            let packed = smoothstep((fractal(fu, fv, size, 6, 2, 161) - 0.52) / 0.18);
+            for c in colour.iter_mut() {
+                *c *= 1.0 - 0.07 * packed;
+            }
+            let mut h =
+                0.08 * broad + 0.03 * mid + 0.035 * rippled * (1.0 - packed) + 0.015 * grain;
+            // The odd pebble, with a little shadow at its foot.
+            let (d1, _, cell) = features(fu, fv, size, 40, 171);
+            if hash01(cell.0, cell.1, 173) < 0.12 {
+                let r = 0.16 + 0.1 * hash01(cell.0, cell.1, 175);
+                if d1 < r {
+                    let lift = smoothstep((r - d1) / r * 2.0);
+                    let tone = 0.48 + 0.2 * hash01(cell.0, cell.1, 177);
+                    for c in colour.iter_mut() {
+                        *c += (tone - *c) * 0.8 * lift;
+                    }
+                    h += 0.08 * lift;
+                } else if d1 < r * 1.4 {
+                    hollow[i] = 0.88 + 0.12 * (d1 - r) / (0.4 * r);
+                }
+            }
             height[i] = h;
             albedo[i] = colour;
+            edge[i] = edge_noise(fu, fv, size, 181);
         }
     }
-    lit_texels(size, &height, &albedo, &hollow, 0.7)
+    lit_texels(size, &height, &albedo, &hollow, 0.55, &edge)
+}
+
+/// Era 2, the Middle Ages: a gravel road. A bed of grey-brown grit packed
+/// hard and almost covered in gravel of three sizes, the largest fewest,
+/// each stone its own tone of grey, buff or ochre, domed and with a little
+/// shadow at its foot; thinner and dustier in patches packed down by the
+/// traffic.
+fn gravel_texels(size: usize) -> Vec<u8> {
+    // (cells across the texture, seed, share of cells with a stone, its
+    // radius in cells and how much that varies, how high it stands)
+    const STONES: [(i32, u32, f32, f32, f32, f32); 3] = [
+        (32, 71, 0.35, 0.28, 0.1, 0.18),
+        (56, 81, 0.7, 0.3, 0.12, 0.11),
+        (100, 91, 0.8, 0.32, 0.1, 0.06),
+    ];
+    let mut height = vec![0.0f32; size * size];
+    let mut albedo = vec![[0.0f32; 3]; size * size];
+    let mut hollow = vec![1.0f32; size * size];
+    let mut edge = vec![0.5f32; size * size];
+    for v in 0..size {
+        for u in 0..size {
+            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
+            let i = v * size + u;
+            let bed = fractal(fu, fv, size, 8, 4, 31);
+            let grain = hash01(u as i32, v as i32, 41);
+            let packed = smoothstep((fractal(fu, fv, size, 4, 3, 51) - 0.45) / 0.25);
+            let dust = fractal(fu, fv, size, 16, 3, 61);
+            let dark = [0.42, 0.38, 0.32];
+            let light = [0.6, 0.55, 0.47];
+            let t = (0.25 + 0.6 * bed + 0.08 * (grain - 0.5)).clamp(0.0, 1.0);
+            let mut colour: [f32; 3] = std::array::from_fn(|c| dark[c] + (light[c] - dark[c]) * t);
+            let mut h = 0.1 * bed + 0.02 * grain;
+            let mut shade = 1.0;
+            // Stones, the largest first: a smaller one only shows between.
+            for (cells, seed, share, r0, spread, rise) in STONES {
+                let (d1, _, cell) = features(fu, fv, size, cells, seed);
+                if hash01(cell.0, cell.1, seed + 2) >= share * (1.0 - 0.45 * packed) {
+                    continue;
+                }
+                let r = r0 + spread * hash01(cell.0, cell.1, seed + 4);
+                if d1 < r {
+                    let tone = 0.4 + 0.32 * hash01(cell.0, cell.1, seed + 5);
+                    let hue = hash01(cell.0, cell.1, seed + 6);
+                    let stone = if hue < 0.5 {
+                        [tone, tone * 0.98, tone * 0.96]
+                    } else if hue < 0.8 {
+                        [tone * 1.08, tone, tone * 0.86]
+                    } else {
+                        [tone * 1.12, tone * 0.96, tone * 0.78]
+                    };
+                    let over = 0.1 + 0.3 * dust * packed;
+                    let solid = smoothstep((r - d1) / (r * 0.3));
+                    for c in 0..3 {
+                        let s = stone[c] + (colour[c] - stone[c]) * over;
+                        colour[c] += (s - colour[c]) * solid;
+                    }
+                    h += rise * smoothstep((r - d1) / r * 1.5);
+                    break;
+                } else if d1 < r * 1.35 {
+                    shade *= 0.82 + 0.18 * (d1 - r) / (0.35 * r);
+                }
+            }
+            // Dust settled over the packed patches.
+            let dusty = 0.22 * packed * dust;
+            for (c, settled) in colour.iter_mut().zip([0.64, 0.59, 0.51]) {
+                *c += (settled - *c) * dusty;
+            }
+            height[i] = h;
+            albedo[i] = colour;
+            hollow[i] = shade;
+            edge[i] = edge_noise(fu, fv, size, 191);
+        }
+    }
+    lit_texels(size, &height, &albedo, &hollow, 0.9, &edge)
 }
 
 /// Era 3, Industrial: cobbles. Rounded grey setts laid in courses, every
@@ -947,7 +1061,15 @@ fn cobble_texels(size: usize) -> Vec<u8> {
             hollow[i] = 0.75 + 0.25 * on;
         }
     }
-    lit_texels(size, &height, &albedo, &hollow, 1.0)
+    // Laid to a sharp edge: the alpha never moves it (`EDGES`).
+    lit_texels(
+        size,
+        &height,
+        &albedo,
+        &hollow,
+        1.0,
+        &vec![0.5; size * size],
+    )
 }
 
 /// Era 4, Modern: asphalt. Dark grey, speckled with fine aggregate, with a
@@ -956,9 +1078,11 @@ fn asphalt_texels(size: usize) -> Vec<u8> {
     let mut height = vec![0.0f32; size * size];
     let mut albedo = vec![[0.0f32; 3]; size * size];
     let mut hollow = vec![1.0f32; size * size];
+    let mut edge = vec![0.5f32; size * size];
     for v in 0..size {
         for u in 0..size {
             let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
+            edge[v * size + u] = edge_noise(fu, fv, size, 361);
             let broad = fractal(fu, fv, size, 4, 3, 311);
             let mid = fractal(fu, fv, size, 16, 3, 313);
             let grain = hash01(u as i32, v as i32, 321);
@@ -991,89 +1115,7 @@ fn asphalt_texels(size: usize) -> Vec<u8> {
             hollow[v * size + u] = 1.0 - 0.12 * crack;
         }
     }
-    lit_texels(size, &height, &albedo, &hollow, 0.5)
-}
-
-/// Era 2, the Middle Ages: packed earth with flat stones set into it where
-/// the road is well made, gravel, and the dust over it all, lit from the top
-/// of the screen.
-fn earth_texels(size: usize) -> Vec<u8> {
-    let mut height = vec![0.0f32; size * size];
-    let mut albedo = vec![[0.0f32; 3]; size * size];
-    let mut hollow = vec![0.0f32; size * size];
-    for v in 0..size {
-        for u in 0..size {
-            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
-            let earth = fractal(fu, fv, size, 8, 5, 31);
-            let grain = hash01(u as i32, v as i32, 41);
-            // Where the road is cobbled and where it is bare earth.
-            let paved = smoothstep((fractal(fu, fv, size, 4, 3, 51) - 0.38) / 0.24);
-            let dust = fractal(fu, fv, size, 16, 3, 61);
-
-            // Packed earth: brown-grey, lighter where it is worn dry and
-            // darker in damp hollows.
-            let dark = [0.38, 0.31, 0.24];
-            let light = [0.64, 0.56, 0.44];
-            let t = (0.2 + 0.8 * earth + 0.05 * (grain - 0.5)).clamp(0.0, 1.0);
-            let damp = 0.9 + 0.1 * fractal(fu, fv, size, 16, 2, 65);
-            let mut colour: [f32; 3] =
-                std::array::from_fn(|c| (dark[c] + (light[c] - dark[c]) * t) * damp);
-            let mut h = 0.3 * earth;
-            let mut shade = 1.0;
-
-            // Flat stones set into the earth: irregular, worn smooth, and
-            // dusty where the road is busiest.
-            let (d1, d2, cell) = features(fu, fv, size, 14, 71);
-            if hash01(cell.0, cell.1, 73) < 0.12 + 0.55 * paved {
-                let wobble = (fractal(fu, fv, size, 32, 2, 91) - 0.5) * 0.2;
-                let radius = 0.42 + 0.2 * hash01(cell.0, cell.1, 75);
-                // F2 - F1 keeps neighbouring stones apart by a joint.
-                let edge = (d2 - d1).min(radius - (d1 + wobble));
-                if edge > 0.05 {
-                    let inside = smoothstep((edge - 0.05) / 0.1);
-                    let tone = 0.8 + 0.3 * hash01(cell.0, cell.1, 77);
-                    let warm = 0.08 * (hash01(cell.0, cell.1, 79) - 0.5);
-                    let stone = [
-                        0.55 * tone * (1.0 + warm),
-                        0.52 * tone,
-                        0.47 * tone * (1.0 - warm),
-                    ];
-                    let over = 0.25 + 0.45 * dust;
-                    for c in 0..3 {
-                        let s = stone[c] + (colour[c] - stone[c]) * over;
-                        colour[c] += (s - colour[c]) * inside;
-                    }
-                    h += 0.22 * smoothstep(edge / 0.15);
-                } else {
-                    // The joint between stones, or the earth at a stone's
-                    // foot: in shadow.
-                    shade *= 0.86 + 0.14 * (edge.max(0.0) / 0.05);
-                }
-            }
-
-            // Gravel: small grey pebbles, thicker on bare earth.
-            let (p1, _, pebble) = features(fu, fv, size, 48, 81);
-            if hash01(pebble.0, pebble.1, 83) < 0.3 - 0.15 * paved {
-                let r = 0.18 + 0.12 * hash01(pebble.0, pebble.1, 85);
-                if p1 < r {
-                    let lift = smoothstep((r - p1) / r * 2.0);
-                    let tone = 0.45 + 0.25 * hash01(pebble.0, pebble.1, 87);
-                    for c in colour.iter_mut() {
-                        *c += (tone - *c) * 0.55 * lift;
-                    }
-                    h += 0.08 * lift;
-                }
-            }
-
-            let i = v * size + u;
-            height[i] = h;
-            albedo[i] = colour;
-            hollow[i] = shade;
-        }
-    }
-
-    // Light it: slopes facing the top of the screen catch the light.
-    lit_texels(size, &height, &albedo, &hollow, 0.8)
+    lit_texels(size, &height, &albedo, &hollow, 0.5, &edge)
 }
 
 #[cfg(test)]
@@ -1483,14 +1525,36 @@ mod tests {
 
     #[test]
     fn the_middle_ages_road_is_unchanged() {
-        // A checksum of the texture as it was before the eras: the second
-        // era keeps today's earth and gravel.
+        // A checksum of the gravel road: changing it changes the look of
+        // the Middle Ages, where most of a match is played.
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         for byte in road_texels(64, 2) {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
-        assert_eq!(hash, 0xb0a9_0a41_fef9_9fb2);
+        assert_eq!(hash, 0x677b_82d5_1fed_271b);
+    }
+
+    #[test]
+    fn tracks_fade_into_the_grass_and_cobbles_meet_it_sharply() {
+        for era in 1..=ERAS {
+            let edge = EDGES[era_index(era)];
+            // A soft edge fades out, wavering, before the mesh ends.
+            assert!(edge.x + edge.y < MARGIN, "era {era}");
+            let alpha: Vec<u8> = road_texels(64, era).chunks(4).map(|t| t[3]).collect();
+            if era == 3 {
+                // Laid to a line: no fade, and nothing to move it.
+                assert_eq!(edge, Vec4::ZERO);
+                assert!(alpha.iter().all(|&a| a == 128), "era {era}");
+            } else {
+                assert!(edge.x > 0.0 && edge.y > 0.0, "era {era}");
+                // The edge wanders both ways.
+                let (lo, hi) = (alpha.iter().min().unwrap(), alpha.iter().max().unwrap());
+                assert!(*lo < 100 && *hi > 156, "era {era}: {lo}..{hi}");
+            }
+        }
+        // Sand and gravel the softest.
+        assert!(EDGES[0].x > EDGES[3].x && EDGES[1].x > EDGES[3].x);
     }
 
     #[test]
@@ -1525,7 +1589,7 @@ mod tests {
                 / (3.0 * (size * size) as f32)
         };
         let means: Vec<f32> = (1..=ERAS).map(mean).collect();
-        // Dirt is lighter than earth, asphalt darker than all.
+        // Sand is lighter than gravel, asphalt darker than all.
         assert!(means[0] > means[1], "{means:?}");
         assert!(means[3] < means[1] && means[3] < means[2], "{means:?}");
         // A pale kerb for cobbles and asphalt, a dark shoulder before.
