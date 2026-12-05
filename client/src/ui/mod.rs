@@ -85,6 +85,9 @@ impl Plugin for UiPlugin {
                 ui_match_end.run_if(in_state(GameState::InGame)),
             )
             .init_resource::<DevConsole>()
+            // How fast a match is drawn, for the debug readout.
+            .init_resource::<FrameTimes>()
+            .add_systems(Update, note_frame)
             .init_resource::<event_log::EventLog>()
             // What happened since the last snapshot, for the event log.
             .add_systems(

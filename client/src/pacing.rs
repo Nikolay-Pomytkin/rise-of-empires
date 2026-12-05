@@ -41,7 +41,7 @@ fn every(fps: f64) -> Duration {
 /// Whether a match is going on behind this state: one is in every frame of
 /// `InGame`, and under the pause menu too when a server runs it, since that
 /// one doesn't stop.
-fn match_runs(state: &GameState, remote: bool) -> bool {
+pub(crate) fn match_runs(state: &GameState, remote: bool) -> bool {
     match state {
         GameState::InGame => true,
         GameState::Paused => remote,
