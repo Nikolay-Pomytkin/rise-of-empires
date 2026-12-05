@@ -126,6 +126,11 @@ pub struct Trader {
     pub heading_away: bool,
     /// How long the route is (`shared::route_tiles`), which sets the pay.
     pub route_tiles: u32,
+    /// The post it was last paid at. It is paid at each end in turn, never
+    /// twice running at one, so an order sending it back to where it was
+    /// just paid pays nothing there. Kept when it stops trading, so
+    /// stopping and starting again doesn't pay twice either.
+    pub paid_at: Option<EntityId>,
 }
 
 impl Trader {
@@ -139,7 +144,10 @@ impl Trader {
 
     /// Stop trading (any other order, or nowhere left to trade with).
     pub fn stop(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            paid_at: self.paid_at,
+            ..Self::default()
+        };
     }
 
     /// Whether it is walking a route between two posts.
