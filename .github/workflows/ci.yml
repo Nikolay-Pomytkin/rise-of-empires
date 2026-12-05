@@ -79,7 +79,10 @@ jobs:
       - name: Install trunk
         uses: jetli/trunk-action@v0.5.0
         with:
-          version: latest
+          # Pinned: for `latest` the action asks GitHub's API without
+          # credentials, and when the runner is rate-limited it quietly
+          # installs v0.19.1, which can't read client/Trunk.toml.
+          version: v0.22.2
 
       - name: Cache cargo
         uses: actions/cache@v4
