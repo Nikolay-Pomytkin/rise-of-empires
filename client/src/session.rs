@@ -784,19 +784,20 @@ pub fn drive_sim(
     time: Res<Time>,
     state: Res<State<GameState>>,
     art_loading: Res<crate::render::MatchArtLoading>,
+    tips: Res<crate::ui::Tips>,
     mut session: NonSendMut<SimSession>,
 ) {
     if !session.started {
         return;
     }
-    // A local match waits for its cultures' art to arrive, after its first
-    // tick: that one works out what each player can store, which the
-    // resource panel shows meanwhile.
+    // A local match waits for its cultures' art to arrive, and for the tips
+    // to be put away, after its first tick: that one works out what each
+    // player can store, which the resource panel shows meanwhile.
     let begun = session
         .current
         .as_ref()
         .is_some_and(|snapshot| snapshot.tick > 0);
-    let waiting = art_loading.0 && !session.remote;
+    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
     if waiting && begun {
         // And doesn't make up the time when it comes.
         session.accumulator = 0.0;
@@ -814,7 +815,7 @@ pub fn drive_sim(
     }
     session.accumulator = (session.accumulator + time.delta_secs()).min(step * 5.0);
 
-    // Waiting for the art, only that first tick.
+    // Waiting for the art or the tips, only that first tick.
     let most = if waiting { 1 } else { 5 };
     let mut steps = 0;
     while session.accumulator >= step && steps < most {
