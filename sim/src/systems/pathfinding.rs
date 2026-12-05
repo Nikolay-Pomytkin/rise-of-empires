@@ -26,8 +26,14 @@
 //! make A* search a wide area on every long walk, so it counts at off-road
 //! prices the steps no road can help with: those to reach the nearest road,
 //! between stretches of road, and from the last road to the goal
-//! ([`RoadReach`]). Everything is deterministic: integer costs, ordered
-//! ties, and lookups (never iteration) in hash maps.
+//! ([`RoadReach`]). That still runs a fifth or so under the real cost of a
+//! walk across the map, which leaves A* a band too wide to search, so a walk
+//! longer than [`LONG_WALK`] raises it ([`LONG_WALK_WEIGHT`]) and settles
+//! for a path a little dearer than the cheapest. An army ordered across the
+//! map plans a path for every soldier in the same tick, so a search keeps
+//! what it knows of each cell in arrays reused from one search to the next
+//! ([`Scratch`]) rather than hash maps. Everything is deterministic: integer
+//! costs, ordered ties, and lookups (never iteration) in hash maps.
 //!
 //! [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 
@@ -46,6 +52,16 @@ use crate::world::WorldMap;
 pub const UNIT_RADIUS: f32 = shared::UNIT_RADIUS;
 /// Cells A* may expand before giving up (the unit then walks straight).
 const MAX_EXPANSIONS: usize = 24_000;
+/// A walk longer than this, in cost (48 tiles of open ground), is planned
+/// with its estimate raised by [`LONG_WALK_WEIGHT`].
+const LONG_WALK: u32 = 96 * STRAIGHT;
+/// How much a long walk's estimate is raised, in percent. Road prices make
+/// the true estimate run a fifth or so under the real cost of a long walk,
+/// and over hundreds of cells that leaves a band too wide for A* to search
+/// within [`MAX_EXPANSIONS`]. Raised, the path found costs at most this much
+/// more than the cheapest, and A* expands little more than the cells along
+/// it.
+const LONG_WALK_WEIGHT: u32 = 120;
 /// How far around a blocked destination to look for a free cell, in cells.
 const GOAL_SEARCH: i32 = 8;
 /// Spacing of the points checked along a smoothed path segment, in tiles.
@@ -61,6 +77,38 @@ pub const ESCAPE_REACH: i32 = 6;
 
 /// A cell of the movement grid: centre at (x, z) / [`GRID_STEPS`].
 pub type Cell = (i32, i32);
+
+/// A quick hasher for cells. The standard one (SipHash) guards against keys
+/// chosen to collide, which cells never are, at several times the cost, and
+/// every step A* considers looks a cell up. The maps it serves are only
+/// looked things up in, so the order it would give them never matters.
+#[derive(Default, Clone, Copy)]
+struct CellHasher(u64);
+
+impl CellHasher {
+    fn add(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+impl std::hash::Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.add(u64::from(byte));
+        }
+    }
+
+    fn write_i32(&mut self, n: i32) {
+        self.add(u64::from(n as u32));
+    }
+}
+
+/// A map keyed by cell, hashed with [`CellHasher`].
+type CellMap<V> = HashMap<Cell, V, std::hash::BuildHasherDefault<CellHasher>>;
 
 /// The cell whose centre is nearest (x, z).
 pub fn cell_of(x: f32, z: f32) -> Cell {
@@ -79,7 +127,7 @@ pub struct Obstacles {
     /// (id, x, z, half the side of its solid square) of everything that
     /// blocks, by id.
     buildings: Vec<(EntityId, f32, f32, f32)>,
-    cells: HashMap<Cell, EntityId>,
+    cells: CellMap<EntityId>,
 }
 
 impl Obstacles {
@@ -88,7 +136,7 @@ impl Obstacles {
         if buildings == self.buildings {
             return;
         }
-        let mut cells = HashMap::new();
+        let mut cells = CellMap::default();
         let steps = GRID_STEPS as f32;
         for &(id, x, z, half) in &buildings {
             let reach = half + UNIT_RADIUS;
@@ -630,10 +678,162 @@ impl<'a> Estimate<'a> {
     }
 }
 
+/// No cell: a cell's entry in [`Scratch::from`] when nothing led to it.
+const NONE: u32 = u32::MAX;
+/// What [`Scratch::free`] holds for a cell not yet looked at.
+const UNKNOWN: u8 = 0;
+/// What [`Scratch::free`] holds for a cell the walker may stand on.
+const FREE: u8 = 1;
+/// What [`Scratch::free`] holds for a cell it may not.
+const BLOCKED: u8 = 2;
+
+/// What one A* search knows of each cell, in arrays over the whole map,
+/// kept from one search to the next so that a search allocates nothing and
+/// looks nothing up in a hash map (see [`find_path`]).
+///
+/// An entry belongs to the search that last stamped it; any other is stale
+/// and is reset the first time the search touches it, so beginning a search
+/// costs nothing however many cells the last one reached. Nothing in here
+/// outlives a search in any way that matters: what a search finds depends
+/// only on what it is given.
+#[derive(Default)]
+struct Scratch {
+    /// The lowest cell the arrays cover on either axis.
+    lo: i32,
+    /// How many cells they cover along each axis.
+    side: usize,
+    /// The search that owns each entry.
+    stamp: Vec<u32>,
+    /// The current search.
+    search: u32,
+    /// The cheapest cost found to each cell, `u32::MAX` if none yet.
+    cost: Vec<u32>,
+    /// The cell each was reached from, as an index, or [`NONE`].
+    from: Vec<u32>,
+    /// Whether the walker may stand on each: [`UNKNOWN`], [`FREE`] or
+    /// [`BLOCKED`]. Every step A* considers asks this of up to three cells,
+    /// and asking the map and the obstacles costs far more than remembering.
+    free: Vec<u8>,
+    /// Cells to expand: (estimated total, estimate to go, cell).
+    open: BinaryHeap<Reverse<(u32, u32, Cell)>>,
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
+}
+
+impl Scratch {
+    /// Get ready for a search from `start` on `map`: arrays covering every
+    /// cell of the map with a margin round it (a cell off the map is never
+    /// free) and `start` itself, which always is.
+    fn begin(&mut self, map: &GameMap, start: Cell) {
+        let reach = (map.half() + 2) * GRID_STEPS;
+        let lo = (-reach).min(start.0).min(start.1);
+        let hi = reach.max(start.0).max(start.1);
+        if lo < self.lo || hi >= self.lo + self.side as i32 {
+            let side = (hi - lo + 1) as usize;
+            self.lo = lo;
+            self.side = side;
+            self.stamp = vec![0; side * side];
+            self.cost = vec![0; side * side];
+            self.from = vec![0; side * side];
+            self.free = vec![0; side * side];
+            self.search = 0;
+        }
+        self.search = self.search.wrapping_add(1);
+        if self.search == 0 {
+            // Wrapped: stamps from long ago would look current.
+            self.stamp.fill(0);
+            self.search = 1;
+        }
+        self.open.clear();
+    }
+
+    /// Where `cell` is in the arrays, if they cover it.
+    fn index(&self, cell: Cell) -> Option<usize> {
+        let (x, z) = (cell.0 - self.lo, cell.1 - self.lo);
+        let side = self.side as i32;
+        (x >= 0 && z >= 0 && x < side && z < side).then(|| z as usize * self.side + x as usize)
+    }
+
+    fn cell(&self, index: usize) -> Cell {
+        (
+            (index % self.side) as i32 + self.lo,
+            (index / self.side) as i32 + self.lo,
+        )
+    }
+
+    /// Make the entry at `index` this search's, if it isn't yet.
+    fn touch(&mut self, index: usize) {
+        if self.stamp[index] != self.search {
+            self.stamp[index] = self.search;
+            self.cost[index] = u32::MAX;
+            self.from[index] = NONE;
+            self.free[index] = UNKNOWN;
+        }
+    }
+
+    /// Whether `walker` may stand on `cell` ([`cell_free`]), asked once a
+    /// search. The start is always free.
+    fn is_free(
+        &mut self,
+        map: &GameMap,
+        obstacles: &Obstacles,
+        walker: &Walker,
+        start: Cell,
+        cell: Cell,
+    ) -> bool {
+        if cell == start {
+            return true;
+        }
+        // Not covered: off the map, where nothing may stand.
+        let Some(index) = self.index(cell) else {
+            return false;
+        };
+        self.touch(index);
+        if self.free[index] == UNKNOWN {
+            self.free[index] = if cell_free(map, obstacles, walker, cell) {
+                FREE
+            } else {
+                BLOCKED
+            };
+        }
+        self.free[index] == FREE
+    }
+
+    /// The cells after the start on the way to `to`, ending with `to`.
+    fn walk_back(&self, start: Cell, to: Cell) -> Vec<Cell> {
+        let mut cells = vec![to];
+        let mut at = self.index(to).expect("a reached cell is covered");
+        loop {
+            let previous = self.from[at];
+            if previous == NONE {
+                break;
+            }
+            let cell = self.cell(previous as usize);
+            if cell == start {
+                break;
+            }
+            cells.push(cell);
+            at = previous as usize;
+        }
+        cells.reverse();
+        cells
+    }
+}
+
 /// A* from `start` to `goal` over free cells, eight ways, without cutting
 /// corners, preferring roads. Returns the cells after `start`, ending with
 /// `goal`, or, if the goal can't be reached, with the reachable cell nearest
 /// it. `None` if the unit can't get any nearer than it is.
+///
+/// A path is the cheapest there is, unless the walk is longer than
+/// [`LONG_WALK`]: then it costs at most [`LONG_WALK_WEIGHT`] percent of the
+/// cheapest.
+///
+/// What it knows of each cell is kept in arrays ([`Scratch`]) rather than
+/// hash maps: a long walk expands thousands of cells, and an army ordered
+/// across the map plans one for each soldier in the same tick.
 pub fn find_path(
     map: &GameMap,
     obstacles: &Obstacles,
@@ -645,42 +845,48 @@ pub fn find_path(
     if start == goal {
         return Some(vec![goal]);
     }
-    let free = |cell: Cell| cell == start || cell_free(map, obstacles, walker, cell);
-    let estimate = Estimate::new(roads.reach(), goal);
+    SCRATCH.with_borrow_mut(|scratch| search(scratch, map, obstacles, roads, walker, start, goal).0)
+}
+
+/// [`find_path`]'s search, in `scratch`, and how many cells it expanded.
+fn search(
+    s: &mut Scratch,
+    map: &GameMap,
+    obstacles: &Obstacles,
+    roads: &Roads,
+    walker: &Walker,
+    start: Cell,
+    goal: Cell,
+) -> (Option<Vec<Cell>>, usize) {
+    s.begin(map, start);
     // How far from the goal a cell is, roads aside.
     let distance = |cell: Cell| octile(cell, goal, STRAIGHT, DIAGONAL);
-    // (estimated total, estimate to go, cell): ties go to the cell nearer
-    // the goal, then the lowest cell.
-    let mut open = BinaryHeap::new();
-    let mut cost: HashMap<Cell, u32> = HashMap::new();
-    let mut came_from: HashMap<Cell, Cell> = HashMap::new();
-    cost.insert(start, 0);
-    let to_go = estimate.from(start);
-    open.push(Reverse((to_go, to_go, start)));
-    let walk_back = |to: Cell, came_from: &HashMap<Cell, Cell>| {
-        let mut cells = vec![to];
-        let mut at = to;
-        while let Some(&previous) = came_from.get(&at) {
-            if previous == start {
-                break;
-            }
-            cells.push(previous);
-            at = previous;
-        }
-        cells.reverse();
-        cells
+    let estimate = Estimate::new(roads.reach(), goal);
+    let weight = if distance(start) > LONG_WALK {
+        LONG_WALK_WEIGHT
+    } else {
+        100
     };
+    let estimate = |cell: Cell| estimate.from(cell) * weight / 100;
+    let start_at = s.index(start).expect("the start is covered");
+    s.touch(start_at);
+    s.cost[start_at] = 0;
+    let to_go = estimate(start);
+    // Ties go to the cell nearer the goal, then the lowest cell.
+    s.open.push(Reverse((to_go, to_go, start)));
     // The cell reached so far that is nearest the goal (first found on a
     // tie), for when the goal can't be reached.
     let mut closest = (distance(start), start);
     let mut expanded = 0;
-    while let Some(Reverse((total, to_go, cell))) = open.pop() {
+    while let Some(Reverse((total, to_go, cell))) = s.open.pop() {
+        // Only free cells are queued, and they are all covered.
+        let at = s.index(cell).expect("a queued cell is covered");
         // A cell queued again since, at a lower cost: done already.
-        if total - to_go > cost[&cell] {
+        if total - to_go > s.cost[at] {
             continue;
         }
         if cell == goal {
-            return Some(walk_back(goal, &came_from));
+            return (Some(s.walk_back(start, goal)), expanded);
         }
         let away = distance(cell);
         if away < closest.0 {
@@ -690,11 +896,17 @@ pub fn find_path(
         if expanded > MAX_EXPANSIONS {
             break;
         }
-        let here = cost[&cell];
+        let here = s.cost[at];
         for (dx, dz) in STEPS {
             let next = (cell.0 + dx, cell.1 + dz);
-            // No squeezing between two blocked cells.
-            if !may_step(free, cell, (dx, dz)) {
+            // Onto a free cell, and no squeezing between two blocked ones
+            // (as `may_step`).
+            let mut free = |cell: Cell| s.is_free(map, obstacles, walker, start, cell);
+            if !(free(next)
+                && (dx == 0
+                    || dz == 0
+                    || (free((cell.0 + dx, cell.1)) && free((cell.0, cell.1 + dz)))))
+            {
                 continue;
             }
             let step = match (dx != 0 && dz != 0, on_road(roads, next)) {
@@ -704,17 +916,20 @@ pub fn find_path(
                 (true, true) => ROAD_DIAGONAL,
             };
             let through = here + step;
-            if cost.get(&next).is_some_and(|&known| known <= through) {
+            // Free, so covered and touched by this search.
+            let next_at = s.index(next).expect("a free cell is covered");
+            if s.cost[next_at] <= through {
                 continue;
             }
-            cost.insert(next, through);
-            came_from.insert(next, cell);
-            let to_go = estimate.from(next);
-            open.push(Reverse((through + to_go, to_go, next)));
+            s.cost[next_at] = through;
+            s.from[next_at] = at as u32;
+            let to_go = estimate(next);
+            s.open.push(Reverse((through + to_go, to_go, next)));
         }
     }
     // Out of reach (across water, or walled in): as near as it gets.
-    (closest.1 != start).then(|| walk_back(closest.1, &came_from))
+    let path = (closest.1 != start).then(|| s.walk_back(start, closest.1));
+    (path, expanded)
 }
 
 /// The points checked along a straight line from `a` to `b`: every
@@ -1217,6 +1432,94 @@ mod tests {
                 "{start:?} -> {goal:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_walk_past_towns_reaches_its_goal_and_costs_little_more_than_the_cheapest() {
+        // Across a big map between towns on either side, as an army ordered
+        // from one side to the other walks. Their roads bring the true
+        // estimate well under the cost of the walk, which they don't help,
+        // and A* guided by it searched a wide band round the way.
+        let map = GameMap::generate(MapKind::Open, 1, 160);
+        let mut tiles: Vec<(i32, i32)> = Vec::new();
+        let towns = [-100, -50, 0, 50, 100]
+            .into_iter()
+            .flat_map(|x| [(x, 24), (x, -24)]);
+        for (cx, cz) in towns {
+            for i in -10..=10 {
+                tiles.extend([(cx + i, cz - 10), (cx + i, cz + 10), (cx + i, cz)]);
+                tiles.extend([(cx - 10, cz + i), (cx + 10, cz + i), (cx, cz + i)]);
+            }
+        }
+        let roads = roads_on(&map, tiles);
+        // And a forest across the way, with a gap to one side.
+        let mut obstacles = Obstacles::default();
+        obstacles.set(
+            (-20..=14)
+                .map(|z| (EntityId((z + 100) as u64), 30.0, z as f32 * 2.0, 1.0))
+                .collect(),
+        );
+        let (start, goal) = (cell_of(-140.0, 0.0), cell_of(140.0, 20.0));
+        let walker = Walker::default();
+        let (cells, expanded) = SCRATCH.with_borrow_mut(|scratch| {
+            search(scratch, &map, &obstacles, &roads, &walker, start, goal)
+        });
+        let cells = cells.unwrap();
+        assert_eq!(cells.last(), Some(&goal));
+        // A few cells round the way, not a wide band: every soldier in an
+        // army plans one of these in the same tick.
+        assert!(expanded < MAX_EXPANSIONS / 4, "{expanded}");
+        let cost = path_cost(&roads, start, &cells);
+        let cheapest = cheapest(&map, &obstacles, &roads, start, goal);
+        assert!(
+            cost * 100 <= cheapest * LONG_WALK_WEIGHT,
+            "{cost} against {cheapest}"
+        );
+    }
+
+    #[test]
+    fn a_search_finds_the_same_path_whatever_searches_came_before() {
+        // Searches share their arrays on a thread; nothing of one may show
+        // in the next, nor depend on the map an earlier one was on.
+        let map = open_map();
+        let mut obstacles = Obstacles::default();
+        obstacles.set(vec![
+            (EntityId(1), 4.0, 4.0, 2.0),
+            (EntityId(2), -6.0, 2.0, 1.5),
+        ]);
+        let roads = roads_on(&map, (-12..=12).map(|x| (x, 0)));
+        let walker = Walker::default();
+        // The last two start off the map: just off it, and beyond the cells
+        // the arrays cover for this map.
+        let walks = [
+            ((-60, -40), (48, 60)),
+            ((20, 20), (-24, -12)),
+            ((-16, 32), (32, -32)),
+            ((-82, 0), (0, 0)),
+            ((-120, 3), (0, 0)),
+        ];
+        let plan_all = || -> Vec<Option<Vec<Cell>>> {
+            walks
+                .iter()
+                .map(|&(start, goal)| find_path(&map, &obstacles, &roads, &walker, start, goal))
+                .collect()
+        };
+        // First, on a thread of its own, where no search came before.
+        let fresh = std::thread::scope(|scope| scope.spawn(plan_all).join().unwrap());
+        assert!(fresh[..4].iter().all(Option::is_some), "{fresh:?}");
+        // Then here, after a long search on a bigger map with nothing in the
+        // way, and again after this map's.
+        let big = GameMap::generate(MapKind::Open, 1, 128);
+        find_path(
+            &big,
+            &Obstacles::default(),
+            &Roads::default(),
+            &walker,
+            (-240, -200),
+            (230, 180),
+        );
+        assert_eq!(plan_all(), fresh);
+        assert_eq!(plan_all(), fresh);
     }
 
     #[test]
