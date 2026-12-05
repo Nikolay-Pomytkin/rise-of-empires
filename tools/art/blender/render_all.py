@@ -214,9 +214,9 @@ CATAPULT_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.35))
 # The beam swings high and the sling whips out well past the frame.
 TREBUCHET_BOUNDS = ((-1.7, -1.7, 0.0), (1.7, 1.7, 2.7))
 # The caravan (caravan.py): a mule and its cart, about two and a half tiles
-# long before the map's scale, with the trader on the cart. It never fights
-# and never boards a boat: no `attack`, no `row`.
-CARAVAN_ANIMS = {"idle": 6, "walk": 8}
+# long before the map's scale, with the trader on the cart. It never fights,
+# so no `attack`; across water the trader rows a boat (`row`).
+CARAVAN_ANIMS = {"idle": 6, "walk": 8, "row": 8}
 CARAVAN_BOUNDS = ((-1.25, -1.25, 0.0), (1.25, 1.25, 1.5))
 
 # Other animated units: name -> (rig factory, animations {name: frames},

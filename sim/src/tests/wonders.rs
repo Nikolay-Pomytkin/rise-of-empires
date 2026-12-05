@@ -151,6 +151,53 @@ fn a_wonder_waits_for_its_age_and_each_player_lays_one() {
 }
 
 #[test]
+fn a_city_holds_one_wonder_and_another_city_has_room() {
+    let mut runtime = SimRuntime::init_with_map(20, 7, MapKind::Open);
+    let layout = runtime.bootstrap_skirmish();
+    give(&mut runtime, ME, 50_000);
+    reach_age(&mut runtime, ME, "classical_age");
+    let gardens = city_site(&runtime, &layout, GARDENS);
+    // A spot for the Colossus in the capital too, clear of the gardens.
+    let colossus = find_site(&runtime, &layout, COLOSSUS, |x, z| {
+        (x - gardens.0).abs() >= 7 || (z - gardens.1).abs() >= 7
+    });
+    order(
+        &mut runtime,
+        ME,
+        build(&layout.citizens[..1], GARDENS, gardens),
+    );
+    assert_eq!(all_of(&runtime, GARDENS).len(), 1);
+    // A second wonder in that city: refused, foundation or finished.
+    order(
+        &mut runtime,
+        ME,
+        build(&layout.citizens[1..2], COLOSSUS, colossus),
+    );
+    assert!(all_of(&runtime, COLOSSUS).is_empty());
+
+    // Another city has room for it.
+    let town = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let (sx, sz) = layout.start;
+    let second = (sx + 40.0, sz);
+    spawn_finished(&mut runtime, &town, ME, second);
+    step(&mut runtime, 1);
+    let there = SkirmishLayout {
+        start: second,
+        ..layout.clone()
+    };
+    let site = city_site(&runtime, &there, COLOSSUS);
+    order(
+        &mut runtime,
+        ME,
+        build(&layout.citizens[1..2], COLOSSUS, site),
+    );
+    assert_eq!(all_of(&runtime, COLOSSUS).len(), 1);
+}
+
+#[test]
 fn the_first_to_finish_keeps_it_and_the_others_lose_their_foundations() {
     let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
     for player in [ME, RIVAL] {

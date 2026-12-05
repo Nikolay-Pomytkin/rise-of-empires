@@ -411,6 +411,69 @@ fn a_lost_end_is_replaced_by_the_nearest_city_or_the_caravan_stops() {
 }
 
 #[test]
+fn caravans_row_to_a_city_across_the_water_once_there_is_a_dockyard() {
+    // An islands map, player 1 rich with a market in the capital, and a
+    // town center of player 1's at the next start, on another island: a
+    // city across the water.
+    let mut runtime = SimRuntime::init_with_map(20, 12345, MapKind::Islands);
+    let layout = runtime.bootstrap_skirmish();
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::splat(5000);
+    runtime.capture_snapshot();
+    let (_, market) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Market);
+    let town = runtime
+        .building_def(BuildingType::TownCenter)
+        .unwrap()
+        .clone();
+    let start = runtime.map().starts()[1];
+    let across = spawn_finished(&mut runtime, &town, ME, start);
+    step(&mut runtime, 1);
+    let at = |runtime: &SimRuntime, id: EntityId| {
+        let [x, _, z] = entity(runtime, id).expect("still there").position;
+        (x, z)
+    };
+    let regions = runtime.map().land_regions();
+    let ((mx, mz), (ax, az)) = (at(&runtime, market), at(&runtime, across));
+    assert_ne!(regions.at(mx, mz), regions.at(ax, az), "on another island");
+
+    // No dockyard: a new caravan waits at its market, and isn't sent there.
+    let caravan = train_caravan(&mut runtime, market);
+    step(&mut runtime, 40);
+    assert_eq!(route(&runtime, caravan), None);
+    order(&mut runtime, ME, trade(&[caravan], across));
+    step(&mut runtime, 5);
+    assert_eq!(route(&runtime, caravan), None);
+
+    // With one, it sets out by itself, rows across and is paid there.
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Dockyard);
+    until(&mut runtime, 5, |r| route(r, caravan).is_some());
+    let state = route(&runtime, caravan).expect("trading");
+    assert_eq!((state.home, state.away), (market, across));
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    let mut rowed = false;
+    for _ in 0..20 * 300 {
+        step(&mut runtime, 1);
+        let (x, z) = at(&runtime, caravan);
+        rowed |= !runtime.map().is_land(x, z);
+        if route(&runtime, caravan).is_some_and(|t| !t.heading_away) {
+            break;
+        }
+    }
+    assert!(rowed, "it crossed the water");
+    assert!(
+        route(&runtime, caravan).is_some_and(|t| !t.heading_away),
+        "it arrived"
+    );
+    assert_eq!(
+        gold(&runtime),
+        gold_per_trip(tiles_between(&runtime, market, across))
+    );
+}
+
+#[test]
 fn a_medium_opponent_with_no_sea_trades_for_gold() {
     // Open land: no fish, so caravans are its only gold. Against a player
     // who does nothing, within forty minutes it has a second city (its own,
