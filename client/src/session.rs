@@ -315,10 +315,19 @@ impl MatchInfo {
         for (resource, x, z) in nodes() {
             print.node(resource, x, z);
         }
+        let trade_roads = || {
+            snapshot
+                .players
+                .iter()
+                .flat_map(|player| player.trade_roads.iter().map(|(a, b)| (a.0, b.0)))
+        };
+        for (a, b) in trade_roads() {
+            print.trade_road(a, b);
+        }
         if self.road_print == Some(print) {
             return;
         }
-        let inputs = RoadInputs::new(sites(), nodes());
+        let inputs = RoadInputs::new(sites(), nodes()).with_trade_roads(trade_roads());
         self.buildings = inputs
             .sites()
             .iter()

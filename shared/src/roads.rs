@@ -12,6 +12,15 @@
 //!   network, and every turn adds [`TURN_COST`], so they run straight. The
 //!   search stays within [`SEARCH_MARGIN`] tiles of the two buildings; a
 //!   building it can't reach that way is left unjoined.
+//! - Every trade road is laid last: the road between two trade posts
+//!   (markets and town centers) in different cities that a caravan has
+//!   walked between ([`RoadInputs::with_trade_roads`]), while both stand
+//!   finished. It is searched the same way, as far as
+//!   [`TRADE_SEARCH_MARGIN`] beyond the two, without the cost of turns but
+//!   with [`DEVIATION_COST`] for every tile a new tile lies off the straight
+//!   line between the two, so it runs close to that line in short steps
+//!   rather than as one long bend, and units walking from one end to the
+//!   other keep to it.
 //!
 //! Besides its tiles, the network knows which neighbouring road tiles are
 //! joined: two tiles side by side in one building's ring, or a step a joining
@@ -47,6 +56,12 @@ pub const ROAD_REUSE_COST: u32 = 3;
 pub const TURN_COST: u32 = 4;
 /// How far beyond the two buildings a joining road may stray, in tiles.
 pub const SEARCH_MARGIN: i32 = 6;
+/// How far beyond its two trade posts a trade road may stray, in tiles: far
+/// enough to go round a lake or a forest between two cities.
+pub const TRADE_SEARCH_MARGIN: i32 = 12;
+/// Extra cost of laying a new tile of trade road, for each whole tile it
+/// lies off the straight line between the two trade posts' centres.
+pub const DEVIATION_COST: u32 = 2;
 
 /// The four ways a road runs from a tile: +x, -x, +z, -z.
 const DIRECTIONS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -79,6 +94,8 @@ pub struct RoadInputs {
     sites: Vec<RoadSite>,
     /// Tiles a tree or a mountain peak stands on, sorted.
     nodes: Vec<(i32, i32)>,
+    /// Trade roads: pairs of building ids, the lower first, sorted.
+    trade: Vec<(u64, u64)>,
 }
 
 impl RoadInputs {
@@ -102,7 +119,29 @@ impl RoadInputs {
             .collect();
         nodes.sort_unstable();
         nodes.dedup();
-        Self { sites, nodes }
+        Self {
+            sites,
+            nodes,
+            trade: Vec::new(),
+        }
+    }
+
+    /// The same, with a trade road between each of these pairs of trade
+    /// posts (building ids, in any order).
+    pub fn with_trade_roads(mut self, roads: impl IntoIterator<Item = (u64, u64)>) -> Self {
+        self.trade = roads
+            .into_iter()
+            .filter(|(a, b)| a != b)
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .collect();
+        self.trade.sort_unstable();
+        self.trade.dedup();
+        self
+    }
+
+    /// The trade roads, as pairs of building ids, the lower first, sorted.
+    pub fn trade_roads(&self) -> &[(u64, u64)] {
+        &self.trade
     }
 
     pub fn sites(&self) -> &[RoadSite] {
@@ -157,6 +196,14 @@ impl RoadFingerprint {
             u64::from(site.footprint),
             u64::from(site.finished),
         ]);
+    }
+
+    /// Add a trade road between two trade posts (building ids, in either
+    /// order).
+    pub fn trade_road(&mut self, a: u64, b: u64) {
+        if a != b {
+            self.add(&[4, a.min(b), a.max(b)]);
+        }
     }
 
     /// Add a resource node. Only solid ones count, as in [`RoadInputs`].
@@ -417,7 +464,22 @@ impl RoadNetwork {
                 }
             }
             if let Some((_, town_rect)) = nearest {
-                join(&mut ground, *town_rect, *rect);
+                join(&mut ground, *town_rect, *rect, Style::TOWN);
+            }
+        }
+
+        // Last, the trade roads, between trade posts that both stand
+        // finished.
+        let finished_rect = |id: u64| {
+            let at = inputs
+                .sites
+                .binary_search_by_key(&id, |site| site.id)
+                .ok()?;
+            inputs.sites[at].finished.then_some(footprints[at])
+        };
+        for &(a, b) in &inputs.trade {
+            if let (Some(from), Some(to)) = (finished_rect(a), finished_rect(b)) {
+                join(&mut ground, from, to, Style::trade(from, to));
             }
         }
 
@@ -592,12 +654,63 @@ impl Ground<'_> {
     }
 }
 
+/// How a road is searched for.
+#[derive(Clone, Copy)]
+struct Style {
+    /// How far beyond the two buildings it may stray, in tiles.
+    margin: i32,
+    /// What a turn costs.
+    turn: u32,
+    /// The line it keeps to, if any: its two ends, in doubled tiles (the
+    /// sums of a footprint's first and last tiles), so a footprint's centre
+    /// is whole.
+    line: Option<((i64, i64), (i64, i64))>,
+}
+
+impl Style {
+    /// A road joining a building to its town center.
+    const TOWN: Style = Style {
+        margin: SEARCH_MARGIN,
+        turn: TURN_COST,
+        line: None,
+    };
+
+    /// A trade road between the trade posts covering `from` and `to`.
+    fn trade(from: Rect, to: Rect) -> Self {
+        let centre = |r: Rect| (i64::from(r.x0 + r.x1), i64::from(r.z0 + r.z1));
+        Style {
+            margin: TRADE_SEARCH_MARGIN,
+            turn: 0,
+            line: Some((centre(from), centre(to))),
+        }
+    }
+
+    /// The extra cost of a new tile at (x, z): [`DEVIATION_COST`] for each
+    /// whole tile it lies off the line.
+    fn off_line(self, x: i32, z: i32) -> u32 {
+        let Some(((ax, az), (bx, bz))) = self.line else {
+            return 0;
+        };
+        let (dx, dz) = (bx - ax, bz - az);
+        let length2 = (dx * dx + dz * dz) as u64;
+        if length2 == 0 {
+            return 0;
+        }
+        // In doubled tiles: twice the distance, by the cross product.
+        let (px, pz) = (2 * i64::from(x) - ax, 2 * i64::from(z) - az);
+        let cross = (dx * pz - dz * px).unsigned_abs();
+        let doubled = (u128::from(cross) * u128::from(cross) / u128::from(length2)).isqrt();
+        let tiles = u32::try_from(doubled / 2).unwrap_or(u32::MAX);
+        tiles.saturating_mul(DEVIATION_COST)
+    }
+}
+
 /// Lay the cheapest road from the ring round `from` to the ring round `to`,
-/// over open ground, within [`SEARCH_MARGIN`] of the two. Nothing is laid if
-/// there is no way.
-fn join(ground: &mut Ground, from: Rect, to: Rect) {
+/// over open ground, within the style's margin of the two. Nothing is laid
+/// if there is no way.
+fn join(ground: &mut Ground, from: Rect, to: Rect, style: Style) {
     let grid = ground.grid;
-    let area = from.union(to).grow(1 + SEARCH_MARGIN).clamp(grid.half);
+    let area = from.union(to).grow(1 + style.margin).clamp(grid.half);
     let width = area.width();
     let tiles = width * area.height();
     if tiles == 0 {
@@ -685,10 +798,10 @@ fn join(ground: &mut Ground, from: Rect, to: Rect) {
             let mut step = if ground.road[i] {
                 ROAD_REUSE_COST
             } else {
-                NEW_ROAD_COST
+                NEW_ROAD_COST + style.off_line(nx, nz)
             };
             if heading != START && heading != way {
-                step += TURN_COST;
+                step += style.turn;
             }
             let next = local(nx, nz) * HEADINGS + way;
             let through = cost + step;
@@ -746,6 +859,104 @@ mod tests {
             trees.iter().map(|&(x, z)| (ResourceType::Wood, x, z)),
         );
         (RoadNetwork::compute(map, &territory, inputs), territory)
+    }
+
+    /// Two town centers far apart on open ground, each with a market, and
+    /// the roads with a trade road between the two markets.
+    fn trade_town(trade: &[(u64, u64)], finished: bool) -> (GameMap, Vec<RoadSite>, RoadNetwork) {
+        let map = open_map();
+        let sites = vec![
+            town_center(1, -20.0, -12.0),
+            town_center(2, 22.0, 14.0),
+            RoadSite {
+                finished,
+                ..site(3, -14.5, -14.5, 3)
+            },
+            site(4, 27.5, 9.5, 3),
+        ];
+        let claims: Vec<Claim> = sites
+            .iter()
+            .filter(|s| s.town_center)
+            .map(|s| Claim::new(s.id, P1, s.x, s.z))
+            .collect();
+        let territory = Territory::compute(map.half(), &claims);
+        let inputs =
+            RoadInputs::new(sites.iter().copied(), []).with_trade_roads(trade.iter().copied());
+        let roads = RoadNetwork::compute(&map, &territory, inputs);
+        (map, sites, roads)
+    }
+
+    /// The tiles of a building's ring that are road.
+    fn ring_roads(roads: &RoadNetwork, site: &RoadSite) -> Vec<(i32, i32)> {
+        Rect::footprint(site)
+            .ring()
+            .filter(|&(x, z)| roads.is_road(x, z))
+            .collect()
+    }
+
+    #[test]
+    fn a_trade_road_joins_two_cities_along_the_line_between_them() {
+        let (_, sites, without) = trade_town(&[], true);
+        let (_, _, with) = trade_town(&[(4, 3)], true);
+        // Without it, the two towns' roads never meet.
+        let (a, b) = (
+            ring_roads(&without, &sites[2])[0],
+            ring_roads(&without, &sites[3])[0],
+        );
+        assert!(!joined(&without, a, b));
+        // With it they do, and the trade road is all that was added.
+        assert!(joined(&with, a, b));
+        assert!(without.tiles().all(|(x, z)| with.is_road(x, z)));
+        let new: Vec<(i32, i32)> = with
+            .tiles()
+            .filter(|&(x, z)| !without.is_road(x, z))
+            .collect();
+        // Close to the straight line between the markets: never more than
+        // two tiles off it, and not much longer than the walk four ways.
+        let line = Style::trade(Rect::footprint(&sites[2]), Rect::footprint(&sites[3]));
+        for &(x, z) in &new {
+            assert!(
+                line.off_line(x, z) <= 2 * DEVIATION_COST,
+                "({x}, {z}) strays"
+            );
+        }
+        let (dx, dz) = (27.5_f32 - -14.5, 9.5_f32 - -14.5);
+        assert!((new.len() as f32) < dx + dz, "{} tiles", new.len());
+        // Every step of it is joined, for the client to draw as one road.
+        for &(x, z) in &new {
+            let neighbours = [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)];
+            let links = neighbours
+                .iter()
+                .filter(|&&(nx, nz)| {
+                    let (lx, lz, east) = match (nx - x, nz - z) {
+                        (1, 0) => (x, z, true),
+                        (-1, 0) => (nx, nz, true),
+                        (0, 1) => (x, z, false),
+                        _ => (nx, nz, false),
+                    };
+                    with.joined(lx, lz, east)
+                })
+                .count();
+            assert!(links >= 1, "({x}, {z}) stands alone");
+        }
+    }
+
+    #[test]
+    fn a_trade_road_needs_both_ends_finished_and_is_given_either_way_round() {
+        let (_, _, without) = trade_town(&[], true);
+        let (_, _, unfinished) = trade_town(&[(3, 4)], false);
+        let (_, _, unfinished_plain) = trade_town(&[], false);
+        assert_eq!(unfinished.tiles().count(), unfinished_plain.tiles().count());
+        let (_, _, one_way) = trade_town(&[(3, 4)], true);
+        let (_, _, other_way) = trade_town(&[(4, 3), (3, 4), (4, 4)], true);
+        assert_eq!(one_way, other_way);
+        assert!(one_way.len() > without.len());
+        // A post that isn't there lays nothing.
+        let (_, _, missing) = trade_town(&[(3, 99)], true);
+        assert_eq!(missing.tiles().count(), without.tiles().count());
+
+        let inputs = RoadInputs::new([], []).with_trade_roads([(9, 2), (2, 9), (5, 5), (1, 3)]);
+        assert_eq!(inputs.trade_roads(), [(1, 3), (2, 9)]);
     }
 
     /// Whether road joins tile `a` to tile `b`, four ways.
