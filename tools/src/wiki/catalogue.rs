@@ -118,7 +118,7 @@ fn fighters(data: &Data) -> Vec<UnitType> {
 }
 
 fn units_index(data: &Data) -> Page {
-    let mut body = String::from("<p>Every unit and its stats. No research changes them.</p>\n");
+    let mut body = String::from("<p>Every unit and its stats as first trained. Most upgrade once an era, to a new name and new numbers, by research at the building that trains them: see each unit's page.</p>\n");
     body.push_str(
         "<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Unit</th><th>Cost</th><th>Trained at</th><th>HP</th><th>Attack</th><th>Armour</th><th>Speed</th><th>Sight</th></tr></thead>\n<tbody>\n",
     );

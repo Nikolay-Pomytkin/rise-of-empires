@@ -36,6 +36,23 @@ fn unit_of(data: &Data, unit: UnitType) -> String {
     )
 }
 
+/// "a, b and c".
+fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// `text` with its first letter a capital.
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 fn list(items: &[String]) -> String {
     let mut html = String::from("<ul>\n");
     for item in items {
@@ -345,10 +362,18 @@ fn economy(data: &Data) -> Page {
     body.push_str("<p>One of each per city. Their upgrades count everywhere, but a city without its own gets no boost.</p>\n");
 
     body.push_str("<h2 id=\"storage\">Storage</h2>\n");
+    // Every other building that stores something, from the data.
+    let stores: Vec<&str> = BuildingType::ALL
+        .into_iter()
+        .filter(|&building| building != BuildingType::TownCenter)
+        .filter(|&building| data.building(building).storage.total() > 0)
+        .map(BuildingType::plural)
+        .collect();
     let _ = writeln!(
         body,
-        "<p>Each town center stores {}. Granaries, lumber mills, smelters, markets, dockyards and universities add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
-        cost(&town_center.storage)
+        "<p>Each town center stores {}. {} add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
+        cost(&town_center.storage),
+        capitalised(&and_list(&stores))
     );
 
     body.push_str("<h2 id=\"population\">Population</h2>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<thead><tr><th>Age</th><th>Cap</th></tr></thead>\n<tbody>\n");

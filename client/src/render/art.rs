@@ -353,6 +353,10 @@ pub struct ArtAssets {
     /// The eras whose looks are loaded with the cultures (the eras players
     /// are in, or advancing into). Empty until a match says.
     eras: Vec<u8>,
+    /// Eras whose unit portraits stay loaded besides those: the tiers
+    /// players' units are drawn in (a Fusilier's after every player has
+    /// moved on to the Modern era).
+    unit_eras: Vec<u8>,
 }
 
 /// When a piece of art loads.
@@ -591,6 +595,23 @@ fn era_key(eras: &[Option<String>], era: u8) -> Option<&str> {
     eras.get(usize::from(era).checked_sub(1)?)?.as_deref()
 }
 
+/// Which of the era portraits `names` to keep loaded: those of the eras in
+/// play (`eras`), and of the eras units are drawn in (`unit_eras`).
+fn portraits_wanted<'a>(
+    names: impl Iterator<Item = &'a String>,
+    keys: &[Option<String>],
+    eras: &[u8],
+    unit_eras: &[u8],
+) -> Vec<String> {
+    names
+        .filter(|name| {
+            era_of_name(name, keys)
+                .is_some_and(|era| eras.contains(&era) || unit_eras.contains(&era))
+        })
+        .cloned()
+        .collect()
+}
+
 /// `name` without its era key or its culture's key (`town_center_asian_industrial`
 /// is `town_center`): what it is a look of.
 fn base_of<'a>(name: &'a str, eras: &[Option<String>]) -> &'a str {
@@ -731,22 +752,27 @@ impl ArtAssets {
     pub fn load_looks(
         &mut self,
         cultures: &[Culture],
-        eras: &[u8],
+        (eras, unit_eras): (&[u8], &[u8]),
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> bool {
-        let mut eras = eras.to_vec();
-        eras.sort_unstable();
-        eras.dedup();
+        let sorted = |eras: &[u8]| {
+            let mut eras = eras.to_vec();
+            eras.sort_unstable();
+            eras.dedup();
+            eras
+        };
+        let (eras, unit_eras) = (sorted(eras), sorted(unit_eras));
         let cultures: Vec<Culture> = Culture::ALL
             .into_iter()
             .filter(|culture| cultures.contains(culture))
             .collect();
-        if self.loaded == cultures && self.eras == eras {
+        if self.loaded == cultures && self.eras == eras && self.unit_eras == unit_eras {
             return false;
         }
         self.loaded = cultures;
         self.eras = eras;
+        self.unit_eras = unit_eras;
         let catalog = &self.catalog;
         let sprites = wanted_looks(
             &catalog.bases,
@@ -764,14 +790,12 @@ impl ArtAssets {
             &catalog.own_era_looks,
             |name| catalog.citizens.contains_key(name),
         );
-        let portraits: Vec<String> = catalog
-            .era_portraits
-            .keys()
-            .filter(|name| {
-                era_of_name(name, &self.era_keys).is_some_and(|era| self.eras.contains(&era))
-            })
-            .cloned()
-            .collect();
+        let portraits = portraits_wanted(
+            catalog.era_portraits.keys(),
+            &self.era_keys,
+            &self.eras,
+            &self.unit_eras,
+        );
 
         // Let go of what nobody draws now, and stop waiting for it.
         let mut dropped: HashSet<UntypedAssetId> = HashSet::new();
@@ -844,6 +868,14 @@ impl ArtAssets {
             }
         }
         true
+    }
+
+    /// Whether the looks of `era` are loaded (it is an era a player is in or
+    /// advancing into, as of the last [`Self::load_looks`]). Until then a
+    /// building is drawn in an earlier look, and must be drawn again once
+    /// they are.
+    pub fn has_era(&self, era: u8) -> bool {
+        self.eras.contains(&era)
     }
 
     /// What era `era`'s art adds to a name, if it has a look of its own.
@@ -1506,6 +1538,7 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         pending: HashMap::new(),
         on_demand: HashMap::new(),
         eras: Vec::new(),
+        unit_eras: Vec::new(),
         era_keys,
     });
 }
@@ -1682,10 +1715,18 @@ pub fn load_match_cultures(
     if eras.is_empty() {
         eras.push(1);
     }
-    if art
-        .bypass_change_detection()
-        .load_looks(&wanted, &eras, &asset_server, &mut layouts)
-    {
+    // The eras players' units are drawn in, for their portraits (units
+    // keep the tier they reached after their owners move on).
+    let unit_eras: Vec<u8> = session
+        .info
+        .as_ref()
+        .map_or_else(Vec::new, |info| info.unit_eras().into_iter().collect());
+    if art.bypass_change_detection().load_looks(
+        &wanted,
+        (&eras, &unit_eras),
+        &asset_server,
+        &mut layouts,
+    ) {
         art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
@@ -2526,6 +2567,28 @@ mod tests {
                 "{culture:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_units_portrait_stays_while_units_are_drawn_in_its_era() {
+        let keys = era_keys();
+        let (industrial, modern) = (era_key(&keys, 3).unwrap(), era_key(&keys, 4).unwrap());
+        let names = [
+            format!("infantry_{industrial}"),
+            format!("infantry_{modern}"),
+            "infantry".to_owned(),
+        ];
+        // Everyone in the Modern era, Fusiliers still about: both kept.
+        let kept = portraits_wanted(names.iter(), &keys, &[4], &[3, 4]);
+        assert!(
+            kept.contains(&names[0]) && kept.contains(&names[1]),
+            "{kept:?}"
+        );
+        // Once they are all upgraded, the Industrial one goes.
+        assert_eq!(
+            portraits_wanted(names.iter(), &keys, &[4], &[4]),
+            [names[1].clone()]
+        );
     }
 
     #[test]

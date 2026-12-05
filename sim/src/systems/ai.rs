@@ -1911,6 +1911,11 @@ impl<'a> Turn<'a> {
         let Some(next) = self.next_age() else {
             return Progress::OutOfReach;
         };
+        // The advance itself under way (paid for): nothing to save up for,
+        // so the rest of its plans go on meanwhile.
+        if self.advancing_into(next) {
+            return Progress::Underway;
+        }
         if !self.has_a_finished(BuildingType::Library) {
             return Progress::OutOfReach;
         }
@@ -1938,6 +1943,16 @@ impl<'a> Turn<'a> {
             Some(cost) if fits(&cost) && self.can_come_by(&cost) => Progress::Saving,
             _ => Progress::OutOfReach,
         }
+    }
+
+    /// Whether one of its libraries is researching the advance into `next`.
+    fn advancing_into(&self, next: &AgeDef) -> bool {
+        self.own_buildings().any(|b| {
+            b.building_type == BuildingType::Library
+                && b.queue
+                    .iter()
+                    .any(|(kind, _)| matches!(kind, QueueKind::Research(id) if *id == next.id))
+        })
     }
 
     /// Advance now, if its profile goes on, the research for it is done, and
@@ -2062,7 +2077,7 @@ impl<'a> Turn<'a> {
     /// cities, with the city's town center, in id order.
     fn trade_posts(&self) -> Vec<(&'a BuildingView, EntityId)> {
         self.own_buildings()
-            .filter(|b| !b.under_construction)
+            .filter(|b| !b.under_construction && !b.assimilating)
             .filter(|b| self.def(b.building_type).is_some_and(|def| def.trade_post))
             .filter_map(|b| Some((b, self.city_of(b.x, b.z)?)))
             .collect()
@@ -3490,6 +3505,37 @@ mod tests {
         table.state.population_cap = table.state.population + 10;
         let commands = table.decide(AiDifficulty::Hard);
         assert_eq!(researches(&commands), vec!["classical_age".to_owned()]);
+    }
+
+    #[test]
+    fn while_its_advance_is_researched_it_trains_soldiers() {
+        let mut table = advancing(AiDifficulty::Hard);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age_with_research_done(&mut table, "ancient_age");
+        // At half strength, and the Classical Age already under way at its
+        // library: not saving up for it again, but training.
+        let profile = AiProfile::for_difficulty(AiDifficulty::Hard);
+        let soldiers: Vec<EntityId> = table
+            .view
+            .units
+            .iter()
+            .filter(|u| u.unit_type == UnitType::Infantry)
+            .map(|u| u.id)
+            .take((profile.soldiers / 2) as usize)
+            .collect();
+        table.view.units.retain(|u| !soldiers.contains(&u.id));
+        table.state.population_cap = table.state.population + 10;
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.building_type == BuildingType::Library)
+            .unwrap()
+            .queue
+            .push((QueueKind::Research("classical_age".to_owned()), 0));
+        let commands = table.decide(AiDifficulty::Hard);
+        assert!(researches(&commands).is_empty());
+        assert!(trains_army(&commands), "{commands:?}");
     }
 
     #[test]
