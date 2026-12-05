@@ -760,13 +760,15 @@ pub fn process_commands(
 
             GameCommand::Trade { caravans, to } => {
                 // Only to one of the player's own finished trade posts in a
-                // city.
+                // city, settled in (not still assimilating).
                 let posts = trade_posts(
                     &game_data,
                     &territory.0,
                     buildings
                         .iter()
-                        .filter(|(.., site, _, _, _)| site.is_none())
+                        .filter(|(.., site, _, _, (_, assimilating))| {
+                            site.is_none() && !assimilating
+                        })
                         .map(|(sim, owner, building, pos, ..)| {
                             (
                                 sim.id,
@@ -807,11 +809,14 @@ pub fn process_commands(
                         else {
                             return;
                         };
+                        // Where it was last paid stays: sent back there, it
+                        // is paid nothing until it has been to the other end.
                         *trader = Trader {
                             home: Some(home.id),
                             away: Some(destination.id),
                             heading_away: true,
                             route_tiles: route_tiles_of(home, &destination),
+                            paid_at: trader.paid_at,
                         };
                         let (x, z) = destination.approach(at);
                         commands.entity(entity).insert(MoveTarget::new(x, z));

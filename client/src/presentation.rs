@@ -470,8 +470,13 @@ pub fn sync_presentation(
                 despawn_link(&mut commands, link, false);
             }
         } else if let Some(link) = map.entities.get_mut(&entity.id) {
-            // A new era that looks the same: nothing to draw again.
-            link.era = era;
+            // A new era that looks the same: nothing to draw again. But only
+            // once its looks are loaded: until then the new era looks like
+            // the old one because its art isn't there yet (an `age` cheat,
+            // or a keyframe, jumps an era with no advance to load it ahead).
+            if art.as_deref().is_some_and(|art| art.has_era(era)) {
+                link.era = era;
+            }
         }
         let Some(link) = map.entities.get(&entity.id).copied() else {
             let def = match entity.entity_type {
@@ -1141,7 +1146,13 @@ fn spawn_visual(
         bar_height,
         silhouette,
         owner: entity.owner,
-        era,
+        // Drawn before its era's looks were loaded: an era of none, so it is
+        // drawn again once they are, if they look any different.
+        era: if art.is_some_and(|art| art.has_era(era)) {
+            era
+        } else {
+            0
+        },
         stand_in: entity.owner.is_some_and(|owner| !owner.is_neutral())
             && art.is_some_and(|art| !art.loaded_cultures().contains(&culture)),
         fades: matches!(

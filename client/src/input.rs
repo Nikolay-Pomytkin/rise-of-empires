@@ -595,7 +595,7 @@ fn caravans_selected(session: &SimSession, selection: &SelectionState) -> Vec<En
 }
 
 /// Whether `id` is a finished building caravans trade at (a market or a
-/// town center).
+/// town center; a captured one once it has assimilated).
 fn finished_trade_post(session: &SimSession, id: EntityId) -> bool {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return false;
@@ -606,7 +606,9 @@ fn finished_trade_post(session: &SimSession, id: EntityId) -> bool {
         .find(|e| e.id == id)
         .is_some_and(|e| match e.entity_type {
             EntityType::Building(kind) => {
-                e.construction.is_none() && info.building_def(kind).is_some_and(|d| d.trade_post)
+                e.construction.is_none()
+                    && e.assimilating.is_none()
+                    && info.building_def(kind).is_some_and(|d| d.trade_post)
             }
             _ => false,
         })

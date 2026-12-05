@@ -99,6 +99,7 @@ fn hidden_state_digest(
             h.option(trader.away, |h, id| h.u64(id.0));
             h.bool(trader.heading_away);
             h.u32(trader.route_tiles);
+            h.option(trader.paid_at, |h, id| h.u64(id.0));
         });
         h.option(idle, |h, idle| h.u32(idle.0));
         h.option(explorer, |h, explorer| {

@@ -3,7 +3,7 @@
 use super::combat::{entity, order, until, RIVAL};
 use super::economy::{finish_at_nearest_site, me, set_stock, snapshot, step, ME};
 use super::{spawn_finished, spawn_site, spawn_unit_at};
-use crate::components::{Owner, Trader};
+use crate::components::{Assimilating, Owner, Trader};
 use crate::*;
 use shared::*;
 
@@ -161,6 +161,51 @@ fn a_caravan_is_paid_at_each_end_of_its_route_and_counted_in_income() {
 }
 
 #[test]
+fn sending_a_caravan_to_the_post_it_stands_at_pays_nothing() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 40.0);
+    let caravan = caravan_by(&mut runtime, market);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    // Paid on arriving there…
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    // …and sent to it again and again while it stands there: nothing.
+    for _ in 0..20 {
+        order(&mut runtime, ME, trade(&[caravan], far));
+    }
+    assert_eq!(gold(&runtime), 0);
+    // Nor does a step aside (which ends its trading) and sending it again.
+    let [x, _, z] = entity(&runtime, caravan).unwrap().position;
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Move {
+            entities: vec![caravan],
+            target_x: x + 1.0,
+            target_z: z,
+        },
+    );
+    step(&mut runtime, 10);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    step(&mut runtime, 20);
+    assert_eq!(gold(&runtime), 0);
+    // It sets out for the other end instead (a post in the capital), and is
+    // paid there.
+    let state = route(&runtime, caravan).expect("trading");
+    assert_eq!(state.away, far);
+    assert!(!state.heading_away);
+    let home = state.home;
+    until(&mut runtime, 20 * 60, |r| gold(r) > 0);
+    assert_eq!(
+        gold(&runtime),
+        gold_per_trip(tiles_between(&runtime, home, far))
+    );
+    assert!(route(&runtime, caravan).unwrap().heading_away);
+}
+
+#[test]
 fn a_longer_route_pays_more_a_trip() {
     let (near_pay, near_tiles) = first_pay(26.0);
     let (far_pay, far_tiles) = first_pay(55.0);
@@ -239,6 +284,29 @@ fn with_one_city_a_new_caravan_waits_at_its_market_until_there_is_another() {
     let other = city(&mut runtime, &layout, 35.0);
     until(&mut runtime, 5, |r| route(r, caravan).is_some());
     assert_eq!(route(&runtime, caravan).unwrap().away, other);
+}
+
+#[test]
+fn a_captured_city_trades_once_it_has_assimilated() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let taken = city(&mut runtime, &layout, 40.0);
+    // Just captured: settling in.
+    let world = runtime.world_mut();
+    let entity = world.resource::<SimWorld>().get_bevy_entity(taken).unwrap();
+    world.entity_mut(entity).insert(Assimilating {
+        ticks_left: 10_000,
+        from: RIVAL,
+    });
+    let caravan = train_caravan(&mut runtime, market);
+    step(&mut runtime, 20);
+    assert_eq!(route(&runtime, caravan), None, "no route to it yet");
+    order(&mut runtime, ME, trade(&[caravan], taken));
+    assert_eq!(route(&runtime, caravan), None, "nor sent there");
+    // Settled: the waiting caravan sets out for it.
+    let world = runtime.world_mut();
+    world.entity_mut(entity).remove::<Assimilating>();
+    until(&mut runtime, 5, |r| route(r, caravan).is_some());
+    assert_eq!(route(&runtime, caravan).unwrap().away, taken);
 }
 
 #[test]
