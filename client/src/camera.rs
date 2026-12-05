@@ -164,7 +164,7 @@ fn camera_pan(
 }
 
 /// Handle mouse scroll zoom
-fn camera_zoom(
+pub fn camera_zoom(
     mut scroll_events: MessageReader<MouseWheel>,
     settings: Res<CameraSettings>,
     mut camera: Query<(&mut Projection, &mut CameraState), With<MainCamera>>,

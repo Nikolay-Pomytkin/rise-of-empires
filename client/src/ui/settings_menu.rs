@@ -5,7 +5,7 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{vec2, Color32};
 
 use super::theme::{self, palette};
-use crate::settings::{HealthBars, Settings, SettingsMenu};
+use crate::settings::{HealthBars, RenderScale, Settings, SettingsMenu};
 
 const WIDTH: f32 = 460.0;
 const LABEL_WIDTH: f32 = 170.0;
@@ -80,6 +80,15 @@ pub fn ui_settings_menu(
                         }
                     });
                 }
+                // The same on an ordinary display; on a denser one, fewer
+                // pixels for the map and a faster frame.
+                row(ui, "Map resolution", |ui| {
+                    for scale in RenderScale::ALL {
+                        if choice(ui, scale.label(), edited.render_scale == scale) {
+                            edited.render_scale = scale;
+                        }
+                    }
+                });
                 row(ui, "Tips at match start", |ui| {
                     on_off(ui, &mut edited.show_tips)
                 });
