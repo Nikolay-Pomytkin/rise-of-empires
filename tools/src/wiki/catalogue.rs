@@ -41,7 +41,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Citizen => {
             "Builds and repairs, and works farms, lumber camps and mines. Strikes back with its tools when hit."
         }
-        UnitType::Infantry => "Foot soldiers with spears, then pikes and bayonets. The answer to horsemen, and the best at bringing down buildings.",
+        UnitType::Infantry => "Foot soldiers with spears, then pikes and bayonets. The answer to horsemen, and of all soldiers the hardest on buildings.",
         UnitType::FishingBoat => "Nets food and gold at a fish site, and stays there.",
         UnitType::Warship => "A warship. Shoots whatever comes within reach of the water.",
         UnitType::Scholar => "Goes into a university and stays there, producing knowledge.",
@@ -144,7 +144,7 @@ fn units_index(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
 
-    body.push_str("<h2 id=\"counters\">Counters</h2>\n<p>Blows each unit (row) needs to bring down each other unit (column), Gold cells are where the attacker has a bonus.</p>\n");
+    body.push_str("<h2 id=\"counters\">Counters</h2>\n<p>Blows each unit (row) needs to bring down each other unit (column). Gold cells are where the attacker has a bonus.</p>\n");
     body.push_str(&counter_chart(data));
     Page {
         body,
@@ -409,12 +409,15 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     if def.fights() {
         let _ = writeln!(
             body,
-            "<h3 id=\"buildings\">Against buildings</h3>\n<p>{}% of its attack, less the building's armour.</p>",
+            "<h3 id=\"buildings\">Against buildings</h3>\n<p>{}% of its attack, less the building's armour. A finished wonder can't be attacked.</p>",
             def.vs_buildings
         );
         body.push_str("<div class=\"table-wrap\"><table class=\"stats compact\">\n<thead><tr><th>Building</th><th>Per blow</th><th>Blows to bring down</th></tr></thead>\n<tbody>\n");
         for building in BuildingType::ALL {
             let target = data.building(building);
+            if target.is_wonder() {
+                continue;
+            }
             let dealt = def.damage_to_building(target.armor, 0);
             let _ = writeln!(
                 body,

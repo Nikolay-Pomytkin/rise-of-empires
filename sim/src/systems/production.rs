@@ -155,32 +155,45 @@ pub fn production_system(
             .map_or(1, |def| def.population);
         *committed.entry(*player).or_default() += population;
     }
-    let mut levied: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = levies
+    // Every levy counts down; those due are then seen in building-id order,
+    // so which of a player's levies gets the last room under the cap never
+    // depends on query order.
+    let mut due: Vec<_> = levies
         .iter_mut()
         .filter_map(|(sim_entity, owner, pos, building, mut levy)| {
             levy.ticks_left = levy.ticks_left.saturating_sub(1);
-            if levy.ticks_left > 0 {
-                return None;
-            }
-            let player = owner.player_id;
-            let population = game_data.unit_defs.for_type(levy.unit)?.population;
-            let state = sim_world.get_player(player)?;
-            let committed = committed.entry(player).or_default();
-            if state.population + *committed + population > state.population_cap {
-                return None;
-            }
-            let front = SpawnPoint::in_front(building.footprint);
-            let (x, z) = map.0.nearest_land(
-                pos.x + front.offset_x,
-                pos.z + front.offset_z,
-                SPAWN_SEARCH_RINGS,
-            )?;
-            *committed += population;
-            levy.ticks_left = levy.every;
-            Some((sim_entity.id, player, levy.unit, x, z))
+            (levy.ticks_left == 0).then_some((sim_entity.id, owner.player_id, pos, building, levy))
         })
         .collect();
-    levied.sort_by_key(|(building, ..)| *building);
+    due.sort_by_key(|(building, ..)| *building);
+    let mut levied: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = Vec::new();
+    for (id, player, pos, building, mut levy) in due {
+        let Some(population) = game_data
+            .unit_defs
+            .for_type(levy.unit)
+            .map(|def| def.population)
+        else {
+            continue;
+        };
+        let Some(state) = sim_world.get_player(player) else {
+            continue;
+        };
+        let committed = committed.entry(player).or_default();
+        if state.population + *committed + population > state.population_cap {
+            continue;
+        }
+        let front = SpawnPoint::in_front(building.footprint);
+        let Some((x, z)) = map.0.nearest_land(
+            pos.x + front.offset_x,
+            pos.z + front.offset_z,
+            SPAWN_SEARCH_RINGS,
+        ) else {
+            continue;
+        };
+        *committed += population;
+        levy.ticks_left = levy.every;
+        levied.push((id, player, levy.unit, x, z));
+    }
     spawns.extend(
         levied
             .into_iter()
