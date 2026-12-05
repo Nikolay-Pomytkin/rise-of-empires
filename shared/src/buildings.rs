@@ -88,6 +88,11 @@ pub struct BuildingDef {
     /// gold at each end (see [`crate::trade`]).
     #[serde(default)]
     pub trade_post: bool,
+    /// While it stands finished, its city's town center shoots with this (a
+    /// temple), its range raised by its owner's religion research
+    /// ([`Effect::CityDefenceBonus`]), which also pushes its border further.
+    #[serde(default)]
+    pub arms_city: Option<BuildingAttack>,
 }
 
 /// A building that shoots: volleys of arrows at the nearest enemy unit in

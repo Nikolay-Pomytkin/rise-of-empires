@@ -33,6 +33,12 @@
 //   BorderBonus: borders reach `tiles` further.
 //   StorageBonus: `amount` more of each resource can be stored.
 //   ResearchDiscount: research costs and takes `percent` less (at most 75%).
+//   CityDefenceBonus: religion, at a temple. Every temple pushes its border
+//     `border` tiles further and its town center shoots `range` tiles
+//     further; every town center has `hp_percent` more hit points.
+//   Taxation: gold every minute for the land inside the player's borders,
+//     `percent` of a gold for every 30 land tiles (shared::TAX_TILES).
+// Levels add up: a line's second level adds its numbers to the first's.
 
 TechTree(
     eras: [
@@ -1104,6 +1110,106 @@ TechTree(
             required_age: Some("modern_age"),
             researched_at: Dockyard,
             line: Some("galley"),
+        ),
+        // The temple's lines: religion (its city's defence) and taxation
+        // (gold from land). Levels add to the ones before.
+        (
+            id: "religion_1",
+            name: "Priesthood",
+            description: "Religion I: temples push borders 1 tile further, the town centers they arm shoot 1 tile further, and town centers have 25% more hit points",
+            cost: (food: 150, wood: 100, knowledge: 40),
+            research_time_ticks: 400,
+            effects: [
+                CityDefenceBonus(border: 1, range: 1, hp_percent: 25),
+            ],
+            requires: [],
+            required_age: Some("classical_age"),
+            researched_at: Temple,
+            line: Some("religion"),
+        ),
+        (
+            id: "religion_2",
+            name: "Holy Orders",
+            description: "Religion II: temples push borders 1 tile further again, the town centers they arm shoot 1 tile further again, and town centers have 25% more hit points again",
+            cost: (food: 300, wood: 200, gold: 150, knowledge: 100),
+            research_time_ticks: 550,
+            effects: [
+                CityDefenceBonus(border: 1, range: 1, hp_percent: 25),
+            ],
+            requires: ["religion_1"],
+            required_age: Some("gunpowder_age"),
+            researched_at: Temple,
+            line: Some("religion"),
+        ),
+        (
+            id: "religion_3",
+            name: "Great Cathedrals",
+            description: "Religion III: temples push borders 2 tiles further again, the town centers they arm shoot 1 tile further again, and town centers have 50% more hit points again",
+            cost: (food: 600, wood: 400, gold: 300, knowledge: 250),
+            research_time_ticks: 700,
+            effects: [
+                CityDefenceBonus(border: 2, range: 1, hp_percent: 50),
+            ],
+            requires: ["religion_2"],
+            required_age: Some("industrial_age"),
+            researched_at: Temple,
+            line: Some("religion"),
+        ),
+        (
+            id: "taxation_1",
+            name: "Tithes",
+            description: "Taxation I: a gold a minute for every 60 tiles of land inside your borders",
+            cost: (food: 120, wood: 120),
+            research_time_ticks: 300,
+            effects: [
+                Taxation(percent: 50),
+            ],
+            requires: [],
+            required_age: Some("classical_age"),
+            researched_at: Temple,
+            line: Some("taxation"),
+        ),
+        (
+            id: "taxation_2",
+            name: "Land Tax",
+            description: "Taxation II: a gold a minute for every 30 tiles of land inside your borders",
+            cost: (food: 240, wood: 200, knowledge: 60),
+            research_time_ticks: 450,
+            effects: [
+                Taxation(percent: 50),
+            ],
+            requires: ["taxation_1"],
+            required_age: Some("medieval_age"),
+            researched_at: Temple,
+            line: Some("taxation"),
+        ),
+        (
+            id: "taxation_3",
+            name: "Excise",
+            description: "Taxation III: a gold a minute for every 20 tiles of land inside your borders",
+            cost: (food: 400, wood: 300, gold: 150, knowledge: 150),
+            research_time_ticks: 600,
+            effects: [
+                Taxation(percent: 50),
+            ],
+            requires: ["taxation_2"],
+            required_age: Some("enlightenment_age"),
+            researched_at: Temple,
+            line: Some("taxation"),
+        ),
+        (
+            id: "taxation_4",
+            name: "Income Tax",
+            description: "Taxation IV: a gold a minute for every 15 tiles of land inside your borders",
+            cost: (food: 700, wood: 500, gold: 300, knowledge: 300),
+            research_time_ticks: 750,
+            effects: [
+                Taxation(percent: 50),
+            ],
+            requires: ["taxation_3"],
+            required_age: Some("modern_age"),
+            researched_at: Temple,
+            line: Some("taxation"),
         ),
     ],
 )

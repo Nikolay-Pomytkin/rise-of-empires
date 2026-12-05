@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{EntityId, EntityType, UnitType};
+use shared::{BuildingType, EntityId, EntityType, UnitType};
 
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
@@ -231,7 +231,8 @@ pub fn loose_arrows(
                 None,
             ),
             EntityType::Building(kind) => match info.building_def(kind) {
-                Some(def) if def.attack.is_some() => (
+                // A town center shoots while a temple arms it.
+                Some(def) if def.attack.is_some() || kind == BuildingType::TownCenter => (
                     Missile::of_building(info.era_of(shooter.owner)),
                     WALL_HEIGHT,
                     Some(def.footprint as f32 / 2.0),

@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus, UnitType,
-    VictoryCondition, TERRITORY_WIN_PERMILLE,
+    BuildingAttack, BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus,
+    UnitType, VictoryCondition, TERRITORY_WIN_PERMILLE,
 };
 
 use crate::components::*;
@@ -296,6 +296,23 @@ type Towers<'w, 's> = Query<
     (Without<UnderConstruction>, Without<Assimilating>),
 >;
 
+/// Finished, settled buildings that arm their city (temples).
+type Temples<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static SimEntity,
+        &'static Owner,
+        &'static SimPosition,
+        &'static Building,
+    ),
+    (
+        With<ArmsCity>,
+        Without<UnderConstruction>,
+        Without<Assimilating>,
+    ),
+>;
+
 type Targets<'w, 's> = Query<
     'w,
     's,
@@ -324,6 +341,7 @@ pub fn combat_system(
     mut fighters: Fighters,
     mut health: Query<&mut Health>,
     (mut towers, garrisons): (Towers, Query<&Inside, With<Unit>>),
+    (territory, temples): (Res<TerritoryMap>, Temples),
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<LandRegions>>,
 ) {
@@ -603,9 +621,12 @@ pub fn combat_system(
         }
     }
 
-    // Then the towers loose their volleys, in id order.
+    // Then the towers loose their volleys, in id order: town centers armed
+    // by a temple among them.
+    let armed = armed_town_centers(&game_data, &modifiers, &territory, &temples);
     tower_volleys(
         &game_data,
+        &armed,
         &modifiers,
         &field,
         &mut towers,
@@ -650,6 +671,7 @@ fn from_walls(at: (f32, f32), half: f32, mark: &Mark) -> f32 {
 /// on it.
 fn tower_volleys(
     game_data: &GameData,
+    armed: &BTreeMap<EntityId, BuildingAttack>,
     modifiers: &PlayerModifiers,
     field: &Field,
     towers: &mut Towers,
@@ -677,6 +699,7 @@ fn tower_volleys(
             .building_defs
             .for_type(building.building_type)
             .and_then(|def| def.attack)
+            .or_else(|| armed.get(&id).copied())
         else {
             continue;
         };
@@ -716,6 +739,36 @@ fn tower_volleys(
         tower.cooldown = attack.cooldown_ticks;
         tower.strikes = tower.strikes.wrapping_add(arrows);
     }
+}
+
+/// The town centers that shoot, each with the attack a temple in its city
+/// arms it with (`arms_city`), its range raised by its owner's religion
+/// research. A temple arms the town center of the city it stands in
+/// (`Territory::city_at`); were there two in one city, the older counts.
+pub fn armed_town_centers(
+    game_data: &GameData,
+    modifiers: &PlayerModifiers,
+    territory: &TerritoryMap,
+    temples: &Temples,
+) -> BTreeMap<EntityId, BuildingAttack> {
+    let mut order: Vec<_> = temples.iter().collect();
+    order.sort_by_key(|(sim, ..)| sim.id);
+    let mut armed = BTreeMap::new();
+    for (_, owner, pos, building) in order {
+        let Some(mut attack) = game_data
+            .building_defs
+            .for_type(building.building_type)
+            .and_then(|def| def.arms_city)
+        else {
+            continue;
+        };
+        let Some(city) = territory.0.city_at(owner.player_id, pos.x, pos.z) else {
+            continue;
+        };
+        attack.range += modifiers.get(owner.player_id).city_range_bonus as f32;
+        armed.entry(EntityId(city.id)).or_insert(attack);
+    }
+    armed
 }
 
 /// One blow from a unit of `def` at a target of `kind` with `armor`.

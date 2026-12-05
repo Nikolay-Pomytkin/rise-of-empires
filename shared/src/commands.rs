@@ -118,6 +118,10 @@ pub enum BuildingType {
     /// From the Classical Age, one per city: trains caravans, and is a trade
     /// post they walk between (as is a town center).
     Market,
+    /// From the Classical Age, one per city: pushes its city's border out,
+    /// and while it stands its city's town center shoots. Religion and
+    /// taxation are researched here.
+    Temple,
 }
 
 /// Where a building sends the units it trains.

@@ -84,6 +84,7 @@ ASSETS_CFG = {
     "smelter": ("buildings", 5, 0.0, 1.0),
     "university": ("buildings", 6, 0.0, 1.5),
     "market": ("buildings", 6, 0.0, 1.5),
+    "temple": ("buildings", 6, 0.0, 1.5),
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -156,6 +157,7 @@ for _culture in CULTURES:
         "smelter",
         "university",
         "market",
+        "temple",
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 # Farms through the season: every stage of a culture's farm like the farm.
