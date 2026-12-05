@@ -26,6 +26,9 @@ pub struct PauseMenuState {
 pub fn ui_pause_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<GameState>>,
+    // Only the desktop build quits: in the browser it would leave a dead
+    // tab, and "Main Menu" is the way out of a match.
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut, unused_variables))]
     mut exit: MessageWriter<AppExit>,
     mut save_events: MessageWriter<SaveGameEvent>,
     mut menu_state: ResMut<PauseMenuState>,
@@ -111,6 +114,7 @@ pub fn ui_pause_menu(
                         next_state.set(GameState::MainMenu);
                     }
 
+                    #[cfg(not(target_arch = "wasm32"))]
                     if theme::atlas_button(ui, "Exit Game", BUTTON_SIZE, true).clicked() {
                         exit.write(AppExit::Success);
                     }
