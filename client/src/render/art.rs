@@ -875,7 +875,12 @@ impl ArtAssets {
         }
         for name in portraits {
             if !self.portraits.contains_key(&name) {
-                let layers = load_layers(asset_server, &catalog.era_portraits[&name], false, false);
+                let layers = load_layers(
+                    asset_server,
+                    &catalog.era_portraits[&name],
+                    false,
+                    Kept::All,
+                );
                 self.portraits.insert(name, layers);
             }
         }
@@ -1521,7 +1526,12 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         .portraits
         .iter()
         .filter(|(name, _)| era_of_name(name, &era_keys).is_none())
-        .map(|(name, path)| (name.clone(), load_layers(&asset_server, path, false, false)))
+        .map(|(name, path)| {
+            (
+                name.clone(),
+                load_layers(&asset_server, path, false, Kept::All),
+            )
+        })
         .collect();
     let catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
     let sprites: HashMap<String, ArtSprite> = catalog
@@ -1892,37 +1902,47 @@ pub struct KnownThings {
     things: Vec<(EntityType, Option<PlayerId>, Culture)>,
 }
 
-/// An image's layers (`{layer}` in `path`). Unit sheets are only ever
-/// drawn, never read on the CPU (units are picked by box, not by pixel), so
-/// once on the GPU their copies in main memory are dropped (`drawn_only`):
-/// there are dozens of them, megabytes each.
-fn load_layers(
-    asset_server: &AssetServer,
-    path: &str,
-    silhouette: bool,
-    drawn_only: bool,
-) -> Layered {
+/// Which of an image's layers keep a copy in main memory once they are on
+/// the GPU. A copy is megabytes, and only what is read on the CPU needs
+/// one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// Every layer (portraits: the debug readout takes their size from the
+    /// image).
+    All,
+    /// The base layer only: a building's or a tree's, which
+    /// `overlays::opaque_at` reads to tell where it hides a citizen. Its
+    /// team layer is only ever drawn.
+    Base,
+    /// None: unit sheets are only ever drawn (units are picked by box, not
+    /// by pixel), and there are dozens of them.
+    None,
+}
+
+/// An image's layers (`{layer}` in `path`), each with a copy in main memory
+/// or without one, by `kept`.
+fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: Kept) -> Layered {
     let (base, team, outline) = layer_paths(path, silhouette);
-    let load = |path: String| -> Handle<Image> {
-        if drawn_only {
+    let load = |path: String, keep: bool| -> Handle<Image> {
+        if keep {
+            asset_server.load(path)
+        } else {
             asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
                 settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
             })
-        } else {
-            asset_server.load(path)
         }
     };
     Layered {
-        base: load(base),
-        team: team.map(load),
-        silhouette: outline.map(load),
+        base: load(base, kept != Kept::None),
+        team: team.map(|path| load(path, kept == Kept::All)),
+        silhouette: outline.map(|path| load(path, kept == Kept::All)),
     }
 }
 
 fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
     let density = def.density.unwrap_or(density);
     ArtSprite {
-        layers: load_layers(asset_server, &def.path, false, false),
+        layers: load_layers(asset_server, &def.path, false, Kept::Base),
         size: Vec2::new(def.size.0 as f32, def.size.1 as f32) / density,
         anchor: anchor(def.size, def.anchor),
         footprint: def.footprint / density,
@@ -1951,7 +1971,7 @@ fn citizen_art(
             );
             let path = c.sheet.replace("{anim}", anim.key());
             let sheet = SheetAnim {
-                layers: load_layers(asset_server, &path, c.silhouette, true),
+                layers: load_layers(asset_server, &path, c.silhouette, Kept::None),
                 layout: layouts.add(layout),
                 frames: def.frames as usize,
                 fps: def.fps,
