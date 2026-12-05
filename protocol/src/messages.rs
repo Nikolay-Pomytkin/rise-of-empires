@@ -220,6 +220,9 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::ReachAge {
             age: shared::AgeId::new("industrial_age"),
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Delete {
+            entities: vec![EntityId(2), EntityId(u64::MAX)],
+        }));
         roundtrip_client(ClientMessage::Chat {
             text: "gg, wp — ça va? 你好".to_string(),
         });

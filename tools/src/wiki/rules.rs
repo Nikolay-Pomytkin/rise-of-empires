@@ -819,6 +819,10 @@ fn controls(data: &Data) -> Page {
         ),
         ("<kbd>S</kbd>", "Stop"),
         ("<kbd>E</kbd>", "Explore (scouts)"),
+        (
+            "<kbd>Delete</kbd>",
+            "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
+        ),
         ("<kbd>Esc</kbd>", "Cancel, or pause"),
     ]));
 

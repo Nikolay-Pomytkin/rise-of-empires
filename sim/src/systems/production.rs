@@ -360,6 +360,69 @@ pub(crate) fn spawn_building(
     sim_id
 }
 
+/// The components for what a unit of `def` does: fish, explore, trade,
+/// fight, work as a citizen.
+fn insert_role(entity_commands: &mut EntityCommands, def: &UnitDef) {
+    if def.fishing.is_some() {
+        entity_commands.insert(Fisher::default());
+    }
+    if def.explores {
+        entity_commands.insert(Explorer::default());
+    }
+    if def.attrition_immune {
+        entity_commands.insert(AttritionImmune);
+    }
+    if def.trades {
+        entity_commands.insert(Trader::default());
+    }
+    if def.fights() {
+        entity_commands.insert(Combatant::default());
+    }
+    if def.unit_type == UnitType::Citizen {
+        entity_commands.insert((Citizen, CitizenTask::idle(), IdleTicks::default()));
+    }
+}
+
+/// Make a unit of `player`'s, now a `was`, into a unit of `def` (a scholar
+/// let out of its university becomes a citizen), keeping its id, place and
+/// owner. It takes the new type's numbers, its hit points keeping their
+/// share of the new most, and starts idle: whatever it was doing as the old
+/// type is dropped. Its population counts as the new type's.
+pub(crate) fn become_unit(
+    commands: &mut Commands,
+    sim_world: &mut SimWorld,
+    game_data: &GameData,
+    (entity, player): (Entity, PlayerId),
+    (was, health): (&Unit, &Health),
+    def: &UnitDef,
+) {
+    let mut health = health.clone();
+    if health.current > 0 && health.max > 0 {
+        let share = u64::from(health.current) * u64::from(def.hp) / u64::from(health.max);
+        health.current = (share as u32).clamp(1, def.hp);
+    }
+    health.max = def.hp;
+    let mut entity_commands = commands.entity(entity);
+    entity_commands
+        .remove::<(Fisher, Explorer, AttritionImmune, Trader, Combatant)>()
+        .remove::<(Citizen, CitizenTask, IdleTicks, CombatStats)>()
+        .remove::<(MoveTarget, Path, Repath, Garrisoning)>()
+        .insert((
+            Unit::from_def(def),
+            health,
+            CombatStats::from_def(def),
+            Velocity::zero(),
+        ));
+    insert_role(&mut entity_commands, def);
+    let before = game_data
+        .unit_defs
+        .for_tier(was.unit_type, was.tier)
+        .map_or(1, |old| old.population);
+    if let Some(state) = sim_world.get_player_mut(player) {
+        state.population = state.population.saturating_sub(before) + def.population;
+    }
+}
+
 /// Spawn a unit from its data definition and count it against the owner's population.
 pub(crate) fn spawn_unit(
     commands: &mut Commands,
@@ -383,25 +446,7 @@ pub(crate) fn spawn_unit(
         Velocity::zero(),
         Mobility(def.domain),
     ));
-    if def.fishing.is_some() {
-        entity_commands.insert(Fisher::default());
-    }
-    if def.explores {
-        entity_commands.insert(Explorer::default());
-    }
-    if def.attrition_immune {
-        entity_commands.insert(AttritionImmune);
-    }
-    if def.trades {
-        entity_commands.insert(Trader::default());
-    }
-
-    if def.fights() {
-        entity_commands.insert(Combatant::default());
-    }
-    if def.unit_type == UnitType::Citizen {
-        entity_commands.insert((Citizen, CitizenTask::idle(), IdleTicks::default()));
-    }
+    insert_role(&mut entity_commands, def);
 
     let bevy_entity = entity_commands.id();
     sim_world.register_entity(sim_id, bevy_entity);

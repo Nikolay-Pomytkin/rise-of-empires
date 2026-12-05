@@ -889,6 +889,56 @@ fn queue_citizen(runtime: &mut SimRuntime, tick: u64, sequence: u64, building: E
     )]);
 }
 
+#[test]
+fn deleting_units_makes_room_under_the_population_limit() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let queued = |runtime: &SimRuntime| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .find(|e| e.id == layout.town_center)
+            .and_then(|e| e.production_queue.as_ref())
+            .map_or(0, |q| q.items.len())
+    };
+    let alive =
+        |runtime: &SimRuntime, id: EntityId| snapshot(runtime).entities.iter().any(|e| e.id == id);
+    // At the limit: no more citizens.
+    let population = me(&runtime).population;
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .population_cap = population;
+    let tick = runtime.current_tick();
+    queue_citizen(&mut runtime, tick + 1, 0, layout.town_center);
+    step(&mut runtime, 2);
+    assert_eq!(queued(&runtime), 0);
+
+    // Two citizens deleted (one named twice), and a rival's left alone.
+    let (x, z) = layout.start;
+    let rival = spawn_citizen(&mut runtime, PlayerId::PLAYER_2, (x + 3.0, z + 3.0));
+    let (a, b) = (layout.citizens[0], layout.citizens[1]);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        1,
+        GameCommand::Delete {
+            entities: vec![a, b, a, rival],
+        },
+    )]);
+    step(&mut runtime, 2);
+    assert!(!alive(&runtime, a) && !alive(&runtime, b));
+    assert!(alive(&runtime, rival));
+    assert!(layout.citizens[2..].iter().all(|&c| alive(&runtime, c)));
+    assert_eq!(me(&runtime).population, population - 2);
+
+    // Room for one again.
+    let tick = runtime.current_tick();
+    queue_citizen(&mut runtime, tick + 1, 2, layout.town_center);
+    step(&mut runtime, 2);
+    assert_eq!(queued(&runtime), 1);
+}
+
 fn new_citizens<'a>(runtime: &'a SimRuntime, layout: &SkirmishLayout) -> Vec<&'a EntitySnapshot> {
     snapshot(runtime)
         .entities

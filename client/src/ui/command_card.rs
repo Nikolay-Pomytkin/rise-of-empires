@@ -504,14 +504,27 @@ pub fn ui_command_card(
                                 ))
                             })
                             .collect();
-                        match icon_grid_clicks(ui, tiles.iter().map(|(_, t)| t), train_width) {
+                        // Those who work inside may be let out: they come out
+                        // as citizens.
+                        let let_out = inside
+                            .filter(|(workers, ..)| *workers != UnitType::Citizen)
+                            .map(|(workers, now, _)| let_out_tile(&session, workers, now));
+                        let shown = tiles.iter().map(|(_, t)| t).chain(let_out.iter());
+                        match icon_grid_clicks(ui, shown, train_width) {
+                            Some(TileClick::Primary(index)) if index == tiles.len() => {
+                                if let_out.as_ref().is_some_and(|tile| tile.enabled) {
+                                    order = Some(GameCommand::Ungarrison {
+                                        building: *building,
+                                    });
+                                }
+                            }
                             Some(TileClick::Primary(index)) => {
                                 order = Some(GameCommand::QueueUnit {
                                     building: *building,
                                     unit_type: tiles[index].0,
                                 });
                             }
-                            Some(TileClick::Secondary(index)) => {
+                            Some(TileClick::Secondary(index)) if index < tiles.len() => {
                                 // Cancel the most recently queued one of this unit.
                                 let unit = tiles[index].0;
                                 if let Some(queue_index) = queue
@@ -525,7 +538,7 @@ pub fn ui_command_card(
                                     });
                                 }
                             }
-                            None => {}
+                            _ => {}
                         }
                         // Keyboard shortcuts, unless a text field has the keyboard.
                         // (Orders are dropped while paused; see below.)
@@ -963,6 +976,30 @@ fn choose_card(
     Card::Note {
         title: def.name.clone(),
         lines,
+    }
+}
+
+/// The tile that lets the units working inside a building out (a
+/// university's scholars), `now` of them, as citizens.
+fn let_out_tile(session: &SimSession, workers: UnitType, now: u32) -> Tile {
+    let who = session
+        .info
+        .as_ref()
+        .and_then(|info| info.unit_def(workers))
+        .map_or_else(|| "worker".to_owned(), |def| def.name.to_lowercase());
+    Tile {
+        title: "Let out".to_owned(),
+        subtitle: format!("{now} inside"),
+        tooltip: if now > 0 {
+            format!(
+                "Let every {who} out. They come out as citizens, who build, gather and fight \
+                 back like any other, and bring in no more knowledge."
+            )
+        } else {
+            format!("No {who}s are inside.")
+        },
+        enabled: now > 0,
+        ..Default::default()
     }
 }
 

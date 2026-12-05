@@ -308,6 +308,87 @@ fn scholars_work_inside_their_university_for_knowledge() {
 }
 
 #[test]
+fn scholars_let_out_of_their_university_become_citizens() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, university) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::University);
+    for i in 0..2 {
+        queue(&mut runtime, 10 + i, university, UnitType::Scholar);
+    }
+    step(&mut runtime, 2 * 80 + 5);
+    let scholars: Vec<EntityId> = units_of(&runtime, UnitType::Scholar)
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(scholars.len(), 2);
+    assert_eq!(me(&runtime).income.knowledge, 2 * 12);
+    let population = me(&runtime).population;
+
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Ungarrison {
+            building: university,
+        },
+    );
+    // The same people, now citizens, standing round its walls.
+    assert!(units_of(&runtime, UnitType::Scholar).is_empty());
+    let citizen = runtime.unit_def(UnitType::Citizen).unwrap().clone();
+    let [ux, _, uz] = entity(&runtime, university).position;
+    let half = runtime
+        .building_def(BuildingType::University)
+        .unwrap()
+        .footprint as f32
+        / 2.0;
+    for &id in &scholars {
+        let one = entity(&runtime, id);
+        assert_eq!(one.entity_type, EntityType::Unit(UnitType::Citizen));
+        assert_eq!(one.inside, None);
+        assert_eq!(one.health, Some((citizen.hp, citizen.hp)));
+        assert!(one.citizen.is_some());
+        let [x, _, z] = one.position;
+        assert!((x - ux).abs().max((z - uz).abs()) > half, "{x}, {z}");
+    }
+    assert_eq!(me(&runtime).population, population);
+    assert_eq!(
+        entity(&runtime, university)
+            .workplace
+            .as_ref()
+            .map(|w| w.workers),
+        Some(0)
+    );
+    step(&mut runtime, 20);
+    assert_eq!(me(&runtime).income.knowledge, 0);
+
+    // They work like any other citizen.
+    let (_, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Work {
+            entities: scholars.clone(),
+            building: farm,
+        },
+    );
+    for &id in &scholars {
+        let task = entity(&runtime, id).citizen.as_ref().unwrap();
+        assert_eq!(task.building, Some(farm));
+    }
+
+    // A rival can't empty someone else's university, and nobody empties a
+    // building with nobody inside.
+    queue(&mut runtime, 40, university, UnitType::Scholar);
+    step(&mut runtime, 85);
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::Ungarrison {
+            building: university,
+        },
+    );
+    assert_eq!(units_of(&runtime, UnitType::Scholar).len(), 1);
+}
+
+#[test]
 fn later_research_costs_knowledge() {
     let tree = GameData::embedded().tech_tree;
     let price = |id: &str| tree.research_price(id, 0).unwrap().0;

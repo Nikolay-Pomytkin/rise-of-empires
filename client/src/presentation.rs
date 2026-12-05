@@ -137,6 +137,9 @@ struct VisualLink {
     /// building whose owner reaches an era with a look of its own is drawn
     /// again.
     era: u8,
+    /// What it was drawn as: a unit that becomes another (a scholar let out
+    /// of its university is a citizen) is drawn again.
+    kind: EntityType,
 }
 
 /// The era a unit or building of `entity`'s owner is drawn in: a unit by
@@ -440,7 +443,8 @@ pub fn sync_presentation(
         };
 
         // A building that changed hands is drawn again in its new owner's
-        // colours and culture, anything drawn before its owner's culture
+        // colours and culture, a unit that became another as what it is
+        // now, anything drawn before its owner's culture
         // was loaded is drawn again once it is, and a building whose owner
         // reached an era with a look of its own in another.
         let era = era_of(session.info.as_ref(), entity);
@@ -459,6 +463,7 @@ pub fn sync_presentation(
         };
         let redraw = |link: &VisualLink| {
             link.owner != entity.owner
+                || link.kind != entity.entity_type
                 || (link.stand_in
                     && art.as_deref().is_some_and(|art| {
                         art.loaded_cultures().contains(&cultures.of(entity.owner))
@@ -1146,6 +1151,7 @@ fn spawn_visual(
         bar_height,
         silhouette,
         owner: entity.owner,
+        kind: entity.entity_type,
         // Drawn before its era's looks were loaded: an era of none, so it is
         // drawn again once they are, if they look any different.
         era: if art.is_some_and(|art| art.has_era(era)) {
