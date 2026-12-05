@@ -17,7 +17,7 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
     wiki.add("victory.html", victory());
     wiki.add("maps.html", maps(data));
     wiki.add("opponents.html", opponents());
-    wiki.add("controls.html", controls());
+    wiki.add("controls.html", controls(data));
 }
 
 fn name_of(data: &Data, building: BuildingType) -> String {
@@ -732,7 +732,7 @@ fn opponents() -> Page {
     body.push_str("</tbody></table></div>\n");
     body.push_str("<p>Opponents at one level don't play alike: each has a temperament from the match seed, which sets its pace, army size, workforce split and build order. A patient one attacks a little later.</p>\n");
 
-    body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. The server runs the match; the developer console is off.</p>\n");
+    body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {
         body,
         ..Page::new(
@@ -756,7 +756,21 @@ fn keys(rows: &[(&str, &str)]) -> String {
     html
 }
 
-fn controls() -> Page {
+fn controls(data: &Data) -> Page {
+    // Every building whose units come out (not a university's scholars).
+    let rallies: Vec<String> = BuildingType::ALL
+        .into_iter()
+        .filter(|&building| data.building(building).sends_units_out())
+        .map(|building| data.building(building).name.to_lowercase())
+        .collect();
+    let rally = format!(
+        "Set the rally point of a {}; on the building itself, clear it",
+        match rallies.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => String::new(),
+        }
+    );
     let mut body = String::new();
     body.push_str("<h2 id=\"mouse\">Mouse</h2>\n");
     body.push_str(&keys(&[
@@ -764,7 +778,7 @@ fn controls() -> Page {
         ("Drag", "Box select"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
         ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
-        ("Right click, building selected", "Set the rally point of a town center, barracks or dockyard; on the building itself, clear it"),
+        ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
         ("Screen edge", "Pan"),
         ("Minimap", "Click or drag to move the camera; right click to move the selection"),
@@ -800,7 +814,8 @@ fn controls() -> Page {
         ("<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, arrows", "Pan"),
         ("Idle buttons", "Under the minimap: click for the nearest idle unit, double-click for all of them"),
         ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
-        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>help</code>"),
+        ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
+        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>help</code>"),
     ]));
     body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition.</p>\n");
     Page {

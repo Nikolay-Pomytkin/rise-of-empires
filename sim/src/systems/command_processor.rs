@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, BuildingType, Domain, EntityId, GameCommand, Occupant, OccupantKind, PlayerId,
-    QueueKind, RallyPoint, ResourceType, UnitType,
+    QueueKind, RallyPoint, ResourceBundle, ResourceType, UnitType,
 };
 
 use crate::{
@@ -81,7 +81,7 @@ pub fn process_commands(
     game_data: Res<GameData>,
     map: Res<WorldMap>,
     territory: Res<TerritoryMap>,
-    modifiers: Res<PlayerModifiers>,
+    mut modifiers: ResMut<PlayerModifiers>,
     mut id_gen: ResMut<EntityIdGenerator>,
     mut units: Units,
     mut buildings: Buildings,
@@ -817,6 +817,24 @@ pub fn process_commands(
                 }
             }
 
+            GameCommand::ReachAge { age } => {
+                if !cheats.0 {
+                    bevy_log::warn!(
+                        "ignored an age cheat from player {}: cheats are off in this match",
+                        player.0
+                    );
+                    continue;
+                }
+                reach_age(
+                    &mut sim_world,
+                    &game_data,
+                    &mut modifiers,
+                    &mut buildings,
+                    player,
+                    &age.0,
+                );
+            }
+
             GameCommand::CancelProduction {
                 building,
                 queue_index,
@@ -959,6 +977,73 @@ fn queue_unit(
         }
         return;
     }
+}
+
+/// The age cheat ([`GameCommand::ReachAge`]): take `player` through every
+/// age up to `age`, researching each one's Library technologies on the way,
+/// as if each advance and each technology had just finished. Research queued
+/// for any of it is cancelled and refunded, so it never finishes a second
+/// time. An unknown age, or one before the player's own, changes nothing.
+fn reach_age(
+    sim_world: &mut SimWorld,
+    game_data: &GameData,
+    modifiers: &mut PlayerModifiers,
+    buildings: &mut Buildings,
+    player: PlayerId,
+    age: &str,
+) {
+    let tree = &game_data.tech_tree;
+    let (Some(target), Some(state)) = (tree.get_age(age), sim_world.get_player_mut(player)) else {
+        return;
+    };
+    if !tree.age_reached(age, &state.current_age.0) {
+        return;
+    }
+    let mut ages: Vec<_> = tree
+        .ages
+        .iter()
+        .filter(|a| a.order <= target.order)
+        .collect();
+    ages.sort_by_key(|a| a.order);
+    for step in ages {
+        // Into the age (a no-op for one already reached), then its research,
+        // in file order, which puts each line's levels in order.
+        super::production::complete_research(state, &step.id, game_data, modifiers);
+        for tech in tree
+            .techs
+            .iter()
+            .filter(|tech| tech.researched_at == BuildingType::Library)
+            .filter(|tech| tree.age_of_tech(tech).id == step.id)
+        {
+            super::production::complete_research(state, &tech.id, game_data, modifiers);
+        }
+    }
+
+    // Queued research that is now done: refunded and taken off.
+    let done = |id: &str| {
+        tree.get_age(id).map_or_else(
+            || state.researched_techs.iter().any(|t| t == id),
+            |queued| queued.order <= target.order,
+        )
+    };
+    let mut refund = ResourceBundle::ZERO;
+    for (_, owner, _, _, queue, ..) in buildings.iter_mut() {
+        let Some(mut queue) = queue.filter(|_| owner.player_id == player) else {
+            continue;
+        };
+        let moot =
+            |item: &ProductionItem| matches!(&item.kind, QueueKind::Research(id) if done(id));
+        if !queue.items.iter().any(moot) {
+            continue;
+        }
+        queue.items.retain(|item| {
+            if moot(item) {
+                refund += item.cost;
+            }
+            !moot(item)
+        });
+    }
+    state.add_resources(&refund);
 }
 
 /// Queue a technology, or the next age, at the finished building it is

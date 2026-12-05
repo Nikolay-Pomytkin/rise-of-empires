@@ -8,7 +8,8 @@
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use shared::{GameCommand, ResourceBundle, ResourceType};
+use shared::{AgeId, GameCommand, ResourceBundle, ResourceType};
+use sim::AgeDef;
 
 use super::hud_bar::bar_layout;
 use super::theme::{self, palette};
@@ -64,10 +65,40 @@ impl DevConsole {
 #[derive(Debug, PartialEq, Eq)]
 enum ConsoleCommand {
     Give(ResourceBundle),
+    /// Go to this age (its id), with its Library research and the ages'
+    /// before it.
+    Age(String),
     Help,
 }
 
 const GIVE_USAGE: &str = "give <resource|all> <amount>";
+const AGE_USAGE: &str = "age <number|name>";
+
+/// Every age by number and name, for the help and for a mistyped one:
+/// "Ages: 1 ancient, 2 classical, …".
+fn age_list(ages: &[AgeDef]) -> String {
+    let mut ages: Vec<&AgeDef> = ages.iter().collect();
+    ages.sort_by_key(|age| age.order);
+    let names: Vec<String> = ages
+        .iter()
+        .map(|age| format!("{} {}", age.order, short_name(age)))
+        .collect();
+    format!("Ages: {}", names.join(", "))
+}
+
+/// An age's id without its `_age` ("industrial" for `industrial_age`).
+fn short_name(age: &AgeDef) -> &str {
+    age.id.strip_suffix("_age").unwrap_or(&age.id)
+}
+
+/// The age `words` name: its number, its id, its id without `_age`, or its
+/// name ("industrial age"), in any case.
+fn find_age<'a>(ages: &'a [AgeDef], words: &[&str]) -> Option<&'a AgeDef> {
+    let joined = words.join("_");
+    ages.iter().find(|age| {
+        joined == age.order.to_string() || joined == age.id || joined == short_name(age)
+    })
+}
 
 /// Every resource by name, for the help and for a mistyped one.
 fn resource_list() -> String {
@@ -75,9 +106,9 @@ fn resource_list() -> String {
     format!("Resources: {}", names.join(", "))
 }
 
-/// Read one line typed into the console. The error is what to tell the
-/// player, one log line per line of text.
-fn parse(line: &str) -> Result<ConsoleCommand, String> {
+/// Read one line typed into the console, in a match with `ages`. The error
+/// is what to tell the player, one log line per line of text.
+fn parse(line: &str, ages: &[AgeDef]) -> Result<ConsoleCommand, String> {
     let line = line.to_lowercase();
     let words: Vec<&str> = line.split_whitespace().collect();
     match words.as_slice() {
@@ -101,6 +132,10 @@ fn parse(line: &str) -> Result<ConsoleCommand, String> {
             Ok(ConsoleCommand::Give(bundle))
         }
         ["give", ..] => Err(format!("Usage: {GIVE_USAGE}")),
+        ["age"] => Err(format!("Usage: {AGE_USAGE}\n{}", age_list(ages))),
+        ["age", name @ ..] => find_age(ages, name)
+            .map(|age| ConsoleCommand::Age(age.id.clone()))
+            .ok_or_else(|| format!("'{}' is not an age.\n{}", name.join(" "), age_list(ages))),
         _ => Err(format!(
             "Unknown command '{}'. Type help for the list.",
             words.first().copied().unwrap_or_default()
@@ -137,7 +172,12 @@ fn submit(console: &mut DevConsole, session: &mut SimSession) {
     if console.history.last() != Some(&line) {
         console.history.push(line.clone());
     }
-    match parse(&line) {
+    // The ages of the match, or of the game's own data before one starts.
+    let ages = session.info.as_ref().map_or_else(
+        || sim::GameData::embedded().tech_tree.ages,
+        |info| info.tech_tree().ages.clone(),
+    );
+    match parse(&line, &ages) {
         Ok(ConsoleCommand::Give(resources)) => {
             // An amount of 0 is nothing to send.
             if resources != ResourceBundle::ZERO {
@@ -148,10 +188,41 @@ fn submit(console: &mut DevConsole, session: &mut SimSession) {
                 palette::BONUS,
             );
         }
+        Ok(ConsoleCommand::Age(id)) => {
+            let age = ages
+                .iter()
+                .find(|age| age.id == id)
+                .expect("parsed from these");
+            // The sim ignores an age already passed; say so here.
+            let current = session.current.as_ref().and_then(|snapshot| {
+                let me = snapshot.players.iter().find(|p| p.id == session.player)?;
+                ages.iter().find(|a| a.id == me.current_age.0)
+            });
+            match current {
+                Some(current) if current.order > age.order => console.print(
+                    format!("You are past the {} already.", age.name),
+                    palette::DANGER,
+                ),
+                _ => {
+                    session.enqueue(GameCommand::ReachAge {
+                        age: AgeId::new(&age.id),
+                    });
+                    console.print(
+                        format!(
+                            "Took you to the {}, with its Library research and the ages' before it.",
+                            age.name
+                        ),
+                        palette::BONUS,
+                    );
+                }
+            }
+        }
         Ok(ConsoleCommand::Help) => {
             for text in [
                 format!("{GIVE_USAGE}: add to your stock"),
                 resource_list(),
+                format!("{AGE_USAGE}: go to that age, with all Library research up to it"),
+                age_list(&ages),
                 "help: list the commands".to_owned(),
                 "Up and Down recall commands. ~ or Esc closes.".to_owned(),
             ] {
@@ -306,15 +377,15 @@ mod tests {
     #[test]
     fn give_names_a_resource_or_all_of_them() {
         assert_eq!(
-            parse("give food 500"),
+            parse("give food 500", &[]),
             Ok(ConsoleCommand::Give(ResourceBundle::new(500, 0, 0)))
         );
         assert_eq!(
-            parse("  GIVE  Stone   75 "),
+            parse("  GIVE  Stone   75 ", &[]),
             Ok(ConsoleCommand::Give(ResourceBundle::new(0, 0, 75)))
         );
         assert_eq!(
-            parse("give all 1000"),
+            parse("give all 1000", &[]),
             Ok(ConsoleCommand::Give(ResourceBundle::splat(1000)))
         );
         // Every resource can be given by name.
@@ -322,8 +393,79 @@ mod tests {
             let mut expected = ResourceBundle::ZERO;
             expected.set(resource, 1);
             let line = format!("give {} 1", resource.word());
-            assert_eq!(parse(&line), Ok(ConsoleCommand::Give(expected)));
+            assert_eq!(parse(&line, &[]), Ok(ConsoleCommand::Give(expected)));
         }
+    }
+
+    fn ages() -> Vec<AgeDef> {
+        sim::GameData::embedded().tech_tree.ages
+    }
+
+    #[test]
+    fn age_names_an_age_by_number_or_name() {
+        let ages = ages();
+        let industrial = Ok(ConsoleCommand::Age("industrial_age".to_owned()));
+        for line in [
+            "age 6",
+            "age industrial",
+            "AGE Industrial Age",
+            "age industrial_age",
+        ] {
+            assert_eq!(parse(line, &ages), industrial, "{line}");
+        }
+        assert_eq!(
+            parse("age 1", &ages),
+            Ok(ConsoleCommand::Age("ancient_age".to_owned()))
+        );
+        let list = age_list(&ages);
+        assert_eq!(
+            list,
+            "Ages: 1 ancient, 2 classical, 3 medieval, 4 gunpowder, 5 enlightenment, \
+             6 industrial, 7 modern, 8 information"
+        );
+        for line in ["age", "age 0", "age 9", "age stone", "age industrial era"] {
+            let problem = parse(line, &ages).expect_err(line);
+            assert!(problem.contains(&list), "{line}: {problem}");
+        }
+        assert!(parse("age", &ages).unwrap_err().contains(AGE_USAGE));
+    }
+
+    #[test]
+    fn an_age_reaches_the_sim_and_an_older_one_is_refused_here() {
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &shared::SkirmishSetup::default(),
+        );
+        let mine = |session: &SimSession| {
+            let snapshot = session.runtime.as_ref().unwrap().get_snapshot().unwrap();
+            let me = snapshot.players.iter().find(|p| p.id == session.player);
+            me.unwrap().clone()
+        };
+        let mut console = DevConsole {
+            input: "age medieval".to_owned(),
+            ..Default::default()
+        };
+        submit(&mut console, &mut session);
+        session.runtime.as_mut().unwrap().step();
+        let me = mine(&session);
+        assert_eq!(me.current_age, AgeId::new("medieval_age"));
+        assert!(me.researched_techs.contains(&"science_3".to_owned()));
+        assert_eq!(
+            console.log.last().unwrap().text,
+            "Took you to the Medieval Age, with its Library research and the ages' before it."
+        );
+
+        // Going back is refused before anything is sent.
+        session.current = session.runtime.as_ref().unwrap().get_snapshot().cloned();
+        let sent = session.next_sequence;
+        console.input = "age 2".to_owned();
+        submit(&mut console, &mut session);
+        assert_eq!(session.next_sequence, sent);
+        let last = console.log.last().unwrap();
+        assert_eq!(last.text, "You are past the Classical Age already.");
+        assert_eq!(last.color, palette::DANGER);
     }
 
     #[test]
@@ -346,7 +488,7 @@ mod tests {
             // More than a stock can hold.
             "give food 99999999999",
         ] {
-            let problem = parse(line).expect_err(line);
+            let problem = parse(line, &[]).expect_err(line);
             assert!(problem.contains(GIVE_USAGE), "{line}: {problem}");
         }
         // A name that is no resource gets the list of them.
@@ -356,11 +498,11 @@ mod tests {
             "Resources: food, wood, stone, gold, knowledge, oil"
         );
         for line in ["give silver 500", "give silver 0", "give 500 food"] {
-            let problem = parse(line).expect_err(line);
+            let problem = parse(line, &[]).expect_err(line);
             assert!(problem.contains(&resources), "{line}: {problem}");
         }
-        assert!(parse("silver 500").unwrap_err().contains("'silver'"));
-        assert_eq!(parse("help"), Ok(ConsoleCommand::Help));
+        assert!(parse("silver 500", &[]).unwrap_err().contains("'silver'"));
+        assert_eq!(parse("help", &[]), Ok(ConsoleCommand::Help));
     }
 
     #[test]
