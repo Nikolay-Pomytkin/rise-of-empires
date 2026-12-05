@@ -409,16 +409,49 @@ NO_SHADOW = {"fish", "fishing_boat", "warship"}
 # look every culture shares in that era, one with a culture's suffix
 # (`town_center_asian`) that culture's own. Optional tables:
 # - `TOPS`: {look: height} where it stands taller than the plain one;
-# - `PORTRAIT_FRAMING`: {look: (look-at target, framed size)};
+# - `PORTRAIT_FRAMING`: {look or unit sheet: (look-at target, framed size)};
 # - `UNITS`: {unit sheet: rig class} (`infantry`: the line's look in the era);
 # - `UNIT_BOUNDS`, `UNIT_ANIMS`: {unit sheet: ...} where they differ;
 # - `Citizen`: the rig every culture's citizens wear in the era.
 # Anything an era doesn't have is drawn with the plain art.
 import industrial  # noqa: E402
+import industrial_citizen  # noqa: E402
+import industrial_civic  # noqa: E402
+import industrial_engines  # noqa: E402
+import industrial_military  # noqa: E402
+import industrial_mounted  # noqa: E402
 import industrial_units  # noqa: E402
+import industrial_works  # noqa: E402
+import modern  # noqa: E402
+import modern_citizen  # noqa: E402
+import modern_civic  # noqa: E402
+import modern_military  # noqa: E402
+import modern_navy  # noqa: E402
+import modern_units  # noqa: E402
+import modern_vehicles  # noqa: E402
+import modern_works  # noqa: E402
 
 ERA_MODULES = {
-    "industrial": (industrial, industrial_units),
+    "industrial": (
+        industrial,
+        industrial_civic,
+        industrial_works,
+        industrial_military,
+        industrial_units,
+        industrial_mounted,
+        industrial_engines,
+        industrial_citizen,
+    ),
+    "modern": (
+        modern,
+        modern_civic,
+        modern_works,
+        modern_military,
+        modern_units,
+        modern_vehicles,
+        modern_navy,
+        modern_citizen,
+    ),
 }
 
 
@@ -519,7 +552,9 @@ for _era, _modules in ERA_MODULES.items():
         _, _base_anims, _base_bounds, _scale = UNITS[_base]
         _key = f"{_base}_{_era}"
         UNITS[_key] = (_rig, _anims.get(_base, _base_anims), _bounds.get(_base, _base_bounds), _scale)
-        PORTRAITS[_key] = (_unit_portrait(_base, _rig), *PORTRAITS[_base][1:])
+        _, _target, _size, _elevation, _team = PORTRAITS[_base]
+        _target, _size = _framing.get(_base, (_target, _size))
+        PORTRAITS[_key] = (_unit_portrait(_base, _rig), _target, _size, _elevation, _team)
         if _base in NO_SHADOW:
             NO_SHADOW.add(_key)
         if _base in WATER_PORTRAITS:
