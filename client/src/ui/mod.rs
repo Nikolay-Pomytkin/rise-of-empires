@@ -11,6 +11,7 @@ mod debug_overlay;
 mod empire_select;
 mod empires_panel;
 mod event_log;
+mod fullscreen;
 mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
@@ -180,6 +181,8 @@ impl Plugin for UiPlugin {
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
+            // Leaving full screen in the browser, over every screen.
+            .add_systems(EguiPrimaryContextPass, fullscreen::ui_leave_fullscreen)
             // Developer console (~), over the map.
             .add_systems(
                 EguiPrimaryContextPass,

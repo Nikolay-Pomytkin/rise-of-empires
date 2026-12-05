@@ -32,7 +32,10 @@ pub fn ui_debug_overlay(
     };
 
     egui::Window::new("Debug")
-        .anchor(egui::Align2::RIGHT_TOP, [-10.0, 10.0])
+        .anchor(
+            egui::Align2::RIGHT_TOP,
+            [-10.0 - super::fullscreen::corner_room(), 10.0],
+        )
         .default_open(false)
         .show(ctx, |ui| {
             // With the map and opponent settings, the seed is enough to
