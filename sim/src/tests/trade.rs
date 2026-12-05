@@ -26,8 +26,7 @@ fn trading_runtime() -> (SimRuntime, SkirmishLayout, EntityId) {
 /// margin round it: no water, resource node or building.
 fn clear_spot(runtime: &SimRuntime, (x, z): (f32, f32), size: u32) -> (f32, f32) {
     let reach = size as f32 / 2.0 + 2.0;
-    let things: Vec<(f32, f32)> = snapshot(runtime)
-        .entities
+    let things: Vec<(f32, f32)> = super::everything(runtime)
         .iter()
         .filter(|e| !matches!(e.entity_type, EntityType::Unit(_)))
         .map(|e| (e.position[0], e.position[2]))

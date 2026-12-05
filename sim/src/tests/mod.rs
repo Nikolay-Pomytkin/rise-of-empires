@@ -19,6 +19,22 @@ mod wonders;
 use crate::*;
 use shared::{BuildingDef, EntityId, PlayerId, UnitType};
 
+/// Everything on the map as snapshot entries, in id order: the latest
+/// snapshot's units and buildings, and the resource nodes, which no snapshot
+/// carries.
+fn everything(runtime: &SimRuntime) -> Vec<shared::EntitySnapshot> {
+    let mut all: Vec<shared::EntitySnapshot> = runtime
+        .get_snapshot()
+        .expect("snapshot")
+        .entities
+        .iter()
+        .cloned()
+        .chain(runtime.nodes().iter().map(shared::MapNode::entity))
+        .collect();
+    all.sort_by_key(|entity| entity.id);
+    all
+}
+
 /// Spawn a finished building directly, outside the command flow.
 fn spawn_finished(
     runtime: &mut SimRuntime,

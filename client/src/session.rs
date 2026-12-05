@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId,
-    PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite, SkirmishSetup,
-    StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
+    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityId, EntityType, GameCommand, GameMap,
+    MapNode, PlayerId, PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite,
+    SkirmishSetup, StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
 
@@ -34,14 +34,17 @@ pub struct BuildingWalls {
     pub finished: bool,
 }
 
-/// What the client knows about a match besides its snapshots: the map, the
-/// unit, building and technology definitions, every player's borders and
-/// the roads.
+/// What the client knows about a match besides its snapshots: the map and
+/// the trees, peaks, fish and oil seeps on it, the unit, building and
+/// technology definitions, every player's borders and the roads.
 ///
 /// The client works all of it out for itself, the same way the sim does, so
 /// it is the same whether the sim runs here or on a server.
 pub struct MatchInfo {
     map: GameMap,
+    /// The map's resource nodes, in id order. They never move or change, so
+    /// no snapshot carries them.
+    nodes: Vec<MapNode>,
     data: sim::GameData,
     territory: Territory,
     roads: RoadNetwork,
@@ -70,14 +73,17 @@ struct Looks {
 }
 
 impl MatchInfo {
-    /// The match `setup` describes, on the map generated from `seed`.
-    pub fn new(seed: u64, setup: &SkirmishSetup) -> Self {
+    /// The match `setup` describes, on the map generated from `seed`, with
+    /// the resource `nodes` the sim put on it (`SimRuntime::nodes`, or
+    /// [`Self::placed_nodes`] when a server runs the sim).
+    pub fn new(seed: u64, setup: &SkirmishSetup, mut nodes: Vec<MapNode>) -> Self {
         let map = GameMap::generate_for_players(
             setup.map,
             seed,
             sim::WORLD_HALF_EXTENT as i32,
             usize::from(setup.player_count()),
         );
+        nodes.sort_unstable_by_key(|node| node.id);
         Self {
             territory: Territory::compute(map.half(), &[]),
             roads: RoadNetwork::default(),
@@ -86,15 +92,40 @@ impl MatchInfo {
             node_tiles: BTreeSet::new(),
             road_print: None,
             map,
+            nodes,
             data: sim::GameData::embedded(),
             victory: setup.victory,
             looks: BTreeMap::new(),
         }
     }
 
+    /// Where the sim puts the resource nodes of the match `setup` describes
+    /// on the map from `seed`: what a client works out for itself when a
+    /// server runs the match, as it works out the map. A sim that is set up
+    /// and never stepped does it, so the two can't disagree.
+    pub fn placed_nodes(seed: u64, setup: &SkirmishSetup) -> Vec<MapNode> {
+        let (runtime, _) = sim::SimRuntime::start_match(DEFAULT_TICK_RATE, seed, setup);
+        runtime.nodes().to_vec()
+    }
+
     /// How the match is won.
     pub fn victory(&self) -> shared::VictoryCondition {
         self.victory
+    }
+
+    /// The map's trees, peaks, fish sites and oil seeps, in id order. They
+    /// are there for the whole match and never move, so they are not in
+    /// snapshots.
+    pub fn nodes(&self) -> &[MapNode] {
+        &self.nodes
+    }
+
+    /// The resource node with this id, if it is one.
+    pub fn node(&self, id: EntityId) -> Option<&MapNode> {
+        self.nodes
+            .binary_search_by_key(&id, |node| node.id)
+            .ok()
+            .map(|index| &self.nodes[index])
     }
 
     /// The match's terrain. It is fixed for the whole match.
@@ -308,15 +339,9 @@ impl MatchInfo {
             })
         };
         let nodes = || {
-            snapshot
-                .entities
+            self.nodes
                 .iter()
-                .filter_map(|entity| match entity.entity_type {
-                    EntityType::ResourceNode(resource) => {
-                        Some((resource, entity.position[0], entity.position[2]))
-                    }
-                    _ => None,
-                })
+                .map(|node| (node.resource, node.position[0], node.position[2]))
         };
         let mut print = RoadFingerprint::new(&self.map, &self.territory);
         for site in sites() {
@@ -428,9 +453,10 @@ impl SimSession {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
+        let info = MatchInfo::new(seed, setup, runtime.nodes().to_vec());
         *self = Self {
             runtime: Some(runtime),
-            info: Some(MatchInfo::new(seed, setup)),
+            info: Some(info),
             tick_rate,
             started: true,
             seed,
@@ -450,8 +476,10 @@ impl SimSession {
         setup: &SkirmishSetup,
         player: PlayerId,
     ) {
+        // The server sends neither the map nor what stands on it.
+        let nodes = MatchInfo::placed_nodes(seed, setup);
         *self = Self {
-            info: Some(MatchInfo::new(seed, setup)),
+            info: Some(MatchInfo::new(seed, setup, nodes)),
             remote: true,
             tick_rate: tick_rate.max(1),
             player,
@@ -533,6 +561,46 @@ impl SimSession {
 
     pub fn tick(&self) -> u64 {
         self.current.as_ref().map_or(0, |snapshot| snapshot.tick)
+    }
+
+    /// Spend `seconds` of frame time on whole ticks of the local sim, at
+    /// most `most` in one frame, and set how far between the last two ticks
+    /// the picture is.
+    ///
+    /// A frame that runs several ticks still leaves the picture moving
+    /// between the last two, like any other: below 20 frames a second every
+    /// frame is one of those, and jumping to the newest tick on each made
+    /// everything move in jerks.
+    fn advance(&mut self, seconds: f32, most: u32) {
+        let step = 1.0 / self.tick_rate as f32;
+        // A long stall is not made up: the match runs at most five ticks
+        // behind the clock.
+        self.accumulator = (self.accumulator + seconds).min(step * 5.0);
+        let Some(runtime) = self.runtime.as_mut() else {
+            return;
+        };
+        // (A hair over, so five ticks' worth of time is five ticks whatever
+        // the rounding.)
+        let ticks = ((self.accumulator / step + 1e-4) as u32).min(most);
+        self.accumulator = (self.accumulator - ticks as f32 * step).max(0.0);
+        // The tick before the last one run, when this frame runs more than
+        // one: what the picture moves on from.
+        let mut before = None;
+        for tick in 0..ticks {
+            if ticks > 1 && tick + 1 == ticks {
+                before = runtime.get_snapshot().cloned();
+            }
+            runtime.step();
+        }
+        if ticks > 0 {
+            if let Some(last) = runtime.get_snapshot().cloned() {
+                if before.is_some() {
+                    self.current = before;
+                }
+                self.show(last, false);
+            }
+        }
+        self.alpha = (self.accumulator / step).clamp(0.0, 1.0);
     }
 }
 
@@ -813,36 +881,9 @@ pub fn drive_sim(
         session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
         return;
     }
-    session.accumulator = (session.accumulator + time.delta_secs()).min(step * 5.0);
-
     // Waiting for the art or the tips, only that first tick.
     let most = if waiting { 1 } else { 5 };
-    let mut steps = 0;
-    while session.accumulator >= step && steps < most {
-        session.accumulator -= step;
-        if let Some(runtime) = session.runtime.as_mut() {
-            runtime.step();
-        }
-        steps += 1;
-    }
-
-    if steps > 0 {
-        if let Some(snap) = session
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.get_snapshot().cloned())
-        {
-            // After a stall, don't sweep everything across the gap.
-            let accumulator = session.accumulator;
-            session.show(snap, steps > 1);
-            session.accumulator = accumulator;
-            if steps > 1 {
-                return;
-            }
-        }
-    }
-
-    session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
+    session.advance(time.delta_secs(), most);
 }
 
 #[cfg(test)]
@@ -858,7 +899,7 @@ mod tests {
 
     #[test]
     fn units_with_tiers_look_their_tier_and_the_rest_their_owners_era() {
-        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default());
+        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Vec::new());
         let me = PlayerId::PLAYER_1;
         info.looks.insert(
             me,
@@ -880,7 +921,7 @@ mod tests {
 
     #[test]
     fn a_building_research_unlocks_says_what_it_needs() {
-        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default());
+        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Vec::new());
         let none: Vec<String> = Vec::new();
         assert_eq!(info.locked_because(BuildingType::Farm, &none), None);
         assert_eq!(
@@ -900,6 +941,44 @@ mod tests {
             .map(|def| def.name.as_str())
             .collect();
         assert_eq!(names, ["Granary", "Lumber Mill", "Smelter"]);
+    }
+
+    #[test]
+    fn a_slow_frame_still_moves_between_the_last_two_ticks() {
+        let mut session = SimSession::default();
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &SkirmishSetup::default());
+        let step = 1.0 / DEFAULT_TICK_RATE as f32;
+
+        // An ordinary frame: one tick, the picture part of the way to it.
+        session.advance(step * 1.25, 5);
+        assert_eq!(session.tick(), 1);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 0);
+        assert!((session.alpha - 0.25).abs() < 1e-3, "{}", session.alpha);
+
+        // A slow one, three ticks long: still between the last two, not
+        // jumped to the newest.
+        session.advance(step * 3.25, 5);
+        assert_eq!(session.tick(), 4);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 3);
+        assert!((session.alpha - 0.5).abs() < 1e-3, "{}", session.alpha);
+        // The borders and roads are the newest tick's.
+        let runtime = session.runtime.as_ref().unwrap();
+        assert_eq!(
+            session.info.as_ref().unwrap().territory(),
+            runtime.territory()
+        );
+
+        // A stall is not made up: five ticks at most, and no further behind.
+        session.advance(2.0, 5);
+        assert_eq!(session.tick(), 9);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 8);
+        assert!(session.alpha < 1e-3, "{}", session.alpha);
+
+        // Held to one tick (while the art loads), the rest waits.
+        session.advance(step * 2.0, 1);
+        assert_eq!(session.tick(), 10);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 9);
+        assert!(session.alpha > 0.999, "{}", session.alpha);
     }
 
     #[test]
@@ -1042,6 +1121,10 @@ mod tests {
         let info = session.info.as_ref().unwrap();
         assert_eq!(info.map().digest(), server.map().digest());
         assert_eq!(info.territory(), server.territory());
+        // And the same trees, peaks, fish and oil on it, under the same ids.
+        assert!(info.nodes().len() > 500);
+        assert_eq!(info.nodes(), server.nodes());
+        assert!(ours.unwrap().entities.len() < 100);
 
         // An update from before the keyframe changes nothing.
         let mut stale = served_tick(&mut server);

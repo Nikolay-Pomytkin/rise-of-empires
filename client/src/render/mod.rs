@@ -9,8 +9,10 @@ mod borders;
 mod building;
 mod grid;
 mod health_bar;
+mod lines;
 mod move_marker;
 mod rally;
+mod resolution;
 mod roads;
 mod terrain;
 mod water;
@@ -20,8 +22,10 @@ pub use borders::*;
 pub use building::*;
 pub use grid::*;
 pub use health_bar::*;
+pub use lines::*;
 pub use move_marker::*;
 pub use rally::*;
+pub use resolution::*;
 pub use roads::*;
 pub use terrain::*;
 pub use water::*;
@@ -34,7 +38,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((WaterPlugin, RoadMaterialPlugin))
+        app.add_plugins((WaterPlugin, RoadMaterialPlugin, LineMaterialPlugin))
             .init_resource::<DrawnBorders>()
             .init_resource::<HealthBarArt>()
             .init_resource::<MoveMarkerArt>()

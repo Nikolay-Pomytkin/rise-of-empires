@@ -11,6 +11,13 @@
 //! must agree on [`PROTOCOL_VERSION`]: bump it with any change to a type
 //! that travels, including the `shared` types these messages carry.
 //!
+//! Some of a match never travels: the map, and the trees, peaks, fish and
+//! oil on it, which each client works out itself from the seed and the
+//! setup the server sends. So a change to how a map is generated or to
+//! where the scenario puts resources is a change of version too: a client
+//! built before it would draw a different world from the one the server
+//! plays.
+//!
 //! This crate has no Bevy and no I/O. It builds for the browser.
 
 pub mod chat;
@@ -27,7 +34,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 11;
+pub const PROTOCOL_VERSION: u16 = 12;
 
 /// Largest frame a client may send, in bytes. Lobby messages and commands
 /// are far smaller; a server drops a connection that exceeds it.

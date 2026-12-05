@@ -5,13 +5,15 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{vec2, Color32};
 
 use super::theme::{self, palette};
-use crate::settings::{HealthBars, Settings, SettingsMenu};
+use crate::settings::{FrameLimit, HealthBars, RenderScale, Settings, SettingsMenu};
 
 const WIDTH: f32 = 460.0;
 const LABEL_WIDTH: f32 = 170.0;
-const ROW_HEIGHT: f32 = 34.0;
-const CHOICE: egui::Vec2 = egui::vec2(92.0, 28.0);
+const ROW_HEIGHT: f32 = 27.0;
+const CHOICE: egui::Vec2 = egui::vec2(92.0, 26.0);
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(180.0, 40.0);
+/// The least height the rows are given, however short the window.
+const MIN_ROWS_HEIGHT: f32 = 120.0;
 
 pub fn ui_settings_menu(
     mut contexts: EguiContexts,
@@ -34,6 +36,12 @@ pub fn ui_settings_menu(
     // Edit a copy so the resource only reports a change (and saves) when a
     // value really changes.
     let mut edited = settings.clone();
+    // The rows scroll when the window is too short for them all, between a
+    // heading and buttons that stay put. How tall those are is measured as
+    // they are laid out, a frame behind.
+    let around_id = egui::Id::new("settings_menu_around_rows");
+    let around: f32 = ctx.data(|data| data.get_temp(around_id)).unwrap_or(240.0);
+    let room = (ctx.screen_rect().height() - around).max(MIN_ROWS_HEIGHT);
     egui::Area::new(egui::Id::new("settings_menu"))
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .order(egui::Order::Foreground)
@@ -42,62 +50,86 @@ pub fn ui_settings_menu(
                 ui.set_width(WIDTH);
                 style_controls(ui);
                 ui.vertical_centered(|ui| theme::paint_heading(ui, "Settings", ""));
-                ui.add_space(10.0);
+                ui.add_space(6.0);
 
-                section(ui, "Camera");
-                row(ui, "Edge scrolling", |ui| on_off(ui, &mut edited.edge_pan));
-                row(ui, "Scroll speed", |ui| {
-                    slider(ui, &mut edited.pan_speed, Settings::PAN_SPEED_RANGE)
-                });
+                let rows = egui::ScrollArea::vertical()
+                    .max_height(room)
+                    .show(ui, |ui| {
+                        ui.set_width(WIDTH);
+                        section(ui, "Camera");
+                        row(ui, "Edge scrolling", |ui| on_off(ui, &mut edited.edge_pan));
+                        row(ui, "Scroll speed", |ui| {
+                            slider(ui, &mut edited.pan_speed, Settings::PAN_SPEED_RANGE)
+                        });
 
-                section(ui, "Interface");
-                row(ui, "Health bars", |ui| {
-                    for mode in HealthBars::ALL {
-                        if choice(ui, mode.label(), edited.health_bars == mode) {
-                            edited.health_bars = mode;
-                        }
-                    }
-                });
-                // Tiles rather than a slider: the menu resizes as the value
-                // changes, which would pull a slider out from under the cursor.
-                row(ui, "Interface size", |ui| {
-                    for (label, scale) in [("Small", 0.9), ("Normal", 1.0), ("Large", 1.2)] {
-                        if choice(ui, label, (edited.ui_scale - scale).abs() < 0.01) {
-                            edited.ui_scale = scale;
-                        }
-                    }
-                });
-                for (label, size) in [
-                    ("Command panel", &mut edited.command_panel_size),
-                    ("Minimap", &mut edited.minimap_size),
-                    ("Selection panel", &mut edited.selection_panel_size),
-                ] {
-                    row(ui, label, |ui| {
-                        for (name, value) in crate::settings::Settings::PANEL_SIZES {
-                            if choice(ui, name, (*size - value).abs() < 0.01) {
-                                *size = value;
+                        section(ui, "Interface");
+                        row(ui, "Health bars", |ui| {
+                            for mode in HealthBars::ALL {
+                                if choice(ui, mode.label(), edited.health_bars == mode) {
+                                    edited.health_bars = mode;
+                                }
                             }
+                        });
+                        // Tiles rather than a slider: the menu resizes as the value
+                        // changes, which would pull a slider out from under the cursor.
+                        row(ui, "Interface size", |ui| {
+                            for (label, scale) in [("Small", 0.9), ("Normal", 1.0), ("Large", 1.2)]
+                            {
+                                if choice(ui, label, (edited.ui_scale - scale).abs() < 0.01) {
+                                    edited.ui_scale = scale;
+                                }
+                            }
+                        });
+                        for (label, size) in [
+                            ("Command panel", &mut edited.command_panel_size),
+                            ("Minimap", &mut edited.minimap_size),
+                            ("Selection panel", &mut edited.selection_panel_size),
+                        ] {
+                            row(ui, label, |ui| {
+                                for (name, value) in crate::settings::Settings::PANEL_SIZES {
+                                    if choice(ui, name, (*size - value).abs() < 0.01) {
+                                        *size = value;
+                                    }
+                                }
+                            });
+                        }
+                        // The same on an ordinary display; on a denser one, fewer
+                        // pixels for the map and a faster frame.
+                        row(ui, "Map resolution", |ui| {
+                            for scale in RenderScale::ALL {
+                                if choice(ui, scale.label(), edited.render_scale == scale) {
+                                    edited.render_scale = scale;
+                                }
+                            }
+                        });
+                        // In a match; a menu draws only as it needs to.
+                        row(ui, "Frame rate", |ui| {
+                            for limit in FrameLimit::ALL {
+                                if choice(ui, limit.label(), edited.frame_limit == limit) {
+                                    edited.frame_limit = limit;
+                                }
+                            }
+                        });
+                        row(ui, "Tips at match start", |ui| {
+                            on_off(ui, &mut edited.show_tips)
+                        });
+                        row(ui, "Debug readout (F3)", |ui| {
+                            on_off(ui, &mut edited.show_debug)
+                        });
+
+                        // What only the downloaded game has: a window of its own,
+                        // and versions to fall behind (the browser's is the newest).
+                        if cfg!(not(target_arch = "wasm32")) {
+                            section(ui, "Desktop app");
+                            row(ui, "Fullscreen", |ui| on_off(ui, &mut edited.fullscreen));
+                            row(ui, "Check for updates", |ui| {
+                                on_off(ui, &mut edited.check_for_updates)
+                            });
                         }
                     });
-                }
-                row(ui, "Tips at match start", |ui| {
-                    on_off(ui, &mut edited.show_tips)
-                });
-                row(ui, "Debug readout (F3)", |ui| {
-                    on_off(ui, &mut edited.show_debug)
-                });
+                let rows_height = rows.inner_rect.height();
 
-                // What only the downloaded game has: a window of its own,
-                // and versions to fall behind (the browser's is the newest).
-                if cfg!(not(target_arch = "wasm32")) {
-                    section(ui, "Desktop app");
-                    row(ui, "Fullscreen", |ui| on_off(ui, &mut edited.fullscreen));
-                    row(ui, "Check for updates", |ui| {
-                        on_off(ui, &mut edited.check_for_updates)
-                    });
-                }
-
-                ui.add_space(18.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
                     let gap = (WIDTH - 2.0 * BUTTON_SIZE.x - 14.0) / 2.0;
@@ -119,7 +151,10 @@ pub fn ui_settings_menu(
                             .color(palette::PARCHMENT_DIM),
                     );
                 });
+                rows_height
             });
+            let around = plaque.response.rect.height() - plaque.inner;
+            ctx.data_mut(|data| data.insert_temp(around_id, around));
             theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
         });
 
@@ -141,7 +176,7 @@ fn style_controls(ui: &mut egui::Ui) {
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(10.0);
+    ui.add_space(7.0);
     let galley = theme::display_galley(ui, title, 16.0, 1.5, palette::GOLD);
     let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, 24.0), egui::Sense::hover());
     ui.painter().galley(

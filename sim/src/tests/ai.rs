@@ -81,11 +81,16 @@ fn every_player_starts_with_the_same_base_at_their_own_start() {
         // Borders from the first tick, with a forest and stone inside them.
         assert_eq!(runtime.territory().owner_at(sx, sz), Some(id));
         let inside = |resource: ResourceType| {
-            snapshot
-                .entities
+            runtime
+                .nodes()
                 .iter()
-                .filter(|e| e.entity_type == EntityType::ResourceNode(resource))
-                .filter(|e| runtime.territory().owner_at(e.position[0], e.position[2]) == Some(id))
+                .filter(|node| node.resource == resource)
+                .filter(|node| {
+                    runtime
+                        .territory()
+                        .owner_at(node.position[0], node.position[2])
+                        == Some(id)
+                })
                 .count()
         };
         assert!(inside(ResourceType::Wood) >= 3, "player {}", id.0);
@@ -329,8 +334,7 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
 
     // Every building stands where the placement rules allow: on land, inside
     // its owner's borders, clear of everything else, by its resource.
-    let occupants: Vec<(EntityId, Occupant)> = snapshot
-        .entities
+    let occupants: Vec<(EntityId, Occupant)> = super::everything(&runtime)
         .iter()
         .filter_map(|e| {
             let (size, kind) = match e.entity_type {
@@ -402,12 +406,8 @@ fn opponent_commands_are_stamped_in_time_and_obey_the_rules() {
     assert!(built >= 8 + 7 * 3, "{built} buildings");
 
     // Units stay on land (no one has a dockyard), and nobody has wandered
-    // into foreign borders. Fish sites are out on the water.
-    for entity in snapshot
-        .entities
-        .iter()
-        .filter(|e| e.entity_type != EntityType::ResourceNode(ResourceType::Food))
-    {
+    // into foreign borders.
+    for entity in &snapshot.entities {
         let (x, z) = (entity.position[0], entity.position[2]);
         assert!(
             runtime.map().is_land(x, z),

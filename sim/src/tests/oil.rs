@@ -14,11 +14,11 @@ fn every_start_has_oil_within_its_borders_and_more_lies_out_on_the_map() {
         };
         let (mut runtime, _) = SimRuntime::start_skirmish(20, 4242, &setup);
         runtime.capture_snapshot();
-        let seeps: Vec<(f32, f32)> = snapshot(&runtime)
-            .entities
+        let seeps: Vec<(f32, f32)> = runtime
+            .nodes()
             .iter()
-            .filter(|e| e.entity_type == EntityType::ResourceNode(ResourceType::Oil))
-            .map(|e| (e.position[0], e.position[2]))
+            .filter(|node| node.resource == ResourceType::Oil)
+            .map(|node| (node.position[0], node.position[2]))
             .collect();
         // Seat n starts at the map's nth start.
         let starts = runtime.map().starts().to_vec();

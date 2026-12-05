@@ -515,10 +515,11 @@ pub(crate) fn spawn_resource(
     z: f32,
 ) -> EntityId {
     let sim_id = world.resource_mut::<EntityIdGenerator>().next();
+    let position = SimPosition::new(x, z);
     let entity = world
         .spawn((
             SimEntity::new(sim_id),
-            SimPosition::new(x, z),
+            position,
             Owner::neutral(),
             ResourceNode::new(resource_type),
         ))
@@ -526,5 +527,13 @@ pub(crate) fn spawn_resource(
     world
         .resource_mut::<SimWorld>()
         .register_entity(sim_id, entity);
+    // A node is part of the map from here on: it is never in a snapshot.
+    world
+        .get_resource_or_init::<crate::world::MapNodes>()
+        .add(shared::MapNode {
+            id: sim_id,
+            resource: resource_type,
+            position: position.to_array(),
+        });
     sim_id
 }

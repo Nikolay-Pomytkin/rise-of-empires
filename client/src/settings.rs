@@ -55,6 +55,98 @@ impl HealthBars {
     }
 }
 
+/// How many of the display's pixels the map is drawn with. A display with
+/// more than one pixel to a point (a laptop's or a phone's, most of all)
+/// has several times the pixels to fill every frame, for a picture that is
+/// only a little sharper.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum RenderScale {
+    /// Every pixel the display has.
+    #[default]
+    Sharp,
+    /// At most one and a half pixels to a point.
+    Balanced,
+    /// At most one pixel to a point.
+    Fast,
+}
+
+impl RenderScale {
+    pub const ALL: [RenderScale; 3] =
+        [RenderScale::Sharp, RenderScale::Balanced, RenderScale::Fast];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RenderScale::Sharp => "Sharp",
+            RenderScale::Balanced => "Balanced",
+            RenderScale::Fast => "Fast",
+        }
+    }
+
+    /// The most pixels to a point the map is drawn with, if there is a
+    /// limit.
+    pub fn cap(self) -> Option<f32> {
+        match self {
+            RenderScale::Sharp => None,
+            RenderScale::Balanced => Some(1.5),
+            RenderScale::Fast => Some(1.0),
+        }
+    }
+
+    /// The pixels to a point to draw the map with on a display that has
+    /// `display_scale` of them, or `None` to draw it with the display's own:
+    /// only a display above the cap is drawn with fewer.
+    pub fn reduced(self, display_scale: f32) -> Option<f32> {
+        let cap = self.cap()?;
+        (display_scale.is_finite() && display_scale > cap + 0.01).then_some(cap)
+    }
+
+    /// The size in pixels of the picture the map is drawn into, for a window
+    /// of `physical` pixels on a display of `display_scale`, or `None` if it
+    /// is drawn straight to the window.
+    pub fn picture_size(self, physical: UVec2, display_scale: f32) -> Option<UVec2> {
+        let scale = self.reduced(display_scale)?;
+        if physical.x == 0 || physical.y == 0 {
+            return None;
+        }
+        let size = (physical.as_vec2() * scale / display_scale).ceil();
+        Some(size.as_uvec2().max(UVec2::ONE))
+    }
+}
+
+/// The most frames a second a match is drawn at (`pacing::update_mode`), on
+/// a display that would show more (`pacing::Watched`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum FrameLimit {
+    /// Every frame the display shows.
+    Display,
+    /// As smooth as most displays show, at half the work or less on one
+    /// that shows more.
+    #[default]
+    Sixty,
+    Thirty,
+}
+
+impl FrameLimit {
+    pub const ALL: [FrameLimit; 3] = [FrameLimit::Display, FrameLimit::Sixty, FrameLimit::Thirty];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FrameLimit::Display => "Display",
+            FrameLimit::Sixty => "60",
+            FrameLimit::Thirty => "30",
+        }
+    }
+
+    /// The limit in frames a second, if there is one.
+    pub fn fps(self) -> Option<u32> {
+        match self {
+            FrameLimit::Display => None,
+            FrameLimit::Sixty => Some(60),
+            FrameLimit::Thirty => Some(30),
+        }
+    }
+}
+
 #[derive(Resource, Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -87,6 +179,11 @@ pub struct Settings {
     pub show_tips: bool,
     /// The tip the next match opens on: the one after the last seen.
     pub next_tip: usize,
+    /// How many of the display's pixels the map is drawn with
+    /// (`render::apply_render_scale`).
+    pub render_scale: RenderScale,
+    /// The most frames a second a match is drawn at.
+    pub frame_limit: FrameLimit,
 }
 
 impl Default for Settings {
@@ -106,6 +203,8 @@ impl Default for Settings {
             check_for_updates: true,
             show_tips: true,
             next_tip: 0,
+            render_scale: RenderScale::Sharp,
+            frame_limit: FrameLimit::Sixty,
         }
     }
 }
@@ -184,6 +283,10 @@ impl Plugin for SettingsPlugin {
                     apply_camera,
                     apply_window,
                     apply_ui_scale,
+                    // After the zoom, so the map's picture is of this
+                    // frame's view.
+                    crate::render::apply_render_scale.after(crate::camera::camera_zoom),
+                    crate::pacing::apply_pacing,
                     save,
                 )
                     .chain(),
@@ -302,6 +405,8 @@ mod tests {
             check_for_updates: false,
             show_tips: false,
             next_tip: 7,
+            render_scale: RenderScale::Balanced,
+            frame_limit: FrameLimit::Thirty,
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
@@ -321,7 +426,69 @@ mod tests {
         // And so do those saved before the tips.
         assert!(settings.show_tips);
         assert_eq!(settings.next_tip, 0);
+        // Or before the map's resolution could be chosen, or a frame limit.
+        assert_eq!(settings.render_scale, RenderScale::Sharp);
+        assert_eq!(settings.frame_limit, FrameLimit::Sixty);
+        assert_eq!(settings.frame_limit.fps(), Some(60));
+        // One written by hand comes back as it was written.
+        let unlimited = Settings::parse("(frame_limit: Display, render_scale: Fast)").unwrap();
+        assert_eq!(unlimited.frame_limit, FrameLimit::Display);
+        assert_eq!(unlimited.frame_limit.fps(), None);
+        assert_eq!(unlimited.render_scale, RenderScale::Fast);
+        // And the Defaults button puts both back.
+        assert_eq!(unlimited.defaults(), Settings::default());
         assert_eq!(Settings::parse("not ron"), None);
+    }
+
+    #[test]
+    fn only_a_display_above_the_cap_is_drawn_with_fewer_pixels() {
+        // Sharp is the display's own, whatever it is.
+        for display in [1.0, 1.5, 2.0, 3.0] {
+            assert_eq!(RenderScale::Sharp.reduced(display), None);
+        }
+        // An ordinary display is drawn as it is at every choice.
+        assert_eq!(RenderScale::Balanced.reduced(1.0), None);
+        assert_eq!(RenderScale::Fast.reduced(1.0), None);
+        // At the cap exactly, too, and a hair above it.
+        assert_eq!(RenderScale::Balanced.reduced(1.5), None);
+        assert_eq!(RenderScale::Balanced.reduced(1.505), None);
+        assert_eq!(RenderScale::Fast.reduced(1.25), Some(1.0));
+        assert_eq!(RenderScale::Balanced.reduced(2.0), Some(1.5));
+        assert_eq!(RenderScale::Fast.reduced(2.0), Some(1.0));
+        assert_eq!(RenderScale::Balanced.reduced(3.0), Some(1.5));
+        assert_eq!(RenderScale::Fast.reduced(3.0), Some(1.0));
+        // A scale that is no number changes nothing.
+        assert_eq!(RenderScale::Fast.reduced(f32::NAN), None);
+        assert_eq!(RenderScale::Fast.reduced(f32::INFINITY), None);
+        assert_eq!(Settings::default().render_scale, RenderScale::Sharp);
+    }
+
+    #[test]
+    fn the_maps_picture_shrinks_by_the_cap_over_the_displays_scale() {
+        let window = UVec2::new(2560, 1440);
+        assert_eq!(RenderScale::Sharp.picture_size(window, 2.0), None);
+        assert_eq!(
+            RenderScale::Balanced.picture_size(window, 2.0),
+            Some(UVec2::new(1920, 1080))
+        );
+        assert_eq!(
+            RenderScale::Fast.picture_size(window, 2.0),
+            Some(UVec2::new(1280, 720))
+        );
+        // Nothing to shrink on an ordinary display.
+        assert_eq!(
+            RenderScale::Fast.picture_size(UVec2::new(1280, 720), 1.0),
+            None
+        );
+        // Odd sizes round up, and a minimised window draws nothing.
+        assert_eq!(
+            RenderScale::Fast.picture_size(UVec2::new(1001, 3), 3.0),
+            Some(UVec2::new(334, 1))
+        );
+        assert_eq!(
+            RenderScale::Fast.picture_size(UVec2::new(0, 720), 2.0),
+            None
+        );
     }
 
     #[test]

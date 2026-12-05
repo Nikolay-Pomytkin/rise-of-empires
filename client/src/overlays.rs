@@ -42,6 +42,10 @@ const BODY_POINTS: [Vec2; 6] = [
 ];
 /// How many of them must be covered for the silhouette to show.
 const HIDDEN_POINTS: usize = 2;
+/// How far outside the camera's view a unit still gets its silhouette
+/// worked out, in world px: more than a unit is tall, so one walking into
+/// view already has it.
+const VIEW_MARGIN: f32 = 96.0;
 
 /// The tint for an owner's team layer. The layer stores shading divided by
 /// 1.3 (so it fits in a texture), which this multiplies back.
@@ -157,12 +161,29 @@ fn opaque_at(image: &Image, uv: Vec2) -> bool {
         .is_some_and(|&alpha| alpha > 128)
 }
 
+/// The part of the world the camera shows, grown by `margin` world px.
+/// `None` when there is no camera to ask, and then everything counts.
+fn camera_view(
+    camera: &Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
+    margin: f32,
+) -> Option<Rect> {
+    let (camera, transform) = camera.single().ok()?;
+    let size = camera.logical_viewport_size()?;
+    let a = camera.viewport_to_world_2d(transform, Vec2::ZERO).ok()?;
+    let b = camera.viewport_to_world_2d(transform, size).ok()?;
+    Some(Rect::from_corners(a, b).inflate(margin))
+}
+
 /// Show a citizen's silhouette, above everything, while a building, tree or
 /// peak in front of it hides part of its body.
+///
+/// Only for what is on screen: a map has thousands of trees and peaks, and
+/// a unit somewhere else needs no silhouette this frame.
 #[allow(clippy::type_complexity)]
 pub fn update_silhouettes(
     art: Option<Res<ArtAssets>>,
     images: Res<Assets<Image>>,
+    camera: Query<(&Camera, &GlobalTransform), With<crate::camera::MainCamera>>,
     units: Query<
         (
             &SimVisual,
@@ -189,6 +210,7 @@ pub fn update_silhouettes(
     let Some(art) = art else {
         return;
     };
+    let view = camera_view(&camera, VIEW_MARGIN);
     let blockers: Vec<Blocker> = occluders
         .iter()
         .filter(|(visual, ..)| visual.occludes && visual.revealed)
@@ -197,8 +219,13 @@ pub fn update_silhouettes(
             let size = sprite.custom_size?;
             // The whole sprite (the click box is trimmed at the sides).
             let min = at.truncate() - (anchor.as_vec() + Vec2::splat(0.5)) * size;
+            let rect = Rect::from_corners(min, min + size);
+            // Off screen, it hides nothing that is on it.
+            if view.is_some_and(|view| view.intersect(rect).is_empty()) {
+                return None;
+            }
             Some(Blocker {
-                rect: Rect::from_corners(min, min + size),
+                rect,
                 depth: at.z,
                 image: sprite.image.clone(),
                 size,
@@ -218,6 +245,7 @@ pub fn update_silhouettes(
         let at = unit_transform.translation;
         let shown = visual.revealed
             && *unit_visibility != Visibility::Hidden
+            && view.is_none_or(|view| view.contains(at.truncate()))
             && hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
         visibility.set_if_neq(if shown {
             Visibility::Inherited

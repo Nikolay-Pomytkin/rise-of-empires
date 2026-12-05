@@ -17,7 +17,55 @@ use serde::{Deserialize, Serialize};
 pub enum EntityType {
     Unit(UnitType),
     Building(BuildingType),
+    /// A resource on the map. Never in a [`WorldSnapshot`]: nodes are part
+    /// of the map ([`MapNode`]). A client uses this for a node it draws or
+    /// picks like an entity ([`MapNode::entity`]).
     ResourceNode(ResourceType),
+}
+
+/// A resource on the map: a tree, a mountain peak, a fish site or an oil
+/// seep. Nodes are placed when a match starts and never move, change or go,
+/// so they are part of the map and not of the snapshots: the sim keeps
+/// their list, in id order, and a client reads it once per match.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MapNode {
+    pub id: EntityId,
+    pub resource: ResourceType,
+    pub position: [f32; 3],
+}
+
+impl MapNode {
+    /// The node as a snapshot entry, for code that draws, picks or places
+    /// around entities and nodes alike.
+    pub fn entity(&self) -> EntitySnapshot {
+        EntitySnapshot {
+            id: self.id,
+            entity_type: EntityType::ResourceNode(self.resource),
+            position: self.position,
+            owner: None,
+            health: None,
+            selected_by: Vec::new(),
+            citizen: None,
+            production_queue: None,
+            construction: None,
+            workplace: None,
+            fishing: None,
+            inside: None,
+            exploring: false,
+            combat: None,
+            assimilating: None,
+            trade: None,
+        }
+    }
+
+    /// Fold the node into `hasher`: a list of nodes is hashed in id order.
+    pub fn hash_into(&self, hasher: &mut StateHasher) {
+        hasher.u64(self.id.0);
+        hasher.u8(self.resource as u8);
+        for coordinate in self.position {
+            hasher.f32(coordinate);
+        }
+    }
 }
 
 /// What a citizen is doing this tick.
