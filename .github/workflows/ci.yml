@@ -126,6 +126,14 @@ jobs:
           size=$(stat -c%s "$wasm")
           echo "Bevy wasm artifact: $wasm ($size bytes)"
           test "$size" -gt 1000000
+          # Cloudflare Pages takes no file over 25 MiB. Fail here, with the
+          # size in the log, rather than at the upload.
+          limit=$((25 * 1024 * 1024))
+          if [ "$size" -ge "$limit" ]; then
+            echo "The game's wasm is $size bytes, and Cloudflare Pages takes at most $limit a file."
+            echo "See the note on [profile.release] in Cargo.toml for what it is compiled for."
+            exit 1
+          fi
           exports=$(find target/wasm32-unknown-unknown/release -name 'sim.wasm' -print -quit)
           test -n "$exports"
           echo "sim wasm exports: $exports"
