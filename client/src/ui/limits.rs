@@ -59,10 +59,14 @@ pub fn ui_limits_panel(
     let cities = cities(&session, snapshot, player);
 
     egui::Area::new(egui::Id::new("limits_panel"))
-        // Top right; below the debug window's title bar when that is shown.
+        // Top right, beside the leave-full-screen button; below the debug
+        // window's title bar when that is shown.
         .anchor(
             Align2::RIGHT_TOP,
-            [-10.0, if settings.show_debug { 46.0 } else { 10.0 }],
+            [
+                -10.0 - super::fullscreen::corner_room(),
+                if settings.show_debug { 46.0 } else { 10.0 },
+            ],
         )
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
