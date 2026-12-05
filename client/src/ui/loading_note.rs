@@ -15,9 +15,12 @@ pub fn ui_loading_note(
     mut contexts: EguiContexts,
     loading: Res<MatchArtLoading>,
     state: Res<State<GameState>>,
+    tips: Res<super::Tips>,
     session: bevy::ecs::system::NonSend<crate::session::SimSession>,
 ) {
-    if !loading.0 || session.remote || *state.get() != GameState::InGame {
+    // Under the tips, the match waits all the same; the note comes once
+    // they are put away.
+    if !loading.0 || tips.open || session.remote || *state.get() != GameState::InGame {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {

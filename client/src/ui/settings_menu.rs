@@ -80,6 +80,9 @@ pub fn ui_settings_menu(
                         }
                     });
                 }
+                row(ui, "Tips at match start", |ui| {
+                    on_off(ui, &mut edited.show_tips)
+                });
                 row(ui, "Debug readout (F3)", |ui| {
                     on_off(ui, &mut edited.show_debug)
                 });
@@ -99,15 +102,10 @@ pub fn ui_settings_menu(
                     ui.spacing_mut().item_spacing.x = 14.0;
                     let gap = (WIDTH - 2.0 * BUTTON_SIZE.x - 14.0) / 2.0;
                     ui.add_space(gap.max(0.0));
-                    if theme::atlas_button(
-                        ui,
-                        "Defaults",
-                        BUTTON_SIZE,
-                        edited != Settings::default(),
-                    )
-                    .clicked()
+                    if theme::atlas_button(ui, "Defaults", BUTTON_SIZE, edited != edited.defaults())
+                        .clicked()
                     {
-                        edited = Settings::default();
+                        edited = edited.defaults();
                     }
                     if theme::atlas_button_primary(ui, "Done", BUTTON_SIZE, true).clicked() {
                         menu.open = false;
