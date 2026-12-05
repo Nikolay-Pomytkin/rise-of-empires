@@ -732,7 +732,7 @@ fn opponents() -> Page {
     body.push_str("</tbody></table></div>\n");
     body.push_str("<p>Opponents at one level don't play alike: each has a temperament from the match seed, which sets its pace, army size, workforce split and build order. A patient one attacks a little later.</p>\n");
 
-    body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. The server runs the match; the developer console is off.</p>\n");
+    body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {
         body,
         ..Page::new(
@@ -814,7 +814,8 @@ fn controls(data: &Data) -> Page {
         ("<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, arrows", "Pan"),
         ("Idle buttons", "Under the minimap: click for the nearest idle unit, double-click for all of them"),
         ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
-        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>help</code>"),
+        ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
+        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>help</code>"),
     ]));
     body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition.</p>\n");
     Page {

@@ -13,10 +13,12 @@
 //!
 //! This crate has no Bevy and no I/O. It builds for the browser.
 
+pub mod chat;
 pub mod delta;
 pub mod lobby;
 pub mod messages;
 
+pub use chat::*;
 pub use delta::*;
 pub use lobby::*;
 pub use messages::*;
