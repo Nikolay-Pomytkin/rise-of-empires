@@ -802,7 +802,8 @@ fn controls(data: &Data) -> Page {
     body.push_str("<h2 id=\"mouse\">Mouse</h2>\n");
     body.push_str(&keys(&[
         ("Left click", "Select. A rival's unit or building can be selected to look at"),
-        ("Drag", "Box select"),
+        ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers and scouts) and others (citizens, boats, caravans), it takes whichever there are more of, the army on a tie"),
+        ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
         ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
         ("Right click, building selected", rally.as_str()),
@@ -819,6 +820,10 @@ fn controls(data: &Data) -> Page {
         ),
         ("<kbd>S</kbd>", "Stop"),
         ("<kbd>E</kbd>", "Explore (scouts)"),
+        (
+            "<kbd>Delete</kbd>",
+            "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
+        ),
         ("<kbd>Esc</kbd>", "Cancel, or pause"),
     ]));
 

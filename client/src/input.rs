@@ -180,6 +180,11 @@ pub fn handle_pointer(
         session.enqueue(GameCommand::Stop {
             entities: selection.selected.clone(),
         });
+    } else if DELETE_KEYS.iter().any(|&key| keyboard.just_pressed(key)) {
+        let doomed = own_units_selected(&session, &selection);
+        if !doomed.is_empty() {
+            session.enqueue(GameCommand::Delete { entities: doomed });
+        }
     } else if keyboard.just_pressed(KeyCode::KeyA)
         && !fighters.is_empty()
         && placement.placing.is_none()
@@ -263,18 +268,11 @@ pub fn handle_pointer(
         let snapshot = session.current.clone();
         if input_state.dragging {
             if let (Some(start), Some(end)) = (input_state.drag_start, input_state.mouse_screen) {
-                let mut picked = if shift {
-                    selection.selected.clone()
-                } else {
-                    Vec::new()
-                };
+                let mut boxed = Vec::new();
                 for (visual, transform) in visuals.iter() {
                     if !visual.revealed
                         || !owned(snapshot.as_ref(), visual.sim_id, selection.active_player)
                     {
-                        continue;
-                    }
-                    if !selectable_kind(snapshot.as_ref(), visual.sim_id) {
                         continue;
                     }
                     let center = visual.pick_center(transform.translation.truncate());
@@ -282,10 +280,18 @@ pub fn handle_pointer(
                     else {
                         continue;
                     };
-                    if rect_contains(start, end, screen) {
-                        if !picked.contains(&visual.sim_id) {
-                            picked.push(visual.sim_id);
-                        }
+                    if rect_contains(start, end, screen) && !boxed.contains(&visual.sim_id) {
+                        boxed.push(visual.sim_id);
+                    }
+                }
+                let mut picked = if shift && mine_only(snapshot.as_ref(), &selection) {
+                    selection.selected.clone()
+                } else {
+                    Vec::new()
+                };
+                for id in box_pick(snapshot.as_ref(), &boxed) {
+                    if !picked.contains(&id) {
+                        picked.push(id);
                     }
                 }
                 selection.select(picked);
@@ -553,6 +559,33 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
         .collect()
 }
 
+/// The keys that delete the selected units: Delete, and Backspace, which is
+/// what a Mac keyboard's delete key sends.
+const DELETE_KEYS: [KeyCode; 2] = [KeyCode::Delete, KeyCode::Backspace];
+
+/// The selected units of the player's own, which they may delete.
+pub fn own_units_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
+    session.current.as_ref().map_or_else(Vec::new, |snapshot| {
+        own_units(snapshot, &selection.selected, selection.active_player)
+    })
+}
+
+/// Which of `selected` are units of `player`'s out on the map (not inside
+/// a building), in the order selected.
+fn own_units(
+    snapshot: &shared::WorldSnapshot,
+    selected: &[EntityId],
+    player: PlayerId,
+) -> Vec<EntityId> {
+    selected
+        .iter()
+        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter(|e| e.owner == Some(player) && e.inside.is_none())
+        .filter(|e| matches!(e.entity_type, EntityType::Unit(_)))
+        .map(|e| e.id)
+        .collect()
+}
+
 /// The selected units of the player's own that are sent to fight:
 /// soldiers and galleys (citizens only strike back).
 pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
@@ -686,6 +719,29 @@ fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerI
         == Some(player)
 }
 
+/// Which of the things in a drag's box it selects: units only, never a
+/// building, and of the army (soldiers and scouts) and everyone else
+/// (citizens, boats, caravans) only the larger group, the army when there
+/// are as many of each.
+fn box_pick(snapshot: Option<&shared::WorldSnapshot>, boxed: &[EntityId]) -> Vec<EntityId> {
+    let (soldiers, others): (Vec<_>, Vec<_>) = boxed
+        .iter()
+        .filter_map(|id| {
+            let entity = snapshot?.entities.iter().find(|entity| entity.id == *id)?;
+            match entity.entity_type {
+                EntityType::Unit(unit) => Some((*id, unit)),
+                _ => None,
+            }
+        })
+        .partition(|(_, unit)| unit.is_military_or_scout());
+    let larger = if soldiers.len() >= others.len() {
+        soldiers
+    } else {
+        others
+    };
+    larger.into_iter().map(|(id, _)| id).collect()
+}
+
 fn selectable_kind(snapshot: Option<&shared::WorldSnapshot>, id: EntityId) -> bool {
     snapshot
         .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
@@ -755,4 +811,81 @@ fn pick_kind(
         }
     }
     best.map(|(id, _)| id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::{EntitySnapshot, UnitType, WorldSnapshot};
+
+    fn entity(id: u64, kind: EntityType, owner: PlayerId) -> EntitySnapshot {
+        EntitySnapshot {
+            id: EntityId::new(id),
+            entity_type: kind,
+            position: [0.0; 3],
+            owner: Some(owner),
+            health: Some((25, 25)),
+            selected_by: Vec::new(),
+            citizen: None,
+            production_queue: None,
+            construction: None,
+            workplace: None,
+            fishing: None,
+            inside: None,
+            exploring: false,
+            combat: None,
+            assimilating: None,
+            trade: None,
+        }
+    }
+
+    #[test]
+    fn only_the_players_own_units_out_on_the_map_are_deleted() {
+        let me = PlayerId::PLAYER_1;
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            entity(1, EntityType::Unit(UnitType::Citizen), me),
+            entity(2, EntityType::Unit(UnitType::Infantry), PlayerId::PLAYER_2),
+            entity(3, EntityType::Building(BuildingType::Barracks), me),
+            EntitySnapshot {
+                inside: Some(EntityId::new(9)),
+                ..entity(4, EntityType::Unit(UnitType::Scholar), me)
+            },
+            entity(5, EntityType::Unit(UnitType::Archer), me),
+        ];
+        let selected: Vec<EntityId> = [5, 1, 2, 3, 4, 6].map(EntityId::new).to_vec();
+        assert_eq!(
+            own_units(&snapshot, &selected, me),
+            vec![EntityId::new(5), EntityId::new(1)]
+        );
+    }
+
+    #[test]
+    fn a_drag_takes_units_only_and_the_larger_of_soldiers_and_civilians() {
+        let me = PlayerId::PLAYER_1;
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            entity(1, EntityType::Building(BuildingType::TownCenter), me),
+            entity(2, EntityType::Unit(UnitType::Citizen), me),
+            entity(3, EntityType::Unit(UnitType::Scout), me),
+            entity(4, EntityType::Unit(UnitType::FishingBoat), me),
+            entity(5, EntityType::Unit(UnitType::Infantry), me),
+            entity(6, EntityType::Unit(UnitType::Archer), me),
+            entity(7, EntityType::Building(BuildingType::Barracks), me),
+        ];
+        let ids = |list: &[u64]| list.iter().map(|id| EntityId::new(*id)).collect::<Vec<_>>();
+        let pick = |boxed: &[u64]| box_pick(Some(&snapshot), &ids(boxed));
+
+        // A scout and two soldiers against a citizen and a boat, and the
+        // buildings never.
+        assert_eq!(pick(&[1, 2, 3, 4, 5, 6, 7]), ids(&[3, 5, 6]));
+        // A citizen and a boat against a soldier.
+        assert_eq!(pick(&[2, 4, 6, 7]), ids(&[2, 4]));
+        // As many of each: the army.
+        assert_eq!(pick(&[2, 3]), ids(&[3]));
+        // Only buildings: nothing.
+        assert!(pick(&[1, 7]).is_empty());
+        // Only one kind: all of it.
+        assert_eq!(pick(&[4, 2]), ids(&[4, 2]));
+    }
 }
