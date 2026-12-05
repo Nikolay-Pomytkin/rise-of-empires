@@ -103,8 +103,14 @@ fn setup_camera(mut commands: Commands) {
     // Camera position.z doesn't affect what's visible in orthographic!
     // Only the near/far clipping planes matter.
     // We keep camera at Z=0 for simplicity.
+    //
+    // No multisampling (a camera's default is four samples a pixel, which
+    // costs a multisampled target and a resolve every frame): sprites and
+    // terrain have no hard edges for it to smooth, and what has cuts its own
+    // per pixel (`road.wgsl`, `land.wgsl`, `line.wgsl`).
     commands.spawn((
         Camera2d,
+        Msaa::Off,
         Transform::from_xyz(0.0, 0.0, 0.0),
         MainCamera,
         camera_state,
