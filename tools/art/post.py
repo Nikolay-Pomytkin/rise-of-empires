@@ -246,6 +246,11 @@ UNIT_CFG = {
     # stay planted at that ground per cycle); standing, the mule shifts
     # slowly.
     "caravan": (CITIZEN_KUWAHARA, 0.8, 0.95, {"idle": 4.0, "walk": 16.0}),
+    # Era looks take their plain one's settings (`unit_cfg`), except where
+    # they are another shape: a tank and an armoured car are longer than a
+    # horse.
+    "cavalry_modern": (CITIZEN_KUWAHARA, 0.75, 0.85, None),
+    "mounted_archer_modern": (CITIZEN_KUWAHARA, 0.65, 0.75, None),
 }
 
 OUTLINE = np.array([0.16, 0.11, 0.08])
@@ -650,7 +655,7 @@ def main():
             manifest_sprites.append((name, path, size, anchor, ring_width(ground, own), pick, own if own != density else None))
             print(f"[post] {name}: {size[0]}x{size[1]}")
 
-    animated = [*UNIT_CFG, *era_names(meta, animated=True)]
+    animated = list(dict.fromkeys([*UNIT_CFG, *era_names(meta, animated=True)]))
     citizen_looks = [n for n in animated if n.startswith("citizen")]
     if only is not None:
         units = {
