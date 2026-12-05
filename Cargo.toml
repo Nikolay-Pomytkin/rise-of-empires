@@ -61,7 +61,18 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-# Release profile optimized for WASM size
+# Release profile optimized for WASM size. Cloudflare Pages takes no file over
+# 25 MiB (CI checks the game's wasm against it), and this build is 19.5 MiB.
+# Compiling for speed was measured in December 2026, as the main thread's
+# time a frame in a match in Chromium, three builds running side by side:
+#   - opt-level 3 everywhere: 12% less time, 35 MiB.
+#   - opt-level 3 for the crates most of a frame is in (client, sim, shared,
+#     bevy_ecs, bevy_render, egui, wgpu and their like): 9% less, 27 MiB.
+#   - opt-level "s" everywhere: no gain to tell from noise, 24 MiB.
+# So nothing that fits is worth its size. If the file needs room one day,
+# `wasm-opt -Oz` took 13% off it (though nothing off the compressed download).
+# Check `strip` before giving packages their own opt-level here: with those
+# set, client's among them, the build kept 21 MB of function names.
 [profile.release]
 opt-level = "z"      # Optimize for size
 lto = true           # Link-time optimization  

@@ -33,7 +33,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 ## Testing
 
 - `cargo test --workspace`
-- CI also runs `cargo fmt --all -- --check`, `cargo build -p client`, and `scripts/build-site.sh`, and checks the landing page and that `client/dist/play` contains the Bevy wasm artifact.
+- CI also runs `cargo fmt --all -- --check`, `cargo build -p client`, and `scripts/build-site.sh`, and checks the landing page and that `client/dist/play` contains the Bevy wasm artifact, under 25 MiB: Cloudflare Pages takes no larger file. That limit is why the browser build is compiled for size; what compiling it for speed gains and costs was measured, and is written beside `[profile.release]` in `Cargo.toml`.
 - No warnings: CI builds with Rust 1.100.1 (pinned in `.github/workflows/ci.yml` and `release.yml`; bump both, and `scripts/lint.sh`, together) and `RUSTFLAGS=-D warnings`, and the workspace denies `future_incompatible` lints (`[workspace.lints]` in `Cargo.toml`, which every crate takes), so a warning fails CI. `bash scripts/lint.sh` runs the same check locally, natively and for the browser; `--fix` first applies the compiler's own suggestions. A float literal passed where egui takes `impl Into<f32>` (`Stroke::new`, `CornerRadius::same`…) needs its type: `1.5_f32`.
 - On a push to `main`, once all of that passes, CI deploys `client/dist` to Cloudflare Pages (the `deploy-site` job). Cloudflare builds only the previews of other branches itself; see `docs/packaging.md`.
 
