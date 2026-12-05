@@ -3,8 +3,8 @@
 //!
 //! A road's surface is its owner's era (`MatchInfo::era_of` of the player
 //! whose border it lies in, era 1 on unclaimed land): a sandy track in
-//! Antiquity, gravel in the Middle Ages, cobbles in the Industrial era and
-//! asphalt in the Modern. The textures are painted here at startup,
+//! Antiquity, gravel in the Middle Ages, brick paving in the Industrial era
+//! and asphalt in the Modern. The textures are painted here at startup,
 //! in Rust: a height field and a colour per texel, lit from the top of the
 //! screen, repeating every [`TEXTURE_TILES`] tiles. They are mapped in grid
 //! space like the terrain's, so they run on across tiles and chunks.
@@ -17,7 +17,7 @@
 //! split into chunks like the terrain, one mesh each: a lattice of points a
 //! quarter of a tile apart, each carrying its signed distance to the road's
 //! edge, which `road.wgsl` cuts per pixel and lines with a shoulder: a
-//! track's edge soft and ragged ([`EDGES`]), cobbles' sharp. A chunk is one mesh per era present in it (each lattice cell
+//! track's edge soft and ragged ([`EDGES`]), paving's sharp. A chunk is one mesh per era present in it (each lattice cell
 //! belongs to the era of the tile it lies in, so the edges stay continuous
 //! where two eras meet). Only the chunks whose roads, buildings or eras
 //! changed are rebuilt.
@@ -69,11 +69,11 @@ const ERAS: u8 = 4;
 /// range in tiles, the width of the shoulder inside its edge in tiles, how
 /// much darker the shoulder is, how strong the dark line just outside the
 /// edge is). A negative darkness lightens the shoulder instead: the pale
-/// kerb of a cobbled or tarred road.
+/// kerb of a paved or tarred road.
 const LOOKS: [Vec4; ERAS as usize] = [
     Vec4::new(SIGNED_RANGE, 0.09, 0.06, 0.0),
     Vec4::new(SIGNED_RANGE, 0.08, 0.14, 0.12),
-    Vec4::new(SIGNED_RANGE, 0.06, -0.3, 0.5),
+    Vec4::new(SIGNED_RANGE, 0.06, -0.45, 0.45),
     Vec4::new(SIGNED_RANGE, 0.05, -0.8, 0.45),
 ];
 
@@ -81,7 +81,7 @@ const LOOKS: [Vec4; ERAS as usize] = [
 /// far either side of its edge it fades, in tiles; how far the noise in the
 /// texture's alpha moves its edge in and out, in tiles; unused; unused).
 /// Sand and gravel spill into the grass along a soft, ragged line, asphalt's
-/// edge is a little soft, and cobbles are laid to a sharp one. Together they
+/// edge is a little soft, and bricks are laid to a sharp one. Together they
 /// stay within `MARGIN`, where the mesh ends.
 const EDGES: [Vec4; ERAS as usize] = [
     Vec4::new(0.11, 0.03, 0.0, 0.0),
@@ -824,7 +824,7 @@ fn road_texels(size: usize, era: u8) -> Vec<u8> {
     match era.clamp(1, ERAS) {
         1 => sand_texels(size),
         2 => gravel_texels(size),
-        3 => cobble_texels(size),
+        3 => brick_texels(size),
         _ => asphalt_texels(size),
     }
 }
@@ -1006,59 +1006,63 @@ fn gravel_texels(size: usize) -> Vec<u8> {
     lit_texels(size, &height, &albedo, &hollow, 0.9, &edge)
 }
 
-/// Era 3, Industrial: cobbles. Rounded grey setts laid in courses, every
-/// other course shifted half a sett, with dark joints between them.
-fn cobble_texels(size: usize) -> Vec<u8> {
-    const ROWS: i32 = 18;
-    const COLS: i32 = 12;
+/// Era 3, Industrial: brick paving in basket weave. Small red-brown bricks
+/// laid in pairs, each pair turned across its neighbours', in sand joints;
+/// each brick a little different in tone, a few burnt darker, their edges
+/// worn round. Laid to a sharp edge (`EDGES`).
+fn brick_texels(size: usize) -> Vec<u8> {
+    // Squares of two bricks across the texture (even, so the weave tiles).
+    const PAIRS: i32 = 28;
     let sf = size as f32;
-    // Joints and rounding are sized for a 256 texel texture.
-    let k = sf / 256.0;
-    let (rh, cw) = (sf / ROWS as f32, sf / COLS as f32);
+    let cell = sf / PAIRS as f32;
+    // Joints and rounding in proportion to the brick.
+    let k = cell / 16.0;
     let mut height = vec![0.0f32; size * size];
     let mut albedo = vec![[0.0f32; 3]; size * size];
     let mut hollow = vec![1.0f32; size * size];
     for v in 0..size {
         for u in 0..size {
             let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
-            let row = (fv / rh).floor() as i32;
-            let shift = if row % 2 == 1 { 0.5 } else { 0.0 };
-            let x = (fu + shift * cw).rem_euclid(sf);
-            let col = (x / cw).floor() as i32;
-            let (rw, rr) = (row.rem_euclid(ROWS), col.rem_euclid(COLS));
-            // Position within the sett, in texels from its middle.
-            let p = Vec2::new(
-                (x / cw - col as f32 - 0.5) * cw,
-                (fv / rh - row as f32 - 0.5) * rh,
-            );
-            // Each sett a little different in size, tone and wear.
-            let jitter = hash01(rr, rw, 211);
-            let half = Vec2::new(
-                cw / 2.0 - k * (0.8 + 0.8 * jitter),
-                rh / 2.0 - k * (0.7 + 0.6 * jitter),
-            );
-            let radius = 3.2 * k;
-            let q = p.abs() - (half - Vec2::splat(radius));
-            let d = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - radius;
-            let grain = hash01(u as i32, v as i32, 221);
-            let mottle = fractal(fu, fv, size, 16, 3, 231);
-            let tone = 0.5 + 0.2 * hash01(rr, rw, 213) + 0.1 * (mottle - 0.5);
-            let warm = 0.05 * (hash01(rr, rw, 215) - 0.5);
-            let stone = [
-                tone * (1.0 + warm) + 0.03 * (grain - 0.5),
-                tone + 0.03 * (grain - 0.5),
-                tone * (1.0 - warm) + 0.03 * (grain - 0.5),
-            ];
-            // Grit and mud in the joints.
-            let joint_tone = 0.14 + 0.07 * grain + 0.05 * mottle;
-            let joint = [joint_tone * 1.1, joint_tone, joint_tone * 0.9];
-            let on = 1.0 - smoothstep((d + 0.5 * k) / (1.2 * k));
             let i = v * size + u;
-            albedo[i] = std::array::from_fn(|c| joint[c] + (stone[c] - joint[c]) * on);
-            // A low dome, highest in the middle of the sett, worn flat on top.
-            let dome = smoothstep(-d / (radius + 2.0 * k));
-            height[i] = 0.35 * dome + 0.02 * grain * on;
-            hollow[i] = 0.75 + 0.25 * on;
+            let (cx, cz) = ((fu / cell).floor() as i32, (fv / cell).floor() as i32);
+            let (lx, lz) = (fu / cell - cx as f32, fv / cell - cz as f32);
+            // Which brick of the pair, and where in it (texels from its
+            // middle); the pair lies along u or along v by turns.
+            let along_u = (cx + cz).rem_euclid(2) == 0;
+            let (second, p, half) = if along_u {
+                (
+                    lz >= 0.5,
+                    Vec2::new((lx - 0.5) * cell, ((lz * 2.0).fract() - 0.5) * cell / 2.0),
+                    Vec2::new(cell / 2.0, cell / 4.0),
+                )
+            } else {
+                (
+                    lx >= 0.5,
+                    Vec2::new(((lx * 2.0).fract() - 0.5) * cell / 2.0, (lz - 0.5) * cell),
+                    Vec2::new(cell / 4.0, cell / 2.0),
+                )
+            };
+            let id = (
+                cx.rem_euclid(PAIRS) * 2 + i32::from(second),
+                cz.rem_euclid(PAIRS),
+            );
+            let radius = 1.2 * k;
+            let q = p.abs() - (half - Vec2::splat(0.9 * k + radius));
+            let d = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - radius;
+            let on = 1.0 - smoothstep((d + 0.4 * k) / k);
+            let grain = hash01(u as i32, v as i32, 511);
+            let mottle = fractal(fu, fv, size, 32, 2, 513);
+            let tone = 0.85 + 0.25 * hash01(id.0, id.1, 515) + 0.08 * (mottle - 0.5);
+            let brick = if hash01(id.0, id.1, 517) < 0.06 {
+                [0.4 * tone, 0.21 * tone, 0.15 * tone]
+            } else {
+                [0.52 * tone, 0.27 * tone, 0.18 * tone]
+            }
+            .map(|c| c + 0.03 * (grain - 0.5));
+            let joint = [0.5, 0.47, 0.41].map(|c| c * (0.85 + 0.15 * grain));
+            albedo[i] = std::array::from_fn(|c| joint[c] + (brick[c] - joint[c]) * on);
+            height[i] = 0.12 * smoothstep(-d / (3.0 * k)) + 0.01 * grain;
+            hollow[i] = 0.8 + 0.2 * on;
         }
     }
     // Laid to a sharp edge: the alpha never moves it (`EDGES`).
@@ -1067,7 +1071,7 @@ fn cobble_texels(size: usize) -> Vec<u8> {
         &height,
         &albedo,
         &hollow,
-        1.0,
+        0.8,
         &vec![0.5; size * size],
     )
 }
@@ -1536,7 +1540,20 @@ mod tests {
     }
 
     #[test]
-    fn tracks_fade_into_the_grass_and_cobbles_meet_it_sharply() {
+    fn the_industrial_road_is_red_brick() {
+        let texels = road_texels(64, 3);
+        let mut mean = [0.0f32; 3];
+        for t in texels.chunks(4) {
+            for c in 0..3 {
+                mean[c] += f32::from(t[c]) / (64.0 * 64.0);
+            }
+        }
+        // Clearly red: red well over green over blue.
+        assert!(mean[0] > mean[1] + 30.0 && mean[1] > mean[2], "{mean:?}");
+    }
+
+    #[test]
+    fn tracks_fade_into_the_grass_and_bricks_meet_it_sharply() {
         for era in 1..=ERAS {
             let edge = EDGES[era_index(era)];
             // A soft edge fades out, wavering, before the mesh ends.
@@ -1592,7 +1609,7 @@ mod tests {
         // Sand is lighter than gravel, asphalt darker than all.
         assert!(means[0] > means[1], "{means:?}");
         assert!(means[3] < means[1] && means[3] < means[2], "{means:?}");
-        // A pale kerb for cobbles and asphalt, a dark shoulder before.
+        // A pale kerb for bricks and asphalt, a dark shoulder before.
         assert!(LOOKS[0].z > 0.0 && LOOKS[1].z > 0.0);
         assert!(LOOKS[2].z < 0.0 && LOOKS[3].z < 0.0);
     }
