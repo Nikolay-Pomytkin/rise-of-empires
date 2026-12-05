@@ -5,6 +5,7 @@
 //! placement ghost.
 
 mod art;
+mod auto_scale;
 mod borders;
 mod building;
 mod grid;
@@ -18,6 +19,7 @@ mod terrain;
 mod water;
 
 pub use art::*;
+pub use auto_scale::*;
 pub use borders::*;
 pub use building::*;
 pub use grid::*;
