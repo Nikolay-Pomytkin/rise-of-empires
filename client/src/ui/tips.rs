@@ -183,9 +183,9 @@ pub fn reset_tips(mut tips: ResMut<Tips>) {
     tips.offered = false;
 }
 
-const WIDTH: f32 = 460.0;
-const TEXT_HEIGHT: f32 = 118.0;
-const BUTTON_SIZE: egui::Vec2 = egui::vec2(120.0, 34.0);
+const WIDTH: f32 = 340.0;
+const TEXT_SIZE: f32 = 13.0;
+const BUTTON_SIZE: egui::Vec2 = egui::vec2(84.0, 26.0);
 
 pub fn ui_tips(
     mut contexts: EguiContexts,
@@ -212,63 +212,79 @@ pub fn ui_tips(
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
             ui.painter()
-                .rect_filled(rect, 0.0, theme::with_alpha(palette::INK_DEEP, 110));
+                .rect_filled(rect, 0.0, theme::with_alpha(palette::INK_DEEP, 90));
         });
 
-    let tip = &TIPS[tips.at % TIPS.len()];
+    let at = tips.at % TIPS.len();
+    let tip = &TIPS[at];
     let mut show = settings.show_tips;
     let (mut previous, mut next, mut close) = (false, false, false);
     egui::Area::new(egui::Id::new("tips"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            let plaque = theme::plaque_frame().show(ui, |ui| {
-                ui.set_width(WIDTH);
-                ui.vertical_centered(|ui| {
-                    theme::paint_heading(
-                        ui,
-                        "Tips",
-                        &format!("{} of {}", tips.at % TIPS.len() + 1, TIPS.len()),
+            let plaque = theme::plaque_frame()
+                .inner_margin(egui::Margin::symmetric(18, 14))
+                .show(ui, |ui| {
+                    ui.set_width(WIDTH);
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    let font = egui::FontId::proportional(TEXT_SIZE);
+                    let body = |ui: &egui::Ui, text: &str| {
+                        theme::wrapped_galley(
+                            ui,
+                            text,
+                            font.clone(),
+                            palette::PARCHMENT,
+                            WIDTH,
+                            usize::MAX,
+                        )
+                    };
+                    // As tall as the longest tip, so the buttons stay put.
+                    let text_height = TIPS
+                        .iter()
+                        .map(|tip| body(ui, tip.text).size().y)
+                        .fold(0.0, f32::max);
+
+                    // The tip's title, and which tip it is.
+                    let title = theme::display_galley(ui, tip.title, 17.0, 1.0, palette::GOLD);
+                    let count = format!("Tip {} of {}", at + 1, TIPS.len());
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(WIDTH, title.size().y),
+                        egui::Sense::hover(),
                     );
+                    ui.painter().galley(rect.min, title, palette::GOLD);
+                    ui.painter().text(
+                        rect.right_center(),
+                        egui::Align2::RIGHT_CENTER,
+                        count,
+                        egui::FontId::proportional(11.5),
+                        palette::PARCHMENT_DIM,
+                    );
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::vec2(WIDTH, text_height), egui::Sense::hover());
+                    ui.painter()
+                        .galley(rect.min, body(ui, tip.text), palette::PARCHMENT);
+
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        let visuals = ui.visuals_mut();
+                        visuals.override_text_color = Some(palette::PARCHMENT_DIM);
+                        visuals.selection.bg_fill = palette::GOLD_DIM;
+                        visuals.widgets.inactive.bg_fill = palette::BUTTON_HOVER;
+                        ui.style_mut()
+                            .text_styles
+                            .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+                        ui.checkbox(&mut show, "Show tips at the start of a match");
+                    });
+                    ui.horizontal(|ui| {
+                        previous = theme::atlas_button(ui, "Previous", BUTTON_SIZE, true).clicked();
+                        next = theme::atlas_button(ui, "Next", BUTTON_SIZE, true).clicked();
+                        let gap = WIDTH - 3.0 * BUTTON_SIZE.x - 2.0 * 6.0;
+                        ui.add_space(gap.max(0.0));
+                        close =
+                            theme::atlas_button_primary(ui, "Close", BUTTON_SIZE, true).clicked();
+                    });
                 });
-                ui.add_space(12.0);
-                // The same height for every tip, so the buttons stay put.
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(WIDTH, TEXT_HEIGHT), egui::Sense::hover());
-                let title = theme::display_galley(ui, tip.title, 19.0, 1.0, palette::GOLD);
-                let title_height = title.size().y;
-                ui.painter().galley(rect.min, title, palette::GOLD);
-                let text = theme::wrapped_galley(
-                    ui,
-                    tip.text,
-                    egui::FontId::proportional(15.0),
-                    palette::PARCHMENT,
-                    WIDTH,
-                    6,
-                );
-                ui.painter().galley(
-                    rect.min + egui::vec2(0.0, title_height + 8.0),
-                    text,
-                    palette::PARCHMENT,
-                );
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    let visuals = ui.visuals_mut();
-                    visuals.override_text_color = Some(palette::PARCHMENT);
-                    visuals.selection.bg_fill = palette::GOLD_DIM;
-                    visuals.widgets.inactive.bg_fill = palette::BUTTON_HOVER;
-                    ui.checkbox(&mut show, "Show tips at the start of a match");
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    previous = theme::atlas_button(ui, "Previous", BUTTON_SIZE, true).clicked();
-                    next = theme::atlas_button(ui, "Next", BUTTON_SIZE, true).clicked();
-                    let gap = WIDTH - 3.0 * BUTTON_SIZE.x - 20.0;
-                    ui.add_space(gap.max(0.0));
-                    close = theme::atlas_button_primary(ui, "Close", BUTTON_SIZE, true).clicked();
-                });
-            });
             theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
         });
 
@@ -293,7 +309,7 @@ mod tests {
         for tip in TIPS {
             assert!(!tip.title.is_empty());
             assert!(tip.title.len() <= 24, "{}", tip.title);
-            // Six lines at most at the plaque's width.
+            // A few lines at the plaque's width, not an essay.
             assert!(tip.text.len() <= 330, "{}: {}", tip.title, tip.text.len());
             assert!(!tip.text.contains("  "), "{}", tip.title);
         }
