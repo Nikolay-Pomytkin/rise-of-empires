@@ -562,6 +562,46 @@ impl SimSession {
     pub fn tick(&self) -> u64 {
         self.current.as_ref().map_or(0, |snapshot| snapshot.tick)
     }
+
+    /// Spend `seconds` of frame time on whole ticks of the local sim, at
+    /// most `most` in one frame, and set how far between the last two ticks
+    /// the picture is.
+    ///
+    /// A frame that runs several ticks still leaves the picture moving
+    /// between the last two, like any other: below 20 frames a second every
+    /// frame is one of those, and jumping to the newest tick on each made
+    /// everything move in jerks.
+    fn advance(&mut self, seconds: f32, most: u32) {
+        let step = 1.0 / self.tick_rate as f32;
+        // A long stall is not made up: the match runs at most five ticks
+        // behind the clock.
+        self.accumulator = (self.accumulator + seconds).min(step * 5.0);
+        let Some(runtime) = self.runtime.as_mut() else {
+            return;
+        };
+        // (A hair over, so five ticks' worth of time is five ticks whatever
+        // the rounding.)
+        let ticks = ((self.accumulator / step + 1e-4) as u32).min(most);
+        self.accumulator = (self.accumulator - ticks as f32 * step).max(0.0);
+        // The tick before the last one run, when this frame runs more than
+        // one: what the picture moves on from.
+        let mut before = None;
+        for tick in 0..ticks {
+            if ticks > 1 && tick + 1 == ticks {
+                before = runtime.get_snapshot().cloned();
+            }
+            runtime.step();
+        }
+        if ticks > 0 {
+            if let Some(last) = runtime.get_snapshot().cloned() {
+                if before.is_some() {
+                    self.current = before;
+                }
+                self.show(last, false);
+            }
+        }
+        self.alpha = (self.accumulator / step).clamp(0.0, 1.0);
+    }
 }
 
 /// The computer opponents of the match `setup` describes: the players after
@@ -841,36 +881,9 @@ pub fn drive_sim(
         session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
         return;
     }
-    session.accumulator = (session.accumulator + time.delta_secs()).min(step * 5.0);
-
     // Waiting for the art or the tips, only that first tick.
     let most = if waiting { 1 } else { 5 };
-    let mut steps = 0;
-    while session.accumulator >= step && steps < most {
-        session.accumulator -= step;
-        if let Some(runtime) = session.runtime.as_mut() {
-            runtime.step();
-        }
-        steps += 1;
-    }
-
-    if steps > 0 {
-        if let Some(snap) = session
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.get_snapshot().cloned())
-        {
-            // After a stall, don't sweep everything across the gap.
-            let accumulator = session.accumulator;
-            session.show(snap, steps > 1);
-            session.accumulator = accumulator;
-            if steps > 1 {
-                return;
-            }
-        }
-    }
-
-    session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
+    session.advance(time.delta_secs(), most);
 }
 
 #[cfg(test)]
@@ -928,6 +941,44 @@ mod tests {
             .map(|def| def.name.as_str())
             .collect();
         assert_eq!(names, ["Granary", "Lumber Mill", "Smelter"]);
+    }
+
+    #[test]
+    fn a_slow_frame_still_moves_between_the_last_two_ticks() {
+        let mut session = SimSession::default();
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &SkirmishSetup::default());
+        let step = 1.0 / DEFAULT_TICK_RATE as f32;
+
+        // An ordinary frame: one tick, the picture part of the way to it.
+        session.advance(step * 1.25, 5);
+        assert_eq!(session.tick(), 1);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 0);
+        assert!((session.alpha - 0.25).abs() < 1e-3, "{}", session.alpha);
+
+        // A slow one, three ticks long: still between the last two, not
+        // jumped to the newest.
+        session.advance(step * 3.25, 5);
+        assert_eq!(session.tick(), 4);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 3);
+        assert!((session.alpha - 0.5).abs() < 1e-3, "{}", session.alpha);
+        // The borders and roads are the newest tick's.
+        let runtime = session.runtime.as_ref().unwrap();
+        assert_eq!(
+            session.info.as_ref().unwrap().territory(),
+            runtime.territory()
+        );
+
+        // A stall is not made up: five ticks at most, and no further behind.
+        session.advance(2.0, 5);
+        assert_eq!(session.tick(), 9);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 8);
+        assert!(session.alpha < 1e-3, "{}", session.alpha);
+
+        // Held to one tick (while the art loads), the rest waits.
+        session.advance(step * 2.0, 1);
+        assert_eq!(session.tick(), 10);
+        assert_eq!(session.previous.as_ref().unwrap().tick, 9);
+        assert!(session.alpha > 0.999, "{}", session.alpha);
     }
 
     #[test]
