@@ -568,6 +568,30 @@
                 "sail": (frames: 8, fps: 8.0, frame: (256, 158), anchor: (128.19, 64.69)),
             },
         ),
+        "caravan_industrial": (
+            sheet: "sprites/units/caravan_industrial_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.7494),
+            footprint: 159.8,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (200, 128), anchor: (84.20, 30.23)),
+                "row": (frames: 8, fps: 10.0, frame: (256, 208), anchor: (127.94, 64.79)),
+                "walk": (frames: 8, fps: 16.0, frame: (214, 129), anchor: (97.03, 30.33)),
+            },
+        ),
+        "caravan_modern": (
+            sheet: "sprites/units/caravan_modern_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.7819),
+            footprint: 162.8,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (180, 138), anchor: (71.88, 33.73)),
+                "row": (frames: 8, fps: 10.0, frame: (256, 174), anchor: (127.94, 64.85)),
+                "walk": (frames: 8, fps: 16.0, frame: (180, 140), anchor: (71.88, 33.79)),
+            },
+        ),
     },
     terrain: (
         layers: {
@@ -718,5 +742,7 @@
         "cavalry_modern": "sprites/portraits/cavalry_modern_{layer}.png",
         "mounted_archer_modern": "sprites/portraits/mounted_archer_modern_{layer}.png",
         "trebuchet_modern": "sprites/portraits/trebuchet_modern_{layer}.png",
+        "caravan_industrial": "sprites/portraits/caravan_industrial_{layer}.png",
+        "caravan_modern": "sprites/portraits/caravan_modern_{layer}.png",
     },
 )

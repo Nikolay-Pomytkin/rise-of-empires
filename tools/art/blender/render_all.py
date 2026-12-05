@@ -420,6 +420,7 @@ import industrial_civic  # noqa: E402
 import industrial_engines  # noqa: E402
 import industrial_military  # noqa: E402
 import industrial_mounted  # noqa: E402
+import industrial_trade  # noqa: E402
 import industrial_units  # noqa: E402
 import industrial_works  # noqa: E402
 import modern  # noqa: E402
@@ -427,6 +428,7 @@ import modern_citizen  # noqa: E402
 import modern_civic  # noqa: E402
 import modern_military  # noqa: E402
 import modern_navy  # noqa: E402
+import modern_trade  # noqa: E402
 import modern_units  # noqa: E402
 import modern_vehicles  # noqa: E402
 import modern_works  # noqa: E402
@@ -440,6 +442,7 @@ ERA_MODULES = {
         industrial_units,
         industrial_mounted,
         industrial_engines,
+        industrial_trade,
         industrial_citizen,
     ),
     "modern": (
@@ -450,6 +453,7 @@ ERA_MODULES = {
         modern_units,
         modern_vehicles,
         modern_navy,
+        modern_trade,
         modern_citizen,
     ),
 }
