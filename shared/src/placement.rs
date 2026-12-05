@@ -16,7 +16,7 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 23] = [
+    pub const ALL: [BuildingType; 24] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -26,6 +26,7 @@ impl BuildingType {
         BuildingType::LumberMill,
         BuildingType::Smelter,
         BuildingType::Market,
+        BuildingType::Temple,
         BuildingType::Barracks,
         BuildingType::Library,
         BuildingType::Dockyard,
@@ -78,6 +79,7 @@ impl BuildingType {
             BuildingType::OilWell => "oil wells",
             BuildingType::Castle => "castles",
             BuildingType::Market => "markets",
+            BuildingType::Temple => "temples",
             // One of each in the world; never counted in the plural.
             BuildingType::HangingGardens => "the Hanging Gardens",
             BuildingType::GreatLibrary => "the Great Library",
@@ -108,6 +110,7 @@ impl BuildingType {
             BuildingType::OilWell => "oil well",
             BuildingType::Castle => "castle",
             BuildingType::Market => "market",
+            BuildingType::Temple => "temple",
             BuildingType::HangingGardens => "the Hanging Gardens",
             BuildingType::GreatLibrary => "the Great Library",
             BuildingType::Colossus => "the Colossus",
@@ -719,6 +722,7 @@ mod tests {
             garrison: None,
             border_push: 0,
             trade_post: false,
+            arms_city: None,
         }
     }
 

@@ -157,10 +157,8 @@ pub fn territory_system(
     let mut bastions: Vec<(EntityId, Bastion)> = buildings
         .iter()
         .filter_map(|(sim, owner, pos, building)| {
-            let push = game_data
-                .building_defs
-                .for_type(building.building_type)?
-                .border_push;
+            let def = game_data.building_defs.for_type(building.building_type)?;
+            let push = border_push(def, modifiers.get(owner.player_id).reach().temple_push);
             (push > 0).then_some((
                 sim.id,
                 Bastion {
@@ -180,15 +178,27 @@ pub fn territory_system(
     }
 }
 
+/// Tiles a finished building of `def` pushes its city's border out, for an
+/// owner whose religion adds `temple_push` to a temple's
+/// ([`crate::Reach`]).
+pub fn border_push(def: &shared::BuildingDef, temple_push: u32) -> u32 {
+    if def.arms_city.is_some() {
+        def.border_push + temple_push
+    } else {
+        def.border_push
+    }
+}
+
 /// The claims borders are worked out from, as a snapshot shows them: every
-/// finished town center's, reaching `radius(owner)`, each pushed out by its
-/// city's finished castles ([`push_borders`]), in id order. The client
-/// works its borders out with this, and they agree with
+/// finished town center's, reaching its owner's border radius, each pushed
+/// out by its city's finished castles and temples ([`push_borders`]), in id
+/// order. `reach` is each player's ([`crate::Modifiers::reach`]). The
+/// client works its borders out with this, and they agree with
 /// [`territory_system`]'s.
 pub fn snapshot_claims(
     entities: &[EntitySnapshot],
     data: &GameData,
-    radius: impl Fn(PlayerId) -> f32,
+    reach: impl Fn(PlayerId) -> crate::Reach,
 ) -> Vec<Claim> {
     let finished = entities.iter().filter(|e| e.construction.is_none());
     let mut claims: Vec<Claim> = finished
@@ -197,7 +207,7 @@ pub fn snapshot_claims(
         .filter_map(|e| {
             let owner = e.owner?;
             Some(Claim {
-                radius: radius(owner),
+                radius: reach(owner).radius,
                 ..Claim::new(e.id.0, owner, e.position[0], e.position[2])
             })
         })
@@ -208,7 +218,9 @@ pub fn snapshot_claims(
             let EntityType::Building(building) = e.entity_type else {
                 return None;
             };
-            let push = data.building_defs.for_type(building)?.border_push;
+            let owner = e.owner?;
+            let def = data.building_defs.for_type(building)?;
+            let push = border_push(def, reach(owner).temple_push);
             (push > 0).then_some((
                 e.id,
                 Bastion {
@@ -606,7 +618,15 @@ pub fn work_system(
         Query<&Inside>,
         Query<(&SimEntity, &Owner, &Unit, &mut Fisher)>,
     ),
+    // Land tiles each player holds, for taxation: worked out from the
+    // borders and the map whenever the borders change, so not state.
+    (map, mut land): (Res<WorldMap>, Local<BTreeMap<PlayerId, u32>>),
 ) {
+    if territory.is_changed() || map.is_changed() {
+        *land = territory
+            .0
+            .tiles_held(|x, z| map.0.terrain(x, z) == shared::Terrain::Land);
+    }
     let mut working: BTreeMap<EntityId, u32> = BTreeMap::new();
     for task in citizens.iter() {
         if let (Task::Work { building, .. }, true) = (task.task, task.arrived) {
@@ -729,14 +749,20 @@ pub fn work_system(
         }
     }
 
-    // Tribute (a wonder's): each tick pays what brings the minute's total
-    // to `per_minute * t / ticks_per_minute`, so a minute pays exactly
+    // Tribute (a wonder's) and taxes (`shared::tax_per_minute` for the land
+    // held): each tick pays what brings the minute's total to
+    // `per_minute * t / ticks_per_minute`, so a minute pays exactly
     // `per_minute` with nothing carried between ticks.
     let now = tick.tick();
     for player in sim_world.players.values_mut() {
         let id = player.id.0;
         player.storage = storage.get(&id).copied().unwrap_or_default();
-        let tribute = modifiers.get(player.id).tribute;
+        let mods = modifiers.get(player.id);
+        let mut tribute = mods.tribute;
+        if mods.tax_percent > 0 {
+            let held = land.get(&player.id).copied().unwrap_or(0);
+            tribute.gold += shared::tax_per_minute(held, mods.tax_percent);
+        }
         let mut paid = shared::ResourceBundle::ZERO;
         for resource in shared::ResourceType::ALL {
             let rate = u64::from(tribute.get(resource));

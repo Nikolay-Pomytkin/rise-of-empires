@@ -66,6 +66,10 @@
 //   walks between two of its owner's finished trade posts in different
 //   cities and is paid in gold at each end, more the farther apart they
 //   are (shared/src/trade.rs).
+// - arms_city: while it stands finished, its city's town center shoots as
+//   `attack` describes (a temple's; `per_soldier` counts for nothing, as a
+//   town center holds no garrison). Religion research (CityDefenceBonus in
+//   techs.roe) adds to its range and to this building's border_push.
 
 BuildingDefs(
     buildings: [
@@ -234,6 +238,30 @@ BuildingDefs(
             storage: (gold: 300),
             required_age: Some("classical_age"),
             trade_post: true,
+        ),
+        (
+            building_type: Temple,
+            category: Civilian,
+            name: "Temple",
+            description: "From the Classical Age, one per city. Pushes the city's border out, and while it stands the town center shoots arrows at enemies in reach. Research religion here for more border, reach and town center hit points, and taxation for gold from the land you hold",
+            cost: (wood: 150, stone: 150),
+            build_ticks: 500,
+            hp: 1500,
+            footprint: 3,
+            sight: 7.0,
+            armor: 2,
+            researches: true,
+            city_only: true,
+            per_city: Some(1),
+            required_age: Some("classical_age"),
+            border_push: 2,
+            arms_city: Some((
+                attack: 5,
+                range: 6.0,
+                cooldown_ticks: 40,
+                arrows: 2,
+                max_arrows: 2,
+            )),
         ),
         (
             building_type: Dockyard,

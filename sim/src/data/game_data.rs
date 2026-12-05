@@ -313,6 +313,25 @@ impl PlayerModifiers {
     }
 }
 
+/// How far a player's borders reach ([`Modifiers::reach`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reach {
+    /// Its town centers' border radius, in tiles.
+    pub radius: f32,
+    /// Tiles a temple pushes its city's border beyond its own push
+    /// (religion research).
+    pub temple_push: u32,
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Self {
+            radius: shared::BORDER_RADIUS,
+            temple_push: 0,
+        }
+    }
+}
+
 /// Computed modifiers for a single player
 #[derive(Debug, Clone, Default)]
 pub struct Modifiers {
@@ -346,6 +365,15 @@ pub struct Modifiers {
     /// The tier each unit type is at, where research has raised it past the
     /// first ([`Modifiers::tier`]).
     pub unit_tiers: BTreeMap<UnitType, u8>,
+    /// Religion: tiles every building that arms its city (a temple) pushes
+    /// its border further, beyond its own `border_push`.
+    pub city_border_bonus: u32,
+    /// Religion: tiles further a town center armed by a temple shoots.
+    pub city_range_bonus: u32,
+    /// Religion: more hit points for every town center (percent).
+    pub city_hp_bonus: u32,
+    /// Taxation rate (percent; [`shared::tax_per_minute`]).
+    pub tax_percent: u32,
 }
 
 impl Modifiers {
@@ -424,6 +452,14 @@ impl Modifiers {
         shared::BORDER_RADIUS + self.border_bonus as f32
     }
 
+    /// How far this player's borders reach, for working claims out.
+    pub fn reach(&self) -> Reach {
+        Reach {
+            radius: self.border_radius(),
+            temple_push: self.city_border_bonus,
+        }
+    }
+
     /// The tier a unit type is at (1 until researched further).
     pub fn tier(&self, unit: UnitType) -> u8 {
         self.unit_tiers.get(&unit).copied().unwrap_or(1)
@@ -467,6 +503,16 @@ impl Modifiers {
                 self.tribute.set(*resource, more);
             }
             TechEffect::AttritionBonus { per_second } => self.attrition_bonus += per_second,
+            TechEffect::CityDefenceBonus {
+                border,
+                range,
+                hp_percent,
+            } => {
+                self.city_border_bonus += border;
+                self.city_range_bonus += range;
+                self.city_hp_bonus += hp_percent;
+            }
+            TechEffect::Taxation { percent } => self.tax_percent += percent,
             TechEffect::UnitUpgrade { unit, tier } => {
                 let at = self.unit_tiers.entry(*unit).or_insert(1);
                 *at = (*at).max(*tier);

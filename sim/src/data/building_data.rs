@@ -81,7 +81,8 @@ impl BuildingDefs {
             for effect in &b.effects {
                 // Research's once-only, unlock and upgrade effects mean
                 // nothing on a building; unit hit points aren't applied
-                // anywhere yet.
+                // anywhere yet; religion and taxation are a temple's
+                // research.
                 if matches!(
                     effect,
                     shared::Effect::PopulationCapBonus { .. }
@@ -89,6 +90,8 @@ impl BuildingDefs {
                         | shared::Effect::UnlockBuilding { .. }
                         | shared::Effect::UnitHpBonus { .. }
                         | shared::Effect::UnitUpgrade { .. }
+                        | shared::Effect::CityDefenceBonus { .. }
+                        | shared::Effect::Taxation { .. }
                 ) {
                     return Err(format!(
                         "building '{name}' has an effect buildings can't have: {effect:?}"

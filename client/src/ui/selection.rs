@@ -420,10 +420,49 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
                     .filter(|e| e.inside == Some(entity.id))
                     .count() as u32
             });
-            building_stats(def, inside)
+            let stats = building_stats(def, inside);
+            match armed_range(session, entity) {
+                Some(range) => Some(
+                    stats
+                        .into_iter()
+                        .chain([format!("Shoots · Range {range:.0}")])
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ),
+                None => stats,
+            }
         }
         EntityType::ResourceNode(_) => None,
     }
+}
+
+/// How far a town center shoots, while a finished temple of its owner's in
+/// its city arms it (as `armed_town_centers` in the sim works it out).
+fn armed_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
+    if entity.entity_type != EntityType::Building(shared::BuildingType::TownCenter)
+        || entity.construction.is_some()
+    {
+        return None;
+    }
+    let (info, snapshot) = (session.info.as_ref()?, session.current.as_ref()?);
+    let owner = entity.owner?;
+    let player = snapshot.players.iter().find(|p| p.id == owner)?;
+    let attack = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(owner) && e.construction.is_none())
+        .filter(|e| e.assimilating.is_none())
+        .filter_map(|e| match e.entity_type {
+            EntityType::Building(kind) => Some((e, info.building_def(kind)?.arms_city?)),
+            _ => None,
+        })
+        .find(|(e, _)| {
+            info.territory()
+                .city_at(owner, e.position[0], e.position[2])
+                .is_some_and(|city| city.id == entity.id.0)
+        })?
+        .1;
+    Some(attack.range + info.modifiers(player, snapshot).city_range_bonus as f32)
 }
 
 /// "Armour 4 · Garrison 3 / 10": a building's armour, and for one that
@@ -466,7 +505,7 @@ fn combat_line(entity: &EntitySnapshot, tick_rate: u32) -> Option<String> {
 /// whether it has a granary and a lumber mill.
 fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
     use shared::BuildingType;
-    if entity.entity_type != EntityType::Building(BuildingType::TownCenter)
+    if entity.entity_type != EntityType::Building(shared::BuildingType::TownCenter)
         || entity.construction.is_some()
     {
         return None;
@@ -498,6 +537,7 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
         (BuildingType::LumberMill, "lumber mill"),
         (BuildingType::Smelter, "smelter"),
         (BuildingType::Market, "market"),
+        (shared::BuildingType::Temple, "temple"),
     ] {
         if in_city(kind, true) > 0 {
             parts.push(name.to_owned());
@@ -762,6 +802,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::Building(shared::BuildingType::Market) => "Market",
+        EntityType::Building(shared::BuildingType::Temple) => "Temple",
         EntityType::ResourceNode(ResourceType::Food) => "Fish",
         EntityType::ResourceNode(ResourceType::Gold) => "Gold",
         EntityType::ResourceNode(ResourceType::Knowledge) => "Knowledge",

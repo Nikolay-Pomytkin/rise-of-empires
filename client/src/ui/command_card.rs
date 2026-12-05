@@ -55,7 +55,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 23] = [
+const BUILD_MENU: [BuildingType; 24] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -64,6 +64,7 @@ const BUILD_MENU: [BuildingType; 23] = [
     BuildingType::LumberMill,
     BuildingType::Smelter,
     BuildingType::Market,
+    BuildingType::Temple,
     BuildingType::Library,
     BuildingType::University,
     BuildingType::TownCenter,
@@ -612,7 +613,8 @@ pub fn ui_command_card(
                 building_type,
                 notes,
             } => {
-                let title = if *building_type == BuildingType::Library {
+                let title = if matches!(building_type, BuildingType::Library | BuildingType::Temple)
+                {
                     "Research"
                 } else {
                     "Upgrades"
@@ -965,6 +967,18 @@ fn choose_card(
             .map(|p| p.researched_techs.as_slice())
             .unwrap_or_default();
         let notes = match (def.boost, session.info.as_ref()) {
+            // A temple: the town center it arms.
+            (None, Some(info)) if def.arms_city.is_some() => {
+                let range = def.arms_city.map_or(0.0, |attack| attack.range)
+                    + one
+                        .owner
+                        .and_then(|o| snapshot.players.iter().find(|p| p.id == o))
+                        .map_or(0, |owner| info.modifiers(owner, snapshot).city_range_bonus)
+                        as f32;
+                vec![format!(
+                    "While it stands, this city's town center shoots at enemies within {range:.0} tiles of its walls. Religion reaches further; taxation pays gold for your land."
+                )]
+            }
             (Some(boost), Some(info)) => {
                 let mods = match one
                     .owner

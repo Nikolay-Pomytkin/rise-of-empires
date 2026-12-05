@@ -60,4 +60,26 @@ pub enum Effect {
     /// on, is of `tier` (`units.roe`): a new name and new numbers, and in
     /// time a new look. Technologies only.
     UnitUpgrade { unit: UnitType, tier: u8 },
+    /// Religion: every building that arms its city (a temple,
+    /// `arms_city` in `buildings.roe`) pushes its border `border` tiles
+    /// further and its town center shoots `range` tiles further, and every
+    /// town center has `hp_percent` more hit points. Technologies only.
+    CityDefenceBonus {
+        border: u32,
+        range: u32,
+        hp_percent: u32,
+    },
+    /// Taxation: gold every minute for the land the player holds,
+    /// `percent` of a gold for every [`TAX_TILES`] land tiles inside their
+    /// borders. Technologies only.
+    Taxation { percent: u32 },
+}
+
+/// Land tiles that pay a gold a minute at a taxation rate of 100%.
+pub const TAX_TILES: u32 = 30;
+
+/// Gold a minute a player holding `land_tiles` of land pays at a taxation
+/// rate of `percent`.
+pub fn tax_per_minute(land_tiles: u32, percent: u32) -> u32 {
+    (u64::from(land_tiles) * u64::from(percent) / (100 * u64::from(TAX_TILES))) as u32
 }

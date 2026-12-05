@@ -298,6 +298,10 @@ fn hidden_state_digest(
         for unit in UnitType::ALL {
             h.u8(mods.tier(unit));
         }
+        h.u32(mods.city_border_bonus);
+        h.u32(mods.city_range_bonus);
+        h.u32(mods.city_hp_bonus);
+        h.u32(mods.tax_percent);
     }
     // Matches won and lost are in the snapshot's player list.
 

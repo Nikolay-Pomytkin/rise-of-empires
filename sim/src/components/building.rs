@@ -87,6 +87,12 @@ impl Workplace {
 #[derive(Component, Clone, Debug, Default)]
 pub struct TownCenter;
 
+/// A building that arms its city's town center while it stands finished (a
+/// temple: `arms_city` in buildings.roe). The town center then shoots
+/// (`tower_volleys` in `combat.rs`).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct ArmsCity;
+
 /// Marker for Barracks buildings
 #[derive(Component, Clone, Debug, Default)]
 pub struct Barracks;

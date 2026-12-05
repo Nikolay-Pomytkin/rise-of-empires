@@ -339,9 +339,13 @@ pub(crate) fn spawn_building(
     if def.is_wonder() {
         entity_commands.insert(Wonder);
     }
-    // It shoots only once finished (`combat_system` skips foundations).
-    if def.attack.is_some() {
+    // It shoots only once finished (`combat_system` skips foundations). A
+    // town center shoots only while a temple in its city arms it.
+    if def.attack.is_some() || def.building_type == BuildingType::TownCenter {
         entity_commands.insert(Tower::default());
+    }
+    if def.arms_city.is_some() {
+        entity_commands.insert(ArmsCity);
     }
     if let Some((unit, every_seconds)) = def.free_unit() {
         let every = every_seconds * tick_rate.max(1);

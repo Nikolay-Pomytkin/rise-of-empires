@@ -24,6 +24,7 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
         BuildingType::LumberMill => "lumber_mill",
         BuildingType::Smelter => "smelter",
         BuildingType::Market => "market",
+        BuildingType::Temple => "temple",
         BuildingType::Library => "library",
         BuildingType::University => "university",
         BuildingType::Barracks => "barracks",

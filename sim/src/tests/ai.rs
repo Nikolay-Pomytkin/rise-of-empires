@@ -548,3 +548,30 @@ fn medium_opponents_go_up_an_age_and_raise_a_wonder() {
     }
     panic!("no wonder in half an hour");
 }
+
+#[test]
+fn hard_opponents_raise_a_temple_and_research_there() {
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let opponent = PlayerId(2);
+    for _ in 0..50 {
+        let snapshot = run(&mut runtime, 1200);
+        let temples = count(
+            &snapshot,
+            opponent,
+            EntityType::Building(BuildingType::Temple),
+        );
+        let researched = &player(&snapshot, opponent).researched_techs;
+        if temples > 0
+            && researched
+                .iter()
+                .any(|id| id.starts_with("religion") || id.starts_with("taxation"))
+        {
+            return;
+        }
+    }
+    panic!("no temple, or no research at it, in fifty minutes");
+}

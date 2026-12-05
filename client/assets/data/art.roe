@@ -155,6 +155,9 @@
         "stable_modern": (path: "sprites/buildings/stable_modern_{layer}.png", size: (676, 371), anchor: (288.80, 144.40), footprint: 594.0, pick: Some((7, 23, 583, 368))),
         "town_center_modern": (path: "sprites/buildings/town_center_modern_{layer}.png", size: (768, 758), anchor: (384.20, 193.60), footprint: 678.8, pick: Some((99, 56, 689, 756))),
         "university_modern": (path: "sprites/buildings/university_modern_{layer}.png", size: (620, 501), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((17, 12, 553, 499))),
+        "temple": (path: "sprites/buildings/temple_{layer}.png", size: (651, 546), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((57, 19, 544, 543))),
+        "temple_mediterranean": (path: "sprites/buildings/temple_mediterranean_{layer}.png", size: (657, 527), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((16, 17, 561, 525))),
+        "temple_asian": (path: "sprites/buildings/temple_asian_{layer}.png", size: (592, 508), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((46, 27, 512, 505))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -744,5 +747,8 @@
         "trebuchet_modern": "sprites/portraits/trebuchet_modern_{layer}.png",
         "caravan_industrial": "sprites/portraits/caravan_industrial_{layer}.png",
         "caravan_modern": "sprites/portraits/caravan_modern_{layer}.png",
+        "temple": "sprites/portraits/temple_{layer}.png",
+        "temple_asian": "sprites/portraits/temple_asian_{layer}.png",
+        "temple_mediterranean": "sprites/portraits/temple_mediterranean_{layer}.png",
     },
 )

@@ -1,10 +1,12 @@
 //! Unit tiers: research at a unit's building (`Effect::UnitUpgrade`) moves
 //! its player on to the type's next tier (`UnitDef::tier`), which every one
-//! they have takes at once, as in Rise of Nations.
+//! they have takes at once, as in Rise of Nations. Town centers' hit points
+//! follow their owner's religion the same way.
 
 use bevy_ecs::prelude::*;
+use shared::BuildingType;
 
-use crate::components::{CombatStats, Health, Owner, Unit};
+use crate::components::{CombatStats, Health, Owner, TownCenter, UnderConstruction, Unit};
 use crate::data::{GameData, PlayerModifiers};
 
 /// Bring every unit to its owner's tier for its type: its name, speed,
@@ -48,5 +50,34 @@ pub fn promotion_system(
                 ..fresh
             };
         }
+    }
+}
+
+/// Every finished town center's hit points at what its owner's religion
+/// makes them (`Modifiers::city_hp_bonus`, from a temple's research), its
+/// wounds kept in proportion when they change: so a captured one comes to
+/// its new owner's.
+pub fn town_hit_points_system(
+    game_data: Res<GameData>,
+    modifiers: Res<PlayerModifiers>,
+    mut towns: Query<(&Owner, &mut Health), (With<TownCenter>, Without<UnderConstruction>)>,
+) {
+    let Some(def) = game_data.building_defs.for_type(BuildingType::TownCenter) else {
+        return;
+    };
+    // Each from its own owner's research alone, so the order doesn't matter.
+    for (owner, mut health) in &mut towns {
+        let bonus = modifiers.get(owner.player_id).city_hp_bonus;
+        let want = (u64::from(def.hp) * u64::from(100 + bonus) / 100) as u32;
+        // Compared before borrowing mutably, so ones that stay as they are
+        // aren't marked changed.
+        if health.max == want {
+            continue;
+        }
+        if health.current > 0 && health.max > 0 {
+            let share = u64::from(health.current) * u64::from(want) / u64::from(health.max);
+            health.current = (share as u32).clamp(1, want);
+        }
+        health.max = want;
     }
 }

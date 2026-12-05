@@ -134,8 +134,14 @@ impl bevy_app::Plugin for SimPlugin {
                     // (trade adds to the income work just counted).
                     (systems::work_system, systems::trade_system).chain(),
                     // Training and research, then every unit at its
-                    // owner's tier.
-                    (systems::production_system, systems::promotion_system).chain(),
+                    // owner's tier and every town center at its owner's
+                    // religion.
+                    (
+                        systems::production_system,
+                        systems::promotion_system,
+                        systems::town_hit_points_system,
+                    )
+                        .chain(),
                     systems::rally_system,
                     systems::find_work_system,
                     // What everyone sees from where they now stand, then

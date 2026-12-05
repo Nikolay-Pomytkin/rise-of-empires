@@ -7120,6 +7120,252 @@ def market_asian():
     _bamboo_fence(m, (1.42, -0.55), (1.42, 0.1))
 
 
+# Temples ---------------------------------------------------------------------
+#
+# A city's civic temple: three tiles square, like the library and the market,
+# and taller than either, so it reads as the city's landmark. No symbols of
+# any real faith: a weathervane, an altar fire, a gilt finial.
+
+
+def _weathervane(m, x, y, z, h=0.34):
+    """An iron rod with a gilt ball, a pointer arrow and a tail vane."""
+    cylinder(0.012, h, (x, y, z + h / 2), m["iron"], verts=6)
+    sphere(0.035, (x, y, z + h * 0.45), m["gold"], subdiv=2)
+    vz = z + h * 0.78
+    box((0.3, 0.012, 0.012), (x, y, vz), m["iron"], rot=(0, 0, math.radians(35)), bevel=False)
+    d = (math.cos(math.radians(35)), math.sin(math.radians(35)))
+    box((0.07, 0.012, 0.07), (x + d[0] * 0.15, y + d[1] * 0.15, vz), m["gold"], rot=(0, math.radians(45), math.radians(35)), bevel=False)
+    box((0.1, 0.01, 0.08), (x - d[0] * 0.13, y - d[1] * 0.13, vz + 0.02), m["gold"], rot=(0, 0, math.radians(35)), bevel=False)
+    for k in (0, 1):  # the compass arms
+        box((0.16, 0.01, 0.01), (x, y, z + h * 0.62), m["iron"], rot=(0, 0, k * math.pi / 2), bevel=False)
+
+
+def _round_window(m, wall, u, z, r=0.14, lit=True, frame="cut_stone"):
+    """A round window with a stone ring and eight spokes."""
+    p = wall.pt(u, z, -0.005)
+    cylinder(r, 0.02, p, m["lit"] if lit else m["glass"], verts=20, rot=_disc_rot(wall), smooth=False)
+    q = wall.pt(u, z, 0.02)
+    ring(r, 0.03, q, m[frame], rot=_disc_rot(wall), segments=20)
+    for k in range(4):
+        wall.box(u, z, 2 * r, 0.018, 0.02, m[frame], out=0.005, tilt=k * math.pi / 4, bevel=False)
+    cylinder(0.035, 0.03, wall.pt(u, z, 0.012), m[frame], verts=10, rot=_disc_rot(wall))
+
+
+def _bell(m, x, y, z, r=0.11):
+    """A bronze bell hung from a beam, mouth down."""
+    bronze = tint(m["gold"], 0.62, warm=0.1)
+    cylinder(r, r * 1.3, (x, y, z), bronze, verts=16, radius_top=r * 0.55)
+    sphere(r * 0.55, (x, y, z + r * 0.65), bronze, scale=(1, 1, 0.6), subdiv=2)
+    ring(r * 0.98, 0.012, (x, y, z - r * 0.6), bronze, segments=16)
+
+
+def temple():
+    """A stone hall with a steep slate roof, buttresses and tall arched
+    windows, a round window over its arched door, and a square bell tower
+    beside the front with open belfry arches, a bell, a slate spire and a
+    weathervane; team banners, roof trim and flag."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=91)
+    _path(m, [(-0.3, -1.45), (-0.3, -1.05)], seed=91, r=0.1)
+
+    # The hall, its ridge running back from the front gable.
+    nx, ny, nw, nd = -0.32, 0.22, 1.16, 2.0
+    x0, y0 = nx - nw / 2, ny - nd / 2
+    box((nw + 0.16, nd + 0.16, 0.12), (nx, ny, 0.06), tint(m["stone"], 0.72))
+    for wall, a, b in ((Wall("-y", y0 - 0.08), x0 - 0.08, nx + nw / 2 + 0.08), (Wall("-x", x0 - 0.08), y0 - 0.08, ny + nd / 2 + 0.08)):
+        masonry(wall, a, b, 0.0, 0.12, m["stone"], block=(0.3, 0.12), seed=91)
+    Z0, H = 0.12, 1.28
+    wins = [(y - 0.11, y + 0.11, 0.42, 1.08) for y in (-0.38, 0.22, 0.82)]
+    front, left = _ashlar_block(m, nx, ny, nw, nd, Z0, H, holes_front=((nx - 0.25, nx + 0.25, Z0, Z0 + 0.78),), holes_left=wins, mat="stone", seed=92, cornice=False)
+    for y in (-0.38, 0.22, 0.82):
+        _window(m, left, y, 0.73, w=0.16, h=0.56, frame="cut_stone", shutters=False, lit=y == 0.22, arch=True, sill="cut_stone")
+        left.box(y, 0.73, 0.016, 0.56, 0.03, m["iron"], bevel=False)
+    _buttresses(m, left, (-0.68, -0.08, 0.52, 1.1), Z0, H - 0.1, mat="cut_stone", depth=0.16)
+    for wall, a, b in ((left, y0, ny + nd / 2),):
+        wall.box((a + b) / 2, H - 0.03, b - a + 0.04, 0.06, 0.06, m["cut_stone"])
+    roof = _root(nx, ny, H, math.radians(90))
+    tiled_gable(nd, nw, 0.78, (0, 0, 0), m["slate"], style="slate", overhang=0.1, end_mat=m["stone"], trim=m["team"], seed=91, parent=roof)
+    # The front: an arched door under a round window, banners either side.
+    _door(m, front, nx, w=0.4, h=0.72, z0=Z0, frame="cut_stone", planks=4, arch=True, step="cut_stone")
+    _round_window(m, front, nx, 1.42, r=0.15)
+    for s in (-1, 1):
+        _wall_banner(m, front, nx + s * 0.4, 1.1, w=0.17, h=0.5)
+    quoins(x0, y0, Z0, H, m["cut_stone"], course=0.15, proud=0.02, seed=93)
+    sphere(0.05, (nx, y0 - 0.06, H + 0.86), m["gold"], subdiv=2)  # gable finial
+    cylinder(0.025, 0.1, (nx, y0 - 0.06, H + 0.79), m["cut_stone"], verts=8)
+
+    # The bell tower beside the front.
+    tx, ty, tw = 0.66, -0.52, 0.66
+    TH = 2.08
+    tfront, tleft = _ashlar_block(m, tx, ty, tw, tw, 0.0, TH, holes_front=((tx - 0.13, tx + 0.13, 1.5, 1.95),), holes_left=((ty - 0.13, ty + 0.13, 1.5, 1.95),), mat="stone", seed=94)
+    for wall, u in ((tfront, tx), (tleft, ty)):
+        # Open belfry arches, dark inside, with a louvre sill.
+        wall.box(u, 1.66, 0.24, 0.32, 0.02, m["window"], out=-0.012, bevel=False)
+        _arch(wall, u, 1.82, 0.003, 0.12, 0.02, m["window"], out=-0.012)
+        _arch(wall, u, 1.82, 0.12, 0.16, 0.04, m["cut_stone"])
+        for s in (-1, 1):
+            wall.box(u + s * 0.14, 1.66, 0.04, 0.32, 0.04, m["cut_stone"])
+        wall.box(u, 1.49, 0.32, 0.04, 0.07, m["cut_stone"])
+        _window(m, wall, u, 0.95, w=0.08, h=0.22, frame="cut_stone", shutters=False, lit=False, sill="cut_stone", mullion=False, arch=True)
+    _bell(m, tx, ty, 1.7, r=0.1)
+    box((0.03, tw - 0.1, 0.03), (tx, ty, 1.84), m["timber"])
+    _buttresses(m, tfront, (tx - tw / 2 + 0.05,), 0.0, 1.2, mat="cut_stone", depth=0.12)
+    _buttresses(m, tleft, (ty - tw / 2 + 0.05,), 0.0, 1.2, mat="cut_stone", depth=0.12)
+    # Spire with corner pinnacles, a gilt ball and the weathervane.
+    tiled_hip(tw, tw, 0.82, (tx, ty, TH + 0.05), m["slate"], style="slate", overhang=0.04, ridge=0.0, thickness=0.04, trim=m["team"], seed=95)
+    for dx in (-1, 1):
+        for dy in (-1, 1):
+            px, py = tx + dx * (tw / 2 + 0.01), ty + dy * (tw / 2 + 0.01)
+            box((0.09, 0.09, 0.1), (px, py, TH + 0.1), m["cut_stone"])
+            cylinder(0.05, 0.18, (px, py, TH + 0.24), m["cut_stone"], verts=4, radius_top=0.004, rot=(0, 0, math.pi / 4))
+    _weathervane(m, tx, ty, TH + 0.84, h=0.36)
+
+    # The grounds: lamps by the door, a bench, shrubs, a low wall at the back.
+    _lantern(m, -0.85, -1.18, post=0.6)
+    _lantern(m, 0.2, -1.22, post=0.6)
+    _bench(m, 0.75, 0.25, length=0.42, rot=math.radians(90))
+    _potted_shrub(m, -1.3, -1.25, seed=91)
+    _potted_shrub(m, 1.25, -1.25, seed=92)
+    _potted_shrub(m, 0.6, -1.15, r=0.08, seed=93)
+    _low_wall(m, (0.45, 1.35), (1.35, 1.35), seed=91)
+    _low_wall(m, (1.35, -0.05), (1.35, 1.35), seed=92)
+    _gate_pier(m, 1.35, -0.12, h=0.36)
+    _cypress(m, 1.0, 0.95, h=0.85, seed=91)
+
+
+def temple_mediterranean():
+    """A columned temple on a three-stepped podium: six columns across the
+    front and a colonnade down the side round a walled cella with a bronze
+    door and team banners, a team frieze, a barrel-tiled roof with a carved
+    pediment and gilt finials; in front, an altar with a fire in a brazier."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=95)
+    cx, cy = 0.05, 0.22
+    # The podium, three steps all round.
+    for k, (w, d) in enumerate(((2.7, 2.5), (2.52, 2.32), (2.34, 2.14))):
+        z0, z1 = k * 0.11, (k + 1) * 0.11
+        box((w, d, 0.11), (cx, cy, (z0 + z1) / 2), m["marble"] if k else tint(m["stone"], 0.85))
+        for wall, a, b in ((Wall("-y", cy - d / 2), cx - w / 2, cx + w / 2), (Wall("-x", cx - w / 2), cy - d / 2, cy + d / 2)):
+            masonry(wall, a, b, z0, z1, m["marble"] if k else m["stone"], block=(0.34, 0.11), proud=0.008, gap=0.01, seed=95 + k, shade=0.05)
+    Z = 0.33
+    W, D = 2.14, 1.94
+    # The cella inside the colonnade.
+    front, left = _med_walls(m, cx + 0.05, cy + 0.12, 1.3, 1.34, Z, Z + 1.36, seed=96, holes_front=((cx - 0.22, cx + 0.32, Z, Z + 0.9),))
+    door = Wall("-y", cy + 0.12 - 0.67)
+    _door(m, door, cx + 0.05, w=0.42, h=0.86, z0=Z, frame="marble", planks=2, step=None)
+    for k in range(2):
+        for zz in (0.3, 0.6):
+            sphere(0.016, door.pt(cx + 0.05 + (k - 0.5) * 0.2, Z + 0.86 * zz, 0.03), m["gold"], subdiv=1)
+    for s in (-1, 1):
+        _wall_banner(m, door, cx + 0.05 + s * 0.42, Z + 1.25, w=0.2, h=0.7)
+    # Columns: six across the front, a row down the left, and the back corners.
+    CH = 1.46
+    xs = [cx - W / 2 + 0.12 + k * (W - 0.24) / 5 for k in range(6)]
+    fy, by = cy - D / 2 + 0.1, cy + D / 2 - 0.1
+    _columns(m, xs, fy, CH, z0=Z, radius=0.08)
+    _columns(m, xs[:1] + xs[-1:], by, CH, z0=Z, radius=0.08)
+    for k in range(1, 4):
+        _columns(m, [xs[0]], fy + k * (by - fy) / 4, CH, z0=Z, radius=0.08)
+    # Entablature: architrave, a team frieze with triglyphs, a cornice.
+    ez = Z + CH + 0.02
+    box((W, D, 0.12), (cx, cy, ez + 0.06), m["marble"])
+    box((W - 0.02, D - 0.02, 0.14), (cx, cy, ez + 0.19), m["team"])
+    for k in range(11):
+        Wall("-y", cy - D / 2 + 0.01).box(cx - W / 2 + 0.06 + k * (W - 0.12) / 10, ez + 0.19, 0.05, 0.14, 0.012, m["marble"], bevel=False)
+    for k in range(9):
+        Wall("-x", cx - W / 2 + 0.01).box(cy - D / 2 + 0.06 + k * (D - 0.12) / 8, ez + 0.19, 0.05, 0.14, 0.012, m["marble"], bevel=False)
+    box((W + 0.1, D + 0.1, 0.05), (cx, cy, ez + 0.285), m["marble"])
+    rz = ez + 0.31
+    # Team hangings between the outer columns of the front.
+    for k in (0, 4):
+        _wall_banner(m, Wall("-y", fy), (xs[k] + xs[k + 1]) / 2, ez - 0.04, w=0.18, h=0.62, out=-0.02)
+    roof = _root(cx, cy, rz, math.radians(90))
+    tiled_gable(D + 0.04, W + 0.04, 0.5, (0, 0, 0), m["roof_tile"], style="barrel", overhang=0.08, thickness=0.05, end_mat=m["marble"], trim=m["marble"], seed=95, parent=roof)
+    # The pediment: a raking cornice, a gilt roundel with laurel sprays.
+    ped = Wall("-y", cy - D / 2 - 0.02)
+    _round_shield(m, ped, cx, rz + 0.17, r=0.09, boss="gold")
+    for s in (-1, 1):
+        for k in range(4):
+            sphere(0.03, ped.pt(cx + s * (0.14 + k * 0.08), rz + 0.15 - k * 0.025, 0.02), m["olive"], scale=(1.4, 1, 0.8), subdiv=1)
+    fy_edge = cy - D / 2 - 0.09
+    for (x, z, r) in ((cx, rz + 0.58, 0.07), (cx - W / 2 - 0.04, rz + 0.05, 0.05), (cx + W / 2 + 0.04, rz + 0.05, 0.05)):
+        cylinder(0.03, 0.08, (x, fy_edge, z - 0.04), m["marble"], verts=8)
+        sphere(r, (x, fy_edge, z + 0.02), m["gold"], subdiv=2)
+    # Before the steps: an altar with a fire in a bronze brazier.
+    ax, ay = cx - 0.05, -1.28
+    box((0.5, 0.3, 0.06), (ax, ay, 0.03), m["stone"])
+    box((0.42, 0.24, 0.26), (ax, ay, 0.19), m["marble"])
+    alt = Wall("-y", ay - 0.12)
+    alt.box(ax, 0.2, 0.32, 0.12, 0.012, m["team"], bevel=False)
+    alt.box(ax, 0.2, 0.26, 0.06, 0.012, m["gold"], out=0.012, bevel=False)
+    box((0.48, 0.3, 0.04), (ax, ay, 0.34), m["marble"])
+    bronze = tint(m["gold"], 0.6, warm=0.1)
+    cylinder(0.05, 0.05, (ax, ay, 0.385), bronze, verts=12, radius_top=0.03)
+    cylinder(0.07, 0.06, (ax, ay, 0.44), bronze, verts=14, radius_top=0.11)
+    sphere(0.085, (ax, ay, 0.48), _glow()[0], scale=(1, 1, 0.45), subdiv=1)
+    sphere(0.05, (ax, ay, 0.52), _glow()[1], scale=(1, 1, 0.9), subdiv=1)
+    # Tall bronze tripods, cypresses and a statue on a plinth.
+    for x in (-0.9, 0.95):
+        _brazier(m, x, -1.25, h=0.5)
+    _cypress(m, -1.36, -1.3, h=1.0, seed=95)
+    _cypress(m, 1.38, 1.3, h=1.05, seed=96)
+    _cypress(m, -1.4, 1.25, h=0.9, seed=97)
+    _olive_tree(m, 1.3, -1.25, s=0.75, seed=95)
+
+
+def temple_asian():
+    """A temple hall on a high stone platform: lacquered posts and paper
+    screens under a double roof of curved tiles, its eaves trimmed in team
+    colour, a gilt finial on the ridge and lanterns hung from the eaves;
+    stairs up the front, a bronze censer, stone lanterns and a roofed gate."""
+    m = BM()
+    dirt_patch(1.5, 1.5, seed=97)
+    hx, hy = 0.12, 0.32
+    PH = 0.36
+    _platform(m, hx, hy, 2.3, 1.95, PH, seed=97)
+    # Stairs up the front.
+    sy = hy - 1.95 / 2
+    for k in range(3):
+        box((0.62, 0.36 - k * 0.12, PH / 3 * (k + 1)), (hx, sy - 0.18 + k * 0.06, PH / 6 * (k + 1)), m["cut_stone"])
+    for s in (-1, 1):
+        box((0.06, 0.38, PH + 0.08), (hx + s * 0.34, sy - 0.17, (PH + 0.08) / 2), m["stone"], rot=(0.0, 0, 0))
+    _railing(m, (hx - 1.1, sy + 0.08), (hx - 0.4, sy + 0.08), z=PH)
+    _railing(m, (hx + 0.4, sy + 0.08), (hx + 1.1, sy + 0.08), z=PH)
+    _railing(m, (hx - 1.1, sy + 0.08), (hx - 1.1, hy + 0.9), z=PH)
+    # The hall, five bays across, its middle one the doors.
+    W, D = 1.66, 1.2
+    Z1 = PH + 0.84
+    _asian_walls(m, hx, hy + 0.08, W, D, PH, Z1, bays_front=5, bays_left=3, door_bay=2, lit=((True, 1), (True, 3), (False, 1)))
+    _plaque(m, Wall("-y", hy + 0.08 - D / 2), hx, Z1 - 0.18, w=0.3, h=0.1, out=0.03)
+    # The lower roof all round, and an upper storey under the main roof.
+    tiled_pagoda(W, D, 0.34, (hx, hy + 0.08, Z1), m["tile_dark"], overhang=0.34, flare=0.2, ridge=W * 0.3, sag=0.1, trim=m["team"], seed=97)
+    U0, U1 = Z1 + 0.22, Z1 + 0.6
+    _asian_walls(m, hx, hy + 0.1, 1.16, 0.74, U0 - 0.06, U1, bays_front=3, bays_left=2, lit=((True, 1),))
+    tiled_pagoda(1.16, 0.74, 0.5, (hx, hy + 0.1, U1), m["tile_dark"], overhang=0.36, flare=0.24, ridge=0.6, sag=0.12, trim=m["team"], seed=98)
+    # A gilt finial on the middle of the ridge.
+    fz = U1 + 0.5 + 0.06
+    cylinder(0.06, 0.06, (hx, hy + 0.1, fz), m["gold"], verts=12)
+    for k in range(4):
+        cylinder(0.055 - k * 0.01, 0.022, (hx, hy + 0.1, fz + 0.06 + k * 0.05), m["gold"], verts=12)
+    sphere(0.045, (hx, hy + 0.1, fz + 0.28), m["gold"], subdiv=2)
+    cylinder(0.012, 0.12, (hx, hy + 0.1, fz + 0.37), m["gold"], verts=6)
+    # Lanterns hung from the lower eave's corners.
+    for (x, y) in ((hx - W / 2 - 0.2, hy + 0.08 - D / 2 - 0.2), (hx + W / 2 + 0.2, hy + 0.08 - D / 2 - 0.2), (hx - W / 2 - 0.2, hy + 0.08 + D / 2 + 0.2)):
+        cylinder(0.004, 0.14, (x, y, Z1 - 0.05), m["iron"], verts=4)
+        _paper_lantern(m, x, y, Z1 - 0.18, r=0.055)
+    # The courtyard: a bronze censer, stone lanterns and a roofed gate.
+    _ding(m, hx, -1.0, s=0.75)
+    _stone_lantern(m, hx - 0.62, -1.18, s=0.9)
+    _stone_lantern(m, hx + 0.62, -1.18, s=0.9)
+    _path(m, [(hx, -1.48), (hx, -1.2)], seed=97, r=0.1)
+    _paifang(m, hx, -1.38, w=0.56, h=0.64)
+    _pine(m, -1.25, -1.2, s=0.85, seed=97)
+    _pine(m, 1.3, 1.2, s=0.8, seed=98)
+    _nobori(m, -1.38, 0.2, 1.4)
+    _nobori(m, -1.38, -0.5, 1.4)
+    _bamboo_fence(m, (1.42, -0.9), (1.42, 0.6))
+
+
 # Fish ------------------------------------------------------------------------
 
 
