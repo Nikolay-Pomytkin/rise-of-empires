@@ -501,6 +501,7 @@ pub fn generate_snapshot(
             status: player.status,
             capital: player.capital,
             land_share: player.land_share,
+            trade_roads: player.trade_roads.iter().copied().collect(),
         };
         snapshot.players.push(player_snapshot);
     }

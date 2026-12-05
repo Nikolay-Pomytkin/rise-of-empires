@@ -92,6 +92,7 @@ mod tests {
             status: Default::default(),
             capital: None,
             land_share: 0,
+            trade_roads: vec![],
         }
     }
 

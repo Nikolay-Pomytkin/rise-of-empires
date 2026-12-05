@@ -16,6 +16,11 @@
 //!   in turn: never twice running at one post, so re-sending a caravan to
 //!   where it was just paid pays nothing); one that stopped short (it
 //!   couldn't get there) gives up;
+//! - an arrival that is paid for (a trip, not a return to where it was last
+//!   paid) opens a trade road between the two posts the first time
+//!   (`PlayerState::trade_roads`), which `road_system` lays from the next
+//!   tick and the caravans then walk, as roads are quicker; one whose post
+//!   is gone is forgotten;
 //! - and what each trading caravan brings in a minute is added to its
 //!   owner's income, which `work_system` has just counted.
 //!
@@ -182,6 +187,20 @@ pub fn trade_system(
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<LandRegions>>,
 ) {
+    // A trade road whose post is gone is forgotten.
+    if sim_world
+        .players
+        .values()
+        .any(|state| !state.trade_roads.is_empty())
+    {
+        let standing: std::collections::BTreeSet<EntityId> =
+            buildings.iter().map(|(sim, ..)| sim.id).collect();
+        for state in sim_world.players.values_mut() {
+            state
+                .trade_roads
+                .retain(|(a, b)| standing.contains(a) && standing.contains(b));
+        }
+    }
     if caravans.is_empty() {
         return;
     }
@@ -297,13 +316,19 @@ pub fn trade_system(
             // Arrived: paid (unless it was paid here last), and back to the
             // other end.
             let mut paid = ResourceBundle::ZERO;
-            if trader.paid_at != Some(destination.id) {
+            let trip = trader.paid_at != Some(destination.id);
+            if trip {
                 paid.gold = gold_per_trip(trader.route_tiles);
             }
             trader.paid_at = Some(destination.id);
-            if paid.gold > 0 {
-                if let Some(state) = sim_world.get_player_mut(player) {
+            if let Some(state) = sim_world.get_player_mut(player) {
+                if paid.gold > 0 {
                     state.gather(&paid);
+                }
+                // The first trip between the two opens a road.
+                if trip {
+                    let (a, b) = (home.id.min(away.id), home.id.max(away.id));
+                    state.trade_roads.insert((a, b));
                 }
             }
             trader.heading_away = !trader.heading_away;

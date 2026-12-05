@@ -193,6 +193,11 @@ pub struct PlayerSnapshot {
     /// territory match; zero otherwise.
     #[serde(default)]
     pub land_share: u32,
+    /// The trade roads the player's caravans have opened: pairs of trade
+    /// posts (the lower id first, sorted) that a caravan has walked between.
+    /// Roads are laid between them (`RoadInputs::with_trade_roads`).
+    #[serde(default)]
+    pub trade_roads: Vec<(EntityId, EntityId)>,
 }
 
 impl PlayerSnapshot {
@@ -361,6 +366,11 @@ impl WorldSnapshot {
             h.u8(player.status as u8);
             h.option(player.capital, |h, capital| h.u64(capital.0));
             h.u32(player.land_share);
+            h.len(player.trade_roads.len());
+            for (a, b) in &player.trade_roads {
+                h.u64(a.0);
+                h.u64(b.0);
+            }
         }
 
         h.u64(self.sim_digest);

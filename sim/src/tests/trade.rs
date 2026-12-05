@@ -161,6 +161,60 @@ fn a_caravan_is_paid_at_each_end_of_its_route_and_counted_in_income() {
 }
 
 #[test]
+fn the_first_trip_between_two_cities_opens_a_road_the_caravans_then_walk() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 40.0);
+    let caravan = caravan_by(&mut runtime, market);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    let road_tiles = |r: &SimRuntime| r.roads().len();
+    let before = road_tiles(&runtime);
+    assert!(me(&runtime).trade_roads.is_empty());
+
+    // The first trip: no road yet, until it arrives.
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    let opened = (market.min(far), market.max(far));
+    assert_eq!(me(&runtime).trade_roads, vec![opened]);
+    step(&mut runtime, 2);
+    let after = road_tiles(&runtime);
+    assert!(after > before + 20, "{before} road tiles, then {after}");
+
+    // On the way back it keeps to the road.
+    let (mut on_road, mut steps) = (0, 0);
+    let mut last = entity(&runtime, caravan).unwrap().position;
+    for _ in 0..20 * 60 {
+        step(&mut runtime, 1);
+        let at = entity(&runtime, caravan).unwrap().position;
+        if at != last {
+            steps += 1;
+            if runtime.roads().road_at(at[0], at[2]) {
+                on_road += 1;
+            }
+        }
+        last = at;
+        if route(&runtime, caravan).is_some_and(|t| t.heading_away) {
+            break;
+        }
+    }
+    assert!(
+        route(&runtime, caravan).is_some_and(|t| t.heading_away),
+        "not home"
+    );
+    let share = on_road * 100 / steps.max(1);
+    assert!(share >= 95, "{share}% of {steps} steps on the road");
+
+    // The road goes when an end does.
+    let world = runtime.world_mut();
+    let gone = world.resource::<SimWorld>().get_bevy_entity(far).unwrap();
+    world.resource_mut::<SimWorld>().unregister_entity(far);
+    world.despawn(gone);
+    step(&mut runtime, 3);
+    assert!(me(&runtime).trade_roads.is_empty());
+    assert!(road_tiles(&runtime) < after);
+}
+
+#[test]
 fn sending_a_caravan_to_the_post_it_stands_at_pays_nothing() {
     let (mut runtime, layout, market) = trading_runtime();
     let far = city(&mut runtime, &layout, 40.0);

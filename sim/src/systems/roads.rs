@@ -1,5 +1,5 @@
-//! Roads round every finished building and from each one to its town
-//! center (see `shared::roads`).
+//! Roads round every finished building, from each one to its town center,
+//! and along every trade road a caravan has opened (see `shared::roads`).
 //!
 //! Units walk faster on them ([`ROAD_SPEED_PERCENT`], in `movement`) and
 //! plan their paths along them (in `pathfinding`). Roads never block
@@ -11,7 +11,7 @@ use shared::{BuildingType, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite};
 use crate::components::*;
 use crate::systems::pathfinding::RoadReach;
 use crate::systems::TerritoryMap;
-use crate::world::WorldMap;
+use crate::world::{SimWorld, WorldMap};
 
 /// How fast a land unit walks on a road, in percent of its usual speed.
 pub const ROAD_SPEED_PERCENT: u32 = 150;
@@ -87,14 +87,23 @@ fn sites<'a>(buildings: &'a SiteQuery) -> impl Iterator<Item = RoadSite> + 'a {
         })
 }
 
+/// Every trade road the players' caravans have opened, as building ids.
+fn trade_roads(sim_world: &SimWorld) -> impl Iterator<Item = (u64, u64)> + '_ {
+    sim_world
+        .players
+        .values()
+        .flat_map(|state| state.trade_roads.iter().map(|(a, b)| (a.0, b.0)))
+}
+
 /// Lay out the roads again when what they depend on has changed: the
-/// buildings, the trees and peaks, or the borders. Runs right after the
+/// buildings, the trees and peaks, the borders, or the trade roads. Runs right after the
 /// borders, so this tick's roads come from the world as the last tick left
 /// it, the same world the last snapshot showed.
 pub fn road_system(
     mut roads: ResMut<Roads>,
     map: Res<WorldMap>,
     territory: Res<TerritoryMap>,
+    sim_world: Res<SimWorld>,
     buildings: SiteQuery,
     nodes: Query<(&SimPosition, &ResourceNode)>,
 ) {
@@ -105,6 +114,9 @@ pub fn road_system(
     for (pos, node) in &nodes {
         print.node(node.resource_type, pos.x, pos.z);
     }
+    for (a, b) in trade_roads(&sim_world) {
+        print.trade_road(a, b);
+    }
     if print == roads.print {
         return;
     }
@@ -113,7 +125,8 @@ pub fn road_system(
         nodes
             .iter()
             .map(|(pos, node)| (node.resource_type, pos.x, pos.z)),
-    );
+    )
+    .with_trade_roads(trade_roads(&sim_world));
     *roads = Roads::new(RoadNetwork::compute(&map.0, &territory.0, inputs));
     roads.print = print;
 }

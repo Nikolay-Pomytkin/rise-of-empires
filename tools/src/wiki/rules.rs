@@ -391,7 +391,7 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"roads\">Roads</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Roads lay themselves: a ring round every finished building, and a way from each building in your borders to your nearest town center. Units on foot and horseback move {}% faster on them. Roads never block anything.</p>",
+        "<p>Roads lay themselves: a ring round every finished building, a way from each building in your borders to your nearest town center, and a trade road between two cities once a caravan has made the trip. Units on foot and horseback move {}% faster on them. Roads never block anything.</p>",
         sim::systems::ROAD_SPEED_PERCENT - 100
     );
 
@@ -421,6 +421,7 @@ fn economy(data: &Data) -> Page {
             trip(60)
         ),
         "So a far city pays more a minute, not just more a trip: a caravan makes fewer trips on a long route, but each pays more by more.".to_owned(),
+        "The first time a caravan arrives at the far end of its route, a trade road is laid between the two, close to the straight line between them, and caravans walk it from then on, faster than over open ground. It lasts as long as both ends stand. Roads stay on land, so cities across water get none.".to_owned(),
         "A new caravan sets out by itself for your farthest city. Select caravans and right click your market or town center in another city to send them there; any other order ends their trading.".to_owned(),
         "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight.".to_owned(),
         "With a dockyard, caravans row across water like other land units, so cities on other islands trade too. Without one, a caravan trades only with cities on its own land.".to_owned(),
