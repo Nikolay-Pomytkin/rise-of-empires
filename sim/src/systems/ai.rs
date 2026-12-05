@@ -2068,22 +2068,39 @@ impl<'a> Turn<'a> {
             .collect()
     }
 
-    /// Its other cities on the capital's land, far enough from it for a
-    /// trip between them to pay.
+    /// Whether its caravans can row across water: with a finished dockyard
+    /// (`sailing_system`).
+    fn caravans_cross_water(&self) -> bool {
+        self.has_a_finished(BuildingType::Dockyard)
+    }
+
+    /// Whether a caravan at `at` can get to `post`: across water only once
+    /// it can row there.
+    fn caravan_reaches(&self, at: (f32, f32), post: &BuildingView) -> bool {
+        self.caravans_cross_water()
+            || self
+                .rules
+                .regions
+                .is_none_or(|regions| regions.at(at.0, at.1) == regions.at(post.x, post.z))
+    }
+
+    /// Its other cities its caravans can get to from the capital (on its
+    /// land, or anywhere with a dockyard), far enough from it for a trip
+    /// between them to pay.
     fn trading_cities(&self) -> Vec<&'a BuildingView> {
         let mut towns = self.towns();
         let Some(capital) = towns.next() else {
             return Vec::new();
         };
         towns
-            .filter(|town| !self.across_water(capital, town))
+            .filter(|town| self.caravan_reaches((capital.x, capital.z), town))
             .filter(|town| gold_per_trip(route_tiles((capital.x, capital.z), (town.x, town.z))) > 0)
             .collect()
     }
 
     /// Send each caravan with no route trading, to its trade post farthest
     /// from it in a city other than the nearest post's (the sim makes the
-    /// nearest the other end).
+    /// nearest the other end), of those it can get to.
     fn send_caravans(&mut self) {
         let idle: Vec<(EntityId, (f32, f32))> = self
             .view
@@ -2096,14 +2113,18 @@ impl<'a> Turn<'a> {
         if idle.is_empty() {
             return;
         }
-        let posts = self.trade_posts();
+        let all = self.trade_posts();
         let tiles = |from: (f32, f32), post: &BuildingView| route_tiles(from, (post.x, post.z));
         for (caravan, at) in idle {
-            let Some(&(_, home)) = posts
+            let posts: Vec<_> = all
+                .iter()
+                .filter(|(post, _)| self.caravan_reaches(at, post))
+                .collect();
+            let Some(&&(_, home)) = posts
                 .iter()
                 .min_by_key(|(post, _)| (tiles(at, post), post.id))
             else {
-                return;
+                continue;
             };
             let to = posts
                 .iter()
@@ -2264,6 +2285,19 @@ impl<'a> Turn<'a> {
             .any(|b| b.under_construction && self.is_wonder(b.building_type));
         if building {
             return Progress::Underway;
+        }
+        // One to a city: nothing to save up for while every city has one.
+        let with_wonders: Vec<EntityId> = self
+            .own_buildings()
+            .filter(|b| self.is_wonder(b.building_type))
+            .filter_map(|b| self.city_of(b.x, b.z))
+            .collect();
+        let room = self.towns().any(|town| {
+            self.city_of(town.x, town.z)
+                .is_some_and(|city| !with_wonders.contains(&city))
+        });
+        if !room {
+            return Progress::OutOfReach;
         }
         let tree = &self.rules.data.tech_tree;
         let standing: Vec<(BuildingType, Option<PlayerId>, bool)> = self

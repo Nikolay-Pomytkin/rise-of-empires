@@ -368,6 +368,7 @@
             directions: 8,
             animations: {
                 "idle": (frames: 6, fps: 4.0, frame: (252, 160), anchor: (105.42, 38.75)),
+                "row": (frames: 8, fps: 10.0, frame: (151, 103), anchor: (75.50, 37.85)),
                 "walk": (frames: 8, fps: 16.0, frame: (256, 162), anchor: (107.66, 39.41)),
             },
         ),

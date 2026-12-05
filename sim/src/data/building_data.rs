@@ -69,6 +69,11 @@ impl BuildingDefs {
                     shared::MAX_FOOTPRINT
                 ));
             }
+            if b.is_wonder() != b.building_type.is_wonder() {
+                return Err(format!(
+                    "building '{name}' is a wonder in the data but not in BuildingType::WONDERS, or the other way round"
+                ));
+            }
             // A wonder changes hands only with its city, so it stands in one.
             if b.is_wonder() && !b.city_only {
                 return Err(format!("wonder '{name}' must be city_only"));

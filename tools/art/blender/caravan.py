@@ -12,8 +12,11 @@ these animations:
   cart pitching a little as the mule's back rises and falls, the trader
   riding it, the reins in his hands, and the pennant flying.
 
-It never fights and never boards a boat, so it has no `attack` and no
-`row`.
+- `row`: across water (once its owner has a dockyard) the trader rows the
+  citizen's little boat with a team-cloth bale of goods behind him; the mule
+  and cart are left out, as a horseman's horse is.
+
+It never fights, so it has no `attack`.
 
 Team colour is the cloth lashed over the load, the mule's saddle pad, the
 trader's scarf and hat band and the pennant at the back of the cart.
@@ -27,7 +30,7 @@ import math
 import bpy
 from mathutils import Vector
 
-from army import _drape, _seg, kit_mats
+from army import _drape, _seg, _show, kit_mats
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere, tint
 from models import BM, Citizen, _barrel, _sack, rod, stretch
 from siege import _pennant, _wheel
@@ -289,7 +292,14 @@ class Trader(Citizen):
     def __init__(self):
         self.coat = paint("trader_coat", (0.38, 0.24, 0.14), (0.24, 0.15, 0.08), scale=8)
         self.felt = paint("trader_felt", (0.27, 0.2, 0.14), (0.16, 0.12, 0.08), scale=10)
-        super().__init__("european", boat=False)
+        super().__init__("european", boat=True)
+        # His goods in the boat, behind the rowing thwart: a bale under the
+        # team cloth, roped down (shown with the boat, only in `row`).
+        m, root = BM(), self.root
+        self.boat.append(box((0.17, 0.3, 0.12), (-0.25, 0.0, 0.1), m["sack"], parent=root))
+        self.boat.append(box((0.19, 0.32, 0.05), (-0.25, 0.0, 0.17), m["team"], parent=root))
+        for y in (-0.08, 0.08):
+            self.boat.append(box((0.2, 0.012, 0.012), (-0.25, y, 0.197), m["rope"], parent=root))
 
     def _torso(self, m):
         b, coat, team = self.body, self.coat, m["team"]
@@ -419,13 +429,25 @@ class Caravan:
         self.root.rotation_euler = (0, 0, direction * math.pi / 4)
 
     def pose(self, anim, t):
-        mule, c = self.mule, self.cart
+        mule, c, trader = self.mule, self.cart, self.trader
+        rowing = anim == "row"
+        # Rowing, the trader sits in his boat on his own; otherwise he rides
+        # the cart. (Showing the cart's tree shows his boat too, which his
+        # own pose hides again.)
+        trader.root.parent = self.root if rowing else c
+        trader.root.location = (0, 0, 0) if rowing else (self.BENCH[0], 0, self.BENCH[1])
+        _show(mule.root, not rowing)
+        _show(c, not rowing)
+        for rein in self.reins:
+            rein.hide_render = rowing
+        if rowing:
+            trader.pose("row", t)
+            return
         mule.pose(anim, t)
         # The cart pitches about its axle to keep its shafts in the tugs
         # as the mule's back rises and falls.
         reach = self.MULE + Mule.TUG[0] - self.AXLE
         c.rotation_euler = (0, -math.atan2(mule.body.location.z, reach), 0)
-        trader = self.trader
         trader.pose("idle", t)
         s = math.sin(2 * math.pi * t)
         if anim == "walk":

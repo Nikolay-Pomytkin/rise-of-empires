@@ -8,27 +8,32 @@
 //!
 //! - a new caravan waiting at the market that trained it sets out for its
 //!   owner's farthest trade post in another city, once there is one;
-//! - an end of a route that is lost (gone, taken, unfinished, or no longer
-//!   in a city of its owner's), or both ends in one city, is replaced by the
-//!   trade post nearest the other end in another city; with none, the
-//!   caravan stops trading;
+//! - an end of a route that is lost (gone, taken, unfinished, no longer in
+//!   a city of its owner's, or across water it can't cross), or both ends in
+//!   one city, is replaced by the trade post nearest the other end in
+//!   another city; with none, the caravan stops trading;
 //! - one that arrives is paid and turns for the other end; one that stopped
 //!   short (it couldn't get there) gives up;
 //! - and what each trading caravan brings in a minute is added to its
 //!   owner's income, which `work_system` has just counted.
+//!
+//! Caravans cross water like other land units, each rowing a little boat,
+//! once their owner has a finished dockyard (`sailing_system`). Without one
+//! a caravan trades only with cities on the land it stands on ([`reaches`]).
 
 use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    gold_per_minute, gold_per_trip, route_tiles, BuildingType, EntityId, PlayerId, ResourceBundle,
-    Territory, TRADE_REACH,
+    gold_per_minute, gold_per_trip, route_tiles, BuildingType, Domain, EntityId, LandRegions,
+    PlayerId, ResourceBundle, Territory, TRADE_REACH,
 };
 
 use crate::components::*;
 use crate::data::GameData;
 use crate::systems::{build_spot, TerritoryMap};
 use crate::world::SimWorld;
+use crate::WorldMap;
 
 /// A finished trade post in a city of its owner's, as trade sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,22 +101,39 @@ pub(crate) fn trade_posts(
     posts
 }
 
+/// Whether a caravan at `at` that goes by `domain` can get to `post`:
+/// anywhere once it can cross water, otherwise only on the land it stands
+/// on.
+pub(crate) fn reaches(regions: &LandRegions, domain: Domain, at: (f32, f32), post: &Post) -> bool {
+    domain != Domain::Land || regions.at(at.0, at.1) == regions.at(post.x, post.z)
+}
+
 /// How long the route between two trade posts is, in tiles.
 pub(crate) fn route_tiles_of(a: &Post, b: &Post) -> u32 {
     route_tiles(a.at(), b.at())
 }
 
-/// `owner`'s trade posts in a city other than `city`.
-fn elsewhere(posts: &[Post], owner: PlayerId, city: u64) -> impl Iterator<Item = &Post> {
+/// `owner`'s trade posts in a city other than `city` that pass `reach`.
+fn elsewhere(
+    posts: &[Post],
+    owner: PlayerId,
+    city: u64,
+    reach: impl Fn(&Post) -> bool,
+) -> impl Iterator<Item = &Post> {
     posts
         .iter()
-        .filter(move |post| post.owner == owner && post.city != city)
+        .filter(move |post| post.owner == owner && post.city != city && reach(post))
 }
 
 /// The trade post of `from`'s owner farthest from it in another city (the
-/// lower id on a tie): where a new caravan goes first.
-pub(crate) fn farthest_other<'a>(posts: &'a [Post], from: &Post) -> Option<&'a Post> {
-    elsewhere(posts, from.owner, from.city)
+/// lower id on a tie), of those that pass `reach`: where a new caravan goes
+/// first.
+pub(crate) fn farthest_other<'a>(
+    posts: &'a [Post],
+    from: &Post,
+    reach: impl Fn(&Post) -> bool,
+) -> Option<&'a Post> {
+    elsewhere(posts, from.owner, from.city, reach)
         .map(|post| (route_tiles(from.at(), post.at()), post))
         // Longest first; of equals, the lower id.
         .max_by(|a, b| a.0.cmp(&b.0).then(b.1.id.cmp(&a.1.id)))
@@ -119,14 +141,15 @@ pub(crate) fn farthest_other<'a>(posts: &'a [Post], from: &Post) -> Option<&'a P
 }
 
 /// The trade post of `owner`'s nearest `at` in a city other than `city`
-/// (the lower id on a tie).
+/// (the lower id on a tie), of those that pass `reach`.
 pub(crate) fn nearest_other(
     posts: &[Post],
     owner: PlayerId,
     city: u64,
     at: (f32, f32),
+    reach: impl Fn(&Post) -> bool,
 ) -> Option<&Post> {
-    elsewhere(posts, owner, city).min_by_key(|post| (route_tiles(at, post.at()), post.id))
+    elsewhere(posts, owner, city, reach).min_by_key(|post| (route_tiles(at, post.at()), post.id))
 }
 
 /// Pay caravans that arrived, send new ones off, mend routes that lost an
@@ -137,6 +160,7 @@ pub fn trade_system(
     mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
     territory: Res<TerritoryMap>,
+    map: Res<WorldMap>,
     buildings: Query<(&SimEntity, &Owner, &SimPosition, &Building), Without<UnderConstruction>>,
     mut caravans: Query<(
         Entity,
@@ -146,11 +170,18 @@ pub fn trade_system(
         &Unit,
         &mut Trader,
         Has<MoveTarget>,
+        Option<&Mobility>,
     )>,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<LandRegions>>,
 ) {
     if caravans.is_empty() {
         return;
     }
+    if regions.is_none() || map.is_changed() {
+        *regions = Some(map.0.land_regions());
+    }
+    let regions = regions.as_ref().expect("worked out above");
     let posts = trade_posts(
         &game_data,
         &territory.0,
@@ -172,7 +203,8 @@ pub fn trade_system(
     // Gold a minute from trade, by player.
     let mut income: BTreeMap<u8, u32> = BTreeMap::new();
     for (_, entity) in order {
-        let Ok((_, _, owner, pos, unit, mut trader, moving)) = caravans.get_mut(entity) else {
+        let Ok((_, _, owner, pos, unit, mut trader, moving, mobility)) = caravans.get_mut(entity)
+        else {
             continue;
         };
         if trader.home.is_none() && trader.away.is_none() {
@@ -180,11 +212,14 @@ pub fn trade_system(
         }
         let player = owner.player_id;
         let at = (pos.x, pos.z);
+        // Where it can get to: across water only once it can row there.
+        let domain = mobility.map_or(Domain::Land, |m| m.0);
+        let reach = |post: &Post| reaches(regions, domain, at, post);
         let find = |id: Option<EntityId>| {
             id.and_then(|id| {
                 posts
                     .iter()
-                    .find(|post| post.id == id && post.owner == player)
+                    .find(|post| post.id == id && post.owner == player && reach(post))
             })
         };
         let mut home = find(trader.home);
@@ -198,8 +233,8 @@ pub fn trade_system(
                 trader.stop();
                 continue;
             };
-            let Some(far) = farthest_other(&posts, market) else {
-                continue; // no other city yet
+            let Some(far) = farthest_other(&posts, market, reach) else {
+                continue; // no other city it can get to yet
             };
             *trader = Trader {
                 home: Some(market.id),
@@ -225,7 +260,8 @@ pub fn trade_system(
                     continue;
                 }
             };
-            let Some(other) = nearest_other(&posts, player, survivor.city, survivor.at()) else {
+            let Some(other) = nearest_other(&posts, player, survivor.city, survivor.at(), reach)
+            else {
                 trader.stop();
                 commands.entity(entity).remove::<(MoveTarget, Path)>();
                 continue;
@@ -332,13 +368,23 @@ mod tests {
             market,
         ];
         // The farthest: 40 tiles either way, so the lower id.
-        assert_eq!(farthest_other(&posts, &market).map(|p| p.id.0), Some(3));
+        let anywhere = |_: &Post| true;
+        assert_eq!(
+            farthest_other(&posts, &market, anywhere).map(|p| p.id.0),
+            Some(3)
+        );
         // Its own city's town center doesn't count.
         assert_eq!(
-            nearest_other(&posts, ME, 1, market.at()).map(|p| p.id.0),
+            nearest_other(&posts, ME, 1, market.at(), anywhere).map(|p| p.id.0),
             Some(2)
         );
+        // Of those it can get to.
+        let not_west = |post: &Post| post.x >= 0.0;
+        assert_eq!(
+            farthest_other(&posts, &market, not_west).map(|p| p.id.0),
+            Some(4)
+        );
         let alone = [market, post(1, 2.0, 0.0, 1)];
-        assert!(farthest_other(&alone, &market).is_none());
+        assert!(farthest_other(&alone, &market, anywhere).is_none());
     }
 }
