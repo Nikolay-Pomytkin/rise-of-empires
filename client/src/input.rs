@@ -143,11 +143,9 @@ pub fn handle_pointer(
         }
     }
     input_state.hovered = match (cursor, input_state.mouse_world) {
-        (Some(_), Some(world)) if !pointer_blocked => {
-            pick_kind(&visuals, session.current.as_ref(), world, |kind| {
-                matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
-            })
-        }
+        (Some(_), Some(world)) if !pointer_blocked => pick_kind(&visuals, world, |kind| {
+            matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
+        }),
         _ => None,
     };
 
@@ -271,6 +269,7 @@ pub fn handle_pointer(
                 let mut boxed = Vec::new();
                 for (visual, transform) in visuals.iter() {
                     if !visual.revealed
+                        || matches!(visual.kind, EntityType::ResourceNode(_))
                         || !owned(snapshot.as_ref(), visual.sim_id, selection.active_player)
                     {
                         continue;
@@ -305,7 +304,7 @@ pub fn handle_pointer(
                 } else {
                     selection.select(vec![id]);
                 }
-            } else if let Some(enemy) = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+            } else if let Some(enemy) = pick_kind(&visuals, world, |kind| {
                 matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
             })
             .filter(|id| enemy_of(snapshot.as_ref(), *id, me))
@@ -337,7 +336,7 @@ pub fn handle_pointer(
         let trainers = trainers_only(&session, &selection);
         if !trainers.is_empty() {
             if let (Some(world), Some(grid)) = (input_state.mouse_world, input_state.mouse_grid) {
-                let target = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+                let target = pick_kind(&visuals, world, |kind| {
                     matches!(kind, EntityType::Building(_))
                 })
                 .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
@@ -362,7 +361,7 @@ pub fn handle_pointer(
         if let Some(world) = input_state.mouse_world {
             // Right click a fish site with fishing boats: they go fishing
             // (anyone else selected goes there).
-            let fish = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+            let fish = pick_kind(&visuals, world, |kind| {
                 kind == EntityType::ResourceNode(shared::ResourceType::Food)
             });
             let (boats, others): (Vec<EntityId>, Vec<EntityId>) =
@@ -388,7 +387,7 @@ pub fn handle_pointer(
             // Right click a rival's unit or building: attack it. Those that
             // can't fight stay where they are. A finished wonder can't be
             // attacked: a click on one is a move.
-            let enemy = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+            let enemy = pick_kind(&visuals, world, |kind| {
                 matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
             })
             .filter(|id| enemy_of(snapshot.as_ref(), *id, me))
@@ -403,7 +402,7 @@ pub fn handle_pointer(
             // Right click on one of your buildings: build it if unfinished,
             // otherwise work in it (or repair it, if damaged); soldiers go
             // into a finished castle. Anywhere else: move there.
-            let own_building = pick_kind(&visuals, snapshot.as_ref(), world, |kind| {
+            let own_building = pick_kind(&visuals, world, |kind| {
                 matches!(kind, EntityType::Building(_))
             })
             .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
@@ -742,17 +741,6 @@ fn box_pick(snapshot: Option<&shared::WorldSnapshot>, boxed: &[EntityId]) -> Vec
     larger.into_iter().map(|(id, _)| id).collect()
 }
 
-fn selectable_kind(snapshot: Option<&shared::WorldSnapshot>, id: EntityId) -> bool {
-    snapshot
-        .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
-        .is_some_and(|entity| {
-            matches!(
-                entity.entity_type,
-                EntityType::Unit(_) | EntityType::Building(_)
-            )
-        })
-}
-
 fn pick_closest(
     visuals: &Query<(&SimVisual, &Transform)>,
     snapshot: Option<&shared::WorldSnapshot>,
@@ -761,15 +749,17 @@ fn pick_closest(
 ) -> Option<EntityId> {
     let mut best: Option<(EntityId, f32)> = None;
     for (visual, transform) in visuals.iter() {
-        if !visual.revealed
-            || !owned(snapshot, visual.sim_id, player)
-            || !selectable_kind(snapshot, visual.sim_id)
-        {
+        // Units and buildings only: never a tree or a peak.
+        if !visual.revealed || matches!(visual.kind, EntityType::ResourceNode(_)) {
             continue;
         }
         let Some(distance) = visual.pick_distance(transform.translation.truncate(), world) else {
             continue;
         };
+        // Looked up last: only what is under the cursor.
+        if !owned(snapshot, visual.sim_id, player) {
+            continue;
+        }
         if best.is_none_or(|(_, best_d)| distance < best_d) {
             best = Some((visual.sim_id, distance));
         }
@@ -777,30 +767,17 @@ fn pick_closest(
     best.map(|(id, _)| id)
 }
 
+/// The nearest thing under the cursor that `pred` likes the kind of: a
+/// unit, a building, or one of the map's resource nodes (a fish site).
 fn pick_kind(
     visuals: &Query<(&SimVisual, &Transform)>,
-    snapshot: Option<&shared::WorldSnapshot>,
     world: Vec2,
     pred: impl Fn(EntityType) -> bool,
 ) -> Option<EntityId> {
     let mut best: Option<(EntityId, f32)> = None;
     for (visual, transform) in visuals.iter() {
         // Things hidden in the fog can't be targeted.
-        if !visual.revealed {
-            continue;
-        }
-        let kind = snapshot
-            .and_then(|snapshot| {
-                snapshot
-                    .entities
-                    .iter()
-                    .find(|entity| entity.id == visual.sim_id)
-            })
-            .map(|entity| entity.entity_type);
-        let Some(kind) = kind else {
-            continue;
-        };
-        if !pred(kind) {
+        if !visual.revealed || !pred(visual.kind) {
             continue;
         }
         let Some(distance) = visual.pick_distance(transform.translation.truncate(), world) else {

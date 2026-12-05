@@ -10,8 +10,8 @@ use bevy::ecs::system::{NonSend, NonSendMut, SystemParam};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use shared::{
-    BuildingType, CitizenActivity, Culture, EntityId, EntitySnapshot, EntityType, PlayerId,
-    ResourceType, UnitType,
+    BuildingType, CitizenActivity, Culture, EntityId, EntitySnapshot, EntityType, MapNode,
+    PlayerId, ResourceType, UnitType,
 };
 
 use crate::crops::{CropFade, FarmCrops, FarmStage, FarmStages};
@@ -38,6 +38,9 @@ pub struct MapExtents {
 #[derive(Component)]
 pub struct SimVisual {
     pub sim_id: EntityId,
+    /// What it is drawn as. A unit that becomes another is drawn again, so
+    /// this is always what the sim has.
+    pub kind: EntityType,
     /// Shown to the local player through the fog of war. Hidden entities
     /// can't be picked.
     pub revealed: bool,
@@ -185,6 +188,29 @@ pub struct VisualMap {
     entities: HashMap<EntityId, VisualLink>,
 }
 
+/// The sprite of one of the map's resource nodes: a tree, a peak, a fish
+/// site or an oil seep. [`sync_nodes`] draws them, not
+/// [`sync_presentation`].
+#[derive(Component)]
+pub(crate) struct NodeVisual;
+
+/// The map's resource nodes, as drawn. They never move or change and no
+/// snapshot carries them (`MatchInfo::nodes`), so each is drawn once when
+/// the match starts and looked at again only when the fog has changed (to
+/// show the ones just found) or when the trees a lumber camp works have.
+#[derive(Resource, Default)]
+pub struct NodeVisuals {
+    roots: HashMap<EntityId, Entity>,
+    /// The ones the player hasn't found yet, and where they are on the
+    /// grid. Found once, a node stays in view.
+    unseen: Vec<(Entity, Vec2)>,
+    /// The ones tinted as worked.
+    worked: HashSet<EntityId>,
+    /// Whose fog they were last held against, and whether it was lifted
+    /// (the debug window's "reveal all").
+    viewer: Option<(PlayerId, bool)>,
+}
+
 impl VisualMap {
     /// How far above an entity's ground point its health bar floats, in
     /// world px, if it is on screen and has one.
@@ -201,6 +227,7 @@ pub struct PresentationPlugin;
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VisualMap>()
+            .init_resource::<NodeVisuals>()
             .init_resource::<FarmStages>()
             .add_systems(
                 OnEnter(GameState::InGame),
@@ -220,6 +247,7 @@ impl Plugin for PresentationPlugin {
                 Update,
                 (
                     sync_presentation,
+                    sync_nodes,
                     show_wonder_tops,
                     crate::crops::grow_crops,
                     sync_team_layers,
@@ -299,7 +327,7 @@ fn spawn_terrain(
 fn teardown_match(
     mut commands: Commands,
     mut session: NonSendMut<SimSession>,
-    mut map: ResMut<VisualMap>,
+    (mut map, mut nodes): (ResMut<VisualMap>, ResMut<NodeVisuals>),
     mut placement: ResMut<BuildingPlacementState>,
     mut roster: ResMut<crate::session::MatchRoster>,
     visuals: Query<
@@ -322,6 +350,7 @@ fn teardown_match(
         commands.entity(entity).despawn();
     }
     map.entities.clear();
+    *nodes = NodeVisuals::default();
     placement.placing = None;
     *session = SimSession::default();
     roster.seats.clear();
@@ -370,8 +399,8 @@ pub fn sync_presentation(
     cultures: Res<PlayerCultures>,
     settings: Res<crate::settings::Settings>,
     input: Res<crate::input::InputState>,
-    // What is being placed, and each farm's season.
-    (placement, farm_stages): (Res<BuildingPlacementState>, Res<FarmStages>),
+    // Each farm's season.
+    farm_stages: Res<FarmStages>,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -404,18 +433,6 @@ pub fn sync_presentation(
         time.delta_secs()
     };
     let mut alive = HashSet::new();
-    // Trees a lumber camp works: the ones the camp being placed would claim,
-    // and those of a selected camp.
-    let mut worked: HashSet<EntityId> = placement.claims.iter().copied().collect();
-    for entity in current
-        .entities
-        .iter()
-        .filter(|e| selection.selected.contains(&e.id))
-    {
-        if let Some(workplace) = &entity.workplace {
-            worked.extend(workplace.nodes.iter().copied());
-        }
-    }
 
     for entity in &current.entities {
         alive.insert(entity.id);
@@ -570,7 +587,8 @@ pub fn sync_presentation(
                 let fish = entity
                     .fishing
                     .filter(|f| f.casting)
-                    .and_then(|f| grid_of(current, f.node));
+                    .and_then(|f| session.info.as_ref()?.node(f.node))
+                    .map(|fish| Vec2::new(fish.position[0], fish.position[2]));
                 // A unit fighting within reach faces what it fights.
                 let foe = entity
                     .combat
@@ -586,16 +604,6 @@ pub fn sync_presentation(
                     works,
                     dt,
                 );
-            }
-            if matches!(entity.entity_type, EntityType::ResourceNode(_)) {
-                let tint = if worked.contains(&entity.id) {
-                    WORKED_NODE_TINT
-                } else {
-                    Color::WHITE
-                };
-                if sprite.color != tint {
-                    sprite.color = tint;
-                }
             }
             // Unfinished buildings are faded, filling in as they go up.
             if matches!(entity.entity_type, EntityType::Building(_)) {
@@ -656,6 +664,188 @@ pub fn sync_presentation(
                 .get(link.root)
                 .is_ok_and(|(visual, ..)| visual.revealed);
             despawn_link(&mut commands, link, link.fades && seen);
+        }
+    }
+}
+
+/// Draw the map's resource nodes, once, and keep what little of them changes
+/// up to date: which the player has found, and which a lumber camp works
+/// (see [`NodeVisuals`]). On most frames this looks at no node at all.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_nodes(
+    mut commands: Commands,
+    session: NonSend<SimSession>,
+    selection: Res<SelectionState>,
+    placement: Res<BuildingPlacementState>,
+    art: Option<Res<ArtAssets>>,
+    fog: Option<Res<FogOfWar>>,
+    mut drawn: ResMut<NodeVisuals>,
+    mut sprites: Query<(&mut SimVisual, &mut Sprite, &mut Visibility), With<NodeVisual>>,
+) {
+    let (Some(info), Some(current)) = (session.info.as_ref(), session.current.as_ref()) else {
+        return;
+    };
+    let viewer = selection.active_player;
+    let lifted = fog.as_deref().is_some_and(|fog| fog.reveal_all);
+    // Resources are nobody's: in view once the land they stand on is found.
+    let found = |at: Vec2| {
+        fog.as_deref()
+            .is_none_or(|fog| fog.shows(viewer, None, at.x, at.y))
+    };
+    let shown_if = |show: bool| {
+        if show {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
+    let grid = |node: &MapNode| Vec2::new(node.position[0], node.position[2]);
+
+    if drawn.roots.is_empty() {
+        if info.nodes().is_empty() {
+            return;
+        }
+        let drawn = &mut *drawn;
+        for node in info.nodes() {
+            let at = grid(node);
+            // Trees and peaks dress for the climate they stand in.
+            let biome = info.map().biome_at(at.x, at.y);
+            let revealed = found(at);
+            let root = spawn_node(&mut commands, art.as_deref(), node, biome, revealed);
+            drawn.roots.insert(node.id, root);
+            if !revealed {
+                drawn.unseen.push((root, at));
+            }
+        }
+        drawn.viewer = Some((viewer, lifted));
+        // They can be looked up from the next frame on.
+        return;
+    }
+
+    if drawn.viewer != Some((viewer, lifted)) {
+        // Another player's fog, or the whole map shown or hidden again:
+        // every node, afresh.
+        let drawn = &mut *drawn;
+        drawn.viewer = Some((viewer, lifted));
+        drawn.unseen.clear();
+        for node in info.nodes() {
+            let Some(&root) = drawn.roots.get(&node.id) else {
+                continue;
+            };
+            let at = grid(node);
+            let revealed = found(at);
+            if let Ok((mut visual, _, mut visibility)) = sprites.get_mut(root) {
+                visual.revealed = revealed;
+                visibility.set_if_neq(shown_if(revealed));
+            }
+            if !revealed {
+                drawn.unseen.push((root, at));
+            }
+        }
+    } else if !drawn.unseen.is_empty() && fog.as_ref().is_some_and(|fog| fog.is_changed()) {
+        // The fog moves once a tick: only then can a node have been found.
+        drawn.unseen.retain(|&(root, at)| {
+            if !found(at) {
+                return true;
+            }
+            let Ok((mut visual, _, mut visibility)) = sprites.get_mut(root) else {
+                return true;
+            };
+            visual.revealed = true;
+            visibility.set_if_neq(Visibility::Inherited);
+            false
+        });
+    }
+
+    // Trees a lumber camp works: the ones the camp being placed would claim,
+    // and those of a selected camp.
+    let mut worked: HashSet<EntityId> = placement.claims.iter().copied().collect();
+    for entity in current
+        .entities
+        .iter()
+        .filter(|e| selection.selected.contains(&e.id))
+    {
+        if let Some(workplace) = &entity.workplace {
+            worked.extend(workplace.nodes.iter().copied());
+        }
+    }
+    if worked != drawn.worked {
+        for id in worked.symmetric_difference(&drawn.worked) {
+            let tint = if worked.contains(id) {
+                WORKED_NODE_TINT
+            } else {
+                Color::WHITE
+            };
+            let root = drawn.roots.get(id).copied();
+            if let Some((_, mut sprite, _)) = root.and_then(|root| sprites.get_mut(root).ok()) {
+                sprite.color = tint;
+            }
+        }
+        drawn.worked = worked;
+    }
+}
+
+/// The sprite of a resource node: its art for the `biome` it stands in, or
+/// a grey block while there is none. Hidden until the player finds it.
+fn spawn_node(
+    commands: &mut Commands,
+    art: Option<&ArtAssets>,
+    node: &MapNode,
+    biome: shared::Biome,
+    revealed: bool,
+) -> Entity {
+    let kind = EntityType::ResourceNode(node.resource);
+    let grid = Vec2::new(node.position[0], node.position[2]);
+    let position = grid_to_screen(grid.x, grid.y).extend(object_depth(kind, grid));
+    let visibility = if revealed {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let visual = |pick: Rect| SimVisual {
+        sim_id: node.id,
+        kind,
+        revealed,
+        pick,
+        occludes: occludes(kind),
+    };
+    match art.and_then(|art| art.for_entity(kind, node.id, Culture::default(), biome, 1)) {
+        Some(sprite) => commands
+            .spawn((
+                // The subject itself, not its shadow, when the art says
+                // where that is.
+                visual(
+                    sprite
+                        .pick
+                        .unwrap_or_else(|| sprite_pick_rect(sprite.size, sprite.anchor)),
+                ),
+                NodeVisual,
+                Sprite {
+                    image: sprite.layers.base.clone(),
+                    custom_size: Some(sprite.size),
+                    ..default()
+                },
+                sprite.anchor,
+                Transform::from_translation(position),
+                visibility,
+            ))
+            .id(),
+        None => {
+            let size = Vec2::new(26.0, 44.0);
+            commands
+                .spawn((
+                    visual(sprite_pick_rect(size, Anchor::BOTTOM_CENTER)),
+                    NodeVisual,
+                    Sprite {
+                        color: placeholder_color(None),
+                        custom_size: Some(size),
+                        ..default()
+                    },
+                    Anchor::BOTTOM_CENTER,
+                    Transform::from_translation(position),
+                    visibility,
+                ))
+                .id()
         }
     }
 }
@@ -938,6 +1128,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
+                    kind: entity.entity_type,
                     revealed: true,
                     // The body, not the whole frame (which has room for the
                     // axe swing); a boat, most of its frame.
@@ -1009,6 +1200,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
+                    kind: entity.entity_type,
                     revealed: true,
                     // The subject itself, not its shadow, when the art says
                     // where that is.
@@ -1057,6 +1249,7 @@ fn spawn_visual(
             .spawn((
                 SimVisual {
                     sim_id: entity.id,
+                    kind: entity.entity_type,
                     revealed: true,
                     pick: sprite_pick_rect(size, Anchor::BOTTOM_CENTER),
                     occludes: false,
@@ -1381,6 +1574,136 @@ mod tests {
         assert!(!occludes(EntityType::Unit(UnitType::Citizen)));
     }
     use super::*;
+
+    /// A world with a match just started in it, and `sync_nodes` to run.
+    fn node_world() -> (World, Schedule, Vec<MapNode>) {
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &shared::SkirmishSetup::default(),
+        );
+        let nodes = session.info.as_ref().unwrap().nodes().to_vec();
+        let mut world = World::new();
+        world.insert_non_send_resource(session);
+        world.init_resource::<SelectionState>();
+        world.init_resource::<BuildingPlacementState>();
+        world.init_resource::<NodeVisuals>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_nodes);
+        (world, schedule, nodes)
+    }
+
+    /// The nodes drawn and in view, in id order, and how many are drawn.
+    fn nodes_in_view(world: &mut World) -> (Vec<EntityId>, usize) {
+        let mut query = world.query_filtered::<(&SimVisual, &Visibility), With<NodeVisual>>();
+        let mut drawn = 0;
+        let mut seen = Vec::new();
+        for (visual, visibility) in query.iter(world) {
+            drawn += 1;
+            // The sprite and what picking goes by agree.
+            assert_eq!(visual.revealed, *visibility != Visibility::Hidden);
+            if visual.revealed {
+                seen.push(visual.sim_id);
+            }
+        }
+        seen.sort_unstable();
+        (seen, drawn)
+    }
+
+    fn grid_of_node(node: &MapNode) -> Vec2 {
+        Vec2::new(node.position[0], node.position[2])
+    }
+
+    #[test]
+    fn the_maps_nodes_are_drawn_once_and_shown_as_they_are_found() {
+        let (mut world, mut schedule, nodes) = node_world();
+        assert!(nodes.len() > 500, "{}", nodes.len());
+        let half = {
+            let session = world.non_send_resource::<SimSession>();
+            session.info.as_ref().unwrap().map().half()
+        };
+        // The player has seen round one tree, and nothing else.
+        let tree = nodes
+            .iter()
+            .find(|node| node.resource == ResourceType::Wood)
+            .unwrap();
+        let mut fog = FogOfWar::new(half, Handle::default(), Handle::default());
+        fog.restamp(&[(grid_of_node(tree), 3.0)]);
+        world.insert_resource(fog);
+
+        schedule.run(&mut world);
+        let (seen, drawn) = nodes_in_view(&mut world);
+        assert_eq!(drawn, nodes.len());
+        assert!(seen.contains(&tree.id));
+        assert!(seen.len() < 40, "{} in view", seen.len());
+        for id in &seen {
+            let node = nodes.iter().find(|node| node.id == *id).unwrap();
+            assert!(grid_of_node(node).distance(grid_of_node(tree)) < 6.0);
+        }
+
+        // Nothing is drawn twice, and nothing shows up by itself.
+        schedule.run(&mut world);
+        assert_eq!(nodes_in_view(&mut world), (seen.clone(), nodes.len()));
+
+        // Someone walks far off: what they find comes into view, and what
+        // was found before stays.
+        let far = nodes
+            .iter()
+            .rev()
+            .find(|node| grid_of_node(node).distance(grid_of_node(tree)) > 60.0)
+            .unwrap();
+        world
+            .resource_mut::<FogOfWar>()
+            .restamp(&[(grid_of_node(far), 3.0)]);
+        schedule.run(&mut world);
+        let (found, _) = nodes_in_view(&mut world);
+        assert!(found.contains(&far.id) && found.contains(&tree.id));
+        assert!(found.len() > seen.len() && found.len() < 80);
+
+        // The debug window lifts the fog: everything. And puts it back.
+        world.resource_mut::<FogOfWar>().reveal_all = true;
+        schedule.run(&mut world);
+        assert_eq!(nodes_in_view(&mut world).0.len(), nodes.len());
+        world.resource_mut::<FogOfWar>().reveal_all = false;
+        schedule.run(&mut world);
+        assert_eq!(nodes_in_view(&mut world).0, found);
+    }
+
+    #[test]
+    fn trees_a_lumber_camp_would_claim_are_tinted_while_it_is_placed() {
+        let (mut world, mut schedule, nodes) = node_world();
+        let tree = nodes
+            .iter()
+            .find(|node| node.resource == ResourceType::Wood)
+            .unwrap()
+            .id;
+        // No fog: every node in view.
+        schedule.run(&mut world);
+        assert_eq!(nodes_in_view(&mut world).0.len(), nodes.len());
+        let colour = |world: &mut World| {
+            let mut query = world.query_filtered::<(&SimVisual, &Sprite), With<NodeVisual>>();
+            let (_, sprite) = query
+                .iter(world)
+                .find(|(visual, _)| visual.sim_id == tree)
+                .unwrap();
+            sprite.color
+        };
+        let plain = colour(&mut world);
+
+        world.resource_mut::<BuildingPlacementState>().claims = vec![tree];
+        schedule.run(&mut world);
+        assert_eq!(colour(&mut world), WORKED_NODE_TINT);
+
+        world
+            .resource_mut::<BuildingPlacementState>()
+            .claims
+            .clear();
+        schedule.run(&mut world);
+        assert_eq!(colour(&mut world), Color::WHITE);
+        // (Without art a node is a grey block, until its tint is put back.)
+        assert_ne!(plain, WORKED_NODE_TINT);
+    }
 
     #[test]
     fn builders_saw_or_hammer_and_workers_gather() {

@@ -247,6 +247,10 @@ pub fn ui_minimap(
                 );
             }
             if let Some(snapshot) = session.current.as_ref() {
+                // Resources first, so units and buildings draw on top of them.
+                if let Some(info) = session.info.as_ref() {
+                    paint_nodes(&painter, d, info.nodes(), &selection, fog.as_deref());
+                }
                 paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
             }
             painter.add(Shape::closed_line(
@@ -405,6 +409,37 @@ fn paint_map_layer(painter: &egui::Painter, d: Diamond, texture: egui::TextureId
     painter.add(Shape::mesh(mesh));
 }
 
+/// The map's trees, peaks, fish and oil seeps the player has found.
+fn paint_nodes(
+    painter: &egui::Painter,
+    d: Diamond,
+    nodes: &[shared::MapNode],
+    selection: &SelectionState,
+    fog: Option<&FogOfWar>,
+) {
+    for node in nodes {
+        let [x, _, z] = node.position;
+        if fog.is_some_and(|fog| !fog.shows(selection.active_player, None, x, z)) {
+            continue;
+        }
+        let color = match node.resource {
+            // Fish sites, out on the water.
+            ResourceType::Food => egui::Color32::from_rgb(196, 232, 240),
+            ResourceType::Wood => TREE,
+            ResourceType::Stone => palette::STONE,
+            ResourceType::Gold => palette::GOLD_COIN,
+            ResourceType::Knowledge => palette::KNOWLEDGE,
+            ResourceType::Oil => palette::OIL,
+        };
+        let radius = if node.resource == ResourceType::Wood {
+            1.6
+        } else {
+            2.4
+        };
+        painter.circle_filled(d.to_minimap(Vec2::new(x, z)), radius, color);
+    }
+}
+
 fn paint_entities(
     painter: &egui::Painter,
     d: Diamond,
@@ -412,8 +447,8 @@ fn paint_entities(
     selection: &SelectionState,
     fog: Option<&FogOfWar>,
 ) {
-    // Resources first so units and buildings draw on top of them. Only what
-    // the fog of war lets this player see.
+    // Buildings first, so units draw on top of them. Only what the fog of
+    // war lets this player see.
     let mut ordered: Vec<&shared::EntitySnapshot> = snapshot
         .entities
         .iter()
@@ -428,30 +463,15 @@ fn paint_entities(
             })
         })
         .collect();
-    ordered.sort_by_key(|entity| match entity.entity_type {
-        EntityType::ResourceNode(_) => 0,
-        EntityType::Building(_) => 1,
-        EntityType::Unit(_) => 2,
-    });
+    ordered.sort_by_key(|entity| matches!(entity.entity_type, EntityType::Unit(_)));
 
     for entity in ordered {
         let at = d.to_minimap(Vec2::new(entity.position[0], entity.position[2]));
         let team = theme::team_color(entity.owner);
         let selected = selection.selected.contains(&entity.id);
         match entity.entity_type {
-            EntityType::ResourceNode(kind) => {
-                let color = match kind {
-                    // Fish sites, out on the water.
-                    ResourceType::Food => egui::Color32::from_rgb(196, 232, 240),
-                    ResourceType::Wood => TREE,
-                    ResourceType::Stone => palette::STONE,
-                    ResourceType::Gold => palette::GOLD_COIN,
-                    ResourceType::Knowledge => palette::KNOWLEDGE,
-                    ResourceType::Oil => palette::OIL,
-                };
-                let radius = if kind == ResourceType::Wood { 1.6 } else { 2.4 };
-                painter.circle_filled(at, radius, color);
-            }
+            // Not in snapshots: `paint_nodes` draws them.
+            EntityType::ResourceNode(_) => {}
             EntityType::Building(_) => {
                 theme::paint_diamond(painter, at, 6.0, palette::INK_DEEP);
                 theme::paint_diamond(painter, at, 4.5, team);

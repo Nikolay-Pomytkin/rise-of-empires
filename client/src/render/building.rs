@@ -26,27 +26,29 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
         return Vec::new();
     };
     let claimed = claimed_nodes(snapshot);
-    snapshot
-        .entities
-        .iter()
-        .filter_map(|entity| {
-            let (size, kind) = match entity.entity_type {
-                EntityType::Building(b) => {
-                    (info.building_def(b)?.footprint, OccupantKind::Building(b))
-                }
-                EntityType::ResourceNode(r) => (r.footprint(), OccupantKind::Resource(r)),
-                EntityType::Unit(_) => return None,
-            };
-            Some(Occupant {
-                x: entity.position[0],
-                z: entity.position[2],
-                size,
-                kind,
-                owner: entity.owner,
-                claimed: claimed.contains(&entity.id),
-            })
+    let buildings = snapshot.entities.iter().filter_map(|entity| {
+        let EntityType::Building(building) = entity.entity_type else {
+            return None;
+        };
+        Some(Occupant {
+            x: entity.position[0],
+            z: entity.position[2],
+            size: info.building_def(building)?.footprint,
+            kind: OccupantKind::Building(building),
+            owner: entity.owner,
+            claimed: false,
         })
-        .collect()
+    });
+    // The map's trees, peaks, fish and oil seeps, which no snapshot carries.
+    let nodes = info.nodes().iter().map(|node| Occupant {
+        x: node.position[0],
+        z: node.position[2],
+        size: node.resource.footprint(),
+        kind: OccupantKind::Resource(node.resource),
+        owner: None,
+        claimed: claimed.contains(&node.id),
+    });
+    buildings.chain(nodes).collect()
 }
 
 /// Every resource node a workplace has claimed (lumber camps' trees).
@@ -77,22 +79,22 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
         Placement::Anywhere | Placement::Coast => 0.0,
     };
     let claimed = claimed_nodes(snapshot);
-    let free = snapshot
-        .entities
+    let free = info
+        .nodes()
         .iter()
-        .filter(|e| {
-            e.entity_type == EntityType::ResourceNode(work.resource) && !claimed.contains(&e.id)
-        })
-        .map(|e| (e.id, e.position[0], e.position[2]));
+        .filter(|node| node.resource == work.resource && !claimed.contains(&node.id))
+        .map(|node| (node.id, node.position[0], node.position[2]));
     // Every tree and peak, which stand in the workers' way.
-    let solids: Vec<(f32, f32, f32)> = snapshot
-        .entities
+    let solids: Vec<(f32, f32, f32)> = info
+        .nodes()
         .iter()
-        .filter_map(|e| match e.entity_type {
-            EntityType::ResourceNode(r) if r.solid_half() > 0.0 => {
-                Some((e.position[0], e.position[2], r.solid_half()))
-            }
-            _ => None,
+        .filter(|node| node.resource.solid_half() > 0.0)
+        .map(|node| {
+            (
+                node.position[0],
+                node.position[2],
+                node.resource.solid_half(),
+            )
         })
         .collect();
     let (x, z) = grid_position(step.x, step.y);

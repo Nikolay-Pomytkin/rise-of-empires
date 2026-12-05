@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityType, GameCommand, GameMap, PlayerId,
-    PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite, SkirmishSetup,
-    StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
+    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityId, EntityType, GameCommand, GameMap,
+    MapNode, PlayerId, PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite,
+    SkirmishSetup, StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
 
@@ -34,14 +34,17 @@ pub struct BuildingWalls {
     pub finished: bool,
 }
 
-/// What the client knows about a match besides its snapshots: the map, the
-/// unit, building and technology definitions, every player's borders and
-/// the roads.
+/// What the client knows about a match besides its snapshots: the map and
+/// the trees, peaks, fish and oil seeps on it, the unit, building and
+/// technology definitions, every player's borders and the roads.
 ///
 /// The client works all of it out for itself, the same way the sim does, so
 /// it is the same whether the sim runs here or on a server.
 pub struct MatchInfo {
     map: GameMap,
+    /// The map's resource nodes, in id order. They never move or change, so
+    /// no snapshot carries them.
+    nodes: Vec<MapNode>,
     data: sim::GameData,
     territory: Territory,
     roads: RoadNetwork,
@@ -70,14 +73,17 @@ struct Looks {
 }
 
 impl MatchInfo {
-    /// The match `setup` describes, on the map generated from `seed`.
-    pub fn new(seed: u64, setup: &SkirmishSetup) -> Self {
+    /// The match `setup` describes, on the map generated from `seed`, with
+    /// the resource `nodes` the sim put on it (`SimRuntime::nodes`, or
+    /// [`Self::placed_nodes`] when a server runs the sim).
+    pub fn new(seed: u64, setup: &SkirmishSetup, mut nodes: Vec<MapNode>) -> Self {
         let map = GameMap::generate_for_players(
             setup.map,
             seed,
             sim::WORLD_HALF_EXTENT as i32,
             usize::from(setup.player_count()),
         );
+        nodes.sort_unstable_by_key(|node| node.id);
         Self {
             territory: Territory::compute(map.half(), &[]),
             roads: RoadNetwork::default(),
@@ -86,15 +92,40 @@ impl MatchInfo {
             node_tiles: BTreeSet::new(),
             road_print: None,
             map,
+            nodes,
             data: sim::GameData::embedded(),
             victory: setup.victory,
             looks: BTreeMap::new(),
         }
     }
 
+    /// Where the sim puts the resource nodes of the match `setup` describes
+    /// on the map from `seed`: what a client works out for itself when a
+    /// server runs the match, as it works out the map. A sim that is set up
+    /// and never stepped does it, so the two can't disagree.
+    pub fn placed_nodes(seed: u64, setup: &SkirmishSetup) -> Vec<MapNode> {
+        let (runtime, _) = sim::SimRuntime::start_match(DEFAULT_TICK_RATE, seed, setup);
+        runtime.nodes().to_vec()
+    }
+
     /// How the match is won.
     pub fn victory(&self) -> shared::VictoryCondition {
         self.victory
+    }
+
+    /// The map's trees, peaks, fish sites and oil seeps, in id order. They
+    /// are there for the whole match and never move, so they are not in
+    /// snapshots.
+    pub fn nodes(&self) -> &[MapNode] {
+        &self.nodes
+    }
+
+    /// The resource node with this id, if it is one.
+    pub fn node(&self, id: EntityId) -> Option<&MapNode> {
+        self.nodes
+            .binary_search_by_key(&id, |node| node.id)
+            .ok()
+            .map(|index| &self.nodes[index])
     }
 
     /// The match's terrain. It is fixed for the whole match.
@@ -308,15 +339,9 @@ impl MatchInfo {
             })
         };
         let nodes = || {
-            snapshot
-                .entities
+            self.nodes
                 .iter()
-                .filter_map(|entity| match entity.entity_type {
-                    EntityType::ResourceNode(resource) => {
-                        Some((resource, entity.position[0], entity.position[2]))
-                    }
-                    _ => None,
-                })
+                .map(|node| (node.resource, node.position[0], node.position[2]))
         };
         let mut print = RoadFingerprint::new(&self.map, &self.territory);
         for site in sites() {
@@ -428,9 +453,10 @@ impl SimSession {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
+        let info = MatchInfo::new(seed, setup, runtime.nodes().to_vec());
         *self = Self {
             runtime: Some(runtime),
-            info: Some(MatchInfo::new(seed, setup)),
+            info: Some(info),
             tick_rate,
             started: true,
             seed,
@@ -450,8 +476,10 @@ impl SimSession {
         setup: &SkirmishSetup,
         player: PlayerId,
     ) {
+        // The server sends neither the map nor what stands on it.
+        let nodes = MatchInfo::placed_nodes(seed, setup);
         *self = Self {
-            info: Some(MatchInfo::new(seed, setup)),
+            info: Some(MatchInfo::new(seed, setup, nodes)),
             remote: true,
             tick_rate: tick_rate.max(1),
             player,
@@ -858,7 +886,7 @@ mod tests {
 
     #[test]
     fn units_with_tiers_look_their_tier_and_the_rest_their_owners_era() {
-        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default());
+        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Vec::new());
         let me = PlayerId::PLAYER_1;
         info.looks.insert(
             me,
@@ -880,7 +908,7 @@ mod tests {
 
     #[test]
     fn a_building_research_unlocks_says_what_it_needs() {
-        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default());
+        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Vec::new());
         let none: Vec<String> = Vec::new();
         assert_eq!(info.locked_because(BuildingType::Farm, &none), None);
         assert_eq!(
@@ -1042,6 +1070,10 @@ mod tests {
         let info = session.info.as_ref().unwrap();
         assert_eq!(info.map().digest(), server.map().digest());
         assert_eq!(info.territory(), server.territory());
+        // And the same trees, peaks, fish and oil on it, under the same ids.
+        assert!(info.nodes().len() > 500);
+        assert_eq!(info.nodes(), server.nodes());
+        assert!(ours.unwrap().entities.len() < 100);
 
         // An update from before the keyframe changes nothing.
         let mut stale = served_tick(&mut server);
