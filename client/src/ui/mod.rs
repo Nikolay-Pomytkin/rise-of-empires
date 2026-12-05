@@ -27,6 +27,7 @@ mod score;
 mod selection;
 mod settings_menu;
 pub mod theme;
+mod tips;
 mod workplace_label;
 
 pub use battle::*;
@@ -48,6 +49,7 @@ pub use play_menu::*;
 pub use resources::*;
 pub use selection::*;
 pub use settings_menu::*;
+pub use tips::Tips;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPrimaryContextPass;
@@ -89,6 +91,16 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
+            // Tips at the start of a match.
+            .init_resource::<Tips>()
+            .add_systems(Update, tips::offer_tips.run_if(in_state(GameState::InGame)))
+            .add_systems(OnEnter(GameState::MainMenu), tips::reset_tips)
+            .add_systems(OnEnter(GameState::Multiplayer), tips::reset_tips)
+            .add_systems(OnEnter(GameState::GameSetup), tips::reset_tips)
+            .add_systems(
+                EguiPrimaryContextPass,
+                tips::ui_tips.run_if(in_state(GameState::InGame)),
+            )
             .init_resource::<ChatBox>()
             .add_systems(OnExit(GameState::InGame), close_chat)
             .init_resource::<MultiplayerScreen>()

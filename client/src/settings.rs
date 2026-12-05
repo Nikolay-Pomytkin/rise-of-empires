@@ -83,6 +83,10 @@ pub struct Settings {
     /// Ask at startup whether a newer version is out, and say so on the
     /// main menu (desktop only; see `update.rs`).
     pub check_for_updates: bool,
+    /// Bring up the tips at the start of a match (`ui::tips`).
+    pub show_tips: bool,
+    /// The tip the next match opens on: the one after the last seen.
+    pub next_tip: usize,
 }
 
 impl Default for Settings {
@@ -100,6 +104,8 @@ impl Default for Settings {
             player_name: String::new(),
             server_url: String::new(),
             check_for_updates: true,
+            show_tips: true,
+            next_tip: 0,
         }
     }
 }
@@ -127,6 +133,15 @@ impl Settings {
             *size = clamp_to(*size, Self::PANEL_SIZE_RANGE, 1.0);
         }
         Some(settings)
+    }
+
+    /// The defaults, but still knowing which tip comes next: that is
+    /// where the player has got to, not a preference.
+    pub fn defaults(&self) -> Self {
+        Self {
+            next_tip: self.next_tip,
+            ..Self::default()
+        }
     }
 
     fn encode(&self) -> Option<String> {
@@ -285,6 +300,8 @@ mod tests {
             player_name: "Ada".to_owned(),
             server_url: "wss://play.example/ws".to_owned(),
             check_for_updates: false,
+            show_tips: false,
+            next_tip: 7,
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
@@ -301,6 +318,9 @@ mod tests {
         assert_eq!(settings.command_panel_size, 1.0);
         assert!(settings.edge_pan);
         assert!(!settings.show_debug);
+        // And so do those saved before the tips.
+        assert!(settings.show_tips);
+        assert_eq!(settings.next_tip, 0);
         assert_eq!(Settings::parse("not ron"), None);
     }
 

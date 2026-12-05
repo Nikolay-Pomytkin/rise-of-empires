@@ -328,19 +328,22 @@ fn handle_pause_input(
     input: Res<crate::input::InputState>,
     console: Res<crate::ui::DevConsole>,
     chat: Res<crate::ui::ChatBox>,
+    tips: Res<crate::ui::Tips>,
     news: Res<crate::ui::BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     // While placing a building, Esc cancels placement instead of pausing;
     // on a page of the build menu, it goes back to the building types;
     // armed for an attack-move, it disarms; with the console or the chat
-    // open, it closes that. Over the end of the match it does nothing.
+    // open, it closes that, and the tips too. Over the end of the match it
+    // does nothing.
     if keyboard.just_pressed(KeyCode::Escape)
         && placement.placing.is_none()
         && placement.category.is_none()
         && !input.attack_move
         && !console.open
         && !chat.open
+        && !tips.open
         && !news.ending_shown()
     {
         next_state.set(GameState::Paused);
