@@ -14,9 +14,9 @@ use crate::{
     components::*,
     data::{GameData, PlayerModifiers},
     systems::{
-        assign_build, formation_spots, free_slot, garrison_exits, nearest_other, occupied_slots,
-        reaches, route_tiles_of, spawn_building, trade_posts, work_spot, Obstacles, Post,
-        TerritoryMap,
+        assign_build, become_unit, formation_spots, free_slot, garrison_exits, nearest_other,
+        occupied_slots, reaches, remove_unit, route_tiles_of, spawn_building, trade_posts,
+        work_spot, Obstacles, Post, TerritoryMap,
     },
     world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
@@ -101,7 +101,7 @@ pub fn process_commands(
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
-        Query<(Entity, &SimEntity, &Owner, &Inside)>,
+        Query<(Entity, &SimEntity, &Owner, &Inside, &Unit, &Health)>,
         Query<&mut Explorer>,
         Query<&mut Combatant>,
         Query<
@@ -578,11 +578,20 @@ pub fn process_commands(
                 };
                 let mut within: Vec<(EntityId, Entity)> = inside
                     .iter()
-                    .filter(|(.., owner, i)| i.0 == building && owner.player_id == player)
+                    .filter(|(_, _, owner, i, ..)| i.0 == building && owner.player_id == player)
                     .map(|(entity, sim, ..)| (sim.id, entity))
                     .collect();
-                // Only a garrison comes out (not a university's scholars).
-                if def.garrison.is_none() || within.is_empty() {
+                // A garrison comes out as it went in. Units that work inside
+                // (a university's scholars) come out as citizens.
+                let workers_inside = def.work.is_some_and(|w| w.workers != UnitType::Citizen);
+                let citizen = game_data
+                    .unit_defs
+                    .for_tier(
+                        UnitType::Citizen,
+                        modifiers.get(player).tier(UnitType::Citizen),
+                    )
+                    .filter(|_| workers_inside);
+                if (def.garrison.is_none() && citizen.is_none()) || within.is_empty() {
                     continue;
                 }
                 within.sort_by_key(|(id, _)| *id);
@@ -592,6 +601,18 @@ pub fn process_commands(
                         .entity(entity)
                         .remove::<Inside>()
                         .insert(SimPosition::new(x, z));
+                    let (Some(citizen), Ok((.., unit, health))) = (citizen, inside.get(entity))
+                    else {
+                        continue;
+                    };
+                    become_unit(
+                        &mut commands,
+                        &mut sim_world,
+                        &game_data,
+                        (entity, player),
+                        (unit, health),
+                        citizen,
+                    );
                 }
             }
 
@@ -599,7 +620,10 @@ pub fn process_commands(
                 building,
                 unit_type,
             } => {
-                let inside_now = inside.iter().filter(|(.., i)| i.0 == building).count() as u32;
+                let inside_now = inside
+                    .iter()
+                    .filter(|(_, _, _, i, ..)| i.0 == building)
+                    .count() as u32;
                 let tier = modifiers.get(player).tier(unit_type);
                 queue_unit(
                     &mut sim_world,
@@ -834,6 +858,30 @@ pub fn process_commands(
                 }
                 if let Some(state) = sim_world.get_player_mut(player) {
                     state.add_resources(&resources);
+                }
+            }
+
+            GameCommand::Delete { entities } => {
+                // In the order given; an id given twice is gone the second
+                // time.
+                for id in &entities {
+                    let Some(entity) = sim_world.get_bevy_entity(*id) else {
+                        continue;
+                    };
+                    let unit_type = match (units.get(entity), kinds.get(entity)) {
+                        (Ok((_, _, owner, ..)), Ok(unit)) if owner.player_id == player => {
+                            unit.unit_type
+                        }
+                        _ => continue,
+                    };
+                    remove_unit(
+                        &mut commands,
+                        &mut sim_world,
+                        &game_data,
+                        (*id, entity),
+                        player,
+                        unit_type,
+                    );
                 }
             }
 
