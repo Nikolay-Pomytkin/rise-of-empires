@@ -28,6 +28,18 @@ use crate::TickScheduler;
 /// Hit points an enemy unit loses each second inside someone's borders.
 pub const ATTRITION_PER_SECOND: u32 = 1;
 
+/// A wounded unit inside its own borders gets back this many thousandths of
+/// its hit points each second (at least one): attrition's opposite, slow
+/// enough that it mends between fights, not during one.
+pub const HEAL_PER_MILLE_PER_SECOND: u32 = 5;
+
+/// Hit points a unit with `max` of them gets back in a second at home.
+pub fn heal_per_second(max: u32) -> u32 {
+    (u64::from(max) * u64::from(HEAL_PER_MILLE_PER_SECOND))
+        .div_ceil(1000)
+        .max(1) as u32
+}
+
 /// Citizens closer than this to their goal have arrived, in tiles.
 const ARRIVAL: f32 = 0.15;
 
@@ -816,27 +828,42 @@ fn city_boosts(
 /// Enemy units inside a player's borders lose health over time, except
 /// those that are immune (scouts), those garrisoned in a building, and those
 /// fighting someone within reach: an army besieging a city lives off the
-/// land it is taking.
+/// land it is taking. Its opposite: a wounded unit inside its own borders
+/// (sheltering in a building there too) slowly heals
+/// ([`heal_per_second`]), unless it is fighting someone within reach.
+#[allow(clippy::type_complexity)]
 pub fn attrition_system(
     tick: Res<TickScheduler>,
     territory: Res<TerritoryMap>,
     modifiers: Res<PlayerModifiers>,
-    // Units inside a building (a garrison) are out of it.
     mut units: Query<
-        (&Owner, &SimPosition, &mut Health, Option<&Combatant>),
-        (With<Unit>, Without<AttritionImmune>, Without<Inside>),
+        (
+            &Owner,
+            &SimPosition,
+            &mut Health,
+            Option<&Combatant>,
+            Has<AttritionImmune>,
+            Has<Inside>,
+        ),
+        With<Unit>,
     >,
 ) {
     if tick.tick() % u64::from(tick.tick_rate.max(1)) != 0 {
         return;
     }
-    for (owner, pos, mut health, fighter) in units.iter_mut() {
+    for (owner, pos, mut health, fighter, immune, inside) in units.iter_mut() {
         if fighter.is_some_and(|f| f.in_range) {
             continue;
         }
         match territory.0.owner_at(pos.x, pos.z) {
+            Some(land) if land == owner.player_id => {
+                if !health.is_full() && !health.is_dead() {
+                    let amount = heal_per_second(health.max);
+                    health.heal(amount);
+                }
+            }
             // The land's owner may make it worse (the Great Wall).
-            Some(land) if land != owner.player_id => {
+            Some(land) if !immune && !inside => {
                 health.damage(ATTRITION_PER_SECOND + modifiers.get(land).attrition_bonus)
             }
             _ => {}

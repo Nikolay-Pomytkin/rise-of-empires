@@ -85,8 +85,8 @@ pub const TIPS: &[Tip] = &[
     Tip {
         title: "Attrition",
         text: "Enemy units inside your borders lose health as long as they stay, unless they \
-               are fighting. An attacker has to keep pressing on, and a defender can wait \
-               them out.",
+               are fighting, while your own wounded heal slowly there. An attacker has to \
+               keep pressing on, and a defender can wait them out.",
     },
     Tip {
         title: "Capturing cities",

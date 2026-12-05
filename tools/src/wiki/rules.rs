@@ -340,6 +340,10 @@ fn economy(data: &Data) -> Page {
             "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, and those fighting.",
             sim::systems::ATTRITION_PER_SECOND
         ),
+        format!(
+            "The opposite holds at home: a wounded unit inside its own borders, or sheltering in a building there, gets back {}&#8240; of its hit points a second (at least 1), unless it is fighting. A soldier sent home mends in a few minutes.",
+            sim::systems::HEAL_PER_MILLE_PER_SECOND
+        ),
         "Every city gets a name from its empire's list: the first a capital, later ones a city, never repeated.".to_owned(),
     ]));
 

@@ -743,3 +743,36 @@ fn computer_opponents_go_to_war_the_same_way_every_time() {
         home.is_none_or(|tc| tc.owner != Some(ME) || tc.health.is_some_and(|(hp, max)| hp < max));
     assert!(hurt || end.players[0].status == PlayerStatus::Defeated);
 }
+
+#[test]
+fn wounded_units_heal_slowly_at_home_and_not_outside() {
+    let (mut runtime, layout) = rich_runtime(31);
+    let (sx, sz) = layout.start;
+    let home = runtime
+        .map()
+        .nearest_land(sx + 5.0, sz, 6)
+        .expect("land by the town center");
+    let at_home = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, home);
+    let outside = no_mans_land(&runtime, &layout, 0.0);
+    let away = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, outside);
+    let mut max = 0;
+    for id in [at_home, away] {
+        let e = runtime.sim_world_mut().get_bevy_entity(id).unwrap();
+        let mut health = runtime.world_mut().get_mut::<Health>(e).unwrap();
+        health.current = health.max / 2;
+        max = health.max;
+    }
+    step(&mut runtime, 1);
+    assert_eq!(runtime.territory().owner_at(home.0, home.1), Some(ME));
+    let half = max / 2;
+
+    // Ten seconds: at home it mends by the rate, away not at all.
+    step(&mut runtime, 200);
+    let per_second = systems::heal_per_second(max);
+    assert_eq!(hp(&runtime, at_home), Some(half + 10 * per_second));
+    assert_eq!(hp(&runtime, away), Some(half));
+
+    // Given long enough it is whole again, and no more.
+    step(&mut runtime, 20 * (max / per_second + 2));
+    assert_eq!(hp(&runtime, at_home), Some(max));
+}
