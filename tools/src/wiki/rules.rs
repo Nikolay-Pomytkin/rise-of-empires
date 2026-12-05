@@ -397,7 +397,8 @@ fn economy(data: &Data) -> Page {
         ),
         "So a far city pays more a minute, not just more a trip: a caravan makes fewer trips on a long route, but each pays more by more.".to_owned(),
         "A new caravan sets out by itself for your farthest city. Select caravans and right click your market or town center in another city to send them there; any other order ends their trading.".to_owned(),
-        "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight, and don't cross water.".to_owned(),
+        "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight.".to_owned(),
+        "With a dockyard, caravans row across water like other land units, so cities on other islands trade too. Without one, a caravan trades only with cities on its own land.".to_owned(),
         "What trade brings in counts in your income, like work, and storage limits it.".to_owned(),
     ]));
 

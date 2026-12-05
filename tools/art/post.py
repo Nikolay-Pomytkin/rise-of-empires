@@ -669,7 +669,9 @@ def main():
             if name in only
         }
         wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
-        subjects = {n: s for n, s in meta["portraits"]["subjects"].items() if n in wanted}
+        # A raw folder of only units or buildings has no portraits at all.
+        rendered = meta.get("portraits", {}).get("subjects", {})
+        subjects = {n: s for n, s in rendered.items() if n in wanted}
         missing = wanted - subjects.keys()
         if missing:
             sys.exit(f"no raw portraits for {sorted(missing)}")

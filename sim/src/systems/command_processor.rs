@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    check_site, BuildingType, Domain, EntityId, GameCommand, Occupant, OccupantKind, PlayerId,
-    QueueKind, RallyPoint, ResourceBundle, ResourceType, UnitType,
+    check_site, BuildingType, Domain, EntityId, GameCommand, LandRegions, Occupant, OccupantKind,
+    PlayerId, QueueKind, RallyPoint, ResourceBundle, ResourceType, UnitType,
 };
 
 use crate::{
@@ -15,7 +15,8 @@ use crate::{
     data::{GameData, PlayerModifiers},
     systems::{
         assign_build, formation_spots, free_slot, garrison_exits, nearest_other, occupied_slots,
-        route_tiles_of, spawn_building, trade_posts, work_spot, Obstacles, TerritoryMap,
+        reaches, route_tiles_of, spawn_building, trade_posts, work_spot, Obstacles, Post,
+        TerritoryMap,
     },
     world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
@@ -96,6 +97,7 @@ pub fn process_commands(
         kinds,
         obstacles,
         mut traders,
+        mut regions,
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
@@ -115,6 +117,8 @@ pub fn process_commands(
         Query<&Unit>,
         Res<Obstacles>,
         Query<&mut Trader>,
+        // Derived from the map alone, so not part of the state.
+        Local<Option<LandRegions>>,
     ),
 ) {
     // Advance tick
@@ -779,6 +783,10 @@ pub fn process_commands(
                 else {
                     continue;
                 };
+                if regions.is_none() || map.is_changed() {
+                    *regions = Some(map.0.land_regions());
+                }
+                let regions = regions.as_ref().expect("worked out above");
                 for_each_unit(
                     &sim_world,
                     &mut units,
@@ -788,8 +796,15 @@ pub fn process_commands(
                         let Ok(mut trader) = traders.get_mut(entity) else {
                             return; // only caravans trade
                         };
+                        // Not across water it can't cross (no dockyard).
+                        let domain = domains.get(entity).map_or(Domain::Land, |m| m.0);
+                        let reach = |post: &Post| reaches(regions, domain, at, post);
+                        if !reach(&destination) {
+                            return;
+                        }
                         // Its other end: the post nearest it in another city.
-                        let Some(home) = nearest_other(&posts, player, destination.city, at) else {
+                        let Some(home) = nearest_other(&posts, player, destination.city, at, reach)
+                        else {
                             return;
                         };
                         *trader = Trader {

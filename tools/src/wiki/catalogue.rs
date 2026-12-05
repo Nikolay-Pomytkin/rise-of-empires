@@ -694,7 +694,7 @@ fn wonders_page(data: &Data) -> Page {
     );
     body.push_str("<ul>\n");
     for line in [
-        "Lay one inside a city, once you have reached its age. You may have one foundation of each wonder at a time.".to_owned(),
+        "Lay one inside a city, once you have reached its age. Each city holds one wonder, finished or still going up, so more wonders take more cities. You may have one foundation of each wonder at a time.".to_owned(),
         format!("They cost a great deal and take long to build: at most {crew} builders count at once, and more add nothing."),
         "Everyone is told when a wonder is begun, and when it is finished.".to_owned(),
         "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Once it stands, nobody else may lay it.".to_owned(),
