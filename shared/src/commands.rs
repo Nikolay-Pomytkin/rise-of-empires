@@ -71,6 +71,12 @@ impl UnitType {
     pub fn is_military(self) -> bool {
         Self::MILITARY.contains(&self)
     }
+
+    /// A soldier or a scout: the army, which the idle military button and a
+    /// box drag keep apart from citizens, boats and caravans.
+    pub fn is_military_or_scout(self) -> bool {
+        self.is_military() || self == UnitType::Scout
+    }
 }
 
 /// Types of buildings that can be constructed. Their stats live in

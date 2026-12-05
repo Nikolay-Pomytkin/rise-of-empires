@@ -268,18 +268,11 @@ pub fn handle_pointer(
         let snapshot = session.current.clone();
         if input_state.dragging {
             if let (Some(start), Some(end)) = (input_state.drag_start, input_state.mouse_screen) {
-                let mut picked = if shift {
-                    selection.selected.clone()
-                } else {
-                    Vec::new()
-                };
+                let mut boxed = Vec::new();
                 for (visual, transform) in visuals.iter() {
                     if !visual.revealed
                         || !owned(snapshot.as_ref(), visual.sim_id, selection.active_player)
                     {
-                        continue;
-                    }
-                    if !selectable_kind(snapshot.as_ref(), visual.sim_id) {
                         continue;
                     }
                     let center = visual.pick_center(transform.translation.truncate());
@@ -287,10 +280,18 @@ pub fn handle_pointer(
                     else {
                         continue;
                     };
-                    if rect_contains(start, end, screen) {
-                        if !picked.contains(&visual.sim_id) {
-                            picked.push(visual.sim_id);
-                        }
+                    if rect_contains(start, end, screen) && !boxed.contains(&visual.sim_id) {
+                        boxed.push(visual.sim_id);
+                    }
+                }
+                let mut picked = if shift && mine_only(snapshot.as_ref(), &selection) {
+                    selection.selected.clone()
+                } else {
+                    Vec::new()
+                };
+                for id in box_pick(snapshot.as_ref(), &boxed) {
+                    if !picked.contains(&id) {
+                        picked.push(id);
                     }
                 }
                 selection.select(picked);
@@ -718,6 +719,29 @@ fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerI
         == Some(player)
 }
 
+/// Which of the things in a drag's box it selects: units only, never a
+/// building, and of the army (soldiers and scouts) and everyone else
+/// (citizens, boats, caravans) only the larger group, the army when there
+/// are as many of each.
+fn box_pick(snapshot: Option<&shared::WorldSnapshot>, boxed: &[EntityId]) -> Vec<EntityId> {
+    let (soldiers, others): (Vec<_>, Vec<_>) = boxed
+        .iter()
+        .filter_map(|id| {
+            let entity = snapshot?.entities.iter().find(|entity| entity.id == *id)?;
+            match entity.entity_type {
+                EntityType::Unit(unit) => Some((*id, unit)),
+                _ => None,
+            }
+        })
+        .partition(|(_, unit)| unit.is_military_or_scout());
+    let larger = if soldiers.len() >= others.len() {
+        soldiers
+    } else {
+        others
+    };
+    larger.into_iter().map(|(id, _)| id).collect()
+}
+
 fn selectable_kind(snapshot: Option<&shared::WorldSnapshot>, id: EntityId) -> bool {
     snapshot
         .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
@@ -834,5 +858,34 @@ mod tests {
             own_units(&snapshot, &selected, me),
             vec![EntityId::new(5), EntityId::new(1)]
         );
+    }
+
+    #[test]
+    fn a_drag_takes_units_only_and_the_larger_of_soldiers_and_civilians() {
+        let me = PlayerId::PLAYER_1;
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            entity(1, EntityType::Building(BuildingType::TownCenter), me),
+            entity(2, EntityType::Unit(UnitType::Citizen), me),
+            entity(3, EntityType::Unit(UnitType::Scout), me),
+            entity(4, EntityType::Unit(UnitType::FishingBoat), me),
+            entity(5, EntityType::Unit(UnitType::Infantry), me),
+            entity(6, EntityType::Unit(UnitType::Archer), me),
+            entity(7, EntityType::Building(BuildingType::Barracks), me),
+        ];
+        let ids = |list: &[u64]| list.iter().map(|id| EntityId::new(*id)).collect::<Vec<_>>();
+        let pick = |boxed: &[u64]| box_pick(Some(&snapshot), &ids(boxed));
+
+        // A scout and two soldiers against a citizen and a boat, and the
+        // buildings never.
+        assert_eq!(pick(&[1, 2, 3, 4, 5, 6, 7]), ids(&[3, 5, 6]));
+        // A citizen and a boat against a soldier.
+        assert_eq!(pick(&[2, 4, 6, 7]), ids(&[2, 4]));
+        // As many of each: the army.
+        assert_eq!(pick(&[2, 3]), ids(&[3]));
+        // Only buildings: nothing.
+        assert!(pick(&[1, 7]).is_empty());
+        // Only one kind: all of it.
+        assert_eq!(pick(&[4, 2]), ids(&[4, 2]));
     }
 }
