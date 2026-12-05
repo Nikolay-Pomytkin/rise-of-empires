@@ -80,6 +80,7 @@ STATIC = {
     "university_mediterranean": (models.university_mediterranean, (-1.6, -1.6, 0), (1.6, 1.6, 3.2), True),
     "university_asian": (models.university_asian, (-1.6, -1.6, 0), (1.6, 1.6, 2.6), True),
     "market": (models.market, (-1.6, -1.6, 0), (1.6, 1.6, 2.7), True),
+    "temple": (models.temple, (-1.6, -1.6, 0), (1.6, 1.6, 3.4), True),
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
@@ -118,6 +119,7 @@ CULTURE_BUILDINGS = (
     "lumber_mill",
     "smelter",
     "market",
+    "temple",
 )
 for _culture in CULTURES:
     for _building, _top in (
@@ -135,6 +137,7 @@ for _culture in CULTURES:
         ("lumber_mill", 1.3),
         ("smelter", 1.6),
         ("market", 2.3),
+        ("temple", 3.0),
     ):
         _, _lo, _hi, _team = STATIC[_building]
         STATIC[f"{_building}_{_culture}"] = (
@@ -337,6 +340,7 @@ PORTRAITS = {
     "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_asian": (models.university_asian, (0.1, 0.1, 1.05), 4.0, 18, True),
     "market": (models.market, (0, 0, 0.8), 4.2, 20, True),
+    "temple": (models.temple, (0, 0, 1.2), 4.6, 20, True),
     "dockyard": (lambda: _dockyard_scene(""), (0.45, -0.45, 0.45), 5.0, 22, True),
     "dockyard_mediterranean": (lambda: _dockyard_scene("_mediterranean"), (0.45, -0.45, 0.45), 5.0, 22, True),
     "dockyard_asian": (lambda: _dockyard_scene("_asian"), (0.45, -0.45, 0.45), 5.0, 22, True),

@@ -164,6 +164,28 @@ impl Territory {
         }
     }
 
+    /// How many tiles each player holds that pass `keep` (their land, for
+    /// taxation: `keep` is whether a tile is land).
+    pub fn tiles_held(
+        &self,
+        keep: impl Fn(i32, i32) -> bool,
+    ) -> std::collections::BTreeMap<PlayerId, u32> {
+        let mut held = std::collections::BTreeMap::new();
+        if self.owners.is_empty() {
+            return held;
+        }
+        for z in -self.half..=self.half {
+            for x in -self.half..=self.half {
+                let i = (z + self.half) as usize * self.side + (x + self.half) as usize;
+                let id = self.owners[i];
+                if id != 0 && keep(x, z) {
+                    *held.entry(PlayerId(id)).or_default() += 1;
+                }
+            }
+        }
+        held
+    }
+
     /// Who owns the tile under grid position (x, z).
     pub fn owner_at(&self, x: f32, z: f32) -> Option<PlayerId> {
         if !x.is_finite() || !z.is_finite() {

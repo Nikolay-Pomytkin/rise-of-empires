@@ -330,7 +330,7 @@ fn the_client_works_out_the_same_borders_from_a_snapshot() {
     let snapshot = snapshot(&runtime).clone();
     let claims = crate::systems::snapshot_claims(&snapshot.entities, &data, |owner| {
         let player = snapshot.players.iter().find(|p| p.id == owner).unwrap();
-        Modifiers::of_snapshot(player, &snapshot.entities, &data).border_radius()
+        Modifiers::of_snapshot(player, &snapshot.entities, &data).reach()
     });
     assert_eq!(claims, runtime.territory().claims());
     assert!(claims[0].radius > BORDER_RADIUS);

@@ -330,9 +330,11 @@ fn economy(data: &Data) -> Page {
             super::base_city_limit()
         ),
         format!(
-            "A finished {castle} pushes its city's border {} tiles further out. Two in one city don't add up: the larger push counts.",
+            "A finished {castle} pushes its city's border {} tiles further out, and a {temple} {} (more with <a href=\"combat.html#temples\">religion</a>). Two in one city don't add up: the larger push counts.",
             data.building(BuildingType::Castle).border_push,
-            castle = name_of(data, BuildingType::Castle)
+            data.building(BuildingType::Temple).border_push,
+            castle = name_of(data, BuildingType::Castle),
+            temple = name_of(data, BuildingType::Temple)
         ),
         format!(
             "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, and those fighting.",
@@ -398,7 +400,7 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"trade\">Trade</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Gold comes from {boat}s at fish sites and from {caravan}s. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and {town}s) in different cities and is paid gold each time it arrives at one.</p>",
+        "<p>Gold comes from {boat}s at fish sites, from {caravan}s and from <a href=\"combat.html#temples\">taxes</a>. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and {town}s) in different cities and is paid gold each time it arrives at one.</p>",
         boat = unit_of(data, UnitType::FishingBoat),
         caravan = unit_of(data, UnitType::Caravan),
         market = name_of(data, BuildingType::Market),
@@ -570,6 +572,36 @@ fn combat(data: &Data) -> Page {
             .to_owned(),
     );
     body.push_str(&list(&castle_lines));
+
+    body.push_str("<h2 id=\"temples\">Temples</h2>\n");
+    let temple = data.building(BuildingType::Temple);
+    let mut temple_lines = vec![format!(
+        "From the {}, one per city. While a finished {} stands in a city, its {} shoots at the nearest enemy unit within reach of its walls.",
+        temple
+            .required_age
+            .as_deref()
+            .and_then(|age| data.game.tech_tree.get_age(age))
+            .map_or("Classical Age", |age| age.name.as_str()),
+        name_of(data, BuildingType::Temple),
+        name_of(data, BuildingType::TownCenter)
+    )];
+    if let Some(attack) = temple.arms_city {
+        temple_lines.push(format!(
+            "Every {} it looses {} arrows of attack {}, {} tiles from its walls.",
+            seconds(attack.cooldown_ticks),
+            attack.arrows,
+            attack.attack,
+            attack.range
+        ));
+    }
+    temple_lines.push(
+        "<a href=\"technologies.html#religion\">Religion</a>, researched at a temple, pushes every temple's border further, lets the town centers they arm shoot further, and gives every town center more hit points.".to_owned(),
+    );
+    temple_lines.push(format!(
+        "<a href=\"technologies.html#taxation\">Taxation</a>, also at a temple, pays gold every minute for the land inside your borders: at 100%, a gold for every {} land tiles, so a wider border pays more.",
+        shared::TAX_TILES
+    ));
+    body.push_str(&list(&temple_lines));
 
     body.push_str("<h2 id=\"capture\">Capturing cities</h2>\n");
     let assimilation = sim::ASSIMILATION_SECONDS;

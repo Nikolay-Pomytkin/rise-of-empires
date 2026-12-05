@@ -1385,6 +1385,42 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// A temple in its capital, if it has none: once its age allows one and
+    /// the price fits its storehouses and is one it can gather, it saves up
+    /// for it. Its city's town center then shoots, and its research
+    /// (`upgrade_its_soldiers`) brings religion and taxes.
+    fn build_a_temple(&mut self) -> Progress {
+        let Some(def) = self.def(BuildingType::Temple) else {
+            return Progress::OutOfReach;
+        };
+        let has_one = self
+            .own_buildings()
+            .any(|b| b.building_type == BuildingType::Temple);
+        let storage = self.state.storage;
+        let fits = ResourceType::ALL
+            .iter()
+            .all(|&r| def.cost.get(r) <= storage.get(r));
+        if has_one
+            || !self.age_allows(def)
+            || def.locked_for(&self.state.researched_techs).is_some()
+            || !fits
+            || !self.can_come_by(&def.cost)
+        {
+            return Progress::OutOfReach;
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return Progress::Saving;
+        }
+        let Some(capital) = self.towns().next() else {
+            return Progress::OutOfReach;
+        };
+        if self.construct_in(BuildingType::Temple, Some(capital)) {
+            Progress::Ordered
+        } else {
+            Progress::OutOfReach
+        }
+    }
+
     /// Lay a building that is not a workplace, taking a citizen to build it.
     fn construct(&mut self, building_type: BuildingType) -> bool {
         self.construct_in(building_type, None)
@@ -1650,7 +1686,15 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
-        // Its soldiers, a tier up, as each era opens their upgrades.
+        // A temple in the capital, once its age allows one: its town center
+        // shoots, and taxes and religion follow.
+        match self.build_a_temple() {
+            Progress::Ordered => return true,
+            Progress::Saving => return false,
+            Progress::Underway | Progress::OutOfReach => {}
+        }
+        // Its soldiers, a tier up, as each era opens their upgrades, and its
+        // temple's research.
         if self.upgrade_its_soldiers() {
             return true;
         }
@@ -1671,8 +1715,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Research the cheapest upgrade it may for a line it fields, at a
-    /// finished building that trains that line and isn't researching, if it
-    /// can be paid for now.
+    /// finished building that trains that line and isn't researching, or
+    /// its temple's religion or taxation, if it can be paid for now.
     fn upgrade_its_soldiers(&mut self) -> bool {
         let tree = &self.rules.data.tech_tree;
         let current = self.state.current_age.0.as_str();
@@ -1689,8 +1733,11 @@ impl<'a> Turn<'a> {
             })
         {
             for tech in tree.offered_at(place.building_type, researched) {
+                // Its soldiers' upgrades, for a line it fields, and its
+                // temple's religion and taxation.
                 let fielded = tech.effects.iter().any(|effect| match effect {
                     TechEffect::UnitUpgrade { unit, .. } => self.count_units(*unit) > 0,
+                    TechEffect::CityDefenceBonus { .. } | TechEffect::Taxation { .. } => true,
                     _ => false,
                 });
                 if !fielded || !tree.can_research(&tech.id, current, researched) {
@@ -3766,6 +3813,8 @@ mod tests {
         in_age(&mut table, "medieval_age");
         table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
         table.building(BuildingType::University, (6.0, 6.0), false);
+        // Its temple going up (so it lays none, and researches nothing there).
+        table.building(BuildingType::Temple, (6.0, -6.0), true);
         for _ in 0..SCHOLARS {
             table.unit(UnitType::Scholar, None);
         }
@@ -3781,6 +3830,8 @@ mod tests {
             let mut table = advancing(difficulty);
             table.building(BuildingType::Library, (-6.0, 6.0), false);
             table.building(BuildingType::University, (6.0, 6.0), false);
+            // Its temple going up (so it lays none, and researches nothing there).
+            table.building(BuildingType::Temple, (6.0, -6.0), true);
             for _ in 0..SCHOLARS {
                 table.unit(UnitType::Scholar, None);
             }
@@ -3850,6 +3901,8 @@ mod tests {
             let mut table = advancing(difficulty);
             table.building(BuildingType::Library, (-6.0, 6.0), false);
             table.building(BuildingType::University, (6.0, 6.0), false);
+            // Its temple going up (so it lays none, and researches nothing there).
+            table.building(BuildingType::Temple, (6.0, -6.0), true);
             for _ in 0..SCHOLARS {
                 table.unit(UnitType::Scholar, None);
             }

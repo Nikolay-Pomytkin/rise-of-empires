@@ -305,14 +305,15 @@ impl MatchInfo {
                 (player.id, looks)
             })
             .collect();
-        let radius = |owner: PlayerId| {
+        let reach = |owner: PlayerId| {
             mods.get(&owner)
-                .map_or(shared::BORDER_RADIUS, sim::Modifiers::border_radius)
+                .map(sim::Modifiers::reach)
+                .unwrap_or_default()
         };
-        // Town centers' claims, pushed out by castles, as the sim works
-        // them out.
+        // Town centers' claims, pushed out by castles and temples, as the
+        // sim works them out.
         let claims: Vec<Claim> =
-            sim::systems::snapshot_claims(&snapshot.entities, &self.data, radius);
+            sim::systems::snapshot_claims(&snapshot.entities, &self.data, reach);
         if claims != self.territory.claims() {
             self.territory = Territory::compute(self.map.half(), &claims);
         }

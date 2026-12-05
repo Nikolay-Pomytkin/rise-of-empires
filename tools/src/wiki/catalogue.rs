@@ -554,6 +554,19 @@ fn effect_line(data: &Data, effect: &Effect) -> Option<String> {
                 esc(&to.name)
             )
         }
+        Effect::CityDefenceBonus {
+            border,
+            range,
+            hp_percent,
+        } => format!(
+            "Temples push borders {border} more tiles, the town centers they arm shoot \
+             {range} more tiles, and town centers have +{hp_percent}% hit points"
+        ),
+        Effect::Taxation { percent } => format!(
+            "Taxes rise by {percent}%: at 100%, a gold a minute for every {} land tiles \
+             inside your borders",
+            shared::TAX_TILES
+        ),
         Effect::UnlockUnit { .. } | Effect::UnlockBuilding { .. } => return None,
     })
 }
@@ -1199,6 +1212,20 @@ fn technologies(data: &Data) -> Page {
             "<h3 id=\"{line}\">{label}</h3>\n<p>At the {}.</p>",
             building_link(data, building)
         );
+        let levels = line_levels(data, line);
+        for tech in &levels {
+            let _ = write!(body, "<span id=\"{}\"></span>", tech.id);
+        }
+        body.push_str(&tech_table(data, &levels));
+    }
+    // The temple's lines.
+    let _ = writeln!(
+        body,
+        "<h2 id=\"temple\">Temple research</h2>\n<p>At the {}. Each level adds to the ones before; see <a href=\"combat.html#temples\">temples</a>.</p>",
+        building_link(data, BuildingType::Temple)
+    );
+    for (line, label) in [("religion", "Religion"), ("taxation", "Taxation")] {
+        let _ = writeln!(body, "<h3 id=\"{line}\">{label}</h3>");
         let levels = line_levels(data, line);
         for tech in &levels {
             let _ = write!(body, "<span id=\"{}\"></span>", tech.id);

@@ -380,6 +380,7 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::OilWell => "oil-well.html",
         BuildingType::Castle => "castle.html",
         BuildingType::Market => "market.html",
+        BuildingType::Temple => "temple.html",
     }
 }
 
@@ -429,6 +430,7 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::OilWell => "oil_well",
         BuildingType::Castle => "castle",
         BuildingType::Market => "market",
+        BuildingType::Temple => "temple",
     }
 }
 
