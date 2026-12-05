@@ -1,6 +1,7 @@
 //! UI systems using bevy_egui
 
 mod battle;
+mod build_icons;
 mod chat;
 mod city_labels;
 mod command_card;
@@ -31,6 +32,7 @@ mod tips;
 mod workplace_label;
 
 pub use battle::*;
+pub use build_icons::BuildIcons;
 pub use chat::{close_chat, ChatBox};
 pub use command_card::*;
 pub use console::*;
@@ -62,6 +64,7 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
+            .add_systems(Startup, build_icons::load_build_icons)
             .init_resource::<BattleNews>()
             // News of the war, from the snapshots.
             .add_systems(

@@ -1,0 +1,79 @@
+//! The build menu's icons: a painted emblem per building, the same for every
+//! player, culture and era (`assets/sprites/build_icons/`), loaded at
+//! startup. A building without one is shown by its portrait instead.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use shared::BuildingType;
+
+/// Each building's icon, for those that have one.
+#[derive(Resource, Default)]
+pub struct BuildIcons(pub HashMap<BuildingType, Handle<Image>>);
+
+/// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
+/// building that has none yet (every building has one today).
+fn file_name(building: BuildingType) -> Option<&'static str> {
+    Some(match building {
+        BuildingType::TownCenter => "town_center",
+        BuildingType::Farm => "farm",
+        BuildingType::LumberCamp => "lumber_camp",
+        BuildingType::Mine => "mine",
+        BuildingType::OilWell => "oil_well",
+        BuildingType::Granary => "granary",
+        BuildingType::LumberMill => "lumber_mill",
+        BuildingType::Smelter => "smelter",
+        BuildingType::Market => "market",
+        BuildingType::Library => "library",
+        BuildingType::University => "university",
+        BuildingType::Barracks => "barracks",
+        BuildingType::Stable => "stable",
+        BuildingType::SiegeFactory => "siege_factory",
+        BuildingType::Dockyard => "dockyard",
+        BuildingType::Castle => "castle",
+        BuildingType::HangingGardens => "hanging_gardens",
+        BuildingType::GreatLibrary => "great_library",
+        BuildingType::Colossus => "colossus",
+        BuildingType::GreatPyramid => "great_pyramid",
+        BuildingType::TerracottaArmy => "terracotta_army",
+        BuildingType::GreatWall => "great_wall",
+        BuildingType::HagiaSophia => "hagia_sophia",
+    })
+}
+
+pub fn load_build_icons(mut commands: Commands, server: Res<AssetServer>) {
+    let icons = BuildingType::ALL
+        .iter()
+        .filter_map(|&building| {
+            let name = file_name(building)?;
+            Some((
+                building,
+                server.load(format!("sprites/build_icons/{name}.png")),
+            ))
+        })
+        .collect();
+    commands.insert_resource(BuildIcons(icons));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn every_icon_named_is_there_and_every_file_is_named() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sprites/build_icons");
+        let named: Vec<&str> = BuildingType::ALL
+            .iter()
+            .filter_map(|&b| file_name(b))
+            .collect();
+        for name in &named {
+            assert!(dir.join(format!("{name}.png")).is_file(), "{name}.png");
+        }
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let file = entry.unwrap().file_name().into_string().unwrap();
+            let stem = file.strip_suffix(".png").unwrap_or(&file);
+            assert!(named.contains(&stem), "{file} is not any building's icon");
+        }
+    }
+}
