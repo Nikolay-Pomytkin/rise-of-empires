@@ -291,6 +291,25 @@
             }, 30000);
         });
 
+        // Full screen on the first click or key press: a browser only allows
+        // it in answer to one. Asked once, so a player who leaves full screen
+        // (the game's button in the top right corner, or Esc) stays out.
+        const goFullscreen = (event) => {
+            // Esc never counts as asking (and is how a player says no).
+            if (event.key === 'Escape') {
+                return;
+            }
+            window.removeEventListener('pointerdown', goFullscreen, true);
+            window.removeEventListener('keydown', goFullscreen, true);
+            const page = document.documentElement;
+            if (document.fullscreenElement || !document.fullscreenEnabled) {
+                return;
+            }
+            page.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+        };
+        window.addEventListener('pointerdown', goFullscreen, true);
+        window.addEventListener('keydown', goFullscreen, true);
+
         // Error handling
         window.addEventListener('error', (event) => {
             console.error('Game error:', event.error);
