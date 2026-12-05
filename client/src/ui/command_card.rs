@@ -280,7 +280,7 @@ pub fn ui_command_card(
             let tier = session
                 .info
                 .as_ref()
-                .map_or(1, |info| info.tier_of(me, unit));
+                .map_or(1, |info| info.look_era(me, unit));
             let layers = art
                 .as_ref()?
                 .portrait(EntityType::Unit(unit), cultures.of(me), tier)?;

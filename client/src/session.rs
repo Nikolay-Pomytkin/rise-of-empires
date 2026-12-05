@@ -130,6 +130,17 @@ impl MatchInfo {
             .unwrap_or(1)
     }
 
+    /// The era a unit of `owner`'s is drawn in: its tier's, for a unit type
+    /// with tiers (one per era), else its owner's era, so a citizen, a
+    /// fishing boat or a caravan dresses for the times.
+    pub fn look_era(&self, owner: Option<PlayerId>, unit: UnitType) -> u8 {
+        if self.data.unit_defs.tiers(unit) > 1 {
+            self.tier_of(owner, unit)
+        } else {
+            self.era_of(owner)
+        }
+    }
+
     /// The era `owner` is in (from 1; 1 for nobody's), as of the last
     /// snapshot: what their buildings and roads look like.
     pub fn era_of(&self, owner: Option<PlayerId>) -> u8 {
@@ -823,6 +834,26 @@ mod tests {
         (2..2 + count)
             .map(|id| (PlayerId(id), AiDifficulty::Hard))
             .collect()
+    }
+
+    #[test]
+    fn units_with_tiers_look_their_tier_and_the_rest_their_owners_era() {
+        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default());
+        let me = PlayerId::PLAYER_1;
+        info.looks.insert(
+            me,
+            Looks {
+                era: 4,
+                tiers: BTreeMap::from([(UnitType::Infantry, 3)]),
+            },
+        );
+        // An infantryman by his tier, however far his owner has come.
+        assert_eq!(info.look_era(Some(me), UnitType::Infantry), 3);
+        // One-tier units dress for their owner's era.
+        for unit in [UnitType::Citizen, UnitType::FishingBoat, UnitType::Caravan] {
+            assert_eq!(info.look_era(Some(me), unit), 4, "{unit:?}");
+        }
+        assert_eq!(info.look_era(None, UnitType::Citizen), 1);
     }
 
     #[test]

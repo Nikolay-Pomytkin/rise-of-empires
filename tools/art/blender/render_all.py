@@ -399,6 +399,137 @@ for _leader in leaders.LEADERS:
 NO_SHADOW = {"fish", "fishing_boat", "warship"}
 
 
+# -----------------------------------------------------------------------------
+# Eras. Art may have a look per era (README "Eras"): the era's key from
+# `eras` in assets/data/techs.roe goes last, after the culture
+# (`town_center_industrial`, `town_center_asian_ancient`). Each era's looks
+# are built in modules of its own, listed here under its key. A module
+# defines what it has: a builder named for a building (`town_center`, a
+# farm taking its stage, `dockyard` built with the water toward +X) is the
+# look every culture shares in that era, one with a culture's suffix
+# (`town_center_asian`) that culture's own. Optional tables:
+# - `TOPS`: {look: height} where it stands taller than the plain one;
+# - `PORTRAIT_FRAMING`: {look: (look-at target, framed size)};
+# - `UNITS`: {unit sheet: rig class} (`infantry`: the line's look in the era);
+# - `UNIT_BOUNDS`, `UNIT_ANIMS`: {unit sheet: ...} where they differ;
+# - `Citizen`: the rig every culture's citizens wear in the era.
+# Anything an era doesn't have is drawn with the plain art.
+import industrial  # noqa: E402
+import industrial_units  # noqa: E402
+
+ERA_MODULES = {
+    "industrial": (industrial, industrial_units),
+}
+
+
+def _era_attr(modules, name):
+    """`name` from the first of an era's modules that defines it."""
+    return next((getattr(m, name) for m in modules if hasattr(m, name)), None)
+
+
+def _era_table(modules, name):
+    """An optional table, merged over an era's modules."""
+    table = {}
+    for module in modules:
+        table.update(getattr(module, name, {}))
+    return table
+
+
+# How each unit's portrait is posed: a bust, a rider, an engine (heading),
+# or a boat (animation, time, heading).
+UNIT_PORTRAITS = {
+    "scout": ("bust",),
+    "infantry": ("bust",),
+    "archer": ("bust",),
+    "cavalry": ("rider",),
+    "mounted_archer": ("rider",),
+    "catapult": ("engine", 160),
+    "trebuchet": ("engine", 160),
+    "caravan": ("engine", 265),
+    "warship": ("boat", "sail", 0.25, 150),
+    "fishing_boat": ("boat", "idle", 0.0, 155),
+}
+
+
+def _unit_portrait(base, rig):
+    style = UNIT_PORTRAITS[base]
+    if style[0] == "bust":
+        return lambda: _soldier_bust(rig)
+    if style[0] == "rider":
+        return lambda: _rider(rig)
+    if style[0] == "engine":
+        return lambda: _engine(rig, style[1])
+    return lambda: _boat_scene(rig, *style[1:])
+
+
+def _citizen_era_bust(rig):
+    def bust():
+        citizen = rig()
+        citizen.root.rotation_euler = (0, 0, math.radians(200))
+        citizen.pose("idle", 0.0)
+
+    return bust
+
+
+# Citizen sheets of an era's own look: key -> rig class.
+ERA_CITIZENS = {}
+for _era, _modules in ERA_MODULES.items():
+    _tops = _era_table(_modules, "TOPS")
+    _framing = _era_table(_modules, "PORTRAIT_FRAMING")
+    for _building in ("university", *CULTURE_BUILDINGS):
+        for _suffix in ("", *(f"_{c}" for c in CULTURES)):
+            _look = f"{_building}{_suffix}"
+            _builder = _era_attr(_modules, _look)
+            if _builder is None:
+                continue
+            _, _lo, _hi, _team = STATIC[_look]
+            _hi = (_hi[0], _hi[1], _tops.get(_look, _tops.get(_building, _hi[2])))
+            if _building == "farm":
+                # Every stage of the season, the ripe field as the farm.
+                STATIC[f"{_look}_{_era}"] = (lambda b=_builder: b("ripe"), _lo, _hi, _team)
+                for _stage in fields.STAGES:
+                    if _stage != "ripe":
+                        STATIC[f"farm_{_stage}{_suffix}_{_era}"] = (lambda b=_builder, st=_stage: b(st), _lo, _hi, _team)
+                _portrait_builder = lambda b=_builder: b("ripe")  # noqa: E731
+            else:
+                STATIC[f"{_look}_{_era}"] = (_builder, _lo, _hi, _team)
+                _portrait_builder = _builder
+            _, _target, _size, _elevation, _pteam = PORTRAITS[_look]
+            _target, _size = _framing.get(_look, _framing.get(_building, (_target, _size)))
+            PORTRAITS[f"{_look}_{_era}"] = (_portrait_builder, _target, _size, _elevation, _pteam)
+    for _suffix in ("", *(f"_{c}" for c in CULTURES)):
+        _builder = _era_attr(_modules, f"dockyard{_suffix}")
+        if _builder is None:
+            continue
+        for _turn, _deg in DOCK_TURNS.items():
+            STATIC[f"dockyard_{_turn}{_suffix}_{_era}"] = (
+                lambda b=_builder, d=_deg: models.rotated(b, d),
+                *_dock_bounds(_turn),
+                True,
+            )
+
+        def _dock_scene(b=_builder):
+            b()
+            models.portrait_water(1.5)
+
+        PORTRAITS[f"dockyard{_suffix}_{_era}"] = (_dock_scene, *PORTRAITS[f"dockyard{_suffix}"][1:])
+    _bounds = _era_table(_modules, "UNIT_BOUNDS")
+    _anims = _era_table(_modules, "UNIT_ANIMS")
+    for _base, _rig in _era_table(_modules, "UNITS").items():
+        _, _base_anims, _base_bounds, _scale = UNITS[_base]
+        _key = f"{_base}_{_era}"
+        UNITS[_key] = (_rig, _anims.get(_base, _base_anims), _bounds.get(_base, _base_bounds), _scale)
+        PORTRAITS[_key] = (_unit_portrait(_base, _rig), *PORTRAITS[_base][1:])
+        if _base in NO_SHADOW:
+            NO_SHADOW.add(_key)
+        if _base in WATER_PORTRAITS:
+            WATER_PORTRAITS.add(_key)
+    _citizen = _era_attr(_modules, "Citizen")
+    if _citizen is not None:
+        ERA_CITIZENS[f"citizen_{_era}"] = _citizen
+        PORTRAITS[f"citizen_{_era}"] = (_citizen_era_bust(_citizen), *PORTRAITS["citizen"][1:])
+
+
 def render_static(out, name, meta):
     builder, lo, hi, team = STATIC[name]
     scene = kit.reset_scene()
@@ -500,6 +631,11 @@ def main():
         if not only or key in only or "citizens" in only:
             started = time.time()
             render_citizen(out, meta, culture)
+            print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
+    for key, rig in ERA_CITIZENS.items():
+        if not only or key in only or "citizens" in only:
+            started = time.time()
+            render_sheet(out, meta, key, rig, CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
             print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
     for key, (make_rig, anims, bounds, scale) in UNITS.items():
         if not only or key in only or "units" in only:
