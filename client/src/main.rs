@@ -65,7 +65,29 @@ fn raise_open_file_limit() {
     }
 }
 
+/// Run the program's static constructors, once. Bevy's crates register
+/// their reflected types with 552 of them, and nothing in this build ever
+/// calls them. The linker then takes the build for a program that is
+/// entered once, and makes the entry points the browser's glue uses (to
+/// free a string, say) run every constructor again first. Today that is
+/// twice a frame and costs microseconds. In a build whose glue hands the
+/// browser's objects over through a table, as one that kept its function
+/// names did, it is every object: a tenth of a frame's work in a profile.
+/// A call from the program itself tells the linker they are seen to.
+#[cfg(target_arch = "wasm32")]
+fn run_constructors() {
+    unsafe extern "C" {
+        fn __wasm_call_ctors();
+    }
+    // SAFETY: the linker provides this function to every program. All it
+    // runs here is `inventory` adding entries to its lists, and that skips
+    // an entry already added.
+    unsafe { __wasm_call_ctors() };
+}
+
 fn main() {
+    #[cfg(target_arch = "wasm32")]
+    run_constructors();
     #[cfg(target_arch = "wasm32")]
     console_error_panic_hook::set_once();
     #[cfg(unix)]
