@@ -3,19 +3,26 @@
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use bevy_egui::{egui, EguiContexts};
 
 use crate::camera::{CameraState, MainCamera};
 use crate::fog::FogOfWar;
 use crate::presentation::SimVisual;
-use crate::render::ArtAssets;
+use crate::render::{ArtAssets, AutoScale};
 use crate::session::SimSession;
+use crate::settings::{RenderScale, Settings};
 
 pub fn ui_debug_overlay(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     camera: Query<(&Transform, &CameraState), With<MainCamera>>,
     map_camera: Query<&Camera, With<crate::render::MapCamera>>,
+    (settings, auto, windows): (
+        Res<Settings>,
+        Res<AutoScale>,
+        Query<&Window, With<PrimaryWindow>>,
+    ),
     visuals: Query<Entity, With<SimVisual>>,
     fog: Option<ResMut<FogOfWar>>,
     (art, images): (Option<Res<ArtAssets>>, Res<Assets<Image>>),
@@ -63,6 +70,11 @@ pub fn ui_debug_overlay(
             let picture = map_camera.single().ok();
             if let Some(size) = picture.and_then(Camera::physical_target_size) {
                 ui.label(format!("Map drawn at {} x {}", size.x, size.y));
+            }
+            if settings.render_scale == RenderScale::Auto {
+                if let Ok(window) = windows.single() {
+                    ui.label(auto.readout(window.scale_factor()));
+                }
             }
             if let Some(art) = art {
                 art_memory(ui, &art, &images);

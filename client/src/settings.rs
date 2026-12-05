@@ -59,10 +59,12 @@ impl HealthBars {
 /// more than one pixel to a point (a laptop's or a phone's, most of all)
 /// has several times the pixels to fill every frame, for a picture that is
 /// only a little sharper.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum RenderScale {
+    /// As many as the machine draws in time, found out as a match goes
+    /// (`render::AutoScale`).
+    Auto,
     /// Every pixel the display has.
-    #[default]
     Sharp,
     /// At most one and a half pixels to a point.
     Balanced,
@@ -70,12 +72,35 @@ pub enum RenderScale {
     Fast,
 }
 
+impl Default for RenderScale {
+    fn default() -> Self {
+        Self::default_for(cfg!(target_arch = "wasm32"))
+    }
+}
+
 impl RenderScale {
-    pub const ALL: [RenderScale; 3] =
-        [RenderScale::Sharp, RenderScale::Balanced, RenderScale::Fast];
+    pub const ALL: [RenderScale; 4] = [
+        RenderScale::Auto,
+        RenderScale::Sharp,
+        RenderScale::Balanced,
+        RenderScale::Fast,
+    ];
+
+    /// What a player starts with. In a `browser` the game finds out for
+    /// itself: a page opens on whatever machine there is, drawing through
+    /// the browser, and its player has chosen neither. The downloaded game
+    /// draws every pixel until told otherwise.
+    pub fn default_for(browser: bool) -> Self {
+        if browser {
+            RenderScale::Auto
+        } else {
+            RenderScale::Sharp
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
+            RenderScale::Auto => "Auto",
             RenderScale::Sharp => "Sharp",
             RenderScale::Balanced => "Balanced",
             RenderScale::Fast => "Fast",
@@ -83,9 +108,10 @@ impl RenderScale {
     }
 
     /// The most pixels to a point the map is drawn with, if there is a
-    /// limit.
-    pub fn cap(self) -> Option<f32> {
+    /// limit: `auto` is `render::AutoScale`'s, for when it is left to that.
+    pub fn cap(self, auto: f32) -> Option<f32> {
         match self {
+            RenderScale::Auto => Some(auto),
             RenderScale::Sharp => None,
             RenderScale::Balanced => Some(1.5),
             RenderScale::Fast => Some(1.0),
@@ -95,16 +121,16 @@ impl RenderScale {
     /// The pixels to a point to draw the map with on a display that has
     /// `display_scale` of them, or `None` to draw it with the display's own:
     /// only a display above the cap is drawn with fewer.
-    pub fn reduced(self, display_scale: f32) -> Option<f32> {
-        let cap = self.cap()?;
+    pub fn reduced(self, display_scale: f32, auto: f32) -> Option<f32> {
+        let cap = self.cap(auto).filter(|cap| *cap > 0.0)?;
         (display_scale.is_finite() && display_scale > cap + 0.01).then_some(cap)
     }
 
     /// The size in pixels of the picture the map is drawn into, for a window
     /// of `physical` pixels on a display of `display_scale`, or `None` if it
     /// is drawn straight to the window.
-    pub fn picture_size(self, physical: UVec2, display_scale: f32) -> Option<UVec2> {
-        let scale = self.reduced(display_scale)?;
+    pub fn picture_size(self, physical: UVec2, display_scale: f32, auto: f32) -> Option<UVec2> {
+        let scale = self.reduced(display_scale, auto)?;
         if physical.x == 0 || physical.y == 0 {
             return None;
         }
@@ -180,8 +206,14 @@ pub struct Settings {
     /// The tip the next match opens on: the one after the last seen.
     pub next_tip: usize,
     /// How many of the display's pixels the map is drawn with
-    /// (`render::apply_render_scale`).
+    /// (`render::apply_render_scale`). Saved as `map_resolution`: the
+    /// `render_scale` of files written before there was `Auto` is whatever
+    /// the default then was, not something the player chose.
+    #[serde(rename = "map_resolution")]
     pub render_scale: RenderScale,
+    /// The pixels to a point `RenderScale::Auto` last came to rest on on
+    /// this machine (`render::AutoScale`), where it starts the next time.
+    pub auto_scale: Option<f32>,
     /// The most frames a second a match is drawn at.
     pub frame_limit: FrameLimit,
 }
@@ -203,7 +235,8 @@ impl Default for Settings {
             check_for_updates: true,
             show_tips: true,
             next_tip: 0,
-            render_scale: RenderScale::Sharp,
+            render_scale: RenderScale::default(),
+            auto_scale: None,
             frame_limit: FrameLimit::Sixty,
         }
     }
@@ -231,14 +264,19 @@ impl Settings {
         ] {
             *size = clamp_to(*size, Self::PANEL_SIZE_RANGE, 1.0);
         }
+        settings.auto_scale = settings
+            .auto_scale
+            .filter(|scale| scale.is_finite() && *scale > 0.0);
         Some(settings)
     }
 
-    /// The defaults, but still knowing which tip comes next: that is
-    /// where the player has got to, not a preference.
+    /// The defaults, but still knowing which tip comes next and what the
+    /// machine was found to draw in time: those are where the player has
+    /// got to and what they play on, not preferences.
     pub fn defaults(&self) -> Self {
         Self {
             next_tip: self.next_tip,
+            auto_scale: self.auto_scale,
             ..Self::default()
         }
     }
@@ -274,7 +312,9 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(load())
+        let settings = load();
+        app.insert_resource(crate::render::AutoScale::new(settings.auto_scale))
+            .insert_resource(settings)
             .init_resource::<SettingsMenu>()
             .add_systems(
                 Update,
@@ -283,6 +323,7 @@ impl Plugin for SettingsPlugin {
                     apply_camera,
                     apply_window,
                     apply_ui_scale,
+                    crate::render::watch_frames,
                     // After the zoom, so the map's picture is of this
                     // frame's view.
                     crate::render::apply_render_scale.after(crate::camera::camera_zoom),
@@ -406,6 +447,7 @@ mod tests {
             show_tips: false,
             next_tip: 7,
             render_scale: RenderScale::Balanced,
+            auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
         };
         let text = settings.encode().unwrap();
@@ -427,11 +469,12 @@ mod tests {
         assert!(settings.show_tips);
         assert_eq!(settings.next_tip, 0);
         // Or before the map's resolution could be chosen, or a frame limit.
-        assert_eq!(settings.render_scale, RenderScale::Sharp);
+        assert_eq!(settings.render_scale, RenderScale::default());
+        assert_eq!(settings.auto_scale, None);
         assert_eq!(settings.frame_limit, FrameLimit::Sixty);
         assert_eq!(settings.frame_limit.fps(), Some(60));
         // One written by hand comes back as it was written.
-        let unlimited = Settings::parse("(frame_limit: Display, render_scale: Fast)").unwrap();
+        let unlimited = Settings::parse("(frame_limit: Display, map_resolution: Fast)").unwrap();
         assert_eq!(unlimited.frame_limit, FrameLimit::Display);
         assert_eq!(unlimited.frame_limit.fps(), None);
         assert_eq!(unlimited.render_scale, RenderScale::Fast);
@@ -441,52 +484,109 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_leaves_the_maps_resolution_to_the_game() {
+        assert_eq!(RenderScale::default_for(true), RenderScale::Auto);
+        assert_eq!(RenderScale::default_for(false), RenderScale::Sharp);
+        assert_eq!(
+            Settings::default().render_scale,
+            RenderScale::default_for(cfg!(target_arch = "wasm32"))
+        );
+        // A file from before there was Auto says `render_scale: Sharp`
+        // whether or not its player ever saw the choice: it is passed over,
+        // and the rest of the file kept.
+        let before = Settings::parse("(render_scale: Sharp, frame_limit: Thirty)").unwrap();
+        assert_eq!(before.render_scale, RenderScale::default());
+        assert_eq!(before.frame_limit, FrameLimit::Thirty);
+        // A choice made since is kept.
+        for scale in RenderScale::ALL {
+            let chosen = Settings {
+                render_scale: scale,
+                ..Settings::default()
+            };
+            let text = chosen.encode().unwrap();
+            assert!(text.contains("map_resolution"), "{text}");
+            assert_eq!(Settings::parse(&text).unwrap().render_scale, scale);
+        }
+    }
+
+    #[test]
+    fn what_auto_learnt_outlasts_the_defaults_button() {
+        let learnt = Settings::parse("(auto_scale: Some(1.25), map_resolution: Fast)").unwrap();
+        assert_eq!(learnt.auto_scale, Some(1.25));
+        assert_eq!(learnt.defaults().auto_scale, Some(1.25));
+        assert_eq!(learnt.defaults().render_scale, RenderScale::default());
+        // Nonsense is nothing learnt.
+        for bad in ["Some(0.0)", "Some(-2.0)", "Some(inf)", "Some(NaN)", "None"] {
+            let settings = Settings::parse(&format!("(auto_scale: {bad})")).unwrap();
+            assert_eq!(settings.auto_scale, None, "{bad}");
+        }
+    }
+
+    #[test]
     fn only_a_display_above_the_cap_is_drawn_with_fewer_pixels() {
         // Sharp is the display's own, whatever it is.
         for display in [1.0, 1.5, 2.0, 3.0] {
-            assert_eq!(RenderScale::Sharp.reduced(display), None);
+            assert_eq!(RenderScale::Sharp.reduced(display, 1.0), None);
         }
-        // An ordinary display is drawn as it is at every choice.
-        assert_eq!(RenderScale::Balanced.reduced(1.0), None);
-        assert_eq!(RenderScale::Fast.reduced(1.0), None);
+        // An ordinary display is drawn as it is at every fixed choice.
+        assert_eq!(RenderScale::Balanced.reduced(1.0, 1.0), None);
+        assert_eq!(RenderScale::Fast.reduced(1.0, 1.0), None);
         // At the cap exactly, too, and a hair above it.
-        assert_eq!(RenderScale::Balanced.reduced(1.5), None);
-        assert_eq!(RenderScale::Balanced.reduced(1.505), None);
-        assert_eq!(RenderScale::Fast.reduced(1.25), Some(1.0));
-        assert_eq!(RenderScale::Balanced.reduced(2.0), Some(1.5));
-        assert_eq!(RenderScale::Fast.reduced(2.0), Some(1.0));
-        assert_eq!(RenderScale::Balanced.reduced(3.0), Some(1.5));
-        assert_eq!(RenderScale::Fast.reduced(3.0), Some(1.0));
+        assert_eq!(RenderScale::Balanced.reduced(1.5, 1.0), None);
+        assert_eq!(RenderScale::Balanced.reduced(1.505, 1.0), None);
+        assert_eq!(RenderScale::Fast.reduced(1.25, 2.0), Some(1.0));
+        assert_eq!(RenderScale::Balanced.reduced(2.0, 1.0), Some(1.5));
+        assert_eq!(RenderScale::Fast.reduced(2.0, 1.5), Some(1.0));
+        assert_eq!(RenderScale::Balanced.reduced(3.0, 1.0), Some(1.5));
+        assert_eq!(RenderScale::Fast.reduced(3.0, 1.5), Some(1.0));
         // A scale that is no number changes nothing.
-        assert_eq!(RenderScale::Fast.reduced(f32::NAN), None);
-        assert_eq!(RenderScale::Fast.reduced(f32::INFINITY), None);
-        assert_eq!(Settings::default().render_scale, RenderScale::Sharp);
+        assert_eq!(RenderScale::Fast.reduced(f32::NAN, 1.0), None);
+        assert_eq!(RenderScale::Fast.reduced(f32::INFINITY, 1.0), None);
+    }
+
+    #[test]
+    fn auto_draws_with_what_it_is_handed() {
+        // Its own cap, which the fixed choices never look at; and below one
+        // pixel to a point, where they never go.
+        assert_eq!(RenderScale::Auto.reduced(2.0, 1.25), Some(1.25));
+        assert_eq!(RenderScale::Auto.reduced(1.0, 0.75), Some(0.75));
+        assert_eq!(RenderScale::Auto.reduced(1.0, 1.5), None);
+        assert_eq!(RenderScale::Auto.reduced(2.0, 2.0), None);
+        assert_eq!(RenderScale::Auto.reduced(2.0, 0.0), None);
+        assert_eq!(
+            RenderScale::Auto.picture_size(UVec2::new(1280, 720), 1.0, 0.75),
+            Some(UVec2::new(960, 540))
+        );
+        assert_eq!(
+            RenderScale::Auto.picture_size(UVec2::new(1280, 720), 1.0, 1.5),
+            None
+        );
     }
 
     #[test]
     fn the_maps_picture_shrinks_by_the_cap_over_the_displays_scale() {
         let window = UVec2::new(2560, 1440);
-        assert_eq!(RenderScale::Sharp.picture_size(window, 2.0), None);
+        assert_eq!(RenderScale::Sharp.picture_size(window, 2.0, 1.0), None);
         assert_eq!(
-            RenderScale::Balanced.picture_size(window, 2.0),
+            RenderScale::Balanced.picture_size(window, 2.0, 1.0),
             Some(UVec2::new(1920, 1080))
         );
         assert_eq!(
-            RenderScale::Fast.picture_size(window, 2.0),
+            RenderScale::Fast.picture_size(window, 2.0, 1.5),
             Some(UVec2::new(1280, 720))
         );
         // Nothing to shrink on an ordinary display.
         assert_eq!(
-            RenderScale::Fast.picture_size(UVec2::new(1280, 720), 1.0),
+            RenderScale::Fast.picture_size(UVec2::new(1280, 720), 1.0, 1.5),
             None
         );
         // Odd sizes round up, and a minimised window draws nothing.
         assert_eq!(
-            RenderScale::Fast.picture_size(UVec2::new(1001, 3), 3.0),
+            RenderScale::Fast.picture_size(UVec2::new(1001, 3), 3.0, 1.5),
             Some(UVec2::new(334, 1))
         );
         assert_eq!(
-            RenderScale::Fast.picture_size(UVec2::new(0, 720), 2.0),
+            RenderScale::Fast.picture_size(UVec2::new(0, 720), 2.0, 1.5),
             None
         );
     }

@@ -8,7 +8,9 @@
 //! smaller picture, and the main camera draws only that picture, stretched
 //! over the window ([`MapScreen`]), with the interface on top at the
 //! display's own sharpness. Nothing changes size on screen: the map only
-//! softens. Out of a match there is no map, and no second camera.
+//! softens. Out of a match there is no map, and no second camera. Left to
+//! itself (`RenderScale::Auto`), the cap is [`AutoScale`]'s, which moves it
+//! as a match goes and may take it below one pixel to a point.
 //!
 //! What it saves is the map's own drawing, the heavy part of a frame (the
 //! terrain's and water's shaders, and every sprite over them). What it adds
@@ -27,6 +29,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::window::PrimaryWindow;
 
+use super::AutoScale;
 use crate::camera::MainCamera;
 use crate::game_state::GameState;
 use crate::settings::Settings;
@@ -83,7 +86,7 @@ fn shows(projection: &Projection, view: Vec2, scale: f32) -> bool {
 /// for it).
 pub fn apply_render_scale(
     mut commands: Commands,
-    settings: Res<Settings>,
+    (settings, auto): (Res<Settings>, Res<AutoScale>),
     state: Res<State<GameState>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
@@ -101,7 +104,7 @@ pub fn apply_render_scale(
     let in_match = matches!(state.get(), GameState::InGame | GameState::Paused);
     let Some(size) = settings
         .render_scale
-        .picture_size(physical, window.scale_factor())
+        .picture_size(physical, window.scale_factor(), auto.cap())
         .filter(|_| in_match)
     else {
         if let Ok((camera, ..)) = map_camera.single() {
