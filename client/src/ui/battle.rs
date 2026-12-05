@@ -137,10 +137,10 @@ fn age_news(
             continue;
         };
         let text = match (player == &me, era) {
-            (true, Some(era)) => format!("A new era: you have entered the {era} with the {age}!"),
+            (true, Some(era)) => format!("You have reached the {age}, and a new era: {era}!"),
             (true, None) => format!("You have reached the {age}."),
             (false, Some(era)) => format!(
-                "{} has entered the {era} with the {age}.",
+                "{} has reached the {age}, and a new era: {era}.",
                 capitalised(&name(*player))
             ),
             (false, None) => format!("{} has reached the {age}.", capitalised(&name(*player))),
@@ -618,7 +618,8 @@ mod tests {
             [
                 ("You have reached the Classical Age.".to_owned(), Tone::Good),
                 (
-                    "The Franks has entered the Middle Ages with the Medieval Age.".to_owned(),
+                    "The Franks has reached the Medieval Age, and a new era: Middle Ages."
+                        .to_owned(),
                     Tone::Plain
                 ),
             ]
