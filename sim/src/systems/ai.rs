@@ -2410,7 +2410,13 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         }
         let at = tech.researched_at;
-        let Some(place) = self.own_buildings().find(|b| b.building_type == at) else {
+        // One that can research now if it has one; else any, which is busy.
+        let place = self
+            .own_buildings()
+            .filter(|b| b.building_type == at)
+            .find(|b| !b.under_construction && !b.assimilating)
+            .or_else(|| self.own_buildings().find(|b| b.building_type == at));
+        let Some(place) = place else {
             let Some(def) = self.def(at) else {
                 return Progress::OutOfReach;
             };
@@ -2428,7 +2434,8 @@ impl<'a> Turn<'a> {
                 .iter()
                 .any(|(kind, _)| matches!(kind, QueueKind::Research(_)))
         });
-        if place.under_construction || place.queue_full || researching {
+        // A captured one researches nothing until it has assimilated.
+        if place.under_construction || place.assimilating || place.queue_full || researching {
             return Progress::Underway;
         }
         let discount = self.modifiers().research_discount();
@@ -2467,7 +2474,7 @@ impl<'a> Turn<'a> {
         let discount = self.modifiers().research_discount();
         let places: Vec<&'a BuildingView> = self
             .own_buildings()
-            .filter(|b| !b.under_construction && !b.queue_full)
+            .filter(|b| !b.under_construction && !b.assimilating && !b.queue_full)
             .filter(|b| {
                 self.def(b.building_type)
                     .is_some_and(|def| def.researches && def.boost.is_some())
@@ -4070,6 +4077,32 @@ mod tests {
         table.state.researched_techs.push("military_1".to_owned());
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert_eq!(laid(&table, &commands), vec![BuildingType::Stable]);
+    }
+
+    #[test]
+    fn a_captured_building_still_assimilating_is_left_alone() {
+        // Its only library was just taken and is assimilating: nothing is
+        // researched there (the sim would refuse it), and no second library
+        // is laid while it waits.
+        let (mut table, ..) = garrisoned(AiDifficulty::Medium);
+        table.state.researched_techs.clear();
+        table.resources(500, 150, 400);
+        let library = table.building(BuildingType::Library, (-6.0, 6.0), false);
+        let assimilating = |table: &mut Table, on: bool| {
+            for building in &mut table.view.buildings {
+                if building.id == library {
+                    building.assimilating = on;
+                }
+            }
+        };
+        assimilating(&mut table, true);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(researches(&commands).is_empty(), "{commands:?}");
+        assert!(!laid(&table, &commands).contains(&BuildingType::Library));
+        // Once it has assimilated, Commerce I there.
+        assimilating(&mut table, false);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(researches(&commands), vec!["commerce_1".to_owned()]);
     }
 
     #[test]

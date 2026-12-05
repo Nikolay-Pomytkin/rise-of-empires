@@ -106,9 +106,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-1.100.1-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-1.100.1-
 
       - name: Test workspace
         run: cargo test --workspace
@@ -132,8 +132,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-windows-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-windows-
+          key: release-windows-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-windows-1.100.1-
 
       - name: Build
         run: cargo build -p client --profile native-release
@@ -179,8 +179,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-macos-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-macos-
+          key: release-macos-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-macos-1.100.1-
 
       - name: Build (Apple silicon and Intel)
         run: |
@@ -255,8 +255,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: release-linux-${{ matrix.arch }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: release-linux-${{ matrix.arch }}-
+          key: release-linux-${{ matrix.arch }}-1.100.1-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-linux-${{ matrix.arch }}-1.100.1-
 
       - name: Build
         run: cargo build -p client --profile native-release

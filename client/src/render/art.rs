@@ -1427,7 +1427,7 @@ pub fn load_match_cultures(
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     art: Option<ResMut<ArtAssets>>,
-    (mut loading, mut checked): (ResMut<MatchArtLoading>, Local<Option<u64>>),
+    (mut loading, mut checked): (ResMut<MatchArtLoading>, Local<Option<(u64, bool)>>),
 ) {
     let (Some(mut art), Some(snapshot)) = (art, session.current.as_ref()) else {
         return;
@@ -1448,8 +1448,13 @@ pub fn load_match_cultures(
         .filter(|culture| *culture != local && !art.loaded_cultures().contains(culture))
         .collect();
     let mut met = Vec::new();
-    if !unmet.is_empty() && *checked != Some(snapshot.tick) {
-        *checked = Some(snapshot.tick);
+    // Again when the map is revealed, which can happen while paused.
+    let key = (
+        snapshot.tick,
+        fog.as_deref().is_none_or(|fog| fog.reveal_all),
+    );
+    if !unmet.is_empty() && *checked != Some(key) {
+        *checked = Some(key);
         for entity in &snapshot.entities {
             let Some(owner) = entity.owner.filter(|o| !o.is_neutral() && *o != viewer) else {
                 continue;
@@ -1545,27 +1550,52 @@ pub fn art_needs<'a>(
 /// sprites spawn, and let go of those it hasn't needed for a while. Nobody
 /// waits for them: a unit whose sheets are still on their way is drawn
 /// once they arrive.
+#[allow(clippy::too_many_arguments)]
 pub fn load_needed_art(
     session: NonSend<crate::session::SimSession>,
     cultures: Res<crate::game_state::PlayerCultures>,
     placement: Res<crate::input::BuildingPlacementState>,
+    (selection, fog): (
+        Res<crate::input::SelectionState>,
+        Option<Res<crate::fog::FogOfWar>>,
+    ),
     time: Res<Time<Real>>,
     asset_server: Res<AssetServer>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     art: Option<ResMut<ArtAssets>>,
+    mut known: Local<KnownThings>,
 ) {
     let (Some(mut art), Some(snapshot), Some(info)) =
         (art, session.current.as_ref(), session.info.as_ref())
     else {
         return;
     };
-    let things = snapshot
-        .entities
-        .iter()
-        .filter(|entity| !matches!(entity.entity_type, EntityType::ResourceNode(_)))
-        .map(|entity| (entity.entity_type, entity.owner, cultures.of(entity.owner)));
+    // What the player knows of: their own, and a rival's near ground they
+    // have explored ([`MEET_MARGIN`], so it arrives before it comes into
+    // view). A rival's barracks deep in the fog fetches nothing, so neither
+    // the network nor the texture memory gives it away. Worked out once a
+    // tick (and again when the map is revealed), since it looks around
+    // every rival's entity.
+    let viewer = selection.active_player;
+    let revealed = fog.as_deref().is_none_or(|fog| fog.reveal_all);
+    let key = (snapshot.tick, viewer, revealed);
+    if known.key != Some(key) {
+        known.key = Some(key);
+        known.things = snapshot
+            .entities
+            .iter()
+            .filter(|entity| !matches!(entity.entity_type, EntityType::ResourceNode(_)))
+            .filter(|entity| {
+                entity.owner == Some(viewer)
+                    || fog.as_deref().is_none_or(|fog| {
+                        fog.explored_near(entity.position[0], entity.position[2], MEET_MARGIN)
+                    })
+            })
+            .map(|entity| (entity.entity_type, entity.owner, cultures.of(entity.owner)))
+            .collect();
+    }
     let needs = art_needs(
-        things,
+        known.things.iter().copied(),
         placement.placing,
         |owner, unit| info.tier_of(owner, unit),
         |building| {
@@ -1586,6 +1616,14 @@ pub fn load_needed_art(
     {
         art.set_changed();
     }
+}
+
+/// The things [`load_needed_art`] last found the player knows of, and the
+/// (tick, viewer, map revealed) it found them for.
+#[derive(Default)]
+pub struct KnownThings {
+    key: Option<(u64, PlayerId, bool)>,
+    things: Vec<(EntityType, Option<PlayerId>, Culture)>,
 }
 
 /// An image's layers (`{layer}` in `path`). Unit sheets are only ever

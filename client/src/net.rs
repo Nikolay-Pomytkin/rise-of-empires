@@ -44,6 +44,19 @@ const RETRY_SECS: f32 = 2.0;
 const MAX_RETRIES: u32 = 150;
 /// Seconds between refreshes of the public lobby list while it is shown.
 const LOBBY_LIST_SECS: f32 = 3.0;
+/// Lines of chat kept; older ones are dropped.
+const CHAT_LINES: usize = 50;
+
+/// A line of chat, as it arrived.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatLine {
+    pub from: PlayerId,
+    /// The sender's name when it arrived (from the lobby's seats).
+    pub name: String,
+    pub text: String,
+    /// When it arrived, in seconds since the game started (`Time::elapsed`).
+    pub at: f64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -73,6 +86,9 @@ pub struct NetClient {
     pub you: PlayerId,
     /// The last thing that went wrong, for the player to read.
     pub notice: Option<String>,
+    /// Chat in the lobby and its match, oldest first. Kept from the lobby
+    /// into the match and back; cleared on leaving the lobby.
+    pub chat: Vec<ChatLine>,
     /// Failed attempts to reconnect so far, and seconds until the next.
     retry: Option<(u32, f32)>,
     /// The server refused us outright and is about to hang up; the notice
@@ -93,6 +109,7 @@ impl Default for NetClient {
             lobby: None,
             you: PlayerId::PLAYER_1,
             notice: None,
+            chat: Vec::new(),
             retry: None,
             refused: false,
             list_timer: 0.0,
@@ -145,6 +162,33 @@ impl NetClient {
             .seats
             .iter()
             .find(|seat| seat.player == self.you)
+    }
+
+    /// Say `text` to everyone in the lobby and its match. Returns whether
+    /// there was anything to say: a line that is all space is not sent.
+    pub fn say(&mut self, text: &str) -> bool {
+        let Some(text) = protocol::clean_chat(text) else {
+            return false;
+        };
+        self.send(ClientMessage::Chat { text });
+        true
+    }
+
+    /// A line of chat has arrived from `from`.
+    fn heard(&mut self, from: PlayerId, text: String, at: f64) {
+        let name = self
+            .lobby
+            .as_ref()
+            .and_then(|lobby| lobby.seats.iter().find(|seat| seat.player == from))
+            .map_or_else(|| format!("Player {}", from.0), |seat| seat.name.clone());
+        self.chat.push(ChatLine {
+            from,
+            name,
+            text,
+            at,
+        });
+        let extra = self.chat.len().saturating_sub(CHAT_LINES);
+        self.chat.drain(..extra);
     }
 
     /// Send `message` if the connection is up; otherwise it is dropped.
@@ -344,7 +388,7 @@ fn pump(time: Res<Time>, mut net: NonSendMut<NetClient>, mut game: MatchParams) 
                 }
             }
             WsEvent::Message(WsMessage::Binary(frame)) => match protocol::decode(&frame) {
-                Ok(message) => receive(net, &mut game, message),
+                Ok(message) => receive(net, &mut game, message, time.elapsed_secs_f64()),
                 Err(err) => warn!("Unreadable message from the server: {err}"),
             },
             WsEvent::Message(_) => {}
@@ -385,7 +429,7 @@ fn pump(time: Res<Time>, mut net: NonSendMut<NetClient>, mut game: MatchParams) 
     }
 }
 
-fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage) {
+fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage, now: f64) {
     match message {
         ServerMessage::Welcome { session, resumed } => {
             net.status = Status::Online;
@@ -408,6 +452,7 @@ fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage) 
         }
         ServerMessage::LeftLobby => {
             net.lobby = None;
+            net.chat.clear();
             net.list_timer = 0.0;
             game.leave_match();
         }
@@ -444,6 +489,7 @@ fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage) 
             net.notice = Some(refusal(code, message));
         }
         ServerMessage::Pong { .. } => {}
+        ServerMessage::Chat { from, text } => net.heard(from, text, now),
     }
 }
 
@@ -601,6 +647,18 @@ mod tests {
         );
         assert!(world.resource::<GameSetupData>().player_setup.is_some());
 
+        // A line of chat comes back from the server, from our seat.
+        assert!(app
+            .world_mut()
+            .non_send_resource_mut::<NetClient>()
+            .say("  good luck\n"));
+        until(&mut app, "for the chat", |w| !net(w).chat.is_empty());
+        let line = net(app.world()).chat[0].clone();
+        assert_eq!(
+            (line.from, line.name.as_str(), line.text.as_str()),
+            (PlayerId::PLAYER_1, "Ada", "good luck")
+        );
+
         // Order a citizen west and watch it go.
         let citizen = |world: &World| {
             let snapshot = session(world).current.clone().unwrap();
@@ -653,6 +711,39 @@ mod tests {
             net(w).lobby.is_none()
                 && *w.resource::<State<GameState>>().get() == GameState::Multiplayer
         });
+    }
+
+    #[test]
+    fn chat_is_named_from_the_lobby_and_kept_short() {
+        let mut net = NetClient {
+            lobby: Some(LobbyInfo {
+                code: protocol::LobbyCode("ABC23".to_owned()),
+                name: "Friday game".to_owned(),
+                public: false,
+                host: PlayerId::PLAYER_1,
+                seats: vec![seat(1, 0), seat(2, 1)],
+                settings: protocol::LobbySettings::default(),
+                in_match: true,
+            }),
+            ..NetClient::default()
+        };
+        net.lobby.as_mut().unwrap().seats[1].name = "Ben".to_owned();
+        net.heard(PlayerId(2), "hello".to_owned(), 3.5);
+        // Someone who has left by the time it arrives.
+        net.heard(PlayerId(5), "bye".to_owned(), 4.0);
+        let names: Vec<&str> = net.chat.iter().map(|line| line.name.as_str()).collect();
+        assert_eq!(names, ["Ben", "Player 5"]);
+        assert_eq!(net.chat[0].at, 3.5);
+
+        for n in 0..CHAT_LINES + 5 {
+            net.heard(PlayerId(1), n.to_string(), 5.0);
+        }
+        assert_eq!(net.chat.len(), CHAT_LINES);
+        assert_eq!(net.chat[0].text, "5");
+
+        // Nothing to say is not sent (and offline, nothing is).
+        assert!(!net.say(" \t "));
+        assert!(net.say("hi"));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! Each command is stamped with a tick number and player ID for
 //! deterministic replay and lockstep networking.
 
-use crate::{EntityId, PlayerId, ResourceBundle, TechId};
+use crate::{AgeId, EntityId, PlayerId, ResourceBundle, TechId};
 use serde::{Deserialize, Serialize};
 
 /// Types of units that can be produced
@@ -234,6 +234,14 @@ pub enum GameCommand {
         caravans: Vec<EntityId>,
         to: EntityId,
     },
+
+    /// A developer cheat: take the issuing player straight to `age`,
+    /// through every age before it, with every Library technology of those
+    /// ages and of `age` itself researched, free. Research queued for any of
+    /// them is refunded. An age before the player's own changes nothing.
+    /// Like [`GameCommand::GrantResources`], the client's developer console
+    /// sends it, and the sim ignores it in a match with more than one human.
+    ReachAge { age: AgeId },
 }
 
 /// A command stamped with tick and player information for determinism

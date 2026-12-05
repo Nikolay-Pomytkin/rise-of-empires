@@ -12,7 +12,7 @@ use shared::{
 use crate::{
     components::*,
     data::{GameData, PlayerModifiers, TechEffect, UnitDef},
-    world::{EntityIdGenerator, SimWorld, WorldMap},
+    world::{EntityIdGenerator, PlayerState, SimWorld, WorldMap},
 };
 
 /// How far, in tiles, a finished unit may be moved to find dry land.
@@ -155,32 +155,45 @@ pub fn production_system(
             .map_or(1, |def| def.population);
         *committed.entry(*player).or_default() += population;
     }
-    let mut levied: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = levies
+    // Every levy counts down; those due are then seen in building-id order,
+    // so which of a player's levies gets the last room under the cap never
+    // depends on query order.
+    let mut due: Vec<_> = levies
         .iter_mut()
         .filter_map(|(sim_entity, owner, pos, building, mut levy)| {
             levy.ticks_left = levy.ticks_left.saturating_sub(1);
-            if levy.ticks_left > 0 {
-                return None;
-            }
-            let player = owner.player_id;
-            let population = game_data.unit_defs.for_type(levy.unit)?.population;
-            let state = sim_world.get_player(player)?;
-            let committed = committed.entry(player).or_default();
-            if state.population + *committed + population > state.population_cap {
-                return None;
-            }
-            let front = SpawnPoint::in_front(building.footprint);
-            let (x, z) = map.0.nearest_land(
-                pos.x + front.offset_x,
-                pos.z + front.offset_z,
-                SPAWN_SEARCH_RINGS,
-            )?;
-            *committed += population;
-            levy.ticks_left = levy.every;
-            Some((sim_entity.id, player, levy.unit, x, z))
+            (levy.ticks_left == 0).then_some((sim_entity.id, owner.player_id, pos, building, levy))
         })
         .collect();
-    levied.sort_by_key(|(building, ..)| *building);
+    due.sort_by_key(|(building, ..)| *building);
+    let mut levied: Vec<(EntityId, PlayerId, UnitType, f32, f32)> = Vec::new();
+    for (id, player, pos, building, mut levy) in due {
+        let Some(population) = game_data
+            .unit_defs
+            .for_type(levy.unit)
+            .map(|def| def.population)
+        else {
+            continue;
+        };
+        let Some(state) = sim_world.get_player(player) else {
+            continue;
+        };
+        let committed = committed.entry(player).or_default();
+        if state.population + *committed + population > state.population_cap {
+            continue;
+        }
+        let front = SpawnPoint::in_front(building.footprint);
+        let Some((x, z)) = map.0.nearest_land(
+            pos.x + front.offset_x,
+            pos.z + front.offset_z,
+            SPAWN_SEARCH_RINGS,
+        ) else {
+            continue;
+        };
+        *committed += population;
+        levy.ticks_left = levy.every;
+        levied.push((id, player, levy.unit, x, z));
+    }
     spawns.extend(
         levied
             .into_iter()
@@ -223,37 +236,50 @@ pub fn production_system(
     }
 
     for (_, player_id, id) in research {
-        let Some(state) = sim_world.get_player_mut(player_id) else {
-            continue;
-        };
-        if let Some(age) = game_data.tech_tree.get_age(&id) {
-            // A new age raises the cap by the difference between the ages'
-            // caps (keeping anything else that raised it).
-            let before = game_data
-                .tech_tree
-                .get_age(&state.current_age.0)
-                .map_or(0, |old| old.population_cap);
-            state.population_cap =
-                (state.population_cap + age.population_cap).saturating_sub(before);
-            state.current_age = AgeId::new(&id);
-            // The age's own effects (storage) count from this tick.
-            modifiers.recalculate(player_id, &state.researched_techs, &id, &game_data);
-        } else if !state.researched_techs.contains(&id) {
-            if let Some(tech) = game_data.tech_tree.get_tech(&id) {
-                for effect in &tech.effects {
-                    if let TechEffect::PopulationCapBonus { amount } = effect {
-                        state.population_cap += amount;
-                    }
+        if let Some(state) = sim_world.get_player_mut(player_id) {
+            complete_research(state, &id, &game_data, &mut modifiers);
+        }
+    }
+}
+
+/// Apply research `id` that `state`'s player has finished: a technology, or
+/// the next age. Research already done, and an age not after the player's
+/// own, change nothing.
+pub(crate) fn complete_research(
+    state: &mut PlayerState,
+    id: &str,
+    game_data: &GameData,
+    modifiers: &mut PlayerModifiers,
+) {
+    let tree = &game_data.tech_tree;
+    let player_id = state.id;
+    if let Some(age) = tree.get_age(id) {
+        let before = tree.get_age(&state.current_age.0);
+        if before.is_some_and(|old| old.order >= age.order) {
+            return;
+        }
+        // A new age raises the cap by the difference between the ages'
+        // caps (keeping anything else that raised it).
+        let before = before.map_or(0, |old| old.population_cap);
+        state.population_cap = (state.population_cap + age.population_cap).saturating_sub(before);
+        state.current_age = AgeId::new(id);
+        // The age's own effects (storage) count from this tick.
+        modifiers.recalculate(player_id, &state.researched_techs, id, game_data);
+    } else if !state.researched_techs.iter().any(|done| done == id) {
+        if let Some(tech) = tree.get_tech(id) {
+            for effect in &tech.effects {
+                if let TechEffect::PopulationCapBonus { amount } = effect {
+                    state.population_cap += amount;
                 }
             }
-            state.researched_techs.push(id);
-            modifiers.recalculate(
-                player_id,
-                &state.researched_techs,
-                &state.current_age.0,
-                &game_data,
-            );
         }
+        state.researched_techs.push(id.to_owned());
+        modifiers.recalculate(
+            player_id,
+            &state.researched_techs,
+            &state.current_age.0,
+            game_data,
+        );
     }
 }
 

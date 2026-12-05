@@ -130,6 +130,11 @@ pub fn placement_problem(
     // The sim's rules for wonders and for buildings that wait for an age,
     // before the site's.
     let me = snapshot.players.iter().find(|p| p.id == player)?;
+    // Research it waits for, as the command card says; the card won't
+    // start placing it, but nothing else stops `placing` being set.
+    if let Some(reason) = info.locked_because(building, &me.researched_techs) {
+        return Some(reason);
+    }
     if let Some(age) = &def.required_age {
         let tree = info.tech_tree();
         if !tree.age_reached(&me.current_age.0, age) {

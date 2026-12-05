@@ -34,6 +34,8 @@ pub struct MultiplayerScreen {
     code: String,
     lobby_name: String,
     public: bool,
+    /// The line of chat being typed in the lobby.
+    chat: String,
 }
 
 /// Fill the form from what the player used last time.
@@ -87,7 +89,9 @@ pub fn ui_multiplayer(
                     // Rows read from the left, inside a centred plaque.
                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                         match (&lobby, net.status) {
-                            (Some(lobby), _) => lobby_view(ui, &mut net, lobby, empires),
+                            (Some(lobby), _) => {
+                                lobby_view(ui, &mut net, lobby, empires, &mut screen.chat)
+                            }
                             (None, Status::Online) => browser(ui, &mut net, &mut screen),
                             (None, _) => connect_form(ui, &mut net, &mut screen, &mut settings),
                         }
@@ -259,7 +263,16 @@ fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScree
 
 /// Step three: the lobby. Everyone picks their own colour and empire; the
 /// host picks the map and the computer opponents, and starts the match.
-fn lobby_view(ui: &mut egui::Ui, net: &mut NetClient, lobby: &LobbyInfo, empires: &EmpireData) {
+/// Lines of chat the lobby shows at once; it scrolls back through the rest.
+const LOBBY_CHAT_HEIGHT: f32 = 96.0;
+
+fn lobby_view(
+    ui: &mut egui::Ui,
+    net: &mut NetClient,
+    lobby: &LobbyInfo,
+    empires: &EmpireData,
+    draft: &mut String,
+) {
     let host = net.is_host();
     let mine = net
         .seat()
@@ -324,6 +337,36 @@ fn lobby_view(ui: &mut egui::Ui, net: &mut NetClient, lobby: &LobbyInfo, empires
                 lobby.settings.difficulty.label()
             ),
         );
+    }
+
+    // What the players say to each other, in the lobby and in its match.
+    ui.add_space(6.0);
+    section(ui, "Chat");
+    if net.chat.is_empty() {
+        caption(ui, "Nothing said yet");
+    } else {
+        egui::ScrollArea::vertical()
+            .id_salt("lobby_chat")
+            .max_height(LOBBY_CHAT_HEIGHT)
+            .stick_to_bottom(true)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for line in &net.chat {
+                    let colour = lobby
+                        .seats
+                        .iter()
+                        .find(|seat| seat.player == line.from)
+                        .map_or(palette::PARCHMENT_DIM, |seat| rgb(seat.choice.colour));
+                    super::chat::paint_line(ui, line, colour, 1.0);
+                }
+            });
+    }
+    let id = egui::Id::new("lobby_chat_input");
+    if let Some(text) = super::chat::chat_field(ui, draft, id, "Say something, then Enter") {
+        net.say(&text);
+        // Ready for the next line.
+        ui.memory_mut(|memory| memory.request_focus(id));
     }
 
     // Your own seat.

@@ -48,6 +48,12 @@ pub enum ClientMessage {
     Ping {
         nonce: u64,
     },
+    /// A line of chat to everyone in the lobby, and in its match. The server
+    /// cleans it ([`crate::clean_chat`]), drops one with nothing left, and
+    /// passes it on as a [`ServerMessage::Chat`] from this client's seat.
+    Chat {
+        text: String,
+    },
 }
 
 /// What the server sends.
@@ -101,6 +107,12 @@ pub enum ServerMessage {
     },
     Pong {
         nonce: u64,
+    },
+    /// A line of chat from a player in this client's lobby, this client's
+    /// own included, in the order the server received them.
+    Chat {
+        from: PlayerId,
+        text: String,
     },
 }
 
@@ -205,6 +217,12 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::Ungarrison {
             building: EntityId(12),
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::ReachAge {
+            age: shared::AgeId::new("industrial_age"),
+        }));
+        roundtrip_client(ClientMessage::Chat {
+            text: "gg, wp — ça va? 你好".to_string(),
+        });
     }
 
     #[test]
@@ -279,6 +297,10 @@ mod tests {
                 message: "That lobby is full.".to_string(),
             },
             ServerMessage::Pong { nonce: 9 },
+            ServerMessage::Chat {
+                from: PlayerId(3),
+                text: "Attack at dawn".to_string(),
+            },
         ];
         for message in messages {
             let back: ServerMessage = decode(&encode(&message)).expect("decodes");

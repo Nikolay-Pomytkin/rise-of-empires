@@ -379,6 +379,10 @@ pub fn ui_command_card(
                             if let Some(blocker) = blocker {
                                 tile.enabled = false;
                                 tile.blocker = Some(blocker);
+                                // The blocker says why; a red "Need 600
+                                // stone" under "Built by the Romans" only
+                                // misleads.
+                                tile.short = ResourceBundle::ZERO;
                             }
                             Some((Some(building), tile))
                         })
@@ -1090,15 +1094,20 @@ fn build_blocker(
             return Some(format!("Needs the {name}"));
         }
     }
-    storage_blocker(&def.cost, &player.storage)
+    storage_blocker(&def.cost, &player.storage, &player.resources)
 }
 
 /// Why a price can't be paid however long one saves: more of a resource
-/// than `storage` holds, and where to keep more.
-fn storage_blocker(price: &ResourceBundle, storage: &ResourceBundle) -> Option<String> {
-    let resource = ResourceType::ALL
-        .into_iter()
-        .find(|&resource| price.get(resource) > storage.get(resource))?;
+/// than `storage` holds, and where to keep more. Not when the player already
+/// `held` that much, as a refund (paid in full, past storage) can leave them.
+fn storage_blocker(
+    price: &ResourceBundle,
+    storage: &ResourceBundle,
+    held: &ResourceBundle,
+) -> Option<String> {
+    let resource = ResourceType::ALL.into_iter().find(|&resource| {
+        price.get(resource) > storage.get(resource) && price.get(resource) > held.get(resource)
+    })?;
     let storehouse = match resource {
         ResourceType::Food => BuildingType::Granary,
         ResourceType::Wood => BuildingType::LumberMill,
@@ -2034,14 +2043,19 @@ mod tests {
         let storage = ResourceBundle::new(1000, 1000, 800)
             .with_gold(200)
             .with_knowledge(500);
+        let none = ResourceBundle::ZERO;
         assert_eq!(
-            storage_blocker(&ResourceBundle::new(500, 600, 400), &storage),
+            storage_blocker(&ResourceBundle::new(500, 600, 400), &storage, &none),
             None
         );
+        let price = ResourceBundle::new(0, 600, 1000).with_gold(150);
         assert_eq!(
-            storage_blocker(&ResourceBundle::new(0, 600, 1000).with_gold(150), &storage).as_deref(),
+            storage_blocker(&price, &storage, &none).as_deref(),
             Some("You can store only 800 stone: build a smelter or research Commerce")
         );
+        // Already holding it, past storage: nothing to wait for.
+        let held = ResourceBundle::new(0, 0, 1200);
+        assert_eq!(storage_blocker(&price, &storage, &held), None);
     }
 
     #[test]
