@@ -11,6 +11,8 @@ const WIDTH: f32 = 460.0;
 const LABEL_WIDTH: f32 = 170.0;
 const ROW_HEIGHT: f32 = 27.0;
 const CHOICE: egui::Vec2 = egui::vec2(92.0, 26.0);
+/// A tile of a row of four, which take the room of three.
+const NARROW_CHOICE: egui::Vec2 = egui::vec2(67.5, 26.0);
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(180.0, 40.0);
 /// The least height the rows are given, however short the window.
 const MIN_ROWS_HEIGHT: f32 = 120.0;
@@ -93,11 +95,14 @@ pub fn ui_settings_menu(
                                 }
                             });
                         }
-                        // The same on an ordinary display; on a denser one, fewer
-                        // pixels for the map and a faster frame.
+                        // Auto finds what the machine draws in time. The others
+                        // are the same on an ordinary display; on a denser one,
+                        // fewer pixels for the map and a faster frame. Four to
+                        // the row, in the room three take elsewhere.
                         row(ui, "Map resolution", |ui| {
                             for scale in RenderScale::ALL {
-                                if choice(ui, scale.label(), edited.render_scale == scale) {
+                                let chosen = edited.render_scale == scale;
+                                if choice_sized(ui, scale.label(), chosen, NARROW_CHOICE) {
                                     edited.render_scale = scale;
                                 }
                             }
@@ -210,7 +215,11 @@ fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui)) {
 
 /// A small toggle tile; returns true when clicked.
 fn choice(ui: &mut egui::Ui, text: &str, selected: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(CHOICE, egui::Sense::click());
+    choice_sized(ui, text, selected, CHOICE)
+}
+
+fn choice_sized(ui: &mut egui::Ui, text: &str, selected: bool, size: egui::Vec2) -> bool {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     theme::paint_card(ui.painter(), rect, response.hovered(), selected);
     let color = if selected {
         palette::GOLD_BRIGHT
