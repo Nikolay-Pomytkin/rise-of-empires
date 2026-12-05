@@ -1,6 +1,7 @@
 //! UI systems using bevy_egui
 
 mod battle;
+mod chat;
 mod city_labels;
 mod command_card;
 mod console;
@@ -29,6 +30,7 @@ pub mod theme;
 mod workplace_label;
 
 pub use battle::*;
+pub use chat::{close_chat, ChatBox};
 pub use command_card::*;
 pub use console::*;
 pub use debug_overlay::*;
@@ -87,6 +89,8 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
+            .init_resource::<ChatBox>()
+            .add_systems(OnExit(GameState::InGame), close_chat)
             .init_resource::<MultiplayerScreen>()
             // Multiplayer: connect, then find or host a lobby
             .add_systems(OnEnter(GameState::Multiplayer), open_multiplayer_screen)
@@ -160,6 +164,11 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 ui_console.run_if(in_state(GameState::InGame)),
+            )
+            // Multiplayer chat (Enter), over the map.
+            .add_systems(
+                EguiPrimaryContextPass,
+                chat::ui_chat.run_if(in_state(GameState::InGame)),
             );
     }
 }
