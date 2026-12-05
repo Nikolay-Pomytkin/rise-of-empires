@@ -70,9 +70,7 @@ pub fn is_idle(
                     .is_none_or(|state| state.activity == CitizenActivity::Idle)
         }
         // Standing still to shoot or strike is not idle.
-        (Idle::Military, EntityType::Unit(unit))
-            if unit.is_military() || unit == UnitType::Scout =>
-        {
+        (Idle::Military, EntityType::Unit(unit)) if unit.is_military_or_scout() => {
             still && !entity.exploring && entity.combat.is_none()
         }
         _ => false,
