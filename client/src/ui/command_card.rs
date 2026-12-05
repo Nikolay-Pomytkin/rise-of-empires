@@ -205,6 +205,8 @@ struct Tile {
     blocker: Option<String>,
     /// A name written across the bottom of an icon tile (a building type).
     caption: Option<String>,
+    /// A picture at the top of the tooltip: a unit upgrade's new unit.
+    picture: Option<theme::Portrait>,
 }
 
 impl Tile {
@@ -271,13 +273,31 @@ pub fn ui_command_card(
     art_loading: Res<crate::render::MatchArtLoading>,
     roster: Res<crate::session::MatchRoster>,
     build_icons: Res<super::BuildIcons>,
+    unit_pictures: Res<super::UnitIcons>,
 ) {
-    // Units to train, in the player's own look (and their tier's) and
-    // colour.
+    // Every unit tier's painted icon, the same for everyone: on the
+    // training tiles and the upgrades' tooltips.
+    let tier_pictures: HashMap<(UnitType, u8), theme::Portrait> = unit_pictures
+        .0
+        .iter()
+        .map(|(&key, image)| {
+            let base = contexts.add_image(EguiTextureHandle::Strong(image.clone()));
+            (key, theme::Portrait { base, team: None })
+        })
+        .collect();
+    // Units to train: each one's icon for the player's tier of it, or else
+    // its portrait in the player's own look (and their tier's) and colour.
     let me = Some(selection.active_player);
     let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
         .iter()
         .filter_map(|&unit| {
+            let painted = session
+                .info
+                .as_ref()
+                .and_then(|info| tier_pictures.get(&(unit, info.tier_of(me, unit))));
+            if let Some(&picture) = painted {
+                return Some((unit, picture));
+            }
             let tier = session
                 .info
                 .as_ref()
@@ -569,8 +589,14 @@ pub fn ui_command_card(
                             ui.set_width(upgrades_width);
                             heading(ui, "Upgrades", upgrades_width);
                             let queue_full = queue_length(&snapshot, *building) >= QUEUE_SIZE;
-                            let rows =
-                                research_rows(&session, &snapshot, &player, *here, queue_full);
+                            let rows = research_rows(
+                                &session,
+                                &snapshot,
+                                &player,
+                                *here,
+                                queue_full,
+                                &tier_pictures,
+                            );
                             if let Some(id) = research_grid(ui, &rows, upgrades_width) {
                                 order = Some(GameCommand::ResearchTech {
                                     building: *building,
@@ -593,7 +619,14 @@ pub fn ui_command_card(
                 };
                 heading(ui, title, width);
                 let queue_full = queue_length(&snapshot, *building) >= QUEUE_SIZE;
-                let rows = research_rows(&session, &snapshot, &player, *building_type, queue_full);
+                let rows = research_rows(
+                    &session,
+                    &snapshot,
+                    &player,
+                    *building_type,
+                    queue_full,
+                    &tier_pictures,
+                );
                 if let Some(id) = research_grid(ui, &rows, width) {
                     order = Some(GameCommand::ResearchTech {
                         building: *building,
@@ -1308,6 +1341,7 @@ fn research_rows(
     player: &PlayerSnapshot,
     building_type: BuildingType,
     queue_full: bool,
+    tier_pictures: &HashMap<(UnitType, u8), theme::Portrait>,
 ) -> Vec<ResearchRow> {
     let Some(info) = session.info.as_ref() else {
         return Vec::new();
@@ -1437,7 +1471,15 @@ fn research_rows(
         let done = player.researched_techs.contains(&tech.id);
         let locked = tree.locked_because(&tech.id, &player.current_age.0, &player.researched_techs);
         let about = with_unlocks(&tech.description, &info.unlocked_by(&tech.id));
-        cell(&tech.id, &tech.name, &about, done, locked)
+        let (id, mut tile) = cell(&tech.id, &tech.name, &about, done, locked);
+        // An upgrade shows the unit it makes.
+        tile.picture = tech.effects.iter().find_map(|effect| match effect {
+            shared::Effect::UnitUpgrade { unit, tier } => {
+                tier_pictures.get(&(*unit, *tier)).copied()
+            }
+            _ => None,
+        });
+        (id, tile)
     };
     for line in lines {
         // A unit line goes by its first tier's name ("Hoplite").
@@ -1474,6 +1516,9 @@ fn research_rows(
     }
     rows
 }
+
+/// The side of the picture at the top of an upgrade's tooltip.
+const TOOLTIP_PICTURE: f32 = 96.0;
 
 /// The most columns a research table shows names in; a wider one numbers
 /// its ladders' cells.
@@ -1892,6 +1937,11 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
 
 fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
     ui.set_max_width(260.0);
+    if let Some(picture) = tile.picture {
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(TOOLTIP_PICTURE, TOOLTIP_PICTURE), egui::Sense::hover());
+        picture.paint(ui.painter(), rect, Color32::WHITE);
+    }
     ui.label(
         egui::RichText::new(&tile.title)
             .color(palette::GOLD_BRIGHT)
