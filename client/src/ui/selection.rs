@@ -54,7 +54,7 @@ pub fn ui_selection_panel(
         .map(|entity| {
             let culture = cultures.of(entity.owner);
             let era = match (entity.entity_type, session.info.as_ref()) {
-                (EntityType::Unit(unit), Some(info)) => info.tier_of(entity.owner, unit),
+                (EntityType::Unit(unit), Some(info)) => info.look_era(entity.owner, unit),
                 (_, Some(info)) => info.era_of(entity.owner),
                 _ => 1,
             };

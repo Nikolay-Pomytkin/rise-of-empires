@@ -111,6 +111,7 @@
         "market": (path: "sprites/buildings/market_{layer}.png", size: (579, 518), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((65, 43, 539, 516))),
         "market_mediterranean": (path: "sprites/buildings/market_mediterranean_{layer}.png", size: (628, 513), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((5, 34, 558, 510))),
         "market_asian": (path: "sprites/buildings/market_asian_{layer}.png", size: (579, 485), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((23, 28, 526, 482))),
+        "town_center_industrial": (path: "sprites/buildings/town_center_industrial_{layer}.png", size: (825, 740), anchor: (384.20, 193.60), footprint: 678.8, pick: Some((79, 17, 741, 738))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -292,6 +293,19 @@
                 "walk": (frames: 8, fps: 16.0, frame: (256, 162), anchor: (107.66, 39.41)),
             },
         ),
+        "infantry_industrial": (
+            sheet: "sprites/units/infantry_industrial_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(2.2925),
+            footprint: 70.5,
+            directions: 8,
+            animations: {
+                "attack": (frames: 8, fps: 12.0, frame: (256, 167), anchor: (116.00, 31.57)),
+                "idle": (frames: 6, fps: 6.0, frame: (113, 137), anchor: (30.94, 14.77)),
+                "row": (frames: 8, fps: 10.0, frame: (184, 204), anchor: (91.85, 46.74)),
+                "walk": (frames: 8, fps: 12.0, frame: (180, 200), anchor: (54.76, 17.03)),
+            },
+        ),
     },
     terrain: (
         layers: {
@@ -394,5 +408,7 @@
         "market": "sprites/portraits/market_{layer}.png",
         "market_asian": "sprites/portraits/market_asian_{layer}.png",
         "market_mediterranean": "sprites/portraits/market_mediterranean_{layer}.png",
+        "infantry_industrial": "sprites/portraits/infantry_industrial_{layer}.png",
+        "town_center_industrial": "sprites/portraits/town_center_industrial_{layer}.png",
     },
 )

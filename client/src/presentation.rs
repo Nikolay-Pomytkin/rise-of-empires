@@ -140,13 +140,14 @@ struct VisualLink {
 }
 
 /// The era a unit or building of `entity`'s owner is drawn in: a unit by
-/// its tier, anything else by its owner's era.
+/// its tier, or its owner's era if it has one tier only
+/// (`MatchInfo::look_era`), anything else by its owner's era.
 fn era_of(info: Option<&crate::session::MatchInfo>, entity: &EntitySnapshot) -> u8 {
     let Some(info) = info else {
         return 1;
     };
     match entity.entity_type {
-        EntityType::Unit(unit) => info.tier_of(entity.owner, unit),
+        EntityType::Unit(unit) => info.look_era(entity.owner, unit),
         _ => info.era_of(entity.owner),
     }
 }

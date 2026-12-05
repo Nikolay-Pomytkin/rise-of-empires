@@ -4,7 +4,7 @@
 //! The manifest (`assets/data/art.roe`) is embedded at compile time; images
 //! load through Bevy's asset server so the browser fetches them over HTTP.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use bevy::asset::{LoadState, RenderAssetUsages, UntypedAssetId};
@@ -326,8 +326,10 @@ impl TerrainArt {
 #[derive(Resource)]
 pub struct ArtAssets {
     sprites: HashMap<String, ArtSprite>,
-    /// Citizens in each loaded culture's dress.
-    citizens: HashMap<Culture, CitizenArt>,
+    /// Citizen sheets loaded, by manifest name (`citizen_asian`,
+    /// `citizen_industrial`): what the loaded cultures wear in the eras in
+    /// play.
+    citizens: HashMap<String, CitizenArt>,
     /// Other animated units, by manifest name, as they are needed.
     units: HashMap<String, CitizenArt>,
     pub terrain: TerrainArt,
@@ -348,8 +350,8 @@ pub struct ArtAssets {
     /// What each era's art adds to a sprite's name (era 1 first): `None`
     /// for the era the plain art is ([`sim::EraDef::art`]).
     era_keys: Vec<Option<String>>,
-    /// The eras whose art of their own is loaded with the cultures (the
-    /// eras players are in, or advancing into).
+    /// The eras whose looks are loaded with the cultures (the eras players
+    /// are in, or advancing into). Empty until a match says.
     eras: Vec<u8>,
 }
 
@@ -358,8 +360,13 @@ pub struct ArtAssets {
 enum Group {
     /// At startup, for good.
     Always,
-    /// With a match that has a player of this culture.
+    /// With a match that has a player of this culture, in the eras whose
+    /// look it is.
     Culture(Culture),
+    /// An era's look that every culture draws (no culture has one of its
+    /// own in that era: `town_center_industrial`), with a match that has a
+    /// player in that era.
+    Shared,
     /// With a match whose map has this climate.
     Biome(Biome),
     /// When a match has one, or one is being placed.
@@ -371,21 +378,30 @@ enum Group {
 struct Catalog {
     /// Sprites that load at startup.
     always: Vec<(String, SpriteDef)>,
-    cultures: HashMap<Culture, CultureDefs>,
+    /// Sprites with a look per culture or per era (buildings, a farm's
+    /// stages, dockyards), by manifest name: they load as the cultures and
+    /// eras in a match draw them.
+    looks: HashMap<String, SpriteDef>,
+    /// Their names without a culture or an era (`barracks`, `farm_tilled`,
+    /// `dockyard_px`), sorted.
+    bases: Vec<String>,
+    /// Citizen sheets, by manifest name (`citizen`, `citizen_asian`,
+    /// `citizen_industrial`).
+    citizens: HashMap<String, CitizenDef>,
     biomes: HashMap<Biome, BiomeDefs>,
     wonders: HashMap<String, SpriteDef>,
     /// Animated units other than citizens, by manifest name.
     units: HashMap<String, CitizenDef>,
+    /// Portraits of an era's look (`town_center_industrial`), by name, with
+    /// their manifest paths: they load while their era is in play.
+    era_portraits: HashMap<String, String>,
+    /// Plain names in an era (`town_center_ancient`) that are the European
+    /// look only, because another culture has one of its own in that era
+    /// (`town_center_asian_ancient`). Every other plain name in an era is a
+    /// look all cultures share.
+    own_era_looks: HashSet<String>,
     /// Which group each sprite in the manifest is in.
     groups: HashMap<String, Group>,
-}
-
-/// A culture's art in the manifest: its sprites (buildings, a farm's
-/// stages, dockyards) and its citizens.
-#[derive(Default)]
-struct CultureDefs {
-    sprites: Vec<(String, SpriteDef)>,
-    citizen: Option<CitizenDef>,
 }
 
 /// A climate's art in the manifest: its terrain textures (by
@@ -398,21 +414,39 @@ struct BiomeDefs {
 
 impl Catalog {
     /// Sort the manifest's art. `wonders` are the wonders' sprite names.
+    /// Portraits are left out: those of an era's look go in
+    /// `era_portraits`, the rest load at startup ([`load_art_assets`]).
     fn new(manifest: Manifest, wonders: &[&str], eras: &[Option<String>]) -> Catalog {
         let mut catalog = Catalog::default();
-        let names: std::collections::HashSet<String> = manifest.sprites.keys().cloned().collect();
+        let names: HashSet<String> = manifest.sprites.keys().cloned().collect();
         let has = |name: &str| names.contains(name);
+        let citizens: Vec<(String, CitizenDef)> =
+            std::iter::once(("citizen".to_owned(), manifest.citizen))
+                .chain(
+                    manifest
+                        .citizens
+                        .into_iter()
+                        .map(|(key, def)| (format!("citizen_{key}"), def)),
+                )
+                .collect();
+        catalog.own_era_looks = own_era_looks(
+            names
+                .iter()
+                .chain(manifest.units.keys())
+                .chain(manifest.portraits.keys())
+                .chain(citizens.iter().map(|(name, _)| name)),
+            eras,
+        );
+        let mut bases = HashSet::new();
         for (name, def) in manifest.sprites {
-            let group = group_of(&name, has, wonders, eras);
+            let group = group_of(&name, has, wonders, eras, &catalog.own_era_looks);
             catalog.groups.insert(name.clone(), group);
             match group {
                 Group::Always => catalog.always.push((name, def)),
-                Group::Culture(culture) => catalog
-                    .cultures
-                    .entry(culture)
-                    .or_default()
-                    .sprites
-                    .push((name, def)),
+                Group::Culture(_) | Group::Shared => {
+                    bases.insert(base_of(&name, eras).to_owned());
+                    catalog.looks.insert(name, def);
+                }
                 Group::Biome(biome) => catalog
                     .biomes
                     .entry(biome)
@@ -424,16 +458,14 @@ impl Catalog {
                 }
             }
         }
-        catalog
-            .cultures
-            .entry(Culture::European)
-            .or_default()
-            .citizen = Some(manifest.citizen);
-        for (key, def) in manifest.citizens {
-            if let Some(culture) = Culture::ALL.into_iter().find(|c| c.key() == key) {
-                catalog.cultures.entry(culture).or_default().citizen = Some(def);
-            }
-        }
+        catalog.bases = bases.into_iter().collect();
+        catalog.bases.sort();
+        catalog.citizens = citizens.into_iter().collect();
+        catalog.era_portraits = manifest
+            .portraits
+            .into_iter()
+            .filter(|(name, _)| era_of_name(name, eras).is_some())
+            .collect();
         for layer in TerrainLayer::ALL {
             for biome in Biome::ALL {
                 let name = terrain_name(layer, biome);
@@ -457,7 +489,7 @@ impl Catalog {
         match need {
             Need::Unit(unit, culture, era) => {
                 let name = unit_art(unit)?;
-                looks(name, culture, era_key(eras, era))
+                looks(name, culture, era_key(eras, era), &self.own_era_looks)
                     .into_iter()
                     .find(|name| self.units.contains_key(name))
             }
@@ -506,18 +538,29 @@ fn biome_of(name: &str, has: impl Fn(&str) -> bool, eras: &[Option<String>]) -> 
         .then_some(Biome::Temperate)
 }
 
-/// When a sprite in the manifest loads.
+/// When a sprite in the manifest loads. `own` are the plain names in an
+/// era that are the European look only ([`own_era_looks`]).
 fn group_of(
     name: &str,
     has: impl Fn(&str) -> bool,
     wonders: &[&str],
     eras: &[Option<String>],
+    own: &HashSet<String>,
 ) -> Group {
     if wonders.contains(&without_era(name, eras)) {
         return Group::Wonder;
     }
     if let Some(culture) = culture_of(name, &has, eras) {
-        return Group::Culture(culture);
+        // A plain name in an era is every culture's look there, unless
+        // another culture has one of its own.
+        let shared = culture == Culture::European
+            && era_of_name(name, eras).is_some()
+            && !own.contains(name);
+        return if shared {
+            Group::Shared
+        } else {
+            Group::Culture(culture)
+        };
     }
     match biome_of(name, &has, eras) {
         Some(biome) => Group::Biome(biome),
@@ -548,23 +591,106 @@ fn era_key(eras: &[Option<String>], era: u8) -> Option<&str> {
     eras.get(usize::from(era).checked_sub(1)?)?.as_deref()
 }
 
+/// `name` without its era key or its culture's key (`town_center_asian_industrial`
+/// is `town_center`): what it is a look of.
+fn base_of<'a>(name: &'a str, eras: &[Option<String>]) -> &'a str {
+    let name = without_era(name, eras);
+    Culture::ALL
+        .into_iter()
+        .filter(|&culture| culture != Culture::European)
+        .find_map(|culture| {
+            name.strip_suffix(culture.key())
+                .and_then(|rest| rest.strip_suffix('_'))
+        })
+        .unwrap_or(name)
+}
+
+/// The plain names in an era that are the European look only, because
+/// some other culture has a look of its own in that era: of
+/// `town_center_asian_ancient`, `town_center_ancient`. `names` is
+/// everything in the manifest. Any other plain name in an era is a look
+/// every culture shares (`town_center_industrial`), so it comes before a
+/// culture's look from another era ([`looks`]).
+fn own_era_looks<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+    eras: &[Option<String>],
+) -> HashSet<String> {
+    let mut own = HashSet::new();
+    for name in names {
+        let Some(key) = era_of_name(name, eras).and_then(|era| era_key(eras, era)) else {
+            continue;
+        };
+        let in_culture = without_era(name, eras);
+        let base = base_of(name, eras);
+        if base != in_culture {
+            own.insert(format!("{base}_{key}"));
+        }
+    }
+    own
+}
+
 /// The names to try for `name` in `culture` and an era with `era` key,
-/// best first: the culture's look in that era, the culture's plain look,
-/// the plain look in that era, and the plain look.
-fn looks(name: &str, culture: Culture, era: Option<&str>) -> Vec<String> {
+/// best first: the culture's look in that era, the look every culture
+/// shares in that era (a plain name in the era that isn't in `own`, see
+/// [`own_era_looks`]), the culture's plain look, and the plain look. So an
+/// era looks like that era wherever it has art, and a culture keeps its own
+/// look where the era has none of its own for it.
+fn looks(name: &str, culture: Culture, era: Option<&str>, own: &HashSet<String>) -> Vec<String> {
     let in_culture = cultured(name, culture);
     let mut names = Vec::with_capacity(4);
     if let Some(era) = era {
         names.push(format!("{in_culture}_{era}"));
+        let shared = format!("{name}_{era}");
+        if culture != Culture::European && !own.contains(&shared) {
+            names.push(shared);
+        }
     }
     names.push(in_culture);
-    if let Some(era) = era.filter(|_| culture != Culture::European) {
-        names.push(format!("{name}_{era}"));
-    }
     if culture != Culture::European {
         names.push(name.to_owned());
     }
     names
+}
+
+/// For each manifest name in `has` that `cultures` draw in `eras` (from 1;
+/// `keys` say what each era adds to a name), the cultures that draw it:
+/// for each of `bases`, each culture's best look in each era ([`looks`]).
+fn wanted_looks(
+    bases: &[String],
+    cultures: &[Culture],
+    eras: &[u8],
+    keys: &[Option<String>],
+    own: &HashSet<String>,
+    has: impl Fn(&str) -> bool,
+) -> BTreeMap<String, Vec<Culture>> {
+    let mut wanted: BTreeMap<String, Vec<Culture>> = BTreeMap::new();
+    for &culture in cultures {
+        for &era in eras {
+            for base in bases {
+                let best = looks(base, culture, era_key(keys, era), own)
+                    .into_iter()
+                    .find(|name| has(name));
+                if let Some(name) = best {
+                    let drawn_by = wanted.entry(name).or_default();
+                    if !drawn_by.contains(&culture) {
+                        drawn_by.push(culture);
+                    }
+                }
+            }
+        }
+    }
+    wanted
+}
+
+/// Stop waiting for `dropped` images: a handle let go of never arrives,
+/// and a match waiting for it would wait for ever.
+fn forget_pending(
+    pending: &mut HashMap<Group, Vec<UntypedAssetId>>,
+    dropped: &HashSet<UntypedAssetId>,
+) {
+    for images in pending.values_mut() {
+        images.retain(|id| !dropped.contains(id));
+    }
 }
 
 /// Something a match needs drawn that is loaded only when it does.
@@ -595,91 +721,127 @@ impl ArtAssets {
         &self.loaded
     }
 
-    /// Load the art of `wanted` cultures that isn't loaded, and let go of
-    /// the cultures not wanted (their images are freed once nothing draws
-    /// them). The handles exist at once; the images arrive over the next
-    /// frames ([`ArtAssets::match_art_ready`]).
-    pub fn load_cultures(
+    /// Load what `cultures` draw in `eras` (from 1: the eras players are
+    /// in, or advancing into) that isn't loaded, and let go of what no
+    /// loaded culture draws in them any more (its images are freed once
+    /// nothing draws them): each building's best look ([`looks`]), the
+    /// citizens' dress, and the portraits of those eras' looks. The handles
+    /// exist at once; the images arrive over the next frames
+    /// ([`ArtAssets::match_art_ready`]). Returns whether anything changed.
+    pub fn load_looks(
         &mut self,
-        wanted: &[Culture],
+        cultures: &[Culture],
+        eras: &[u8],
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
-    ) {
-        for culture in self.loaded.clone() {
-            if wanted.contains(&culture) {
-                continue;
-            }
-            if let Some(defs) = self.catalog.cultures.get(&culture) {
-                for (name, _) in &defs.sprites {
-                    self.sprites.remove(name);
-                }
-            }
-            self.citizens.remove(&culture);
-            self.pending.remove(&Group::Culture(culture));
-        }
-        for culture in Culture::ALL {
-            if !wanted.contains(&culture) || self.loaded.contains(&culture) {
-                continue;
-            }
-            let Some(defs) = self.catalog.cultures.get(&culture) else {
-                continue;
-            };
-            let mut images = Vec::new();
-            for (name, def) in &defs.sprites {
-                // An era's own look only for an era in play.
-                if era_of_name(name, &self.era_keys).is_some_and(|era| !self.eras.contains(&era)) {
-                    continue;
-                }
-                let sprite = sprite_art(asset_server, def, self.density);
-                images.extend(sprite.layers.ids());
-                self.sprites.insert(name.clone(), sprite);
-            }
-            if let Some(def) = &defs.citizen {
-                let citizen = citizen_art(asset_server, layouts, def, self.density);
-                images.extend(citizen.anims.values().flat_map(|sheet| sheet.layers.ids()));
-                self.citizens.insert(culture, citizen);
-            }
-            self.pending.insert(Group::Culture(culture), images);
-        }
-        self.loaded = Culture::ALL
+    ) -> bool {
+        let mut eras = eras.to_vec();
+        eras.sort_unstable();
+        eras.dedup();
+        let cultures: Vec<Culture> = Culture::ALL
             .into_iter()
-            .filter(|culture| wanted.contains(culture))
+            .filter(|culture| cultures.contains(culture))
             .collect();
-    }
-
-    /// Keep the art of its own of `wanted` eras for the cultures loaded,
-    /// and only theirs: an era's look loads once a player is in it or on
-    /// the way, and is let go once nobody is.
-    /// Returns whether anything changed.
-    pub fn set_eras(&mut self, wanted: &[u8], asset_server: &AssetServer) -> bool {
-        let mut wanted = wanted.to_vec();
-        wanted.sort_unstable();
-        wanted.dedup();
-        if self.eras == wanted {
+        if self.loaded == cultures && self.eras == eras {
             return false;
         }
-        self.eras = wanted;
-        for culture in self.loaded.clone() {
-            let Some(defs) = self.catalog.cultures.get(&culture) else {
-                continue;
-            };
-            let mut images = Vec::new();
-            for (name, def) in &defs.sprites {
-                let Some(era) = era_of_name(name, &self.era_keys) else {
-                    continue;
-                };
-                if !self.eras.contains(&era) {
-                    self.sprites.remove(name);
-                } else if !self.sprites.contains_key(name) {
-                    let sprite = sprite_art(asset_server, def, self.density);
-                    images.extend(sprite.layers.ids());
-                    self.sprites.insert(name.clone(), sprite);
-                }
+        self.loaded = cultures;
+        self.eras = eras;
+        let catalog = &self.catalog;
+        let sprites = wanted_looks(
+            &catalog.bases,
+            &self.loaded,
+            &self.eras,
+            &self.era_keys,
+            &catalog.own_era_looks,
+            |name| catalog.looks.contains_key(name),
+        );
+        let citizens = wanted_looks(
+            &["citizen".to_owned()],
+            &self.loaded,
+            &self.eras,
+            &self.era_keys,
+            &catalog.own_era_looks,
+            |name| catalog.citizens.contains_key(name),
+        );
+        let portraits: Vec<String> = catalog
+            .era_portraits
+            .keys()
+            .filter(|name| {
+                era_of_name(name, &self.era_keys).is_some_and(|era| self.eras.contains(&era))
+            })
+            .cloned()
+            .collect();
+
+        // Let go of what nobody draws now, and stop waiting for it.
+        let mut dropped: HashSet<UntypedAssetId> = HashSet::new();
+        let unwanted: Vec<String> = self
+            .sprites
+            .keys()
+            .filter(|name| catalog.looks.contains_key(*name) && !sprites.contains_key(*name))
+            .cloned()
+            .collect();
+        for name in unwanted {
+            if let Some(sprite) = self.sprites.remove(&name) {
+                dropped.extend(sprite.layers.ids());
             }
-            self.pending
-                .entry(Group::Culture(culture))
-                .or_default()
-                .extend(images);
+        }
+        self.citizens.retain(|name, art| {
+            let keep = citizens.contains_key(name);
+            if !keep {
+                dropped.extend(art.anims.values().flat_map(|sheet| sheet.layers.ids()));
+            }
+            keep
+        });
+        self.portraits.retain(|name, _| {
+            !catalog.era_portraits.contains_key(name) || portraits.contains(name)
+        });
+        let loaded = &self.loaded;
+        self.pending
+            .retain(|group, _| !matches!(group, Group::Culture(c) if !loaded.contains(c)));
+        forget_pending(&mut self.pending, &dropped);
+
+        // Load what is missing. A match waits for what its cultures draw,
+        // looks every culture shares included.
+        for (name, drawn_by) in sprites {
+            let sprite = self
+                .sprites
+                .entry(name.clone())
+                .or_insert_with(|| sprite_art(asset_server, &catalog.looks[&name], self.density));
+            let images: Vec<UntypedAssetId> = sprite.layers.ids().collect();
+            for culture in drawn_by {
+                self.pending
+                    .entry(Group::Culture(culture))
+                    .or_default()
+                    .extend(images.iter().copied());
+            }
+        }
+        for (name, drawn_by) in citizens {
+            let art = self.citizens.entry(name.clone()).or_insert_with(|| {
+                citizen_art(
+                    asset_server,
+                    layouts,
+                    &catalog.citizens[&name],
+                    self.density,
+                )
+            });
+            let images: Vec<UntypedAssetId> = art
+                .anims
+                .values()
+                .flat_map(|sheet| sheet.layers.ids())
+                .collect();
+            for culture in drawn_by {
+                self.pending
+                    .entry(Group::Culture(culture))
+                    .or_default()
+                    .extend(images.iter().copied());
+            }
+        }
+        for name in portraits {
+            if !self.portraits.contains_key(&name) {
+                let layers = load_layers(asset_server, &catalog.era_portraits[&name], false, false);
+                self.portraits.insert(name, layers);
+            }
         }
         true
     }
@@ -818,6 +980,7 @@ impl ArtAssets {
         };
         let mut sprite_rows: Vec<ArtMemory> = [
             "Buildings and fields",
+            "Shared era looks",
             "Trees and peaks",
             "Wonders",
             "Other sprites",
@@ -832,9 +995,10 @@ impl ArtAssets {
         for (name, sprite) in &self.sprites {
             let row = match self.catalog.groups.get(name) {
                 Some(Group::Culture(_)) => 0,
-                Some(Group::Biome(_)) => 1,
-                Some(Group::Wonder) => 2,
-                _ => 3,
+                Some(Group::Shared) => 1,
+                Some(Group::Biome(_)) => 2,
+                Some(Group::Wonder) => 3,
+                _ => 4,
             };
             let layers = sprite.layers.ids().count();
             sprite_rows[row].images += layers;
@@ -891,26 +1055,39 @@ impl ArtAssets {
         self.sprites.get(name)
     }
 
-    /// Static sprite for a building or resource node, if one exists.
-    /// Citizens in a culture's dress, if that culture is loaded.
-    pub fn citizen_for(&self, culture: Culture) -> Option<&CitizenArt> {
-        self.citizens.get(&culture)
+    /// Citizens in a culture's dress in an era (from 1), if it is loaded:
+    /// the era's own dress where it has one, every culture's in that era
+    /// where they share it, else the culture's own ([`looks`]).
+    pub fn citizen_for(&self, culture: Culture, era: u8) -> Option<&CitizenArt> {
+        looks(
+            "citizen",
+            culture,
+            self.era_key(era),
+            &self.catalog.own_era_looks,
+        )
+        .iter()
+        .find_map(|name| self.citizens.get(name))
     }
 
     /// The animated sheets for a unit type in a culture's look, if it has
     /// any (scholars are never drawn). A unit with one look for every
     /// culture (the scout and the soldiers) has it under its plain name.
     ///
-    /// `era` is the era of the unit's tier: its look then, where the art
-    /// has one, else its plain look. Citizens have one look per culture.
+    /// `era` is the era to draw it in (`MatchInfo::look_era`): its look
+    /// then, where the art has one, else its plain look.
     pub fn unit(&self, unit: UnitType, culture: Culture, era: u8) -> Option<&CitizenArt> {
         if unit == UnitType::Citizen {
-            return self.citizen_for(culture);
+            return self.citizen_for(culture, era);
         }
         let name = unit_art(unit)?;
-        looks(name, culture, self.era_key(era))
-            .iter()
-            .find_map(|name| self.units.get(name))
+        looks(
+            name,
+            culture,
+            self.era_key(era),
+            &self.catalog.own_era_looks,
+        )
+        .iter()
+        .find_map(|name| self.units.get(name))
     }
 
     /// A dockyard's sprite, turned so its jetty points at the water on
@@ -960,9 +1137,14 @@ impl ArtAssets {
     /// A static sprite by name in a culture's style and an era's, falling
     /// back to the plain one ([`looks`]).
     pub fn cultured_sprite(&self, name: &str, culture: Culture, era: u8) -> Option<&ArtSprite> {
-        looks(name, culture, self.era_key(era))
-            .iter()
-            .find_map(|name| self.sprites.get(name))
+        looks(
+            name,
+            culture,
+            self.era_key(era),
+            &self.catalog.own_era_looks,
+        )
+        .iter()
+        .find_map(|name| self.sprites.get(name))
     }
 
     /// Construction scaffolding for a building of `footprint` tiles.
@@ -998,10 +1180,15 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Oil) => "oil_seep",
             EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
         };
-        looks(name, culture, self.era_key(era))
-            .iter()
-            .find_map(|name| self.portraits.get(name))
-            .cloned()
+        looks(
+            name,
+            culture,
+            self.era_key(era),
+            &self.catalog.own_era_looks,
+        )
+        .iter()
+        .find_map(|name| self.portraits.get(name))
+        .cloned()
     }
 
     /// A leader's portrait (`leader_<id>` in the manifest), if one exists.
@@ -1284,12 +1471,14 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
     }
     let density = manifest.density;
     let tiles = manifest.terrain.tiles as f32;
+    let era_keys = era_keys();
+    // Portraits of an era's look load with the era (`load_looks`).
     let portraits = manifest
         .portraits
         .iter()
+        .filter(|(name, _)| era_of_name(name, &era_keys).is_none())
         .map(|(name, path)| (name.clone(), load_layers(&asset_server, path, false, false)))
         .collect();
-    let era_keys = era_keys();
     let catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
     let sprites: HashMap<String, ArtSprite> = catalog
         .always
@@ -1316,7 +1505,7 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         biomes: Vec::new(),
         pending: HashMap::new(),
         on_demand: HashMap::new(),
-        eras: (1..=era_keys.len().max(1) as u8).collect(),
+        eras: Vec::new(),
         era_keys,
     });
 }
@@ -1472,14 +1661,12 @@ pub fn load_match_cultures(
         }
     }
     let wanted = cultures_wanted(local, &in_match, art.loaded_cultures(), &met);
-    if art.loaded_cultures() != wanted.as_slice() {
-        art.load_cultures(&wanted, &asset_server, &mut layouts);
-    }
     // The eras players are in, and any an advance under way leads into, so
     // its look is on its way before it is needed.
+    let mut eras: Vec<u8> = Vec::new();
     if let Some(info) = session.info.as_ref() {
         let tree = info.tech_tree();
-        let mut eras: Vec<u8> = info.eras().map(|(_, era)| era).collect();
+        eras.extend(info.eras().map(|(_, era)| era));
         eras.extend(
             snapshot
                 .entities
@@ -1491,12 +1678,15 @@ pub fn load_match_cultures(
                     shared::QueueKind::Unit(_) => None,
                 }),
         );
-        if eras.is_empty() {
-            eras.push(1);
-        }
-        if art.bypass_change_detection().set_eras(&eras, &asset_server) {
-            art.set_changed();
-        }
+    }
+    if eras.is_empty() {
+        eras.push(1);
+    }
+    if art
+        .bypass_change_detection()
+        .load_looks(&wanted, &eras, &asset_server, &mut layouts)
+    {
+        art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
     let ready = art
@@ -1597,7 +1787,7 @@ pub fn load_needed_art(
     let needs = art_needs(
         known.things.iter().copied(),
         placement.placing,
-        |owner, unit| info.tier_of(owner, unit),
+        |owner, unit| info.look_era(owner, unit),
         |building| {
             info.building_def(building)
                 .map_or(&[], |def| &def.trains[..])
@@ -2044,7 +2234,7 @@ mod tests {
         assert!(wonders.contains(&"great_wall"));
         let group = |name: &str| {
             assert!(has(name), "{name} missing from the manifest");
-            group_of(name, has, &wonders, &era_keys())
+            group_of(name, has, &wonders, &era_keys(), &HashSet::new())
         };
         assert_eq!(group("great_wall"), Group::Wonder);
         assert_eq!(group("barracks"), Group::Culture(Culture::European));
@@ -2098,7 +2288,13 @@ mod tests {
             let (base, team, silhouette) = layer_paths(path, false);
             std::iter::once(base).chain(team).chain(silhouette)
         };
-        let portraits: Vec<String> = manifest.portraits.values().cloned().collect();
+        // Portraits of an era's look load with the era.
+        let portraits: Vec<String> = manifest
+            .portraits
+            .iter()
+            .filter(|(name, _)| era_of_name(name, &era_keys()).is_none())
+            .map(|(_, path)| path.clone())
+            .collect();
         let catalog = Catalog::new(manifest, &wonder_names(), &era_keys());
         let paths = catalog
             .always
@@ -2167,35 +2363,187 @@ mod tests {
     }
 
     #[test]
-    fn an_eras_art_belongs_to_its_culture_and_falls_back_to_the_plain_look() {
+    fn an_eras_art_is_shared_unless_a_culture_has_its_own() {
         let keys = era_keys();
         // Today's art is the Middle Ages' (era 2), which has no key.
         assert_eq!(era_key(&keys, 2), None);
+        let ancient = era_key(&keys, 1).expect("Antiquity has its own art");
         let industrial = era_key(&keys, 3).expect("the Industrial era has its own art");
         let name = format!("town_center_asian_{industrial}");
         assert_eq!(era_of_name(&name, &keys), Some(3));
         assert_eq!(without_era(&name, &keys), "town_center_asian");
+        assert_eq!(base_of(&name, &keys), "town_center");
         assert_eq!(era_of_name("town_center_asian", &keys), None);
-        let has = |name: &str| name == "town_center" || name == "town_center_asian";
-        assert_eq!(culture_of(&name, has, &keys), Some(Culture::Asian));
-        let plain = format!("town_center_{industrial}");
-        assert_eq!(culture_of(&plain, has, &keys), Some(Culture::European));
+
+        // Barracks look alike in every culture in the Industrial era; in
+        // Antiquity the Asian one has a look of its own.
+        let names: Vec<String> = [
+            "barracks".to_owned(),
+            "barracks_asian".to_owned(),
+            "barracks_mediterranean".to_owned(),
+            format!("barracks_{industrial}"),
+            format!("barracks_{ancient}"),
+            format!("barracks_asian_{ancient}"),
+        ]
+        .into();
+        let own = own_era_looks(&names, &keys);
+        assert_eq!(own, HashSet::from([format!("barracks_{ancient}")]));
+        let has = |name: &str| names.iter().any(|n| n == name);
         assert_eq!(
-            group_of(&name, has, &[], &keys),
+            group_of(&format!("barracks_{industrial}"), has, &[], &keys, &own),
+            Group::Shared
+        );
+        assert_eq!(
+            group_of(&format!("barracks_{ancient}"), has, &[], &keys, &own),
+            Group::Culture(Culture::European)
+        );
+        assert_eq!(
+            group_of(&format!("barracks_asian_{ancient}"), has, &[], &keys, &own),
             Group::Culture(Culture::Asian)
         );
-        // Best first: the culture's look in the era, its plain look, the
-        // plain look in the era, the plain look.
+
+        // Best first: the culture's look in the era, the look the era
+        // shares, the culture's plain look, the plain look.
         assert_eq!(
-            looks("barracks", Culture::Asian, Some(industrial)),
+            looks("barracks", Culture::Asian, Some(industrial), &own),
             [
                 format!("barracks_asian_{industrial}"),
-                "barracks_asian".to_owned(),
                 format!("barracks_{industrial}"),
+                "barracks_asian".to_owned(),
                 "barracks".to_owned(),
             ]
         );
-        assert_eq!(looks("barracks", Culture::European, None), ["barracks"]);
+        // The European ancient barracks are Europe's alone: a culture
+        // without one of its own keeps its plain look.
+        assert_eq!(
+            looks("barracks", Culture::Mediterranean, Some(ancient), &own),
+            [
+                format!("barracks_mediterranean_{ancient}"),
+                "barracks_mediterranean".to_owned(),
+                "barracks".to_owned(),
+            ]
+        );
+        assert_eq!(
+            looks("barracks", Culture::European, Some(ancient), &own),
+            [format!("barracks_{ancient}"), "barracks".to_owned()]
+        );
+        assert_eq!(
+            looks("barracks", Culture::European, None, &own),
+            ["barracks"]
+        );
+    }
+
+    #[test]
+    fn each_culture_loads_its_best_look_in_each_era_in_play() {
+        let keys = era_keys();
+        let industrial = era_key(&keys, 3).expect("the Industrial era has its own art");
+        let names: HashSet<String> = [
+            "barracks".to_owned(),
+            "barracks_asian".to_owned(),
+            format!("barracks_{industrial}"),
+            "farm_tilled".to_owned(),
+            "farm_tilled_asian".to_owned(),
+        ]
+        .into();
+        let bases = ["barracks".to_owned(), "farm_tilled".to_owned()];
+        let own = own_era_looks(&names, &keys);
+        let wanted = |eras: &[u8]| {
+            wanted_looks(
+                &bases,
+                &[Culture::European, Culture::Asian],
+                eras,
+                &keys,
+                &own,
+                |name| names.contains(name),
+            )
+        };
+        use Culture::*;
+        // Everyone in the Middle Ages: each culture's own.
+        let middle = wanted(&[2]);
+        assert_eq!(middle.len(), 4);
+        assert_eq!(middle["barracks_asian"], [Asian]);
+        // The Industrial era: shared barracks, each culture's own farm (the
+        // era has no field of its own yet).
+        let industrial_only = wanted(&[3]);
+        let shared = format!("barracks_{industrial}");
+        assert_eq!(industrial_only[&shared], [European, Asian]);
+        assert!(!industrial_only.contains_key("barracks_asian"));
+        assert_eq!(industrial_only["farm_tilled_asian"], [Asian]);
+        // Players in both: both looks.
+        assert_eq!(wanted(&[2, 3]).len(), 5);
+    }
+
+    #[test]
+    fn every_culture_draws_the_industrial_eras_shared_looks() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let keys = era_keys();
+        let industrial = era_key(&keys, 3).expect("the Industrial era has its own art");
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        let town_hall = format!("town_center_{industrial}");
+        assert_eq!(catalog.groups.get(&town_hall), Some(&Group::Shared));
+        for culture in Culture::ALL {
+            // The town hall, in every culture's hands in the era.
+            let best = looks(
+                "town_center",
+                culture,
+                Some(industrial),
+                &catalog.own_era_looks,
+            )
+            .into_iter()
+            .find(|name| catalog.looks.contains_key(name));
+            assert_eq!(best.as_deref(), Some(town_hall.as_str()), "{culture:?}");
+            // Every era's buildings load for the culture, and resolve.
+            let wanted = wanted_looks(
+                &catalog.bases,
+                &[culture],
+                &[1, 2, 3, 4],
+                &keys,
+                &catalog.own_era_looks,
+                |name| catalog.looks.contains_key(name),
+            );
+            assert!(wanted.contains_key(&town_hall), "{culture:?}");
+            for building in BuildingType::ALL {
+                let def = sim::GameData::embedded()
+                    .building_defs
+                    .for_type(building)
+                    .cloned();
+                if def.is_some_and(|def| def.is_wonder()) {
+                    continue;
+                }
+                let base = building_art(building);
+                for era in 1..=4 {
+                    let found = looks(base, culture, era_key(&keys, era), &catalog.own_era_looks)
+                        .into_iter()
+                        .any(|name| wanted.contains_key(&name));
+                    assert!(found, "{base} in {culture:?}, era {era}");
+                }
+            }
+            // The Fusilier, whoever fields him.
+            let fusilier = catalog.need_name(Need::Unit(UnitType::Infantry, culture, 3), &keys);
+            assert_eq!(
+                fusilier,
+                Some(format!("infantry_{industrial}")),
+                "{culture:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_match_stops_waiting_for_art_it_let_go_of() {
+        use bevy::asset::uuid::Uuid;
+        let id = |n: u128| {
+            AssetId::<Image>::Uuid {
+                uuid: Uuid::from_u128(n),
+            }
+            .untyped()
+        };
+        let mut pending = HashMap::from([
+            (Group::Culture(Culture::Asian), vec![id(1), id(2)]),
+            (Group::Biome(Biome::Winter), vec![id(3)]),
+        ]);
+        forget_pending(&mut pending, &HashSet::from([id(2), id(3)]));
+        assert_eq!(pending[&Group::Culture(Culture::Asian)], [id(1)]);
+        assert!(pending[&Group::Biome(Biome::Winter)].is_empty());
     }
 
     #[test]

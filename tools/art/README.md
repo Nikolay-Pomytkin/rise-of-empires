@@ -31,6 +31,14 @@ To re-render only some assets, list them after the output folder, e.g. `-- targe
 
 **Eras.** The game has four eras (`techs.roe`), and art may have a look per era: the era's `art` key goes after the culture (`town_center_asian_industrial`, `barracks_modern`, `infantry_ancient`). Today's art is the Middle Ages' look, whose key is none. Anything without a look of its own in an era is drawn with the plain one, so an era's art can come one building at a time.
 
+Each era's looks are built in modules of their own, listed under the era's key in `ERA_MODULES` in `render_all.py` (`industrial.py` for buildings, `industrial_units.py` for units). A module defines only what the era has:
+
+- **Buildings:** a builder named for the building (`town_center`, a `farm(stage)`, a `dockyard` built with the water toward +X) is the look every culture shares in the era, rendered once as `town_center_industrial`; one with a culture's suffix (`town_center_asian`) is that culture's own (`town_center_asian_industrial`). The game draws a culture's own look first, then the era's shared one, then the culture's plain look. `TOPS` gives a taller look its height, and `PORTRAIT_FRAMING` its portrait's target and size.
+- **Units:** `UNITS` maps a line's sheet (`infantry`) to the era's rig, rendered as `infantry_industrial` with the plain one's animations, bounds and portrait pose (`UNIT_BOUNDS` and `UNIT_ANIMS` where they differ). `Citizen` is the rig every culture's citizens wear in the era (`citizen_industrial`).
+- **Materials:** an era's palette (`industrial.mats()`) names its materials its own way (`ind_brick`), because `kit.paint` keeps one material per name: asking for `brick` with other colours would return the old one.
+
+Render and process era looks by name like any other: `-- target/art/raw town_center_industrial infantry_industrial portrait:town_center_industrial`, then `post.py target/art/raw --only town_center_industrial infantry_industrial citizen_industrial portrait:town_center_industrial`. `post.py` takes an era look's settings from its plain one (`asset_cfg`, `unit_cfg`), crops a farm's stages per culture and era, and writes era citizens under `citizens` by what their name adds (`industrial`).
+
 Raw renders go to `target/art/` (ignored by git). The outputs that ship are committed:
 
 - `client/assets/sprites/{buildings,resources,units,terrain,ui,portraits}/*.png`
