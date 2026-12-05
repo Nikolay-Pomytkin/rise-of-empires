@@ -470,6 +470,15 @@ pub fn sync_presentation(
                 && !matches!(entity.entity_type, EntityType::Unit(_))
                 && art.as_deref().is_some_and(|art| {
                     let culture = cultures.of(entity.owner);
+                    // Not before the era's looks are loaded for its owner's
+                    // culture; and then anything drawn before they were,
+                    // with whatever was there, is drawn again.
+                    if !art.has_look(culture, era) {
+                        return false;
+                    }
+                    if link.era == 0 {
+                        return true;
+                    }
                     let biome = shared::Biome::Temperate;
                     let then =
                         art.for_entity(entity.entity_type, entity.id, culture, biome, link.era);
@@ -496,7 +505,8 @@ pub fn sync_presentation(
             // once its looks are loaded: until then the new era looks like
             // the old one because its art isn't there yet (an `age` cheat,
             // or a keyframe, jumps an era with no advance to load it ahead).
-            if art.as_deref().is_some_and(|art| art.has_era(era)) {
+            let culture = cultures.of(entity.owner);
+            if art.as_deref().is_some_and(|art| art.has_look(culture, era)) {
                 link.era = era;
             }
         }
@@ -1347,7 +1357,7 @@ fn spawn_visual(
         kind: entity.entity_type,
         // Drawn before its era's looks were loaded: an era of none, so it is
         // drawn again once they are, if they look any different.
-        era: if art.is_some_and(|art| art.has_era(era)) {
+        era: if art.is_some_and(|art| art.has_look(culture, era)) {
             era
         } else {
             0

@@ -350,8 +350,11 @@ pub struct ArtAssets {
     /// What each era's art adds to a sprite's name (era 1 first): `None`
     /// for the era the plain art is ([`sim::EraDef::art`]).
     era_keys: Vec<Option<String>>,
-    /// The eras whose looks are loaded with the cultures (the eras players
-    /// are in, or advancing into). Empty until a match says.
+    /// The culture-and-era pairs whose looks are loaded: each culture in
+    /// the eras its own players are in, or advancing into
+    /// ([`sorted_pairs`]). Empty until a match says.
+    pairs: Vec<(Culture, u8)>,
+    /// The eras of those pairs, for the portraits of an era's looks.
     eras: Vec<u8>,
     /// Eras whose unit portraits stay loaded besides those: the tiers
     /// players' units are drawn in (a Fusilier's after every player has
@@ -673,34 +676,41 @@ fn looks(name: &str, culture: Culture, era: Option<&str>, own: &HashSet<String>)
     names
 }
 
-/// For each manifest name in `has` that `cultures` draw in `eras` (from 1;
-/// `keys` say what each era adds to a name), the cultures that draw it:
-/// for each of `bases`, each culture's best look in each era ([`looks`]).
+/// For each manifest name in `has` drawn in one of `pairs` (a culture and an
+/// era, from 1; `keys` say what each era adds to a name), the cultures that
+/// draw it: for each of `bases`, the best look of each pair ([`looks`]).
 fn wanted_looks(
     bases: &[String],
-    cultures: &[Culture],
-    eras: &[u8],
+    pairs: &[(Culture, u8)],
     keys: &[Option<String>],
     own: &HashSet<String>,
     has: impl Fn(&str) -> bool,
 ) -> BTreeMap<String, Vec<Culture>> {
     let mut wanted: BTreeMap<String, Vec<Culture>> = BTreeMap::new();
-    for &culture in cultures {
-        for &era in eras {
-            for base in bases {
-                let best = looks(base, culture, era_key(keys, era), own)
-                    .into_iter()
-                    .find(|name| has(name));
-                if let Some(name) = best {
-                    let drawn_by = wanted.entry(name).or_default();
-                    if !drawn_by.contains(&culture) {
-                        drawn_by.push(culture);
-                    }
+    for &(culture, era) in pairs {
+        for base in bases {
+            let best = looks(base, culture, era_key(keys, era), own)
+                .into_iter()
+                .find(|name| has(name));
+            if let Some(name) = best {
+                let drawn_by = wanted.entry(name).or_default();
+                if !drawn_by.contains(&culture) {
+                    drawn_by.push(culture);
                 }
             }
         }
     }
     wanted
+}
+
+/// `pairs` of a culture and an era, each once, in [`Culture::ALL`] order
+/// and then by era.
+fn sorted_pairs(pairs: impl IntoIterator<Item = (Culture, u8)>) -> Vec<(Culture, u8)> {
+    let place = |culture: Culture| Culture::ALL.iter().position(|c| *c == culture);
+    let mut pairs: Vec<(Culture, u8)> = pairs.into_iter().collect();
+    pairs.sort_unstable_by_key(|&(culture, era)| (place(culture), era));
+    pairs.dedup();
+    pairs
 }
 
 /// Stop waiting for `dropped` images: a handle let go of never arrives,
@@ -742,50 +752,52 @@ impl ArtAssets {
         &self.loaded
     }
 
-    /// Load what `cultures` draw in `eras` (from 1: the eras players are
-    /// in, or advancing into) that isn't loaded, and let go of what no
-    /// loaded culture draws in them any more (its images are freed once
-    /// nothing draws them): each building's best look ([`looks`]), the
-    /// citizens' dress, and the portraits of those eras' looks. The handles
-    /// exist at once; the images arrive over the next frames
-    /// ([`ArtAssets::match_art_ready`]). Returns whether anything changed.
+    /// Load what is drawn in `pairs` that isn't loaded: a culture, and an
+    /// era (from 1) a player of that culture is in or advancing into. And
+    /// let go of what none of them draws any more (its images are freed
+    /// once nothing draws them). That is each building's best look
+    /// ([`looks`]) and the citizens' dress for each pair, and the portraits
+    /// of the pairs' eras and of `unit_eras`. A culture is loaded only in
+    /// its own players' eras: with a rival three eras ahead, neither's
+    /// buildings load in the other's era. The handles exist at once; the
+    /// images arrive over the next frames ([`ArtAssets::match_art_ready`]).
+    /// Returns whether anything changed.
     pub fn load_looks(
         &mut self,
-        cultures: &[Culture],
-        (eras, unit_eras): (&[u8], &[u8]),
+        pairs: &[(Culture, u8)],
+        unit_eras: &[u8],
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> bool {
-        let sorted = |eras: &[u8]| {
-            let mut eras = eras.to_vec();
+        let sorted = |eras: &mut Vec<u8>| {
             eras.sort_unstable();
             eras.dedup();
-            eras
         };
-        let (eras, unit_eras) = (sorted(eras), sorted(unit_eras));
-        let cultures: Vec<Culture> = Culture::ALL
-            .into_iter()
-            .filter(|culture| cultures.contains(culture))
-            .collect();
-        if self.loaded == cultures && self.eras == eras && self.unit_eras == unit_eras {
+        let pairs = sorted_pairs(pairs.iter().copied());
+        let mut unit_eras = unit_eras.to_vec();
+        sorted(&mut unit_eras);
+        if self.pairs == pairs && self.unit_eras == unit_eras {
             return false;
         }
-        self.loaded = cultures;
-        self.eras = eras;
+        self.loaded = Culture::ALL
+            .into_iter()
+            .filter(|culture| pairs.iter().any(|(c, _)| c == culture))
+            .collect();
+        self.eras = pairs.iter().map(|&(_, era)| era).collect();
+        sorted(&mut self.eras);
+        self.pairs = pairs;
         self.unit_eras = unit_eras;
         let catalog = &self.catalog;
         let sprites = wanted_looks(
             &catalog.bases,
-            &self.loaded,
-            &self.eras,
+            &self.pairs,
             &self.era_keys,
             &catalog.own_era_looks,
             |name| catalog.looks.contains_key(name),
         );
         let citizens = wanted_looks(
             &["citizen".to_owned()],
-            &self.loaded,
-            &self.eras,
+            &self.pairs,
             &self.era_keys,
             &catalog.own_era_looks,
             |name| catalog.citizens.contains_key(name),
@@ -870,12 +882,12 @@ impl ArtAssets {
         true
     }
 
-    /// Whether the looks of `era` are loaded (it is an era a player is in or
-    /// advancing into, as of the last [`Self::load_looks`]). Until then a
-    /// building is drawn in an earlier look, and must be drawn again once
-    /// they are.
-    pub fn has_era(&self, era: u8) -> bool {
-        self.eras.contains(&era)
+    /// Whether `culture`'s looks in `era` are loaded (a player of that
+    /// culture is in the era or advancing into it, as of the last
+    /// [`Self::load_looks`]). Until then a building is drawn in whatever
+    /// look is there, and must be drawn again once they are.
+    pub fn has_look(&self, culture: Culture, era: u8) -> bool {
+        self.pairs.contains(&(culture, era))
     }
 
     /// What era `era`'s art adds to a name, if it has a look of its own.
@@ -1537,6 +1549,7 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         biomes: Vec::new(),
         pending: HashMap::new(),
         on_demand: HashMap::new(),
+        pairs: Vec::new(),
         eras: Vec::new(),
         unit_eras: Vec::new(),
         era_keys,
@@ -1632,14 +1645,36 @@ fn cultures_wanted(
         .collect()
 }
 
+/// The culture-and-era pairs whose looks a match wants: those `in_play`
+/// (each player's culture with the era they are in or advancing into) whose
+/// culture is `wanted`, and a wanted culture nobody is known to play yet in
+/// the first era, so it is never left with nothing to draw
+/// ([`sorted_pairs`]).
+fn pairs_wanted(
+    wanted: &[Culture],
+    in_play: impl IntoIterator<Item = (Culture, u8)>,
+) -> Vec<(Culture, u8)> {
+    let mut pairs: Vec<(Culture, u8)> = in_play
+        .into_iter()
+        .filter(|(culture, _)| wanted.contains(culture))
+        .collect();
+    for &culture in wanted {
+        if !pairs.iter().any(|(c, _)| *c == culture) {
+            pairs.push((culture, 1));
+        }
+    }
+    sorted_pairs(pairs)
+}
+
 /// Load the art of the local player's culture, and of each rival's once
 /// something of theirs comes near ground the local player has explored (or
 /// the map is revealed), and let go of cultures not in the match; then
 /// watch it arrive. Only the local player's culture is waited for: a
 /// rival's is fetched while their units walk out of the fog, and whatever
 /// was drawn of theirs before it arrived is drawn again
-/// (`presentation::VisualLink::stand_in`). Fog is presentation, so loading
-/// by it gives nothing away.
+/// (`presentation::VisualLink::stand_in`). A culture loads in the eras its
+/// own players are in, not in every era in play ([`pairs_wanted`]). Fog is
+/// presentation, so loading by it gives nothing away.
 #[allow(clippy::too_many_arguments)]
 pub fn load_match_cultures(
     session: NonSend<crate::session::SimSession>,
@@ -1694,39 +1729,39 @@ pub fn load_match_cultures(
         }
     }
     let wanted = cultures_wanted(local, &in_match, art.loaded_cultures(), &met);
-    // The eras players are in, and any an advance under way leads into, so
-    // its look is on its way before it is needed.
-    let mut eras: Vec<u8> = Vec::new();
+    // Each player's culture in the era they are in, and in any an advance
+    // of theirs under way leads into, so its look is on its way before it
+    // is needed.
+    let mut in_play: Vec<(Culture, u8)> = Vec::new();
     if let Some(info) = session.info.as_ref() {
         let tree = info.tech_tree();
-        eras.extend(info.eras().map(|(_, era)| era));
-        eras.extend(
-            snapshot
-                .entities
-                .iter()
-                .filter_map(|entity| entity.production_queue.as_ref())
-                .flat_map(|queue| &queue.items)
-                .filter_map(|item| match &item.kind {
-                    shared::QueueKind::Research(id) => tree.get_age(id).map(|age| age.era),
-                    shared::QueueKind::Unit(_) => None,
-                }),
+        in_play.extend(
+            info.eras()
+                .filter(|(player, _)| !player.is_neutral())
+                .map(|(player, era)| (cultures.of(Some(player)), era)),
         );
+        for entity in &snapshot.entities {
+            let Some(queue) = entity.production_queue.as_ref() else {
+                continue;
+            };
+            let culture = cultures.of(entity.owner);
+            in_play.extend(queue.items.iter().filter_map(|item| match &item.kind {
+                shared::QueueKind::Research(id) => Some((culture, tree.get_age(id)?.era)),
+                shared::QueueKind::Unit(_) => None,
+            }));
+        }
     }
-    if eras.is_empty() {
-        eras.push(1);
-    }
+    let pairs = pairs_wanted(&wanted, in_play);
     // The eras players' units are drawn in, for their portraits (units
     // keep the tier they reached after their owners move on).
     let unit_eras: Vec<u8> = session
         .info
         .as_ref()
         .map_or_else(Vec::new, |info| info.unit_eras().into_iter().collect());
-    if art.bypass_change_detection().load_looks(
-        &wanted,
-        (&eras, &unit_eras),
-        &asset_server,
-        &mut layouts,
-    ) {
+    if art
+        .bypass_change_detection()
+        .load_looks(&pairs, &unit_eras, &asset_server, &mut layouts)
+    {
         art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
@@ -2492,17 +2527,17 @@ mod tests {
         .into();
         let bases = ["barracks".to_owned(), "farm_tilled".to_owned()];
         let own = own_era_looks(&names, &keys);
-        let wanted = |eras: &[u8]| {
-            wanted_looks(
-                &bases,
-                &[Culture::European, Culture::Asian],
-                eras,
-                &keys,
-                &own,
-                |name| names.contains(name),
-            )
-        };
         use Culture::*;
+        let pairs = |pairs: &[(Culture, u8)]| {
+            wanted_looks(&bases, pairs, &keys, &own, |name| names.contains(name))
+        };
+        let wanted = |eras: &[u8]| {
+            let all: Vec<(Culture, u8)> = [European, Asian]
+                .into_iter()
+                .flat_map(|culture| eras.iter().map(move |&era| (culture, era)))
+                .collect();
+            pairs(&all)
+        };
         // Everyone in the Middle Ages: each culture's own.
         let middle = wanted(&[2]);
         assert_eq!(middle.len(), 4);
@@ -2514,8 +2549,44 @@ mod tests {
         assert_eq!(industrial_only[&shared], [European, Asian]);
         assert!(!industrial_only.contains_key("barracks_asian"));
         assert_eq!(industrial_only["farm_tilled_asian"], [Asian]);
-        // Players in both: both looks.
+        // Players of both cultures in both: both looks.
         assert_eq!(wanted(&[2, 3]).len(), 5);
+        // A culture loads in its own players' eras only: with the Europeans
+        // in the Middle Ages and the Asians in the Industrial era, no
+        // Asian barracks of the Middle Ages, and the shared one for the
+        // Asians alone.
+        let apart = pairs(&[(European, 2), (Asian, 3)]);
+        assert_eq!(apart[&shared], [Asian]);
+        assert_eq!(apart["barracks"], [European]);
+        assert!(!apart.contains_key("barracks_asian"));
+        assert_eq!(apart.len(), 4);
+    }
+
+    #[test]
+    fn a_match_wants_each_culture_in_its_own_players_eras() {
+        use Culture::*;
+        // A European in era 1, advancing into 2; Asians in eras 2 and 4;
+        // a Mediterranean player the local one has not met.
+        let in_play = [
+            (European, 1),
+            (Asian, 4),
+            (Mediterranean, 3),
+            (Asian, 2),
+            (European, 2),
+            (Asian, 4),
+        ];
+        assert_eq!(
+            pairs_wanted(&[European, Asian], in_play),
+            sorted_pairs([(European, 1), (European, 2), (Asian, 2), (Asian, 4)])
+        );
+        // In `Culture::ALL` order, then by era, each once.
+        let sorted = sorted_pairs(in_play);
+        let place = |culture| Culture::ALL.iter().position(|c| *c == culture);
+        assert!(sorted
+            .windows(2)
+            .all(|w| (place(w[0].0), w[0].1) < (place(w[1].0), w[1].1)));
+        // A culture wanted before anyone is known to play it: era 1.
+        assert_eq!(pairs_wanted(&[Asian], []), [(Asian, 1)]);
     }
 
     #[test]
@@ -2565,10 +2636,10 @@ mod tests {
             .find(|name| catalog.looks.contains_key(name));
             assert_eq!(best.as_deref(), Some(town_hall.as_str()), "{culture:?}");
             // Every era's buildings load for the culture, and resolve.
+            let every_era = [1, 2, 3, 4].map(|era| (culture, era));
             let wanted = wanted_looks(
                 &catalog.bases,
-                &[culture],
-                &[1, 2, 3, 4],
+                &every_era,
                 &keys,
                 &catalog.own_era_looks,
                 |name| catalog.looks.contains_key(name),
