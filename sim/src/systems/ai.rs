@@ -23,14 +23,14 @@ use shared::{
     check_site, gold_per_trip, route_tiles, tile_grid_step, AiDifficulty, BuildingDef,
     BuildingType, EntityId, GameCommand, GameMap, LandRegions, Occupant, OccupantKind, Placement,
     PlayerId, QueueKind, ResourceBundle, ResourceType, StampedCommand, TechId, Territory, UnitType,
-    WorkDef, BORDER_RADIUS,
+    VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
 };
 
 use crate::{
     components::*,
     data::{AgeDef, GameData, Modifiers, TechEffect},
     systems::TerritoryMap,
-    world::{CommandBuffer, PlayerState, SimWorld, WorldMap},
+    world::{CommandBuffer, PlayerState, SimWorld, Victory, WorldMap},
     TickScheduler,
 };
 
@@ -43,9 +43,10 @@ pub struct AiProfile {
     pub citizens: u32,
     /// Soldiers it trains up to.
     pub soldiers: u32,
-    /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers) once
-    /// its army is at strength, first researching what raises its city
-    /// limit at a library when it is at the limit.
+    /// Whether it founds more cities (up to [`MAX_TOWNS`] town centers; in
+    /// a match won by wonders, a city for each wonder that wins it, if it
+    /// builds wonders) once its army is at strength, first researching what
+    /// raises its city limit at a library when it is at the limit.
     pub expands: bool,
     /// Whether it builds what raises a city's output: a granary for its
     /// farms, a lumber mill for its lumber camps.
@@ -82,7 +83,11 @@ pub struct AiProfile {
     /// boats or caravans for gold, a university with scholars for knowledge, and
     /// Commerce research when a price won't fit in its storehouses.
     pub last_age: u32,
-    /// Wonders it builds, one at a time, once it advances.
+    /// Wonders it builds, one at a time, once it advances. In a match won
+    /// by wonders ([`VictoryCondition::Wonders`]) a level that builds any
+    /// goes for all it takes to win, one in every city of its that has
+    /// room: each as soon as it can pay for one, ahead of its next age. Only
+    /// for its first does it hold its other spending back.
     pub wonders: u32,
     /// Whether it raises a castle in its capital once its age allows one
     /// (and its army is at strength), before going further up the ages.
@@ -280,6 +285,14 @@ pub struct AiPlayers {
 }
 
 impl AiPlayers {
+    /// `player`'s profile, for a test to change how it plays.
+    #[cfg(test)]
+    pub(crate) fn profile_mut(&mut self, player: PlayerId) -> Option<&mut AiProfile> {
+        self.controllers
+            .get_mut(&player.0)
+            .map(|controller| &mut controller.profile)
+    }
+
     /// Hand `player` to the computer, in the match seeded with `seed`.
     pub fn add(&mut self, player: PlayerId, difficulty: AiDifficulty, seed: u64) {
         let mut dice = Dice::for_opponent(seed, player);
@@ -481,6 +494,8 @@ struct Rules<'a> {
     /// Which stretch of land each tile is on, to tell a city its army can
     /// walk to from one across the water. `None` treats all land as one.
     regions: Option<&'a LandRegions>,
+    /// How the match is won.
+    victory: VictoryCondition,
 }
 
 type AiUnits<'w, 's> = Query<
@@ -535,6 +550,7 @@ pub fn ai_system(
     game_data: Res<GameData>,
     map: Res<WorldMap>,
     territory: Res<TerritoryMap>,
+    victory: Res<Victory>,
     units: AiUnits,
     buildings: AiBuildings,
     nodes: AiNodes,
@@ -556,6 +572,7 @@ pub fn ai_system(
         map: &map.0,
         territory: &territory.0,
         regions: regions.as_ref().map(|(_, regions)| regions),
+        victory: victory.0,
     };
 
     for (id, controller) in ai.controllers.iter_mut() {
@@ -1512,7 +1529,7 @@ impl<'a> Turn<'a> {
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
         let limit = self.modifiers().city_limit() as usize;
-        let wants_a_city = self.profile.expands && !growing && towns < MAX_TOWNS;
+        let wants_a_city = self.profile.expands && !growing && towns < self.towns_wanted();
         let may_found = wants_a_city && towns < limit;
         // A profile that looks ahead founds its next city a few soldiers
         // early, if it can pay for it now; otherwise it carries on with its
@@ -1584,10 +1601,10 @@ impl<'a> Turn<'a> {
                     && self.unlock(BuildingType::Stable) == Progress::Ordered);
         }
         // In peace, with its army ready and its cities seen to, its first
-        // wonder once one is open, then the next age: what that needs, saved
-        // up for if need be.
+        // wonder once one is open (every wonder, in a match won by them),
+        // then the next age: what that needs, saved up for if need be.
         if army >= soldiers {
-            if self.profile.wonders > 0 && self.wonders_held_or_building() == 0 {
+            if self.wonder_comes_first() {
                 match self.build_a_wonder() {
                     Progress::Ordered => return true,
                     Progress::Saving => return false,
@@ -1662,7 +1679,7 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
-        if self.profile.wonders > 0 && self.wonders_held_or_building() == 0 {
+        if self.wonder_comes_first() {
             match self.build_a_wonder() {
                 Progress::Ordered => return true,
                 Progress::Saving => return false,
@@ -1721,7 +1738,7 @@ impl<'a> Turn<'a> {
             }
         }
 
-        self.wonders_held_or_building() < self.profile.wonders
+        self.wonders_held_or_building() < self.wonders_wanted()
             && self.build_a_wonder() == Progress::Ordered
     }
 
@@ -2317,6 +2334,45 @@ impl<'a> Turn<'a> {
             .count() as u32
     }
 
+    /// Whether wonders win this match and its level builds any: then it is
+    /// after the win.
+    fn races_for_wonders(&self) -> bool {
+        self.rules.victory == VictoryCondition::Wonders && self.profile.wonders > 0
+    }
+
+    /// How many wonders it is after: its level's, or as many as win the
+    /// match (see [`AiProfile::wonders`]).
+    fn wonders_wanted(&self) -> u32 {
+        if self.races_for_wonders() {
+            WONDERS_TO_WIN
+        } else {
+            self.profile.wonders
+        }
+    }
+
+    /// Whether the next wonder comes before its next age: its first always
+    /// does, and every one does in a match won by wonders (though it saves
+    /// up only for its first: see [`Turn::build_a_wonder`]).
+    fn wonder_comes_first(&self) -> bool {
+        let held = self.wonders_held_or_building();
+        if self.races_for_wonders() {
+            held < self.wonders_wanted()
+        } else {
+            self.profile.wonders > 0 && held == 0
+        }
+    }
+
+    /// Most town centers it builds, if it expands: [`MAX_TOWNS`], or, a city
+    /// holding one wonder, a city for each wonder it is after if that is
+    /// more.
+    fn towns_wanted(&self) -> usize {
+        if self.races_for_wonders() {
+            MAX_TOWNS.max(WONDERS_TO_WIN as usize)
+        } else {
+            MAX_TOWNS
+        }
+    }
+
     /// How many builders a wonder of its gets.
     fn wonder_crew(&self, def: &BuildingDef) -> u32 {
         let citizens = self.count_units(UnitType::Citizen);
@@ -2352,6 +2408,8 @@ impl<'a> Turn<'a> {
     /// once it can pay for it (saving until then); if none fits, research
     /// the next Commerce level to store more. Underway while a wonder of its
     /// is going up; out of reach when its age opens none it can gather for.
+    /// Racing for wonders, after its first: the cheapest it can pay for
+    /// now, and out of reach until there is one (it doesn't save).
     fn build_a_wonder(&mut self) -> Progress {
         let building = self
             .own_buildings()
@@ -2405,13 +2463,29 @@ impl<'a> Turn<'a> {
                 .iter()
                 .all(|&r| def.cost.get(r) <= storage.get(r))
         };
-        let Some(def) = open.iter().copied().find(fits) else {
+        if !open.iter().any(fits) {
             // Somewhere to keep more, if there is one it wants.
             return if !open.is_empty() && self.research_commerce() {
                 Progress::Ordered
             } else {
                 Progress::OutOfReach
             };
+        }
+        // Racing for wonders, with its first up: the cheapest it can pay for
+        // now. It never stands idle saving for the next one (what it is
+        // short of may be a long way off, or not coming at all: caravans
+        // that can't get through bring no gold), but gets on with its ages
+        // and its cities until it has the price.
+        let racing = self.races_for_wonders() && self.wonders_held_or_building() > 0;
+        let pays = |def: &&BuildingDef| self.budget.can_afford(&def.cost);
+        let mut fitting = open.iter().copied().filter(fits);
+        let pick = if racing {
+            fitting.find(pays)
+        } else {
+            fitting.next()
+        };
+        let Some(def) = pick else {
+            return Progress::OutOfReach;
         };
         if !self.budget.can_afford(&def.cost) {
             return Progress::Saving;
@@ -3064,6 +3138,8 @@ mod tests {
         view: WorldView,
         state: PlayerState,
         next_id: u64,
+        /// How the table's match is won.
+        victory: VictoryCondition,
     }
 
     impl Table {
@@ -3082,6 +3158,7 @@ mod tests {
                 view: WorldView::default(),
                 state,
                 next_id: 0,
+                victory: VictoryCondition::default(),
             };
             table.building(BuildingType::TownCenter, (0.0, 0.0), false);
             // A forest inside the borders, and a stone deposit inside the city.
@@ -3174,6 +3251,7 @@ mod tests {
                     map: &self.map,
                     territory: &self.territory,
                     regions: None,
+                    victory: self.victory,
                 },
                 now,
                 mind,
@@ -3981,6 +4059,115 @@ mod tests {
     }
 
     /// [`advancing`] in the Classical Age with its research for the next
+    /// done, a wonder up in its capital (so that city is full), a university
+    /// at work, and (with `spare_city`) a second city that has none; and a
+    /// profile that founds no more cities and raises no castle.
+    fn with_a_wonder_up(
+        difficulty: AiDifficulty,
+        victory: VictoryCondition,
+        spare_city: bool,
+    ) -> (Table, AiProfile) {
+        let mut table = advancing(difficulty);
+        table.victory = victory;
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.building(BuildingType::University, (6.0, 6.0), false);
+        table.building(BuildingType::Temple, (6.0, -6.0), true);
+        for _ in 0..SCHOLARS {
+            table.unit(UnitType::Scholar, None);
+        }
+        table.state.population_cap = table.state.population;
+        in_age_with_research_done(&mut table, "classical_age");
+        table.building(BuildingType::HangingGardens, (9.0, -8.0), false);
+        if spare_city {
+            second_city(&mut table, (32.0, 0.0));
+        }
+        let profile = AiProfile {
+            expands: false,
+            fortifies: false,
+            ..AiProfile::for_difficulty(difficulty)
+        };
+        (table, profile)
+    }
+
+    /// How many wonders a decision lays, and what it researches.
+    fn wonders_and_research(table: &Table, profile: &AiProfile) -> (usize, Vec<String>) {
+        let commands = table.decide_as(profile, 0, &mut fresh());
+        let wonders = laid(table, &commands)
+            .into_iter()
+            .filter(|kind| kind.is_wonder())
+            .count();
+        (wonders, researches(&commands))
+    }
+
+    #[test]
+    fn in_a_match_won_by_wonders_it_builds_one_in_every_city_with_room() {
+        let lays = |difficulty, victory, spare_city: bool| {
+            let (table, profile) = with_a_wonder_up(difficulty, victory, spare_city);
+            wonders_and_research(&table, &profile)
+        };
+        let (capital, wonders) = (VictoryCondition::Capital, VictoryCondition::Wonders);
+        // Any other match: its level's one wonder is up, so the next age.
+        let (laid, researched) = lays(AiDifficulty::Medium, capital, true);
+        assert_eq!(laid, 0);
+        assert_eq!(researched, vec!["medieval_age".to_owned()]);
+        // A match won by wonders: another, before the age, where a city has
+        // room for it (a city holds one).
+        let (laid, researched) = lays(AiDifficulty::Medium, wonders, true);
+        assert_eq!(laid, 1);
+        assert!(researched.is_empty(), "{researched:?}");
+        let (laid, researched) = lays(AiDifficulty::Medium, wonders, false);
+        assert_eq!(laid, 0);
+        assert_eq!(researched, vec!["medieval_age".to_owned()]);
+        // A level that builds no wonders builds none to win by, either.
+        assert_eq!(lays(AiDifficulty::Easy, wonders, true).0, 0);
+    }
+
+    #[test]
+    fn racing_for_wonders_it_saves_for_its_first_and_no_other() {
+        let (mut table, profile) =
+            with_a_wonder_up(AiDifficulty::Medium, VictoryCondition::Wonders, true);
+        // A rival has the Colossus, so the Great Library is the one left to
+        // it in its age. It has plenty of everything but knowledge: enough
+        // for the Medieval Age, and less than the wonder's price.
+        let theirs = table.building(BuildingType::Colossus, (50.0, 50.0), false);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == theirs)
+            .unwrap()
+            .owner = PlayerId(3);
+        let price = table
+            .data
+            .building_defs
+            .for_type(BuildingType::GreatLibrary)
+            .unwrap()
+            .cost;
+        table.state.resources = ResourceBundle::splat(3000);
+        table.state.resources.knowledge = price.knowledge - 1;
+        // Whatever is said to be coming in (caravans that can't get through
+        // still count), it goes on to the next age rather than stand idle.
+        let age = vec!["medieval_age".to_owned()];
+        assert_eq!(wonders_and_research(&table, &profile), (0, age.clone()));
+        table.state.income = ResourceBundle::splat(10_000);
+        assert_eq!(wonders_and_research(&table, &profile), (0, age));
+        // With the price in hand it lays the wonder, before the age.
+        table.state.resources.knowledge = price.knowledge;
+        assert_eq!(wonders_and_research(&table, &profile), (1, Vec::new()));
+
+        // Its first wonder it does save for, as in any match.
+        let (mut table, profile) =
+            with_a_wonder_up(AiDifficulty::Medium, VictoryCondition::Wonders, false);
+        table
+            .view
+            .buildings
+            .retain(|b| b.building_type != BuildingType::HangingGardens);
+        table.state.resources = ResourceBundle::splat(3000);
+        table.state.resources.wood = 100;
+        assert_eq!(wonders_and_research(&table, &profile), (0, Vec::new()));
+    }
+
+    /// [`advancing`] in the Classical Age with its research for the next
     /// done and its wonder up, no gold and no fish (the table's map has no
     /// sea), nothing being researched, and a profile that doesn't improve
     /// its cities: what it lacks is gold.
@@ -4251,6 +4438,32 @@ mod tests {
         let everything = ["civic_1", "civic_2", "civic_3"];
         assert!(expands(AiDifficulty::Hard, MAX_TOWNS - 1, &everything));
         assert!(!expands(AiDifficulty::Hard, MAX_TOWNS, &everything));
+    }
+
+    #[test]
+    fn in_a_match_won_by_wonders_hard_founds_a_city_for_each_wonder() {
+        // `hagia_sophia`: it holds the wonder that allows two more cities.
+        let expands = |difficulty: AiDifficulty, towns: usize, civic: usize, hagia_sophia: bool| {
+            let levels = ["civic_1", "civic_2", "civic_3", "civic_4", "civic_5"];
+            let mut table = ready_to_expand(difficulty, towns, &levels[..civic]);
+            table.victory = VictoryCondition::Wonders;
+            if hagia_sophia {
+                table.building(BuildingType::HagiaSophia, (-14.0, -14.0), false);
+            }
+            let commands = table.decide(difficulty);
+            laid(&table, &commands).contains(&BuildingType::TownCenter)
+        };
+        let enough = WONDERS_TO_WIN as usize;
+        assert!(enough > MAX_TOWNS);
+        // Past its usual most, as far as its city limit goes.
+        assert!(expands(AiDifficulty::Hard, MAX_TOWNS, 3, false));
+        assert!(!expands(AiDifficulty::Hard, MAX_TOWNS + 1, 3, false));
+        // Up to a city for each wonder, and no further whatever the limit.
+        assert!(expands(AiDifficulty::Hard, enough - 1, 5, false));
+        assert!(expands(AiDifficulty::Hard, enough - 1, 5, true));
+        assert!(!expands(AiDifficulty::Hard, enough, 5, true));
+        // A level that doesn't expand still doesn't.
+        assert!(!expands(AiDifficulty::Medium, 1, 1, false));
     }
 
     #[test]
@@ -4826,6 +5039,7 @@ mod tests {
                 map: &table.map,
                 territory: &table.territory,
                 regions: None,
+                victory: table.victory,
             };
             let mut turn = Turn {
                 player: ME,

@@ -221,6 +221,13 @@ impl MatchInfo {
         sim::Modifiers::of_snapshot(player, &snapshot.entities, &self.data)
     }
 
+    /// How many wonders `player` holds as `snapshot` shows them, finished
+    /// and settled: the ones whose bonuses count, and that count towards
+    /// winning a match won by wonders.
+    pub fn wonders_held(&self, player: PlayerId, snapshot: &WorldSnapshot) -> u32 {
+        sim::wonders_held(&snapshot.entities, player, &self.data).len() as u32
+    }
+
     /// The buildings researching `tech` unlocks (`unlocked_by` in
     /// `buildings.roe`).
     pub fn unlocked_by(&self, tech: &str) -> Vec<&shared::BuildingDef> {
