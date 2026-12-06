@@ -7,7 +7,9 @@
 //! right and grid +z to the upper left, matching the world view.
 //!
 //! Left click or drag moves the camera. Right click orders the selection to
-//! move there. Everything is read from the latest snapshot.
+//! move there. Everything is read from the latest snapshot. While the player
+//! is told they are under attack, a red ring pulses where
+//! ([`paint_alarm`]).
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
@@ -58,6 +60,16 @@ pub fn minimap_extent(scale: f32) -> egui::Vec2 {
 }
 
 const TREE: Color32 = Color32::from_rgb(22, 48, 20);
+
+/// The ring where the player is under attack: a red brighter than any
+/// team's, so it is not taken for a rival's border.
+const ALARM: Color32 = Color32::from_rgb(255, 52, 40);
+/// The ring's radius on a minimap of normal size, in logical pixels.
+const ALARM_RADIUS: f32 = 8.0;
+/// The radius of the dot at its middle, likewise.
+const ALARM_DOT: f32 = 2.0;
+/// Seconds between two of the rings that spread out from it.
+const ALARM_PULSE: f32 = 1.1;
 
 /// Half the map's side in grid units, including the outer half tile.
 fn map_half_side() -> f32 {
@@ -163,6 +175,7 @@ pub fn ui_minimap(
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
     mut session: NonSendMut<SimSession>,
     settings: Res<crate::settings::Settings>,
+    news: Res<super::battle::BattleNews>,
 ) {
     // The fog overlay is the world's own fog texture. Building a second
     // texture for egui and replacing it every few frames made the browser
@@ -260,6 +273,18 @@ pub fn ui_minimap(
             if let (Ok(window), Ok((transform, camera_state))) = (windows.single(), camera.single())
             {
                 paint_view(&painter, d, window, transform, camera_state.zoom);
+            }
+            // Where the player is under attack, over everything on the map.
+            if let Some((sites, age, fade)) = news.alarm() {
+                for site in sites {
+                    paint_alarm(
+                        &painter,
+                        d.to_minimap(*site),
+                        layout.minimap_scale,
+                        age,
+                        fade,
+                    );
+                }
             }
             // The idle buttons belong to the bar: in its area, so they sit
             // over the minimap for the pointer and the pause menu's scrim
@@ -548,6 +573,85 @@ fn paint_view(painter: &egui::Painter, d: Diamond, window: &Window, camera: &Tra
         Stroke::new(1.25_f32, palette::PARCHMENT),
         egui::StrokeKind::Middle,
     );
+}
+
+/// A glowing red ring at `at`, where the player is under attack, with a dot
+/// at its middle to say just where: a ring that breathes, soft on both
+/// sides, and another spreading out from it and fading every
+/// [`ALARM_PULSE`] seconds. `size` is the minimap's size setting, `age` the
+/// seconds the alarm has been up and `fade` how strongly to draw it, 0 to 1.
+fn paint_alarm(painter: &egui::Painter, at: Pos2, size: f32, age: f32, fade: f32) {
+    let radius = ALARM_RADIUS * size;
+    let beat = (age / ALARM_PULSE).fract();
+    let lit = |strength: f32| theme::with_alpha(ALARM, (255.0 * strength * fade).round() as u8);
+    // Dark under the ring, so it shows on snow and sand too.
+    painter.circle_stroke(
+        at,
+        radius,
+        Stroke::new(
+            3.5 * size.max(1.0),
+            theme::with_alpha(palette::INK_DEEP, (110.0 * fade) as u8),
+        ),
+    );
+    // The glow: brightest on the ring, gone a ring's width outside and
+    // well short of the middle, so the dot there stands clear of it.
+    let breath = 0.8 + 0.2 * (beat * std::f32::consts::TAU).cos();
+    paint_halo(
+        painter,
+        at,
+        [radius * 0.5, radius, radius * 1.9],
+        lit(0.6 * breath),
+    );
+    painter.circle_stroke(at, radius, Stroke::new(1.6 * size.max(1.0), lit(breath)));
+    // The dot, steady, with the same dark edge.
+    let dot = ALARM_DOT * size;
+    painter.circle_filled(
+        at,
+        dot + 1.0,
+        theme::with_alpha(palette::INK_DEEP, (170.0 * fade) as u8),
+    );
+    painter.circle_filled(at, dot, lit(1.0));
+    // The ring spreading out, to well over twice the size, to catch the eye.
+    let spread = radius * (1.0 + 1.7 * beat);
+    let left = 1.0 - beat;
+    paint_halo(
+        painter,
+        at,
+        [spread - radius * 0.6, spread, spread + radius * 0.6],
+        lit(0.55 * left),
+    );
+    painter.circle_stroke(
+        at,
+        spread,
+        Stroke::new(1.4 * size.max(1.0), lit(left.sqrt())),
+    );
+}
+
+/// A soft ring round `at`: `color` at the middle radius of `radii`, fading
+/// to nothing at the inner and the outer one.
+fn paint_halo(painter: &egui::Painter, at: Pos2, radii: [f32; 3], color: Color32) {
+    const SEGMENTS: u32 = 40;
+    let mut mesh = Mesh::default();
+    for k in 0..SEGMENTS {
+        let angle = k as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        let out = vec2(angle.cos(), angle.sin());
+        for (radius, color) in
+            radii
+                .into_iter()
+                .zip([Color32::TRANSPARENT, color, Color32::TRANSPARENT])
+        {
+            mesh.colored_vertex(at + out * radius.max(0.0), color);
+        }
+    }
+    for k in 0..SEGMENTS {
+        // Three vertices to a spoke: inner, middle, outer.
+        let (a, b) = (k * 3, (k + 1) % SEGMENTS * 3);
+        for band in 0..2 {
+            mesh.add_triangle(a + band, b + band, a + band + 1);
+            mesh.add_triangle(b + band, b + band + 1, a + band + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 /// Minimap colours for one biome: the land's palette (dark to light), its
