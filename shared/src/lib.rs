@@ -10,6 +10,7 @@
 //! - Skirmish setup (computer opponents and their difficulty)
 //! - Roads, laid out from the buildings and borders
 //! - Trade: what a caravan earns between two cities
+//! - The market exchange: prices every player shares
 
 pub mod buildings;
 pub mod commands;
@@ -19,6 +20,7 @@ pub mod formation;
 pub mod hash;
 pub mod ids;
 pub mod map;
+pub mod market;
 pub mod placement;
 pub mod resources;
 pub mod roads;
@@ -35,6 +37,7 @@ pub use formation::{FormationRank, Member};
 pub use hash::*;
 pub use ids::*;
 pub use map::*;
+pub use market::*;
 pub use placement::*;
 pub use resources::*;
 pub use roads::*;

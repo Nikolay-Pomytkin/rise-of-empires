@@ -471,6 +471,48 @@ fn economy(data: &Data) -> Page {
         "What trade brings in counts in your income, like work, and storage limits it.".to_owned(),
     ]));
 
+    body.push_str("<h2 id=\"market\">The market</h2>\n");
+    let market = shared::MarketPrices::default();
+    let price_of = |resource: shared::ResourceType| {
+        format!("{} {}", resource.word(), shared::base_price(resource))
+    };
+    let _ = writeln!(
+        body,
+        "<p>At a {market} you buy and sell food, wood, stone and, from the {oil_age}, oil, {lot} at a time, for gold. Every player trades at the same prices, and every trade moves them: each lot bought makes that resource {step}% dearer for everyone, and each lot sold {step}% cheaper. When trading stops, each price creeps back a gold every {settle} seconds to where it started, in gold a lot: {starts}.</p>",
+        market = name_of(data, BuildingType::Market),
+        lot = shared::LOT,
+        step = shared::STEP_PERCENT,
+        settle = shared::SETTLE_SECONDS,
+        starts = shared::TRADED
+            .iter()
+            .map(|&r| price_of(r))
+            .collect::<Vec<_>>()
+            .join(", "),
+        oil_age = data
+            .building(BuildingType::OilWell)
+            .required_age
+            .as_deref()
+            .and_then(|id| data.game.tech_tree.get_age(id))
+            .map_or_else(|| "start".to_owned(), |age| esc(&age.name)),
+    );
+    let wood = shared::ResourceType::Wood;
+    body.push_str(&list(&[
+        format!(
+            "The market takes {}%: a lot costs that much more than the price to buy, and pays that much less to sell. At the starting price, {} wood costs {} gold and sells for {}. So buying and selling straight back always loses gold.",
+            shared::SPREAD_PERCENT,
+            shared::LOT,
+            market.gold_for(wood, shared::Deal::Buy).unwrap_or(0),
+            market.gold_for(wood, shared::Deal::Sell).unwrap_or(0),
+        ),
+        format!(
+            "Prices stay between {} and {} gold a lot.",
+            shared::MIN_PRICE,
+            shared::MAX_PRICE
+        ),
+        "A trade needs everything it takes and room for everything it gives: you can't buy what you have no storage for.".to_owned(),
+        "Computer opponents trade too. One with a store nearly full sells the surplus, and one with gold piling up buys what it has least of, so their trading moves your prices as well.".to_owned(),
+    ]));
+
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,

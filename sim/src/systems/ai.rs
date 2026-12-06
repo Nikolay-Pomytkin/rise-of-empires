@@ -363,6 +363,16 @@ pub const MAX_TOWNS: usize = 3;
 /// and a seep is in reach (the even-handed shares are 3, 3 and 2).
 const OIL_WORKERS: u32 = 2;
 
+/// A store at least this full, in percent of what it holds, is sold off at
+/// the market a lot at a time, so no work is wasted.
+const SELL_WHEN_FULL: u32 = 90;
+
+/// Gold at least this share of what it can store, in percent, buys what is
+/// shortest, while that is no dearer than [`DEAREST_BUY`] percent of its
+/// starting price.
+const BUY_WITH_GOLD: u32 = 75;
+const DEAREST_BUY: u32 = 150;
+
 /// Citizens a profile that advances trains beyond its own target, once it
 /// starts to (see [`AiProfile::last_age`]).
 const ADVANCING_CITIZENS: u32 = 6;
@@ -481,6 +491,8 @@ struct Rules<'a> {
     /// Which stretch of land each tile is on, to tell a city its army can
     /// walk to from one across the water. `None` treats all land as one.
     regions: Option<&'a LandRegions>,
+    /// The market's prices, which every player shares.
+    market: shared::MarketPrices,
 }
 
 type AiUnits<'w, 's> = Query<
@@ -556,6 +568,7 @@ pub fn ai_system(
         map: &map.0,
         territory: &territory.0,
         regions: regions.as_ref().map(|(_, regions)| regions),
+        market: sim_world.market,
     };
 
     for (id, controller) in ai.controllers.iter_mut() {
@@ -747,6 +760,7 @@ fn decide(
     if !turn.defend() && !turn.attack() {
         turn.muster_soldiers();
     }
+    turn.trade_at_the_market();
     if now >= mind.rest_until && turn.spend() {
         mind.rest_until = now + turn.dice.below(profile.breather + 1);
     }
@@ -862,6 +876,99 @@ impl<'a> Turn<'a> {
             .map(|laid| slots.saturating_sub(laid.open_slots))
             .sum();
         standing + joining
+    }
+
+    /// One trade at a market of its own, at most: sell a lot of whatever
+    /// fills its store, or else, with gold piling up, buy a lot of whatever
+    /// it has least of, unless that is dear. What everyone buys and sells
+    /// moves the prices for every player.
+    fn trade_at_the_market(&mut self) {
+        let prices = self.rules.market;
+        let storage = self.state.storage;
+        let gold = ResourceType::Gold;
+        let traded: Vec<ResourceType> = shared::TRADED
+            .into_iter()
+            .filter(|&r| self.rules.data.market_trades(&self.state.current_age, r))
+            .collect();
+        // How full a store is, in percent (none for a store that holds
+        // nothing).
+        let fullness = |budget: &ResourceBundle, r: ResourceType| match storage.get(r) {
+            0 => 0,
+            room => budget.get(r) * 100 / room,
+        };
+        let exchanges =
+            |b: &BuildingView| self.def(b.building_type).is_some_and(|def| def.exchange);
+        let market = self
+            .own_buildings()
+            .find(|b| exchanges(b) && !b.under_construction && !b.assimilating)
+            .map(|b| b.id);
+        let Some(market) = market else {
+            return;
+        };
+        // Sell the fullest store, if the gold has room.
+        let fullest = traded
+            .iter()
+            .copied()
+            .filter(|&r| self.budget.get(r) >= shared::LOT)
+            .filter(|&r| fullness(&self.budget, r) >= SELL_WHEN_FULL)
+            .max_by_key(|&r| (fullness(&self.budget, r), std::cmp::Reverse(r as u8)));
+        if let Some(resource) = fullest {
+            let pay = prices.gold_for(resource, shared::Deal::Sell).unwrap_or(0);
+            if self.budget.get(gold) + pay <= storage.get(gold) {
+                self.exchange(market, resource, shared::Deal::Sell, pay);
+                return;
+            }
+        }
+        // Buy what is shortest with gold piling up.
+        if fullness(&self.budget, gold) < BUY_WITH_GOLD {
+            return;
+        }
+        let shortest = traded
+            .iter()
+            .copied()
+            .filter(|&r| {
+                prices.price(r).unwrap_or(u32::MAX) * 100 <= shared::base_price(r) * DEAREST_BUY
+            })
+            .filter(|&r| self.budget.get(r) + shared::LOT <= storage.get(r))
+            .min_by_key(|&r| (fullness(&self.budget, r), r as u8));
+        if let Some(resource) = shortest {
+            let cost = prices
+                .gold_for(resource, shared::Deal::Buy)
+                .unwrap_or(u32::MAX);
+            if cost <= self.budget.get(gold) {
+                self.exchange(market, resource, shared::Deal::Buy, cost);
+            }
+        }
+    }
+
+    /// Order a trade at `market` for `gold`, and count it in the budget.
+    fn exchange(
+        &mut self,
+        market: EntityId,
+        resource: ResourceType,
+        deal: shared::Deal,
+        gold: u32,
+    ) {
+        let lot = shared::LOT;
+        let (r, g) = (
+            self.budget.get(resource),
+            self.budget.get(ResourceType::Gold),
+        );
+        match deal {
+            shared::Deal::Buy => {
+                self.budget.set(resource, r + lot);
+                self.budget.set(ResourceType::Gold, g - gold);
+            }
+            shared::Deal::Sell => {
+                self.budget.set(resource, r - lot);
+                self.budget.set(ResourceType::Gold, g + gold);
+            }
+        }
+        self.commands.push(GameCommand::Exchange {
+            market,
+            resource,
+            deal,
+        });
     }
 
     /// A site nobody is building never finishes. Send it a citizen.
@@ -1600,7 +1707,49 @@ impl<'a> Turn<'a> {
                 Progress::Underway | Progress::OutOfReach => {}
             }
         }
-        self.profile.last_age > 1 && self.advance()
+        if self.profile.last_age > 1 && self.advance() {
+            return true;
+        }
+        self.raise_a_market()
+    }
+
+    /// With nothing else to spend on and a store filling up, a market in
+    /// the capital to sell it at, once the age allows one (see
+    /// [`Turn::trade_at_the_market`]), if it can pay without touching what
+    /// it is saving up: what the market costs leaves at least half of each
+    /// store.
+    fn raise_a_market(&mut self) -> bool {
+        let storage = self.state.storage;
+        let overflowing = shared::TRADED.into_iter().any(|r| {
+            self.rules.data.market_trades(&self.state.current_age, r)
+                && storage.get(r) > 0
+                && self.budget.get(r) * 100 >= storage.get(r) * SELL_WHEN_FULL
+        });
+        let Some(kind) = self
+            .rules
+            .data
+            .building_defs
+            .buildings
+            .iter()
+            .find(|def| def.exchange)
+            .map(|def| def.building_type)
+        else {
+            return false;
+        };
+        if !overflowing || self.own_buildings().any(|b| b.building_type == kind) {
+            return false;
+        }
+        // Paid for from plenty: not with what it is saving up.
+        let plenty = self.def(kind).is_some_and(|def| {
+            ResourceType::ALL.into_iter().all(|r| {
+                def.cost.get(r) == 0 || self.budget.get(r) >= def.cost.get(r) + storage.get(r) / 2
+            })
+        });
+        if !plenty {
+            return false;
+        }
+        let capital = self.towns().next();
+        self.construct_in(kind, capital)
     }
 
     /// Go up the ages and build wonders (see [`AiProfile::last_age`]), one
@@ -3174,6 +3323,7 @@ mod tests {
                     map: &self.map,
                     territory: &self.territory,
                     regions: None,
+                    market: shared::MarketPrices::default(),
                 },
                 now,
                 mind,
@@ -3663,7 +3813,9 @@ mod tests {
         in_age_with_research_done(&mut table, "medieval_age");
         let commands = table.decide(AiDifficulty::Easy);
         assert!(!researches(&commands).contains(&"gunpowder_age".to_owned()));
-        assert!(laid(&table, &commands).is_empty());
+        // With every store full and nothing more to climb to, it lays only
+        // a market, to sell what it can't use.
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Market]);
     }
 
     #[test]
@@ -4195,6 +4347,59 @@ mod tests {
         in_age(&mut turn_table, "classical_age");
         let commands = turn_table.decide_as(&profile, 0, &mut fresh());
         assert!(laid(&turn_table, &commands).contains(&BuildingType::Market));
+    }
+
+    /// The trades `commands` order.
+    fn trades(commands: &[GameCommand]) -> Vec<(ResourceType, shared::Deal)> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                GameCommand::Exchange { resource, deal, .. } => Some((*resource, *deal)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn it_sells_a_full_store_and_buys_what_is_short_with_spare_gold() {
+        let mut table = Table::new();
+        in_age(&mut table, "classical_age");
+        table.state.storage = ResourceBundle::splat(1000);
+        let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
+        let set = |table: &mut Table, food: u32, wood: u32, stone: u32, gold: u32| {
+            let resources = &mut table.state.resources;
+            resources.set(ResourceType::Food, food);
+            resources.set(ResourceType::Wood, wood);
+            resources.set(ResourceType::Stone, stone);
+            resources.set(ResourceType::Gold, gold);
+        };
+
+        // No market of its own: no trade.
+        set(&mut table, 300, 950, 300, 100);
+        assert!(trades(&table.decide_as(&profile, 0, &mut fresh())).is_empty());
+
+        // A full wood store is sold off, a lot a turn.
+        let market = table.building(BuildingType::Market, (8.0, -8.0), false);
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert_eq!(
+            trades(&commands),
+            vec![(ResourceType::Wood, shared::Deal::Sell)]
+        );
+        assert!(commands
+            .iter()
+            .any(|c| matches!(c, GameCommand::Exchange { market: m, .. } if *m == market)));
+
+        // Gold piling up buys the scarcest of what is traded.
+        set(&mut table, 300, 500, 100, 900);
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert_eq!(
+            trades(&commands),
+            vec![(ResourceType::Stone, shared::Deal::Buy)]
+        );
+
+        // Little gold, nothing full: no trade.
+        set(&mut table, 300, 500, 100, 200);
+        assert!(trades(&table.decide_as(&profile, 0, &mut fresh())).is_empty());
     }
 
     fn laid(table: &Table, commands: &[GameCommand]) -> Vec<BuildingType> {
@@ -4826,6 +5031,7 @@ mod tests {
                 map: &table.map,
                 territory: &table.territory,
                 regions: None,
+                market: shared::MarketPrices::default(),
             };
             let mut turn = Turn {
                 player: ME,

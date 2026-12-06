@@ -4,7 +4,7 @@
 //! Each command is stamped with a tick number and player ID for
 //! deterministic replay and lockstep networking.
 
-use crate::{AgeId, EntityId, PlayerId, ResourceBundle, TechId};
+use crate::{AgeId, EntityId, PlayerId, ResourceBundle, ResourceType, TechId};
 use serde::{Deserialize, Serialize};
 
 /// Types of units that can be produced
@@ -304,6 +304,16 @@ pub enum GameCommand {
     /// to make room under the population limit for others. Units inside a
     /// building are left alone.
     Delete { entities: Vec<EntityId> },
+
+    /// Buy or sell a lot ([`crate::market::LOT`]) of `resource` for gold at
+    /// `market`, one of the player's finished markets, at the price every
+    /// player shares; the trade moves that price. Refused if the player
+    /// can't pay, or has no room to keep what they buy.
+    Exchange {
+        market: EntityId,
+        resource: ResourceType,
+        deal: crate::market::Deal,
+    },
 }
 
 /// A command stamped with tick and player information for determinism
