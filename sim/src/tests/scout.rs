@@ -220,6 +220,7 @@ fn players_see_what_their_units_and_buildings_see() {
             entities: vec![citizen],
             target_x: far.0,
             target_z: far.1,
+            facing: None,
         },
     );
     step(&mut runtime, 400);
@@ -270,6 +271,7 @@ fn a_scout_sent_to_explore_finds_new_ground_until_told_otherwise() {
             entities: vec![scout],
             target_x: home.0,
             target_z: home.1,
+            facing: None,
         },
     );
     assert!(!entity(&runtime, scout).exploring);

@@ -62,6 +62,20 @@ impl Fisher {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inside(pub EntityId);
 
+/// The way a unit is to face once it stands on `spot`, the place a
+/// formation gave it (`GameCommand::Move` with a facing). Any later order
+/// removes it.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Facing {
+    pub spot: (f32, f32),
+    /// A unit vector on the grid.
+    pub toward: (f32, f32),
+}
+
+/// How near its spot a unit counts as standing on it, in tiles (separation
+/// may nudge it a little).
+pub const ON_SPOT: f32 = 0.75;
+
 /// A soldier on its way into one of its owner's buildings to garrison it
 /// (`GameCommand::Garrison`). `garrison_system` lets it in once it gets
 /// there, if there is room; any other order calls it off.

@@ -57,6 +57,7 @@ fn move_to(runtime: &mut SimRuntime, sequence: u64, units: Vec<EntityId>, (x, z)
             entities: units,
             target_x: x,
             target_z: z,
+            facing: None,
         },
     )]);
 }

@@ -238,6 +238,7 @@ fn sending_a_caravan_to_the_post_it_stands_at_pays_nothing() {
             entities: vec![caravan],
             target_x: x + 1.0,
             target_z: z,
+            facing: None,
         },
     );
     step(&mut runtime, 10);
@@ -412,6 +413,7 @@ fn any_other_order_ends_trading() {
             entities: vec![caravan],
             target_x: x + 2.0,
             target_z: z,
+            facing: None,
         },
         GameCommand::Stop {
             entities: vec![caravan],

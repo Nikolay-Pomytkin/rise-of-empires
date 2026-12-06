@@ -30,6 +30,7 @@ fn run_move(seed: u64) -> (WorldSnapshot, EntityId) {
             // West, over open ground (the start's mountain is to the east).
             target_x: start[0] - 10.0,
             target_z: start[2],
+            facing: None,
         },
     )]);
 
@@ -112,6 +113,7 @@ fn later_sequence_wins_when_enqueued_first() {
                 entities: vec![citizen],
                 target_x: start[0] + 1.0,
                 target_z: start[2],
+                facing: None,
             },
         ),
         StampedCommand::new(
@@ -122,6 +124,7 @@ fn later_sequence_wins_when_enqueued_first() {
                 entities: vec![citizen],
                 target_x: start[0] + 10.0,
                 target_z: start[2],
+                facing: None,
             },
         ),
     ]);
@@ -179,6 +182,7 @@ fn replay_of_recorded_commands_repeats_checkpoint_hashes() {
             entities: vec![EntityId::new(2)],
             target_x: 4.0,
             target_z: 4.0,
+            facing: None,
         },
     )];
 
@@ -282,6 +286,7 @@ fn move_to(tick: u64, unit: EntityId, target_x: f32, target_z: f32) -> StampedCo
             entities: vec![unit],
             target_x,
             target_z,
+            facing: None,
         },
     )
 }
@@ -515,6 +520,7 @@ fn units_sent_to_one_spot_stand_apart() {
             entities: layout.citizens.clone(),
             target_x: sx + 5.0,
             target_z: sz + 6.0,
+            facing: None,
         },
     )];
     for (i, citizen) in layout.citizens.iter().enumerate() {
@@ -526,6 +532,7 @@ fn units_sent_to_one_spot_stand_apart() {
                 entities: vec![*citizen],
                 target_x: sx - 5.0,
                 target_z: sz + 6.0,
+                facing: None,
             },
         ));
     }
@@ -596,6 +603,7 @@ fn a_match_seats_humans_before_computer_opponents() {
                 entities: vec![citizen],
                 target_x: start[0] - 8.0,
                 target_z: start[2],
+                facing: None,
             },
         )
     };

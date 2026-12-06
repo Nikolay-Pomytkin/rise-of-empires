@@ -171,6 +171,7 @@ mod tests {
                 entities: vec![EntityId::new(2)],
                 target_x: 4.0,
                 target_z: 4.0,
+                facing: None,
             },
         )]
     }

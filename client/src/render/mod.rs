@@ -8,6 +8,7 @@ mod art;
 mod auto_scale;
 mod borders;
 mod building;
+mod formation;
 mod grid;
 mod health_bar;
 mod lines;
@@ -22,6 +23,7 @@ pub use art::*;
 pub use auto_scale::*;
 pub use borders::*;
 pub use building::*;
+pub use formation::*;
 pub use grid::*;
 pub use health_bar::*;
 pub use lines::*;
@@ -47,6 +49,7 @@ impl Plugin for RenderPlugin {
             .init_resource::<MoveMarkerQueue>()
             .init_resource::<DrawnCities>()
             .init_resource::<DrawnRally>()
+            .init_resource::<DrawnFormation>()
             .init_resource::<DrawnRoads>()
             .init_resource::<MatchArtLoading>()
             // Out of a match, nothing is waited for, and its units and
@@ -89,6 +92,7 @@ impl Plugin for RenderPlugin {
                     update_roads,
                     update_rally_markers,
                     update_move_markers,
+                    update_formation_preview,
                 )
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
@@ -99,6 +103,7 @@ impl Plugin for RenderPlugin {
                     teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
+                    teardown_formation_preview,
                 ),
             )
             .add_systems(
@@ -108,6 +113,7 @@ impl Plugin for RenderPlugin {
                     teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
+                    teardown_formation_preview,
                 ),
             )
             .add_systems(
@@ -117,6 +123,7 @@ impl Plugin for RenderPlugin {
                     teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
+                    teardown_formation_preview,
                 ),
             )
             .add_systems(
@@ -126,6 +133,7 @@ impl Plugin for RenderPlugin {
                     teardown_roads,
                     teardown_rally_markers,
                     teardown_move_markers,
+                    teardown_formation_preview,
                 ),
             );
     }
