@@ -388,10 +388,12 @@ fn insert_role(entity_commands: &mut EntityCommands, def: &UnitDef) {
 }
 
 /// Make a unit of `player`'s, now a `was`, into a unit of `def` (a scholar
-/// let out of its university becomes a citizen), keeping its id, place and
-/// owner. It takes the new type's numbers, its hit points keeping their
-/// share of the new most, and starts idle: whatever it was doing as the old
-/// type is dropped. Its population counts as the new type's.
+/// let out of its university becomes a citizen, and a scholar again when it
+/// goes back in), keeping its id, place and owner. It takes the new type's
+/// numbers, its hit points keeping their share of the new most, and starts
+/// idle: whatever it was doing as the old type is dropped, and what it was
+/// before that ([`Vocation`]) forgotten. Its population counts as the new
+/// type's.
 pub(crate) fn become_unit(
     commands: &mut Commands,
     sim_world: &mut SimWorld,
@@ -410,7 +412,7 @@ pub(crate) fn become_unit(
     entity_commands
         .remove::<(Fisher, Explorer, AttritionImmune, Trader, Combatant)>()
         .remove::<(Citizen, CitizenTask, IdleTicks, CombatStats)>()
-        .remove::<(MoveTarget, Path, Repath, Garrisoning)>()
+        .remove::<(MoveTarget, Path, Repath, Garrisoning, Vocation)>()
         .insert((
             Unit::from_def(def),
             health,
