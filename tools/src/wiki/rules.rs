@@ -888,7 +888,7 @@ fn controls(data: &Data) -> Page {
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
         ("Screen edge", "Pan"),
-        ("Minimap", "Click or drag to move the camera; right click to move the selection"),
+        ("Minimap", "Click or drag to move the camera; right click to move the selection. A red ring pulses on it where you are under attack"),
     ]));
 
     body.push_str("<h2 id=\"orders\">Orders</h2>\n");

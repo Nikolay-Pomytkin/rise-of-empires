@@ -91,7 +91,7 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 - **WASD / arrows**: pan
 - **Mouse near a screen edge**: pan (faster the closer to the edge)
 - **The bottom bar**: commands at the left, the minimap beside them, and the selection filling the rest. A tab on its top edge has the pause button and the match clock. The building you are placing, and why a spot is refused, show under the leader's plaque at the top centre; the plaque also shows your empire and age.
-- **Minimap**: click or drag to move the camera, right click to move the selection
+- **Minimap**: click or drag to move the camera, right click to move the selection. While a notice says you are under attack, a red ring pulses on it where the fighting is
 
 Matches are played on a generated 513 × 513 tile map, chosen on the match settings screen (each card previews the real map, with every start marked):
 
