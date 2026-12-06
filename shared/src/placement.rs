@@ -168,13 +168,34 @@ pub struct NodeClaim {
     /// Right beside the node, on dry land a worker can walk to from the
     /// building.
     pub stand: (f32, f32),
+    /// Where a second worker stands, beside the first, at a workplace with
+    /// two workers to a node (`WorkDef::workers_per_node`), if there is
+    /// room for one.
+    pub second: Option<(f32, f32)>,
 }
 
-/// The nodes a building centred on `site` claims, one worker each: up to
-/// `max` of the `free` ones (id, x, z) within `radius`, nearest first (ties
-/// by id), each with a spot of its own right beside it that a worker can
-/// walk to from the building. A node without one isn't claimed: a peak in
-/// the middle of a range, or one shut off by other peaks or by water.
+impl NodeClaim {
+    /// Where each worker of a workplace with these claims stands, slot by
+    /// slot, and the node they work: the first worker at every node, then
+    /// the second ones, so a workplace short of hands spreads them over its
+    /// nodes.
+    pub fn spots(claims: &[NodeClaim]) -> impl Iterator<Item = ((f32, f32), (f32, f32))> + '_ {
+        let firsts = claims.iter().map(|c| (c.stand, (c.x, c.z)));
+        let seconds = claims
+            .iter()
+            .filter_map(|c| c.second.map(|second| (second, (c.x, c.z))));
+        firsts.chain(seconds)
+    }
+}
+
+/// The nodes a building centred on `site` claims: up to `max` of the
+/// `free` ones (id, x, z) within `radius`, nearest first (ties by id), each
+/// with a spot of its own right beside it that a worker can walk to from the
+/// building. A node without one isn't claimed: a peak in the middle of a
+/// range, or one shut off by other peaks or by water. With two
+/// `workers_per_node`, each claimed node then gets a second spot beside it,
+/// where there is one left: chosen after every node is claimed, so which
+/// nodes are claimed never depends on it.
 ///
 /// Walking is judged as the sim's pathfinding judges it, on its grid of half
 /// tiles: a cell is blocked off dry land, or within [`UNIT_RADIUS`] of the
@@ -190,6 +211,7 @@ pub fn claim_nodes(
     free: impl IntoIterator<Item = (EntityId, f32, f32)>,
     half: f32,
     solids: &[(f32, f32, f32)],
+    workers_per_node: u32,
 ) -> Vec<NodeClaim> {
     let mut near: Vec<(f32, EntityId, f32, f32)> = free
         .into_iter()
@@ -204,13 +226,10 @@ pub fn claim_nodes(
     let room = half + UNIT_RADIUS + STAND_REACH;
     let mut taken: Vec<(i32, i32)> = Vec::new();
     let mut claims = Vec::new();
-    for (_, node, x, z) in near {
-        if claims.len() as u32 >= max {
-            break;
-        }
-        // The free cell beside it nearest the building (ties in row order),
-        // so its worker works the side facing home when they can.
-        let stand = ground
+    // The free cell beside a node nearest the building (ties in row
+    // order), so its worker works the side facing home when they can.
+    let stand_by = |x: f32, z: f32, taken: &[(i32, i32)]| {
+        ground
             .cells_near(x, z, room)
             .filter(|cell| ground.reached(*cell) && !taken.contains(cell))
             .map(|cell| {
@@ -219,15 +238,29 @@ pub fn claim_nodes(
                 (dx * dx + dz * dz, (cell.1, cell.0), cell)
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-            .map(|(.., cell)| cell);
-        if let Some(cell) = stand {
+            .map(|(.., cell)| cell)
+    };
+    for (_, node, x, z) in near {
+        if claims.len() as u32 >= max {
+            break;
+        }
+        if let Some(cell) = stand_by(x, z, &taken) {
             taken.push(cell);
             claims.push(NodeClaim {
                 node,
                 x,
                 z,
                 stand: grid_position(cell.0, cell.1),
+                second: None,
             });
+        }
+    }
+    if workers_per_node >= 2 {
+        for claim in &mut claims {
+            if let Some(cell) = stand_by(claim.x, claim.z, &taken) {
+                taken.push(cell);
+                claim.second = Some(grid_position(cell.0, cell.1));
+            }
         }
     }
     claims
@@ -638,6 +671,7 @@ pub fn check_site(
                     free,
                     resource.solid_half(),
                     &solid_nodes(occupants),
+                    1,
                 )
                 .len() as u32
                     >= count;
@@ -704,6 +738,7 @@ mod tests {
                 slots: 1,
                 per_minute: 1,
                 per_node: false,
+                workers_per_node: 1,
                 workers: crate::commands::UnitType::Citizen,
                 on_completion: 0,
             }),
@@ -980,6 +1015,7 @@ mod tests {
                 nodes,
                 wood,
                 &solids(&nodes, wood),
+                1,
             )
         };
         // Nearest first; on a tie, the lower id.
@@ -1038,6 +1074,7 @@ mod tests {
             peaks.iter().copied(),
             stone,
             &solids,
+            1,
         );
         // Every peak but the middle one: nobody can get at it.
         let middle = EntityId(4);
@@ -1058,6 +1095,51 @@ mod tests {
     }
 
     #[test]
+    fn two_to_a_peak_claim_the_same_peaks_each_with_a_second_spot() {
+        let map = GameMap::generate(MapKind::Open, 1, 32);
+        let peaks = range(-2.85, 4.0, 3, 3, &[]);
+        let stone = ResourceType::Stone.solid_half();
+        let solids = solids(&peaks, stone);
+        let claim = |workers| {
+            claim_nodes(
+                &map,
+                (0.0, 0.0),
+                12.0,
+                9,
+                peaks.iter().copied(),
+                stone,
+                &solids,
+                workers,
+            )
+        };
+        let (one, two) = (claim(1), claim(2));
+        // The same peaks, and the same first spots.
+        assert_eq!(
+            one.iter().map(|c| (c.node, c.stand)).collect::<Vec<_>>(),
+            two.iter().map(|c| (c.node, c.stand)).collect::<Vec<_>>()
+        );
+        assert!(one.iter().all(|c| c.second.is_none()));
+        // Most peaks of a small range have room for a second worker, right
+        // beside it, and no two workers share a spot.
+        let spots: Vec<(f32, f32)> = NodeClaim::spots(&two).map(|(at, _)| at).collect();
+        assert!(spots.len() >= 2 * two.len() - 2, "{} spots", spots.len());
+        let reach = stone + UNIT_RADIUS + STAND_REACH;
+        for claim in &two {
+            if let Some(second) = claim.second {
+                assert!((second.0 - claim.x).abs() <= reach && (second.1 - claim.z).abs() <= reach);
+                assert!(standing_room(&solids, second), "{claim:?}");
+            }
+        }
+        for (i, a) in spots.iter().enumerate() {
+            assert!(spots[i + 1..].iter().all(|b| a != b));
+        }
+        // Slots go to every peak's first spot before any second one.
+        let nodes: Vec<(f32, f32)> = NodeClaim::spots(&two).map(|(_, node)| node).collect();
+        let first: Vec<(f32, f32)> = two.iter().map(|c| (c.x, c.z)).collect();
+        assert_eq!(nodes[..two.len()], first[..]);
+    }
+
+    #[test]
     fn a_peak_whose_only_open_side_is_shut_in_is_not_claimed() {
         let map = GameMap::generate(MapKind::Open, 1, 32);
         // Four by three with a hole in it: the peak right of the hole has
@@ -1072,6 +1154,7 @@ mod tests {
             peaks.iter().copied(),
             stone,
             &solids(&peaks, stone),
+            1,
         );
         let beside_the_hole = EntityId(4 + 2);
         assert_eq!(claims.len(), peaks.len() - 1);
