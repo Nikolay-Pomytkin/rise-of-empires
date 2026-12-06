@@ -2,7 +2,9 @@
 //! the screen (under attack, a city lost or taken, a rival knocked out, a
 //! wonder begun, finished, or lost in the race for it), a
 //! countdown over every city still settling in after capture, and the end
-//! of the match.
+//! of the match. An "under attack" notice also says where: the minimap
+//! draws a red ring at each place while the notice is up
+//! ([`BattleNews::alarm`]).
 //!
 //! Everything here is read from snapshots; nothing is sent to the sim.
 
@@ -33,6 +35,10 @@ const NEWS_TEXT: f32 = 14.0;
 const ALARM_EVERY: f32 = 20.0;
 /// Notices shown at once; older ones make way.
 const MOST_NOTICES: usize = 4;
+/// Fights nearer than this to one another, in tiles, are one place on the
+/// minimap. An alarm's ring is about this wide there, so a ring goes round
+/// its fights and two rings seldom sit on top of each other.
+const SITE_APART: f32 = 64.0;
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(240.0, 42.0);
 
 /// One notice, with the seconds it has left.
@@ -233,6 +239,53 @@ fn ending(
     }
 }
 
+/// Where rivals are fighting something of `me`'s, in grid (x, z): one place
+/// for each group of the units and buildings being struck at, a group being
+/// those within [`SITE_APART`] tiles of its first (in id order), and its
+/// place their middle. Empty while nobody is.
+fn attack_sites(snapshot: &shared::WorldSnapshot, me: PlayerId) -> Vec<Vec2> {
+    let mine: BTreeMap<EntityId, Vec2> = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(me))
+        .map(|e| (e.id, Vec2::new(e.position[0], e.position[2])))
+        .collect();
+    let struck: BTreeSet<EntityId> = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner != Some(me))
+        .filter_map(|e| e.combat)
+        .filter(|fight| fight.in_range && mine.contains_key(&fight.target))
+        .map(|fight| fight.target)
+        .collect();
+    // Each group: where its first is, and the sum and number of its places.
+    let mut groups: Vec<(Vec2, Vec2, f32)> = Vec::new();
+    for id in struck {
+        let at = mine[&id];
+        match groups
+            .iter_mut()
+            .find(|(first, ..)| first.distance(at) <= SITE_APART)
+        {
+            Some((_, sum, count)) => {
+                *sum += at;
+                *count += 1.0;
+            }
+            None => groups.push((at, at, 1.0)),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(_, sum, count)| sum / count)
+        .collect()
+}
+
+/// The attack the last "under attack" notice told of: where it was, and
+/// how long the notice has been up.
+struct Alarm {
+    sites: Vec<Vec2>,
+    age: f32,
+}
+
 /// What the player has been told, and what the last snapshot looked like.
 #[derive(Resource, Default)]
 pub struct BattleNews {
@@ -248,6 +301,8 @@ pub struct BattleNews {
     ages: BTreeMap<PlayerId, String>,
     /// Seconds until another "under attack" notice may show.
     alarm_in: f32,
+    /// The attack the player is being told of, while its notice is up.
+    alarm: Option<Alarm>,
     /// The end of the match for the local player: won, lost, or (after
     /// losing and watching on) won by someone else.
     ending: Option<Ending>,
@@ -262,6 +317,16 @@ impl BattleNews {
     /// Whether the end-of-match screen is up.
     pub fn ending_shown(&self) -> bool {
         self.ending.is_some() && !self.dismissed
+    }
+
+    /// Where the player is under attack, for as long as the notice saying
+    /// so is up: the places in grid (x, z), the seconds they have been
+    /// shown (which wait while the game is paused, like the notice), and
+    /// how strongly to show them, 1 to 0 over the notice's last second.
+    pub fn alarm(&self) -> Option<(&[Vec2], f32, f32)> {
+        let alarm = self.alarm.as_ref()?;
+        let fade = (NOTICE_SECONDS - alarm.age).clamp(0.0, 1.0);
+        Some((&alarm.sites, alarm.age, fade))
     }
 
     fn tell(&mut self, text: impl Into<String>, colour: egui::Color32) {
@@ -300,6 +365,12 @@ pub fn watch_the_war(
         notice.left -= dt;
     }
     news.notices.retain(|notice| notice.left > 0.0);
+    if let Some(alarm) = &mut news.alarm {
+        alarm.age += dt;
+        if alarm.age >= NOTICE_SECONDS {
+            news.alarm = None;
+        }
+    }
 
     let Some(snapshot) = session.current.as_ref() else {
         return;
@@ -436,22 +507,14 @@ pub fn watch_the_war(
     }
     news.statuses = statuses;
 
-    // Under attack: a rival is fighting something of the player's.
+    // Under attack: a rival is fighting something of the player's. The
+    // minimap shows where.
     if news.alarm_in <= 0.0 {
-        let mine: BTreeSet<EntityId> = snapshot
-            .entities
-            .iter()
-            .filter(|e| e.owner == Some(me))
-            .map(|e| e.id)
-            .collect();
-        let attacked = snapshot.entities.iter().any(|e| {
-            e.owner != Some(me)
-                && e.combat
-                    .is_some_and(|c| c.in_range && mine.contains(&c.target))
-        });
-        if attacked {
+        let sites = attack_sites(snapshot, me);
+        if !sites.is_empty() {
             news.tell("You are under attack!", palette::DANGER);
             news.alarm_in = ALARM_EVERY;
+            news.alarm = Some(Alarm { sites, age: 0.0 });
         }
     }
 }
@@ -923,5 +986,198 @@ mod tests {
                 Tone::Good
             )]
         );
+    }
+
+    /// A soldier of `owner`'s at grid `at`, fighting `fight` if any: its
+    /// target, and whether that is within its reach.
+    fn soldier(
+        id: u64,
+        owner: PlayerId,
+        at: (f32, f32),
+        fight: Option<(u64, bool)>,
+    ) -> shared::EntitySnapshot {
+        shared::EntitySnapshot {
+            id: EntityId::new(id),
+            entity_type: EntityType::Unit(shared::UnitType::Infantry),
+            position: [at.0, 0.0, at.1],
+            owner: Some(owner),
+            health: None,
+            selected_by: Vec::new(),
+            citizen: None,
+            production_queue: None,
+            construction: None,
+            workplace: None,
+            fishing: None,
+            inside: None,
+            exploring: false,
+            combat: fight.map(|(target, in_range)| shared::CombatState {
+                target: EntityId::new(target),
+                strikes: 0,
+                in_range,
+            }),
+            assimilating: None,
+            trade: None,
+            facing: None,
+            vocation: None,
+        }
+    }
+
+    fn sites(entities: Vec<shared::EntitySnapshot>) -> Vec<Vec2> {
+        let mut snapshot = shared::WorldSnapshot::new(1);
+        snapshot.entities = entities;
+        attack_sites(&snapshot, ME)
+    }
+
+    #[test]
+    fn an_attack_is_where_a_rival_strikes_at_something_of_the_players() {
+        // Nobody fighting.
+        assert!(sites(vec![
+            soldier(1, ME, (10.0, 20.0), None),
+            soldier(2, RIVAL, (11.0, 20.0), None),
+        ])
+        .is_empty());
+        // A rival within reach of the player's soldier: there.
+        assert_eq!(
+            sites(vec![
+                soldier(1, ME, (10.0, 20.0), None),
+                soldier(2, RIVAL, (11.0, 20.0), Some((1, true))),
+            ]),
+            vec![Vec2::new(10.0, 20.0)]
+        );
+        // Still on its way: not yet.
+        assert!(sites(vec![
+            soldier(1, ME, (10.0, 20.0), None),
+            soldier(2, RIVAL, (60.0, 20.0), Some((1, false))),
+        ])
+        .is_empty());
+        // The player's own attack, and a fight between two rivals: neither.
+        assert!(sites(vec![
+            soldier(1, ME, (10.0, 20.0), Some((2, true))),
+            soldier(2, RIVAL, (11.0, 20.0), Some((3, true))),
+            soldier(3, THIRD, (12.0, 20.0), Some((2, true))),
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn one_fight_is_one_place_and_two_far_apart_are_two() {
+        // Three rivals on two of the player's soldiers standing together,
+        // and one more on a third at the far end of the map.
+        let places = sites(vec![
+            soldier(1, ME, (10.0, 20.0), None),
+            soldier(2, ME, (14.0, 22.0), None),
+            soldier(3, ME, (-120.0, 90.0), None),
+            soldier(4, ME, (0.0, 0.0), None),
+            soldier(11, RIVAL, (11.0, 20.0), Some((1, true))),
+            soldier(12, RIVAL, (11.0, 21.0), Some((1, true))),
+            soldier(13, THIRD, (15.0, 22.0), Some((2, true))),
+            soldier(14, RIVAL, (-121.0, 90.0), Some((3, true))),
+        ]);
+        // The middle of the two struck at (each counted once, however many
+        // strike at it), and the one far away. Nothing for the soldier
+        // nobody is after.
+        assert_eq!(places, vec![Vec2::new(12.0, 21.0), Vec2::new(-120.0, 90.0)]);
+        // Two fights just too far apart to be one.
+        let apart = SITE_APART + 1.0;
+        assert_eq!(
+            sites(vec![
+                soldier(1, ME, (0.0, 0.0), None),
+                soldier(2, ME, (apart, 0.0), None),
+                soldier(11, RIVAL, (1.0, 0.0), Some((1, true))),
+                soldier(12, RIVAL, (apart, 1.0), Some((2, true))),
+            ])
+            .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_alarm_says_where_and_goes_with_its_notice() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        use PlayerStatus::Playing;
+
+        // A quarter of a second a frame: the longest Bevy's clock lets one be.
+        const FRAMES_A_SECOND: u64 = 4;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<GameState>()
+            .init_resource::<crate::session::MatchRoster>()
+            .init_resource::<SelectionState>()
+            .init_resource::<BattleNews>()
+            .insert_non_send_resource(SimSession::default())
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                1000 / FRAMES_A_SECOND,
+            )))
+            .add_systems(Update, watch_the_war);
+        // One frame, with a new snapshot of these units.
+        let mut tick = 0;
+        let mut see = |app: &mut App, entities: Vec<shared::EntitySnapshot>| {
+            tick += 1;
+            let mut snapshot = world(tick, &[(ME, Playing), (RIVAL, Playing)]);
+            snapshot.entities = entities;
+            app.world_mut()
+                .non_send_resource_mut::<SimSession>()
+                .current = Some(snapshot);
+            app.update();
+        };
+        let alarm = |app: &App| {
+            let news = app.world().resource::<BattleNews>();
+            let notices = news.notices.len();
+            (news.alarm().map(|(sites, ..)| sites.to_vec()), notices)
+        };
+        let peace = || {
+            vec![
+                soldier(1, ME, (10.0, 20.0), None),
+                soldier(2, RIVAL, (60.0, 20.0), Some((1, false))),
+            ]
+        };
+        let war = |at: (f32, f32)| {
+            vec![
+                soldier(1, ME, at, None),
+                soldier(2, RIVAL, (at.0 + 1.0, at.1), Some((1, true))),
+            ]
+        };
+        let first = (Some(vec![Vec2::new(10.0, 20.0)]), 1);
+
+        see(&mut app, peace());
+        assert_eq!(alarm(&app), (None, 0));
+        // The rival arrives: the notice, and where.
+        see(&mut app, war((10.0, 20.0)));
+        assert_eq!(alarm(&app), first);
+        // The fight moves on, and the place stays where the notice was
+        // about: no second notice so soon.
+        see(&mut app, war((30.0, 20.0)));
+        assert_eq!(alarm(&app), first);
+        // A pause holds both, however long.
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::Paused);
+        for _ in 0..2 * NOTICE_SECONDS as u64 * FRAMES_A_SECOND {
+            see(&mut app, war((30.0, 20.0)));
+        }
+        assert_eq!(alarm(&app), first);
+        app.world_mut()
+            .resource_mut::<NextState<GameState>>()
+            .set(GameState::InGame);
+        // They go together once the notice's time is up.
+        for _ in 0..NOTICE_SECONDS as u64 * FRAMES_A_SECOND - 2 {
+            see(&mut app, war((30.0, 20.0)));
+            assert_eq!(alarm(&app), first);
+        }
+        see(&mut app, war((30.0, 20.0)));
+        see(&mut app, war((30.0, 20.0)));
+        assert_eq!(alarm(&app), (None, 0));
+        // Still fought when the next notice is due: the place it is at now.
+        let mut frames = 0;
+        while alarm(&app).0.is_none() {
+            frames += 1;
+            assert!(
+                frames <= ALARM_EVERY as u64 * FRAMES_A_SECOND,
+                "no second alarm"
+            );
+            see(&mut app, war((30.0, 20.0)));
+        }
+        assert_eq!(alarm(&app), (Some(vec![Vec2::new(30.0, 20.0)]), 1));
     }
 }
