@@ -507,6 +507,70 @@ fn every_seed_starts_on_land() {
 }
 
 #[test]
+fn a_unit_walks_on_past_a_worker_standing_on_a_turn_of_its_path() {
+    use crate::components::{CitizenTask, MoveTarget, Path};
+    let mut runtime = SimRuntime::init(20, 7);
+    let layout = runtime.bootstrap_skirmish();
+    let me = PlayerId::PLAYER_1;
+    let (sx, sz) = layout.start;
+    // A farmer at work on a farm west of the town, over open ground.
+    let farm_def = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    let farm = super::spawn_finished(&mut runtime, &farm_def, me, (sx - 8.0, sz));
+    let farmer = layout.citizens[0];
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        1,
+        me,
+        0,
+        GameCommand::Work {
+            entities: vec![farmer],
+            building: farm,
+        },
+    )]);
+    for _ in 0..400 {
+        runtime.step();
+    }
+    let at_work = runtime.sim_world_mut().get_bevy_entity(farmer).unwrap();
+    assert!(
+        runtime
+            .world_mut()
+            .get::<CitizenTask>(at_work)
+            .unwrap()
+            .arrived
+    );
+    let [wx, _, wz] = position_of(runtime.get_snapshot().unwrap(), farmer);
+
+    // A soldier sent past, whose path turns right where the farmer stands
+    // (as one planned round a building or a tree may).
+    let soldier = super::spawn_unit_at(&mut runtime, UnitType::Infantry, me, (wx - 3.0, wz));
+    let walking = runtime.sim_world_mut().get_bevy_entity(soldier).unwrap();
+    let target = (wx + 3.0, wz);
+    runtime
+        .world_mut()
+        .entity_mut(walking)
+        .insert(MoveTarget::new(target.0, target.1));
+    runtime.step();
+    runtime
+        .world_mut()
+        .get_mut::<Path>(walking)
+        .expect("a planned path")
+        .waypoints = vec![(wx, wz)];
+
+    // The farmer keeps its spot, so the soldier never stands on that turn;
+    // it goes round and on to where it was sent.
+    for _ in 0..400 {
+        runtime.step();
+    }
+    let snapshot = runtime.get_snapshot().unwrap();
+    let [x, _, z] = position_of(snapshot, soldier);
+    assert!(
+        shared::distance(x, z, target.0, target.1) < 0.2,
+        "the soldier stopped at ({x}, {z}), short of {target:?}"
+    );
+    let [fx, _, fz] = position_of(snapshot, farmer);
+    assert_eq!((fx, fz), (wx, wz), "the farmer was pushed off its spot");
+}
+
+#[test]
 fn units_sent_to_one_spot_stand_apart() {
     let mut runtime = SimRuntime::init(20, 7);
     let layout = runtime.bootstrap_skirmish();
