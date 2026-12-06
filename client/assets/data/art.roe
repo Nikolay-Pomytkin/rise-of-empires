@@ -158,6 +158,9 @@
         "temple": (path: "sprites/buildings/temple_{layer}.png", size: (651, 546), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((57, 19, 544, 543))),
         "temple_mediterranean": (path: "sprites/buildings/temple_mediterranean_{layer}.png", size: (657, 527), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((16, 17, 561, 525))),
         "temple_asian": (path: "sprites/buildings/temple_asian_{layer}.png", size: (592, 508), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((46, 27, 512, 505))),
+        "refinery": (path: "sprites/buildings/refinery_{layer}.png", size: (670, 524), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((67, 63, 535, 521))),
+        "refinery_mediterranean": (path: "sprites/buildings/refinery_mediterranean_{layer}.png", size: (670, 524), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((67, 63, 535, 521))),
+        "refinery_asian": (path: "sprites/buildings/refinery_asian_{layer}.png", size: (670, 524), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((67, 63, 535, 521))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -750,5 +753,8 @@
         "temple": "sprites/portraits/temple_{layer}.png",
         "temple_asian": "sprites/portraits/temple_asian_{layer}.png",
         "temple_mediterranean": "sprites/portraits/temple_mediterranean_{layer}.png",
+        "refinery": "sprites/portraits/refinery_{layer}.png",
+        "refinery_asian": "sprites/portraits/refinery_asian_{layer}.png",
+        "refinery_mediterranean": "sprites/portraits/refinery_mediterranean_{layer}.png",
     },
 )

@@ -2605,6 +2605,15 @@ impl<'a> Turn<'a> {
         false
     }
 
+    /// The town center whose lands (all it holds, beyond its city too)
+    /// contain grid position (x, z), if they are this player's.
+    fn holding_of(&self, x: f32, z: f32) -> Option<EntityId> {
+        self.rules
+            .territory
+            .claim_holding(self.player, x, z)
+            .map(|claim| EntityId(claim.id))
+    }
+
     /// The town center whose city contains grid position (x, z), if it is in
     /// one of this player's cities.
     fn city_of(&self, x: f32, z: f32) -> Option<EntityId> {
@@ -2631,7 +2640,14 @@ impl<'a> Turn<'a> {
             .building_defs
             .buildings
             .iter()
-            .filter(|def| def.boost.is_some())
+            // Only what its age allows (a refinery waits for the Industrial
+            // Age), for a resource someone works at (no oil wells, no
+            // refinery).
+            .filter(|def| {
+                def.boost
+                    .is_some_and(|boost| self.workforce(boost.resource) > 0)
+                    && self.age_allows(def)
+            })
             .collect();
         // The boosted resource there is least of in store; on a tie, the
         // first in the data file.
@@ -2658,14 +2674,23 @@ impl<'a> Turn<'a> {
                         .any(|b| b.building_type == def.building_type && here(b))
                 })
                 .filter_map(|def| {
-                    let resource = def.boost?.resource;
+                    let boost = def.boost?;
+                    let resource = boost.resource;
                     if which == Improve::WhatIsShort && short != Some(resource) {
                         return None;
                     }
+                    // What it would reach: the city, or all its lands.
+                    let reaches = |b: &BuildingView| {
+                        if boost.lands {
+                            self.holding_of(b.x, b.z) == Some(town.id)
+                        } else {
+                            here(b)
+                        }
+                    };
                     let workers: u32 = self
                         .own_buildings()
                         .filter(|b| {
-                            here(b)
+                            reaches(b)
                                 && self
                                     .def(b.building_type)
                                     .and_then(|def| def.work)

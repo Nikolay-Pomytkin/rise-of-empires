@@ -12,9 +12,10 @@ use shared::BuildingType;
 pub struct BuildIcons(pub HashMap<BuildingType, Handle<Image>>);
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
-/// building that has none yet (every building has one today).
+/// building that has none yet (the refinery: shown by its portrait).
 fn file_name(building: BuildingType) -> Option<&'static str> {
     Some(match building {
+        BuildingType::Refinery => return None,
         BuildingType::TownCenter => "town_center",
         BuildingType::Farm => "farm",
         BuildingType::LumberCamp => "lumber_camp",

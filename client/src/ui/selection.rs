@@ -789,6 +789,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Granary) => "Granary",
         EntityType::Building(shared::BuildingType::LumberMill) => "Lumber Mill",
         EntityType::Building(shared::BuildingType::Smelter) => "Smelter",
+        EntityType::Building(shared::BuildingType::Refinery) => "Refinery",
         EntityType::Building(shared::BuildingType::Dockyard) => "Dockyard",
         EntityType::Building(shared::BuildingType::University) => "University",
         EntityType::Building(shared::BuildingType::Stable) => "Stable",

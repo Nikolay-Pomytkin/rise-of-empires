@@ -381,6 +381,7 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::Castle => "castle.html",
         BuildingType::Market => "market.html",
         BuildingType::Temple => "temple.html",
+        BuildingType::Refinery => "refinery.html",
     }
 }
 
@@ -431,6 +432,7 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Castle => "castle",
         BuildingType::Market => "market",
         BuildingType::Temple => "temple",
+        BuildingType::Refinery => "refinery",
     }
 }
 
