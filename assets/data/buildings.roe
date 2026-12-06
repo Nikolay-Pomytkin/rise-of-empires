@@ -25,7 +25,9 @@
 // - researches: technologies (and, at a library, ages) are researched here;
 //   techs.roe says which where.
 // - boost: raises the output of every workplace of `resource` in the same
-//   city by `percent`, plus what the owner has researched (techs.roe).
+//   city by `percent`, plus what the owner has researched (techs.roe). With
+//   `lands: true`, everywhere on the city's lands (all its town center
+//   holds) instead: a refinery, since oil seeps lie beyond the city.
 // - armor: taken off every blow it suffers (see units.roe), down to 1.
 // - storage: how much of each resource the player can hold, added once the
 //   building is finished. Income past the total is lost.
@@ -224,6 +226,23 @@ BuildingDefs(
             researches: true,
             boost: Some((resource: Stone, percent: 25)),
             storage: (stone: 300),
+        ),
+        (
+            building_type: Refinery,
+            category: Civilian,
+            name: "Refinery",
+            description: "From the Industrial Age. Oil wells anywhere on this city's lands pump 25% more oil, and it stores 300 more. Researches oil upgrades. One per city",
+            cost: (wood: 250, stone: 150, gold: 50),
+            build_ticks: 450,
+            hp: 1400,
+            footprint: 3,
+            sight: 6.0,
+            city_only: true,
+            per_city: Some(1),
+            researches: true,
+            boost: Some((resource: Oil, percent: 25, lands: true)),
+            storage: (oil: 300),
+            required_age: Some("industrial_age"),
         ),
         (
             building_type: Market,

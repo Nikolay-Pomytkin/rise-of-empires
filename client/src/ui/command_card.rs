@@ -55,7 +55,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 24] = [
+const BUILD_MENU: [BuildingType; 25] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -63,6 +63,7 @@ const BUILD_MENU: [BuildingType; 24] = [
     BuildingType::Granary,
     BuildingType::LumberMill,
     BuildingType::Smelter,
+    BuildingType::Refinery,
     BuildingType::Market,
     BuildingType::Temple,
     BuildingType::Library,
@@ -988,8 +989,13 @@ fn choose_card(
                     Some(owner) => info.modifiers(owner, snapshot),
                     None => sim::Modifiers::from_techs(researched, info.tech_tree()),
                 };
+                let area = if boost.lands {
+                    "anywhere on this city's lands"
+                } else {
+                    "in this city"
+                };
                 vec![format!(
-                    "{} in this city produce {}% more. Upgrades researched here count for every {} you have.",
+                    "{} {area} produce {}% more. Upgrades researched here count for every {} you have.",
                     workplaces_word(boost.resource),
                     boost.percent + mods.boost_bonus(boost.resource),
                     building.noun(),

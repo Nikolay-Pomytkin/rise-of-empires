@@ -97,3 +97,52 @@ fn an_oil_well_waits_for_the_industrial_age_and_pumps_oil_into_storage() {
     assert!(state.storage.oil >= 300 + def.storage.oil);
     assert!(state.resources.oil <= state.storage.oil);
 }
+
+#[test]
+fn a_refinery_boosts_the_wells_on_its_citys_lands_beyond_the_city() {
+    use super::economy::{finish_at_nearest_site, researched};
+    let (mut runtime, layout) = rich_runtime(12345);
+    let start = layout.start;
+    // The seeps by the start lie past the city's edge, on its lands.
+    let seeps: Vec<(f32, f32)> = runtime
+        .nodes()
+        .iter()
+        .filter(|node| node.resource == ResourceType::Oil)
+        .map(|node| (node.position[0], node.position[2]))
+        .filter(|&(x, z)| runtime.territory().claim_holding(ME, x, z).is_some())
+        .collect();
+    assert!(!seeps.is_empty());
+    for &(x, z) in &seeps {
+        assert!(
+            runtime.territory().city_at(ME, x, z).is_none(),
+            "a seep at {:?} in the city ({start:?})",
+            (x, z)
+        );
+    }
+    let well = runtime.building_def(BuildingType::OilWell).unwrap().clone();
+    for &site in &seeps {
+        spawn_finished(&mut runtime, &well, ME, site);
+    }
+    runtime.capture_snapshot();
+    let boost_at = |runtime: &SimRuntime, (x, z): (f32, f32)| {
+        snapshot(runtime)
+            .entities
+            .iter()
+            .find(|e| e.position[0] == x && e.position[2] == z && e.workplace.is_some())
+            .and_then(|e| e.workplace.as_ref())
+            .map(|w| w.city_boost)
+            .expect("a well there")
+    };
+    step(&mut runtime, 1);
+    assert_eq!(boost_at(&runtime, seeps[0]), 0);
+
+    finish_at_nearest_site(&mut runtime, &layout, BuildingType::Refinery);
+    step(&mut runtime, 1);
+    for &site in &seeps {
+        assert_eq!(boost_at(&runtime, site), 25);
+    }
+    // Thermal Cracking: 25% more.
+    researched(&mut runtime, "refinery_1");
+    step(&mut runtime, 2);
+    assert_eq!(boost_at(&runtime, seeps[0]), 50);
+}

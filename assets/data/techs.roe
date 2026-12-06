@@ -773,6 +773,34 @@ TechTree(
             researched_at: Smelter,
             line: Some("smelter"),
         ),
+        (
+            id: "refinery_1",
+            name: "Thermal Cracking",
+            description: "Oil wells on the lands of a city with a refinery pump 50% more (was 25%). Every refinery you have gets it",
+            cost: (food: 400, wood: 400, gold: 100, knowledge: 100),
+            research_time_ticks: 600,
+            effects: [
+                BoostBonus(resource: Oil, percent: 25),
+            ],
+            requires: [],
+            required_age: Some("industrial_age"),
+            researched_at: Refinery,
+            line: Some("refinery"),
+        ),
+        (
+            id: "refinery_2",
+            name: "Catalytic Cracking",
+            description: "Oil wells on the lands of a city with a refinery pump 100% more (was 50%). Every refinery you have gets it",
+            cost: (food: 600, wood: 600, gold: 200, knowledge: 200),
+            research_time_ticks: 750,
+            effects: [
+                BoostBonus(resource: Oil, percent: 50),
+            ],
+            requires: ["refinery_1"],
+            required_age: Some("modern_age"),
+            researched_at: Refinery,
+            line: Some("refinery"),
+        ),
         // Unit upgrades, at the building that trains each line: one an era,
         // each promoting every one of the line its researcher has.
         (
