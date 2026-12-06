@@ -60,6 +60,12 @@ pub const TIPS: &[Tip] = &[
                arrive: the farther apart the cities, the more they bring in.",
     },
     Tip {
+        title: "The market",
+        text: "A market buys and sells food, wood, stone and oil for gold, at prices every \
+               player shares. Each lot bought makes that resource dearer for everyone, each \
+               lot sold cheaper, so sell what others want and buy what they don't.",
+    },
+    Tip {
         title: "Roads",
         text: "Roads lay themselves around your buildings and on to your town centers, and \
                units walk faster on them. A caravan's first trip between two cities lays a \

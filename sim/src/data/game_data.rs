@@ -33,6 +33,22 @@ impl Default for GameData {
 }
 
 impl GameData {
+    /// Whether a player in `age` may buy and sell `resource` at a market:
+    /// one the market trades ([`shared::traded`]), and oil only from the
+    /// age that allows oil wells.
+    pub fn market_trades(&self, age: &shared::AgeId, resource: shared::ResourceType) -> bool {
+        if !shared::traded(resource) {
+            return false;
+        }
+        if resource != shared::ResourceType::Oil {
+            return true;
+        }
+        self.building_defs
+            .for_type(shared::BuildingType::OilWell)
+            .and_then(|def| def.required_age.as_deref())
+            .is_none_or(|needed| self.tech_tree.age_reached(&age.0, needed))
+    }
+
     /// Load and validate game data from RON strings
     pub fn load(tech_ron: &str, units_ron: &str, buildings_ron: &str) -> Result<Self, String> {
         let tech_tree = TechTree::from_ron(tech_ron).map_err(|err| format!("techs: {err}"))?;

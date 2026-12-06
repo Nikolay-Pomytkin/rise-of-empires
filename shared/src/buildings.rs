@@ -88,6 +88,10 @@ pub struct BuildingDef {
     /// gold at each end (see [`crate::trade`]).
     #[serde(default)]
     pub trade_post: bool,
+    /// Resources are bought and sold for gold here (a market), at prices
+    /// every player shares (see [`crate::market`]).
+    #[serde(default)]
+    pub exchange: bool,
     /// While it stands finished, its city's town center shoots with this (a
     /// temple), its range raised by its owner's religion research
     /// ([`Effect::CityDefenceBonus`]), which also pushes its border further.

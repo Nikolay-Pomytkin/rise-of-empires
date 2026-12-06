@@ -76,6 +76,9 @@
 //   walks between two of its owner's finished trade posts in different
 //   cities and is paid in gold at each end, more the farther apart they
 //   are (shared/src/trade.rs).
+// - exchange: food, wood, stone and oil are bought and sold for gold here,
+//   a lot at a time, at prices every player shares and every trade moves
+//   (shared/src/market.rs).
 // - arms_city: while it stands finished, its city's town center shoots as
 //   `attack` describes (a temple's; `per_soldier` counts for nothing, as a
 //   town center holds no garrison). Religion research (CityDefenceBonus in
@@ -254,7 +257,7 @@ BuildingDefs(
             building_type: Market,
             category: Civilian,
             name: "Market",
-            description: "From the Classical Age, one per city. Trains caravans, who carry goods between your cities for gold, more the farther apart they are. Stores 300 more gold",
+            description: "From the Classical Age, one per city. Buys and sells food, wood, stone and oil for gold, at prices that rise as everyone buys and fall as everyone sells. Trains caravans, who carry goods between your cities for gold, more the farther apart they are. Stores 300 more gold",
             cost: (wood: 200, stone: 100),
             build_ticks: 450,
             hp: 1200,
@@ -266,6 +269,7 @@ BuildingDefs(
             storage: (gold: 300),
             required_age: Some("classical_age"),
             trade_post: true,
+            exchange: true,
         ),
         (
             building_type: Temple,

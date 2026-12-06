@@ -189,6 +189,7 @@ fn test_snapshot_hash_consistency() {
             ruler: None,
         }],
         sim_digest: 0,
+        market: MarketPrices::default(),
     };
 
     let snapshot2 = snapshot1.clone();
@@ -225,6 +226,7 @@ fn test_snapshot_hash_different() {
             ruler: None,
         }],
         sim_digest: 0,
+        market: MarketPrices::default(),
     };
 
     let mut snapshot2 = snapshot1.clone();
@@ -360,6 +362,7 @@ fn full_snapshot() -> WorldSnapshot {
             ruler: None,
         }],
         sim_digest: 0,
+        market: MarketPrices::default(),
     }
 }
 
@@ -476,4 +479,4 @@ fn hash_value_is_pinned() {
     assert_eq!(WorldSnapshot::new(0).compute_hash(), EMPTY_SNAPSHOT_HASH);
 }
 
-const EMPTY_SNAPSHOT_HASH: u64 = 901300984310592933;
+const EMPTY_SNAPSHOT_HASH: u64 = 2061018944878692235;
