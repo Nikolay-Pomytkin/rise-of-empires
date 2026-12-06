@@ -204,6 +204,9 @@ pub struct SimWorld {
     pub entity_map: HashMap<EntityId, Entity>,
     /// Reverse mapping
     pub reverse_entity_map: HashMap<Entity, EntityId>,
+    /// The market's prices, the same for every player
+    /// ([`GameCommand::Exchange`](shared::GameCommand::Exchange)).
+    pub market: shared::MarketPrices,
 }
 
 impl SimWorld {

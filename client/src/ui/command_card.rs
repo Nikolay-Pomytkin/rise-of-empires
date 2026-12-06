@@ -130,6 +130,9 @@ enum Card {
         /// Its units' upgrades are researched here (a barracks): shown under
         /// the tiles, as a research table.
         upgrades: Option<BuildingType>,
+        /// Resources are bought and sold here (a market): shown beside the
+        /// tiles, as a table of prices.
+        exchange: bool,
     },
     Research {
         building: EntityId,
@@ -486,15 +489,24 @@ pub fn ui_command_card(
                 units,
                 note,
                 upgrades,
+                exchange,
             } => {
-                // With upgrades, the units on the left and their upgrades on
-                // the right: stacked, the upgrades fall off the bottom.
-                let (train_width, upgrades_width) = match upgrades {
-                    Some(_) => {
-                        let left = (units.len() as f32 * ICON_MAX).min(width * TRAIN_SHARE);
+                // With upgrades or an exchange, the units on the left and
+                // the table on the right: stacked, it falls off the bottom.
+                let (train_width, upgrades_width) = match upgrades.is_some() || *exchange {
+                    true => {
+                        // Room for a line of note under a market's one unit.
+                        let least = if *exchange {
+                            width * EXCHANGE_NOTE_SHARE
+                        } else {
+                            0.0
+                        };
+                        let left = (units.len() as f32 * ICON_MAX)
+                            .max(least)
+                            .min(width * TRAIN_SHARE);
                         (left, width - left - SIDE_GAP)
                     }
-                    None => (width, 0.0),
+                    false => (width, 0.0),
                 };
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
@@ -675,6 +687,21 @@ pub fn ui_command_card(
                                     building: *building,
                                     tech_id: TechId::new(id),
                                 });
+                            }
+                        });
+                    }
+                    if *exchange {
+                        ui.add_space(SIDE_GAP);
+                        ui.vertical(|ui| {
+                            ui.set_width(upgrades_width);
+                            heading(
+                                ui,
+                                &format!("Exchange · gold per {}", shared::LOT),
+                                upgrades_width,
+                            );
+                            let rows = exchange_rows(&session, &snapshot.market, &player);
+                            if let Some(id) = research_grid(ui, &rows, upgrades_width) {
+                                order = exchange_order(*building, &id);
                             }
                         });
                     }
@@ -1015,6 +1042,7 @@ fn choose_card(
             _ if building == BuildingType::Dockyard => {
                 "Right click the water to set a rally point.".to_owned()
             }
+            _ if def.exchange => "Every player trades at the same prices.".to_owned(),
             _ if def.trains.iter().any(|&unit| trades(session, unit)) => {
                 "A caravan sets out at once for your farthest city. Select caravans and right \
                  click your market or town center in another city to trade with it: they are \
@@ -1030,6 +1058,7 @@ fn choose_card(
             // A building that trains and researches (a barracks) researches
             // its units' upgrades.
             upgrades: def.researches.then_some(building),
+            exchange: def.exchange,
         };
     }
     if def.researches {
@@ -1388,6 +1417,114 @@ struct ResearchRow {
     first_level: Option<usize>,
 }
 
+/// The market's table: a row for each resource the player may trade, with
+/// what a lot costs to buy and pays when sold, at the prices everyone shares,
+/// in the cells' titles (a short cell has room for nothing else).
+/// A cell's id is the deal and the resource ([`exchange_order`]).
+fn exchange_rows(
+    session: &SimSession,
+    market: &shared::MarketPrices,
+    player: &PlayerSnapshot,
+) -> Vec<ResearchRow> {
+    let Some(info) = session.info.as_ref() else {
+        return Vec::new();
+    };
+    let lot = shared::LOT;
+    let gold = shared::ResourceType::Gold;
+    shared::TRADED
+        .into_iter()
+        .filter(|&resource| info.market_trades(&player.current_age, resource))
+        .filter_map(|resource| {
+            let word = resource_word(resource);
+            let buy = market.gold_for(resource, shared::Deal::Buy)?;
+            let sell = market.gold_for(resource, shared::Deal::Sell)?;
+            let have = player.resources.get(resource);
+            let room = player.storage.get(resource).saturating_sub(have);
+            let gold_room = player
+                .storage
+                .get(gold)
+                .saturating_sub(player.resources.get(gold));
+            let mut cost = ResourceBundle::ZERO;
+            cost.set(gold, buy);
+            let short = cost::shortfall(&cost, &player.resources);
+            let buy_blocker = if room < lot {
+                Some(format!("No room for {lot} more {word}"))
+            } else if short != ResourceBundle::ZERO {
+                Some(format!("Needs {} more gold", short.gold))
+            } else {
+                None
+            };
+            let sell_blocker = if have < lot {
+                Some(format!("Needs {lot} {word}"))
+            } else if gold_room < sell {
+                Some("No room for the gold".to_owned())
+            } else {
+                None
+            };
+            let buy_tile = Tile {
+                title: format!("Buy {buy}"),
+                tooltip: format!(
+                    "Buy {lot} {word} for {buy} gold. Each lot anyone buys makes {word} dearer."
+                ),
+                enabled: buy_blocker.is_none(),
+                subtitle: buy_blocker.clone().unwrap_or_default(),
+                blocker: buy_blocker,
+                ..Default::default()
+            };
+            let sell_tile = Tile {
+                title: format!("Sell {sell}"),
+                subtitle: sell_blocker.clone().unwrap_or_default(),
+                tooltip: format!(
+                    "Sell {lot} {word} for {sell} gold. Each lot anyone sells makes {word} \
+                     cheaper."
+                ),
+                enabled: sell_blocker.is_none(),
+                blocker: sell_blocker,
+                ..Default::default()
+            };
+            let trend = match market.change_percent(resource).unwrap_or(0) {
+                0 => String::new(),
+                up if up > 0 => format!(" +{up}%"),
+                down => format!(" {down}%"),
+            };
+            Some(ResearchRow {
+                label: format!("{}{trend}", capitalised(word)),
+                cells: vec![
+                    (format!("buy:{word}"), buy_tile),
+                    (format!("sell:{word}"), sell_tile),
+                ],
+                first_level: None,
+            })
+        })
+        .collect()
+}
+
+/// The trade a cell of [`exchange_rows`] stands for.
+fn exchange_order(market: EntityId, id: &str) -> Option<GameCommand> {
+    let (deal, word) = id.split_once(':')?;
+    let deal = match deal {
+        "buy" => shared::Deal::Buy,
+        "sell" => shared::Deal::Sell,
+        _ => return None,
+    };
+    let resource = shared::TRADED
+        .into_iter()
+        .find(|&resource| resource_word(resource) == word)?;
+    Some(GameCommand::Exchange {
+        market,
+        resource,
+        deal,
+    })
+}
+
+fn capitalised(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// The heading for a research line.
 fn line_label(line: &str) -> String {
     match line {
@@ -1669,6 +1806,10 @@ const TOOLTIP_PICTURE: f32 = 96.0;
 /// The most columns a research table shows names in; a wider one numbers
 /// its ladders' cells.
 const COLUMNS_WITH_NAMES: usize = 4;
+
+/// The least share of the card a market's training column takes, so its
+/// note reads beside the exchange.
+const EXCHANGE_NOTE_SHARE: f32 = 0.3;
 
 /// The most of the card a trainer's units take beside their upgrades.
 const TRAIN_SHARE: f32 = 0.5;
@@ -2496,6 +2637,29 @@ mod tests {
             explore_toggle(&scouts, true),
             GameCommand::Stop { entities } if entities == scouts
         ));
+    }
+
+    #[test]
+    fn each_exchange_cell_orders_its_trade() {
+        let market = EntityId::new(7);
+        for resource in shared::TRADED {
+            for (deal, word) in [(shared::Deal::Buy, "buy"), (shared::Deal::Sell, "sell")] {
+                let id = format!("{word}:{}", resource_word(resource));
+                assert_eq!(
+                    format!("{:?}", exchange_order(market, &id)),
+                    format!(
+                        "{:?}",
+                        Some(GameCommand::Exchange {
+                            market,
+                            resource,
+                            deal
+                        })
+                    )
+                );
+            }
+        }
+        assert!(exchange_order(market, "buy:gold").is_none());
+        assert!(exchange_order(market, "steal:wood").is_none());
     }
 
     #[test]

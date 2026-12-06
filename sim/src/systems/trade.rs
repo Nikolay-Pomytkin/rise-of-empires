@@ -437,3 +437,16 @@ mod tests {
         assert!(farthest_other(&alone, &market, anywhere).is_none());
     }
 }
+
+/// The market's prices creep back toward where they started, a gold every
+/// [`shared::SETTLE_SECONDS`] each.
+pub fn market_system(
+    tick: Res<crate::tick::TickScheduler>,
+    config: Res<crate::tick::TickConfig>,
+    mut sim_world: ResMut<SimWorld>,
+) {
+    let every = u64::from(shared::SETTLE_SECONDS * config.tick_rate.max(1));
+    if tick.tick() > 0 && tick.tick() % every == 0 {
+        sim_world.market.settle();
+    }
+}

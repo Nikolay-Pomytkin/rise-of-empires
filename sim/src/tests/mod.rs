@@ -9,6 +9,7 @@ mod economy;
 mod empires;
 mod formation;
 mod idle;
+mod market;
 mod naval;
 mod oil;
 mod roads;

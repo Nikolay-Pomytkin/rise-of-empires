@@ -929,6 +929,30 @@ pub fn process_commands(
                 }
             }
 
+            GameCommand::Exchange {
+                market,
+                resource,
+                deal,
+            } => {
+                // At one of the player's own finished markets, settled in.
+                let at_market = sim_world
+                    .get_bevy_entity(market)
+                    .and_then(|entity| buildings.get(entity).ok())
+                    .is_some_and(|(_, owner, building, _, _, site, .., (_, assimilating))| {
+                        owner.player_id == player
+                            && site.is_none()
+                            && !assimilating
+                            && game_data
+                                .building_defs
+                                .for_type(building.building_type)
+                                .is_some_and(|def| def.exchange)
+                    });
+                if !at_market {
+                    continue;
+                }
+                exchange(&mut sim_world, &game_data, player, resource, deal);
+            }
+
             GameCommand::ReachAge { age } => {
                 if !cheats.0 {
                     bevy_log::warn!(
@@ -1240,4 +1264,44 @@ mod tests {
             Some((WORLD_HALF_EXTENT, -WORLD_HALF_EXTENT))
         );
     }
+}
+
+/// A trade at the market ([`GameCommand::Exchange`]): a lot of `resource`
+/// bought or sold for gold, moving its price for everyone. Refused, changing
+/// nothing, if the player can't pay or has no room for what they get.
+pub(crate) fn exchange(
+    sim_world: &mut SimWorld,
+    game_data: &GameData,
+    player: PlayerId,
+    resource: shared::ResourceType,
+    deal: shared::Deal,
+) -> bool {
+    let market = sim_world.market;
+    let Some(state) = sim_world.get_player_mut(player) else {
+        return false;
+    };
+    if !game_data.market_trades(&state.current_age, resource) {
+        return false;
+    }
+    let Some(gold) = market.gold_for(resource, deal) else {
+        return false;
+    };
+    let mut goods = shared::ResourceBundle::ZERO;
+    goods.set(resource, shared::LOT);
+    let mut money = shared::ResourceBundle::ZERO;
+    money.set(shared::ResourceType::Gold, gold);
+    let (pay, get) = match deal {
+        shared::Deal::Buy => (money, goods),
+        shared::Deal::Sell => (goods, money),
+    };
+    // All of it must fit: nothing is bought only to be thrown away.
+    let room = shared::ResourceType::ALL
+        .iter()
+        .all(|&r| get.get(r) == 0 || state.resources.get(r) + get.get(r) <= state.storage.get(r));
+    if !room || !state.spend(&pay) {
+        return false;
+    }
+    state.add_resources(&get);
+    sim_world.market.trade(resource, deal);
+    true
 }

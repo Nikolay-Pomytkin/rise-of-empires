@@ -131,8 +131,14 @@ impl bevy_app::Plugin for SimPlugin {
                         .chain(),
                     systems::construction_system,
                     // What workers bring in, then caravans paid on arrival
-                    // (trade adds to the income work just counted).
-                    (systems::work_system, systems::trade_system).chain(),
+                    // (trade adds to the income work just counted), and the
+                    // market's prices settle back a little.
+                    (
+                        systems::work_system,
+                        systems::trade_system,
+                        systems::market_system,
+                    )
+                        .chain(),
                     // Training and research, then every unit at its
                     // owner's tier and every town center at its owner's
                     // religion.

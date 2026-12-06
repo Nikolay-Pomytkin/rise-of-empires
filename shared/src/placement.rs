@@ -798,6 +798,7 @@ mod tests {
             garrison: None,
             border_push: 0,
             trade_post: false,
+            exchange: false,
             arms_city: None,
         }
     }

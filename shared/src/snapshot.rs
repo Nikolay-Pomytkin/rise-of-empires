@@ -287,6 +287,9 @@ pub struct WorldSnapshot {
     /// state fails a checkpoint on the tick it happens.
     #[serde(default)]
     pub sim_digest: u64,
+    /// The market's prices, the same for every player.
+    #[serde(default)]
+    pub market: crate::market::MarketPrices,
 }
 
 impl WorldSnapshot {
@@ -296,6 +299,7 @@ impl WorldSnapshot {
             entities: Vec::new(),
             players: Vec::new(),
             sim_digest: 0,
+            market: crate::market::MarketPrices::default(),
         }
     }
 
@@ -307,6 +311,7 @@ impl WorldSnapshot {
         let mut h = StateHasher::new();
 
         h.u64(self.tick);
+        self.market.hash_into(&mut h);
 
         h.len(self.entities.len());
         for entity in &self.entities {

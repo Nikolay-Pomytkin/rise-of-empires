@@ -400,6 +400,7 @@ pub fn generate_snapshot(
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
+    snapshot.market = sim_world.market;
     snapshot.entities.reserve(entities.iter().len());
 
     // Citizens assigned to each workplace, working or on their way.

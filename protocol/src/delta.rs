@@ -10,8 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 use shared::{
-    CitizenState, EntityId, EntitySnapshot, PlayerSnapshot, ProductionQueueState, RallyPoint,
-    WorldSnapshot,
+    CitizenState, EntityId, EntitySnapshot, MarketPrices, PlayerSnapshot, ProductionQueueState,
+    RallyPoint, WorldSnapshot,
 };
 
 /// The difference between a snapshot and the one before it.
@@ -25,6 +25,8 @@ pub struct SnapshotDelta {
     pub removed: Vec<EntityId>,
     /// Every player's state, if any of it changed.
     pub players: Option<Vec<PlayerSnapshot>>,
+    /// The market's prices, if any moved.
+    pub market: Option<MarketPrices>,
     pub sim_digest: u64,
     /// `WorldSnapshot::compute_hash` of the snapshot this delta produces,
     /// on the ticks the sender chooses to include it. A receiver whose own
@@ -57,6 +59,7 @@ pub fn diff(prev: &WorldSnapshot, next: &WorldSnapshot) -> SnapshotDelta {
         changed,
         removed,
         players: (prev.players != next.players).then(|| next.players.clone()),
+        market: (prev.market != next.market).then_some(next.market),
         sim_digest: next.sim_digest,
         hash: None,
     }
@@ -87,6 +90,9 @@ pub fn apply(snapshot: &mut WorldSnapshot, delta: SnapshotDelta) {
 
     if let Some(players) = delta.players {
         snapshot.players = players;
+    }
+    if let Some(market) = delta.market {
+        snapshot.market = market;
     }
     snapshot.tick = delta.tick;
     snapshot.sim_digest = delta.sim_digest;
