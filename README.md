@@ -8,7 +8,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Snapshot rendering**: the client interpolates visuals from sim snapshots and does not own game state
 - **Economy**: food, wood, stone, gold and knowledge; citizens, fishing boats and scholars; production queues and research
 - **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals, every city, or most of the land
-- **Wonders**: seven huge, one-of-a-kind buildings, each with a bonus of its own, for the empires to race for
+- **Wonders**: seventeen huge, one-of-a-kind buildings, two or more for every age after the first, each with a bonus of its own, for the empires to race for
 - **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
@@ -158,9 +158,9 @@ Eight ages, as in Rise of Nations: Ancient (where everyone starts), Classical, M
 
 ### Wonders
 
-Seven wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders** in the build menu. Any empire may build any of them, but there is only one of each in the whole world.
+Seventeen wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders** in the build menu. Any empire may build any of them, but there is only one of each in the whole world.
 
-- **Building one:** lay it inside a city once you have reached its age. It costs a great deal and takes long: at most 10 builders count at once (2½ minutes with a full crew for a Classical wonder, 4 for a Medieval one). You may have one foundation of each wonder at a time. A price bigger than you can store says so on its button: research Commerce or found another city first.
+- **Building one:** lay it inside a city once you have reached its age. It costs a great deal and takes long: at most 10 builders count at once (with a full crew, 2½ minutes for a Classical wonder, 4 for a Medieval one, and a minute more for each age after: 9 for an Information Age one). You may have one foundation of each wonder at a time. A price bigger than you can store says so on its button: research Commerce or found another city first.
 - **The race:** everyone is told when a wonder is begun and when it is finished. If two empires build the same one, the first to finish keeps it; everyone else's foundation of it is lost, with nothing paid back. Once it stands, nobody else may lay it.
 - **Seen by all:** a finished wonder shows through the fog of war to everyone, with the land right round it.
 - **Safe:** a finished wonder can't be attacked. It changes hands only with its city, and its bonus goes to the new owner once the city has assimilated. A foundation can be attacked like any building.
@@ -174,6 +174,16 @@ Seven wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders** in
 | Terracotta Army | Medieval | 600 food, 800 wood, 800 stone, 300 gold | A free infantryman every 30 seconds while there is room under the population cap; units train 25% faster |
 | Great Wall | Medieval | 400 food, 500 wood, 1000 stone, 200 gold | Borders reach 5 tiles further; enemies on your land lose 3 HP a second instead of 1 |
 | Hagia Sophia | Medieval | 600 food, 700 wood, 900 stone, 200 gold | 2 more cities allowed; buildings go up 30% faster |
+| Taj Mahal | Gunpowder | 800 food, 700 wood, 1200 stone, 600 gold | +60 gold a minute; +300 storage of each resource |
+| Grand Bazaar | Gunpowder | 700 food, 1100 wood, 900 stone, 500 gold | Caravans are paid 50% more for every trip |
+| Royal Observatory | Enlightenment | 900 food, 1100 wood, 1300 stone, 600 gold, 700 knowledge | +40 knowledge a minute; scholars bring in 25% more |
+| Versailles | Enlightenment | 1200 food, 1000 wood, 1300 stone, 900 gold | Wounded units inside your borders heal 2 more HP a second, unless fighting |
+| Eiffel Tower | Industrial | 1000 food, 1200 wood, 1600 stone, 1200 gold, 600 knowledge | Oil wells bring in 30% more; borders reach 3 tiles further |
+| Statue of Liberty | Industrial | 1500 food, 1000 wood, 1700 stone, 1400 gold | Your units take no attrition on anyone else's land |
+| Hoover Dam | Modern | 1500 food, 1500 wood, 2200 stone, 1500 gold, 600 oil | Workers, scholars and fishing boats bring in 15% more |
+| Kremlin | Modern | 1800 food, 1400 wood, 2000 stone, 1500 gold, 800 oil | Enemies on your land lose 4 more HP a second; +600 storage of each resource |
+| Large Hadron Collider | Information | 1400 food, 1400 wood, 2000 stone, 1800 gold, 2000 knowledge, 800 oil | Research costs 30% less and takes 30% less time; +80 knowledge a minute |
+| Cosmodrome | Information | 1600 food, 1400 wood, 2000 stone, 2000 gold, 1000 knowledge, 1200 oil | You see the whole map, and it stays explored if you lose it |
 
 The empires panel lists the wonders each empire holds when you hover its row.
 
@@ -194,7 +204,7 @@ The empires panel lists the wonders each empire holds when you hover its row.
 
   A player who is out loses the rest of their cities to whoever took the last one, and everything else of theirs is removed. The last empire standing wins. The match carries on afterwards, to watch or to play on.
 
-Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. A finished wonder, anyone's, is always in sight, with the land right round it. The fog's edges fade over a few tiles, following the circles of sight and your borders. Scouts are the quick way to uncover it. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
+Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen is black. A finished wonder, anyone's, is always in sight, with the land right round it, and whoever holds the Cosmodrome sees the whole map. The fog's edges fade over a few tiles, following the circles of sight and your borders. Scouts are the quick way to uncover it. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
 - **Mouse wheel**: zoom
 - **Left click**: select a unit or building. A rival's can be selected too, to look at
 - **Drag**: box select

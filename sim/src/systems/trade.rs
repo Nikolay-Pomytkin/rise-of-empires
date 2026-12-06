@@ -2,7 +2,7 @@
 //!
 //! A caravan ([`Trader`]) walks between two of its owner's finished trade
 //! posts (`trade_post` in buildings.roe: a market or a town center; a
-//! captured one once it has assimilated) that stand in different cities, and is paid [`shared::gold_per_trip`] at each,
+//! captured one once it has assimilated) that stand in different cities, and is paid [`shared::paid_per_trip`] at each,
 //! through `PlayerState::gather`, so storage caps it. [`trade_system`] runs
 //! right after `work_system`, every caravan in id order:
 //!
@@ -32,12 +32,12 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
 use shared::{
-    gold_per_minute, gold_per_trip, route_tiles, BuildingType, Domain, EntityId, LandRegions,
+    gold_per_minute, paid_per_trip, route_tiles, BuildingType, Domain, EntityId, LandRegions,
     PlayerId, ResourceBundle, Territory, TRADE_REACH,
 };
 
 use crate::components::*;
-use crate::data::GameData;
+use crate::data::{GameData, PlayerModifiers};
 use crate::systems::{build_spot, TerritoryMap};
 use crate::world::SimWorld;
 use crate::WorldMap;
@@ -168,6 +168,7 @@ pub fn trade_system(
     game_data: Res<GameData>,
     territory: Res<TerritoryMap>,
     map: Res<WorldMap>,
+    modifiers: Res<PlayerModifiers>,
     // A captured post trades once it has settled in, as it trains and
     // researches only then.
     buildings: Query<
@@ -324,7 +325,7 @@ pub fn trade_system(
             let trip =
                 trader.paid_at != Some(destination.id) && paid_city != Some(destination.city);
             if trip {
-                paid.gold = gold_per_trip(trader.route_tiles);
+                paid.gold = paid_per_trip(trader.route_tiles, modifiers.get(player).trade_bonus);
             }
             trader.paid_at = Some(destination.id);
             if let Some(state) = sim_world.get_player_mut(player) {
@@ -348,7 +349,9 @@ pub fn trade_system(
         }
 
         let speed_centi = (unit.move_speed * 100.0).round().max(0.0) as u32;
-        *income.entry(player.0).or_default() += gold_per_minute(trader.route_tiles, speed_centi);
+        let bonus = modifiers.get(player).trade_bonus;
+        *income.entry(player.0).or_default() +=
+            gold_per_minute(trader.route_tiles, speed_centi, bonus);
     }
 
     for (player, gold) in income {
