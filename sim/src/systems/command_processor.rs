@@ -250,7 +250,12 @@ pub fn process_commands(
                                 .unwrap_or_default(),
                         })
                         .collect();
-                    let spots = shared::formation::layout((x, z), toward, &members);
+                    // Kept inside the world; one on water or a building is
+                    // moved to the nearest clear ground by pathfinding (and
+                    // its `Facing` with it).
+                    let spots = shared::formation::layout((x, z), toward, &members)
+                        .into_iter()
+                        .map(|(sx, sz)| sanitize_target(sx, sz).unwrap_or((x, z)));
                     for ((entity, ..), spot) in ashore.iter().zip(spots) {
                         spot_of.insert(*entity, spot);
                         commands.entity(*entity).insert(Facing { spot, toward });

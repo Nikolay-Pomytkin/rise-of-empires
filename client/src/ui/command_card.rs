@@ -275,6 +275,7 @@ pub fn ui_command_card(
     roster: Res<crate::session::MatchRoster>,
     build_icons: Res<super::BuildIcons>,
     unit_pictures: Res<super::UnitIcons>,
+    tips: Res<super::Tips>,
 ) {
     // Every unit tier's painted icon, the same for everyone: on the
     // training tiles and the upgrades' tooltips.
@@ -769,8 +770,8 @@ pub fn ui_command_card(
     // The card stays visible behind the pause menu, but takes no orders
     // there: the snapshot doesn't move while paused, so repeated presses
     // would all look affordable and pile up for when the game resumes. The
-    // same while a local match waits for its art.
-    let waiting = art_loading.0 && !session.remote;
+    // same while a local match waits for its art or its tips.
+    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
     let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);

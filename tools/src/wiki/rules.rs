@@ -404,7 +404,7 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"trade\">Trade</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Gold comes from {boat}s at fish sites, from {caravan}s and from <a href=\"combat.html#temples\">taxes</a>. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and {town}s) in different cities and is paid gold each time it arrives at one.</p>",
+        "<p>Gold comes from {boat}s at fish sites, from {caravan}s and from <a href=\"combat.html#temples\">taxes</a>. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and {town}s) in different cities and is paid gold each time it arrives at one, unless it was last paid in that same city: a new caravan's first pay is at the far end, and going between a city's market and its town center pays nothing.</p>",
         boat = unit_of(data, UnitType::FishingBoat),
         caravan = unit_of(data, UnitType::Caravan),
         market = name_of(data, BuildingType::Market),

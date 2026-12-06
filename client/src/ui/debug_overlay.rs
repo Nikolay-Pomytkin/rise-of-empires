@@ -70,8 +70,12 @@ pub struct FrameTimes {
 
 impl FrameTimes {
     /// Take in a frame of a match, which came `seconds` after the last.
+    /// The first after a rest is left out: it came after the wait of a
+    /// menu (a pause), not a frame of the match.
     fn frame(&mut self, seconds: f32) {
-        self.resting = false;
+        if std::mem::take(&mut self.resting) {
+            return;
+        }
         self.recent.push_back(seconds);
         let mut covered: f64 = self.recent.iter().copied().map(f64::from).sum();
         while let Some(oldest) = self.recent.front().copied().map(f64::from) {
@@ -232,6 +236,19 @@ mod tests {
             times.frame(frame);
         }
         times
+    }
+
+    #[test]
+    fn the_wait_of_a_pause_is_not_a_frame() {
+        let mut times = after([SIXTIETH; 120]);
+        times.rest();
+        // Back in the match after four seconds paused.
+        times.frame(4.0);
+        for _ in 0..120 {
+            times.frame(SIXTIETH);
+        }
+        let pace = times.shown.unwrap();
+        assert!((pace.longest_ms - 16.67).abs() < 0.01, "{pace:?}");
     }
 
     #[test]

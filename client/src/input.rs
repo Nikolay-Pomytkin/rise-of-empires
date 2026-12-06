@@ -21,6 +21,7 @@ impl Plugin for InputPlugin {
             .init_resource::<SelectionState>()
             .init_resource::<BuildingPlacementState>()
             .add_systems(Update, handle_pointer.run_if(in_state(GameState::InGame)))
+            .add_systems(OnExit(GameState::InGame), cancel_right_press)
             .add_systems(
                 EguiPrimaryContextPass,
                 draw_drag_box.run_if(in_state(GameState::InGame)),
@@ -71,6 +72,18 @@ impl InputState {
         let facing = to - press.grid;
         (facing.length() > MIN_FACING).then(|| (press.grid, facing.normalize()))
     }
+
+    /// Forget a right-button press that hasn't been let go: no order.
+    pub fn cancel_right_press(&mut self) {
+        self.right_press = None;
+        self.formation_to = None;
+    }
+}
+
+/// Leaving the match (paused, or over) calls off a right-button drag, so it
+/// doesn't send its order on coming back.
+fn cancel_right_press(mut input: ResMut<InputState>) {
+    input.cancel_right_press();
 }
 
 /// A formation drag shorter than this on the grid, in tiles, gives no
@@ -144,10 +157,11 @@ pub fn handle_pointer(
     mut egui: EguiContexts,
     mut move_markers: ResMut<crate::render::MoveMarkerQueue>,
     art_loading: Res<crate::render::MatchArtLoading>,
+    tips: Res<crate::ui::Tips>,
 ) {
     // A local match waiting for its art takes no orders: there is nothing
-    // to see to give them by.
-    if art_loading.0 && !session.remote {
+    // to see to give them by. Nor one held for its tips (`Tips::holds`).
+    if (art_loading.0 || tips.holds()) && !session.remote {
         return;
     }
     let Ok(window) = windows.single() else {
@@ -230,15 +244,28 @@ pub fn handle_pointer(
 
     // A right-button press on open ground is settled when it is let go: a
     // drag lines the selection up facing the way it went (`formation_drag`),
-    // a click is a plain move. It may end over the command bar.
+    // a click is a plain move. It may end over the command bar. Esc calls it
+    // off (rather than pausing: `handle_pause_input`), and while it is held
+    // nothing else is done with the pointer, so the selection it will order
+    // can't change under it.
     if let Some(press) = input_state.right_press {
+        if keyboard.just_pressed(KeyCode::Escape) {
+            input_state.cancel_right_press();
+            return;
+        }
         if mouse.pressed(MouseButton::Right) && !selection.is_empty() {
-            if let (Some(now), Some(grid)) = (input_state.mouse_screen, input_state.mouse_grid) {
+            // A drag forms up only units on land: ships alone just move.
+            let forms_up =
+                !crate::render::formation_members(&session, &selection.selected).is_empty();
+            if let (Some(now), Some(grid), true) =
+                (input_state.mouse_screen, input_state.mouse_grid, forms_up)
+            {
                 if input_state.formation_to.is_some() || now.distance(press.screen) > DRAG_THRESHOLD
                 {
                     input_state.formation_to = Some(grid);
                 }
             }
+            return;
         } else {
             let formation = input_state.formation_drag();
             input_state.right_press = None;

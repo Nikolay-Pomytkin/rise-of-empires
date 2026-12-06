@@ -33,9 +33,10 @@ pub struct FormationPreview;
 #[derive(Resource, Default, PartialEq)]
 pub struct DrawnFormation(Vec<(Vec2, f32)>, Option<[Vec2; 2]>);
 
-/// The selected units the formation places (the player's own, on land:
-/// ships spread out as usual), as layout members.
-fn members(session: &SimSession, selected: &[shared::EntityId]) -> Vec<Member> {
+/// The selected units a formation places (the player's own, on land:
+/// ships spread out as usual), as layout members. With none, a right-button
+/// drag is a plain move.
+pub fn formation_members(session: &SimSession, selected: &[shared::EntityId]) -> Vec<Member> {
     let (Some(snapshot), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
         return Vec::new();
     };
@@ -79,7 +80,7 @@ pub fn update_formation_preview(
 ) {
     let mut wanted = DrawnFormation::default();
     if let Some((center, facing)) = input.formation_drag() {
-        let members = members(&session, &selection.selected);
+        let members = formation_members(&session, &selection.selected);
         if !members.is_empty() {
             let spots = layout((center.x, center.y), (facing.x, facing.y), &members);
             wanted.0 = spots

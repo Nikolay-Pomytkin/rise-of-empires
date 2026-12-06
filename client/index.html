@@ -294,9 +294,16 @@
         // Full screen on the first click or key press: a browser only allows
         // it in answer to one. Asked once, so a player who leaves full screen
         // (the game's button in the top right corner, or Esc) stays out.
+        const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
+        const listen = () => {
+            window.addEventListener('pointerdown', goFullscreen, true);
+            window.addEventListener('keydown', goFullscreen, true);
+        };
         const goFullscreen = (event) => {
-            // Esc never counts as asking (and is how a player says no).
-            if (event.key === 'Escape') {
+            // Esc never counts as asking (and is how a player says no), and
+            // a modifier on its own (Cmd+Tab back into the tab) isn't one
+            // the browser takes as asking either.
+            if (event.key === 'Escape' || MODIFIERS.includes(event.key)) {
                 return;
             }
             window.removeEventListener('pointerdown', goFullscreen, true);
@@ -305,10 +312,11 @@
             if (document.fullscreenElement || !document.fullscreenEnabled) {
                 return;
             }
-            page.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+            // Refused (the browser didn't take this as the player asking):
+            // the next click or key press asks again.
+            page.requestFullscreen({ navigationUI: 'hide' }).catch(listen);
         };
-        window.addEventListener('pointerdown', goFullscreen, true);
-        window.addEventListener('keydown', goFullscreen, true);
+        listen();
 
         // Error handling
         window.addEventListener('error', (event) => {

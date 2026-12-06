@@ -313,10 +313,16 @@ pub fn trade_system(
 
         let destination = if trader.heading_away { away } else { home };
         if destination.edge_distance(at) <= TRADE_REACH {
-            // Arrived: paid (unless it was paid here last), and back to the
-            // other end.
+            // Arrived: paid (unless it was paid last here, or in this city:
+            // a market and a town center side by side are not a trip), and
+            // back to the other end.
             let mut paid = ResourceBundle::ZERO;
-            let trip = trader.paid_at != Some(destination.id);
+            let paid_city = trader
+                .paid_at
+                .and_then(|id| posts.iter().find(|post| post.id == id))
+                .map(|post| post.city);
+            let trip =
+                trader.paid_at != Some(destination.id) && paid_city != Some(destination.city);
             if trip {
                 paid.gold = gold_per_trip(trader.route_tiles);
             }
@@ -325,8 +331,9 @@ pub fn trade_system(
                 if paid.gold > 0 {
                     state.gather(&paid);
                 }
-                // The first trip between the two opens a road.
-                if trip {
+                // The first trip between the two opens a road, if they are
+                // on one island: roads are laid only over land.
+                if trip && regions.at(home.x, home.z) == regions.at(away.x, away.z) {
                     let (a, b) = (home.id.min(away.id), home.id.max(away.id));
                     state.trade_roads.insert((a, b));
                 }

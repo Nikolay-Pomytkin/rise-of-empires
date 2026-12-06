@@ -45,6 +45,13 @@ const WANTED_FPS: f64 = 30.0;
 /// The share of the frames wanted under which a window of them is slow:
 /// clearly short, not a frame or two missed in a second.
 const SLOW: f64 = 0.9;
+/// The same while the player's frame limit is the pace it wants
+/// (`FrameLimit::Thirty`): the limiter's waits end on the display's beat,
+/// so now and then a frame waits a beat more, and a machine with time to
+/// spare can average under [`SLOW`] of thirty without being slow. Under
+/// this share (about one frame in three a beat late at sixty a second) it
+/// is.
+const LIMITED_SLOW: f64 = 0.75;
 /// How much faster fewer pixels must bring the frames to count as faster.
 /// (No more than one over [`SLOW`], or the step it goes back to could be
 /// slow at once.)
@@ -192,6 +199,9 @@ pub struct AutoScale {
     /// The pace it drew when fewer pixels last did no better: all that is
     /// asked of it until they are tried again (while `no_fewer_for` runs).
     reach: f64,
+    /// The player's frame limit holds the pace to the one it wants, so the
+    /// frames are judged by [`LIMITED_SLOW`].
+    limited: bool,
 }
 
 impl Default for AutoScale {
@@ -201,6 +211,11 @@ impl Default for AutoScale {
 }
 
 impl AutoScale {
+    /// Whether the player's frame limit holds frames to the pace wanted.
+    pub fn set_limited(&mut self, limited: bool) {
+        self.limited = limited;
+    }
+
     /// Starting from the cap `remembered` from an earlier run, if there is
     /// one.
     pub fn new(remembered: Option<f32>) -> Self {
@@ -224,6 +239,7 @@ impl AutoScale {
             tried: Vec::new(),
             stale: 0,
             reach: f64::INFINITY,
+            limited: false,
         }
     }
 
@@ -302,7 +318,8 @@ impl AutoScale {
         } else {
             WANTED_FPS
         };
-        let enough = SLOW * asked;
+        let slow = if self.limited { LIMITED_SLOW } else { SLOW };
+        let enough = slow * asked;
         let last = self.last_fps.replace(fps);
 
         match self.phase {
@@ -496,6 +513,7 @@ pub fn watch_frames(
         auto.pause();
         return;
     };
+    auto.set_limited(settings.frame_limit == crate::settings::FrameLimit::Thirty);
     if let Some(change) = auto.frame(time.delta_secs_f64(), window.scale_factor()) {
         info!(
             "Map resolution: at most {} pixels a point, from {}, at {:.0} frames a second ({})",
@@ -672,6 +690,32 @@ mod tests {
         assert_eq!(play(&mut auto, machine, 20.0), [1.25, 1.0]);
         assert_eq!(auto.settled(), Some(1.0));
         assert_eq!(auto.phase, Phase::Steady);
+    }
+
+    #[test]
+    fn under_a_limit_of_thirty_a_late_beat_now_and_then_is_not_slow() {
+        // Frames held to thirty a second on a sixty a second display: one
+        // in four waits a beat more (50 ms), 26.7 frames a second, under
+        // the usual bar but drawn with time to spare.
+        let frames = [1.0 / 30.0, 1.0 / 30.0, 1.0 / 30.0, 0.05];
+        let fps = 4.0 / frames.iter().sum::<f64>();
+        assert!(fps < SLOW * WANTED_FPS && fps > LIMITED_SLOW * WANTED_FPS);
+        let feed = |auto: &mut AutoScale| {
+            let mut changes = Vec::new();
+            for frame in frames.iter().cycle().take(4 * 30 * 60) {
+                if let Some(change) = auto.frame(*frame, 2.0) {
+                    changes.push(change.to);
+                }
+            }
+            changes
+        };
+        // Never fewer pixels (it may try more, as frames on time do).
+        let mut limited = AutoScale::new(None);
+        limited.set_limited(true);
+        assert!(feed(&mut limited).iter().all(|&cap| cap >= START));
+        // Without the limit the same frames would be slow.
+        let mut free = AutoScale::new(None);
+        assert!(feed(&mut free).iter().any(|&cap| cap < START));
     }
 
     #[test]

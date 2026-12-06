@@ -260,6 +260,52 @@ fn sending_a_caravan_to_the_post_it_stands_at_pays_nothing() {
 }
 
 #[test]
+fn a_new_caravan_sent_to_its_own_market_is_not_paid_there() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 40.0);
+    let caravan = train_caravan(&mut runtime, market);
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    // Turned straight back to the market it was trained at: no trip yet,
+    // so no pay and no road.
+    for _ in 0..5 {
+        order(&mut runtime, ME, trade(&[caravan], market));
+    }
+    step(&mut runtime, 20);
+    assert_eq!(gold(&runtime), 0);
+    assert!(me(&runtime).trade_roads.is_empty());
+    // It goes to the other city, and is paid there.
+    let state = route(&runtime, caravan).expect("trading");
+    assert_eq!(state.home, far);
+    until(&mut runtime, 20 * 60, |r| gold(r) > 0);
+    assert_eq!(me(&runtime).trade_roads.len(), 1);
+}
+
+#[test]
+fn the_market_and_town_center_of_one_city_are_not_a_trip() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let capital = me(&runtime).capital.expect("a capital");
+    let far = city(&mut runtime, &layout, 40.0);
+    let caravan = caravan_by(&mut runtime, market);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    // There and back: paid at a post in the capital.
+    until(&mut runtime, 20 * 120, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    until(&mut runtime, 20 * 120, |r| {
+        route(r, caravan).is_some_and(|t| t.heading_away)
+    });
+    let home = route(&runtime, caravan).unwrap().home;
+    let other = if home == market { capital } else { market };
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    // Back and forth between the capital's two trade posts: nothing.
+    for to in [other, home, other, home] {
+        order(&mut runtime, ME, trade(&[caravan], to));
+        step(&mut runtime, 20 * 4);
+    }
+    assert_eq!(gold(&runtime), 0);
+}
+
+#[test]
 fn a_longer_route_pays_more_a_trip() {
     let (near_pay, near_tiles) = first_pay(26.0);
     let (far_pay, far_tiles) = first_pay(55.0);
@@ -540,6 +586,9 @@ fn caravans_row_to_a_city_across_the_water_once_there_is_a_dockyard() {
         gold(&runtime),
         gold_per_trip(tiles_between(&runtime, market, across))
     );
+    // A road is laid only over land, so none is opened across the sea
+    // (nor searched for again whenever the roads are laid).
+    assert!(me(&runtime).trade_roads.is_empty());
 }
 
 #[test]
