@@ -83,6 +83,12 @@ pub const TIPS: &[Tip] = &[
                until it falls.",
     },
     Tip {
+        title: "Formations",
+        text: "Drag with the right button to line your army up where you pressed, facing the \
+               way you drag. Foot soldiers take the front, archers stand behind them, and \
+               riders, vehicles and siege engines go to the back.",
+    },
+    Tip {
         title: "Attrition",
         text: "Enemy units inside your borders lose health as long as they stay, unless they \
                are fighting, while your own wounded heal slowly there. An attacker has to \

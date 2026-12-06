@@ -258,6 +258,7 @@ mod tests {
             combat: None,
             assimilating: None,
             trade: None,
+            facing: None,
         }
     }
 

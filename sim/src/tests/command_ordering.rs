@@ -161,6 +161,7 @@ fn test_colliding_commands_ignore_arrival_order() {
             entities: vec![EntityId::new(2)],
             target_x: 1.0,
             target_z: 0.0,
+            facing: None,
         },
     );
     let far = StampedCommand::new(
@@ -171,6 +172,7 @@ fn test_colliding_commands_ignore_arrival_order() {
             entities: vec![EntityId::new(2)],
             target_x: 9.0,
             target_z: 0.0,
+            facing: None,
         },
     );
 

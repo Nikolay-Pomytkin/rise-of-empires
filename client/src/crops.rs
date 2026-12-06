@@ -300,6 +300,7 @@ mod tests {
             combat: None,
             assimilating: None,
             trade: None,
+            facing: None,
         };
         let working = at_work(&[
             citizen(1, CitizenActivity::Working, Some(9)),

@@ -117,6 +117,7 @@ fn walking_is_not_standing_idle_and_they_look_again_every_second() {
             entities: vec![walker],
             target_x: target.0,
             target_z: target.1,
+            facing: None,
         },
     )]);
     step(&mut runtime, PATIENCE - 200);

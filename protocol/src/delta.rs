@@ -118,6 +118,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         combat,
         assimilating,
         trade,
+        facing,
     } = a;
     *id == b.id
         && *entity_type == b.entity_type
@@ -136,6 +137,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         && *combat == b.combat
         && *assimilating == b.assimilating
         && *trade == b.trade
+        && facing.map(|f| f.map(f32::to_bits)) == b.facing.map(|f| f.map(f32::to_bits))
 }
 
 fn same_citizen(a: Option<&CitizenState>, b: Option<&CitizenState>) -> bool {
@@ -212,6 +214,7 @@ mod tests {
                     entities: vec![walker],
                     target_x: x - 8.0,
                     target_z: z,
+                    facing: None,
                 },
             ),
             // The rest go for player 1's town center, so fights are carried.

@@ -186,6 +186,7 @@ fn a_citizen_covers_more_ground_on_a_road() {
                         entities: vec![id],
                         target_x: x1 as f32,
                         target_z: z,
+                        facing: None,
                     },
                 )
             })

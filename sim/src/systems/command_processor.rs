@@ -176,7 +176,8 @@ pub fn process_commands(
         };
         if let Some(ids) = ordered {
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
-                commands.entity(entity).remove::<Garrisoning>();
+                // A formation's facing too (a new one is given below).
+                commands.entity(entity).remove::<(Garrisoning, Facing)>();
             });
         }
         // And any order to a caravan other than to trade ends its trading.
@@ -203,6 +204,7 @@ pub fn process_commands(
                 entities,
                 target_x,
                 target_z,
+                facing,
             } => {
                 let Some((x, z)) = sanitize_target(target_x, target_z) else {
                     bevy_log::warn!(
@@ -229,7 +231,34 @@ pub fn process_commands(
                 );
                 // Looked up, never iterated.
                 let mut spot_of: HashMap<Entity, (f32, f32)> = HashMap::new();
-                for domain in [Domain::Land, Domain::Amphibious, Domain::Sea] {
+                // Dragged out with a facing: the units on land line up in
+                // ranks (`shared::formation`); ships spread as usual.
+                let facing = facing.and_then(|[fx, fz]| shared::formation::unit_facing((fx, fz)));
+                let mut domains_spread = vec![Domain::Sea];
+                if let Some(toward) = facing {
+                    let ashore: Vec<&(Entity, (f32, f32), Domain)> =
+                        group.iter().filter(|(.., d)| *d != Domain::Sea).collect();
+                    let members: Vec<shared::Member> = ashore
+                        .iter()
+                        .map(|(entity, pos, _)| shared::Member {
+                            position: *pos,
+                            rank: kinds
+                                .get(*entity)
+                                .ok()
+                                .and_then(|unit| game_data.unit_defs.for_type(unit.unit_type))
+                                .map(|def| def.rank)
+                                .unwrap_or_default(),
+                        })
+                        .collect();
+                    let spots = shared::formation::layout((x, z), toward, &members);
+                    for ((entity, ..), spot) in ashore.iter().zip(spots) {
+                        spot_of.insert(*entity, spot);
+                        commands.entity(*entity).insert(Facing { spot, toward });
+                    }
+                } else {
+                    domains_spread.splice(0..0, [Domain::Land, Domain::Amphibious]);
+                }
+                for domain in domains_spread {
                     let members: Vec<&(Entity, (f32, f32), Domain)> =
                         group.iter().filter(|(.., d)| *d == domain).collect();
                     let positions: Vec<(f32, f32)> =

@@ -892,6 +892,10 @@ fn animate_citizen(
 
     let state = entity.citizen.as_ref();
     let moving = citizen.still_for < 0.15;
+    // Standing on its spot in a formation: it faces the way it was given.
+    if let (false, None, Some([x, z])) = (moving, foe, entity.facing) {
+        citizen.direction = direction_index(Vec2::new(x, z), directions);
+    }
     // Each new blow starts the attack over.
     let strikes = entity.combat.map_or(citizen.strikes, |c| c.strikes);
     let struck = strikes != citizen.strikes;

@@ -179,6 +179,7 @@ fn soldiers_walk_in_until_the_castle_is_full_and_others_are_refused() {
             entities: vec![within[0]],
             target_x: at.0 - 10.0,
             target_z: at.1,
+            facing: None,
         },
     );
     step(&mut runtime, 20);

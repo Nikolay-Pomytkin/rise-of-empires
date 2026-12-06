@@ -142,6 +142,11 @@ pub enum GameCommand {
         entities: Vec<EntityId>,
         target_x: f32,
         target_z: f32,
+        /// Line up in a formation centred on the target, facing this way
+        /// (a right-button drag; `shared::formation`), rather than spread
+        /// around it.
+        #[serde(default)]
+        facing: Option<[f32; 2]>,
     },
 
     /// Send citizens to a building: they help build it while it is under

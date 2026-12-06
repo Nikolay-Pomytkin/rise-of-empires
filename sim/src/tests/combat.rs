@@ -206,6 +206,7 @@ fn a_plain_move_walks_past_enemies_and_an_attack_move_fights() {
             entities: vec![mine],
             target_x: goal.0,
             target_z: goal.1,
+            facing: None,
         },
     );
     until(&mut runtime, 20 * 20, |r| {
@@ -504,6 +505,7 @@ fn a_capital_taken_back_in_time_saves_its_owner() {
             entities: raiders,
             target_x: rx,
             target_z: rz,
+            facing: None,
         },
     );
     let army = squad(&mut runtime, UnitType::Infantry, ME, bases[0].start, 20);

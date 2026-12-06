@@ -316,6 +316,7 @@ pub fn ui_minimap(
                 entities: selection.selected.clone(),
                 target_x: grid.x,
                 target_z: grid.y,
+                facing: None,
             });
         }
     }

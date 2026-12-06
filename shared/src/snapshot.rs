@@ -55,6 +55,7 @@ impl MapNode {
             combat: None,
             assimilating: None,
             trade: None,
+            facing: None,
         }
     }
 
@@ -210,6 +211,10 @@ pub struct EntitySnapshot {
     /// A caravan's trade route, while it has one.
     #[serde(default)]
     pub trade: Option<TradeState>,
+    /// The way a unit faces, standing on the spot a formation gave it and
+    /// not fighting (a unit vector on the grid).
+    #[serde(default)]
+    pub facing: Option<[f32; 2]>,
 }
 
 /// Snapshot of a player's state
@@ -385,6 +390,10 @@ impl WorldSnapshot {
                 h.u64(trade.home.0);
                 h.u64(trade.away.0);
                 h.bool(trade.heading_away);
+            });
+            h.option(entity.facing, |h, [x, z]| {
+                h.f32(x);
+                h.f32(z);
             });
         }
 

@@ -182,6 +182,7 @@ mod tests {
             entities: vec![EntityId(4), EntityId(u64::MAX)],
             target_x: -12.5,
             target_z: 0.25,
+            facing: None,
         }));
         roundtrip_client(ClientMessage::Command(GameCommand::AttackMove {
             entities: vec![EntityId(4)],
@@ -317,6 +318,7 @@ mod tests {
             entities: vec![EntityId(40), EntityId(41), EntityId(42)],
             target_x: 100.0,
             target_z: -100.0,
+            facing: None,
         }));
         assert!(frame.len() <= 16, "{} bytes", frame.len());
     }

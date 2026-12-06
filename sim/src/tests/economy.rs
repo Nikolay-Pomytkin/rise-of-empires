@@ -1496,6 +1496,7 @@ fn units_walk_around_buildings_but_across_farms() {
             entities: vec![citizen],
             target_x: sx,
             target_z: sz - 6.0,
+            facing: None,
         },
     )]);
     let track = walk(&mut runtime, citizen, 200);
@@ -1534,6 +1535,7 @@ fn units_walk_around_buildings_but_across_farms() {
                 entities: vec![other],
                 target_x: tx,
                 target_z: tz,
+                facing: None,
             },
         )]);
         if sequence == 0 {
@@ -1574,6 +1576,7 @@ fn a_unit_hemmed_in_by_trees_can_still_walk_out() {
             entities: vec![citizen],
             target_x: target.0,
             target_z: target.1,
+            facing: None,
         },
     )]);
     let track = walk(&mut runtime, citizen, 200);
@@ -1794,6 +1797,7 @@ fn units_walk_around_trees_and_mountains() {
                 entities: vec![citizen],
                 target_x: target.0,
                 target_z: target.1,
+                facing: None,
             },
         )]);
         let track = walk(&mut runtime, citizen, 600);

@@ -65,6 +65,9 @@ pub struct UnitDef {
     /// `GameCommand::Trade`).
     #[serde(default)]
     pub trades: bool,
+    /// Where it stands in a formation, front to back.
+    #[serde(default)]
+    pub rank: shared::FormationRank,
 }
 
 fn first_tier() -> u8 {
@@ -141,6 +144,7 @@ fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
         && a.trades == b.trades
         && a.fights() == b.fights()
         && a.is_ranged() == b.is_ranged()
+        && a.rank == b.rank
 }
 
 /// Integer damage: (attack + bonus) × percent / 100, less armour, at least 1.
@@ -220,7 +224,7 @@ impl UnitDefs {
                 if !same_shape(first, other) {
                     return Err(format!(
                         "'{}' must be the same kind of unit as '{}' (population, domain, \
-                         fishing, exploring, attrition, water, trade, fighting, range)",
+                         fishing, exploring, attrition, water, trade, fighting, range, rank)",
                         other.id, first.id
                     ));
                 }

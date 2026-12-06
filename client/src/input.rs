@@ -47,7 +47,35 @@ pub struct InputState {
     /// How long A has been held, in seconds: held to pan the camera, it
     /// doesn't arm an attack-move.
     pub a_held: f32,
+    /// A right-button press on open ground with units selected, waiting
+    /// for its release: a click there is a move, a drag a formation.
+    pub right_press: Option<RightPress>,
+    /// Where the pointer is (grid) while that press is dragged: the
+    /// formation faces from the press toward it.
+    pub formation_to: Option<Vec2>,
 }
+
+/// Where a right-button press began, on screen and on the grid.
+#[derive(Clone, Copy, Debug)]
+pub struct RightPress {
+    pub screen: Vec2,
+    pub grid: Vec2,
+}
+
+impl InputState {
+    /// A formation being dragged out: its centre (where the press began)
+    /// and the way it is to face, if the drag has gone far enough.
+    pub fn formation_drag(&self) -> Option<(Vec2, Vec2)> {
+        let press = self.right_press?;
+        let to = self.formation_to?;
+        let facing = to - press.grid;
+        (facing.length() > MIN_FACING).then(|| (press.grid, facing.normalize()))
+    }
+}
+
+/// A formation drag shorter than this on the grid, in tiles, gives no
+/// facing: the order is a plain move.
+const MIN_FACING: f32 = 0.3;
 
 #[derive(Resource)]
 pub struct SelectionState {
@@ -198,6 +226,40 @@ pub fn handle_pointer(
         }
     } else {
         input_state.a_held = 0.0;
+    }
+
+    // A right-button press on open ground is settled when it is let go: a
+    // drag lines the selection up facing the way it went (`formation_drag`),
+    // a click is a plain move. It may end over the command bar.
+    if let Some(press) = input_state.right_press {
+        if mouse.pressed(MouseButton::Right) && !selection.is_empty() {
+            if let (Some(now), Some(grid)) = (input_state.mouse_screen, input_state.mouse_grid) {
+                if input_state.formation_to.is_some() || now.distance(press.screen) > DRAG_THRESHOLD
+                {
+                    input_state.formation_to = Some(grid);
+                }
+            }
+        } else {
+            let formation = input_state.formation_drag();
+            input_state.right_press = None;
+            input_state.formation_to = None;
+            if !selection.is_empty() {
+                let (target, facing) = match formation {
+                    Some((center, facing)) => (center, Some([facing.x, facing.y])),
+                    None => (press.grid, None),
+                };
+                session.enqueue(GameCommand::Move {
+                    entities: selection.selected.clone(),
+                    target_x: target.x,
+                    target_z: target.y,
+                    facing,
+                });
+                if facing.is_none() {
+                    move_markers.0.push(target);
+                }
+            }
+            return;
+        }
     }
 
     // A box drag that started on the map may end over the command bar.
@@ -380,6 +442,7 @@ pub fn handle_pointer(
                         entities: others,
                         target_x: grid.x,
                         target_z: grid.y,
+                        facing: None,
                     });
                 }
                 return;
@@ -443,13 +506,13 @@ pub fn handle_pointer(
                         building,
                     });
                 }
-            } else if let Some(grid) = input_state.mouse_grid {
-                session.enqueue(GameCommand::Move {
-                    entities: selection.selected.clone(),
-                    target_x: grid.x,
-                    target_z: grid.y,
-                });
-                move_markers.0.push(grid);
+            } else if let (Some(grid), Some(screen)) =
+                (input_state.mouse_grid, input_state.mouse_screen)
+            {
+                // Sent when the button is let go: a move, or a formation
+                // if it is dragged first.
+                input_state.right_press = Some(RightPress { screen, grid });
+                input_state.formation_to = None;
             }
         }
     }
@@ -813,6 +876,7 @@ mod tests {
             combat: None,
             assimilating: None,
             trade: None,
+            facing: None,
         }
     }
 
