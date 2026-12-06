@@ -327,7 +327,7 @@ fn lumber_camps_need_a_forest_and_cut_wood() {
 }
 
 #[test]
-fn a_mine_works_one_peak_per_quarryman() {
+fn a_mine_works_every_peak_with_two_quarrymen() {
     let (mut runtime, layout) = rich_runtime(12345);
     let peaks: Vec<(EntityId, f32, f32)> = runtime
         .nodes()
@@ -355,7 +355,9 @@ fn a_mine_works_one_peak_per_quarryman() {
     step(&mut runtime, 2);
     let mine = building_at(&runtime, site).expect("mine laid").id;
     let workplace = workplace_of(&runtime, mine);
-    assert_eq!(workplace.slots as usize, peaks.len());
+    // Every peak, two quarrymen to each.
+    assert_eq!(workplace.nodes.len(), peaks.len());
+    assert_eq!(workplace.slots as usize, 2 * peaks.len());
 
     // Every peak is taken: a second mine at this mountain is refused.
     let def = runtime.building_def(BuildingType::Mine).unwrap();
@@ -2022,7 +2024,9 @@ fn every_quarryman_gets_to_a_peak_the_mine_claimed() {
     step(&mut runtime, 1);
     let slots = workplace_of(&runtime, mine).slots;
     assert_eq!(peaks_in_reach, 7);
-    assert_eq!(slots, 7);
+    assert_eq!(workplace_of(&runtime, mine).nodes.len(), 7);
+    // Two to a peak where there is room for both.
+    assert_eq!(slots, 14);
 
     let quarrymen: Vec<EntityId> = (0..slots)
         .map(|i| {

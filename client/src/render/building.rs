@@ -106,6 +106,7 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
         free,
         work.resource.solid_half(),
         &solids,
+        1,
     )
     .into_iter()
     .map(|claim| claim.node)

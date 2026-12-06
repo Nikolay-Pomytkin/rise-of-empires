@@ -184,6 +184,10 @@ fn hidden_state_digest(
             for claim in &workplace.nodes {
                 h.f32(claim.stand.0);
                 h.f32(claim.stand.1);
+                h.option(claim.second, |h, (x, z)| {
+                    h.f32(x);
+                    h.f32(z);
+                });
             }
         });
         h.option(path, |h, path| {
