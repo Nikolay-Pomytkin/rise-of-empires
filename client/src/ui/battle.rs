@@ -36,8 +36,8 @@ const ALARM_EVERY: f32 = 20.0;
 /// Notices shown at once; older ones make way.
 const MOST_NOTICES: usize = 4;
 /// Fights nearer than this to one another, in tiles, are one place on the
-/// minimap. An alarm's ring is about this wide there, so a ring goes round
-/// its fights and two rings seldom sit on top of each other.
+/// minimap. An alarm's ring is a little narrower than this there, so a ring
+/// goes round its fights and two rings seldom sit on top of each other.
 const SITE_APART: f32 = 64.0;
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(240.0, 42.0);
 

@@ -65,7 +65,9 @@ const TREE: Color32 = Color32::from_rgb(22, 48, 20);
 /// team's, so it is not taken for a rival's border.
 const ALARM: Color32 = Color32::from_rgb(255, 52, 40);
 /// The ring's radius on a minimap of normal size, in logical pixels.
-const ALARM_RADIUS: f32 = 10.0;
+const ALARM_RADIUS: f32 = 8.0;
+/// The radius of the dot at its middle, likewise.
+const ALARM_DOT: f32 = 2.0;
 /// Seconds between two of the rings that spread out from it.
 const ALARM_PULSE: f32 = 1.1;
 
@@ -573,11 +575,11 @@ fn paint_view(painter: &egui::Painter, d: Diamond, window: &Window, camera: &Tra
     );
 }
 
-/// A glowing red ring at `at`, where the player is under attack: a ring
-/// that breathes, soft on both sides, and another spreading out from it and
-/// fading every [`ALARM_PULSE`] seconds. `size` is the minimap's size setting,
-/// `age` the seconds the alarm has been up and `fade` how strongly to draw
-/// it, 0 to 1.
+/// A glowing red ring at `at`, where the player is under attack, with a dot
+/// at its middle to say just where: a ring that breathes, soft on both
+/// sides, and another spreading out from it and fading every
+/// [`ALARM_PULSE`] seconds. `size` is the minimap's size setting, `age` the
+/// seconds the alarm has been up and `fade` how strongly to draw it, 0 to 1.
 fn paint_alarm(painter: &egui::Painter, at: Pos2, size: f32, age: f32, fade: f32) {
     let radius = ALARM_RADIUS * size;
     let beat = (age / ALARM_PULSE).fract();
@@ -591,16 +593,24 @@ fn paint_alarm(painter: &egui::Painter, at: Pos2, size: f32, age: f32, fade: f32
             theme::with_alpha(palette::INK_DEEP, (110.0 * fade) as u8),
         ),
     );
-    // The glow: brightest on the ring, gone by the middle and a ring's
-    // width outside, so what is under attack still shows through.
+    // The glow: brightest on the ring, gone a ring's width outside and
+    // well short of the middle, so the dot there stands clear of it.
     let breath = 0.8 + 0.2 * (beat * std::f32::consts::TAU).cos();
     paint_halo(
         painter,
         at,
-        [radius * 0.35, radius, radius * 1.9],
+        [radius * 0.5, radius, radius * 1.9],
         lit(0.6 * breath),
     );
     painter.circle_stroke(at, radius, Stroke::new(1.6 * size.max(1.0), lit(breath)));
+    // The dot, steady, with the same dark edge.
+    let dot = ALARM_DOT * size;
+    painter.circle_filled(
+        at,
+        dot + 1.0,
+        theme::with_alpha(palette::INK_DEEP, (170.0 * fade) as u8),
+    );
+    painter.circle_filled(at, dot, lit(1.0));
     // The ring spreading out, to well over twice the size, to catch the eye.
     let spread = radius * (1.0 + 1.7 * beat);
     let left = 1.0 - beat;
