@@ -2967,10 +2967,8 @@ impl ClaimNodes {
     ) -> Option<Self> {
         let work = def.work.filter(|work| work.per_node)?;
         let radius = match def.placement {
-            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
-                radius
-            }
-            Placement::Anywhere | Placement::Coast => 0.0,
+            Placement::NearResource { radius, .. } => radius,
+            Placement::Anywhere | Placement::Coast | Placement::OnDeposit { .. } => 0.0,
         };
         let within = |node: &NodeView, reach: f32| {
             around.is_none_or(|((x, z), sites)| {

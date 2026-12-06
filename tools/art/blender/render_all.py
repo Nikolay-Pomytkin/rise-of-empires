@@ -55,7 +55,7 @@ STATIC = {
     },
     "stone_quarry": (models.stone_quarry, (-1.15, -1.1, 0), (1.15, 1.1, 1.0), False),
     "fish": (models.fish, (-0.8, -0.8, 0), (0.8, 0.8, 0.65), False),
-    "oil_seep": (models.oil_seep, (-1.0, -1.0, 0), (1.0, 1.0, 0.4), False),
+    "oil_seep": (models.oil_seep, (-1.6, -1.6, 0), (1.6, 1.6, 0.3), False),
     # Mountain peaks: 2x2-tile resource nodes, clustered into ranges; one
     # rock per biome (terra.py), named like the trees.
     **{
@@ -71,7 +71,7 @@ STATIC = {
     "farm": (models.farm, (-1.6, -1.6, 0), (1.6, 1.6, 0.95), True),
     "lumber_camp": (models.lumber_camp, (-1.1, -1.1, 0), (1.1, 1.1, 1.2), True),
     "mine": (models.mine, (-1.1, -1.1, 0), (1.1, 1.1, 1.25), True),
-    "oil_well": (models.oil_well, (-1.1, -1.1, 0), (1.1, 1.1, 2.75), True),
+    "oil_well": (models.oil_well, (-1.6, -1.6, 0), (1.6, 1.6, 3.1), True),
     "refinery": (models.refinery, (-1.6, -1.6, 0), (1.6, 1.6, 2.75), True),
     "library": (models.library, (-1.6, -1.6, 0), (1.6, 1.6, 2.5), True),
     "granary": (models.granary, (-1.1, -1.1, 0), (1.1, 1.1, 1.45), True),
@@ -133,7 +133,7 @@ for _culture in CULTURES:
         ("farm", 1.15),
         ("lumber_camp", 1.2),
         ("mine", 1.6),
-        ("oil_well", 2.75),
+        ("oil_well", 3.1),
         ("refinery", 2.75),
         ("library", 2.9),
         ("granary", 1.45),
@@ -330,9 +330,9 @@ PORTRAITS = {
     "farm": (models.farm, (0, 0, 0.25), 3.6, 32, True),
     "lumber_camp": (models.lumber_camp, (0, 0, 0.45), 2.4, 22, True),
     "mine": (models.mine, (0, 0, 0.45), 2.4, 22, True),
-    "oil_well": (models.oil_well, (0.1, 0.1, 0.8), 3.0, 20, True),
+    "oil_well": (models.oil_well, (0.1, 0.1, 0.9), 4.2, 20, True),
     "refinery": (models.refinery, (0.1, 0.1, 0.9), 4.4, 20, True),
-    "oil_seep": (models.oil_seep, (0, 0, 0.05), 2.0, 32, False),
+    "oil_seep": (models.oil_seep, (0, 0, 0.05), 3.0, 32, False),
     "library": (models.library, (0, 0, 1.05), 3.6, 20, True),
     "granary": (models.granary, (0, 0, 0.55), 2.4, 22, True),
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),

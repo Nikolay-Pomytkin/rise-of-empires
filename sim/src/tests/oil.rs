@@ -1,4 +1,5 @@
-//! Oil: seeps on the map, and oil wells beside them from the Industrial Age.
+//! Oil: seeps on the map, and oil wells built right on them from the
+//! Industrial Age.
 
 use super::economy::{build, command, find_site, me, rich_runtime, snapshot, step, ME};
 use super::spawn_finished;
@@ -45,6 +46,15 @@ fn every_start_has_oil_within_its_borders_and_more_lies_out_on_the_map() {
 fn an_oil_well_waits_for_the_industrial_age_and_pumps_oil_into_storage() {
     let (mut runtime, layout) = rich_runtime(12345);
     let site = find_site(&runtime, &layout, BuildingType::OilWell, |_, _| true);
+    // The only sites are seeps' middles: the well covers its seep.
+    assert!(
+        runtime
+            .nodes()
+            .iter()
+            .any(|node| node.resource == ResourceType::Oil
+                && (node.position[0], node.position[2]) == (site.0 as f32, site.1 as f32)),
+        "{site:?} is no seep"
+    );
     let wells = |runtime: &SimRuntime| {
         snapshot(runtime)
             .entities

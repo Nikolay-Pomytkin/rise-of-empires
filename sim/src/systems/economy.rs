@@ -581,10 +581,8 @@ pub fn claim_nodes_system(
             continue;
         };
         let radius = match def.placement {
-            Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => {
-                radius
-            }
-            Placement::Anywhere | Placement::Coast => 0.0,
+            Placement::NearResource { radius, .. } => radius,
+            Placement::Anywhere | Placement::Coast | Placement::OnDeposit { .. } => 0.0,
         };
         let max = def.work.map_or(0, |work| work.slots);
         let free = nodes

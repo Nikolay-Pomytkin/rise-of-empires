@@ -17,8 +17,8 @@
 //   `workers_per_node: 2` lets a second worker stand beside the first at
 //   each node where there is room, a slot each (`slots` still counts nodes).
 // - placement: NearResource needs `count` such free nodes (not claimed by
-//   another workplace) within `radius` tiles; NextToDeposit needs a free deposit (no
-//   other building of the same type next to it) within `radius` tiles.
+//   another workplace) within `radius` tiles; OnDeposit stands centred right
+//   on a node of `resource`, covering it (one building to a node).
 // - city_only: must stand inside one of the player's city borders (a smaller
 //   disc around each town center). Others go anywhere in the national borders.
 // - per_city: at most this many in each city.
@@ -137,15 +137,15 @@ BuildingDefs(
             building_type: OilWell,
             category: Civilian,
             name: "Oil Well",
-            description: "Build beside an oil seep, from the Industrial Age. Up to 5 workers each pump 15 oil a minute, and it stores 200",
+            description: "Build right on an oil seep, from the Industrial Age. Up to 5 workers each pump 15 oil a minute, and it stores 200",
             cost: (wood: 200, stone: 150),
             build_ticks: 400,
             hp: 900,
-            footprint: 2,
+            footprint: 3,
             sight: 6.0,
             storage: (oil: 200),
             work: Some((resource: Oil, slots: 5, per_minute: 15)),
-            placement: NextToDeposit(resource: Oil, radius: 2.6),
+            placement: OnDeposit(resource: Oil),
             required_age: Some("industrial_age"),
         ),
         (
