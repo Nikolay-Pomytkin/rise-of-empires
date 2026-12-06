@@ -12,21 +12,10 @@ use shared::BuildingType;
 pub struct BuildIcons(pub HashMap<BuildingType, Handle<Image>>);
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
-/// building that has none yet (the refinery and the later ages' wonders:
-/// shown by their portraits).
+/// building that has none yet (shown by its portrait). Every building has
+/// one today.
 fn file_name(building: BuildingType) -> Option<&'static str> {
     Some(match building {
-        BuildingType::Refinery
-        | BuildingType::TajMahal
-        | BuildingType::GrandBazaar
-        | BuildingType::RoyalObservatory
-        | BuildingType::Versailles
-        | BuildingType::EiffelTower
-        | BuildingType::StatueOfLiberty
-        | BuildingType::HooverDam
-        | BuildingType::Kremlin
-        | BuildingType::HadronCollider
-        | BuildingType::Cosmodrome => return None,
         BuildingType::TownCenter => "town_center",
         BuildingType::Farm => "farm",
         BuildingType::LumberCamp => "lumber_camp",
@@ -51,6 +40,17 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
         BuildingType::TerracottaArmy => "terracotta_army",
         BuildingType::GreatWall => "great_wall",
         BuildingType::HagiaSophia => "hagia_sophia",
+        BuildingType::Refinery => "refinery",
+        BuildingType::TajMahal => "taj_mahal",
+        BuildingType::GrandBazaar => "grand_bazaar",
+        BuildingType::RoyalObservatory => "royal_observatory",
+        BuildingType::Versailles => "versailles",
+        BuildingType::EiffelTower => "eiffel_tower",
+        BuildingType::StatueOfLiberty => "statue_of_liberty",
+        BuildingType::HooverDam => "hoover_dam",
+        BuildingType::Kremlin => "kremlin",
+        BuildingType::HadronCollider => "hadron_collider",
+        BuildingType::Cosmodrome => "cosmodrome",
     })
 }
 
