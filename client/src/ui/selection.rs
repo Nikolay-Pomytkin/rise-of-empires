@@ -62,12 +62,13 @@ pub fn ui_selection_panel(
         .iter()
         .map(|entity| {
             let culture = cultures.of(entity.owner);
-            let era = match (entity.entity_type, session.info.as_ref()) {
+            let shown = shown_as(entity);
+            let era = match (shown, session.info.as_ref()) {
                 (EntityType::Unit(unit), Some(info)) => info.look_era(entity.owner, unit),
                 (_, Some(info)) => info.era_of(entity.owner),
                 _ => 1,
             };
-            let layers = art.as_ref()?.portrait(entity.entity_type, culture, era)?;
+            let layers = art.as_ref()?.portrait(shown, culture, era)?;
             Some(theme::Portrait::register(
                 &mut contexts,
                 &layers,
@@ -90,6 +91,11 @@ pub fn ui_selection_panel(
         _ => None,
     };
     let me = selection.active_player;
+    // One of the player's own scholars, out of its university.
+    let note = match selected.as_slice() {
+        [one] if one.owner == Some(me) => back_inside_note(&session, one),
+        _ => None,
+    };
     let (stats, fight) = match selected.as_slice() {
         [one] => (
             stats_line(&session, one),
@@ -152,6 +158,7 @@ pub fn ui_selection_panel(
                     fight: fight.as_deref(),
                     rival: rival(one).as_deref(),
                     trade: trade.as_deref(),
+                    note: note.as_deref(),
                 },
             ),
             many => {
@@ -254,6 +261,33 @@ struct Lines<'a> {
     rival: Option<&'a str>,
     /// A caravan's route.
     trade: Option<&'a str>,
+    /// What the player can do with it that nothing else shows.
+    note: Option<&'a str>,
+}
+
+/// What an entity is shown as, by name and portrait: a citizen let out of
+/// the building it worked inside goes by what it was (a scholar), and is a
+/// citizen in the line below.
+fn shown_as(entity: &EntitySnapshot) -> EntityType {
+    match entity.vocation {
+        Some(unit) => EntityType::Unit(unit),
+        None => entity.entity_type,
+    }
+}
+
+/// For a citizen let out of the building it worked inside: how to send it
+/// back ("Right click a university to send it back in").
+fn back_inside_note(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+    let was = entity.vocation?;
+    let info = session.info.as_ref()?;
+    let home = shared::BuildingType::ALL
+        .into_iter()
+        .filter_map(|kind| info.building_def(kind))
+        .find(|def| def.work_inside().is_some_and(|work| work.workers == was))?;
+    Some(format!(
+        "Right click a {} to send it back in.",
+        home.name.to_lowercase()
+    ))
 }
 
 /// Large portrait on the left; name, health and activity on the right.
@@ -267,7 +301,7 @@ fn single(
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
-    let kind = (names.thing)(entity.entity_type, entity.owner);
+    let kind = (names.thing)(shown_as(entity), entity.owner);
     paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
 
     let painter = ui.painter();
@@ -281,8 +315,15 @@ fn single(
         palette::GOLD_BRIGHT,
     );
     painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
-    let id = match lines.city_name {
-        Some(_) => format!("{kind} · #{}", entity.id.0),
+    // What it is, when it goes by another name: a town center under its
+    // city's, a citizen who is a scholar.
+    let is_a = match (lines.city_name, entity.vocation) {
+        (Some(_), _) => Some(kind.clone()),
+        (None, Some(_)) => Some((names.thing)(entity.entity_type, entity.owner)),
+        (None, None) => None,
+    };
+    let id = match is_a {
+        Some(is_a) => format!("{is_a} · #{}", entity.id.0),
         None => format!("#{}", entity.id.0),
     };
     let (tag, tag_colour) = match lines.rival {
@@ -336,7 +377,7 @@ fn single(
         theme::paint_meter(painter, bar, progress);
         y += 12.0;
     }
-    for line in [lines.stats, lines.city].into_iter().flatten() {
+    for line in [lines.stats, lines.city, lines.note].into_iter().flatten() {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -582,7 +623,7 @@ fn grid(
         let (row, col) = (index / columns, index % columns);
         let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
         let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
-        let kind = (names.thing)(entity.entity_type, entity.owner);
+        let kind = (names.thing)(shown_as(entity), entity.owner);
         let response = ui
             .interact(
                 rect,
@@ -838,6 +879,7 @@ mod tests {
             assimilating: None,
             trade: None,
             facing: None,
+            vocation: None,
         }
     }
 
@@ -922,6 +964,27 @@ mod tests {
             Some("Researching <irrigation> (+1 queued)")
         );
         assert_eq!(production_progress(&library), Some(0.75));
+    }
+
+    #[test]
+    fn a_scholar_let_out_is_shown_as_a_scholar() {
+        let citizen = entity(EntityType::Unit(UnitType::Citizen));
+        assert_eq!(shown_as(&citizen), EntityType::Unit(UnitType::Citizen));
+        let let_out = EntitySnapshot {
+            vocation: Some(UnitType::Scholar),
+            ..citizen
+        };
+        assert_eq!(shown_as(&let_out), EntityType::Unit(UnitType::Scholar));
+        // It still does a citizen's work, and says so.
+        let working = EntitySnapshot {
+            citizen: Some(CitizenState {
+                activity: CitizenActivity::Working,
+                building: None,
+                facing: None,
+            }),
+            ..let_out
+        };
+        assert_eq!(status_line(&working, &NAMES).as_deref(), Some("Working"));
     }
 
     #[test]

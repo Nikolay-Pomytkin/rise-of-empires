@@ -119,6 +119,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         assimilating,
         trade,
         facing,
+        vocation,
     } = a;
     *id == b.id
         && *entity_type == b.entity_type
@@ -137,6 +138,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         && *combat == b.combat
         && *assimilating == b.assimilating
         && *trade == b.trade
+        && *vocation == b.vocation
         && facing.map(|f| f.map(f32::to_bits)) == b.facing.map(|f| f.map(f32::to_bits))
 }
 
