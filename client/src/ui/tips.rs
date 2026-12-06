@@ -216,10 +216,12 @@ pub fn ui_tips(
         return;
     };
     let screen = ctx.screen_rect();
-    // A light shade over the whole map that takes the pointer, so nothing
-    // is selected or ordered behind the plaque.
+    // A light shade over the whole map and the interface that takes the
+    // pointer, so nothing is selected or ordered behind the plaque: above
+    // the HUD's panels (in the middle layer), under the plaque (kept on top
+    // below).
     egui::Area::new(egui::Id::new("tips_scrim"))
-        .order(egui::Order::Middle)
+        .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
@@ -231,6 +233,11 @@ pub fn ui_tips(
     let tip = &TIPS[at];
     let mut show = settings.show_tips;
     let (mut previous, mut next, mut close) = (false, false, false);
+    // The plaque over the shade, however the shade was clicked.
+    ctx.move_to_top(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("tips"),
+    ));
     egui::Area::new(egui::Id::new("tips"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .order(egui::Order::Foreground)
