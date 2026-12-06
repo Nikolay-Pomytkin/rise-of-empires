@@ -1527,10 +1527,14 @@ fn square_ring_width(tiles: u32) -> f32 {
 }
 
 /// One depth order for every object: further back (higher x + z) draws first.
-/// Where `kind` at `grid` draws: flat fields on the ground, everything else
-/// by [`depth`].
+/// Where `kind` at `grid` draws: flat fields and oil seeps on the ground
+/// (so the oil well built over a seep covers it), everything else by
+/// [`depth`].
 fn object_depth(kind: EntityType, grid: Vec2) -> f32 {
-    if kind == EntityType::Building(BuildingType::Farm) {
+    if matches!(
+        kind,
+        EntityType::Building(BuildingType::Farm) | EntityType::ResourceNode(ResourceType::Oil)
+    ) {
         layers::FIELDS - (grid.x + grid.y) * 1e-5
     } else {
         depth(grid)

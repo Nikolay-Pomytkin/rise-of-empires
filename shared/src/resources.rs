@@ -38,7 +38,8 @@ impl ResourceType {
     pub fn footprint(self) -> u32 {
         match self {
             ResourceType::Stone => 3,
-            ResourceType::Oil => 2,
+            // A square patch of crude, which an oil well covers.
+            ResourceType::Oil => 3,
             _ => 1,
         }
     }

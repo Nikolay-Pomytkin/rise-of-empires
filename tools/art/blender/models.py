@@ -6522,51 +6522,68 @@ def _oil_mats(m):
     }
 
 
-def _crude_pool(o, x, y, r, seed=0, squash=0.7):
+def _crude_pool(o, x, y, r, seed=0, squash=0.7, z=0.0, halo=True):
     """A puddle of crude: a flat glossy lens with a lumpy rim, a few bubbles
-    and a dull ring where it has soaked into the ground."""
-    stain = cylinder(r * 1.35, 0.008, (x, y, 0.003), o["stain"], verts=28, smooth=False)
-    stain.scale = (1.0, squash * 1.05, 1.0)
-    lumpy(stain, strength=0.04, size=0.2, seed=seed)
-    pool = sphere(r, (x, y, 0.004), o["crude"], scale=(1.0, squash, 0.05), subdiv=3)
+    and a dull ring where it has soaked into the ground (or the planks, at
+    height `z`). Without `halo`, no ring: for pools on ground that is
+    already soaked."""
+    if halo:
+        stain = cylinder(r * 1.35, 0.008, (x, y, z + 0.003), o["stain"], verts=28, smooth=False)
+        stain.scale = (1.0, squash * 1.05, 1.0)
+        lumpy(stain, strength=0.04, size=0.2, seed=seed)
+    pool = sphere(r, (x, y, z + 0.004), o["crude"], scale=(1.0, squash, 0.05), subdiv=3)
     lumpy(pool, strength=0.015, size=0.12, seed=seed + 1)
     rng = random.Random(seed)
     for _ in range(4):
         a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.1, 0.6) * r
         b = rng.uniform(0.012, 0.03)
-        sphere(b, (x + d * math.cos(a), y + d * math.sin(a) * squash, 0.012), o["crude"], scale=(1, 1, 0.6), subdiv=2)
+        sphere(b, (x + d * math.cos(a), y + d * math.sin(a) * squash, z + 0.012), o["crude"], scale=(1, 1, 0.6), subdiv=2)
+
+
+# A seep is a square patch of crude three tiles across, and the oil well is
+# a square yard built right over it, covering it (`OnDeposit` placement).
+SEEP_HALF = 1.35
 
 
 def oil_seep():
-    """Crude welling up through blackened earth two tiles across: a glossy
-    pool with bubbles and two smaller ones, sooty cracked ground fading into
-    the terrain, a few dead reeds and dark stones."""
+    """A square patch of crude three tiles across: blackened, oil-soaked
+    earth with a clear square edge, pools of glossy crude gathered in its
+    hollows, bubbles where it wells up, and a few dark stones."""
     m = M()
     o = _oil_mats(m)
     rng = random.Random(61)
-    # Sooty ground, fading out raggedly into whatever the game draws.
-    soot = paint("soot", (0.16, 0.14, 0.12), (0.07, 0.065, 0.06), scale=6, roughness=0.7)
-    fading_pad(0.95, 0.85, soot, fade=0.75, opacity=0.9, round_=True, name="seep")
-    crack = tint(o["stain"], 0.5)
-    for _ in range(12):
-        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.3, 0.62)
-        box((rng.uniform(0.1, 0.22), 0.012, 0.004), (d * math.cos(a), d * math.sin(a) * 0.86, 0.012), crack, rot=(0, 0, a + rng.uniform(-0.6, 0.6)), bevel=False)
-    _crude_pool(o, 0.06, 0.04, 0.4, seed=62)
-    _crude_pool(o, -0.46, -0.3, 0.15, seed=63)
-    _crude_pool(o, 0.44, -0.42, 0.1, seed=64)
-    # Stones on the rim, dark with the oil that has crept up them.
-    for k in range(6):
-        a = rng.uniform(0, 2 * math.pi)
-        d = rng.uniform(0.5, 0.66)
-        r = rng.uniform(0.03, 0.055)
-        st = sphere(r, (d * math.cos(a), d * math.sin(a) * 0.86, r * 0.3), m["dark_stone"] if k % 2 else tint(m["rock"], 0.7), scale=(1.2, 1.0, 0.6), subdiv=2)
-        lumpy(st, strength=0.015, size=0.04, seed=70 + k)
-    # Dead reeds at one side.
-    reed = tint(m["straw"], 0.55)
-    for k in range(9):
-        x, y = -0.56 + rng.uniform(-0.1, 0.1), 0.32 + rng.uniform(-0.1, 0.1)
-        h = rng.uniform(0.14, 0.26)
-        cylinder(0.006, h, (x, y, h / 2), reed, verts=4, radius_top=0.002, rot=(rng.uniform(-0.25, 0.25), rng.uniform(-0.25, 0.25), 0))
+    soot = paint("seep_soot", (0.06, 0.052, 0.046), (0.025, 0.022, 0.02), scale=6, roughness=0.45)
+    # The soaked square, with only a narrow ragged fade so it stays square,
+    # and a fainter stain creeping a little beyond it.
+    fading_pad(SEEP_HALF + 0.12, SEEP_HALF + 0.12, o["stain"], fade=0.3, opacity=0.55, name="seep_halo")
+    fading_pad(SEEP_HALF, SEEP_HALF, soot, fade=0.16, opacity=0.95, z=0.008, name="seep")
+    # Pools of crude on a jittered grid, so the dark reads as a square made
+    # of puddles rather than one round pond.
+    k = 0
+    for gx in (-0.9, -0.3, 0.3, 0.9):
+        for gy in (-0.9, -0.3, 0.3, 0.9):
+            x, y = gx + rng.uniform(-0.14, 0.14), gy + rng.uniform(-0.14, 0.14)
+            r = rng.uniform(0.26, 0.36)
+            _crude_pool(o, x, y, r, seed=100 + k, squash=rng.uniform(0.8, 1.0), z=0.01, halo=False)
+            k += 1
+    # The source: a wider pool off the middle, still bubbling.
+    _crude_pool(o, 0.1, 0.05, 0.5, seed=62, squash=0.92, z=0.012, halo=False)
+    for b in range(7):
+        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.0, 0.25)
+        sphere(rng.uniform(0.02, 0.04), (0.1 + d * math.cos(a), 0.05 + d * math.sin(a), 0.03), o["crude"], scale=(1, 1, 0.7), subdiv=2)
+    # Cracks in the drying crust between the pools.
+    crack = tint(o["stain"], 0.45)
+    for _ in range(16):
+        x, y = rng.uniform(-1.2, 1.2), rng.uniform(-1.2, 1.2)
+        box((rng.uniform(0.1, 0.24), 0.012, 0.004), (x, y, 0.016), crack, rot=(0, 0, rng.uniform(0, math.pi)), bevel=False)
+    # Stones along the edge, dark with the oil that has crept up them.
+    for n in range(10):
+        side = rng.choice((-1, 1))
+        along = rng.uniform(-1.25, 1.25)
+        x, y = (side * rng.uniform(1.15, 1.32), along) if n % 2 else (along, side * rng.uniform(1.15, 1.32))
+        r = rng.uniform(0.03, 0.06)
+        st = sphere(r, (x, y, r * 0.3), tint(m["dark_stone"], 0.35) if n % 3 else tint(m["rock"], 0.3), scale=(1.2, 1.0, 0.6), subdiv=2)
+        lumpy(st, strength=0.015, size=0.04, seed=70 + n)
 
 
 def _derrick(m, o, x, y, h=2.1, base=0.62):
@@ -6601,11 +6618,11 @@ def _derrick(m, o, x, y, h=2.1, base=0.62):
     _pennant(m, x + top / 2, y + top / 2, h + 0.45)
 
 
-def _pumpjack(m, o, x, y, rot=0.0):
+def _pumpjack(m, o, x, y, rot=0.0, z=0.0):
     """A walking-beam pump: an A-frame samson post, a beam with a
     horse's-head end over the well and a crank and counterweight at the
     other, on a timber sill."""
-    root = _root(x, y, 0.0, rot)
+    root = _root(x, y, z, rot)
     box((0.9, 0.18, 0.06), (0, 0, 0.03), m["timber"], parent=root)
     for s in (-1, 1):
         stretch(rod(0.022, o["tarred"], parent=root, verts=4), (-0.12, s * 0.07, 0.06), (0.0, s * 0.025, 0.52))
@@ -6625,50 +6642,109 @@ def _pumpjack(m, o, x, y, rot=0.0):
     cylinder(0.04, 0.12, (0.5, 0, 0.06), m["iron"], verts=10, parent=root)  # the wellhead
 
 
+def _yard_fence(m, half, gap=0.0):
+    """A low post-and-rail fence round a square yard, `half` tiles from its
+    middle, open for `gap` on the front corner (toward -x, -y) to walk in."""
+    rail = m["timber"]
+    for side in ("x", "-x", "y", "-y"):
+        sign = -1 if side.startswith("-") else 1
+        posts = 7
+        for k in range(posts):
+            t = -half + 2 * half * k / (posts - 1)
+            front = sign < 0 and t < -half + gap
+            if front and k != 0:
+                continue
+            x, y = (sign * half, t) if side.endswith("x") else (t, sign * half)
+            box((0.05, 0.05, 0.24), (x, y, 0.12), rail)
+        lo = -half + (gap if sign < 0 else 0.0)
+        length = half - lo
+        mid = (lo + half) / 2
+        for z in (0.1, 0.2):
+            if side.endswith("x"):
+                box((0.03, length, 0.03), (sign * half, mid, z), rail, bevel=False)
+            else:
+                box((length, 0.03, 0.03), (mid, sign * half, z), rail, bevel=False)
+
+
 def oil_well():
-    """An oil field: a timber derrick over the bore at the back, a
-    walking-beam pump at work in front of it, a boiler shed with a smoking
-    stack, a riveted tank with a team band, barrels of crude, piping, and
-    black stains where it has spilt."""
+    """An oil well yard, a square three tiles across built right over its
+    seep: a plank deck on the soaked ground with crude oozing out round its
+    edge, a timber derrick over the bore in the middle, two walking-beam
+    pumps at work, a riveted tank with a team band, a boiler shed with a
+    smoking stack, piping, barrels, and a low fence round it all."""
     m = BM()
     o = _oil_mats(m)
-    dirt_patch(1.0, 1.0, seed=71)
     rng = random.Random(71)
-    for k in range(5):
-        a, d = rng.uniform(0, 2 * math.pi), rng.uniform(0.1, 0.7)
-        _crude_pool(o, d * math.cos(a), d * math.sin(a), rng.uniform(0.06, 0.14), seed=72 + k, squash=0.8)
-    _derrick(m, o, 0.42, 0.42, h=2.05, base=0.6)
-    _pumpjack(m, o, -0.2, -0.05, rot=math.radians(20))
-    # The boiler shed, planked under a tin roof, its stack smoking.
-    shed = (-0.6, 0.5)
-    box((0.5, 0.46, 0.42), (shed[0], shed[1], 0.21), m["wood"])
-    roof = box((0.58, 0.54, 0.03), (shed[0], shed[1], 0.45), o["plate"], rot=(math.radians(8), 0, 0))
+    half = 1.5
+    # The seep beneath, showing round the deck's edge.
+    soot = paint("seep_soot", (0.06, 0.052, 0.046), (0.025, 0.022, 0.02), scale=6, roughness=0.45)
+    fading_pad(half, half, soot, fade=0.14, opacity=0.95, name="seep")
+    for k in range(10):
+        side, along = rng.choice((-1, 1)), rng.uniform(-1.2, 1.2)
+        x, y = (side * 1.38, along) if k % 2 else (along, side * 1.38)
+        _crude_pool(o, x, y, rng.uniform(0.07, 0.12), seed=90 + k, squash=0.85, z=0.008)
+    # The deck: planks on sleepers, a little in from the edge.
+    deck = 1.28
+    top = 0.07
+    for y in (-1.0, -0.33, 0.33, 1.0):
+        box((2 * deck, 0.1, 0.04), (0, y, 0.02), m["timber"], bevel=False)
+    planks = 14
+    width = 2 * deck / planks
+    # Weathered, and darkened by years of spilt crude.
+    shades = [
+        paint(f"well_deck_{k}", (0.2 * f, 0.135 * f, 0.085 * f), (0.12 * f, 0.08 * f, 0.05 * f), scale=10)
+        for k, f in enumerate((1.0, 0.85, 1.12, 0.75))
+    ]
+    for k in range(planks):
+        x = -deck + width * (k + 0.5)
+        box((width - 0.012, 2 * deck, 0.03), (x, 0, top - 0.015), shades[rng.randrange(len(shades))], bevel=False)
+    # Spills on the planks.
+    for k in range(6):
+        x, y = rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0)
+        _crude_pool(o, x, y, rng.uniform(0.05, 0.1), seed=80 + k, squash=0.85, z=top)
+    _yard_fence(m, 1.42, gap=0.9)
+    # The derrick over the bore, in the middle toward the back.
+    _derrick(m, o, 0.2, 0.2, h=2.45, base=0.72)
+    # Two pumps at work on the front half.
+    _pumpjack(m, o, -0.7, -0.15, rot=math.radians(90), z=top)
+    _pumpjack(m, o, 0.15, -0.8, rot=math.radians(0), z=top)
+    # The tank, on the right: riveted plate on a timber ring, a team band
+    # and a ladder.
+    tx, ty = 0.8, -0.05
+    cylinder(0.36, 0.05, (tx, ty, top + 0.025), m["timber"], verts=20)
+    cylinder(0.32, 0.55, (tx + 0.0, ty, top + 0.33), o["plate"], verts=20)
+    cylinder(0.33, 0.09, (tx, ty, top + 0.42), m["team"], verts=20)
+    cylinder(0.34, 0.05, (tx, ty, top + 0.62), o["rust"], verts=20, radius_top=0.09)
+    for z in (0.14, 0.26, 0.54):
+        ring(0.322, 0.006, (tx, ty, top + z), m["iron"], segments=20)
+    for z in (0.12, 0.24, 0.36, 0.48):
+        box((0.1, 0.012, 0.012), (tx - 0.3, ty - 0.12, top + z), m["iron"], bevel=False, rot=(0, 0, math.radians(-30)))
+    # A smaller tank behind it.
+    cylinder(0.2, 0.36, (0.95, 0.75, top + 0.18), o["plate"], verts=16)
+    cylinder(0.21, 0.06, (0.95, 0.75, top + 0.3), m["team"], verts=16)
+    cylinder(0.21, 0.04, (0.95, 0.75, top + 0.38), o["rust"], verts=16, radius_top=0.06)
+    # Pipes from the pumps to the tank, on trestles.
+    for a, b in (((-0.2, -0.15), (tx - 0.3, ty)), ((0.65, -0.8), (tx, ty - 0.3))):
+        stretch(rod(0.018, o["rust"], verts=8), (a[0], a[1], top + 0.1), (b[0], b[1], top + 0.1))
+    for (px, py) in ((0.15, -0.1), (0.75, -0.55)):
+        box((0.03, 0.08, 0.1), (px, py, top + 0.05), m["timber"])
+    # The boiler shed, back left: planked under a tin roof, its stack
+    # smoking.
+    sx, sy = -0.75, 0.8
+    box((0.6, 0.5, 0.44), (sx, sy, top + 0.22), m["wood"])
+    roof = box((0.68, 0.58, 0.03), (sx, sy, top + 0.47), o["plate"])
     roof.rotation_euler = (math.radians(8), 0, 0)
-    door = Wall("-y", shed[1] - 0.23)
-    door.box(shed[0] + 0.08, 0.15, 0.16, 0.28, 0.01, m["door"])
-    cylinder(0.045, 0.7, (shed[0] - 0.12, shed[1] + 0.08, 0.75), o["rust"], verts=10)
+    door = Wall("-y", sy - 0.25)
+    door.box(sx + 0.1, top + 0.15, 0.16, 0.28, 0.01, m["door"])
+    cylinder(0.05, 0.8, (sx - 0.15, sy + 0.08, top + 0.8), o["rust"], verts=10)
     for k in range(3):
-        sphere(0.05 + k * 0.025, (shed[0] - 0.12 - k * 0.04, shed[1] + 0.08 + k * 0.03, 1.15 + k * 0.1), tint(m["stone"], 0.7 + 0.1 * k), scale=(1.0, 1.0, 0.8), subdiv=2)
-    # The tank: riveted plate on a timber ring, a team band and a ladder.
-    tx, ty = 0.55, -0.45
-    cylinder(0.32, 0.05, (tx, ty, 0.025), m["timber"], verts=20)
-    cylinder(0.28, 0.46, (tx, ty, 0.28), o["plate"], verts=20)
-    cylinder(0.29, 0.08, (tx, ty, 0.36), m["team"], verts=20)
-    cylinder(0.3, 0.05, (tx, ty, 0.52), o["rust"], verts=20, radius_top=0.08)
-    for z in (0.12, 0.22, 0.46):
-        ring(0.282, 0.006, (tx, ty, z), m["iron"], segments=20)
-    for z in (0.1, 0.2, 0.3, 0.4):
-        box((0.1, 0.012, 0.012), (tx - 0.25, ty - 0.12, z), m["iron"], bevel=False, rot=(0, 0, math.radians(-30)))
-    # Pipe from the pump to the tank, on trestles.
-    stretch(rod(0.018, o["rust"], verts=8), (0.3, -0.05, 0.12), (tx - 0.2, ty + 0.12, 0.12))
-    for (px, py) in ((0.12, -0.1), (0.25, -0.22)):
-        box((0.03, 0.08, 0.1), (px, py, 0.05), m["timber"])
-    # Barrels, some tarred, one on its side spilling.
-    for (bx, by) in ((-0.75, -0.55), (-0.62, -0.7), (-0.82, -0.36)):
-        _barrel(m, bx, by, r=0.07, h=0.18)
-    _barrel(m, -0.45, -0.78, r=0.07, h=0.18, lying=True, rot=0.4)
-    _crude_pool(o, -0.34, -0.82, 0.09, seed=80)
-    _crate(m, -0.85, 0.0, s=0.15, rot=0.2)
+        sphere(0.055 + k * 0.025, (sx - 0.15 - k * 0.04, sy + 0.08 + k * 0.03, top + 1.25 + k * 0.1), tint(m["stone"], 0.7 + 0.1 * k), scale=(1.0, 1.0, 0.8), subdiv=2)
+    # Barrels of crude by the gate, one on its side spilling, and a crate.
+    for (bx, by) in ((-1.05, -0.55), (-0.9, -0.68), (-1.1, -0.35), (-0.95, -0.42)):
+        _barrel(m, bx, by, z=top, r=0.07, h=0.18)
+    _barrel(m, -0.45, -1.05, z=top, r=0.07, h=0.18, lying=True, rot=0.4)
+    _crude_pool(o, -0.32, -1.1, 0.08, seed=79, z=top)
+    _crate(m, -1.05, 0.2, s=0.15, rot=0.2, z=top)
 
 
 # The oil well is an industrial site, the same in every culture.

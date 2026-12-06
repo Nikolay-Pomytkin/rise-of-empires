@@ -68,7 +68,7 @@ ASSETS_CFG = {
     },
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
-    "oil_seep": ("resources", 3, 0.0, 0.95),
+    "oil_seep": ("resources", 3, 0.0, 1.5),
     **{
         f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.5)
         for suffix in ("", "_winter", "_desert")
@@ -77,7 +77,7 @@ ASSETS_CFG = {
     "farm": ("buildings", 5, 0.0, 1.5),
     "lumber_camp": ("buildings", 5, 0.0, 1.0),
     "mine": ("buildings", 5, 0.0, 1.0),
-    "oil_well": ("buildings", 5, 0.0, 1.0),
+    "oil_well": ("buildings", 5, 0.0, 1.5),
     "library": ("buildings", 6, 0.0, 1.5),
     "granary": ("buildings", 5, 0.0, 1.0),
     "lumber_mill": ("buildings", 5, 0.0, 1.0),

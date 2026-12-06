@@ -75,8 +75,8 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
         return Vec::new();
     };
     let radius = match def.placement {
-        Placement::NearResource { radius, .. } | Placement::NextToDeposit { radius, .. } => radius,
-        Placement::Anywhere | Placement::Coast => 0.0,
+        Placement::NearResource { radius, .. } => radius,
+        Placement::Anywhere | Placement::Coast | Placement::OnDeposit { .. } => 0.0,
     };
     let claimed = claimed_nodes(snapshot);
     let free = info
@@ -113,9 +113,39 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
     .collect()
 }
 
-/// The placement grid step (half tiles) nearest a point on the map.
-pub fn placement_step(grid: Vec2) -> IVec2 {
-    IVec2::new(nearest_grid_step(grid.x), nearest_grid_step(grid.y))
+/// How near the pointer a deposit must be, in tiles, for a building that
+/// stands on one to jump onto it.
+const DEPOSIT_SNAP: f32 = 2.0;
+
+/// Where `building` would go with the pointer at a point on the map: the
+/// placement grid step (half tiles) nearest it, or, for a building that
+/// stands on a deposit (an oil well), the nearest deposit within
+/// [`DEPOSIT_SNAP`] tiles of it, so the player needn't find its exact middle.
+pub fn placement_step(session: &SimSession, building: Option<BuildingType>, grid: Vec2) -> IVec2 {
+    let plain = IVec2::new(nearest_grid_step(grid.x), nearest_grid_step(grid.y));
+    let resource = match session
+        .info
+        .as_ref()
+        .zip(building)
+        .and_then(|(info, building)| info.building_def(building))
+        .map(|def| def.placement)
+    {
+        Some(Placement::OnDeposit { resource }) => resource,
+        _ => return plain,
+    };
+    let Some(info) = session.info.as_ref() else {
+        return plain;
+    };
+    info.nodes()
+        .iter()
+        .filter(|node| node.resource == resource)
+        .map(|node| (node.position[0], node.position[2]))
+        .map(|(x, z)| ((Vec2::new(x, z) - grid).length(), x, z))
+        .filter(|(d, ..)| *d <= DEPOSIT_SNAP)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(plain, |(_, x, z)| {
+            IVec2::new(nearest_grid_step(x), nearest_grid_step(z))
+        })
 }
 
 /// Why `building` can't go centred on grid step `step` (see
@@ -196,7 +226,9 @@ pub fn update_placement_ghost(
         &mut bevy::sprite::Anchor,
     )>,
 ) {
-    let step = input_state.mouse_grid.map(placement_step);
+    let step = input_state
+        .mouse_grid
+        .map(|grid| placement_step(&session, placement.placing, grid));
     let snapped = step.map(|step| {
         let (x, z) = grid_position(step.x, step.y);
         let screen = grid_to_screen(x, z);

@@ -156,7 +156,7 @@ impl BuildingDefs {
                 Placement::Anywhere => 1.0,
                 Placement::NearResource { count, radius, .. } if count > 0 => radius,
                 Placement::NearResource { .. } => 0.0,
-                Placement::NextToDeposit { radius, .. } => radius,
+                Placement::OnDeposit { .. } => 1.0,
                 Placement::Coast => 1.0,
             };
             if !radius.is_finite() || radius <= 0.0 {

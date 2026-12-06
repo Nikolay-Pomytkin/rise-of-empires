@@ -315,7 +315,7 @@ pub fn handle_pointer(
             if let Some(grid) = input_state.mouse_grid {
                 // Same rules the sim enforces; a refused site keeps placement
                 // open so the player can pick another spot.
-                let step = crate::render::placement_step(grid);
+                let step = crate::render::placement_step(&session, Some(building), grid);
                 if crate::render::placement_problem(
                     &session,
                     selection.active_player,

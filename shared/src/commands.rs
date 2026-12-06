@@ -109,7 +109,8 @@ pub enum BuildingType {
     TerracottaArmy,
     GreatWall,
     HagiaSophia,
-    /// Beside an oil seep, from the Industrial Age: citizens pump oil.
+    /// Right on an oil seep, covering it, from the Industrial Age: citizens
+    /// pump oil.
     OilWell,
     /// From the Medieval Age, one per city: shoots arrows at enemies in
     /// reach, more with soldiers garrisoned inside, and pushes its city's
