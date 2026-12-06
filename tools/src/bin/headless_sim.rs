@@ -261,6 +261,14 @@ fn main() -> ExitCode {
                     },
                 );
             }
+            let prices: Vec<String> = shared::TRADED
+                .iter()
+                .map(|&r| {
+                    let price = snapshot.market.price(r).unwrap_or(0);
+                    format!("{} {price}", format!("{r:?}").to_lowercase())
+                })
+                .collect();
+            println!("  Market (gold per {}): {}", shared::LOT, prices.join(", "));
             println!("Snapshot hash: {}", snapshot.compute_hash());
             ExitCode::SUCCESS
         }

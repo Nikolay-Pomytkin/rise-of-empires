@@ -214,6 +214,11 @@ impl MatchInfo {
         &self.data.tech_tree
     }
 
+    /// Whether a player in `age` may buy and sell `resource` at a market.
+    pub fn market_trades(&self, age: &shared::AgeId, resource: shared::ResourceType) -> bool {
+        self.data.market_trades(age, resource)
+    }
+
     /// `player`'s modifiers as `snapshot` shows them: their research, and
     /// the wonders they hold finished and settled, as the sim works them
     /// out.
