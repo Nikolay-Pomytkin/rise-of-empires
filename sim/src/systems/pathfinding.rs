@@ -274,6 +274,8 @@ type PathQuery<'w, 's> = Query<
         Option<&'static mut CitizenTask>,
         Option<&'static Repath>,
         Option<&'static Mobility>,
+        // A formation's spot moves with the destination.
+        Option<&'static mut Facing>,
     ),
     Or<(Changed<MoveTarget>, With<Repath>)>,
 >;
@@ -292,7 +294,7 @@ pub fn pathfinding_system(
     roads: Res<Roads>,
     mut units: PathQuery,
 ) {
-    for (entity, pos, mut target, mut task, repath, mobility) in units.iter_mut() {
+    for (entity, pos, mut target, mut task, repath, mobility, mut facing) in units.iter_mut() {
         let own = task.as_ref().and_then(|t| t.building());
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let mut walker = Walker::new(&obstacles, own, pos.x, pos.z).on(domain);
@@ -301,15 +303,21 @@ pub fn pathfinding_system(
         }
         let start = cell_of(pos.x, pos.z);
         let goal = cell_of(target.x, target.z);
-        // Move the destination (and a citizen's goal, if that was it). Not a
-        // new order, so no change is flagged: that would plan again, and send
-        // a citizen off again.
+        // Move the destination (and a citizen's goal, if that was it, or a
+        // formation's spot, so the unit still turns to face its way once
+        // there). Not a new order, so no change is flagged: that would plan
+        // again, and send a citizen off again.
         let mut retarget = |cell: Cell| {
             let (x, z) = cell_centre(cell);
             if let Some(task) = task.as_mut() {
                 let task = task.bypass_change_detection();
                 if task.goal == (target.x, target.z) {
                     task.goal = (x, z);
+                }
+            }
+            if let Some(facing) = facing.as_mut() {
+                if facing.spot == (target.x, target.z) {
+                    facing.spot = (x, z);
                 }
             }
             let target = target.bypass_change_detection();

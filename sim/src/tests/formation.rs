@@ -70,3 +70,43 @@ fn a_formation_puts_foot_soldiers_in_front_and_faces_the_way_dragged() {
     step(&mut runtime, 20 * 10);
     assert_eq!(entity(&runtime, archer).unwrap().facing, None);
 }
+
+#[test]
+fn a_unit_whose_spot_is_on_a_building_still_faces_the_way_dragged() {
+    let (mut runtime, layout) = rich_runtime(31);
+    let (sx, sz) = layout.start;
+    // Dragged out right over the town center: the middle spots are inside
+    // it, and pathfinding moves those units to the nearest clear ground.
+    let hoplites: Vec<EntityId> = (0..6)
+        .map(|i| {
+            let at = runtime
+                .map()
+                .nearest_land(sx + 6.0, sz + i as f32 - 3.0, 6)
+                .expect("land");
+            spawn_unit_at(&mut runtime, UnitType::Infantry, ME, at)
+        })
+        .collect();
+    step(&mut runtime, 1);
+    let facing = [0.0, 1.0];
+    let tick = runtime.current_tick() + 1;
+    runtime.enqueue_commands(vec![command(
+        tick,
+        0,
+        GameCommand::Move {
+            entities: hoplites.clone(),
+            target_x: sx,
+            target_z: sz,
+            facing: Some(facing),
+        },
+    )]);
+    step(&mut runtime, 20 * 20);
+    for &id in &hoplites {
+        let unit = entity(&runtime, id).expect("still there");
+        assert_eq!(
+            unit.facing,
+            Some(facing),
+            "{id:?} at {:?}",
+            at(&runtime, id)
+        );
+    }
+}

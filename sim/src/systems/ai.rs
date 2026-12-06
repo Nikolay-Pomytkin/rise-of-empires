@@ -1373,12 +1373,16 @@ impl<'a> Turn<'a> {
         {
             return Progress::OutOfReach;
         }
-        if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
-        }
         let Some(capital) = self.towns().next() else {
             return Progress::OutOfReach;
         };
+        // Saving up only for one there is room for.
+        if self.find_site_in(def, Some(capital)).is_none() {
+            return Progress::OutOfReach;
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return Progress::Saving;
+        }
         if self.construct_in(BuildingType::Castle, Some(capital)) {
             Progress::Ordered
         } else {
@@ -1409,12 +1413,16 @@ impl<'a> Turn<'a> {
         {
             return Progress::OutOfReach;
         }
-        if !self.budget.can_afford(&def.cost) {
-            return Progress::Saving;
-        }
         let Some(capital) = self.towns().next() else {
             return Progress::OutOfReach;
         };
+        // Saving up only for one there is room for.
+        if self.find_site_in(def, Some(capital)).is_none() {
+            return Progress::OutOfReach;
+        }
+        if !self.budget.can_afford(&def.cost) {
+            return Progress::Saving;
+        }
         if self.construct_in(BuildingType::Temple, Some(capital)) {
             Progress::Ordered
         } else {

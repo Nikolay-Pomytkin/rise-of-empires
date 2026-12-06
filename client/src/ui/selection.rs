@@ -41,6 +41,7 @@ pub fn ui_selection_panel(
     cities: Res<crate::cities::CityNames>,
     state: Res<State<crate::game_state::GameState>>,
     art_loading: Res<crate::render::MatchArtLoading>,
+    tips: Res<super::Tips>,
 ) {
     // The player's own units among them, which they may delete.
     let doomed = crate::input::own_units_selected(&session, &selection);
@@ -164,10 +165,10 @@ pub fn ui_selection_panel(
             delete = delete_button(ui);
         }
     });
-    // Behind the pause menu, or while a local match waits for its art, it
-    // takes no orders (as the command card).
-    let running =
-        *state.get() == crate::game_state::GameState::InGame && !(art_loading.0 && !session.remote);
+    // Behind the pause menu, or while a local match waits for its art or
+    // its tips, it takes no orders (as the command card).
+    let waiting = (art_loading.0 || tips.holds()) && !session.remote;
+    let running = *state.get() == crate::game_state::GameState::InGame && !waiting;
     if delete && running {
         session.enqueue(GameCommand::Delete { entities: doomed });
     }

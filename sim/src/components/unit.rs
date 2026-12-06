@@ -140,18 +140,22 @@ pub struct Trader {
     pub heading_away: bool,
     /// How long the route is (`shared::route_tiles`), which sets the pay.
     pub route_tiles: u32,
-    /// The post it was last paid at. It is paid at each end in turn, never
-    /// twice running at one, so an order sending it back to where it was
-    /// just paid pays nothing there. Kept when it stops trading, so
-    /// stopping and starting again doesn't pay twice either.
+    /// The post it was last paid at (the market that trained it, before
+    /// its first trip). It is paid at each end in turn, never twice running
+    /// in one city, so an order sending it back to where it was just paid,
+    /// or to the other trade post of that city, pays nothing there. Kept
+    /// when it stops trading, so stopping and starting again doesn't pay
+    /// twice either.
     pub paid_at: Option<EntityId>,
 }
 
 impl Trader {
-    /// Waiting at `home`, a market that just trained it, for a route.
+    /// Waiting at `home`, a market that just trained it, for a route. It
+    /// counts as paid there: its first pay is at the other end.
     pub fn waiting_at(home: EntityId) -> Self {
         Self {
             home: Some(home),
+            paid_at: Some(home),
             ..Self::default()
         }
     }
