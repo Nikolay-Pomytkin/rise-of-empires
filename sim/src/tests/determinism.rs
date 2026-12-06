@@ -186,6 +186,7 @@ fn test_snapshot_hash_consistency() {
             capital: None,
             land_share: 0,
             trade_roads: Vec::new(),
+            ruler: None,
         }],
         sim_digest: 0,
     };
@@ -221,6 +222,7 @@ fn test_snapshot_hash_different() {
             capital: None,
             land_share: 0,
             trade_roads: Vec::new(),
+            ruler: None,
         }],
         sim_digest: 0,
     };
@@ -355,6 +357,7 @@ fn full_snapshot() -> WorldSnapshot {
             capital: None,
             land_share: 0,
             trade_roads: Vec::new(),
+            ruler: None,
         }],
         sim_digest: 0,
     }

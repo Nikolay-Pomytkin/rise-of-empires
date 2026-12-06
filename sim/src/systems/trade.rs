@@ -348,8 +348,10 @@ pub fn trade_system(
             continue;
         }
 
-        let speed_centi = (unit.move_speed * 100.0).round().max(0.0) as u32;
-        let bonus = modifiers.get(player).trade_bonus;
+        let mods = modifiers.get(player);
+        let speed = mods.speed(unit.unit_type, unit.move_speed);
+        let speed_centi = (speed * 100.0).round().max(0.0) as u32;
+        let bonus = mods.trade_bonus;
         *income.entry(player.0).or_default() +=
             gold_per_minute(trader.route_tiles, speed_centi, bonus);
     }

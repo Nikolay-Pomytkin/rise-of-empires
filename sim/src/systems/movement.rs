@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use bevy_ecs::prelude::*;
-use shared::{Domain, EntityId};
+use shared::{Domain, EntityId, PlayerId};
 
 use crate::components::*;
+use crate::data::{Modifiers, PlayerModifiers};
 use crate::systems::pathfinding::{
     cell_centre, cell_of, nearest_free_cell, point_free, Obstacles, Walker,
 };
@@ -52,6 +53,7 @@ type MovementQuery<'w, 's> = Query<
         Option<&'static CitizenTask>,
         Option<&'static mut Velocity>,
         Option<&'static Mobility>,
+        &'static Owner,
     ),
 >;
 
@@ -73,11 +75,16 @@ pub fn movement_system(
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
     roads: Res<Roads>,
+    modifiers: Res<PlayerModifiers>,
 ) {
     let dt = tick.tick_duration;
     const ARRIVAL_THRESHOLD: f32 = 0.1;
+    // Each player's modifiers, for how much faster their units of a type
+    // move (a leader's bonus), looked up once a tick.
+    let mut faster: BTreeMap<PlayerId, Modifiers> = BTreeMap::new();
 
-    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility) in units.iter_mut()
+    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility, owner) in
+        units.iter_mut()
     {
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         // The next waypoint, or the target itself.
@@ -104,11 +111,13 @@ pub fn movement_system(
             continue;
         }
 
+        let own = faster
+            .entry(owner.player_id)
+            .or_insert_with(|| modifiers.get(owner.player_id))
+            .speed(unit.unit_type, unit.move_speed);
         let speed = match domain {
-            Domain::Sea => unit.move_speed,
-            Domain::Land | Domain::Amphibious => {
-                unit.move_speed * road_speed_factor(&roads, pos.x, pos.z)
-            }
+            Domain::Sea => own,
+            Domain::Land | Domain::Amphibious => own * road_speed_factor(&roads, pos.x, pos.z),
         };
         let move_distance = speed * dt;
         let arrives = move_distance >= distance;

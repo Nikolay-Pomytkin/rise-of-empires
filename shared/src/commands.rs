@@ -68,6 +68,25 @@ impl UnitType {
         UnitType::Trebuchet,
     ];
 
+    /// Every tier of the unit, as a bonus names them: "infantry",
+    /// "archers", "warships".
+    pub fn line(self) -> &'static str {
+        match self {
+            UnitType::Citizen => "citizens",
+            UnitType::Infantry => "infantry",
+            UnitType::FishingBoat => "fishing boats",
+            UnitType::Warship => "warships",
+            UnitType::Scholar => "scholars",
+            UnitType::Scout => "scouts",
+            UnitType::Archer => "archers",
+            UnitType::Cavalry => "cavalry",
+            UnitType::MountedArcher => "horse archers",
+            UnitType::Catapult => "catapults",
+            UnitType::Trebuchet => "trebuchets",
+            UnitType::Caravan => "caravans",
+        }
+    }
+
     pub fn is_military(self) -> bool {
         Self::MILITARY.contains(&self)
     }

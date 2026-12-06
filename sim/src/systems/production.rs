@@ -264,7 +264,13 @@ pub(crate) fn complete_research(
         state.population_cap = (state.population_cap + age.population_cap).saturating_sub(before);
         state.current_age = AgeId::new(id);
         // The age's own effects (storage) count from this tick.
-        modifiers.recalculate(player_id, &state.researched_techs, id, game_data);
+        modifiers.recalculate(
+            player_id,
+            &state.researched_techs,
+            id,
+            state.ruler.as_ref(),
+            game_data,
+        );
     } else if !state.researched_techs.iter().any(|done| done == id) {
         if let Some(tech) = tree.get_tech(id) {
             for effect in &tech.effects {
@@ -278,6 +284,7 @@ pub(crate) fn complete_research(
             player_id,
             &state.researched_techs,
             &state.current_age.0,
+            state.ruler.as_ref(),
             game_data,
         );
     }

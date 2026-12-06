@@ -822,6 +822,7 @@ mod tests {
                 capital: None,
                 land_share: 0,
                 trade_roads: Vec::new(),
+                ruler: None,
             })
             .collect();
         snapshot

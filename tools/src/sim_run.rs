@@ -238,7 +238,7 @@ mod tests {
         let replay = ReplayFile {
             seed: 99,
             tick_rate: 20,
-            setup,
+            setup: setup.clone(),
             commands,
             checkpoints: record.checkpoints,
         };

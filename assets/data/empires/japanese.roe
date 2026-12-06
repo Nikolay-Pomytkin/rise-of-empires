@@ -4,6 +4,11 @@
     name: "Japanese Shogunate",
     description: "Island warlords bound by a code of honour. Samurai fight to the last, and terraced paddies feed armies that never break.",
     theme: "Infantry, Discipline",
+    effects: [
+        GatherRateBonus(resource: Food, percent: 10),
+        ProductionSpeedBonus(percent: 10),
+    ],
+    starting_resources: (food: 100),
     culture: Asian,
     // Its first city takes one of the capitals; later ones, other cities.
     capitals: [
@@ -34,12 +39,9 @@
             name: "Oda Nobunaga",
             title: "The Great Unifier",
             description: "Broke the old order with bold tactics and massed firearms, and began the unification of Japan.",
-            military_bonuses: (
-                attack_bonus: {Infantry: 2, Ranged: 1},
-                training_speed: 0.90,
-            ),
-            passive_traits: [
-                VisionRange(0.15),
+            effects: [
+                AttackBonus(unit: Infantry, percent: 10),
+                AttackBonus(unit: Archer, percent: 10),
             ],
         ),
         (
@@ -47,11 +49,9 @@
             name: "Tokugawa Ieyasu",
             title: "The Shogun",
             description: "Patient and methodical, he founded a shogunate that kept the peace for two and a half centuries.",
-            military_bonuses: (
-                defense_bonus: {Infantry: 3},
-            ),
-            passive_traits: [
-                FoodCostReduction(0.10),
+            effects: [
+                ArmorBonus(unit: Infantry, amount: 1),
+                Healing(per_second: 1),
             ],
         ),
     ],
@@ -87,11 +87,4 @@
             ],
         ),
     ],
-    resource_bonuses: (
-        gather_rate: {Food: 0.10},
-        starting_resources: (food: 150, wood: 100, stone: 0),
-    ),
-    tech_bonuses: (
-        research_speed: 0.95,
-    ),
 )

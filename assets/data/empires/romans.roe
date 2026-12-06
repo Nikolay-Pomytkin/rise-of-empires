@@ -4,6 +4,11 @@
     name: "Roman Empire",
     description: "Masters of infantry tactics and engineering. Roman legions are among the most disciplined soldiers in history, and their roads and aqueducts stand as testaments to their engineering prowess.",
     theme: "Infantry, Engineering",
+    effects: [
+        GatherRateBonus(resource: Stone, percent: 10),
+        BuildSpeedBonus(percent: 10),
+    ],
+    starting_resources: (stone: 100),
     culture: Mediterranean,
     // Its first city takes one of the capitals; later ones, other cities.
     capitals: [
@@ -34,13 +39,9 @@
             name: "Julius Caesar",
             title: "The Conqueror",
             description: "A brilliant military commander who expanded Rome's borders. His legions strike faster and harder.",
-            military_bonuses: (
-                attack_bonus: {Infantry: 2},
-                speed_bonus: {Infantry: 0.10},
-                training_speed: 0.90,
-            ),
-            passive_traits: [
-                MilitaryTrainingSpeed(0.15),
+            effects: [
+                AttackBonus(unit: Infantry, percent: 10),
+                SpeedBonus(unit: Infantry, percent: 10),
             ],
         ),
         (
@@ -48,12 +49,9 @@
             name: "Augustus",
             title: "The Builder",
             description: "First Emperor of Rome, known for transforming Rome from brick to marble. Buildings are stronger and cheaper.",
-            military_bonuses: (
-                defense_bonus: {Infantry: 2},
-            ),
-            passive_traits: [
-                BuildSpeed(0.20),
-                PopulationCap(10),
+            effects: [
+                BuildSpeedBonus(percent: 10),
+                BorderBonus(tiles: 1),
             ],
         ),
     ],
@@ -88,12 +86,4 @@
             ],
         ),
     ],
-    resource_bonuses: (
-        gather_rate: {Stone: 0.10},
-        starting_resources: (food: 100, wood: 100, stone: 50),
-    ),
-    tech_bonuses: (
-        research_speed: 1.0,
-        age_advance_discount: 0.0,
-    ),
 )

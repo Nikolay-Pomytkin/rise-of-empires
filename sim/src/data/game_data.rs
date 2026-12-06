@@ -3,11 +3,11 @@
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingType, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
-    ResourceType, UnitType,
+    ResourceType, Ruler, UnitType,
 };
 use std::collections::{BTreeMap, HashMap};
 
-use crate::data::{BuildingDefs, TechEffect, TechTree, UnitDefs};
+use crate::data::{BuildingDefs, EmpireData, TechEffect, TechTree, UnitDefs};
 
 /// Unit stats, embedded at compile time so native and WASM builds agree.
 const UNITS_ROE: &str = include_str!("../../../assets/data/units.roe");
@@ -22,6 +22,8 @@ pub struct GameData {
     pub tech_tree: TechTree,
     pub unit_defs: UnitDefs,
     pub building_defs: BuildingDefs,
+    /// The empires and their leaders, with the bonuses they give.
+    pub empires: EmpireData,
 }
 
 impl Default for GameData {
@@ -83,6 +85,7 @@ impl GameData {
             tech_tree,
             unit_defs,
             building_defs,
+            empires: crate::data::load_empire_data(),
         })
     }
 
@@ -296,11 +299,12 @@ impl PlayerModifiers {
         player_id: PlayerId,
         researched_techs: &[String],
         current_age: &str,
+        ruler: Option<&Ruler>,
         data: &GameData,
     ) {
         let wonders = self.wonders(player_id).to_vec();
         *self.get_mut(player_id) =
-            Modifiers::compute(researched_techs, current_age, &wonders, data);
+            Modifiers::compute(researched_techs, current_age, &wonders, ruler, data);
     }
 
     /// The wonders `player_id` holds, finished and settled.
@@ -382,6 +386,12 @@ pub struct Modifiers {
     pub no_attrition: bool,
     /// Whether the player sees the whole map.
     pub reveals_map: bool,
+    /// How much harder each unit type strikes (percent of its attack).
+    pub attack_percent: BTreeMap<UnitType, u32>,
+    /// Armour each unit type has beyond its own.
+    pub armor_bonus: BTreeMap<UnitType, u32>,
+    /// How much faster each unit type moves (percent).
+    pub speed_percent: BTreeMap<UnitType, u32>,
 }
 
 impl Modifiers {
@@ -404,11 +414,13 @@ impl Modifiers {
 
     /// The modifiers of a player who has researched `researched`, is in age
     /// `current_age` (each age up to it adds its effects) and holds the
-    /// finished, settled wonders `wonders`.
+    /// finished, settled wonders `wonders`, leading `ruler`'s empire (its
+    /// bonuses and its leader's).
     pub fn compute(
         researched: &[String],
         current_age: &str,
         wonders: &[BuildingType],
+        ruler: Option<&Ruler>,
         data: &GameData,
     ) -> Self {
         let mut mods = Self::from_techs(researched, &data.tech_tree);
@@ -425,6 +437,12 @@ impl Modifiers {
                 mods.apply_effect(effect);
             }
         }
+        for effect in ruler
+            .into_iter()
+            .flat_map(|ruler| data.empires.effects_of(ruler))
+        {
+            mods.apply_effect(effect);
+        }
         mods
     }
 
@@ -440,6 +458,7 @@ impl Modifiers {
             &player.researched_techs,
             &player.current_age.0,
             &wonders,
+            player.ruler.as_ref(),
             data,
         )
     }
@@ -525,6 +544,15 @@ impl Modifiers {
             TechEffect::Healing { per_second } => self.healing += per_second,
             TechEffect::NoAttrition => self.no_attrition = true,
             TechEffect::RevealMap => self.reveals_map = true,
+            TechEffect::AttackBonus { unit, percent } => {
+                *self.attack_percent.entry(*unit).or_insert(0) += percent;
+            }
+            TechEffect::ArmorBonus { unit, amount } => {
+                *self.armor_bonus.entry(*unit).or_insert(0) += amount;
+            }
+            TechEffect::SpeedBonus { unit, percent } => {
+                *self.speed_percent.entry(*unit).or_insert(0) += percent;
+            }
             TechEffect::UnitUpgrade { unit, tier } => {
                 let at = self.unit_tiers.entry(*unit).or_insert(1);
                 *at = (*at).max(*tier);
@@ -536,6 +564,29 @@ impl Modifiers {
             TechEffect::UnlockUnit { .. } | TechEffect::UnlockBuilding { .. } => {
                 // Handled elsewhere (unlock tracking)
             }
+        }
+    }
+
+    /// The attack bonus a `unit` of `attack` strikes with: the flat bonus
+    /// every unit has, and its type's share of its own attack, to the
+    /// nearest point (10% of a Hoplite's 6 is 1).
+    pub fn attack_bonus(&self, unit: UnitType, attack: u32) -> i32 {
+        let percent = self.attack_percent.get(&unit).copied().unwrap_or(0);
+        let share = (u64::from(attack) * u64::from(percent) + 50) / 100;
+        self.unit_attack_bonus
+            .saturating_add(i32::try_from(share).unwrap_or(i32::MAX))
+    }
+
+    /// Armour a `unit` has beyond its own.
+    pub fn armor(&self, unit: UnitType) -> u32 {
+        self.armor_bonus.get(&unit).copied().unwrap_or(0)
+    }
+
+    /// How fast a `unit` whose own speed is `speed` moves.
+    pub fn speed(&self, unit: UnitType, speed: f32) -> f32 {
+        match self.speed_percent.get(&unit).copied().unwrap_or(0) {
+            0 => speed,
+            percent => speed * (100 + percent) as f32 / 100.0,
         }
     }
 
@@ -733,7 +784,7 @@ mod tests {
             .storage;
         for age in tree.ages.iter().skip(1) {
             let before = tree.age_before(age).unwrap();
-            let mods = Modifiers::compute(&[], &before.id, &[], &data);
+            let mods = Modifiers::compute(&[], &before.id, &[], None, &data);
             let mut room = town;
             room.add(&ResourceBundle::splat(mods.storage_bonus));
             for resource in ResourceType::ALL {
@@ -774,7 +825,7 @@ mod tests {
                 .as_deref()
                 .expect("a wonder waits for an age");
             // The ages' storage, but no research and no other wonder.
-            let mods = Modifiers::compute(&[], age, &[], &data);
+            let mods = Modifiers::compute(&[], age, &[], None, &data);
             let mut room = city;
             room.add(&ResourceBundle::splat(mods.storage_bonus));
             for resource in ResourceType::ALL {
@@ -896,8 +947,8 @@ mod tests {
     #[test]
     fn an_ages_effects_count_from_that_age_on() {
         let data = GameData::embedded();
-        let first = Modifiers::compute(&[], "ancient_age", &[], &data);
-        let third = Modifiers::compute(&[], "medieval_age", &[], &data);
+        let first = Modifiers::compute(&[], "ancient_age", &[], None, &data);
+        let third = Modifiers::compute(&[], "medieval_age", &[], None, &data);
         assert_eq!(first.storage_bonus, 0);
         let expected: u32 = data
             .tech_tree

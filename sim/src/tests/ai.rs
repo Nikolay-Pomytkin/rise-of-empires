@@ -255,11 +255,13 @@ fn opponents_leave_the_human_player_alone() {
 
 #[test]
 fn harder_opponents_get_further() {
-    // Two minutes in (the first lumber camp takes food that would otherwise
-    // train citizens): each level has trained up to its own pace.
+    // A minute and a half in, before the first lumber camp takes food that
+    // would otherwise train citizens (and an empire's extra wood at the
+    // start lets a medium opponent catch up for a while): each level has
+    // trained up to its own pace.
     let strength = |difficulty| {
         let mut runtime = start(1, difficulty);
-        let snapshot = run(&mut runtime, 2400);
+        let snapshot = run(&mut runtime, 1800);
         player(&snapshot, PlayerId(2)).population
     };
     let (easy, medium, hard) = (

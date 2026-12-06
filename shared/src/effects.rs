@@ -1,7 +1,8 @@
-//! Effects: what a technology does once researched, and what a wonder does
-//! while its owner holds it (`assets/data/techs.roe`,
-//! `assets/data/buildings.roe`). The sim turns them into each player's
-//! modifiers (`sim::Modifiers`).
+//! Effects: what a technology does once researched, what a wonder does
+//! while its owner holds it, and what an empire and its leader give a
+//! player for the whole match (`assets/data/techs.roe`,
+//! `assets/data/buildings.roe`, `assets/data/empires/*.roe`). The sim turns
+//! them into each player's modifiers (`sim::Modifiers`).
 
 use serde::{Deserialize, Serialize};
 
@@ -85,6 +86,89 @@ pub enum Effect {
     /// The holder sees the whole map; what it showed stays explored once the
     /// effect is gone.
     RevealMap,
+    /// Every tier of the holder's `unit` strikes `percent` harder (of its
+    /// own attack, so it keeps pace with the tiers).
+    AttackBonus { unit: UnitType, percent: u32 },
+    /// Every tier of the holder's `unit` has `amount` more armour.
+    ArmorBonus { unit: UnitType, amount: u32 },
+    /// Every tier of the holder's `unit` moves `percent` faster.
+    SpeedBonus { unit: UnitType, percent: u32 },
+}
+
+impl Effect {
+    /// What the effect does, in a line a player reads ("+10% food
+    /// gathered"); `None` for one that needs more than a line (a free unit,
+    /// an upgrade, an unlock), which its reader words itself.
+    pub fn describe(&self) -> Option<String> {
+        Some(match self {
+            Effect::GatherRateBonus { resource, percent } => {
+                format!("+{percent}% {} gathered", resource.word())
+            }
+            Effect::BuildSpeedBonus { percent } => format!("Buildings go up {percent}% faster"),
+            Effect::ProductionSpeedBonus { percent } => format!("Units train {percent}% faster"),
+            Effect::UnitHpBonus { percent } => format!("+{percent}% unit hit points"),
+            Effect::UnitAttackBonus { amount } => format!("+{amount} unit attack"),
+            Effect::BoostBonus { resource, percent } => {
+                format!("+{percent}% to every {} boost", resource.word())
+            }
+            Effect::PopulationCapBonus { amount } => format!("+{amount} population"),
+            Effect::CityLimitBonus { amount } => format!("{amount} more cities allowed"),
+            Effect::BorderBonus { tiles } => {
+                let plural = if *tiles == 1 { "" } else { "s" };
+                format!("Borders reach {tiles} tile{plural} further")
+            }
+            Effect::StorageBonus { amount } => format!("+{amount} storage of each resource"),
+            Effect::ResearchDiscount { percent } => {
+                format!("Research {percent}% cheaper and faster")
+            }
+            Effect::Tribute {
+                resource,
+                per_minute,
+            } => format!("+{per_minute} {} a minute", resource.word()),
+            Effect::AttritionBonus { per_second } => {
+                format!("Invaders lose {per_second} more hit points a second")
+            }
+            Effect::CityDefenceBonus {
+                border,
+                range,
+                hp_percent,
+            } => format!(
+                "Temples push borders {border} more tiles, the town centers they arm shoot \
+                 {range} more tiles, and town centers have +{hp_percent}% hit points"
+            ),
+            Effect::Taxation { percent } => format!(
+                "Taxes rise by {percent}%: at 100%, a gold a minute for every {TAX_TILES} land \
+                 tiles inside your borders"
+            ),
+            Effect::TradeBonus { percent } => {
+                format!("Caravans are paid {percent}% more for every trip")
+            }
+            Effect::Healing { per_second } => format!(
+                "Wounded units inside your borders heal {per_second} more hit points a second, \
+                 unless they are fighting"
+            ),
+            Effect::NoAttrition => "Your units take no attrition on anyone else's land".to_owned(),
+            Effect::RevealMap => "You see the whole map".to_owned(),
+            Effect::AttackBonus { unit, percent } => {
+                format!("+{percent}% attack for {}", unit.line())
+            }
+            Effect::ArmorBonus { unit, amount } => format!("+{amount} armour for {}", unit.line()),
+            Effect::SpeedBonus { unit, percent } => {
+                format!("{} move {percent}% faster", capitalised(unit.line()))
+            }
+            Effect::FreeUnit { .. }
+            | Effect::UnitUpgrade { .. }
+            | Effect::UnlockUnit { .. }
+            | Effect::UnlockBuilding { .. } => return None,
+        })
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// Land tiles that pay a gold a minute at a taxation rate of 100%.

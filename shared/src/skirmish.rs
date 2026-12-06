@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::empires::Ruler;
 use crate::map::MapKind;
 
 /// Most computer opponents one match can hold. With the human player that
@@ -112,7 +113,7 @@ impl VictoryCondition {
 /// Everything besides the seed that decides how a skirmish starts.
 ///
 /// The default is the original skirmish: no computer opponents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SkirmishSetup {
     #[serde(default)]
     pub map: MapKind,
@@ -130,6 +131,11 @@ pub struct SkirmishSetup {
     /// How the match is won.
     #[serde(default)]
     pub victory: VictoryCondition,
+    /// The empire and leader each human chose, in player order (player 1
+    /// first); `None`, or a player past the list's end, leads none. The
+    /// computer opponents' are dealt by the sim (`sim::rulers_of`).
+    #[serde(default)]
+    pub rulers: Vec<Option<Ruler>>,
 }
 
 impl SkirmishSetup {
@@ -140,6 +146,7 @@ impl SkirmishSetup {
             difficulty,
             extra_humans: 0,
             victory: VictoryCondition::Capital,
+            rulers: Vec::new(),
         }
     }
 

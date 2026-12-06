@@ -4,6 +4,11 @@
     name: "Chinese Empire",
     description: "Ancient civilization with unmatched technological advancement. Chinese inventions and fortifications have shaped history.",
     theme: "Tech, Defense",
+    effects: [
+        ResearchDiscount(percent: 10),
+        BorderBonus(tiles: 1),
+    ],
+    starting_resources: (stone: 100),
     culture: Asian,
     // Its first city takes one of the capitals; later ones, other cities.
     capitals: [
@@ -36,12 +41,9 @@
             name: "Qin Shi Huang",
             title: "The First Emperor",
             description: "Unified China and built the Great Wall. Defensive structures are stronger and cheaper.",
-            military_bonuses: (
-                defense_bonus: {Infantry: 3, Ranged: 2},
-            ),
-            passive_traits: [
-                BuildSpeed(0.15),
-                PopulationCap(10),
+            effects: [
+                BuildSpeedBonus(percent: 10),
+                ArmorBonus(unit: Archer, amount: 1),
             ],
         ),
         (
@@ -49,12 +51,9 @@
             name: "Wu Zetian",
             title: "The Empress",
             description: "Only female emperor in Chinese history. Research is faster and spies are more effective.",
-            military_bonuses: (
-                attack_bonus: {Ranged: 2},
-                speed_bonus: {Ranged: 0.05},
-            ),
-            passive_traits: [
-                VisionRange(0.25),
+            effects: [
+                AttackBonus(unit: Archer, percent: 10),
+                SpeedBonus(unit: Archer, percent: 10),
             ],
         ),
     ],
@@ -89,12 +88,4 @@
             ],
         ),
     ],
-    resource_bonuses: (
-        gather_rate: {},
-        starting_resources: (food: 100, wood: 100, stone: 100),
-    ),
-    tech_bonuses: (
-        research_speed: 0.90,
-        age_advance_discount: 0.10,
-    ),
 )

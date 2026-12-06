@@ -105,7 +105,7 @@ impl std::fmt::Display for EmpireId {
 }
 
 /// Identifier for leaders
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LeaderId(pub String);
 
 impl LeaderId {

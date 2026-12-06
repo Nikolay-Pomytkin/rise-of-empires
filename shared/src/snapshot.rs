@@ -257,6 +257,10 @@ pub struct PlayerSnapshot {
     /// Roads are laid between them (`RoadInputs::with_trade_roads`).
     #[serde(default)]
     pub trade_roads: Vec<(EntityId, EntityId)>,
+    /// The empire and leader the player leads, whose bonuses count in
+    /// their modifiers (`sim::Modifiers`); `None` for one who leads none.
+    #[serde(default)]
+    pub ruler: Option<crate::empires::Ruler>,
 }
 
 impl PlayerSnapshot {
@@ -435,6 +439,10 @@ impl WorldSnapshot {
                 h.u64(a.0);
                 h.u64(b.0);
             }
+            h.option(player.ruler.as_ref(), |h, ruler| {
+                h.str(&ruler.empire.0);
+                h.str(&ruler.leader.0);
+            });
         }
 
         h.u64(self.sim_digest);

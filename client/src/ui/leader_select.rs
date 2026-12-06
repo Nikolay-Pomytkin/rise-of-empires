@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{pos2, vec2, FontId};
-use shared::{LeaderDef, LeaderId, UnitCategory};
+use shared::{LeaderDef, LeaderId};
 
 use super::theme::{self, palette};
 use crate::game_state::{GameSetupData, SetupState};
@@ -138,30 +138,13 @@ fn notice(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(16.0).color(palette::DANGER));
 }
 
-/// One line per bonus or trait, for the card's lists.
+/// One line per bonus the leader gives, for the card and the medallion.
 pub(super) fn bonus_lines(leader: &LeaderDef) -> Vec<String> {
-    let bonuses = &leader.military_bonuses;
-    let mut lines = Vec::new();
-    for (category, bonus) in &bonuses.attack_bonus {
-        lines.push(format!("+{bonus} Attack ({})", format_category(category)));
-    }
-    for (category, bonus) in &bonuses.defense_bonus {
-        lines.push(format!("+{bonus} Defense ({})", format_category(category)));
-    }
-    for (category, bonus) in &bonuses.speed_bonus {
-        lines.push(format!(
-            "+{:.0}% Speed ({})",
-            bonus * 100.0,
-            format_category(category)
-        ));
-    }
-    if bonuses.training_speed != 1.0 {
-        lines.push(format!(
-            "{:.0}% faster training",
-            (1.0 - bonuses.training_speed) * 100.0
-        ));
-    }
-    lines
+    leader
+        .effects
+        .iter()
+        .filter_map(shared::Effect::describe)
+        .collect()
 }
 
 fn leader_card(
@@ -230,15 +213,7 @@ fn leader_card(
     painter.galley(pos2(inner.left(), y), description, palette::PARCHMENT);
     y += height + 14.0;
 
-    let traits: Vec<String> = leader
-        .passive_traits
-        .iter()
-        .map(|t| t.to_string())
-        .collect();
-    for (label, lines) in [
-        ("Military Bonuses", bonus_lines(leader)),
-        ("Passive Traits", traits),
-    ] {
+    for (label, lines) in [("Bonuses", bonus_lines(leader))] {
         if lines.is_empty() {
             continue;
         }
@@ -266,15 +241,4 @@ fn leader_card(
     }
 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-fn format_category(category: &UnitCategory) -> &'static str {
-    match category {
-        UnitCategory::Infantry => "Infantry",
-        UnitCategory::Cavalry => "Cavalry",
-        UnitCategory::Ranged => "Ranged",
-        UnitCategory::Siege => "Siege",
-        UnitCategory::Naval => "Naval",
-        UnitCategory::Citizen => "Citizen",
-    }
 }

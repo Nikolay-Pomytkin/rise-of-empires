@@ -145,15 +145,11 @@ pub fn ui_leader_medallion(
                     );
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new(&leader.description).color(palette::PARCHMENT));
-                    for line in super::leader_select::bonus_lines(leader) {
+                    for line in super::empire_select::empire_bonus_lines(empire)
+                        .into_iter()
+                        .chain(super::leader_select::bonus_lines(leader))
+                    {
                         ui.label(egui::RichText::new(line).color(palette::BONUS).size(12.0));
-                    }
-                    for line in &leader.passive_traits {
-                        ui.label(
-                            egui::RichText::new(line.to_string())
-                                .color(palette::BONUS)
-                                .size(12.0),
-                        );
                     }
                 });
             }
