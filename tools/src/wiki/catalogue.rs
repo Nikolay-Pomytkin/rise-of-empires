@@ -3,7 +3,9 @@
 
 use std::fmt::Write as _;
 
-use shared::{BuildingCategory, BuildingType, Culture, Domain, Effect, Placement, UnitType};
+use shared::{
+    BuildingCategory, BuildingType, Culture, Domain, Effect, Placement, ResourceType, UnitType,
+};
 
 use super::{
     building_art, building_page, cost, culture_name, esc, in_culture, infobox, navbox,
@@ -512,31 +514,6 @@ fn bonus_lines(data: &Data, def: &shared::BuildingDef) -> Vec<String> {
 /// have none.
 fn effect_line(data: &Data, effect: &Effect) -> Option<String> {
     Some(match effect {
-        Effect::GatherRateBonus { resource, percent } => {
-            format!("+{percent}% {} gathered", resource.word())
-        }
-        Effect::BuildSpeedBonus { percent } => format!("Buildings go up {percent}% faster"),
-        Effect::ProductionSpeedBonus { percent } => format!("Units train {percent}% faster"),
-        Effect::UnitHpBonus { percent } => format!("+{percent}% unit hit points"),
-        Effect::UnitAttackBonus { amount } => format!("+{amount} unit attack"),
-        Effect::BoostBonus { resource, percent } => {
-            format!("+{percent}% to every {} boost", resource.word())
-        }
-        Effect::PopulationCapBonus { amount } => format!("+{amount} population"),
-        Effect::CityLimitBonus { amount } => format!("{amount} more cities allowed"),
-        Effect::BorderBonus { tiles } => format!("Borders reach {tiles} tiles further"),
-        Effect::StorageBonus { amount } => format!("+{amount} storage of each resource"),
-        Effect::ResearchDiscount { percent } => {
-            format!("Research {percent}% cheaper and faster")
-        }
-        Effect::Tribute {
-            resource,
-            per_minute,
-        } => format!("+{per_minute} {} a minute", resource.word()),
-        Effect::AttritionBonus { per_second } => format!(
-            "Enemies on your land lose {} more hit points a second",
-            per_second
-        ),
         Effect::FreeUnit {
             unit,
             every_seconds,
@@ -554,29 +531,8 @@ fn effect_line(data: &Data, effect: &Effect) -> Option<String> {
                 esc(&to.name)
             )
         }
-        Effect::CityDefenceBonus {
-            border,
-            range,
-            hp_percent,
-        } => format!(
-            "Temples push borders {border} more tiles, the town centers they arm shoot \
-             {range} more tiles, and town centers have +{hp_percent}% hit points"
-        ),
-        Effect::Taxation { percent } => format!(
-            "Taxes rise by {percent}%: at 100%, a gold a minute for every {} land tiles \
-             inside your borders",
-            shared::TAX_TILES
-        ),
-        Effect::TradeBonus { percent } => {
-            format!("Caravans are paid {percent}% more for every trip")
-        }
-        Effect::Healing { per_second } => format!(
-            "Wounded units inside your borders heal {per_second} more hit points a second, \
-             unless they are fighting"
-        ),
-        Effect::NoAttrition => "Your units take no attrition on anyone else's land".to_owned(),
-        Effect::RevealMap => "You see the whole map".to_owned(),
         Effect::UnlockUnit { .. } | Effect::UnlockBuilding { .. } => return None,
+        _ => esc(&effect.describe()?),
     })
 }
 
@@ -1317,9 +1273,45 @@ fn leader_portrait(leader: &shared::LeaderDef, class: &str) -> String {
     plain_portrait(&format!("leader_{}", leader.id.0), &leader.name, class)
 }
 
+/// What an empire gives its players: its bonuses, and what it adds to
+/// their starting stock.
+fn empire_bonuses(empire: &shared::EmpireDef) -> Vec<String> {
+    let mut lines: Vec<String> = empire
+        .effects
+        .iter()
+        .filter_map(Effect::describe)
+        .map(|line| esc(&line))
+        .collect();
+    let extra: Vec<String> = ResourceType::ALL
+        .into_iter()
+        .filter(|&resource| empire.starting_resources.get(resource) > 0)
+        .map(|resource| {
+            format!(
+                "{} {}",
+                empire.starting_resources.get(resource),
+                resource.word()
+            )
+        })
+        .collect();
+    if !extra.is_empty() {
+        lines.push(format!("Starts with {} more", extra.join(" and ")));
+    }
+    lines
+}
+
+/// What a leader gives on top of their empire's bonuses.
+fn leader_bonuses(leader: &shared::LeaderDef) -> Vec<String> {
+    leader
+        .effects
+        .iter()
+        .filter_map(Effect::describe)
+        .map(|line| esc(&line))
+        .collect()
+}
+
 fn empires_index(data: &Data) -> Page {
     let mut body = String::from(
-        "<p>An empire sets the look of your buildings and citizens, your leader, and your cities' names. For now every empire plays by the same rules.</p>\n<div class=\"empire-cards\">\n",
+        "<p>An empire sets the look of your buildings and citizens and your cities' names, and gives you bonuses for the whole match; the leader you choose gives two more. Computer opponents have their empire's and leader's bonuses too.</p>\n<div class=\"empire-cards\">\n",
     );
     for empire in &data.empires {
         let leaders: String = empire
@@ -1338,6 +1330,30 @@ fn empires_index(data: &Data) -> Page {
         );
     }
     body.push_str("</div>\n");
+
+    body.push_str("<h2 id=\"bonuses\">Bonuses</h2>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Empire</th><th>Bonuses</th><th>Leaders</th></tr></thead>\n<tbody>\n");
+    for empire in &data.empires {
+        let leaders: Vec<String> = empire
+            .leaders
+            .iter()
+            .map(|leader| {
+                format!(
+                    "<strong>{}</strong>: {}",
+                    esc(&leader.name),
+                    leader_bonuses(leader).join("; ")
+                )
+            })
+            .collect();
+        let _ = writeln!(
+            body,
+            "<tr><td class=\"name\"><a href=\"{}\">{}</a></td><td class=\"does\">{}</td><td class=\"does\">{}</td></tr>",
+            empire_page(empire),
+            esc(&empire.name),
+            empire_bonuses(empire).join("<br>"),
+            leaders.join("<br>")
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
 
     body.push_str("<h2 id=\"cultures\">Cultures</h2>\n<p>Empires of one culture share their buildings' and citizens' look.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Culture</th><th>Empires</th><th>Town center</th></tr></thead>\n<tbody>\n");
     for culture in Culture::ALL {
@@ -1391,14 +1407,21 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
     let mut body = infobox(&picture, &rows);
     let _ = writeln!(body, "<p class=\"lead\">{}</p>", esc(&empire.description));
 
-    body.push_str("<h2 id=\"leaders\">Leaders</h2>\n<div class=\"leaders-row\">\n");
+    body.push_str("<h2 id=\"bonuses\">Bonuses</h2>\n<p>For the whole match, whichever leader you choose:</p>\n<ul>\n");
+    for line in empire_bonuses(empire) {
+        let _ = writeln!(body, "<li>{line}</li>");
+    }
+    body.push_str("</ul>\n");
+
+    body.push_str("<h2 id=\"leaders\">Leaders</h2>\n<p>Each adds bonuses of their own.</p>\n<div class=\"leaders-row\">\n");
     for leader in &empire.leaders {
         let _ = writeln!(
             body,
-            "<figure>{}<figcaption><strong>{}</strong><span>{}</span></figcaption></figure>",
+            "<figure>{}<figcaption><strong>{}</strong><span>{}</span><span class=\"bonus\">{}</span></figcaption></figure>",
             leader_portrait(leader, "medallion large"),
             esc(&leader.name),
-            esc(&leader.title)
+            esc(&leader.title),
+            leader_bonuses(leader).join("<br>")
         );
     }
     body.push_str("</div>\n");

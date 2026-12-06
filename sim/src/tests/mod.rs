@@ -6,6 +6,7 @@ mod combat;
 mod command_ordering;
 mod determinism;
 mod economy;
+mod empires;
 mod formation;
 mod idle;
 mod naval;

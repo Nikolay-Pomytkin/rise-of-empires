@@ -1,6 +1,6 @@
 use bevy_app::{App, FixedUpdate};
 use bevy_ecs::prelude::*;
-use shared::{AgeId, GameCommand, PlayerId, StampedCommand, WorldSnapshot};
+use shared::{AgeId, GameCommand, PlayerId, ResourceBundle, StampedCommand, WorldSnapshot};
 
 use crate::scenario::SkirmishLayout;
 use crate::{
@@ -130,6 +130,7 @@ impl SimRuntime {
         for seat in &seats {
             runtime.add_player(*seat);
         }
+        runtime.seat_rulers(setup);
         let bases =
             crate::scenario::spawn_bases(runtime.app.world_mut(), &seats[..usize::from(players)]);
         runtime.compute_borders();
@@ -146,6 +147,36 @@ impl SimRuntime {
             .app
             .insert_resource(crate::world::Victory(setup.victory));
         (runtime, bases)
+    }
+
+    /// Give every player the empire and leader they lead
+    /// ([`crate::data::rulers_of`]), and what their empire adds to their
+    /// starting stock.
+    fn seat_rulers(&mut self, setup: &SkirmishSetup) {
+        let world = self.app.world_mut();
+        let data = world.resource::<crate::data::GameData>();
+        let rulers = crate::data::rulers_of(setup, &data.empires);
+        let extras: Vec<(Option<shared::Ruler>, ResourceBundle)> = rulers
+            .into_iter()
+            .map(|ruler| {
+                let extra = ruler
+                    .as_ref()
+                    .and_then(|ruler| data.empires.get_empire(&ruler.empire))
+                    .map_or(ResourceBundle::ZERO, |empire| empire.starting_resources);
+                (ruler, extra)
+            })
+            .collect();
+        let mut sim_world = world.resource_mut::<SimWorld>();
+        for (index, (ruler, extra)) in extras.into_iter().enumerate() {
+            let Some(state) = u8::try_from(index + 1)
+                .ok()
+                .and_then(|id| sim_world.get_player_mut(PlayerId(id)))
+            else {
+                continue;
+            };
+            state.resources.add(&extra);
+            state.ruler = ruler;
+        }
     }
 
     /// Borders, and the roads round the town centers, exist from the start,

@@ -115,6 +115,9 @@ pub struct PlayerState {
     /// Pairs of trade posts (the lower id first) a caravan of theirs has
     /// walked between: a road is laid between each (`trade_system`).
     pub trade_roads: std::collections::BTreeSet<(EntityId, EntityId)>,
+    /// The empire and leader the player leads, whose bonuses count in their
+    /// modifiers; `None` for one who leads none.
+    pub ruler: Option<shared::Ruler>,
 }
 
 impl PlayerState {
@@ -136,6 +139,7 @@ impl PlayerState {
             status: shared::PlayerStatus::Playing,
             land_share: 0,
             trade_roads: Default::default(),
+            ruler: None,
         }
     }
 

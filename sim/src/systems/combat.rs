@@ -349,6 +349,8 @@ pub fn combat_system(
         *regions = Some(map.0.land_regions());
     }
     let regions = regions.as_ref().expect("worked out above");
+    // Each player's armour bonus for a unit type, worked out once a tick.
+    let mut armor_bonus: BTreeMap<(PlayerId, UnitType), u32> = BTreeMap::new();
     let field = Field::new(
         targets
             .iter()
@@ -363,7 +365,12 @@ pub fn combat_system(
                         game_data
                             .unit_defs
                             .for_tier(unit.unit_type, unit.tier)
-                            .map_or(0, |d| d.armor),
+                            .map_or(0, |d| d.armor)
+                            + *armor_bonus
+                                .entry((owner.player_id, unit.unit_type))
+                                .or_insert_with(|| {
+                                    modifiers.get(owner.player_id).armor(unit.unit_type)
+                                }),
                     ),
                     (None, Some(b)) => (
                         MarkKind::Building(b.building_type),
@@ -388,7 +395,10 @@ pub fn combat_system(
             })
             .collect(),
     );
-    let mut attack_bonus: BTreeMap<PlayerId, i32> = BTreeMap::new();
+    // Each player's attack bonus, worked out once a tick: for a unit type
+    // at a tier (its bonus is a share of that tier's attack), or for their
+    // towers (`None`).
+    let mut attack_bonus: BTreeMap<(PlayerId, Option<(UnitType, u8)>), i32> = BTreeMap::new();
 
     let mut order: Vec<(EntityId, Entity)> = fighters
         .iter()
@@ -546,8 +556,10 @@ pub fn combat_system(
                     }
                     if stats.can_attack() {
                         let bonus = *attack_bonus
-                            .entry(me)
-                            .or_insert_with(|| modifiers.get(me).unit_attack_bonus);
+                            .entry((me, Some((unit.unit_type, unit.tier))))
+                            .or_insert_with(|| {
+                                modifiers.get(me).attack_bonus(unit.unit_type, def.attack)
+                            });
                         hits.push(Hit {
                             victim: index,
                             damage: blow(def, mark.kind, mark.armor, bonus),
@@ -676,7 +688,7 @@ fn tower_volleys(
     field: &Field,
     towers: &mut Towers,
     garrisons: &Query<&Inside, With<Unit>>,
-    attack_bonus: &mut BTreeMap<PlayerId, i32>,
+    attack_bonus: &mut BTreeMap<(PlayerId, Option<(UnitType, u8)>), i32>,
     hits: &mut Vec<Hit>,
 ) {
     let mut order: Vec<(EntityId, Entity)> = towers
@@ -724,7 +736,7 @@ fn tower_volleys(
         }
         let mark = &field.marks[index];
         let bonus = *attack_bonus
-            .entry(me)
+            .entry((me, None))
             .or_insert_with(|| modifiers.get(me).unit_attack_bonus);
         let damage = crate::data::unit_data::blow(attack.attack, bonus, 100, mark.armor);
         let arrows = attack.volley(inside.get(&id).copied().unwrap_or(0));

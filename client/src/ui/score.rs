@@ -93,6 +93,7 @@ mod tests {
             capital: None,
             land_share: 0,
             trade_roads: vec![],
+            ruler: None,
         }
     }
 
