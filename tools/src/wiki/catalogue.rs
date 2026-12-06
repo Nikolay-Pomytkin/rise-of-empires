@@ -567,6 +567,15 @@ fn effect_line(data: &Data, effect: &Effect) -> Option<String> {
              inside your borders",
             shared::TAX_TILES
         ),
+        Effect::TradeBonus { percent } => {
+            format!("Caravans are paid {percent}% more for every trip")
+        }
+        Effect::Healing { per_second } => format!(
+            "Wounded units inside your borders heal {per_second} more hit points a second, \
+             unless they are fighting"
+        ),
+        Effect::NoAttrition => "Your units take no attrition on anyone else's land".to_owned(),
+        Effect::RevealMap => "You see the whole map".to_owned(),
         Effect::UnlockUnit { .. } | Effect::UnlockBuilding { .. } => return None,
     })
 }
@@ -750,7 +759,7 @@ fn wonders_page(data: &Data) -> Page {
         body,
         ..Page::new(
             "Wonders",
-            "The seven wonders of Rise of Empires: their rules, prices and bonuses.",
+            "The wonders of Rise of Empires: their rules, prices and bonuses.",
         )
         .under("buildings.html", "Buildings")
     }

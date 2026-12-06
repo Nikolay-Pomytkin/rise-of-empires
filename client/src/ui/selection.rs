@@ -415,7 +415,12 @@ fn trade_line(
             .map(|e| (e.position[0], e.position[2]))
     };
     let (home, away) = (at(trade.home)?, at(trade.away)?);
-    let pay = shared::gold_per_trip(shared::route_tiles(home, away));
+    // The Grand Bazaar's holder is paid more.
+    let bonus = entity
+        .owner
+        .and_then(|owner| snapshot.players.iter().find(|p| p.id == owner))
+        .map_or(0, |player| info.modifiers(player, snapshot).trade_bonus);
+    let pay = shared::paid_per_trip(shared::route_tiles(home, away), bonus);
     // The far end's city: its own town center, or the one whose city a
     // market stands in.
     let city = entity
@@ -842,6 +847,16 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::TerracottaArmy) => "Terracotta Army",
         EntityType::Building(shared::BuildingType::GreatWall) => "Great Wall",
         EntityType::Building(shared::BuildingType::HagiaSophia) => "Hagia Sophia",
+        EntityType::Building(shared::BuildingType::TajMahal) => "Taj Mahal",
+        EntityType::Building(shared::BuildingType::GrandBazaar) => "Grand Bazaar",
+        EntityType::Building(shared::BuildingType::RoyalObservatory) => "Royal Observatory",
+        EntityType::Building(shared::BuildingType::Versailles) => "Versailles",
+        EntityType::Building(shared::BuildingType::EiffelTower) => "Eiffel Tower",
+        EntityType::Building(shared::BuildingType::StatueOfLiberty) => "Statue of Liberty",
+        EntityType::Building(shared::BuildingType::HooverDam) => "Hoover Dam",
+        EntityType::Building(shared::BuildingType::Kremlin) => "Kremlin",
+        EntityType::Building(shared::BuildingType::HadronCollider) => "Large Hadron Collider",
+        EntityType::Building(shared::BuildingType::Cosmodrome) => "Cosmodrome",
         EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::Building(shared::BuildingType::Market) => "Market",

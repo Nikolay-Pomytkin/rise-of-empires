@@ -696,7 +696,7 @@ pub fn sync_nodes(
         return;
     };
     let viewer = selection.active_player;
-    let lifted = fog.as_deref().is_some_and(|fog| fog.reveal_all);
+    let lifted = fog.as_deref().is_some_and(|fog| fog.revealed());
     // Resources are nobody's: in view once the land they stand on is found.
     let found = |at: Vec2| {
         fog.as_deref()

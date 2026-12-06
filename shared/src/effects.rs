@@ -73,6 +73,18 @@ pub enum Effect {
     /// `percent` of a gold for every [`TAX_TILES`] land tiles inside their
     /// borders. Technologies only.
     Taxation { percent: u32 },
+    /// The holder's caravans are paid `percent` more for every trip
+    /// ([`crate::trade::paid_per_trip`]).
+    TradeBonus { percent: u32 },
+    /// The holder's wounded units heal `per_second` more hit points a second
+    /// inside their own borders, unless fighting.
+    Healing { per_second: u32 },
+    /// The holder's units take no attrition on anyone else's land, whatever
+    /// that land's owner adds to it.
+    NoAttrition,
+    /// The holder sees the whole map; what it showed stays explored once the
+    /// effect is gone.
+    RevealMap,
 }
 
 /// Land tiles that pay a gold a minute at a taxation rate of 100%.

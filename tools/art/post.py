@@ -101,6 +101,16 @@ ASSETS_CFG = {
             "terracotta_army",
             "great_wall",
             "hagia_sophia",
+            "taj_mahal",
+            "grand_bazaar",
+            "royal_observatory",
+            "versailles",
+            "eiffel_tower",
+            "statue_of_liberty",
+            "hoover_dam",
+            "kremlin",
+            "hadron_collider",
+            "cosmodrome",
         )
     },
 }
@@ -119,6 +129,16 @@ SPRITE_DENSITY = {
         "terracotta_army",
         "great_wall",
         "hagia_sophia",
+        "taj_mahal",
+        "grand_bazaar",
+        "royal_observatory",
+        "versailles",
+        "eiffel_tower",
+        "statue_of_liberty",
+        "hoover_dam",
+        "kremlin",
+        "hadron_collider",
+        "cosmodrome",
     )
 }
 

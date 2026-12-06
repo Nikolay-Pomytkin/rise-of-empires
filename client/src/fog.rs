@@ -122,7 +122,12 @@ pub struct FogOfWar {
     material: Handle<ColorMaterial>,
     /// Debug: show everything.
     pub reveal_all: bool,
-    shown_reveal_all: bool,
+    /// The local player holds the Cosmodrome: they see the whole map, and
+    /// it stays explored once the wonder is gone, as the sim's exploration
+    /// has it. Worked out from their modifiers each snapshot.
+    pub reveals_map: bool,
+    /// What [`FogOfWar::revealed`] was when the fog was last painted.
+    shown_revealed: bool,
     /// The borders last marked explored (see [`FogOfWar::explore_territory`]).
     explored_claims: Vec<shared::Claim>,
 }
@@ -140,7 +145,8 @@ impl FogOfWar {
             image,
             material,
             reveal_all: false,
-            shown_reveal_all: false,
+            reveals_map: false,
+            shown_revealed: false,
             explored_claims: Vec::new(),
         }
     }
@@ -158,9 +164,28 @@ impl FogOfWar {
             .then(|| row as usize * self.side + col as usize)
     }
 
+    /// Whether the whole map is shown: by the debug checkbox, or because
+    /// the local player holds the Cosmodrome. Code that asks whether a thing
+    /// may be seen asks this, never `reveal_all`.
+    pub fn revealed(&self) -> bool {
+        self.reveal_all || self.reveals_map
+    }
+
+    /// While the Cosmodrome holds, every tile is explored, so that once it
+    /// is lost the map stays explored, as the sim's exploration keeps it,
+    /// and live sight is the player's own again. Returns true if anything
+    /// changed.
+    fn explore_everything(&mut self) -> bool {
+        if self.explored.iter().all(|&e| e >= 1.0) {
+            return false;
+        }
+        self.explored.fill(1.0);
+        true
+    }
+
     /// What the player knows about grid tile (x, z).
     pub fn tile(&self, x: i32, z: i32) -> Knowledge {
-        if self.reveal_all {
+        if self.revealed() {
             return Knowledge::InSight;
         }
         match self.index(x, z) {
@@ -191,7 +216,7 @@ impl FogOfWar {
     /// been explored (or the whole map is revealed): something there is
     /// about to come into view.
     pub fn explored_near(&self, x: f32, z: f32, margin: i32) -> bool {
-        if self.reveal_all {
+        if self.revealed() {
             return true;
         }
         let (cx, cz) = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
@@ -244,7 +269,7 @@ impl FogOfWar {
 
     /// Fog opacity of one tile, 0 (clear) ..= 1 (black).
     pub fn shade(&self, index: usize) -> f32 {
-        if self.reveal_all {
+        if self.revealed() {
             return 0.0;
         }
         // Black where never seen, dimmed where explored, clear in sight,
@@ -417,8 +442,19 @@ fn update_fog(
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
-    let toggled = fog.reveal_all != fog.shown_reveal_all;
-    if fog.last_tick == Some(snapshot.tick) && !toggled {
+    let new_tick = fog.last_tick != Some(snapshot.tick);
+    if new_tick {
+        // The Cosmodrome's holder sees everything.
+        fog.reveals_map = session.info.as_ref().is_some_and(|info| {
+            snapshot
+                .players
+                .iter()
+                .find(|p| p.id == selection.active_player)
+                .is_some_and(|player| info.modifiers(player, snapshot).reveals_map)
+        });
+    }
+    let toggled = fog.revealed() != fog.shown_revealed;
+    if !new_tick && !toggled {
         return;
     }
     fog.last_tick = Some(snapshot.tick);
@@ -429,8 +465,9 @@ fn update_fog(
         .info
         .as_ref()
         .is_some_and(|info| fog.explore_territory(info.territory(), selection.active_player));
-    let area = if toggled || borders_explored {
-        fog.shown_reveal_all = fog.reveal_all;
+    let everything_explored = fog.reveals_map && fog.explore_everything();
+    let area = if toggled || borders_explored || everything_explored {
+        fog.shown_revealed = fog.revealed();
         Some((0, 0, fog.side - 1, fog.side - 1))
     } else {
         changed
@@ -506,6 +543,31 @@ mod tests {
 
     fn fog(half: i32) -> FogOfWar {
         FogOfWar::new(half, Handle::default(), Handle::default())
+    }
+
+    #[test]
+    fn the_cosmodrome_shows_everything_and_leaves_it_explored() {
+        let mut fog = fog(16);
+        fog.restamp(&[(Vec2::new(0.0, 0.0), 3.0)]);
+        // Held: every tile in sight, nothing shaded, all of it explored.
+        fog.reveals_map = true;
+        assert!(fog.revealed());
+        assert!(fog.explore_everything());
+        assert!(!fog.explore_everything());
+        assert_eq!(fog.tile(14, -14), Knowledge::InSight);
+        assert_eq!(fog.shade(fog.index(14, -14).unwrap()), 0.0);
+        assert!(fog.explored_near(14.0, 14.0, 0));
+        // Lost: the map stays explored, and only the player's own see.
+        fog.reveals_map = false;
+        fog.restamp(&[(Vec2::new(0.0, 0.0), 3.0)]);
+        assert_eq!(fog.tile(14, -14), Knowledge::Explored);
+        assert_eq!(fog.tile(0, 0), Knowledge::InSight);
+        // The debug checkbox is a reveal of its own, and leaves no memory.
+        let mut other = super::tests::fog(16);
+        other.reveal_all = true;
+        assert!(other.revealed());
+        other.reveal_all = false;
+        assert_eq!(other.tile(14, -14), Knowledge::Unexplored);
     }
 
     #[test]

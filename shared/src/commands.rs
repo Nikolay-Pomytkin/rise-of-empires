@@ -126,6 +126,17 @@ pub enum BuildingType {
     /// From the Industrial Age, one per city: oil wells on its city's lands
     /// pump more. Oil upgrades are researched here.
     Refinery,
+    // The later ages' wonders, two to each age from the Gunpowder Age on.
+    TajMahal,
+    GrandBazaar,
+    RoyalObservatory,
+    Versailles,
+    EiffelTower,
+    StatueOfLiberty,
+    HooverDam,
+    Kremlin,
+    HadronCollider,
+    Cosmodrome,
 }
 
 /// Where a building sends the units it trains.

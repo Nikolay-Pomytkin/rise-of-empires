@@ -30,6 +30,17 @@ import leaders  # noqa: E402
 import models  # noqa: E402
 import terra  # noqa: E402
 import wonders  # noqa: E402
+import wonders_enlightenment  # noqa: E402
+import wonders_gunpowder  # noqa: E402
+import wonders_industrial  # noqa: E402
+import wonders_information  # noqa: E402
+import wonders_modern  # noqa: E402
+
+# The later ages' wonders, two to an age, each module listing its own
+# (builder, height, portrait framing).
+LATER_WONDERS = {}
+for _module in (wonders_gunpowder, wonders_enlightenment, wonders_industrial, wonders_modern, wonders_information):
+    LATER_WONDERS.update(_module.WONDERS)
 
 SUPERSAMPLE = 2  # rendered at 2x the final size; post.py filters and downsamples
 DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoomed in)
@@ -99,6 +110,7 @@ WONDERS = {
     "great_wall": (wonders.great_wall, 3.0),
     "hagia_sophia": (wonders.hagia_sophia, 4.3),
 }
+WONDERS.update({_name: (_builder, _top) for _name, (_builder, _top, _) in LATER_WONDERS.items()})
 for _name, (_builder, _top) in WONDERS.items():
     STATIC[_name] = (_builder, (-3.1, -3.1, 0), (3.1, 3.1, _top), True)
 
@@ -369,6 +381,7 @@ for _name, (_z, _size) in {
     "terracotta_army": (0.5, 6.6),
     "great_wall": (1.1, 7.0),
     "hagia_sophia": (2.0, 8.0),
+    **{_name: _framing for _name, (_, _, _framing) in LATER_WONDERS.items()},
 }.items():
     PORTRAITS[_name] = (WONDERS[_name][0], (0, 0, _z), _size, 22, True)
 # Portraits on water instead of grass.

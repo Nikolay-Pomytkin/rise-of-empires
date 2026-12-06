@@ -142,7 +142,7 @@ fn a_caravan_is_paid_at_each_end_of_its_route_and_counted_in_income() {
     let speed = runtime.unit_def(UnitType::Caravan).unwrap().speed;
     assert_eq!(
         me(&runtime).income.gold,
-        gold_per_minute(tiles, (speed * 100.0).round() as u32)
+        gold_per_minute(tiles, (speed * 100.0).round() as u32, 0)
     );
     assert!(me(&runtime).income.gold > 0);
 
@@ -621,4 +621,41 @@ fn a_medium_opponent_with_no_sea_trades_for_gold() {
         }
     }
     panic!("no trade in forty minutes");
+}
+
+#[test]
+fn the_grand_bazaar_pays_caravans_half_as_much_again_up_to_storage() {
+    let (mut runtime, layout, market) = trading_runtime();
+    let far = city(&mut runtime, &layout, 40.0);
+    let bazaar = runtime
+        .building_def(BuildingType::GrandBazaar)
+        .unwrap()
+        .clone();
+    let (sx, sz) = layout.start;
+    let spot = clear_spot(&runtime, (sx - 14.0, sz + 6.0), bazaar.footprint);
+    spawn_finished(&mut runtime, &bazaar, ME, spot);
+    let caravan = caravan_by(&mut runtime, market);
+    set_stock(&mut runtime, ResourceType::Gold, 0);
+    order(&mut runtime, ME, trade(&[caravan], far));
+    step(&mut runtime, 1);
+    let tiles = tiles_between(&runtime, market, far);
+    let plain = gold_per_trip(tiles);
+    let pay = paid_per_trip(tiles, 50);
+    assert_eq!(pay, plain * 3 / 2);
+    assert!(pay > plain);
+    // The resource bar counts the larger pay.
+    let speed = (runtime.unit_def(UnitType::Caravan).unwrap().speed * 100.0).round() as u32;
+    assert_eq!(me(&runtime).income.gold, gold_per_minute(tiles, speed, 50));
+    assert!(gold_per_minute(tiles, speed, 50) > gold_per_minute(tiles, speed, 0));
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| !t.heading_away)
+    });
+    assert_eq!(gold(&runtime), pay);
+    // Storage still caps it.
+    let room = me(&runtime).storage.gold;
+    set_stock(&mut runtime, ResourceType::Gold, room - 1);
+    until(&mut runtime, 20 * 60, |r| {
+        route(r, caravan).is_some_and(|t| t.heading_away)
+    });
+    assert_eq!(gold(&runtime), room);
 }

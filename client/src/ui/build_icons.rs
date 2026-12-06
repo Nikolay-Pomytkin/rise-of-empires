@@ -12,10 +12,21 @@ use shared::BuildingType;
 pub struct BuildIcons(pub HashMap<BuildingType, Handle<Image>>);
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
-/// building that has none yet (the refinery: shown by its portrait).
+/// building that has none yet (the refinery and the later ages' wonders:
+/// shown by their portraits).
 fn file_name(building: BuildingType) -> Option<&'static str> {
     Some(match building {
-        BuildingType::Refinery => return None,
+        BuildingType::Refinery
+        | BuildingType::TajMahal
+        | BuildingType::GrandBazaar
+        | BuildingType::RoyalObservatory
+        | BuildingType::Versailles
+        | BuildingType::EiffelTower
+        | BuildingType::StatueOfLiberty
+        | BuildingType::HooverDam
+        | BuildingType::Kremlin
+        | BuildingType::HadronCollider
+        | BuildingType::Cosmodrome => return None,
         BuildingType::TownCenter => "town_center",
         BuildingType::Farm => "farm",
         BuildingType::LumberCamp => "lumber_camp",

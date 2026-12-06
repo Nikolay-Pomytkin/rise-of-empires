@@ -24,7 +24,7 @@ use bevy_ecs::prelude::*;
 use shared::{Domain, EntityId, GameMap, PlayerId, Territory};
 
 use crate::components::*;
-use crate::data::GameData;
+use crate::data::{GameData, PlayerModifiers};
 use crate::systems::pathfinding::{Obstacles, UNIT_RADIUS};
 use crate::systems::TerritoryMap;
 use crate::world::{WorldMap, WORLD_HALF_EXTENT};
@@ -159,6 +159,23 @@ impl Seen {
         self.digest = self.digest.wrapping_add(mix(index as u64));
         let (cx, cz) = self.cell_of(tile);
         self.unseen[cz as usize * self.cells + cx as usize] -= 1;
+    }
+
+    /// See the whole map (the Cosmodrome's), keeping the count, each cell's
+    /// unseen tiles and the digest as if every tile had been seen one by
+    /// one. Nothing to do once it has all been seen.
+    fn see_all(&mut self) {
+        if self.count == self.total() {
+            return;
+        }
+        for index in 0..self.side * self.side {
+            if !bit(&self.tiles, index) {
+                self.tiles[index / 64] |= 1 << (index % 64);
+                self.digest = self.digest.wrapping_add(mix(index as u64));
+            }
+        }
+        self.count = self.total();
+        self.unseen.fill(0);
     }
 
     /// See every tile within `radius` of grid position (x, z): those whose
@@ -333,6 +350,11 @@ impl Exploration {
         self.of_mut(player).see(x, z, radius);
     }
 
+    /// `player` sees the whole map.
+    pub fn see_all(&mut self, player: PlayerId) {
+        self.of_mut(player).see_all();
+    }
+
     /// Every player knows their own land.
     pub fn see_territory(&mut self, territory: &Territory) {
         for claim in territory.claims() {
@@ -390,6 +412,7 @@ pub fn exploration_system(
     everyone: Query<(&Owner, &SimPosition, Option<&Unit>, Option<&Building>)>,
     sim_world: Res<crate::world::SimWorld>,
     wonders: Query<(&SimPosition, &Building), (With<Wonder>, Without<UnderConstruction>)>,
+    modifiers: Res<PlayerModifiers>,
 ) {
     // A map of another size: start over, and look again from everything
     // there is, moved or not.
@@ -433,6 +456,13 @@ pub fn exploration_system(
         };
         for &id in sim_world.players.keys() {
             exploration.see(PlayerId(id), pos.x, pos.z, radius);
+        }
+    }
+    // The Cosmodrome's holder sees the whole map, and has seen it from then
+    // on, whatever becomes of the wonder.
+    for &id in sim_world.players.keys() {
+        if modifiers.get(PlayerId(id)).reveals_map {
+            exploration.see_all(PlayerId(id));
         }
     }
 }
@@ -813,6 +843,27 @@ mod tests {
         assert_eq!(seen.cells, 9);
         assert_eq!(seen.unseen[8], 4);
         assert_eq!(seen.unseen[9 * 9 - 1], 1);
+    }
+
+    #[test]
+    fn seeing_the_whole_map_keeps_the_books_as_seeing_it_tile_by_tile() {
+        let mut quick = Seen::new(16);
+        quick.see(3.0, -2.0, 5.0);
+        quick.see_all();
+        let mut slow = Seen::new(16);
+        slow.see(3.0, -2.0, 5.0);
+        for z in -16..=16 {
+            for x in -16..=16 {
+                slow.mark((x, z));
+            }
+        }
+        assert_eq!(quick, slow);
+        assert_eq!(quick.count(), quick.total());
+        assert!(quick.unseen.iter().all(|&n| n == 0));
+        // Nothing changes the second time.
+        let before = quick.clone();
+        quick.see_all();
+        assert_eq!(quick, before);
     }
 
     #[test]
