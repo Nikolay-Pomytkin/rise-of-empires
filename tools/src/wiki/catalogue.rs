@@ -599,11 +599,10 @@ fn placement_line(def: &shared::BuildingDef) -> String {
             shared::ResourceType::Stone => format!("A mountain within {} tiles", tiles(radius)),
             other => format!("{} within {} tiles", resource_name(other), tiles(radius)),
         }),
-        Placement::NextToDeposit { resource, radius } => Some(format!(
-            "An unused {} deposit within {} tiles",
-            resource.word(),
-            tiles(radius)
-        )),
+        Placement::OnDeposit { resource } => Some(match resource {
+            shared::ResourceType::Oil => "Right on an oil seep, one to a seep".to_owned(),
+            other => format!("Right on a {} deposit, one to a deposit", other.word()),
+        }),
         Placement::Coast => Some("On the shore, with open water along one side".to_owned()),
     };
     let area = if def.city_only {
