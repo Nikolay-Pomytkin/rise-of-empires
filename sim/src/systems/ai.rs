@@ -2993,6 +2993,7 @@ impl ClaimNodes {
             self.free.iter().copied(),
             self.work.resource.solid_half(),
             &solids,
+            1,
         )
         .len() as u32
     }

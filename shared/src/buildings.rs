@@ -226,7 +226,8 @@ pub struct BoostDef {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WorkDef {
     pub resource: ResourceType,
-    /// Citizens that can work here at once.
+    /// Citizens that can work here at once; with `per_node`, the most
+    /// nodes it claims (each takes `workers_per_node`).
     pub slots: u32,
     /// Resource each working citizen produces per minute.
     pub per_minute: u32,
@@ -236,6 +237,11 @@ pub struct WorkDef {
     /// [`crate::claim_nodes`]), and has one slot per node it claimed.
     #[serde(default)]
     pub per_node: bool,
+    /// With `per_node`, how many may work each node (1 or 2): a second
+    /// worker stands beside the first where there is room (see
+    /// [`crate::NodeClaim::second`]), and each counts as a slot.
+    #[serde(default = "one")]
+    pub workers_per_node: u32,
     /// Who works here: citizens, or the units the building trains and
     /// keeps inside (scholars at a university).
     #[serde(default = "citizens")]
@@ -244,6 +250,10 @@ pub struct WorkDef {
     /// their storage limit): a camp's or a field's first load.
     #[serde(default)]
     pub on_completion: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 fn citizens() -> UnitType {

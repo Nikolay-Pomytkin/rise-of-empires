@@ -79,10 +79,9 @@ pub fn work_spot(
 ) -> ((f32, f32), (f32, f32)) {
     let (bx, bz) = building;
     let spot = match def.building_type {
-        BuildingType::LumberCamp | BuildingType::Mine => match claims.get(slot as usize) {
-            Some(claim) => (claim.stand, (claim.x, claim.z)),
-            None => ((bx, bz), (bx + 1.0, bz)),
-        },
+        BuildingType::LumberCamp | BuildingType::Mine => NodeClaim::spots(claims)
+            .nth(slot as usize)
+            .unwrap_or(((bx, bz), (bx + 1.0, bz))),
         _ => {
             // In the field, side by side as the camera sees it: the first
             // two at about the same depth (x + z), a tile and a half apart
@@ -602,9 +601,10 @@ pub fn claim_nodes_system(
             free,
             workplace.resource.solid_half(),
             &solids,
+            def.work.map_or(1, |work| work.workers_per_node),
         );
         claimed.extend(got.iter().map(|claim| claim.node));
-        workplace.slots = got.len() as u32;
+        workplace.slots = NodeClaim::spots(&got).count() as u32;
         workplace.nodes = got;
     }
 }

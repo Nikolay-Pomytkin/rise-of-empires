@@ -14,6 +14,8 @@
 //   laid, nearest first, and has one slot per node (a lumber camp's trees).
 //   It claims only nodes a worker can stand right beside, on ground they can
 //   walk to from the building (not a peak in the middle of a range).
+//   `workers_per_node: 2` lets a second worker stand beside the first at
+//   each node where there is room, a slot each (`slots` still counts nodes).
 // - placement: NearResource needs `count` such free nodes (not claimed by
 //   another workplace) within `radius` tiles; NextToDeposit needs a free deposit (no
 //   other building of the same type next to it) within `radius` tiles.
@@ -125,7 +127,8 @@ BuildingDefs(
             hp: 700,
             footprint: 2,
             sight: 6.0,
-            work: Some((resource: Stone, slots: 9, per_minute: 18, per_node: true, on_completion: 30)),
+            // Two quarrymen to a peak.
+            work: Some((resource: Stone, slots: 9, per_minute: 18, per_node: true, workers_per_node: 2, on_completion: 30)),
             placement: NearResource(resource: Stone, count: 1, radius: 7.0),
         ),
         (

@@ -57,6 +57,15 @@ impl BuildingDefs {
             if !b.sight.is_finite() || b.sight <= 0.0 {
                 return Err(format!("building '{name}' has invalid sight"));
             }
+            if let Some(work) = b.work {
+                if !(1..=2).contains(&work.workers_per_node)
+                    || (work.workers_per_node > 1 && !work.per_node)
+                {
+                    return Err(format!(
+                        "building '{name}': workers_per_node is 1 or 2, and 2 only with per_node"
+                    ));
+                }
+            }
             if b.per_city == Some(0) {
                 return Err(format!("building '{name}' has a per-city limit of 0"));
             }

@@ -673,10 +673,15 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             "Its upgrades count for every one of its kind you have, but each city needs its own for the boost."
                 .to_owned(),
         ],
-        BuildingType::LumberCamp | BuildingType::Mine => vec![
-            "When laid it claims the nearest free nodes in reach that a worker can stand beside, one worker each (a peak in the middle of a range can't be worked); the nodes it would claim turn red while you place it. Resources never run out."
-                .to_owned(),
-        ],
+        BuildingType::LumberCamp | BuildingType::Mine => {
+            let each = match data.building(building).work.map_or(1, |w| w.workers_per_node) {
+                2 => "two workers each, where there is room for a second beside the first",
+                _ => "one worker each",
+            };
+            vec![format!(
+                "When laid it claims the nearest free nodes in reach that a worker can stand beside, {each} (a peak in the middle of a range can't be worked); the nodes it would claim turn red while you place it. Resources never run out."
+            )]
+        }
         BuildingType::Farm => {
             let _ = data;
             vec!["Its field grows through the seasons while it is worked. Units walk across farms.".to_owned()]

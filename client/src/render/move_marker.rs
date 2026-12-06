@@ -22,11 +22,13 @@ const FADE_FROM: f32 = 0.6;
 /// The ring's radius on the ground, in tiles.
 const RING_RADIUS: f32 = 0.6;
 /// How far out the arrows start, in tiles.
-const START_RADIUS: f32 = 1.7;
+const START_RADIUS: f32 = 2.1;
 /// How high above the ground they start, in world px.
 const START_LIFT: f32 = 42.0;
 /// Arrow sprite size, in world px.
-const ARROW_SIZE: Vec2 = Vec2::new(26.0, 18.0);
+const ARROW_SIZE: Vec2 = Vec2::new(38.0, 18.0);
+/// The arrowhead's length, in world px: the rest of the arrow is shaft.
+const HEAD_LENGTH: f32 = 14.0;
 /// How big an arrow is once landed.
 const LANDED_SCALE: f32 = 0.8;
 /// Texture pixels per world pixel, for smooth edges.
@@ -86,7 +88,7 @@ const SIDES: [Vec2; 4] = [
 ];
 
 /// How far from the centre, in tiles, a landed arrow's middle sits so that
-/// its tip just touches the ring (an arrow is about 0.73 tiles long along a
+/// its tip just touches the ring (an arrow is about 1.07 tiles long along a
 /// grid axis).
 fn landed_radius() -> f32 {
     let along_axis = (grid_to_screen(1.0, 0.0) - grid_to_screen(0.0, 0.0)).length();
@@ -279,8 +281,8 @@ fn ring_image() -> Image {
 fn ring_coverage(x: f32, y: f32, side: f32) -> (f32, f32) {
     let r = Vec2::new(x - side / 2.0, y - side / 2.0).length();
     let middle = side * RING_BAND;
-    let band = side * 0.035;
-    let rim = side * 0.022;
+    let band = side * 0.02;
+    let rim = side * 0.016;
     let d = band - (r - middle).abs();
     let fill = d.clamp(0.0, 1.0);
     let outline = (d + rim).clamp(0.0, 1.0) - fill;
@@ -290,11 +292,12 @@ fn ring_coverage(x: f32, y: f32, side: f32) -> (f32, f32) {
 /// (fill, rim) coverage of pixel (x, y) in a `w` x `h` arrow texture.
 fn arrow_coverage(x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
     let rim = 1.6 * SUPERSAMPLE as f32 / 2.0;
-    // Signed distance (negative inside) to the arrow: head from x = 0.45w to
-    // the tip at w, full height at its base; shaft 0.35h tall behind it.
+    // Signed distance (negative inside) to the arrow: a head HEAD_LENGTH
+    // long ending in the tip at w, full height at its base; a shaft 0.3h
+    // tall behind it.
     let cy = h / 2.0;
     let dy = (y - cy).abs();
-    let head_base = 0.45 * w;
+    let head_base = w - HEAD_LENGTH * SUPERSAMPLE as f32;
     let head = if x >= head_base {
         // Distance inside the triangle, measured across.
         let half = cy * (w - x) / (w - head_base);
@@ -303,7 +306,7 @@ fn arrow_coverage(x: f32, y: f32, w: f32, h: f32) -> (f32, f32) {
         -1.0
     };
     let shaft = if (0.05 * w..head_base + 1.0).contains(&x) {
-        (0.175 * h - dy).min(x - 0.05 * w)
+        (0.15 * h - dy).min(x - 0.05 * w)
     } else {
         -1.0
     };
@@ -373,19 +376,25 @@ mod tests {
         assert!(ring_coverage(middle, side / 2.0, side).0 > 0.9);
         assert_eq!(ring_coverage(side / 2.0, side / 2.0, side), (0.0, 0.0));
         assert_eq!(ring_coverage(1.0, 1.0, side), (0.0, 0.0));
-        let (fill, rim) = ring_coverage(middle + side * 0.035 + 1.0, side / 2.0, side);
+        let (fill, rim) = ring_coverage(middle + side * 0.02 + 1.0, side / 2.0, side);
         assert!(rim > 0.0 && fill < 1.0);
     }
 
     #[test]
     fn the_arrow_has_a_head_shaft_and_rim() {
-        let (w, h) = (72.0, 48.0);
-        // Middle of the head: filled.
-        assert!(arrow_coverage(0.6 * w, h / 2.0, w, h).0 > 0.9);
+        let (w, h) = (
+            ARROW_SIZE.x * SUPERSAMPLE as f32,
+            ARROW_SIZE.y * SUPERSAMPLE as f32,
+        );
+        let head = HEAD_LENGTH * SUPERSAMPLE as f32;
+        // Middle of the head, and of the long shaft: filled.
+        let head_middle = w - head / 2.0;
+        assert!(arrow_coverage(head_middle, h / 2.0, w, h).0 > 0.9);
+        assert!(arrow_coverage((w - head) / 2.0, h / 2.0, w, h).0 > 0.9);
         // Corner of the texture: empty.
         assert_eq!(arrow_coverage(1.0, 1.0, w, h), (0.0, 0.0));
         // Just inside the head's slanted edge: rim.
-        let (fill, rim) = arrow_coverage(0.6 * w, h / 2.0 - 0.72 * h / 2.0 + 1.0, w, h);
+        let (fill, rim) = arrow_coverage(head_middle, h / 2.0 - h / 4.0 + 1.0, w, h);
         assert!(rim > 0.0 && fill < 1.0);
     }
 }

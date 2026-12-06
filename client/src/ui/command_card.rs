@@ -2040,6 +2040,8 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
     let def = session.info.as_ref()?.building_def(placement.placing?)?;
     let work = def.work.filter(|work| work.per_node)?;
     let trees = placement.claims.len() as u32;
+    // Two to a node where there is room for both (nearly always).
+    let workers = trees * work.workers_per_node;
     let (node, worker) = match work.resource {
         shared::ResourceType::Wood => ("tree", "woodcutter"),
         shared::ResourceType::Stone => ("peak", "quarryman"),
@@ -2058,8 +2060,8 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
         "{} (max {}) · {} · {} {resource}/min",
         plural(trees, node),
         work.slots,
-        plural(trees, worker),
-        trees * work.per_minute
+        plural(workers, worker),
+        workers * work.per_minute
     ))
 }
 
