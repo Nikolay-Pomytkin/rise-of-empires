@@ -629,7 +629,8 @@ pub fn ui_match_end(
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             theme::plaque_frame().show(ui, |ui| {
-                ui.set_width(320.0);
+                // As wide as its heading: a winner's name can be long.
+                ui.set_width(theme::heading_width(ui, title, &line));
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.vertical_centered(|ui| {
                     theme::paint_heading(ui, title, &line);
