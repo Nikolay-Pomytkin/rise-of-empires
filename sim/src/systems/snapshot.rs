@@ -327,6 +327,11 @@ fn hidden_state_digest(
         h.u32(mods.healing);
         h.bool(mods.no_attrition);
         h.bool(mods.reveals_map);
+        for unit in UnitType::ALL {
+            h.u32(mods.attack_percent.get(&unit).copied().unwrap_or(0));
+            h.u32(mods.armor(unit));
+            h.u32(mods.speed_percent.get(&unit).copied().unwrap_or(0));
+        }
     }
     // Matches won and lost are in the snapshot's player list.
 
@@ -549,6 +554,7 @@ pub fn generate_snapshot(
             capital: player.capital,
             land_share: player.land_share,
             trade_roads: player.trade_roads.iter().copied().collect(),
+            ruler: player.ruler.clone(),
         };
         snapshot.players.push(player_snapshot);
     }

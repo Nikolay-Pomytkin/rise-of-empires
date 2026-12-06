@@ -73,11 +73,17 @@ impl Default for GameSetupData {
 }
 
 impl GameSetupData {
-    /// The match the sim should start: the chosen opponents on the chosen map.
+    /// The match the sim should start: the chosen opponents on the chosen
+    /// map, the player leading the empire and leader they chose.
     pub fn skirmish_setup(&self) -> SkirmishSetup {
+        let ruler = self.player_setup.as_ref().map(|setup| shared::Ruler {
+            empire: setup.empire.clone(),
+            leader: setup.leader.clone(),
+        });
         SkirmishSetup {
             map: self.map,
             victory: self.victory,
+            rulers: ruler.into_iter().map(Some).collect(),
             ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
         }
     }

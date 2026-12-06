@@ -755,8 +755,9 @@ fn decide(
 }
 
 impl<'a> Turn<'a> {
-    /// This player's modifiers: research, and the wonders they hold
-    /// finished and settled (as `modifiers_system` works them out).
+    /// This player's modifiers: research, the wonders they hold finished
+    /// and settled, and their empire's and leader's bonuses (as
+    /// `modifiers_system` works them out).
     fn modifiers(&self) -> Modifiers {
         let wonders: Vec<BuildingType> = self
             .own_buildings()
@@ -768,6 +769,7 @@ impl<'a> Turn<'a> {
             &self.state.researched_techs,
             &self.state.current_age.0,
             &wonders,
+            self.state.ruler.as_ref(),
             self.rules.data,
         )
     }

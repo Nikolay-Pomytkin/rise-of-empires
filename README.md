@@ -9,6 +9,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Economy**: food, wood, stone, gold and knowledge; citizens, fishing boats and scholars; production queues and research
 - **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals, every city, or most of the land
 - **Wonders**: seventeen huge, one-of-a-kind buildings, two or more for every age after the first, each with a bonus of its own, for the empires to race for
+- **Empires and leaders**: six empires, each with bonuses of its own for the whole match and a little more to start with, under one of two leaders who each add two more
 - **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
@@ -187,6 +188,21 @@ Seventeen wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders*
 
 The empires panel lists the wonders each empire holds when you hover its row.
 
+### Empires and leaders
+
+You lead one of six empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines). Computer opponents have their empire's and leader's bonuses too: each is dealt an empire nobody else leads, in name order after yours, under its first leader (its second once every empire is taken). The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
+
+| Empire | Bonuses | Leaders |
+|---|---|---|
+| British Empire | +10% wood, +10% gold; 100 more wood | Elizabeth I: warships +1 armour, 15% faster. Victoria: units train 10% faster, caravans paid 10% more |
+| Chinese Empire | research 10% cheaper and faster, borders 1 tile further; 100 more stone | Qin Shi Huang: buildings go up 10% faster, archers +1 armour. Wu Zetian: archers +10% attack, 10% faster |
+| Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster. Pericles: infantry +1 armour, research 5% cheaper and faster |
+| Japanese Shogunate | +10% food, units train 10% faster; 100 more food | Oda Nobunaga: infantry and archers +10% attack. Tokugawa Ieyasu: infantry +1 armour, wounded units heal 1 more HP a second at home |
+| Roman Empire | +10% stone, buildings go up 10% faster; 100 more stone | Julius Caesar: infantry +10% attack, 10% faster. Augustus: buildings go up 10% faster, borders 1 tile further |
+| Russian Empire | +10% wood, enemies on your land lose 2 more HP a second; 100 more wood | Ivan IV: infantry, catapults and trebuchets +10% attack. Peter I: warships +10% attack, buildings go up 10% faster |
+
+An attack bonus is a share of each tier's own attack, rounded to the nearest point (a Hoplite's 6 becomes 7), so it keeps pace as the unit is upgraded.
+
 ### Combat
 
 - **Soldiers:** infantry (60 food, 20 wood) and archers (45 food, 35 wood) at the barracks; cavalry (100 food, 30 wood) and mounted archers (80 food, 60 wood) at the stable. Each is strong against another: infantry against cavalry and mounted archers, archers and mounted archers against infantry, and cavalry against archers, mounted archers and citizens. Galleys shoot too, and citizens fight with their tools.
@@ -296,9 +312,13 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 
 Edit `assets/data/techs.roe`. Each technology names the building it is researched at (`researched_at`, a library by default) and may belong to a `line`, a ladder of levels each needing the one before. Effects are summed per player by `Modifiers::compute` (`sim/src/data/game_data.rs`), from their research and the wonders they hold (a wonder's `effects` in `buildings.roe` are the same `shared::Effect`s); the client works them out the same way from the snapshot (`MatchInfo::modifiers`) for its prices and tooltips.
 
+### Empires
+
+An empire's file in `assets/data/empires/` gives its `effects` and `starting_resources`, and each leader's `effects`: the same `shared::Effect`s as technologies and wonders, but only ones that last the whole match (`standing_effect` in `sim/src/data/empire_data.rs` refuses the rest). Every player's empire and leader (`shared::Ruler`) is in the match setup for the humans (`SkirmishSetup::rulers`), dealt by `sim::rulers_of` for the computers, kept on the player and in their snapshot, and counted in `Modifiers::compute`.
+
 ## Limits
 
-- Empire bonuses chosen in the menu are not yet applied to the sim skirmish
+- The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
 - Save writes a snapshot file. Loading that file does not restore `SimRuntime`
 - Pathfinding is direct steering
 - Arrows always hit, and buildings don't shoot

@@ -48,7 +48,7 @@ pub fn ui_empire_select(
                 theme::paint_heading(
                     ui,
                     "Choose Your Empire",
-                    "Each empire has unique units, buildings, and bonuses",
+                    "Each empire has bonuses of its own, and its leaders add more",
                 );
                 ui.add_space(26.0);
 
@@ -149,36 +149,46 @@ fn empire_card(ui: &mut egui::Ui, empire: &shared::EmpireDef, is_selected: bool)
     painter.galley(pos2(inner.left(), y), description, palette::PARCHMENT);
 
     // Bonuses summary along the bottom edge.
-    let mut bonuses: Vec<String> = empire
-        .resource_bonuses
-        .gather_rate
-        .iter()
-        .filter(|(_, bonus)| **bonus != 0.0)
-        .map(|(resource, bonus)| format!("+{:.0}% {:?}", bonus * 100.0, resource))
-        .collect();
-    if !empire.unique_units.is_empty() {
-        let units: Vec<_> = empire
-            .unique_units
-            .iter()
-            .map(|u| u.name.as_str())
-            .collect();
-        bonuses.push(units.join(", "));
-    }
-    if !bonuses.is_empty() {
-        let summary = theme::wrapped_galley(
+    let bonuses = empire_bonus_lines(empire);
+    // One line each, the last along the bottom edge.
+    let mut bottom = inner.bottom();
+    for line in bonuses.iter().rev() {
+        let galley = theme::wrapped_galley(
             ui,
-            &bonuses.join("  ·  "),
+            line,
             FontId::proportional(11.5),
             palette::BONUS,
             inner.width(),
             1,
         );
-        painter.galley(
-            pos2(inner.left(), inner.bottom() - summary.size().y),
-            summary,
-            palette::BONUS,
-        );
+        bottom -= galley.size().y;
+        painter.galley(pos2(inner.left(), bottom), galley, palette::BONUS);
     }
 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// One line per bonus the empire gives its players, and what it adds to
+/// their starting stock.
+pub(super) fn empire_bonus_lines(empire: &shared::EmpireDef) -> Vec<String> {
+    let mut lines: Vec<String> = empire
+        .effects
+        .iter()
+        .filter_map(shared::Effect::describe)
+        .collect();
+    let extra: Vec<String> = shared::ResourceType::ALL
+        .into_iter()
+        .filter(|&resource| empire.starting_resources.get(resource) > 0)
+        .map(|resource| {
+            format!(
+                "{} {}",
+                empire.starting_resources.get(resource),
+                resource.word()
+            )
+        })
+        .collect();
+    if !extra.is_empty() {
+        lines.push(format!("+{} to start", extra.join(" and +")));
+    }
+    lines
 }

@@ -494,6 +494,15 @@ code {
     color: var(--parchment-dim);
 }
 
+.leaders-row figure {
+    max-width: 16rem;
+}
+
+.leaders-row figcaption span.bonus {
+    margin-top: 0.35rem;
+    color: var(--gold);
+}
+
 .empire-cards {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));

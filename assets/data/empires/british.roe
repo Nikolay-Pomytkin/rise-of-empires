@@ -4,6 +4,11 @@
     name: "British Empire",
     description: "An island nation that ruled the waves. British longbowmen held the line while merchants and shipwrights carried the empire across every ocean.",
     theme: "Ranged, Economy",
+    effects: [
+        GatherRateBonus(resource: Wood, percent: 10),
+        GatherRateBonus(resource: Gold, percent: 10),
+    ],
+    starting_resources: (wood: 100),
     culture: European,
     // Its first city takes one of the capitals; later ones, other cities.
     capitals: [
@@ -34,12 +39,9 @@
             name: "Elizabeth I",
             title: "Gloriana",
             description: "Presided over a golden age of exploration, theatre and trade. Her captains made England a power at sea.",
-            military_bonuses: (
-                defense_bonus: {Naval: 3},
-                speed_bonus: {Naval: 0.15},
-            ),
-            passive_traits: [
-                BuildSpeed(0.15),
+            effects: [
+                ArmorBonus(unit: Warship, amount: 1),
+                SpeedBonus(unit: Warship, percent: 15),
             ],
         ),
         (
@@ -47,11 +49,9 @@
             name: "Victoria",
             title: "The Empress",
             description: "Reigned over an industrial empire on which the sun never set. Her workshops and railways out-produce any rival.",
-            military_bonuses: (
-                training_speed: 0.85,
-            ),
-            passive_traits: [
-                PopulationCap(5),
+            effects: [
+                ProductionSpeedBonus(percent: 10),
+                TradeBonus(percent: 10),
             ],
         ),
     ],
@@ -86,11 +86,4 @@
             ],
         ),
     ],
-    resource_bonuses: (
-        gather_rate: {Wood: 0.10},
-        starting_resources: (food: 100, wood: 150, stone: 0),
-    ),
-    tech_bonuses: (
-        research_speed: 0.95,
-    ),
 )
