@@ -272,9 +272,10 @@ pub enum Placement {
         count: u32,
         radius: f32,
     },
-    /// Next to a node of `resource` (within `radius` tiles) that no other
-    /// building of the same type already uses (a mine at a stone deposit).
-    NextToDeposit { resource: ResourceType, radius: f32 },
+    /// Right on a node of `resource`, centred on it and covering it (an oil
+    /// well on its seep). The node under it doesn't count as in the way;
+    /// anything else, another well included, does.
+    OnDeposit { resource: ResourceType },
     /// On dry land at the shore, with open water along one side (a
     /// dockyard). See [`crate::coast_side`].
     Coast,

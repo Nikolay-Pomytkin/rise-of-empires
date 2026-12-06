@@ -382,10 +382,8 @@ pub enum SiteProblem {
     Occupied,
     /// Needs to be near more of this resource (a lumber camp by a forest).
     NeedsResource(ResourceType),
-    /// Needs to be next to a deposit of this resource (a mine).
+    /// Needs to stand on a deposit of this resource (an oil well on a seep).
     NeedsDeposit(ResourceType),
-    /// The nearby deposit already has one.
-    DepositTaken,
     /// Part of the footprint is outside the player's borders.
     OutsideBorders,
     /// The building's centre is outside every one of the player's cities.
@@ -410,9 +408,8 @@ impl SiteProblem {
             SiteProblem::Occupied => "Something is in the way",
             SiteProblem::NeedsResource(ResourceType::Wood) => "Build it next to a forest",
             SiteProblem::NeedsResource(_) => "Build it next to its resource",
-            SiteProblem::NeedsDeposit(ResourceType::Stone) => "Build it next to a stone deposit",
-            SiteProblem::NeedsDeposit(_) => "Build it next to a deposit",
-            SiteProblem::DepositTaken => "That deposit already has one",
+            SiteProblem::NeedsDeposit(ResourceType::Oil) => "Build it on an oil seep",
+            SiteProblem::NeedsDeposit(_) => "Build it on a deposit",
             SiteProblem::OutsideBorders => "Build inside your borders",
             SiteProblem::OutsideCity => "Build inside a city's borders",
             SiteProblem::NeedsCoast => "Build it on the shore, with water along one side",
@@ -560,6 +557,14 @@ pub fn coast_side(map: &GameMap, size: u32, x: f32, z: f32) -> Option<Side> {
     best.map(|(_, side)| side)
 }
 
+/// Whether `occupant` is a node of `resource` centred at (x, z), in tiles:
+/// the deposit a building placed [`Placement::OnDeposit`] there covers.
+fn on_deposit(occupant: &Occupant, resource: ResourceType, x: f32, z: f32) -> bool {
+    occupant.kind == OccupantKind::Resource(resource)
+        && (occupant.x - x).abs() < 0.01
+        && (occupant.z - z).abs() < 0.01
+}
+
 /// Check whether `player` may place the building `def` centred on placement
 /// grid step (x, z) (see [`GRID_STEPS`]): on dry land, inside their borders
 /// (with its centre in a city, for city buildings), clear of everything,
@@ -597,7 +602,12 @@ pub fn check_site(
     }
 
     let size = def.footprint as f32;
-    for occupant in occupants {
+    // The deposit a building that stands on one covers (see `on_deposit`).
+    let covered = |occupant: &Occupant| match def.placement {
+        Placement::OnDeposit { resource } => on_deposit(occupant, resource, cx, cz),
+        _ => false,
+    };
+    for occupant in occupants.iter().filter(|o| !covered(o)) {
         // Two squares overlap when their centres are closer than half the
         // sum of their sides on both axes.
         let reach = (size + occupant.size as f32) / 2.0;
@@ -688,25 +698,13 @@ pub fn check_site(
                 Err(SiteProblem::NeedsCoast)
             }
         }
-        Placement::NextToDeposit { resource, radius } => {
-            let mut deposits = occupants.iter().filter(|o| {
-                o.kind == OccupantKind::Resource(resource) && distance(o.x, o.z, cx, cz) <= radius
-            });
-            let Some(first) = deposits.next() else {
-                return Err(SiteProblem::NeedsDeposit(resource));
-            };
-            // A deposit is taken if another building of this type is within
-            // reach of it.
-            let taken = |deposit: &Occupant| {
-                occupants.iter().any(|o| {
-                    o.kind == OccupantKind::Building(def.building_type)
-                        && distance(o.x, o.z, deposit.x, deposit.z) <= radius
-                })
-            };
-            if !taken(first) || deposits.any(|d| !taken(d)) {
+        // A deposit with a building on it already is caught above: the
+        // two would overlap.
+        Placement::OnDeposit { resource } => {
+            if occupants.iter().any(|o| on_deposit(o, resource, cx, cz)) {
                 Ok(())
             } else {
-                Err(SiteProblem::DepositTaken)
+                Err(SiteProblem::NeedsDeposit(resource))
             }
         }
     }
@@ -1191,32 +1189,40 @@ mod tests {
     }
 
     #[test]
-    fn one_mine_per_deposit() {
+    fn an_oil_well_stands_right_on_its_seep_and_one_to_a_seep() {
         let map = GameMap::generate(MapKind::Open, 1, 32);
         let land = borders(&map, 0.0, 0.0);
-        let mine = def(
-            BuildingType::Mine,
-            2,
-            Placement::NextToDeposit {
-                resource: ResourceType::Stone,
-                radius: 2.6,
+        let well = def(
+            BuildingType::OilWell,
+            3,
+            Placement::OnDeposit {
+                resource: ResourceType::Oil,
             },
         );
-        let deposit = resource(0.0, 0.0, ResourceType::Stone);
-        // Beside the deposit, not on top of it.
-        assert_eq!(check_tile(&map, &land, ME, &mine, 2, 0, &[deposit]), Ok(()));
+        let seep = Occupant {
+            size: ResourceType::Oil.footprint(),
+            ..resource(0.0, 0.0, ResourceType::Oil)
+        };
+        // On top of it, and nowhere beside it.
+        assert_eq!(check_tile(&map, &land, ME, &well, 0, 0, &[seep]), Ok(()));
+        for (x, z) in [(1, 0), (0, -1), (3, 0), (6, 6)] {
+            assert_ne!(check_tile(&map, &land, ME, &well, x, z, &[seep]), Ok(()));
+        }
         assert_eq!(
-            check_tile(&map, &land, ME, &mine, 0, 0, &[deposit]),
+            check_tile(&map, &land, ME, &well, 6, 6, &[seep]),
+            Err(SiteProblem::NeedsDeposit(ResourceType::Oil))
+        );
+        // Only that seep is covered: a tree beside it is still in the way.
+        let tree = resource(1.0, 1.0, ResourceType::Wood);
+        assert_eq!(
+            check_tile(&map, &land, ME, &well, 0, 0, &[seep, tree]),
             Err(SiteProblem::Occupied)
         );
+        // One to a seep.
+        let existing = building(0.0, 0.0, BuildingType::OilWell, ME);
         assert_eq!(
-            check_tile(&map, &land, ME, &mine, 6, 0, &[deposit]),
-            Err(SiteProblem::NeedsDeposit(ResourceType::Stone))
-        );
-        let existing = building(0.0, 2.0, BuildingType::Mine, ME);
-        assert_eq!(
-            check_tile(&map, &land, ME, &mine, 2, 0, &[deposit, existing]),
-            Err(SiteProblem::DepositTaken)
+            check_tile(&map, &land, ME, &well, 0, 0, &[seep, existing]),
+            Err(SiteProblem::Occupied)
         );
     }
 
