@@ -44,7 +44,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Infantry => "Foot soldiers with spears, then pikes and bayonets. The answer to horsemen, and of all soldiers the hardest on buildings.",
         UnitType::FishingBoat => "Nets food and gold at a fish site, and stays there.",
         UnitType::Warship => "A warship. Shoots whatever comes within reach of the water.",
-        UnitType::Scholar => "Goes into a university and works there for knowledge. Let out, it becomes a citizen.",
+        UnitType::Scholar => "Goes into a university and works there for knowledge. Let out, it works as a citizen until it is called back in.",
         UnitType::Scout => "Quick and far-sighted, and spared attrition. Can explore by itself.",
         UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
         UnitType::Cavalry => "Fast and hard-hitting. Rides down archers and anyone working the fields.",

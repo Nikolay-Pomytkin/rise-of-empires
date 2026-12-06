@@ -56,6 +56,7 @@ impl MapNode {
             assimilating: None,
             trade: None,
             facing: None,
+            vocation: None,
         }
     }
 
@@ -215,6 +216,11 @@ pub struct EntitySnapshot {
     /// not fighting (a unit vector on the grid).
     #[serde(default)]
     pub facing: Option<[f32; 2]>,
+    /// What a citizen was before it was let out of the building it worked
+    /// inside (a scholar, out of a university). It may go back into one
+    /// (`GameCommand::Garrison`), and is that unit again once inside.
+    #[serde(default)]
+    pub vocation: Option<UnitType>,
 }
 
 /// Snapshot of a player's state
@@ -395,6 +401,7 @@ impl WorldSnapshot {
                 h.f32(x);
                 h.f32(z);
             });
+            h.option(entity.vocation, |h, unit| h.u8(unit as u8));
         }
 
         h.len(self.players.len());

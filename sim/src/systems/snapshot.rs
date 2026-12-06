@@ -377,6 +377,7 @@ pub fn generate_snapshot(
                 Option<&Tower>,
                 Option<&Trader>,
                 Option<&Facing>,
+                Option<&Vocation>,
             ),
         ),
         Without<ResourceNode>,
@@ -427,7 +428,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing),
+        (explorer, combatant, assimilating, tower, trader, facing, vocation),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -522,6 +523,7 @@ pub fn generate_snapshot(
                         && combatant.is_none_or(|c| c.target.is_none())
                 })
                 .map(|facing| [facing.toward.0, facing.toward.1]),
+            vocation: vocation.map(|was| was.0),
         };
 
         snapshot.entities.push(entity_snapshot);

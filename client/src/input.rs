@@ -776,9 +776,10 @@ fn finished_wonder(
             .is_some_and(|def| def.is_wonder())
 }
 
-/// `selected` split into those that go into `building` as its garrison
-/// (it is finished and settled, holds a garrison, and admits their type),
-/// and the rest.
+/// `selected` split into those that go into `building` (it is finished and
+/// settled), and the rest: its garrison, if it holds one and admits their
+/// type, or the citizens let out of such a building who go back to work
+/// inside it (scholars into a university).
 fn garrison_split(
     session: &SimSession,
     snapshot: Option<&shared::WorldSnapshot>,
@@ -786,22 +787,32 @@ fn garrison_split(
     selected: &[EntityId],
 ) -> (Vec<EntityId>, Vec<EntityId>) {
     let find = |id: EntityId| snapshot.and_then(|s| s.entities.iter().find(|e| e.id == id));
-    let garrison = find(building)
+    let def = find(building)
         .filter(|e| e.construction.is_none() && e.assimilating.is_none())
         .and_then(|e| match e.entity_type {
             EntityType::Building(kind) => session.info.as_ref()?.building_def(kind),
             _ => None,
-        })
-        .and_then(|def| def.garrison.as_ref());
-    let Some(garrison) = garrison else {
+        });
+    let Some(def) = def else {
         return (Vec::new(), selected.to_vec());
     };
-    selected.iter().partition(|id| {
-        find(**id).is_some_and(|e| match e.entity_type {
-            EntityType::Unit(unit) => garrison.admits(unit),
-            _ => false,
-        })
-    })
+    selected
+        .iter()
+        .partition(|id| find(**id).is_some_and(|unit| goes_inside(def, unit)))
+}
+
+/// Whether `unit` goes into a finished building of `def`'s kind: a soldier
+/// its garrison admits, or a citizen let out of such a building going back
+/// to work inside it (a scholar into a university).
+pub(crate) fn goes_inside(def: &shared::BuildingDef, unit: &shared::EntitySnapshot) -> bool {
+    let EntityType::Unit(unit_type) = unit.entity_type else {
+        return false;
+    };
+    match (&def.garrison, def.work_inside()) {
+        (Some(garrison), _) => garrison.admits(unit_type),
+        (None, Some(work)) => unit.vocation == Some(work.workers),
+        (None, None) => false,
+    }
 }
 
 fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
@@ -907,6 +918,7 @@ mod tests {
             assimilating: None,
             trade: None,
             facing: None,
+            vocation: None,
         }
     }
 
@@ -929,6 +941,37 @@ mod tests {
             own_units(&snapshot, &selected, me),
             vec![EntityId::new(5), EntityId::new(1)]
         );
+    }
+
+    #[test]
+    fn soldiers_go_into_a_castle_and_let_out_scholars_back_into_a_university() {
+        let me = PlayerId::PLAYER_1;
+        let data = sim::GameData::embedded();
+        let def = |kind| data.building_defs.for_type(kind).unwrap();
+        let citizen = entity(1, EntityType::Unit(UnitType::Citizen), me);
+        let let_out = EntitySnapshot {
+            vocation: Some(UnitType::Scholar),
+            ..entity(2, EntityType::Unit(UnitType::Citizen), me)
+        };
+        let soldier = entity(3, EntityType::Unit(UnitType::Infantry), me);
+        let barracks = entity(4, EntityType::Building(BuildingType::Barracks), me);
+
+        let university = def(BuildingType::University);
+        assert!(goes_inside(university, &let_out));
+        assert!(!goes_inside(university, &citizen));
+        assert!(!goes_inside(university, &soldier));
+        assert!(!goes_inside(university, &barracks));
+
+        let castle = def(BuildingType::Castle);
+        assert!(goes_inside(castle, &soldier));
+        assert!(!goes_inside(castle, &let_out));
+        assert!(!goes_inside(castle, &citizen));
+
+        // Nobody goes into a building that holds nobody.
+        let farm = def(BuildingType::Farm);
+        for unit in [&citizen, &let_out, &soldier] {
+            assert!(!goes_inside(farm, unit));
+        }
     }
 
     #[test]

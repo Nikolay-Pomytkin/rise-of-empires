@@ -247,6 +247,11 @@ pub enum GameCommand {
     /// a garrison (a castle; `garrison` in buildings.roe). Each walks to it
     /// and goes in while there is room; inside, it is out of sight and
     /// adds to the building's arrows. Units it doesn't admit ignore it.
+    ///
+    /// It also sends citizens who were let out of a building they worked
+    /// inside (scholars, out of a university) back into one: each goes in
+    /// while there is a place nobody is being trained for, and is a scholar
+    /// again. Other citizens ignore it.
     Garrison {
         entities: Vec<EntityId>,
         building: EntityId,
@@ -254,7 +259,8 @@ pub enum GameCommand {
 
     /// Let every unit inside one of the player's buildings out, in front of
     /// it: a castle's garrison, or a university's scholars, who come out as
-    /// citizens (and work, build and fight back like any other).
+    /// citizens (and work, build and fight back like any other) that
+    /// `Garrison` can send back in.
     Ungarrison { building: EntityId },
 
     /// Send caravans trading between `to`, one of the player's finished
