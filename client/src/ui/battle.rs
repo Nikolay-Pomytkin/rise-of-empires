@@ -183,6 +183,56 @@ fn capitalised(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// How the match has ended for the local player, for the screen that says
+/// so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// They have won.
+    Victory,
+    /// They are out of the match, which may go on without them.
+    Defeat,
+    /// A match they were already out of, and went on watching, is over:
+    /// `winner` has won it.
+    Finished { winner: PlayerId },
+}
+
+/// The end-of-match screen that is due now, if any: `was` is every player's
+/// status in the last snapshot looked at (nobody's, on the first look at a
+/// match) and `now` in this one.
+///
+/// Each comes up once, when it happens. A player put out by the blow that
+/// ends the match is shown their defeat, not who won a match they were
+/// watching.
+fn ending(
+    was: &BTreeMap<PlayerId, PlayerStatus>,
+    now: &BTreeMap<PlayerId, PlayerStatus>,
+    me: PlayerId,
+) -> Option<Ending> {
+    let won = |statuses: &BTreeMap<PlayerId, PlayerStatus>| {
+        statuses
+            .iter()
+            .find(|(player, status)| **player != me && **status == PlayerStatus::Won)
+            .map(|(player, _)| *player)
+    };
+    let mine = now.get(&me).copied()?;
+    let before = was.get(&me).copied();
+    match mine {
+        PlayerStatus::Playing => None,
+        _ if before == Some(mine) => {
+            // Already out, and watching: the match has just been won.
+            let winner = won(now).filter(|_| mine == PlayerStatus::Defeated && won(was).is_none());
+            winner.map(|winner| Ending::Finished { winner })
+        }
+        PlayerStatus::Won => Some(Ending::Victory),
+        // A match joined or loaded after it was over.
+        PlayerStatus::Defeated if was.is_empty() => Some(match won(now) {
+            Some(winner) => Ending::Finished { winner },
+            None => Ending::Defeat,
+        }),
+        PlayerStatus::Defeated => Some(Ending::Defeat),
+    }
+}
+
 /// What the player has been told, and what the last snapshot looked like.
 #[derive(Resource, Default)]
 pub struct BattleNews {
@@ -198,9 +248,11 @@ pub struct BattleNews {
     ages: BTreeMap<PlayerId, String>,
     /// Seconds until another "under attack" notice may show.
     alarm_in: f32,
-    /// The end of the match, once the local player has won or lost.
-    ending: Option<PlayerStatus>,
+    /// The end of the match for the local player: won, lost, or (after
+    /// losing and watching on) won by someone else.
+    ending: Option<Ending>,
     /// Whether the player has closed the end-of-match screen to watch on.
+    /// A new ending brings it up again.
     dismissed: bool,
     /// The match this is the news of.
     seed: Option<u64>,
@@ -363,33 +415,26 @@ pub fn watch_the_war(
     news.ages = ages;
 
     // Players knocked out, and the end of the match.
-    for player in &snapshot.players {
-        let before = news.statuses.insert(player.id, player.status);
-        if first || before == Some(player.status) {
-            continue;
-        }
-        match player.status {
-            PlayerStatus::Defeated if player.id != me => {
+    let statuses: BTreeMap<PlayerId, PlayerStatus> =
+        snapshot.players.iter().map(|p| (p.id, p.status)).collect();
+    if !first {
+        for (player, status) in &statuses {
+            let fell = *status == PlayerStatus::Defeated
+                && news.statuses.get(player) != Some(status)
+                && *player != me;
+            if fell {
                 news.tell(
-                    format!("Player {} has been defeated.", player.id.0),
+                    format!("Player {} has been defeated.", player.0),
                     palette::GOLD_BRIGHT,
                 );
             }
-            PlayerStatus::Defeated | PlayerStatus::Won if player.id == me => {
-                news.ending = Some(player.status);
-            }
-            _ => {}
         }
     }
-    // A match loaded or joined after it ended.
-    if first {
-        news.ending = snapshot
-            .players
-            .iter()
-            .find(|p| p.id == me)
-            .map(|p| p.status)
-            .filter(|status| *status != PlayerStatus::Playing);
+    if let Some(ending) = ending(&news.statuses, &statuses, me) {
+        news.ending = Some(ending);
+        news.dismissed = false;
     }
+    news.statuses = statuses;
 
     // Under attack: a rival is fighting something of the player's.
     if news.alarm_in <= 0.0 {
@@ -525,12 +570,40 @@ pub fn ui_assimilating_labels(
     }
 }
 
-/// Victory or defeat, once: keep watching, or back to the main menu.
+/// What the end-of-match screen says: its title, the line under it, and
+/// the button that closes it. `winner` names a player's empire.
+fn ending_words(
+    ending: Ending,
+    winner: impl Fn(PlayerId) -> String,
+) -> (&'static str, String, &'static str) {
+    match ending {
+        Ending::Victory => (
+            "Victory",
+            "Every rival has fallen before you.".to_owned(),
+            "Keep Playing",
+        ),
+        // Out of the match, there is nothing left to play with.
+        Ending::Defeat => (
+            "Defeat",
+            "Your empire has fallen.".to_owned(),
+            "Keep Watching",
+        ),
+        Ending::Finished { winner: player } => (
+            "Game Finished",
+            format!("{} has won the match.", capitalised(&winner(player))),
+            "Keep Watching",
+        ),
+    }
+}
+
+/// Victory or defeat, once, and once more when a match the player lost and
+/// went on watching is won: keep watching, or back to the main menu.
 pub fn ui_match_end(
     mut contexts: EguiContexts,
     mut news: ResMut<BattleNews>,
     mut next_state: ResMut<NextState<GameState>>,
     session: NonSend<SimSession>,
+    roster: Res<crate::session::MatchRoster>,
 ) {
     let Some(ending) = news.ending else {
         return;
@@ -541,17 +614,7 @@ pub fn ui_match_end(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let won = ending == PlayerStatus::Won;
-    let (title, line) = if won {
-        ("Victory", "Every rival has fallen before you.")
-    } else {
-        ("Defeat", "Your empire has fallen.")
-    };
-    let stay = if won || !session.remote {
-        "Keep Playing"
-    } else {
-        "Keep Watching"
-    };
+    let (title, line, stay) = ending_words(ending, |player| roster.empire_name(player));
     theme::paint_modal_scrim(ctx);
     // Nothing behind the screen takes a click.
     let screen = ctx.screen_rect();
@@ -569,7 +632,7 @@ pub fn ui_match_end(
                 ui.set_width(320.0);
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.vertical_centered(|ui| {
-                    theme::paint_heading(ui, title, line);
+                    theme::paint_heading(ui, title, &line);
                     ui.add_space(14.0);
                     if theme::atlas_button(ui, stay, BUTTON_SIZE, true).clicked() {
                         news.dismissed = true;
@@ -594,6 +657,106 @@ mod tests {
 
     const ME: PlayerId = PlayerId(1);
     const RIVAL: PlayerId = PlayerId(2);
+
+    const THIRD: PlayerId = PlayerId(3);
+
+    fn statuses(list: &[(PlayerId, PlayerStatus)]) -> BTreeMap<PlayerId, PlayerStatus> {
+        list.iter().copied().collect()
+    }
+
+    /// The screens that come up over a match's snapshots, one after another.
+    fn endings(match_: &[&[(PlayerId, PlayerStatus)]]) -> Vec<Option<Ending>> {
+        let mut was = BTreeMap::new();
+        match_
+            .iter()
+            .map(|now| {
+                let now = statuses(now);
+                let due = ending(&was, &now, ME);
+                was = now;
+                due
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_match_lost_and_watched_on_says_when_it_is_finished() {
+        use PlayerStatus::{Defeated, Playing, Won};
+        let playing = [(ME, Playing), (RIVAL, Playing), (THIRD, Playing)];
+        let out = [(ME, Defeated), (RIVAL, Playing), (THIRD, Playing)];
+        let over = [(ME, Defeated), (RIVAL, Defeated), (THIRD, Won)];
+        assert_eq!(
+            endings(&[&playing, &playing, &out, &out, &over, &over]),
+            vec![
+                None,
+                None,
+                Some(Ending::Defeat),
+                None,
+                // Once, when it happens, and not again while they watch on.
+                Some(Ending::Finished { winner: THIRD }),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_blow_that_ends_the_match_is_a_defeat_and_nothing_more() {
+        use PlayerStatus::{Defeated, Playing, Won};
+        // The last rival standing takes the player's capital.
+        let playing = [(ME, Playing), (RIVAL, Playing)];
+        let over = [(ME, Defeated), (RIVAL, Won)];
+        assert_eq!(
+            endings(&[&playing, &over, &over, &over]),
+            vec![None, Some(Ending::Defeat), None, None]
+        );
+    }
+
+    #[test]
+    fn a_win_is_a_victory_once() {
+        use PlayerStatus::{Defeated, Playing, Won};
+        let playing = [(ME, Playing), (RIVAL, Playing), (THIRD, Defeated)];
+        let over = [(ME, Won), (RIVAL, Defeated), (THIRD, Defeated)];
+        assert_eq!(
+            endings(&[&playing, &over, &over]),
+            vec![None, Some(Ending::Victory), None]
+        );
+    }
+
+    #[test]
+    fn a_match_joined_after_it_ended_says_how() {
+        use PlayerStatus::{Defeated, Playing, Won};
+        let won = [(ME, Won), (RIVAL, Defeated)];
+        assert_eq!(endings(&[&won, &won]), vec![Some(Ending::Victory), None]);
+        // Out, with the others still at it.
+        let out = [(ME, Defeated), (RIVAL, Playing), (THIRD, Playing)];
+        assert_eq!(endings(&[&out, &out]), vec![Some(Ending::Defeat), None]);
+        // Out, and it is over: who won.
+        let over = [(ME, Defeated), (RIVAL, Won), (THIRD, Defeated)];
+        assert_eq!(
+            endings(&[&over, &over]),
+            vec![Some(Ending::Finished { winner: RIVAL }), None]
+        );
+        // Someone not in the match has no ending.
+        assert_eq!(endings(&[&[(RIVAL, Won), (THIRD, Defeated)]]), vec![None]);
+    }
+
+    #[test]
+    fn the_screen_names_the_winner_and_offers_to_watch_on() {
+        let name = |player: PlayerId| match player {
+            THIRD => "the Russian Empire".to_owned(),
+            _ => format!("Player {}", player.0),
+        };
+        assert_eq!(
+            ending_words(Ending::Finished { winner: THIRD }, name),
+            (
+                "Game Finished",
+                "The Russian Empire has won the match.".to_owned(),
+                "Keep Watching"
+            )
+        );
+        // A defeated player has nothing left to play with.
+        assert_eq!(ending_words(Ending::Defeat, name).2, "Keep Watching");
+        assert_eq!(ending_words(Ending::Victory, name).2, "Keep Playing");
+    }
 
     #[test]
     fn everyone_hears_of_a_new_age_and_louder_of_a_new_era() {

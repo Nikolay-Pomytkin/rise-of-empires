@@ -114,7 +114,7 @@ pub fn process_commands(
             ),
             Without<Inside>,
         >,
-        Query<&Unit>,
+        Query<(&Unit, Option<&Vocation>)>,
         Res<Obstacles>,
         Query<&mut Trader>,
         // Derived from the map alone, so not part of the state.
@@ -245,7 +245,7 @@ pub fn process_commands(
                             rank: kinds
                                 .get(*entity)
                                 .ok()
-                                .and_then(|unit| game_data.unit_defs.for_type(unit.unit_type))
+                                .and_then(|(unit, _)| game_data.unit_defs.for_type(unit.unit_type))
                                 .map(|def| def.rank)
                                 .unwrap_or_default(),
                         })
@@ -556,7 +556,8 @@ pub fn process_commands(
 
             GameCommand::Garrison { entities, building } => {
                 // Only into the player's own finished, settled building that
-                // holds a garrison.
+                // holds a garrison, or that units work inside (a university:
+                // for the scholars let out of one).
                 let Some(((bx, bz), def, false, _)) =
                     own_building(&sim_world, &buildings, &game_data, building, player)
                 else {
@@ -566,9 +567,10 @@ pub fn process_commands(
                     .get_bevy_entity(building)
                     .and_then(|entity| buildings.get(entity).ok())
                     .is_some_and(|(.., (_, assimilating))| !assimilating);
-                let Some(garrison) = def.garrison.as_ref().filter(|_| settled) else {
+                let workers = def.work_inside().map(|work| work.workers);
+                if !settled || (def.garrison.is_none() && workers.is_none()) {
                     continue;
-                };
+                }
                 let half = def.footprint as f32 / 2.0;
                 for_each_unit(
                     &sim_world,
@@ -576,10 +578,16 @@ pub fn process_commands(
                     &entities,
                     player,
                     |entity, at, task| {
-                        if !kinds
-                            .get(entity)
-                            .is_ok_and(|unit| garrison.admits(unit.unit_type))
-                        {
+                        let admitted =
+                            kinds
+                                .get(entity)
+                                .is_ok_and(|(unit, vocation)| match &def.garrison {
+                                    Some(garrison) => garrison.admits(unit.unit_type),
+                                    // Back to work inside: only those who
+                                    // were let out of such a building.
+                                    None => vocation.is_some_and(|was| Some(was.0) == workers),
+                                });
+                        if !admitted {
                             return;
                         }
                         if let Some(mut task) = task {
@@ -616,8 +624,9 @@ pub fn process_commands(
                     .map(|(entity, sim, ..)| (sim.id, entity))
                     .collect();
                 // A garrison comes out as it went in. Units that work inside
-                // (a university's scholars) come out as citizens.
-                let workers_inside = def.work.is_some_and(|w| w.workers != UnitType::Citizen);
+                // (a university's scholars) come out as citizens, who keep
+                // what they were (`Vocation`) and may be sent back in.
+                let workers_inside = def.work_inside().is_some();
                 let citizen = game_data
                     .unit_defs
                     .for_tier(
@@ -647,6 +656,7 @@ pub fn process_commands(
                         (unit, health),
                         citizen,
                     );
+                    commands.entity(entity).insert(Vocation(unit.unit_type));
                 }
             }
 
@@ -903,7 +913,7 @@ pub fn process_commands(
                         continue;
                     };
                     let unit_type = match (units.get(entity), kinds.get(entity)) {
-                        (Ok((_, _, owner, ..)), Ok(unit)) if owner.player_id == player => {
+                        (Ok((_, _, owner, ..)), Ok((unit, _))) if owner.player_id == player => {
                             unit.unit_type
                         }
                         _ => continue,
