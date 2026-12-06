@@ -739,6 +739,66 @@ mod tests {
         assert_eq!(endings(&[&[(RIVAL, Won), (THIRD, Defeated)]]), vec![None]);
     }
 
+    /// A snapshot at `tick` with these players and nothing else.
+    fn world(tick: u64, players: &[(PlayerId, PlayerStatus)]) -> shared::WorldSnapshot {
+        let mut snapshot = shared::WorldSnapshot::new(tick);
+        snapshot.players = players
+            .iter()
+            .map(|&(id, status)| shared::PlayerSnapshot {
+                id,
+                resources: Default::default(),
+                population: 0,
+                population_cap: 0,
+                current_age: shared::AgeId::new("ancient_age"),
+                researched_techs: Vec::new(),
+                storage: Default::default(),
+                income: Default::default(),
+                ordered: Vec::new(),
+                status,
+                capital: None,
+                land_share: 0,
+                trade_roads: Vec::new(),
+            })
+            .collect();
+        snapshot
+    }
+
+    #[test]
+    fn the_finished_screen_comes_up_over_a_match_being_watched() {
+        use PlayerStatus::{Defeated, Playing, Won};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_state::<GameState>()
+            .init_resource::<crate::session::MatchRoster>()
+            .init_resource::<SelectionState>()
+            .init_resource::<BattleNews>()
+            .insert_non_send_resource(SimSession::default())
+            .add_systems(Update, watch_the_war);
+        let see = |app: &mut App, tick: u64, players: &[(PlayerId, PlayerStatus)]| {
+            app.world_mut()
+                .non_send_resource_mut::<SimSession>()
+                .current = Some(world(tick, players));
+            app.update();
+            let news = app.world().resource::<BattleNews>();
+            (news.ending, news.ending_shown())
+        };
+        let playing = [(ME, Playing), (RIVAL, Playing), (THIRD, Playing)];
+        let out = [(ME, Defeated), (RIVAL, Playing), (THIRD, Playing)];
+        let over = [(ME, Defeated), (RIVAL, Won), (THIRD, Defeated)];
+
+        assert_eq!(see(&mut app, 0, &playing), (None, false));
+        assert_eq!(see(&mut app, 1, &out), (Some(Ending::Defeat), true));
+        // The player closes it and watches on.
+        app.world_mut().resource_mut::<BattleNews>().dismissed = true;
+        assert_eq!(see(&mut app, 2, &out), (Some(Ending::Defeat), false));
+        // The match is won: the screen is up again, saying by whom.
+        let finished = Some(Ending::Finished { winner: RIVAL });
+        assert_eq!(see(&mut app, 3, &over), (finished, true));
+        // Closed again, it stays closed.
+        app.world_mut().resource_mut::<BattleNews>().dismissed = true;
+        assert_eq!(see(&mut app, 4, &over), (finished, false));
+    }
+
     #[test]
     fn the_screen_names_the_winner_and_offers_to_watch_on() {
         let name = |player: PlayerId| match player {
