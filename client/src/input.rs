@@ -131,6 +131,9 @@ pub struct BuildingPlacementState {
     /// The building type whose page of the build menu is open, if one is
     /// (the menu starts with the types).
     pub category: Option<shared::BuildingCategory>,
+    /// Which page of that type's buildings is shown, when they need more
+    /// than one (counted on, wrapping round; the menu clamps it).
+    pub page: usize,
     /// Why the building can't go under the cursor, if it can't (water,
     /// overlap, cost). Updated every frame by the placement ghost.
     pub blocked: Option<String>,

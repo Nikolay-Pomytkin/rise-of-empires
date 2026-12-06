@@ -64,15 +64,22 @@ pub fn gold_per_trip(tiles: u32) -> u32 {
     (squared / u64::from(TRADE_DIVISOR)).min(u64::from(MAX_GOLD_PER_TRIP)) as u32
 }
 
+/// What a caravan of a player whose caravans are paid `bonus` percent more
+/// (the Grand Bazaar's `TradeBonus`) is paid a trip on a route `tiles`
+/// long: [`gold_per_trip`], capped as ever, then raised by the bonus.
+pub fn paid_per_trip(tiles: u32, bonus: u32) -> u32 {
+    (u64::from(gold_per_trip(tiles)) * (100 + u64::from(bonus)) / 100) as u32
+}
+
 /// About how much gold a minute a caravan walking `speed_centi` hundredths
 /// of a tile a second brings in on a route `tiles` long, if it walked
-/// straight: the gold a trip times the trips a minute. The resource bar
-/// counts it.
-pub fn gold_per_minute(tiles: u32, speed_centi: u32) -> u32 {
+/// straight, for an owner whose caravans are paid `bonus` percent more:
+/// the pay a trip times the trips a minute. The resource bar counts it.
+pub fn gold_per_minute(tiles: u32, speed_centi: u32, bonus: u32) -> u32 {
     if tiles == 0 {
         return 0;
     }
-    let per_trip = u64::from(gold_per_trip(tiles));
+    let per_trip = u64::from(paid_per_trip(tiles, bonus));
     // Trips a minute: speed × 60 / tiles.
     (per_trip * u64::from(speed_centi) * 60 / (100 * u64::from(tiles))) as u32
 }
@@ -98,12 +105,16 @@ mod tests {
         assert_eq!(gold_per_trip(30), 3);
         assert_eq!(gold_per_trip(60), 12);
         assert_eq!(gold_per_trip(10_000), MAX_GOLD_PER_TRIP);
+        // A bonus raises the capped pay: the longest route pays 75 at +50%.
+        assert_eq!(paid_per_trip(10_000, 50), 75);
+        assert_eq!(paid_per_trip(10_000, 0), MAX_GOLD_PER_TRIP);
+        assert_eq!(paid_per_trip(0, 50), 0);
         // Pay a minute grows with the route, where linear pay would leave
         // it the same.
         let speed = 250;
-        assert!(gold_per_minute(60, speed) > gold_per_minute(30, speed));
-        assert!(gold_per_minute(30, speed) > gold_per_minute(20, speed));
-        assert_eq!(gold_per_minute(0, speed), 0);
+        assert!(gold_per_minute(60, speed, 0) > gold_per_minute(30, speed, 0));
+        assert!(gold_per_minute(30, speed, 0) > gold_per_minute(20, speed, 0));
+        assert_eq!(gold_per_minute(0, speed, 0), 0);
     }
 
     #[test]
@@ -111,8 +122,11 @@ mod tests {
         // 3 gold a trip, 2.5 × 60 / 30 = 5 trips a minute in a straight
         // line: 15 a minute, somewhat less round corners. A fishing boat
         // nets 12 gold a minute (units.roe).
-        assert_eq!(gold_per_minute(30, 250), 15);
-        let walked = gold_per_minute(30, 250) * 100 / 120;
+        assert_eq!(gold_per_minute(30, 250, 0), 15);
+        // Half as much again with the Grand Bazaar, rounded down a trip
+        // (3 gold becomes 4): 20 a minute.
+        assert_eq!(gold_per_minute(30, 250, 50), 20);
+        let walked = gold_per_minute(30, 250, 0) * 100 / 120;
         assert!((10..=15).contains(&walked), "{walked}");
     }
 }

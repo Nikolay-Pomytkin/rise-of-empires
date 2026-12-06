@@ -5,7 +5,7 @@ use super::combat::{
 };
 use super::economy::{build, find_site, me, rich_runtime, snapshot, spawn_citizen, step, ME};
 use super::{spawn_finished, spawn_site, spawn_unit_at};
-use crate::components::{CitizenTask, Owner, Task, UnderConstruction};
+use crate::components::{CitizenTask, Health, Owner, Task, UnderConstruction};
 use crate::systems::Exploration;
 use crate::*;
 use shared::*;
@@ -555,4 +555,145 @@ fn wonder_races_replay_exactly() {
     let first = run();
     assert_eq!(first, run());
     assert_eq!(first.1.len(), 1);
+}
+
+/// Set unit `id`'s hit points to half its maximum, and return the maximum.
+fn wound(runtime: &mut SimRuntime, id: EntityId) -> u32 {
+    let e = runtime.sim_world_mut().get_bevy_entity(id).unwrap();
+    let mut health = runtime.world_mut().get_mut::<Health>(e).unwrap();
+    health.current = health.max / 2;
+    health.max
+}
+
+/// Hand building `id` to `player` outright, as if it had always been
+/// theirs (no assimilating).
+fn hand_over(runtime: &mut SimRuntime, id: EntityId, player: PlayerId) {
+    let bevy = runtime.sim_world_mut().get_bevy_entity(id).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Owner>(bevy)
+        .unwrap()
+        .player_id = player;
+}
+
+#[test]
+fn versailles_heals_wounded_units_at_home_faster_and_only_while_held() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Capital);
+    let (sx, sz) = bases[0].start;
+    let home = runtime.map().nearest_land(sx + 5.0, sz, 6).unwrap();
+    let soldier = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, home);
+    let outside = no_mans_land(&runtime, &bases[0], 0.0);
+    let away = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, outside);
+    let site = city_site(&runtime, &bases[0], BuildingType::Versailles);
+    let palace = spawn_wonder(
+        &mut runtime,
+        BuildingType::Versailles,
+        ME,
+        (site.0 as f32, site.1 as f32),
+        true,
+    );
+    let max = wound(&mut runtime, soldier);
+    wound(&mut runtime, away);
+    step(&mut runtime, 1);
+    assert_eq!(modifiers(&mut runtime, ME).healing, 2);
+    let start = hp(&runtime, soldier).unwrap();
+    step(&mut runtime, 20 * 5);
+    let per_second = systems::heal_per_second(max) + 2;
+    assert_eq!(hp(&runtime, soldier), Some(start + 5 * per_second));
+    // Outside its borders nothing heals, Versailles or not.
+    assert_eq!(hp(&runtime, away), Some(max / 2));
+    // Never past the maximum.
+    step(&mut runtime, 20 * (max / per_second + 2));
+    assert_eq!(hp(&runtime, soldier), Some(max));
+    // Taken, it heals nobody while it settles in.
+    take_the_capital(&mut runtime, &bases);
+    assert!(entity(&runtime, palace).unwrap().assimilating.is_some());
+    step(&mut runtime, 1);
+    assert_eq!(modifiers(&mut runtime, ME).healing, 0);
+    assert_eq!(modifiers(&mut runtime, RIVAL).healing, 0);
+}
+
+#[test]
+fn the_statue_of_liberty_spares_its_holders_units_attrition_abroad() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
+    let (x, z) = bases[0].start;
+    // Player 1 holds the Great Wall, which makes attrition worse on its land.
+    spawn_wonder(
+        &mut runtime,
+        BuildingType::GreatWall,
+        ME,
+        (x + 8.0, z),
+        true,
+    );
+    let spot = runtime.map().nearest_land(x - 6.0, z - 6.0, 4).unwrap();
+    let intruder = spawn_unit_at(&mut runtime, UnitType::Citizen, RIVAL, spot);
+    let worn = |runtime: &mut SimRuntime, id: EntityId| {
+        let before = hp(runtime, id).unwrap();
+        step(runtime, 20 * 4);
+        before - hp(runtime, id).unwrap()
+    };
+    step(&mut runtime, 20);
+    assert!(worn(&mut runtime, intruder) > 0);
+    // Player 2 raises the Statue: their citizen takes none, even there.
+    let (bx, bz) = bases[1].start;
+    spawn_wonder(
+        &mut runtime,
+        BuildingType::StatueOfLiberty,
+        RIVAL,
+        (bx + 8.0, bz),
+        true,
+    );
+    step(&mut runtime, 20);
+    assert!(modifiers(&mut runtime, RIVAL).no_attrition);
+    assert_eq!(worn(&mut runtime, intruder), 0);
+    // Everyone else still does: a citizen of player 1's on player 2's land.
+    let theirs = runtime.map().nearest_land(bx - 6.0, bz - 6.0, 4).unwrap();
+    let mine = spawn_unit_at(&mut runtime, UnitType::Citizen, ME, theirs);
+    step(&mut runtime, 20);
+    assert_eq!(
+        runtime.territory().owner_at(theirs.0, theirs.1),
+        Some(RIVAL)
+    );
+    assert!(worn(&mut runtime, mine) > 0);
+}
+
+#[test]
+fn the_cosmodrome_shows_its_holder_the_map_for_good() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
+    let seen = |runtime: &mut SimRuntime, player: PlayerId| {
+        let exploration = runtime.world_mut().resource::<Exploration>();
+        let total = exploration.of(player).map_or(0, |s| s.total());
+        (exploration.seen_tiles(player), total)
+    };
+    let fingerprint =
+        |runtime: &mut SimRuntime| runtime.world_mut().resource::<Exploration>().fingerprint();
+    step(&mut runtime, 1);
+    let (before, total) = seen(&mut runtime, ME);
+    assert!(before < total);
+    let rival_before = seen(&mut runtime, RIVAL).0;
+    let (x, z) = bases[0].start;
+    let site = spawn_wonder(
+        &mut runtime,
+        BuildingType::Cosmodrome,
+        ME,
+        (x + 8.0, z),
+        true,
+    );
+    step(&mut runtime, 1);
+    assert!(modifiers(&mut runtime, ME).reveals_map);
+    assert_eq!(seen(&mut runtime, ME), (total, total));
+    // Nobody else's record changes (beyond seeing the wonder itself).
+    let rival_now = seen(&mut runtime, RIVAL).0;
+    assert!(rival_now < total && rival_now >= rival_before);
+    // From then on, the record stands still.
+    let once = fingerprint(&mut runtime);
+    step(&mut runtime, 20);
+    let mine = |f: &[[u64; 3]]| f.iter().find(|e| e[0] == 1).copied();
+    assert_eq!(mine(&once), mine(&fingerprint(&mut runtime)));
+    // Lost, what was seen stays seen.
+    hand_over(&mut runtime, site, RIVAL);
+    step(&mut runtime, 2);
+    assert!(!modifiers(&mut runtime, ME).reveals_map);
+    assert_eq!(seen(&mut runtime, ME), (total, total));
+    assert_eq!(seen(&mut runtime, RIVAL), (total, total));
 }

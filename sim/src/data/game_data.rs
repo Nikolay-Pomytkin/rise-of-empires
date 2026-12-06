@@ -374,6 +374,14 @@ pub struct Modifiers {
     pub city_hp_bonus: u32,
     /// Taxation rate (percent; [`shared::tax_per_minute`]).
     pub tax_percent: u32,
+    /// How much more the player's caravans are paid a trip (percent).
+    pub trade_bonus: u32,
+    /// Hit points a second the player's units heal at home beyond the usual.
+    pub healing: u32,
+    /// Whether the player's units are spared attrition on others' land.
+    pub no_attrition: bool,
+    /// Whether the player sees the whole map.
+    pub reveals_map: bool,
 }
 
 impl Modifiers {
@@ -513,6 +521,10 @@ impl Modifiers {
                 self.city_hp_bonus += hp_percent;
             }
             TechEffect::Taxation { percent } => self.tax_percent += percent,
+            TechEffect::TradeBonus { percent } => self.trade_bonus += percent,
+            TechEffect::Healing { per_second } => self.healing += per_second,
+            TechEffect::NoAttrition => self.no_attrition = true,
+            TechEffect::RevealMap => self.reveals_map = true,
             TechEffect::UnitUpgrade { unit, tier } => {
                 let at = self.unit_tiers.entry(*unit).or_insert(1);
                 *at = (*at).max(*tier);
@@ -734,6 +746,61 @@ mod tests {
                     room.get(resource)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_wonders_price_fits_what_one_city_stores_in_its_age() {
+        use shared::BuildingType as B;
+        let data = GameData::embedded();
+        let defs = &data.building_defs;
+        let stored = |kind: B| defs.for_type(kind).unwrap().storage;
+        // A town center, and each resource's one storehouse.
+        let mut city = stored(B::TownCenter);
+        for (resource, house) in [
+            (ResourceType::Food, B::Granary),
+            (ResourceType::Wood, B::LumberMill),
+            (ResourceType::Stone, B::Smelter),
+            (ResourceType::Gold, B::Market),
+            (ResourceType::Knowledge, B::University),
+            (ResourceType::Oil, B::OilWell),
+        ] {
+            let more = city.get(resource) + stored(house).get(resource);
+            city.set(resource, more);
+        }
+        for def in defs.buildings.iter().filter(|d| d.is_wonder()) {
+            let age = def
+                .required_age
+                .as_deref()
+                .expect("a wonder waits for an age");
+            // The ages' storage, but no research and no other wonder.
+            let mods = Modifiers::compute(&[], age, &[], &data);
+            let mut room = city;
+            room.add(&ResourceBundle::splat(mods.storage_bonus));
+            for resource in ResourceType::ALL {
+                assert!(
+                    def.cost.get(resource) <= room.get(resource),
+                    "{} costs {} {resource:?}, but a city in {age} stores {}",
+                    def.name,
+                    def.cost.get(resource),
+                    room.get(resource)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_age_from_the_second_on_has_a_wonder() {
+        let data = GameData::embedded();
+        for age in data.tech_tree.ages.iter().skip(1) {
+            assert!(
+                data.building_defs
+                    .buildings
+                    .iter()
+                    .any(|d| d.is_wonder() && d.required_age.as_deref() == Some(age.id.as_str())),
+                "no wonder in {}",
+                age.id
+            );
         }
     }
 

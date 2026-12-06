@@ -876,12 +876,14 @@ pub fn attrition_system(
         match territory.0.owner_at(pos.x, pos.z) {
             Some(land) if land == owner.player_id => {
                 if !health.is_full() && !health.is_dead() {
-                    let amount = heal_per_second(health.max);
+                    // Versailles adds to it.
+                    let amount = heal_per_second(health.max) + modifiers.get(land).healing;
                     health.heal(amount);
                 }
             }
-            // The land's owner may make it worse (the Great Wall).
-            Some(land) if !immune && !inside => {
+            // The land's owner may make it worse (the Great Wall); the Statue
+            // of Liberty spares its holder's units.
+            Some(land) if !immune && !inside && !modifiers.get(owner.player_id).no_attrition => {
                 health.damage(ATTRITION_PER_SECOND + modifiers.get(land).attrition_bonus)
             }
             _ => {}
