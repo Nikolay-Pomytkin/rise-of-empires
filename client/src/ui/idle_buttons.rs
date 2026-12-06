@@ -259,6 +259,7 @@ mod tests {
             assimilating: None,
             trade: None,
             facing: None,
+            vocation: None,
         }
     }
 

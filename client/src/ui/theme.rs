@@ -431,6 +431,26 @@ pub fn paint_divider(ui: &mut egui::Ui, width: f32) {
     paint_diamond(painter, c, 4.0, GOLD);
 }
 
+/// How wide [`paint_heading`] draws `title` and `subtitle`. A column
+/// narrower than this has the heading run out of its side, so a plaque that
+/// may hold a long one takes its width from here.
+pub fn heading_width(ui: &egui::Ui, title: &str, subtitle: &str) -> f32 {
+    let title = display_galley(ui, title, 40.0, 3.0, GOLD_BRIGHT).size().x;
+    let subtitle = if subtitle.is_empty() {
+        0.0
+    } else {
+        display_galley(ui, subtitle, 15.0, 1.0, PARCHMENT_DIM)
+            .size()
+            .x
+    };
+    heading_divider(title).max(subtitle)
+}
+
+/// The width of the divider under a heading whose title is `title` wide.
+fn heading_divider(title: f32) -> f32 {
+    (title + 80.0).max(320.0)
+}
+
 /// Screen heading: display-font title, gold divider, and a muted subtitle.
 pub fn paint_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     let galley = display_galley(ui, title, 40.0, 3.0, GOLD_BRIGHT);
@@ -442,7 +462,7 @@ pub fn paint_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
     );
     ui.painter().galley(rect.min, galley, GOLD_BRIGHT);
     ui.add_space(4.0);
-    paint_divider(ui, (rect.width() + 80.0).max(320.0));
+    paint_divider(ui, heading_divider(rect.width()));
     if !subtitle.is_empty() {
         ui.add_space(2.0);
         let galley = display_galley(ui, subtitle, 15.0, 1.0, PARCHMENT_DIM);

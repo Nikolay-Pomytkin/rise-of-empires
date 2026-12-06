@@ -9,16 +9,20 @@
 //!   being taken (`capture_system`) puts them all outside it again
 //!   ([`garrison_exits`]), alive and still their owner's.
 //!
+//! The same walk takes a citizen who was let out of a building it worked
+//! inside (a scholar, out of a university: [`Vocation`]) back into one. Once
+//! inside it is the unit it was, at work again.
+//!
 //! Everything goes in id order.
 
 use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::*;
-use shared::{Domain, EntityId, GameMap};
+use shared::{Domain, EntityId, GameMap, QueueKind};
 
 use crate::components::*;
-use crate::data::GameData;
-use crate::systems::{cell_of, Obstacles};
+use crate::data::{GameData, PlayerModifiers, UnitDef};
+use crate::systems::{become_unit, cell_of, Obstacles};
 use crate::world::SimWorld;
 
 /// A soldier this close to a building's walls, in tiles, has got there.
@@ -66,11 +70,16 @@ pub fn garrison_exits(
 /// while there is room, a soldier goes inside. One whose building is gone
 /// or no longer its owner's, that finds it full, or that stopped short of
 /// it (the way blocked) gives up and stays where it is.
+///
+/// A citizen going back to work inside (a scholar let out of a university)
+/// is let in the same way, while there is a place nobody is being trained
+/// for, and becomes the unit it was.
 #[allow(clippy::type_complexity)]
 pub fn garrison_system(
     mut commands: Commands,
-    sim_world: Res<SimWorld>,
+    mut sim_world: ResMut<SimWorld>,
     game_data: Res<GameData>,
+    modifiers: Res<PlayerModifiers>,
     walkers: Query<
         (
             Entity,
@@ -79,12 +88,13 @@ pub fn garrison_system(
             &SimPosition,
             &Garrisoning,
             Has<MoveTarget>,
+            (&Unit, &Health, Option<&Vocation>),
         ),
-        (With<Unit>, Without<Inside>),
+        Without<Inside>,
     >,
     inside: Query<&Inside, With<Unit>>,
     buildings: Query<
-        (&Owner, &SimPosition, &Building),
+        (&Owner, &SimPosition, &Building, Option<&ProductionQueue>),
         (Without<UnderConstruction>, Without<Assimilating>),
     >,
 ) {
@@ -101,20 +111,49 @@ pub fn garrison_system(
         *held.entry(within.0).or_default() += 1;
     }
     for (_, entity) in order {
-        let Ok((_, _, owner, pos, garrisoning, moving)) = walkers.get(entity) else {
+        let Ok((_, _, owner, pos, garrisoning, moving, (unit, health, vocation))) =
+            walkers.get(entity)
+        else {
             continue;
         };
+        let player = owner.player_id;
         let target = garrisoning.0;
+        // Where it is, how many it holds, and what whoever goes in becomes.
         let place = sim_world
             .get_bevy_entity(target)
             .and_then(|e| buildings.get(e).ok())
-            .filter(|(o, ..)| o.player_id == owner.player_id)
-            .and_then(|(_, at, building)| {
+            .filter(|(o, ..)| o.player_id == player)
+            .and_then(|(_, at, building, queue)| {
                 let def = game_data.building_defs.for_type(building.building_type)?;
-                let capacity = def.garrison.as_ref()?.capacity;
-                Some(((at.x, at.z), building.footprint as f32 / 2.0, capacity))
+                let (capacity, becomes): (u32, Option<&UnitDef>) = match &def.garrison {
+                    Some(garrison) => (garrison.capacity, None),
+                    None => {
+                        // Back to work inside, as what it was. The places of
+                        // those in training are theirs.
+                        let work = def.work_inside()?;
+                        let was = vocation.filter(|was| was.0 == work.workers)?;
+                        let tier = modifiers.get(player).tier(was.0);
+                        let coming = queue.map_or(0, |queue| {
+                            queue
+                                .items
+                                .iter()
+                                .filter(|item| item.kind == QueueKind::Unit(was.0))
+                                .count() as u32
+                        });
+                        (
+                            work.slots.saturating_sub(coming),
+                            Some(game_data.unit_defs.for_tier(was.0, tier)?),
+                        )
+                    }
+                };
+                Some((
+                    (at.x, at.z),
+                    building.footprint as f32 / 2.0,
+                    capacity,
+                    becomes,
+                ))
             });
-        let Some((at, half, capacity)) = place else {
+        let Some((at, half, capacity, becomes)) = place else {
             commands.entity(entity).remove::<Garrisoning>();
             continue;
         };
@@ -145,6 +184,16 @@ pub fn garrison_system(
                 Velocity::zero(),
                 SimPosition::new(at.0, at.1),
             ));
+        if let Some(def) = becomes {
+            become_unit(
+                &mut commands,
+                &mut sim_world,
+                &game_data,
+                (entity, player),
+                (unit, health),
+                def,
+            );
+        }
     }
 }
 

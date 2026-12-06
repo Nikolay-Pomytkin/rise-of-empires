@@ -205,6 +205,12 @@ impl BuildingDef {
             .filter(|tech| !researched.iter().any(|done| done == tech))
     }
 
+    /// Its work, if units kept inside it do it (a university's scholars)
+    /// and not citizens.
+    pub fn work_inside(&self) -> Option<WorkDef> {
+        self.work.filter(|work| work.workers != UnitType::Citizen)
+    }
+
     /// Whether some unit it trains comes out onto the map, so a rally point
     /// means something. A university's scholars stay inside it.
     pub fn sends_units_out(&self) -> bool {

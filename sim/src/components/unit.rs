@@ -82,6 +82,13 @@ pub const ON_SPOT: f32 = 0.75;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Garrisoning(pub EntityId);
 
+/// What a citizen was before it was let out of the building it worked
+/// inside (a scholar, out of a university). It lives as any other citizen,
+/// and `GameCommand::Garrison` sends it back into such a building, where it
+/// is that unit again.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Vocation(pub UnitType);
+
 /// A unit spared attrition inside other players' borders
 /// (`attrition_immune` in units.roe): a scout.
 #[derive(Component, Clone, Copy, Debug, Default)]

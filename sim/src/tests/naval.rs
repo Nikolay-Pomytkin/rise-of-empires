@@ -1,7 +1,7 @@
 //! Water and learning: dockyards, units rowing across the sea, fishing, and
 //! scholars at a university.
 
-use super::combat::{hp, order, RIVAL};
+use super::combat::{hp, order, until, RIVAL};
 use super::economy::{
     command, finish_at_nearest_site, me, rich_runtime, set_stock, snapshot, step, ME,
 };
@@ -387,6 +387,213 @@ fn scholars_let_out_of_their_university_become_citizens() {
         },
     );
     assert_eq!(units_of(&runtime, UnitType::Scholar).len(), 1);
+}
+
+/// A finished university with `count` scholars trained into it.
+fn university_with_scholars(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    count: u64,
+) -> (EntityId, Vec<EntityId>) {
+    let (_, university) = finish_at_nearest_site(runtime, layout, BuildingType::University);
+    // Five at a time: the most a queue holds.
+    for batch in 0..count.div_ceil(5) {
+        let now = (count - batch * 5).min(5);
+        for i in 0..now {
+            queue(runtime, 10 + batch * 5 + i, university, UnitType::Scholar);
+        }
+        step(runtime, now as u32 * 80 + 5);
+    }
+    let scholars: Vec<EntityId> = units_of(runtime, UnitType::Scholar)
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(scholars.len() as u64, count);
+    (university, scholars)
+}
+
+fn send_in(runtime: &mut SimRuntime, entities: Vec<EntityId>, building: EntityId) {
+    order(runtime, ME, GameCommand::Garrison { entities, building });
+}
+
+#[test]
+fn scholars_let_out_can_be_sent_back_into_a_university() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (university, scholars) = university_with_scholars(&mut runtime, &layout, 2);
+    let population = me(&runtime).population;
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Ungarrison {
+            building: university,
+        },
+    );
+    // Citizens, who are still known for what they were. Nobody else is.
+    for &id in &scholars {
+        let one = entity(&runtime, id);
+        assert_eq!(one.entity_type, EntityType::Unit(UnitType::Citizen));
+        assert_eq!(one.vocation, Some(UnitType::Scholar));
+    }
+    let plain = layout.citizens[0];
+    assert_eq!(entity(&runtime, plain).vocation, None);
+    assert!(snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| !scholars.contains(&e.id))
+        .all(|e| e.vocation.is_none()));
+
+    // Work somewhere else first: that changes nothing about them.
+    let (_, farm) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Farm);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Work {
+            entities: scholars.clone(),
+            building: farm,
+        },
+    );
+    step(&mut runtime, 40);
+    assert!(scholars
+        .iter()
+        .all(|&id| entity(&runtime, id).vocation == Some(UnitType::Scholar)));
+
+    // Sent back with an ordinary citizen: they walk in and are scholars
+    // again, the same people, at work. The citizen is not let in.
+    let mut sent = scholars.clone();
+    sent.push(plain);
+    send_in(&mut runtime, sent, university);
+    until(&mut runtime, 600, |runtime| {
+        scholars
+            .iter()
+            .all(|&id| entity(runtime, id).inside == Some(university))
+    });
+    let scholar = runtime.unit_def(UnitType::Scholar).unwrap().clone();
+    for &id in &scholars {
+        let one = entity(&runtime, id);
+        assert_eq!(one.entity_type, EntityType::Unit(UnitType::Scholar));
+        assert_eq!(one.vocation, None);
+        assert_eq!(one.citizen, None);
+        assert_eq!(one.health, Some((scholar.hp, scholar.hp)));
+    }
+    let other = entity(&runtime, plain);
+    assert_eq!(other.entity_type, EntityType::Unit(UnitType::Citizen));
+    assert_eq!(other.inside, None);
+    assert_eq!(me(&runtime).population, population);
+    let workplace = entity(&runtime, university).workplace.clone().unwrap();
+    assert_eq!(workplace.workers, 2);
+    step(&mut runtime, 20);
+    assert_eq!(me(&runtime).income.knowledge, 2 * 12);
+    // No farmer is left behind on the field's books.
+    assert_eq!(
+        entity(&runtime, farm).workplace.as_ref().map(|w| w.workers),
+        Some(0)
+    );
+
+    // And out again, as often as the player likes.
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Ungarrison {
+            building: university,
+        },
+    );
+    for &id in &scholars {
+        let one = entity(&runtime, id);
+        assert_eq!(one.entity_type, EntityType::Unit(UnitType::Citizen));
+        assert_eq!(one.vocation, Some(UnitType::Scholar));
+    }
+}
+
+#[test]
+fn a_returning_scholar_takes_no_place_someone_is_being_trained_for() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (university, mut scholars) = university_with_scholars(&mut runtime, &layout, 6);
+    scholars.sort();
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Ungarrison {
+            building: university,
+        },
+    );
+    // One place is paid for in the queue, so five of the six get back in:
+    // those with the lowest ids.
+    queue(&mut runtime, 50, university, UnitType::Scholar);
+    send_in(&mut runtime, scholars.clone(), university);
+    let inside = |runtime: &SimRuntime| {
+        scholars
+            .iter()
+            .filter(|&&id| entity(runtime, id).inside == Some(university))
+            .count()
+    };
+    until(&mut runtime, 60, |runtime| inside(runtime) == 5);
+    step(&mut runtime, 60);
+    assert_eq!(inside(&runtime), 5);
+    let left_out = scholars[5];
+    let outside = entity(&runtime, left_out);
+    assert_eq!(outside.entity_type, EntityType::Unit(UnitType::Citizen));
+    assert_eq!(outside.vocation, Some(UnitType::Scholar));
+    assert_eq!(outside.inside, None);
+
+    // The one in training takes the last place, and then it is full.
+    step(&mut runtime, 80);
+    assert_eq!(units_of(&runtime, UnitType::Scholar).len(), 6);
+    send_in(&mut runtime, vec![left_out], university);
+    step(&mut runtime, 100);
+    let outside = entity(&runtime, left_out);
+    assert_eq!(outside.entity_type, EntityType::Unit(UnitType::Citizen));
+    assert_eq!(outside.inside, None);
+    let workplace = entity(&runtime, university).workplace.clone().unwrap();
+    assert_eq!((workplace.workers, workplace.slots), (6, 6));
+}
+
+#[test]
+fn only_its_owner_sends_a_scholar_back_and_any_other_order_calls_it_off() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (university, scholars) = university_with_scholars(&mut runtime, &layout, 1);
+    let one = scholars[0];
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Ungarrison {
+            building: university,
+        },
+    );
+    // Walk well away first.
+    let [ux, _, uz] = entity(&runtime, university).position;
+    let (sx, sz) = layout.start;
+    let away = (sx + (sx - ux).signum() * 9.0, sz + (sz - uz).signum() * 9.0);
+    move_to(&mut runtime, 60, vec![one], away);
+    step(&mut runtime, 200);
+
+    // A rival's order moves nobody.
+    let before = entity(&runtime, one).position;
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::Garrison {
+            entities: vec![one],
+            building: university,
+        },
+    );
+    step(&mut runtime, 20);
+    assert_eq!(entity(&runtime, one).position, before);
+
+    // Its owner's sets it walking; a stop on the way keeps it outside.
+    send_in(&mut runtime, vec![one], university);
+    step(&mut runtime, 10);
+    assert_ne!(entity(&runtime, one).position, before);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Stop {
+            entities: vec![one],
+        },
+    );
+    step(&mut runtime, 300);
+    let stopped = entity(&runtime, one);
+    assert_eq!(stopped.inside, None);
+    assert_eq!(stopped.vocation, Some(UnitType::Scholar));
 }
 
 #[test]

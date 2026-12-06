@@ -534,15 +534,47 @@ pub fn ui_command_card(
                             })
                             .collect();
                         // Those who work inside may be let out: they come out
-                        // as citizens.
-                        let let_out = inside
-                            .filter(|(workers, ..)| *workers != UnitType::Citizen)
-                            .map(|(workers, now, _)| let_out_tile(&session, workers, now));
-                        let shown = tiles.iter().map(|(_, t)| t).chain(let_out.iter());
+                        // as citizens, and may be called back in.
+                        let inside = inside.filter(|(workers, ..)| *workers != UnitType::Citizen);
+                        let let_out =
+                            inside.map(|(workers, now, _)| let_out_tile(&session, workers, now));
+                        // Those out, nearest first, and the places free for
+                        // them: not those someone is being trained for.
+                        let out: Vec<EntityId> = match (inside, trainer) {
+                            (Some((workers, ..)), Some(trainer)) => {
+                                let_out_of(&snapshot, me, workers, trainer.position)
+                            }
+                            _ => Vec::new(),
+                        };
+                        let call_back = inside.map(|(workers, now, slots)| {
+                            let coming = queue
+                                .items
+                                .iter()
+                                .filter(|item| item.kind == QueueKind::Unit(workers))
+                                .count() as u32;
+                            let free = slots.saturating_sub(now + coming) as usize;
+                            let who = worker_word(&session, workers);
+                            (call_back_tile(&who, out.len(), free), free)
+                        });
+                        let shown = tiles
+                            .iter()
+                            .map(|(_, t)| t)
+                            .chain(let_out.iter())
+                            .chain(call_back.iter().map(|(tile, _)| tile));
                         match icon_grid_clicks(ui, shown, train_width) {
                             Some(TileClick::Primary(index)) if index == tiles.len() => {
                                 if let_out.as_ref().is_some_and(|tile| tile.enabled) {
                                     order = Some(GameCommand::Ungarrison {
+                                        building: *building,
+                                    });
+                                }
+                            }
+                            Some(TileClick::Primary(index)) if index == tiles.len() + 1 => {
+                                if let Some((_, free)) =
+                                    call_back.as_ref().filter(|(tile, _)| tile.enabled)
+                                {
+                                    order = Some(GameCommand::Garrison {
+                                        entities: out.iter().copied().take(*free).collect(),
                                         building: *building,
                                     });
                                 }
@@ -1042,23 +1074,78 @@ fn choose_card(
 /// The tile that lets the units working inside a building out (a
 /// university's scholars), `now` of them, as citizens.
 fn let_out_tile(session: &SimSession, workers: UnitType, now: u32) -> Tile {
-    let who = session
-        .info
-        .as_ref()
-        .and_then(|info| info.unit_def(workers))
-        .map_or_else(|| "worker".to_owned(), |def| def.name.to_lowercase());
+    let who = worker_word(session, workers);
     Tile {
         title: "Let out".to_owned(),
         subtitle: format!("{now} inside"),
         tooltip: if now > 0 {
             format!(
                 "Let every {who} out. They come out as citizens, who build, gather and fight \
-                 back like any other, and bring in no more knowledge."
+                 back like any other, and bring in no more knowledge until they are called back."
             )
         } else {
             format!("No {who}s are inside.")
         },
         enabled: now > 0,
+        ..Default::default()
+    }
+}
+
+/// The citizens of `me` who were let out of a building `workers` work
+/// inside (a university's scholars), those nearest `at` first.
+fn let_out_of(
+    snapshot: &WorldSnapshot,
+    me: PlayerId,
+    workers: UnitType,
+    at: [f32; 3],
+) -> Vec<EntityId> {
+    let mut out: Vec<(f32, EntityId)> = snapshot
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(me) && e.vocation == Some(workers) && e.inside.is_none())
+        .map(|e| {
+            let (dx, dz) = (e.position[0] - at[0], e.position[2] - at[2]);
+            (dx * dx + dz * dz, e.id)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    out.into_iter().map(|(_, id)| id).collect()
+}
+
+/// What the units that work inside a building are called in a sentence
+/// ("scholar").
+fn worker_word(session: &SimSession, workers: UnitType) -> String {
+    session
+        .info
+        .as_ref()
+        .and_then(|info| info.unit_def(workers))
+        .map_or_else(|| "worker".to_owned(), |def| def.name.to_lowercase())
+}
+
+/// The tile that calls the units let out of a building back into it (a
+/// university's scholars, `who`): `out` of them are outside, and it has
+/// `free` places.
+fn call_back_tile(who: &str, out: usize, free: usize) -> Tile {
+    let coming = out.min(free);
+    Tile {
+        title: "Call back".to_owned(),
+        subtitle: format!("{out} out"),
+        tooltip: match (out, free) {
+            (0, _) => format!("No {who} you let out is outside."),
+            (_, 0) => "No place inside is free.".to_owned(),
+            _ if coming < out => format!(
+                "Call {coming} of the {out} {who}s you let out back in, the nearest first: \
+                 there is no room for more. Or select some and right click this building."
+            ),
+            (1, _) => format!(
+                "Call the {who} you let out back in. Or select it and right click this building."
+            ),
+            _ => format!(
+                "Call the {out} {who}s you let out back in. Or select some and right click \
+                 this building."
+            ),
+        },
+        enabled: coming > 0,
         ..Default::default()
     }
 }
@@ -2221,6 +2308,62 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn scholars_let_out_are_called_back_nearest_first_while_there_is_room() {
+        let me = PlayerId::PLAYER_1;
+        let let_out = |id: u64, x: f32, owner: PlayerId| EntitySnapshot {
+            id: EntityId::new(id),
+            entity_type: EntityType::Unit(UnitType::Citizen),
+            position: [x, 0.0, 0.0],
+            owner: Some(owner),
+            vocation: Some(UnitType::Scholar),
+            ..shared::MapNode {
+                id: EntityId::new(id),
+                resource: ResourceType::Wood,
+                position: [0.0; 3],
+            }
+            .entity()
+        };
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            let_out(1, 9.0, me),
+            let_out(2, -3.0, me),
+            // As far as the one before: the lower id first.
+            let_out(3, 3.0, me),
+            // A rival's, and a citizen who never was a scholar.
+            let_out(4, 1.0, PlayerId::PLAYER_2),
+            EntitySnapshot {
+                vocation: None,
+                ..let_out(5, 1.0, me)
+            },
+        ];
+        let ids = |list: &[u64]| list.iter().map(|id| EntityId::new(*id)).collect::<Vec<_>>();
+        assert_eq!(
+            let_out_of(&snapshot, me, UnitType::Scholar, [0.0; 3]),
+            ids(&[2, 3, 1])
+        );
+        assert_eq!(
+            let_out_of(&snapshot, me, UnitType::Scholar, [8.0, 0.0, 0.0]),
+            ids(&[1, 3, 2])
+        );
+
+        // The tile: nobody out, no room, room for some, room for all.
+        let tile = |out, free| call_back_tile("scholar", out, free);
+        assert!(!tile(0, 6).enabled);
+        assert_eq!(tile(0, 6).tooltip, "No scholar you let out is outside.");
+        assert!(!tile(2, 0).enabled);
+        assert_eq!(tile(2, 0).tooltip, "No place inside is free.");
+        assert!(tile(3, 2).enabled);
+        assert!(tile(3, 2).tooltip.starts_with("Call 2 of the 3 scholars"));
+        assert!(tile(1, 4)
+            .tooltip
+            .starts_with("Call the scholar you let out"));
+        assert!(tile(2, 4)
+            .tooltip
+            .starts_with("Call the 2 scholars you let out"));
+        assert_eq!(tile(2, 4).subtitle, "2 out");
+    }
 
     #[test]
     fn the_explore_button_starts_and_stops_exploring() {

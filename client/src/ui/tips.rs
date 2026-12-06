@@ -132,7 +132,8 @@ pub const TIPS: &[Tip] = &[
         title: "Population",
         text: "Every unit counts against your population cap. At the cap, select units you \
                can spare and press Delete (or the cross by the selection) to make room. \
-               Scholars let out of a university become citizens.",
+               Scholars let out of a university work as citizens until you call them \
+               back in.",
     },
 ];
 
