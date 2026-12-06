@@ -34,7 +34,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 16;
+pub const PROTOCOL_VERSION: u16 = 17;
 
 /// Largest frame a client may send, in bytes. Lobby messages and commands
 /// are far smaller; a server drops a connection that exceeds it.

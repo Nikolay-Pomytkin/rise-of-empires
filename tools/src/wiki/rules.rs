@@ -20,6 +20,20 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
     wiki.add("controls.html", controls(data));
 }
 
+/// The first number a wonder's effect carries, read from the data: the
+/// Grand Bazaar's trade bonus, Versailles' healing.
+fn wonder_number(
+    data: &Data,
+    building: BuildingType,
+    pick: fn(&shared::Effect) -> Option<u32>,
+) -> u32 {
+    data.building(building)
+        .effects
+        .iter()
+        .find_map(pick)
+        .expect("the wonder has that effect")
+}
+
 fn name_of(data: &Data, building: BuildingType) -> String {
     format!(
         "<a href=\"{}\">{}</a>",
@@ -280,7 +294,7 @@ fn economy(data: &Data) -> Page {
         ),
         format!(
             "{} on a {}-tile route (more the farther)",
-            shared::gold_per_minute(30, (caravan.speed * 100.0).round() as u32),
+            shared::gold_per_minute(30, (caravan.speed * 100.0).round() as u32, 0),
             30
         ),
     ));
@@ -337,12 +351,21 @@ fn economy(data: &Data) -> Page {
             temple = name_of(data, BuildingType::Temple)
         ),
         format!(
-            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, and those fighting.",
-            sim::systems::ATTRITION_PER_SECOND
+            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, those fighting, and the units of whoever holds the {}.",
+            sim::systems::ATTRITION_PER_SECOND,
+            name_of(data, BuildingType::StatueOfLiberty)
         ),
         format!(
             "The opposite holds at home: a wounded unit inside its own borders, or sheltering in a building there, gets back {}&#8240; of its hit points a second (at least 1), unless it is fighting. A soldier sent home mends in a few minutes.",
             sim::systems::HEAL_PER_MILLE_PER_SECOND
+        ),
+        format!(
+            "Whoever holds {} heals {} more hit points a second at home.",
+            name_of(data, BuildingType::Versailles),
+            wonder_number(data, BuildingType::Versailles, |e| match e {
+                shared::Effect::Healing { per_second } => Some(*per_second),
+                _ => None,
+            })
         ),
         "Every city gets a name from its empire's list: the first a capital, later ones a city, never repeated.".to_owned(),
     ]));
@@ -433,6 +456,14 @@ fn economy(data: &Data) -> Page {
             trip(60)
         ),
         "So a far city pays more a minute, not just more a trip: a caravan makes fewer trips on a long route, but each pays more by more.".to_owned(),
+        format!(
+            "Whoever holds the {} is paid {}% more a trip, beyond that most.",
+            name_of(data, BuildingType::GrandBazaar),
+            wonder_number(data, BuildingType::GrandBazaar, |e| match e {
+                shared::Effect::TradeBonus { percent } => Some(*percent),
+                _ => None,
+            })
+        ),
         "The first time a caravan arrives at the far end of its route, a trade road is laid between the two, close to the straight line between them, and caravans walk it from then on, faster than over open ground. It lasts as long as both ends stand. Roads stay on land, so cities across water get none.".to_owned(),
         "A new caravan sets out by itself for your farthest city. Select caravans and right click your market or town center in another city to send them there; any other order ends their trading.".to_owned(),
         "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight.".to_owned(),
@@ -735,7 +766,11 @@ fn maps(data: &Data) -> Page {
 
     body.push_str("<h2 id=\"climate\">Climate</h2>\n<p>Each map has temperate grassland, snow and desert, laid out from the seed. Temperate land always lies between snow and desert, and on an islands map each island is one climate. Climate is only looks: it never changes land, water, starts or resources.</p>\n");
 
-    body.push_str("<h2 id=\"fog\">Fog of war</h2>\n<p>Ground you have never seen is black. Ground you have seen, and your own territory, stays dimmed: terrain and resources show, enemy units and buildings don't. Scouts are the quick way to uncover it.</p>\n");
+    let _ = writeln!(
+        body,
+        "<h2 id=\"fog\">Fog of war</h2>\n<p>Ground you have never seen is black. Ground you have seen, and your own territory, stays dimmed: terrain and resources show, enemy units and buildings don't. Scouts are the quick way to uncover it. Whoever holds the {} sees the whole map, and once they lose it, all of it stays explored.</p>",
+        name_of(data, BuildingType::Cosmodrome)
+    );
     Page {
         body,
         ..Page::new(

@@ -1332,6 +1332,16 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::TerracottaArmy => "terracotta_army",
         BuildingType::GreatWall => "great_wall",
         BuildingType::HagiaSophia => "hagia_sophia",
+        BuildingType::TajMahal => "taj_mahal",
+        BuildingType::GrandBazaar => "grand_bazaar",
+        BuildingType::RoyalObservatory => "royal_observatory",
+        BuildingType::Versailles => "versailles",
+        BuildingType::EiffelTower => "eiffel_tower",
+        BuildingType::StatueOfLiberty => "statue_of_liberty",
+        BuildingType::HooverDam => "hoover_dam",
+        BuildingType::Kremlin => "kremlin",
+        BuildingType::HadronCollider => "hadron_collider",
+        BuildingType::Cosmodrome => "cosmodrome",
         BuildingType::OilWell => "oil_well",
         BuildingType::Castle => "castle",
         BuildingType::Market => "market",
@@ -1720,7 +1730,7 @@ pub fn load_match_cultures(
     // Again when the map is revealed, which can happen while paused.
     let key = (
         snapshot.tick,
-        fog.as_deref().is_none_or(|fog| fog.reveal_all),
+        fog.as_deref().is_none_or(|fog| fog.revealed()),
     );
     if !unmet.is_empty() && *checked != Some(key) {
         *checked = Some(key);
@@ -1855,7 +1865,7 @@ pub fn load_needed_art(
     // tick (and again when the map is revealed), since it looks around
     // every rival's entity.
     let viewer = selection.active_player;
-    let revealed = fog.as_deref().is_none_or(|fog| fog.reveal_all);
+    let revealed = fog.as_deref().is_none_or(|fog| fog.revealed());
     let key = (snapshot.tick, viewer, revealed);
     if known.key != Some(key) {
         known.key = Some(key);

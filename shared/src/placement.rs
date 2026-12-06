@@ -16,7 +16,7 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 25] = [
+    pub const ALL: [BuildingType; 35] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -42,11 +42,21 @@ impl BuildingType {
         BuildingType::TerracottaArmy,
         BuildingType::GreatWall,
         BuildingType::HagiaSophia,
+        BuildingType::TajMahal,
+        BuildingType::GrandBazaar,
+        BuildingType::RoyalObservatory,
+        BuildingType::Versailles,
+        BuildingType::EiffelTower,
+        BuildingType::StatueOfLiberty,
+        BuildingType::HooverDam,
+        BuildingType::Kremlin,
+        BuildingType::HadronCollider,
+        BuildingType::Cosmodrome,
     ];
 
     /// The wonders (`category: Wonder` in buildings.roe, which the sim checks
     /// against this list when it loads the data).
-    pub const WONDERS: [BuildingType; 7] = [
+    pub const WONDERS: [BuildingType; 17] = [
         BuildingType::HangingGardens,
         BuildingType::GreatLibrary,
         BuildingType::Colossus,
@@ -54,6 +64,16 @@ impl BuildingType {
         BuildingType::TerracottaArmy,
         BuildingType::GreatWall,
         BuildingType::HagiaSophia,
+        BuildingType::TajMahal,
+        BuildingType::GrandBazaar,
+        BuildingType::RoyalObservatory,
+        BuildingType::Versailles,
+        BuildingType::EiffelTower,
+        BuildingType::StatueOfLiberty,
+        BuildingType::HooverDam,
+        BuildingType::Kremlin,
+        BuildingType::HadronCollider,
+        BuildingType::Cosmodrome,
     ];
 
     /// Whether it is a wonder: one of each in the world, one to a city.
@@ -90,6 +110,16 @@ impl BuildingType {
             BuildingType::TerracottaArmy => "the Terracotta Army",
             BuildingType::GreatWall => "the Great Wall",
             BuildingType::HagiaSophia => "the Hagia Sophia",
+            BuildingType::TajMahal => "the Taj Mahal",
+            BuildingType::GrandBazaar => "the Grand Bazaar",
+            BuildingType::RoyalObservatory => "the Royal Observatory",
+            BuildingType::Versailles => "Versailles",
+            BuildingType::EiffelTower => "the Eiffel Tower",
+            BuildingType::StatueOfLiberty => "the Statue of Liberty",
+            BuildingType::HooverDam => "the Hoover Dam",
+            BuildingType::Kremlin => "the Kremlin",
+            BuildingType::HadronCollider => "the Large Hadron Collider",
+            BuildingType::Cosmodrome => "the Cosmodrome",
         }
     }
 
@@ -121,6 +151,16 @@ impl BuildingType {
             BuildingType::TerracottaArmy => "the Terracotta Army",
             BuildingType::GreatWall => "the Great Wall",
             BuildingType::HagiaSophia => "the Hagia Sophia",
+            BuildingType::TajMahal => "the Taj Mahal",
+            BuildingType::GrandBazaar => "the Grand Bazaar",
+            BuildingType::RoyalObservatory => "the Royal Observatory",
+            BuildingType::Versailles => "Versailles",
+            BuildingType::EiffelTower => "the Eiffel Tower",
+            BuildingType::StatueOfLiberty => "the Statue of Liberty",
+            BuildingType::HooverDam => "the Hoover Dam",
+            BuildingType::Kremlin => "the Kremlin",
+            BuildingType::HadronCollider => "the Large Hadron Collider",
+            BuildingType::Cosmodrome => "the Cosmodrome",
         }
     }
 }

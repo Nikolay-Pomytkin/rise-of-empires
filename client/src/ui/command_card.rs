@@ -55,7 +55,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 25] = [
+const BUILD_MENU: [BuildingType; 35] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -81,6 +81,16 @@ const BUILD_MENU: [BuildingType; 25] = [
     BuildingType::TerracottaArmy,
     BuildingType::GreatWall,
     BuildingType::HagiaSophia,
+    BuildingType::TajMahal,
+    BuildingType::GrandBazaar,
+    BuildingType::RoyalObservatory,
+    BuildingType::Versailles,
+    BuildingType::EiffelTower,
+    BuildingType::StatueOfLiberty,
+    BuildingType::HooverDam,
+    BuildingType::Kremlin,
+    BuildingType::HadronCollider,
+    BuildingType::Cosmodrome,
 ];
 
 /// The building whose art stands for a building type in the menu.
@@ -379,12 +389,13 @@ pub fn ui_command_card(
                         .collect();
                     if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
                         placement.category = Some(tiles[index].0);
+                        placement.page = 0;
                     }
                 }
                 // Then a building of that type, or back.
                 Some(category) => {
                     heading(ui, category.name(), width);
-                    let mut tiles: Vec<(Option<BuildingType>, Tile)> = BUILD_MENU
+                    let mut tiles: Vec<(BuildingType, Tile)> = BUILD_MENU
                         .iter()
                         .filter_map(|&building| {
                             let info = session.info.as_ref()?;
@@ -413,11 +424,36 @@ pub fn ui_command_card(
                                 // misleads.
                                 tile.short = ResourceBundle::ZERO;
                             }
-                            Some((Some(building), tile))
+                            Some((building, tile))
                         })
                         .collect();
+                    // More than fit at a size that can be told apart are
+                    // shown a page at a time.
+                    let page = page_of(tiles.len(), tiles_that_fit(ui, width), placement.page);
+                    placement.page = page.index;
+                    let mut tiles: Vec<(MenuTile, Tile)> = tiles
+                        .drain(page.shown.clone())
+                        .map(|(building, tile)| (MenuTile::Building(building), tile))
+                        .collect();
+                    if page.count > 1 {
+                        tiles.push((
+                            MenuTile::More,
+                            Tile {
+                                title: "More".to_owned(),
+                                subtitle: format!("{} of {}", page.index + 1, page.count),
+                                tooltip: format!(
+                                    "The next page of {} (page {} of {})",
+                                    category.name().to_lowercase(),
+                                    page.index + 1,
+                                    page.count
+                                ),
+                                enabled: true,
+                                ..Default::default()
+                            },
+                        ));
+                    }
                     tiles.push((
-                        None,
+                        MenuTile::Back,
                         Tile {
                             title: "Back".to_owned(),
                             subtitle: "Esc".to_owned(),
@@ -428,16 +464,18 @@ pub fn ui_command_card(
                     ));
                     if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
                         match tiles[index].0 {
-                            Some(building) => {
+                            MenuTile::Building(building) => {
                                 placement.placing = if placement.placing == Some(building) {
                                     None
                                 } else {
                                     Some(building)
                                 };
                             }
-                            None => {
+                            MenuTile::More => placement.page = page.index + 1,
+                            MenuTile::Back => {
                                 placement.category = None;
                                 placement.placing = None;
+                                placement.page = 0;
                             }
                         }
                     }
@@ -1689,10 +1727,65 @@ fn note_line(ui: &mut egui::Ui, text: &str) {
 const ICON_MAX: f32 = 72.0;
 const ICON_MIN: f32 = 40.0;
 
+/// The smallest side a build menu tile is drawn at before its page is
+/// split ([`page_of`]): smaller, its picture can't be made out.
+const PAGE_ICON_MIN: f32 = 52.0;
+
+/// The height left in the well below the cursor.
+fn well_room(ui: &egui::Ui) -> f32 {
+    ui.clip_rect().bottom() - (super::hud_bar::WELL_MARGIN.y - 1.0) - ui.cursor().top()
+}
+
+/// How many cells of [`PAGE_ICON_MIN`] fit in `width` and the height left.
+fn tiles_that_fit(ui: &egui::Ui, width: f32) -> usize {
+    let columns = (width / PAGE_ICON_MIN).floor().max(1.0) as usize;
+    let rows = (well_room(ui) / PAGE_ICON_MIN).floor().max(1.0) as usize;
+    columns * rows
+}
+
+/// A tile of a building type's page: a building, the next page, or back.
+#[derive(Clone, Copy)]
+enum MenuTile {
+    Building(BuildingType),
+    More,
+    Back,
+}
+
+/// Which of a page's buildings are shown.
+#[derive(Debug, PartialEq)]
+struct Page {
+    /// The buildings shown, by their place in the page's list.
+    shown: std::ops::Range<usize>,
+    /// This page, from 0, and how many there are.
+    index: usize,
+    count: usize,
+}
+
+/// The page `wanted` (wrapping round) of `buildings` buildings, when `fits`
+/// tiles fit: all of them and Back if they fit, or else as many as fit
+/// beside a More tile and Back, page by page (at least one each).
+fn page_of(buildings: usize, fits: usize, wanted: usize) -> Page {
+    if buildings < fits {
+        return Page {
+            shown: 0..buildings,
+            index: 0,
+            count: 1,
+        };
+    }
+    let per = fits.saturating_sub(2).max(1);
+    let count = buildings.div_ceil(per).max(1);
+    let index = wanted % count;
+    Page {
+        shown: index * per..((index + 1) * per).min(buildings),
+        index,
+        count,
+    }
+}
+
 /// The side of square cells that fits `count` of them, edge to edge, in
 /// `width` and the height left in the well.
 fn icon_side(ui: &egui::Ui, count: usize, width: f32) -> f32 {
-    let room = ui.clip_rect().bottom() - (super::hud_bar::WELL_MARGIN.y - 1.0) - ui.cursor().top();
+    let room = well_room(ui);
     let mut side = ICON_MAX;
     while side > ICON_MIN {
         let columns = ((width / side).floor() as usize).max(1);
@@ -2128,6 +2221,32 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_too_full_to_tell_apart_is_split_with_a_more_tile() {
+        use super::{page_of, Page};
+        // All fit, with Back: one page.
+        assert_eq!(
+            page_of(7, 12, 0),
+            Page {
+                shown: 0..7,
+                index: 0,
+                count: 1
+            }
+        );
+        assert_eq!(page_of(11, 12, 3).count, 1);
+        // Seventeen wonders where twelve tiles fit: ten a page, beside More
+        // and Back, and every one on some page.
+        let first = page_of(17, 12, 0);
+        let second = page_of(17, 12, 1);
+        assert_eq!((first.shown.clone(), first.count), (0..10, 2));
+        assert_eq!(second.shown, 10..17);
+        // Past the last page it wraps round to the first.
+        assert_eq!(page_of(17, 12, 2), first);
+        // However little room there is, a page shows a building.
+        assert_eq!(page_of(17, 1, 0).shown, 0..1);
+        assert_eq!(page_of(17, 1, 16).shown, 16..17);
+    }
+
     #[test]
     fn the_build_menu_has_every_building_once_and_every_type_some() {
         for building in BuildingType::ALL {

@@ -323,6 +323,10 @@ fn hidden_state_digest(
         h.u32(mods.city_range_bonus);
         h.u32(mods.city_hp_bonus);
         h.u32(mods.tax_percent);
+        h.u32(mods.trade_bonus);
+        h.u32(mods.healing);
+        h.bool(mods.no_attrition);
+        h.bool(mods.reveals_map);
     }
     // Matches won and lost are in the snapshot's player list.
 
