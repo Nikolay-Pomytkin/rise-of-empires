@@ -678,6 +678,7 @@ mod tests {
                 entities: vec![before.id],
                 target_x: before.position[0] - 6.0,
                 target_z: before.position[2],
+                facing: None,
             });
         let tick = session(app.world()).tick();
         until(&mut app, "for 40 ticks", |w| session(w).tick() >= tick + 40);

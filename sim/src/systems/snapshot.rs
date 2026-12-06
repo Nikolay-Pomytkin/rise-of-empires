@@ -47,7 +47,11 @@ type FightState<'a> = (
     Option<&'a LastHit>,
     Option<&'a Assimilating>,
     Option<&'a Levy>,
-    (Option<&'a Tower>, Option<&'a Garrisoning>),
+    (
+        Option<&'a Tower>,
+        Option<&'a Garrisoning>,
+        Option<&'a Facing>,
+    ),
 );
 
 /// Hash the authoritative state that [`WorldSnapshot`] does not carry.
@@ -217,18 +221,21 @@ fn hidden_state_digest(
     // its way to a garrison is making for.
     let mut fighting: Vec<_> = fights
         .iter()
-        .filter(|(_, c, hit, a, levy, (tower, garrisoning))| {
+        .filter(|(_, c, hit, a, levy, (tower, garrisoning, facing))| {
             c.is_some()
                 || hit.is_some()
                 || a.is_some()
                 || levy.is_some()
                 || tower.is_some()
                 || garrisoning.is_some()
+                || facing.is_some()
         })
         .collect();
     fighting.sort_by_key(|row| row.0.id);
     h.len(fighting.len());
-    for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning)) in fighting {
+    for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning, facing)) in
+        fighting
+    {
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
             match c.order {
@@ -266,6 +273,16 @@ fn hidden_state_digest(
             h.u32(tower.strikes);
         });
         h.option(garrisoning, |h, garrisoning| h.u64(garrisoning.0 .0));
+        h.option(facing, |h, facing| {
+            for value in [
+                facing.spot.0,
+                facing.spot.1,
+                facing.toward.0,
+                facing.toward.1,
+            ] {
+                h.f32(value);
+            }
+        });
     }
 
     for value in rng.fingerprint() {
@@ -351,6 +368,7 @@ pub fn generate_snapshot(
                 Option<&Assimilating>,
                 Option<&Tower>,
                 Option<&Trader>,
+                Option<&Facing>,
             ),
         ),
         Without<ResourceNode>,
@@ -401,7 +419,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader),
+        (explorer, combatant, assimilating, tower, trader, facing),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -488,6 +506,14 @@ pub fn generate_snapshot(
                     heading_away: trader.heading_away,
                 })
             }),
+            // Standing on its spot in a formation, and not fighting.
+            facing: facing
+                .filter(|facing| {
+                    let (dx, dz) = (pos.x - facing.spot.0, pos.z - facing.spot.1);
+                    dx * dx + dz * dz <= ON_SPOT * ON_SPOT
+                        && combatant.is_none_or(|c| c.target.is_none())
+                })
+                .map(|facing| [facing.toward.0, facing.toward.1]),
         };
 
         snapshot.entities.push(entity_snapshot);

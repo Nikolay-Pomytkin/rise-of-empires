@@ -511,6 +511,7 @@ fn combat(data: &Data) -> Page {
             tiles(sim::systems::LEASH)
         ),
         "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way. A right click on an enemy fights that one until it falls.".to_owned(),
+        "Drag with the right button to form up: the units line up in rows across the way you dragged, the front line hand-to-hand foot soldiers, then archers, then riders and vehicles, with siege engines and civilians at the back, and they turn to face that way once in place.".to_owned(),
         format!(
             "Citizens strike back at whoever hits them, chase at most {} tiles, then go back to work.",
             tiles(sim::systems::CITIZEN_LEASH)
@@ -842,6 +843,7 @@ fn controls(data: &Data) -> Page {
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
         ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
+        ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
         ("Screen edge", "Pan"),

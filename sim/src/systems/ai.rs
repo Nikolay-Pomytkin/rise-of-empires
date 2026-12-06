@@ -1098,6 +1098,7 @@ impl<'a> Turn<'a> {
                     entities: vec![soldier.id],
                     target_x: x,
                     target_z: z,
+                    facing: None,
                 });
             }
         }
@@ -4691,6 +4692,7 @@ mod tests {
                     entities,
                     target_x,
                     target_z,
+                    facing: None,
                 } => Some((entities[0], *target_x, *target_z)),
                 _ => None,
             })
