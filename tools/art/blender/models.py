@@ -6675,6 +6675,113 @@ def oil_well():
 oil_well_mediterranean = oil_well
 oil_well_asian = oil_well
 
+# Refinery --------------------------------------------------------------------
+#
+# Three tiles square, from the Industrial Age: where crude is boiled and
+# split. One look for every culture, like the oil well.
+
+
+def _column(m, o, x, y, r, h, rings, band_at):
+    """A distillation column: a tall riveted cylinder on a plinth, ringed by
+    railed platforms with a ladder up one side, a domed cap with a vent, and
+    a team band."""
+    cylinder(r + 0.06, 0.1, (x, y, 0.05), m["stone"], verts=16)
+    cylinder(r, h, (x, y, 0.1 + h / 2), o["plate"], verts=18)
+    sphere(r, (x, y, 0.1 + h), o["plate"], scale=(1, 1, 0.45), subdiv=2)
+    cylinder(0.025, 0.18, (x, y, 0.1 + h + 0.15), o["rust"], verts=8)
+    cylinder(r + 0.012, 0.09, (x, y, 0.1 + band_at), m["team"], verts=18)
+    for k in range(1, rings + 1):
+        z = 0.1 + h * k / (rings + 1)
+        ring(r + 0.004, 0.006, (x, y, z - 0.05), m["iron"], segments=18)
+        # The platform and its rail.
+        cylinder(r + 0.1, 0.02, (x, y, z), m["iron"], verts=18)
+        ring(r + 0.1, 0.006, (x, y, z + 0.09), m["iron"], segments=18)
+    # The ladder, on the side facing the camera.
+    lx, ly = x - r * 0.72, y - r * 0.72
+    for s in (-1, 1):
+        cylinder(0.006, h, (lx + s * 0.035, ly - s * 0.035, 0.1 + h / 2), m["iron"], verts=4)
+    for k in range(int(h / 0.09)):
+        box((0.08, 0.008, 0.008), (lx, ly, 0.16 + k * 0.09), m["iron"], rot=(0, 0, math.radians(-45)), bevel=False)
+
+
+def refinery():
+    """A refinery: two distillation columns ringed with platforms, a brick
+    still house with a tall smoking chimney, round storage tanks banded in
+    the team colour, a gas flare burning on a thin stack, and pipe racks
+    tying it all together, on trodden, oil-stained ground."""
+    m = BM()
+    o = _oil_mats(m)
+    rng = random.Random(91)
+    dirt_patch(1.5, 1.5, seed=91)
+    for k in range(5):
+        x, y = rng.uniform(-1.1, 1.1), rng.uniform(-1.1, 1.1)
+        _crude_pool(o, x, y, rng.uniform(0.06, 0.11), seed=92 + k, squash=0.85)
+    # The columns, at the back.
+    _column(m, o, 0.75, 0.6, 0.24, 2.3, 4, band_at=1.75)
+    _column(m, o, 0.1, 1.0, 0.17, 1.6, 3, band_at=1.2)
+    # The still house, back left: brick under a slate roof, its chimney
+    # smoking.
+    hx, hy = -0.7, 0.55
+    brick = paint("refinery_brick", (0.4, 0.17, 0.11), (0.26, 0.1, 0.06), scale=9)
+    box((0.95, 0.7, 0.6), (hx, hy, 0.3), brick)
+    roof_gable(0.95, 0.7, 0.28, (hx, hy, 0.6), m["slate"])
+    door = Wall("-y", hy - 0.35)
+    door.box(hx + 0.22, 0.17, 0.18, 0.32, 0.012, m["door"])
+    for u in (-0.15, -0.38):
+        door.box(hx + u, 0.38, 0.12, 0.16, 0.012, m["window"])
+    side = Wall("-x", hx - 0.475)
+    for u in (hy - 0.15, hy + 0.15):
+        side.box(u, 0.38, 0.12, 0.16, 0.012, m["window"])
+    cx, cy = hx - 0.28, hy + 0.2
+    cylinder(0.11, 1.75, (cx, cy, 0.875), brick, verts=12, radius_top=0.085)
+    cylinder(0.1, 0.08, (cx, cy, 1.77), tint(m["coal"], 1.2), verts=12)
+    for k in range(4):
+        sphere(0.07 + k * 0.03, (cx - k * 0.05, cy + k * 0.03, 1.92 + k * 0.13), tint(m["stone"], 0.55 + 0.1 * k), scale=(1.0, 1.0, 0.8), subdiv=2)
+    # Storage tanks, front right, banded in the team colour.
+    for (tx, ty, r, h) in ((0.8, -0.45, 0.36, 0.55), (0.05, -0.95, 0.27, 0.42)):
+        cylinder(r + 0.04, 0.05, (tx, ty, 0.025), m["stone"], verts=20)
+        cylinder(r, h, (tx, ty, 0.05 + h / 2), o["plate"], verts=20)
+        cylinder(r + 0.01, 0.08, (tx, ty, 0.05 + h * 0.62), m["team"], verts=20)
+        cylinder(r + 0.015, 0.04, (tx, ty, 0.07 + h), o["rust"], verts=20, radius_top=r * 0.3)
+        for z in (0.2, 0.45):
+            ring(r + 0.003, 0.006, (tx, ty, 0.05 + h * z), m["iron"], segments=20)
+    # Pipe racks: trestles carrying pipes from the columns to the tanks
+    # and the still house.
+    for (px, py) in ((0.45, 0.05), (0.15, -0.35), (-0.25, 0.05)):
+        for s in (-1, 1):
+            box((0.03, 0.03, 0.32), (px + s * 0.08, py - s * 0.08, 0.16), m["timber"])
+        box((0.24, 0.04, 0.03), (px, py, 0.32), m["timber"], rot=(0, 0, math.radians(-45)))
+    for a, b, z in (
+        ((0.75, 0.6), (0.8, -0.45), 0.34),
+        ((0.75, 0.6), (-0.25, 0.05), 0.38),
+        ((0.1, 1.0), (0.05, -0.95), 0.3),
+        ((-0.25, 0.05), (hx + 0.3, hy - 0.2), 0.38),
+    ):
+        stretch(rod(0.022, o["rust"], verts=8), (a[0], a[1], z), (b[0], b[1], z))
+    for (x, y) in ((0.75, 0.6), (0.1, 1.0)):
+        stretch(rod(0.022, o["rust"], verts=8), (x - 0.2, y - 0.2, 0.1), (x - 0.2, y - 0.2, 0.36))
+    # The gas flare, on a thin stack at the right corner.
+    fx, fy = 1.2, -1.15
+    cylinder(0.12, 0.06, (fx, fy, 0.03), m["stone"], verts=10)
+    cylinder(0.03, 1.7, (fx, fy, 0.88), o["rust"], verts=8)
+    for k in range(3):
+        ang = math.radians(120 * k)
+        stretch(rod(0.006, m["iron"], verts=4), (fx + 0.22 * math.cos(ang), fy + 0.22 * math.sin(ang), 0.02), (fx, fy, 1.0))
+    flame = solid_emission("flare_flame", (0.95, 0.28, 0.02))
+    core = solid_emission("flare_core", (1.0, 0.62, 0.1))
+    sphere(0.075, (fx, fy, 1.82), flame, scale=(0.8, 0.8, 1.7), subdiv=2)
+    sphere(0.045, (fx + 0.01, fy, 1.93), flame, scale=(0.7, 0.7, 1.6), subdiv=2)
+    sphere(0.04, (fx, fy, 1.78), core, scale=(0.8, 0.8, 1.3), subdiv=2)
+    # Barrels and a crate by the still house.
+    for (bx, by) in ((-1.05, -0.2), (-0.92, -0.32), (-1.1, -0.42)):
+        _barrel(m, bx, by, r=0.07, h=0.18)
+    _barrel(m, -0.6, -0.55, r=0.07, h=0.18, lying=True, rot=0.6)
+    _crate(m, -0.35, -0.3, s=0.15, rot=0.3)
+
+
+refinery_mediterranean = refinery
+refinery_asian = refinery
+
 
 # Markets ---------------------------------------------------------------------
 #

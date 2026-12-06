@@ -352,12 +352,18 @@ fn economy(data: &Data) -> Page {
         BuildingType::Granary,
         BuildingType::LumberMill,
         BuildingType::Smelter,
+        BuildingType::Refinery,
     ]
     .into_iter()
     .filter_map(|building| {
         let boost = data.building(building).boost.as_ref()?;
+        let area = if boost.lands {
+            "anywhere on its city's lands, out to its borders"
+        } else {
+            "in its city"
+        };
         Some(format!(
-            "{}: +{}% {} in its city",
+            "{}: +{}% {} {area}",
             name_of(data, building),
             boost.percent,
             boost.resource.word()

@@ -220,6 +220,11 @@ pub struct BoostDef {
     pub resource: ResourceType,
     /// Extra output, in percent.
     pub percent: u32,
+    /// It reaches everything on its city's lands (all its town center
+    /// holds, `Territory::claim_holding`), not only what stands in the city
+    /// itself (a refinery: oil seeps lie beyond the city).
+    #[serde(default)]
+    pub lands: bool,
 }
 
 /// A building citizens work in.

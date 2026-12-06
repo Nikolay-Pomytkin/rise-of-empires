@@ -122,6 +122,9 @@ pub enum BuildingType {
     /// and while it stands its city's town center shoots. Religion and
     /// taxation are researched here.
     Temple,
+    /// From the Industrial Age, one per city: oil wells on its city's lands
+    /// pump more. Oil upgrades are researched here.
+    Refinery,
 }
 
 /// Where a building sends the units it trains.

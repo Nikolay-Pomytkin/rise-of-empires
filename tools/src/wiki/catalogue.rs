@@ -673,6 +673,10 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             "Its upgrades count for every one of its kind you have, but each city needs its own for the boost."
                 .to_owned(),
         ],
+        BuildingType::Refinery => vec![
+            "Its boost reaches oil wells anywhere on its city's lands, out to the borders, not only in the city: oil seeps lie beyond it.".to_owned(),
+            "Its upgrades count for every refinery you have, but each city needs its own for the boost.".to_owned(),
+        ],
         BuildingType::LumberCamp | BuildingType::Mine => {
             let each = match data.building(building).work.map_or(1, |w| w.workers_per_node) {
                 2 => "two workers each, where there is room for a second beside the first",
@@ -1099,7 +1103,7 @@ fn roman(n: usize) -> String {
 
 /// The lines, in the order the library's card shows them, then the city
 /// buildings' upgrade lines.
-const LINES: [(&str, &str); 7] = [
+const LINES: [(&str, &str); 8] = [
     ("military", "Military"),
     ("civic", "Civic"),
     ("commerce", "Commerce"),
@@ -1107,6 +1111,7 @@ const LINES: [(&str, &str); 7] = [
     ("granary", "Granary"),
     ("lumber_mill", "Lumber Mill"),
     ("smelter", "Smelter"),
+    ("refinery", "Refinery"),
 ];
 
 fn technologies(data: &Data) -> Page {
@@ -1205,11 +1210,12 @@ fn technologies(data: &Data) -> Page {
         body.push_str(&tech_table(data, &others));
     }
 
-    body.push_str("<h2 id=\"upgrades\">City upgrades</h2>\n<p>A level every other age. Each raises the boost of every granary, lumber mill or smelter you have.</p>\n");
+    body.push_str("<h2 id=\"upgrades\">City upgrades</h2>\n<p>Each level raises the boost of every granary, lumber mill, smelter or refinery you have.</p>\n");
     for (line, label) in &LINES[4..] {
         let building = match *line {
             "granary" => BuildingType::Granary,
             "lumber_mill" => BuildingType::LumberMill,
+            "refinery" => BuildingType::Refinery,
             _ => BuildingType::Smelter,
         };
         let _ = writeln!(

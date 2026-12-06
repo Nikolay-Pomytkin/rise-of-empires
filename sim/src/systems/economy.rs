@@ -674,12 +674,19 @@ pub fn work_system(
     let mut income: BTreeMap<(u8, u8), u64> = BTreeMap::new();
 
     for (entity, owner, pos, mut workplace) in workplaces.iter_mut() {
-        let city_boost = territory
+        let resource = workplace.resource as u8;
+        let in_city = territory
             .0
             .city_at(owner.player_id, pos.x, pos.z)
-            .and_then(|city| boosts.get(&(city.id, workplace.resource as u8)))
+            .and_then(|city| boosts.city.get(&(city.id, resource)));
+        let on_lands = territory
+            .0
+            .claim_holding(owner.player_id, pos.x, pos.z)
+            .and_then(|claim| boosts.lands.get(&(claim.id, resource)));
+        let city_boost = in_city
             .copied()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(on_lands.copied().unwrap_or(0));
         if workplace.city_boost != city_boost {
             workplace.city_boost = city_boost;
         }
@@ -797,16 +804,24 @@ pub fn work_system(
     }
 }
 
-/// The boost each city gives each resource, keyed by (town center id,
-/// resource): the largest boost among its finished buildings, raised by
-/// what their owner has researched.
+/// The boosts cities give, each keyed by (town center id, resource): the
+/// largest boost among its finished buildings, raised by what their owner
+/// has researched. `city` reaches what stands in the city, `lands` (a
+/// refinery's, [`shared::BoostDef::lands`]) everything its town center
+/// holds.
+#[derive(Default)]
+struct CityBoosts {
+    city: BTreeMap<(u64, u8), u32>,
+    lands: BTreeMap<(u64, u8), u32>,
+}
+
 fn city_boosts(
     territory: &Territory,
     game_data: &GameData,
     modifiers: &PlayerModifiers,
     buildings: &Query<(&Owner, &SimPosition, &Building), Without<UnderConstruction>>,
-) -> BTreeMap<(u64, u8), u32> {
-    let mut boosts = BTreeMap::new();
+) -> CityBoosts {
+    let mut boosts = CityBoosts::default();
     for (owner, pos, building) in buildings.iter() {
         let Some(boost) = game_data
             .building_defs
@@ -818,7 +833,12 @@ fn city_boosts(
         if let Some(city) = territory.city_at(owner.player_id, pos.x, pos.z) {
             let percent =
                 boost.percent + modifiers.get(owner.player_id).boost_bonus(boost.resource);
-            let entry = boosts.entry((city.id, boost.resource as u8)).or_insert(0);
+            let map = if boost.lands {
+                &mut boosts.lands
+            } else {
+                &mut boosts.city
+            };
+            let entry = map.entry((city.id, boost.resource as u8)).or_insert(0);
             *entry = (*entry).max(percent);
         }
     }
