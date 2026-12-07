@@ -238,6 +238,17 @@ mod tests {
             target_x: -3.5,
             target_z: 40.25,
         }));
+        for stance in shared::Stance::ALL {
+            roundtrip_client(ClientMessage::Command(GameCommand::SetStance {
+                entities: vec![EntityId(4), EntityId(u64::MAX)],
+                stance,
+            }));
+        }
+        roundtrip_client(ClientMessage::Command(GameCommand::Patrol {
+            entities: vec![EntityId(4), EntityId(5)],
+            target_x: 12.5,
+            target_z: -7.75,
+        }));
         roundtrip_client(ClientMessage::Command(GameCommand::QueueUnit {
             building: EntityId(3),
             unit_type: shared::UnitType::Transport,

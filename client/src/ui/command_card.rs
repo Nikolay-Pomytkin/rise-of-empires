@@ -22,13 +22,13 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingCategory, BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand,
-    PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, TechId, UnitType,
+    PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, Stance, TechId, UnitType,
     WorldSnapshot,
 };
 
 use super::cost;
 use super::theme::{self, palette};
-use crate::input::{BuildingPlacementState, SelectionState};
+use crate::input::{Armed, BuildingPlacementState, SelectionState};
 use crate::render::ArtAssets;
 use crate::session::SimSession;
 
@@ -140,11 +140,14 @@ enum Card {
         /// What the building does now, under the tiles.
         notes: Vec<String>,
     },
-    /// Orders for soldiers and galleys: attack-move and stop.
+    /// Orders for soldiers and galleys (attack-move, patrol, stop) and
+    /// their stance.
     Army {
         units: Vec<EntityId>,
-        /// Whether an attack-move is armed, waiting for a click.
-        armed: bool,
+        /// The order that is armed, waiting for a click on the map.
+        armed: Option<Armed>,
+        /// The stance all of them have, if they have the same one.
+        stance: Option<Stance>,
     },
     /// A building that holds a garrison (a castle): who is inside, a tile
     /// to let them out, and what it does.
@@ -177,7 +180,111 @@ enum Card {
 /// Keyboard shortcuts for the army's orders. `input.rs` handles the keys;
 /// the card shows them.
 const ATTACK_MOVE_KEY: &str = "A";
+const PATROL_KEY: &str = "P";
 const STOP_KEY: &str = "S";
+
+/// Space between the army card's orders and its stances.
+const GROUP_GAP: f32 = 12.0;
+
+/// The army card's orders, in the order of their tiles: the two that wait
+/// for a click on the map, then stop.
+fn order_tiles(armed: Option<Armed>) -> [Tile; 3] {
+    let waiting = |order: Armed, otherwise: &str| {
+        if armed == Some(order) {
+            "Click the map"
+        } else {
+            otherwise
+        }
+        .to_owned()
+    };
+    [
+        Tile {
+            title: "Attack-move".to_owned(),
+            subtitle: waiting(Armed::AttackMove, "Fight on the way"),
+            tooltip: "Then click the map: they go there, fighting whatever \
+                      they meet on the way."
+                .to_owned(),
+            enabled: true,
+            selected: armed == Some(Armed::AttackMove),
+            hotkey: Some(ATTACK_MOVE_KEY),
+            ..Default::default()
+        },
+        Tile {
+            title: "Patrol".to_owned(),
+            subtitle: waiting(Armed::Patrol, "Back and forth"),
+            tooltip: "Then click the map: they walk back and forth between where \
+                      they stand and there, fighting what they meet as their \
+                      stance allows, until they are given another order."
+                .to_owned(),
+            enabled: true,
+            selected: armed == Some(Armed::Patrol),
+            hotkey: Some(PATROL_KEY),
+            ..Default::default()
+        },
+        Tile {
+            title: "Stop".to_owned(),
+            subtitle: "Stand still".to_owned(),
+            tooltip: "Stop where they are. They still fight what comes near, as \
+                      their stance allows."
+                .to_owned(),
+            enabled: true,
+            hotkey: Some(STOP_KEY),
+            ..Default::default()
+        },
+    ]
+}
+
+/// A stance's tile, lit while it is the one the selected soldiers have.
+fn stance_tile(stance: Stance, chosen: bool) -> Tile {
+    let (subtitle, tooltip) = match stance {
+        Stance::Aggressive => (
+            "Chase far",
+            "They go after any enemy they see, as far as it takes, and stay \
+             where the fight ends."
+                .to_owned(),
+        ),
+        Stance::Defensive => (
+            "Chase, return",
+            format!(
+                "They go after an enemy they see, up to {} tiles from where \
+                 they stood, then walk back. What every soldier does until \
+                 told otherwise.",
+                sim::systems::LEASH
+            ),
+        ),
+        Stance::HoldGround => (
+            "Stay put",
+            "They don't leave their place: they strike only what comes within \
+             their reach."
+                .to_owned(),
+        ),
+    };
+    Tile {
+        title: stance.label().to_owned(),
+        subtitle: subtitle.to_owned(),
+        tooltip: format!(
+            "{tooltip} It is for enemies they take on by themselves: an order \
+             to attack something is always carried out."
+        ),
+        enabled: true,
+        selected: chosen,
+        ..Default::default()
+    }
+}
+
+/// The stance every one of `units` has, if they all have the same.
+fn shared_stance(snapshot: &WorldSnapshot, units: &[EntityId]) -> Option<Stance> {
+    let mut stances = units.iter().map(|id| {
+        snapshot
+            .entities
+            .binary_search_by_key(id, |entity| entity.id)
+            .ok()
+            .and_then(|at| snapshot.entities[at].standing)
+            .map(|standing| standing.stance)
+    });
+    let first = stances.next()??;
+    stances.all(|stance| stance == Some(first)).then_some(first)
+}
 
 /// Keyboard shortcut for the Explore order.
 const EXPLORE_KEY: (KeyCode, &str) = (KeyCode::KeyE, "E");
@@ -372,7 +479,7 @@ pub fn ui_command_card(
     let Some(player) = snapshot.players.iter().find(|p| p.id == me).cloned() else {
         return;
     };
-    let card = choose_card(&snapshot, &selection, &session, input.attack_move);
+    let card = choose_card(&snapshot, &selection, &session, input.armed);
     // Leaving the citizens' build menu cancels placement and starts the
     // menu over.
     if !matches!(card, Card::Build) && (placement.placing.is_some() || placement.category.is_some())
@@ -868,44 +975,47 @@ pub fn ui_command_card(
                     });
                 });
             }
-            Card::Army { units, armed } => {
-                heading(ui, "Orders", width);
-                let tiles = [
-                    Tile {
-                        title: "Attack-move".to_owned(),
-                        subtitle: if *armed {
-                            "Click the map"
-                        } else {
-                            "Fight on the way"
-                        }
-                        .to_owned(),
-                        tooltip: "Then click the map: they go there, fighting whatever \
-                                  they meet on the way."
-                            .to_owned(),
-                        enabled: true,
-                        selected: *armed,
-                        hotkey: Some(ATTACK_MOVE_KEY),
-                        ..Default::default()
-                    },
-                    Tile {
-                        title: "Stop".to_owned(),
-                        subtitle: "Stand still".to_owned(),
-                        tooltip: "Stop where they are. They still fight what comes near."
-                            .to_owned(),
-                        enabled: true,
-                        hotkey: Some(STOP_KEY),
-                        ..Default::default()
-                    },
-                ];
-                match icon_grid(ui, tiles.iter(), width) {
-                    Some(0) => input.attack_move = !*armed,
+            Card::Army {
+                units,
+                armed,
+                stance,
+            } => {
+                // One row: what to do on the left, how far to chase on the
+                // right.
+                let side = ((width - GROUP_GAP) / 6.0).min(ICON_MAX);
+                let orders = order_tiles(*armed);
+                let stances = Stance::ALL.map(|each| stance_tile(each, *stance == Some(each)));
+                let mut picked = (None, None);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.vertical(|ui| {
+                        heading(ui, "Orders", side * 3.0);
+                        picked.0 = tile_row(ui, &orders, side);
+                    });
+                    ui.add_space(GROUP_GAP);
+                    ui.vertical(|ui| {
+                        heading(ui, "Stance", side * 3.0);
+                        picked.1 = tile_row(ui, &stances, side);
+                    });
+                });
+                let toggled =
+                    |order: Armed, armed: Option<Armed>| (armed != Some(order)).then_some(order);
+                match picked.0 {
+                    Some(0) => input.armed = toggled(Armed::AttackMove, *armed),
+                    Some(1) => input.armed = toggled(Armed::Patrol, *armed),
                     Some(_) => {
-                        input.attack_move = false;
+                        input.armed = None;
                         order = Some(GameCommand::Stop {
                             entities: units.clone(),
                         });
                     }
                     None => {}
+                }
+                if let Some(index) = picked.1 {
+                    order = Some(GameCommand::SetStance {
+                        entities: units.clone(),
+                        stance: Stance::ALL[index],
+                    });
                 }
                 ui.add_space(6.0);
                 note_line(
@@ -944,7 +1054,7 @@ fn choose_card(
     snapshot: &WorldSnapshot,
     selection: &SelectionState,
     session: &SimSession,
-    armed: bool,
+    armed: Option<Armed>,
 ) -> Card {
     let mine: Vec<&EntitySnapshot> = selection
         .selected
@@ -1045,6 +1155,7 @@ fn choose_card(
     let fighters = crate::input::fighters_selected(session, selection);
     if !fighters.is_empty() {
         return Card::Army {
+            stance: shared_stance(snapshot, &fighters),
             units: fighters,
             armed,
         };
@@ -2149,6 +2260,21 @@ fn icon_grid_clicks<'a>(
     let tiles: Vec<&Tile> = tiles.collect();
     let side = icon_side(ui, tiles.len(), width);
     let columns = ((width / side).floor() as usize).max(1);
+    cells(ui, &tiles, side, columns)
+}
+
+/// One row of square cells of `side`. Returns the index of the one clicked.
+fn tile_row(ui: &mut egui::Ui, tiles: &[Tile], side: f32) -> Option<usize> {
+    let tiles: Vec<&Tile> = tiles.iter().collect();
+    match cells(ui, &tiles, side, tiles.len().max(1)) {
+        Some(TileClick::Primary(index)) => Some(index),
+        _ => None,
+    }
+}
+
+/// Square cells of `side`, `columns` to a row, with no gaps. Reports a
+/// click on one.
+fn cells(ui: &mut egui::Ui, tiles: &[&Tile], side: f32, columns: usize) -> Option<TileClick> {
     let origin = ui.cursor().min;
     let rows = tiles.len().div_ceil(columns);
     ui.allocate_exact_size(
@@ -2695,6 +2821,7 @@ mod tests {
             let_out(4, 1.0, PlayerId::PLAYER_2),
             EntitySnapshot {
                 vocation: None,
+                standing: None,
                 ..let_out(5, 1.0, me)
             },
         ];
@@ -2723,6 +2850,67 @@ mod tests {
             .tooltip
             .starts_with("Call the 2 scholars you let out"));
         assert_eq!(tile(2, 4).subtitle, "2 out");
+    }
+
+    #[test]
+    fn the_army_card_lights_the_armed_order_and_the_stance_they_share() {
+        // Nothing armed: no order tile is lit, and each says what it does.
+        let idle = order_tiles(None);
+        assert!(idle.iter().all(|tile| tile.enabled && !tile.selected));
+        assert_eq!(
+            idle.each_ref().map(|tile| tile.hotkey),
+            [Some("A"), Some("P"), Some("S")]
+        );
+        // Armed, a tile is lit and asks for the click.
+        let patrol = order_tiles(Some(Armed::Patrol));
+        assert_eq!(
+            patrol.each_ref().map(|tile| tile.selected),
+            [false, true, false]
+        );
+        assert_eq!(patrol[1].subtitle, "Click the map");
+        assert_ne!(patrol[0].subtitle, "Click the map");
+        assert!(order_tiles(Some(Armed::AttackMove))[0].selected);
+
+        // The stance all the selected soldiers have, or none if they differ.
+        let soldier = |id: u64, stance: Stance| EntitySnapshot {
+            entity_type: EntityType::Unit(UnitType::Infantry),
+            owner: Some(PlayerId::PLAYER_1),
+            standing: Some(shared::StandingOrders {
+                stance,
+                patrol: None,
+            }),
+            ..shared::MapNode {
+                id: EntityId::new(id),
+                resource: ResourceType::Wood,
+                position: [0.0; 3],
+            }
+            .entity()
+        };
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            soldier(1, Stance::HoldGround),
+            soldier(2, Stance::HoldGround),
+            soldier(3, Stance::Aggressive),
+        ];
+        let ids = [1, 2, 3].map(EntityId::new);
+        assert_eq!(
+            shared_stance(&snapshot, &ids[..2]),
+            Some(Stance::HoldGround)
+        );
+        assert_eq!(
+            shared_stance(&snapshot, &ids[2..]),
+            Some(Stance::Aggressive)
+        );
+        assert_eq!(shared_stance(&snapshot, &ids), None);
+        assert_eq!(shared_stance(&snapshot, &[]), None);
+        // One tile per stance, in order, only the shared one lit.
+        let lit = Stance::ALL.map(|each| stance_tile(each, each == Stance::HoldGround).selected);
+        assert_eq!(lit, [false, false, true]);
+        for stance in Stance::ALL {
+            let tile = stance_tile(stance, false);
+            assert_eq!(tile.title, stance.label());
+            assert!(tile.enabled && !tile.subtitle.is_empty() && !tile.tooltip.is_empty());
+        }
     }
 
     #[test]

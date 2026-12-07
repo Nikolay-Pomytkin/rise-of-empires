@@ -42,9 +42,9 @@ pub struct InputState {
     /// The visible unit or building under the cursor, if any (not while the
     /// cursor is over the HUD).
     pub hovered: Option<EntityId>,
-    /// Armed by A (or the command card): the next left click on the map
-    /// sends the selected units there, fighting what they meet.
-    pub attack_move: bool,
+    /// An order armed by its key (or the command card), which the next
+    /// left click on the map gives the selected soldiers.
+    pub armed: Option<Armed>,
     /// How long A has been held, in seconds: held to pan the camera, it
     /// doesn't arm an attack-move.
     pub a_held: f32,
@@ -54,6 +54,41 @@ pub struct InputState {
     /// Where the pointer is (grid) while that press is dragged: the
     /// formation faces from the press toward it.
     pub formation_to: Option<Vec2>,
+}
+
+/// An order that waits for a click on the map to say where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Armed {
+    /// Go there, fighting what they meet on the way (A).
+    AttackMove,
+    /// Walk back and forth between where they stand and there (P).
+    Patrol,
+}
+
+impl Armed {
+    /// The order itself, for `units` and the place clicked.
+    pub fn order(self, units: Vec<EntityId>, at: Vec2) -> GameCommand {
+        match self {
+            Armed::AttackMove => GameCommand::AttackMove {
+                entities: units,
+                target_x: at.x,
+                target_z: at.y,
+            },
+            Armed::Patrol => GameCommand::Patrol {
+                entities: units,
+                target_x: at.x,
+                target_z: at.y,
+            },
+        }
+    }
+
+    /// Its name, beside the pointer while it waits.
+    pub fn label(self) -> &'static str {
+        match self {
+            Armed::AttackMove => "Attack-move",
+            Armed::Patrol => "Patrol",
+        }
+    }
 }
 
 /// Where a right-button press began, on screen and on the grid.
@@ -145,6 +180,8 @@ pub struct BuildingPlacementState {
 const DRAG_THRESHOLD: f32 = 6.0;
 /// Seconds A must be held for it to count as panning, not attack-move.
 const PAN_HOLD: f32 = 0.25;
+/// Arms a patrol for the selected soldiers. The command card shows it.
+pub const PATROL_KEY: KeyCode = KeyCode::KeyP;
 
 pub fn handle_pointer(
     time: Res<Time>,
@@ -208,20 +245,20 @@ pub fn handle_pointer(
     let me = selection.active_player;
     let fighters = fighters_selected(&session, &selection);
     if fighters.is_empty() {
-        input_state.attack_move = false;
+        input_state.armed = None;
     }
 
     if keyboard_blocked {
         // The UI owns the keys.
-    } else if keyboard.just_pressed(KeyCode::Escape) && input_state.attack_move {
-        input_state.attack_move = false;
+    } else if keyboard.just_pressed(KeyCode::Escape) && input_state.armed.is_some() {
+        input_state.armed = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.placing.is_some() {
         placement.placing = None;
     } else if keyboard.just_pressed(KeyCode::Escape) && placement.category.is_some() {
         // Back from a page of the build menu to the building types.
         placement.category = None;
     } else if keyboard.just_pressed(KeyCode::KeyS) && !selection.is_empty() {
-        input_state.attack_move = false;
+        input_state.armed = None;
         session.enqueue(GameCommand::Stop {
             entities: selection.selected.clone(),
         });
@@ -234,14 +271,19 @@ pub fn handle_pointer(
         && !fighters.is_empty()
         && placement.placing.is_none()
     {
-        input_state.attack_move = true;
+        input_state.armed = Some(Armed::AttackMove);
+    } else if keyboard.just_pressed(PATROL_KEY)
+        && !fighters.is_empty()
+        && placement.placing.is_none()
+    {
+        input_state.armed = Some(Armed::Patrol);
     }
     // A is also the camera's pan-left key: held down to pan, it disarms
     // the attack-move it armed.
     if keyboard.pressed(KeyCode::KeyA) {
         input_state.a_held += time.delta_secs();
-        if input_state.a_held > PAN_HOLD {
-            input_state.attack_move = false;
+        if input_state.a_held > PAN_HOLD && input_state.armed == Some(Armed::AttackMove) {
+            input_state.armed = None;
         }
     } else {
         input_state.a_held = 0.0;
@@ -302,17 +344,14 @@ pub fn handle_pointer(
         return;
     }
 
-    if mouse.just_pressed(MouseButton::Left) && input_state.attack_move {
-        input_state.attack_move = false;
-        if let Some(grid) = input_state.mouse_grid {
-            session.enqueue(GameCommand::AttackMove {
-                entities: fighters.clone(),
-                target_x: grid.x,
-                target_z: grid.y,
-            });
-            move_markers.0.push(grid);
+    if mouse.just_pressed(MouseButton::Left) {
+        if let Some(armed) = input_state.armed.take() {
+            if let Some(grid) = input_state.mouse_grid {
+                session.enqueue(armed.order(fighters.clone(), grid));
+                move_markers.0.push(grid);
+            }
+            return;
         }
-        return;
     }
 
     if mouse.just_pressed(MouseButton::Left) {
@@ -414,9 +453,9 @@ pub fn handle_pointer(
         input_state.drag_start = None;
     }
 
-    if mouse.just_pressed(MouseButton::Right) && input_state.attack_move {
-        // Right click puts an armed attack-move away.
-        input_state.attack_move = false;
+    if mouse.just_pressed(MouseButton::Right) && input_state.armed.is_some() {
+        // Right click puts an armed order away.
+        input_state.armed = None;
         return;
     }
     // Only what is the player's own takes orders.
@@ -598,8 +637,8 @@ pub fn handle_pointer(
 }
 
 fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
-    if input.attack_move {
-        draw_attack_cursor(&mut contexts, &input);
+    if let Some(armed) = input.armed {
+        draw_armed_cursor(&mut contexts, &input, armed);
     }
     if !input.dragging {
         return;
@@ -629,35 +668,39 @@ fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
         });
 }
 
-/// A red ring at the cursor while an attack-move is armed.
-fn draw_attack_cursor(contexts: &mut EguiContexts, input: &InputState) {
+/// A ring at the cursor while an order is armed, with its name: red for an
+/// attack-move, gold for a patrol.
+fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Armed) {
     let (Some(at), Ok(ctx)) = (input.mouse_screen, contexts.ctx_mut()) else {
         return;
     };
     let centre = egui::pos2(at.x, at.y);
-    let red = egui::Color32::from_rgb(230, 70, 60);
+    let colour = match armed {
+        Armed::AttackMove => egui::Color32::from_rgb(230, 70, 60),
+        Armed::Patrol => egui::Color32::from_rgb(236, 196, 92),
+    };
     egui::Area::new(egui::Id::new("attack_move_cursor"))
         .fixed_pos(egui::pos2(0.0, 0.0))
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ctx, |ui| {
             let painter = ui.painter();
-            painter.circle_stroke(centre, 11.0, egui::Stroke::new(2.0_f32, red));
+            painter.circle_stroke(centre, 11.0, egui::Stroke::new(2.0_f32, colour));
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 painter.line_segment(
                     [
                         centre + egui::vec2(dx * 6.0, dy * 6.0),
                         centre + egui::vec2(dx * 15.0, dy * 15.0),
                     ],
-                    egui::Stroke::new(2.0_f32, red),
+                    egui::Stroke::new(2.0_f32, colour),
                 );
             }
             painter.text(
                 centre + egui::vec2(18.0, 14.0),
                 egui::Align2::LEFT_TOP,
-                "Attack-move",
+                armed.label(),
                 egui::FontId::proportional(13.0),
-                red,
+                colour,
             );
         });
 }
@@ -1029,7 +1072,25 @@ mod tests {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
+    }
+
+    #[test]
+    fn an_armed_order_sends_its_own_command_to_the_place_clicked() {
+        let units = vec![EntityId::new(4), EntityId::new(7)];
+        let at = Vec2::new(12.5, -3.0);
+        assert!(matches!(
+            Armed::AttackMove.order(units.clone(), at),
+            GameCommand::AttackMove { entities, target_x, target_z }
+                if entities == units && (target_x, target_z) == (12.5, -3.0)
+        ));
+        assert!(matches!(
+            Armed::Patrol.order(units.clone(), at),
+            GameCommand::Patrol { entities, target_x, target_z }
+                if entities == units && (target_x, target_z) == (12.5, -3.0)
+        ));
+        assert_ne!(Armed::AttackMove.label(), Armed::Patrol.label());
     }
 
     #[test]

@@ -15,6 +15,7 @@ mod oil;
 mod roads;
 mod runtime_flow;
 mod scout;
+mod stances;
 mod temple;
 mod tiers;
 mod trade;

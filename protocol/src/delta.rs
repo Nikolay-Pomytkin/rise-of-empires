@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use shared::{
     CitizenState, EntityId, EntitySnapshot, MarketPrices, PlayerSnapshot, ProductionQueueState,
-    RallyPoint, WorldSnapshot,
+    RallyPoint, Stance, StandingOrders, WorldSnapshot,
 };
 
 /// The difference between a snapshot and the one before it.
@@ -126,6 +126,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         trade,
         facing,
         vocation,
+        standing,
     } = a;
     *id == b.id
         && *entity_type == b.entity_type
@@ -146,6 +147,17 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         && *trade == b.trade
         && *vocation == b.vocation
         && facing.map(|f| f.map(f32::to_bits)) == b.facing.map(|f| f.map(f32::to_bits))
+        && standing.map(standing_bits) == b.standing.map(standing_bits)
+}
+
+/// A soldier's standing orders with their floats as bit patterns.
+fn standing_bits(standing: StandingOrders) -> (Stance, Option<[[u32; 2]; 2]>) {
+    (
+        standing.stance,
+        standing
+            .patrol
+            .map(|ends| ends.map(|end| end.map(f32::to_bits))),
+    )
 }
 
 fn same_citizen(a: Option<&CitizenState>, b: Option<&CitizenState>) -> bool {
@@ -330,6 +342,36 @@ mod tests {
         after.entities[0].citizen.as_mut().unwrap().facing = Some([0.0, -0.0]);
         after.entities[1].production_queue.as_mut().unwrap().rally =
             Some(RallyPoint::Ground { x: -0.0, z: 0.0 });
+        assert_ne!(before.compute_hash(), after.compute_hash());
+
+        let delta = diff(&before, &after);
+        let ids: Vec<EntityId> = delta.changed.iter().map(|entity| entity.id).collect();
+        assert_eq!(ids, vec![before.entities[0].id, before.entities[1].id]);
+        let mut rebuilt = before.clone();
+        apply(&mut rebuilt, delta);
+        assert_eq!(rebuilt.compute_hash(), after.compute_hash());
+    }
+
+    #[test]
+    fn a_new_stance_and_a_patrol_are_carried() {
+        let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut before = runtime.get_snapshot().expect("tick 0").clone();
+        before.entities[0].standing = Some(StandingOrders {
+            stance: Stance::Defensive,
+            patrol: None,
+        });
+        before.entities[1].standing = Some(StandingOrders {
+            stance: Stance::Aggressive,
+            patrol: Some([[1.0, 2.0], [0.0, 4.0]]),
+        });
+        assert!(diff(&before, &before).changed.is_empty());
+
+        // One takes another stance, and the other's patrol gets a new end
+        // (zero and minus zero are different ends to the state hash).
+        let mut after = before.clone();
+        after.entities[0].standing.as_mut().unwrap().stance = Stance::HoldGround;
+        after.entities[1].standing.as_mut().unwrap().patrol = Some([[1.0, 2.0], [-0.0, 4.0]]);
         assert_ne!(before.compute_hash(), after.compute_hash());
 
         let delta = diff(&before, &after);

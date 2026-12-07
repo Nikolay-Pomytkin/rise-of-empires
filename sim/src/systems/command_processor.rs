@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, BuildingType, Domain, EntityId, GameCommand, LandRegions, Occupant, OccupantKind,
-    PlayerId, QueueKind, RallyPoint, ResourceBundle, ResourceType, UnitType,
+    PlayerId, QueueKind, RallyPoint, ResourceBundle, ResourceType, Stance, UnitType,
 };
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
         assign_build, become_unit, cell_of, formation_spots, free_slot, garrison_exits,
         nearest_other, occupied_slots, reaches, remove_unit, route_tiles_of, shore_beside,
         spawn_building, trade_posts, work_spot, Obstacles, Post, TerritoryMap, BOARD_REACH,
-        LANDING_RINGS,
+        LANDING_RINGS, PATROL_MIN,
     },
     world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
@@ -833,6 +833,90 @@ pub fn process_commands(
                         commands.entity(entity).insert(MoveTarget::new(sx, sz));
                     },
                 );
+            }
+
+            GameCommand::SetStance { entities, stance } => {
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, _, task| {
+                        // Soldiers only: a citizen has its work to go back to.
+                        if task.is_some() {
+                            return;
+                        }
+                        let Ok(mut fighter) = fighters.get_mut(entity) else {
+                            return;
+                        };
+                        if fighter.stance == stance {
+                            return;
+                        }
+                        fighter.stance = stance;
+                        // In a fight, it no longer goes back to where it
+                        // stood when the fight is over.
+                        if stance != Stance::Defensive && fighter.target.is_some() {
+                            fighter.anchor = None;
+                        }
+                    },
+                );
+            }
+
+            GameCommand::Patrol {
+                entities,
+                target_x,
+                target_z,
+            } => {
+                let Some((x, z)) = sanitize_target(target_x, target_z) else {
+                    continue;
+                };
+                // Soldiers only, each to its own spot in a formation, as
+                // for an attack-move.
+                let mut group: Vec<(Entity, (f32, f32), Domain)> = Vec::new();
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, pos, task| {
+                        if task.is_none()
+                            && fighters.contains(entity)
+                            && !group.iter().any(|(e, ..)| *e == entity)
+                        {
+                            let domain = domains.get(entity).map_or(Domain::Land, |m| m.0);
+                            group.push((entity, pos, domain));
+                        }
+                    },
+                );
+                for domain in [Domain::Land, Domain::Amphibious, Domain::Sea] {
+                    let members: Vec<&(Entity, (f32, f32), Domain)> =
+                        group.iter().filter(|(.., d)| *d == domain).collect();
+                    let positions: Vec<(f32, f32)> =
+                        members.iter().map(|(_, pos, _)| *pos).collect();
+                    let spots = formation_spots(&map.0, domain, (x, z), &positions);
+                    for (&&(entity, from, _), to) in members.iter().zip(spots) {
+                        // Somewhere to walk to and back from.
+                        if shared::distance(from.0, from.1, to.0, to.1) < PATROL_MIN {
+                            continue;
+                        }
+                        let Ok(mut fighter) = fighters.get_mut(entity) else {
+                            continue;
+                        };
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
+                        }
+                        fighter.stand_down();
+                        fighter.order = CombatOrder::Patrol {
+                            from,
+                            to,
+                            outbound: true,
+                        };
+                        commands
+                            .entity(entity)
+                            .remove::<(Garrisoning, Facing, Boarding, Unloading)>()
+                            .insert(MoveTarget::new(to.0, to.1));
+                    }
+                }
             }
 
             GameCommand::Trade { caravans, to } => {
