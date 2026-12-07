@@ -13,6 +13,7 @@ use shared::walls::{snap_to_border, wall_plan, TileGround, WallPiece};
 use shared::{BuildingType, EntityType, PlayerId, WorldSnapshot};
 
 use super::{gate_art, layers, wall_span_art, ArtAssets};
+use crate::game_state::PlayerCultures;
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
 use crate::iso::grid_to_screen;
 use crate::presentation::VisualMap;
@@ -85,6 +86,7 @@ pub fn sync_wall_spans(
     mut commands: Commands,
     session: NonSend<SimSession>,
     visuals: Res<VisualMap>,
+    cultures: Res<PlayerCultures>,
     art: Option<Res<ArtAssets>>,
     mut drawn: ResMut<WallSpans>,
 ) {
@@ -113,8 +115,17 @@ pub fn sync_wall_spans(
         if drawn.drawn.contains_key(&(tile, along_x)) {
             continue;
         }
-        let (Some(parent), Some(sprite)) = (visuals.root(id), art.sprite(wall_span_art(along_x)))
-        else {
+        let owner = current
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.owner);
+        // In its owner's era, like the piece it hangs from: a piece drawn
+        // again in a new era takes its stretches with it, and they are hung
+        // again here.
+        let era = session.info.as_ref().map_or(1, |info| info.era_of(owner));
+        let look = art.cultured_sprite(wall_span_art(along_x), cultures.of(owner), era);
+        let (Some(parent), Some(sprite)) = (visuals.root(id), look) else {
             continue;
         };
         let here = Vec2::new(tile.0 as f32, tile.1 as f32);
@@ -126,11 +137,6 @@ pub fn sync_wall_spans(
             };
         let offset = grid_to_screen(middle.x, middle.y) - grid_to_screen(here.x, here.y);
         let depth = crate::presentation::depth(middle) - crate::presentation::depth(here);
-        let owner = current
-            .entities
-            .iter()
-            .find(|e| e.id == id)
-            .and_then(|e| e.owner);
         let root_sprite = Sprite {
             image: sprite.layers.base.clone(),
             custom_size: Some(sprite.size),
@@ -263,6 +269,7 @@ pub fn update_wall_ghost(
     input: Res<InputState>,
     selection: Res<SelectionState>,
     session: NonSend<SimSession>,
+    cultures: Res<PlayerCultures>,
     art: Option<Res<ArtAssets>>,
     mut ghosts: ResMut<WallGhosts>,
 ) {
@@ -316,6 +323,10 @@ pub fn update_wall_ghost(
         commands.entity(sprite).despawn();
     }
     let walled: BTreeSet<(i32, i32)> = preview.plan.iter().map(|p| p.tile).collect();
+    // Shown in the player's own culture and era, as they will be laid.
+    let player = Some(selection.active_player);
+    let culture = cultures.of(player);
+    let era = session.info.as_ref().map_or(1, |info| info.era_of(player));
     for (index, piece) in preview.plan.iter().enumerate() {
         let tint = if index < preview.affordable {
             GHOST_OK
@@ -333,7 +344,10 @@ pub fn update_wall_ghost(
         // Front pieces over back ones.
         let depth = layers::PLACEMENT_GHOST - (x + z) * layers::DEPTH_PER_TILE;
         let at = grid_to_screen(x, z).extend(depth);
-        let (sprite, anchor) = match art.as_deref().and_then(|art| art.sprite(name)) {
+        let look = art
+            .as_deref()
+            .and_then(|art| art.cultured_sprite(name, culture, era));
+        let (sprite, anchor) = match look {
             Some(look) => (
                 Sprite {
                     image: look.layers.base.clone(),

@@ -468,6 +468,12 @@ NO_SHADOW = {"fish", "fishing_boat", "warship", "transport"}
 # look every culture shares in that era, one with a culture's suffix
 # (`town_center_asian`) that culture's own. Optional tables:
 # - `TOPS`: {look: height} where it stands taller than the plain one;
+# - `LOOKS`: {plain sprite: builder} for static sprites outside the
+#   buildings above (the walls' pieces, the merchant's camp), framed like the
+#   plain one (`wall_post` -> `wall_post_industrial`), or by `LOOK_BOUNDS`
+#   {plain sprite: (lo, hi)} where it needs more room;
+# - `PORTRAIT_LOOKS`: {plain portrait: builder} for their portraits (`wall`,
+#   `gate`), framed like the plain one unless `PORTRAIT_FRAMING` says;
 # - `PORTRAIT_FRAMING`: {look or unit sheet: (look-at target, framed size)};
 # - `UNITS`: {unit sheet: rig class} (`infantry`: the line's look in the era);
 # - `UNIT_BOUNDS`, `UNIT_ANIMS`: {unit sheet: ...} where they differ;
@@ -477,19 +483,23 @@ import industrial  # noqa: E402
 import industrial_citizen  # noqa: E402
 import industrial_civic  # noqa: E402
 import industrial_engines  # noqa: E402
+import industrial_merchant  # noqa: E402
 import industrial_military  # noqa: E402
 import industrial_mounted  # noqa: E402
 import industrial_trade  # noqa: E402
 import industrial_units  # noqa: E402
+import industrial_walls  # noqa: E402
 import industrial_works  # noqa: E402
 import modern  # noqa: E402
 import modern_citizen  # noqa: E402
 import modern_civic  # noqa: E402
+import modern_merchant  # noqa: E402
 import modern_military  # noqa: E402
 import modern_navy  # noqa: E402
 import modern_trade  # noqa: E402
 import modern_units  # noqa: E402
 import modern_vehicles  # noqa: E402
+import modern_walls  # noqa: E402
 import modern_works  # noqa: E402
 
 ERA_MODULES = {
@@ -502,6 +512,8 @@ ERA_MODULES = {
         industrial_mounted,
         industrial_engines,
         industrial_trade,
+        industrial_merchant,
+        industrial_walls,
         industrial_citizen,
     ),
     "modern": (
@@ -513,6 +525,8 @@ ERA_MODULES = {
         modern_vehicles,
         modern_navy,
         modern_trade,
+        modern_merchant,
+        modern_walls,
         modern_citizen,
     ),
 }
@@ -611,6 +625,15 @@ for _era, _modules in ERA_MODULES.items():
             models.portrait_water(1.5)
 
         PORTRAITS[f"dockyard{_suffix}_{_era}"] = (_dock_scene, *PORTRAITS[f"dockyard{_suffix}"][1:])
+    _look_bounds = _era_table(_modules, "LOOK_BOUNDS")
+    for _name, _builder in _era_table(_modules, "LOOKS").items():
+        _, _lo, _hi, _team = STATIC[_name]
+        _lo, _hi = _look_bounds.get(_name, (_lo, (_hi[0], _hi[1], _tops.get(_name, _hi[2]))))
+        STATIC[f"{_name}_{_era}"] = (_builder, _lo, _hi, _team)
+    for _name, _builder in _era_table(_modules, "PORTRAIT_LOOKS").items():
+        _, _target, _size, _elevation, _team = PORTRAITS[_name]
+        _target, _size = _framing.get(_name, (_target, _size))
+        PORTRAITS[f"{_name}_{_era}"] = (_builder, _target, _size, _elevation, _team)
     _bounds = _era_table(_modules, "UNIT_BOUNDS")
     _anims = _era_table(_modules, "UNIT_ANIMS")
     for _base, _rig in _era_table(_modules, "UNITS").items():

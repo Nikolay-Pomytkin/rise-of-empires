@@ -371,8 +371,9 @@ enum Group {
     /// look it is.
     Culture(Culture),
     /// An era's look that every culture draws (no culture has one of its
-    /// own in that era: `town_center_industrial`), with a match that has a
-    /// player in that era.
+    /// own in that era: `town_center_industrial`, or something with one
+    /// look for every culture, as a wall's pieces and a merchant's camp:
+    /// `wall_post_industrial`), with a match that has a player in that era.
     Shared,
     /// With a match whose map has this climate.
     Biome(Biome),
@@ -568,6 +569,12 @@ fn group_of(
         } else {
             Group::Culture(culture)
         };
+    }
+    // An era's look of something every culture draws alike (a wall's
+    // pieces, a merchant's camp) loads with its era too; only the plain
+    // look loads at startup.
+    if era_of_name(name, eras).is_some() {
+        return Group::Shared;
     }
     match biome_of(name, &has, eras) {
         Some(biome) => Group::Biome(biome),
@@ -1359,7 +1366,8 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Market => "market",
         BuildingType::Temple => "temple",
         BuildingType::Refinery => "refinery",
-        // Walls: one look for every culture and era. A piece is a post, and
+        // Walls: one look for every culture (and one for each era with its
+        // own: `wall_post_industrial`). A piece is a post, and
         // `render::walls` draws the stretch between two pieces; a gate is
         // turned across its wall ([`gate_art`]).
         BuildingType::Wall => "wall_post",
@@ -2431,6 +2439,55 @@ mod tests {
         }
         for name in &wonders {
             assert!(catalog.wonders.contains_key(*name), "{name}");
+        }
+    }
+
+    #[test]
+    fn walls_and_camps_take_their_owners_era() {
+        // A wall's pieces and a merchant's camp look the same in every
+        // culture, but each later era has a look of its own: it loads with
+        // its era, never at startup, and every culture draws it.
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let names: HashSet<String> = manifest.sprites.keys().cloned().collect();
+        let keys = era_keys();
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        let pieces = [
+            gate_art(true),
+            gate_art(false),
+            wall_span_art(true),
+            wall_span_art(false),
+            building_art(BuildingType::Wall),
+            "merchant_camp",
+        ];
+        for piece in pieces {
+            assert_eq!(catalog.groups.get(piece), Some(&Group::Always), "{piece}");
+        }
+        for key in ["industrial", "modern"] {
+            let era = keys
+                .iter()
+                .position(|k| k.as_deref() == Some(key))
+                .map(|index| index as u8 + 1)
+                .expect("an era with this key");
+            let pairs: Vec<(Culture, u8)> = Culture::ALL.map(|culture| (culture, era)).to_vec();
+            let wanted = wanted_looks(
+                &catalog.bases,
+                &pairs,
+                &keys,
+                &catalog.own_era_looks,
+                |name| catalog.looks.contains_key(name),
+            );
+            for piece in pieces {
+                let look = format!("{piece}_{key}");
+                assert!(names.contains(&look), "{look} missing from the manifest");
+                assert_eq!(catalog.groups.get(&look), Some(&Group::Shared), "{look}");
+                assert_eq!(wanted.get(&look).map(Vec::len), Some(Culture::ALL.len()));
+                for culture in Culture::ALL {
+                    let best = looks(piece, culture, Some(key), &catalog.own_era_looks)
+                        .into_iter()
+                        .find(|name| names.contains(name));
+                    assert_eq!(best, Some(look.clone()), "{piece} in {culture:?}");
+                }
+            }
         }
     }
 
