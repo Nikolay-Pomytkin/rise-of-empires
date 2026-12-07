@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use shared::{
     CitizenActivity, CitizenState, CombatState, EntityId, EntitySnapshot, EntityType, FishingState,
-    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StateHasher,
-    TradeState, UnitType, WorkplaceState, WorldSnapshot,
+    PlayerId, PlayerSnapshot, ProductionQueueState, QueueItem, ResourceType, StandingOrders,
+    StateHasher, TradeState, UnitType, WorkplaceState, WorldSnapshot,
 };
 
 use crate::{
@@ -265,7 +265,16 @@ fn hidden_state_digest(
                     h.f32(x);
                     h.f32(z);
                 }
+                CombatOrder::Patrol { from, to, outbound } => {
+                    h.u8(3);
+                    for (x, z) in [from, to] {
+                        h.f32(x);
+                        h.f32(z);
+                    }
+                    h.bool(outbound);
+                }
             }
+            h.u8(c.stance as u8);
             h.option(c.target, |h, target| h.u64(target.0));
             let point = |h: &mut StateHasher, (x, z): (f32, f32)| {
                 h.f32(x);
@@ -554,6 +563,13 @@ pub fn generate_snapshot(
                 })
                 .map(|facing| [facing.toward.0, facing.toward.1]),
             vocation: vocation.map(|was| was.0),
+            // A soldier's: a citizen takes neither a stance nor a patrol.
+            standing: combatant
+                .filter(|_| unit.is_some() && task.is_none())
+                .map(|c| StandingOrders {
+                    stance: c.stance,
+                    patrol: c.patrol().map(|ends| ends.map(|(x, z)| [x, z])),
+                }),
         };
 
         snapshot.entities.push(entity_snapshot);

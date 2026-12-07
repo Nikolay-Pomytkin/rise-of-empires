@@ -2,8 +2,12 @@
 //!
 //! - [`combat_system`]: every unit that can fight picks its target (the one
 //!   it was ordered to attack, an enemy that comes within sight of a
-//!   soldier standing idle or attack-moving, or whoever just hit it), walks
-//!   into reach and strikes on its cooldown. Missiles always hit, at once:
+//!   soldier standing idle, attack-moving or on patrol, or whoever just hit
+//!   it), walks into reach and strikes on its cooldown. How far a soldier
+//!   goes after an enemy it took on by itself is its [`Stance`]: as far as
+//!   it takes (aggressive), [`LEASH`] from where it stood and then back
+//!   (defensive, the usual one), or not a step (hold ground: only what is
+//!   within its reach). Missiles always hit, at once:
 //!   the client draws the arrow. Only ships fight on the water: anyone else
 //!   rows across it (a land unit whose owner has a dockyard) but strikes only
 //!   standing on land, comes ashore to fight, and takes on nothing out on
@@ -28,7 +32,7 @@ use std::collections::{BTreeMap, HashMap};
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingAttack, BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus,
-    UnitType, VictoryCondition, TERRITORY_WIN_PERMILLE, WONDERS_TO_WIN,
+    Stance, UnitType, VictoryCondition, TERRITORY_WIN_PERMILLE, WONDERS_TO_WIN,
 };
 
 use crate::components::*;
@@ -49,13 +53,18 @@ const UNIT_RADIUS: f32 = 0.3;
 /// on its own tick, by id).
 const SCAN_EVERY: u64 = 5;
 /// A unit that took on an enemy by itself gives up once the chase has drawn
-/// it this far from where it stood, in tiles.
+/// it this far from where it stood, in tiles (a soldier only while its
+/// stance is defensive).
 pub const LEASH: f32 = 12.0;
 /// The same for a citizen, who has work to go back to.
 pub const CITIZEN_LEASH: f32 = 6.0;
 /// A chase that lost its way gives up unless it was this close to where
 /// it was making for.
 const CHASE_SLACK: f32 = 1.5;
+/// A patrol's two ends are at least this far apart, in tiles: a shorter one
+/// is no patrol, and one whose ends come this close (it could get no
+/// further) is over.
+pub const PATROL_MIN: f32 = 1.0;
 
 /// Something that can be attacked, as the combat system sees it this tick.
 #[derive(Clone, Copy, Debug)]
@@ -484,27 +493,61 @@ pub fn combat_system(
                 }
             }
         }
-        // A fight it took on by itself ends once it has strayed too far.
-        if let (Some(_), Some(anchor), CombatOrder::None) = (current, fighter.anchor, fighter.order)
-        {
+        // A citizen has no stance of its own: it goes a little way after
+        // whoever struck it and then back to its work.
+        let stance = if citizen {
+            Stance::Defensive
+        } else {
+            fighter.stance
+        };
+        // A fight it took on by itself: every one but an order to attack
+        // something.
+        let own_fight = !matches!(fighter.order, CombatOrder::Attack(_));
+        // Holding its ground it strikes only from where it stands.
+        let holding = own_fight && stance == Stance::HoldGround;
+        let in_reach = |mark: &Mark| !afloat && edge_distance(here, mark) <= def.attack_range;
+        if holding {
+            current = current.filter(|&index| in_reach(&field.marks[index]));
+        }
+        // Standing idle or on patrol, a defensive unit keeps to the place
+        // it took the fight on at: the fight ends once it has strayed too
+        // far from there.
+        let kept_near = stance == Stance::Defensive
+            && matches!(
+                fighter.order,
+                CombatOrder::None | CombatOrder::Patrol { .. }
+            );
+        // Then it walks back, and takes on nobody on the way: not even the
+        // enemy it gave up, still in sight. On patrol it is walking back
+        // while it has that place and no target.
+        let mut walking_back = matches!(fighter.order, CombatOrder::Patrol { .. })
+            && fighter.target.is_none()
+            && fighter.anchor.is_some();
+        if let (Some(_), Some(anchor), true) = (current, fighter.anchor, kept_near) {
             let leash = if citizen { CITIZEN_LEASH } else { LEASH };
             if shared::distance(here.0, here.1, anchor.0, anchor.1) > leash {
                 current = None;
+                walking_back = true;
             }
         }
 
-        // Look for a fight: soldiers standing idle or attack-moving take on
-        // what they see; anyone hit strikes back.
+        // Look for a fight: soldiers standing idle, attack-moving or on
+        // patrol take on what they see; anyone hit strikes back. One
+        // holding its ground does both only within its reach.
         let provoker = fighter
             .provoked_by
             .take()
             .and_then(|t| field.enemy(t, me))
-            .filter(|&index| reachable(&field.marks[index]));
+            .filter(|&index| reachable(&field.marks[index]))
+            .filter(|&index| !holding || in_reach(&field.marks[index]));
         if current.is_none() {
             let free = match fighter.order {
                 CombatOrder::AttackMove { .. } => true,
                 CombatOrder::Attack(_) => false,
-                CombatOrder::None => move_target.is_none() || fighter.chase.is_some(),
+                CombatOrder::None => {
+                    !walking_back && (move_target.is_none() || fighter.chase.is_some())
+                }
+                CombatOrder::Patrol { .. } => !walking_back,
             };
             if free {
                 if citizen {
@@ -516,23 +559,27 @@ pub fn combat_system(
                         || fighter.order != CombatOrder::None
                         || (now + id.0) % SCAN_EVERY == 0;
                     if current.is_none() && looking {
-                        // Ships hold their place and shoot what is in reach.
-                        let reach = if domain == Domain::Sea {
-                            def.attack_range
-                        } else {
-                            def.sight
-                        };
+                        // Ships hold their place and shoot what is in
+                        // reach, unless told to go after what they see.
+                        let reach =
+                            if holding || (domain == Domain::Sea && stance != Stance::Aggressive) {
+                                def.attack_range
+                            } else {
+                                def.sight
+                            };
+                        let wanted = |m: &Mark| reachable(m) && (!holding || in_reach(m));
                         current = field
                             .nearest(me, here, reach, |m| {
-                                matches!(m.kind, MarkKind::Unit(_)) && reachable(m)
+                                matches!(m.kind, MarkKind::Unit(_)) && wanted(m)
                             })
-                            .or_else(|| field.nearest(me, here, reach, |m| reachable(m)));
+                            .or_else(|| field.nearest(me, here, reach, wanted));
                     }
                 }
-                if current.is_some() && fighter.order == CombatOrder::None {
-                    fighter.anchor.get_or_insert(here);
-                }
             }
+        }
+        // Where a defensive unit goes back to.
+        if current.is_some() && kept_near {
+            fighter.anchor.get_or_insert(here);
         }
 
         match current {
@@ -609,6 +656,53 @@ pub fn combat_system(
                         }
                     }
                     CombatOrder::Attack(_) => {}
+                    CombatOrder::Patrol { from, to, outbound } => {
+                        let goal = if outbound { to } else { from };
+                        if was_fighting || was_chasing {
+                            // On its way again after a fight: straight on,
+                            // or first back to where it left its way if
+                            // the fight drew it too far.
+                            let next = match fighter.anchor {
+                                Some(back) if walking_back => back,
+                                _ => {
+                                    fighter.anchor = None;
+                                    goal
+                                }
+                            };
+                            commands
+                                .entity(entity)
+                                .insert(MoveTarget::new(next.0, next.1));
+                        } else if move_target.is_none() {
+                            if fighter.anchor.take().is_some() {
+                                // Back where it left its way.
+                                commands
+                                    .entity(entity)
+                                    .insert(MoveTarget::new(goal.0, goal.1));
+                            } else {
+                                // At the end, or as near as it could get,
+                                // which is the end from now on: it turns
+                                // round.
+                                let short =
+                                    shared::distance(here.0, here.1, goal.0, goal.1) > CHASE_SLACK;
+                                let (from, to) = match (short, outbound) {
+                                    (false, _) => (from, to),
+                                    (true, true) => (from, here),
+                                    (true, false) => (here, to),
+                                };
+                                if shared::distance(from.0, from.1, to.0, to.1) < PATROL_MIN {
+                                    // Nowhere to walk to.
+                                    fighter.order = CombatOrder::None;
+                                } else {
+                                    let outbound = !outbound;
+                                    fighter.order = CombatOrder::Patrol { from, to, outbound };
+                                    let next = if outbound { to } else { from };
+                                    commands
+                                        .entity(entity)
+                                        .insert(MoveTarget::new(next.0, next.1));
+                                }
+                            }
+                        }
+                    }
                     CombatOrder::None => {
                         if was_fighting || was_chasing {
                             let back = fighter.anchor.take();

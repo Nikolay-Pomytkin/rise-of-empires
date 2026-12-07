@@ -117,6 +117,7 @@ mod tests {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
     }
 

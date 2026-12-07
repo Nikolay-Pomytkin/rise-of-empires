@@ -340,6 +340,51 @@ pub enum GameCommand {
         target_x: f32,
         target_z: f32,
     },
+
+    /// Set soldiers' [`Stance`]: how far each goes after an enemy it takes
+    /// on by itself. It lasts until it is set again, whatever else they are
+    /// ordered. Units that aren't soldiers ignore it.
+    SetStance {
+        entities: Vec<EntityId>,
+        stance: Stance,
+    },
+
+    /// Send soldiers on patrol: each walks back and forth between where it
+    /// stands and a place, fighting any enemy met on the way as its
+    /// [`Stance`] allows, until it is given another order. Units that
+    /// aren't soldiers ignore it.
+    Patrol {
+        entities: Vec<EntityId>,
+        target_x: f32,
+        target_z: f32,
+    },
+}
+
+/// How far a soldier goes after an enemy it takes on by itself: one that
+/// came near while it stood idle or walked its patrol, or one that struck
+/// it. An order to attack something is carried out whatever the stance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Stance {
+    /// As far as it takes; it stays where the fight ends.
+    Aggressive,
+    /// A little way, then back to where it stood. What every soldier does
+    /// until told otherwise.
+    #[default]
+    Defensive,
+    /// Not a step: it strikes only what comes within its reach.
+    HoldGround,
+}
+
+impl Stance {
+    pub const ALL: [Stance; 3] = [Stance::Aggressive, Stance::Defensive, Stance::HoldGround];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Stance::Aggressive => "Aggressive",
+            Stance::Defensive => "Defensive",
+            Stance::HoldGround => "Hold ground",
+        }
+    }
 }
 
 /// A command stamped with tick and player information for determinism

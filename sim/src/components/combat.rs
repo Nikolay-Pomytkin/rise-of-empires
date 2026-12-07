@@ -2,7 +2,7 @@
 //! through.
 
 use bevy_ecs::prelude::*;
-use shared::{EntityId, PlayerId};
+use shared::{EntityId, PlayerId, Stance};
 
 /// What a player told a unit to fight.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -18,6 +18,16 @@ pub enum CombatOrder {
     /// (`GameCommand::AttackMove`). Each unit has its own spot in the
     /// group's formation.
     AttackMove { x: f32, z: f32 },
+    /// Walk back and forth between two places, fighting anyone met on the
+    /// way as its stance allows (`GameCommand::Patrol`): `from` is where it
+    /// stood when ordered, `to` its own spot in the group's formation where
+    /// it was sent, and `outbound` whether it is heading for `to`. An end
+    /// it can't get to is moved to where it stopped.
+    Patrol {
+        from: (f32, f32),
+        to: (f32, f32),
+        outbound: bool,
+    },
 }
 
 /// A unit that can fight (attack above 0 in units.roe). `combat_system`
@@ -25,11 +35,16 @@ pub enum CombatOrder {
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct Combatant {
     pub order: CombatOrder,
+    /// How far it goes after an enemy it takes on by itself
+    /// (`GameCommand::SetStance`). It outlasts every order.
+    pub stance: Stance,
     /// The enemy it is fighting now: the one it was ordered to attack, or
     /// one it took on by itself.
     pub target: Option<EntityId>,
-    /// Where it stood when it took on an enemy by itself. It goes back
-    /// there when the fight is over or has drawn it too far away.
+    /// Where it stood when it took on an enemy by itself, while its stance
+    /// is defensive. It goes back there when the fight is over or has drawn
+    /// it too far away; on patrol, only when drawn too far, and it is still
+    /// set, with no target, while it walks back.
     pub anchor: Option<(f32, f32)>,
     /// Where it was last sent to catch its target. A new path is planned
     /// only once the target has moved well away from it.
@@ -44,13 +59,22 @@ pub struct Combatant {
 }
 
 impl Combatant {
-    /// Forget any fight and any order to fight (a new order of another kind).
+    /// Forget any fight and any order to fight (a new order of another
+    /// kind). Its stance stays.
     pub fn stand_down(&mut self) {
-        let strikes = self.strikes;
         *self = Self {
-            strikes,
+            strikes: self.strikes,
+            stance: self.stance,
             ..Self::default()
         };
+    }
+
+    /// The two ends of its patrol, while it is on one.
+    pub fn patrol(&self) -> Option<[(f32, f32); 2]> {
+        match self.order {
+            CombatOrder::Patrol { from, to, .. } => Some([from, to]),
+            _ => None,
+        }
     }
 
     /// Whether it is fighting or under orders to.
