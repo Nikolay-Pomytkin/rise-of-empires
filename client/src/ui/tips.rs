@@ -143,6 +143,13 @@ pub const TIPS: &[Tip] = &[
                Right click a workplace to put new citizens straight to work in it.",
     },
     Tip {
+        title: "Control groups",
+        text: "Press Ctrl and a number to make what you have selected that number's group, \
+               then the number alone to select it again; press it twice to go there. Shift \
+               and the number adds the group to your selection. Each group has a tab beside \
+               the clock.",
+    },
+    Tip {
         title: "Population",
         text: "Every unit counts against your population cap. At the cap, select units you \
                can spare and press Delete (or the cross by the selection) to make room. \

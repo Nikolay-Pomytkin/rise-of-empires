@@ -12,6 +12,7 @@ mod empire_select;
 mod empires_panel;
 mod event_log;
 mod fullscreen;
+mod group_tabs;
 mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
@@ -177,6 +178,7 @@ impl Plugin for UiPlugin {
                     ui_minimap,
                     loading_note::ui_loading_note,
                     ui_bar_tab,
+                    group_tabs::ui_group_tabs,
                     ui_connection_banner,
                     ui_battle_news,
                     ui_assimilating_labels,

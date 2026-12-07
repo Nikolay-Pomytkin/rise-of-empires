@@ -13,6 +13,7 @@ use bevy_egui::EguiPlugin;
 mod arrows;
 mod camera;
 mod cities;
+mod control_groups;
 mod crops;
 mod cursor;
 mod fog;
@@ -115,6 +116,7 @@ fn main() {
             cities::CitiesPlugin,
             cursor::CursorPlugin,
             update::UpdatePlugin,
+            control_groups::ControlGroupsPlugin,
         ))
         .add_systems(Startup, load_game_data)
         .run();
