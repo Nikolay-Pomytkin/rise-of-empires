@@ -3,7 +3,8 @@
 //! Initializes `SimRuntime`, optionally loads stamped commands, and steps.
 //!
 //! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
-//! [--map <islands|east-west|north-south|open>] [--ages]`
+//! [--map <islands|east-west|north-south|open>]
+//! [--victory <capital|conquest|territory|wonders>] [--ages]`
 //!
 //! `--ages` also prints when each player reached each age (to the second),
 //! for balancing the pace of the ages.
@@ -12,11 +13,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use shared::{AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, VictoryCondition,
+    MAX_AI_OPPONENTS,
+};
 use tools::simulate_skirmish;
 
-/// Split `--ai`, `--difficulty` and `--map` out of the arguments, leaving the
-/// positional ones in place.
+/// Split `--ai`, `--difficulty`, `--map` and `--victory` out of the
+/// arguments, leaving the positional ones in place.
 fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     let mut setup = SkirmishSetup::default();
     let mut take = |flag: &str| -> Result<Option<String>, String> {
@@ -45,6 +49,11 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     if let Some(value) = take("--map")? {
         setup.map = MapKind::parse(&value).ok_or(format!(
             "--map takes islands, east-west, north-south or open, got {value}"
+        ))?;
+    }
+    if let Some(value) = take("--victory")? {
+        setup.victory = VictoryCondition::parse(&value).ok_or(format!(
+            "--victory takes capital, conquest, territory or wonders, got {value}"
         ))?;
     }
     Ok(setup)
@@ -131,6 +140,13 @@ fn main() -> ExitCode {
             "Computer opponents: {} ({})",
             setup.ai_count(),
             setup.difficulty.label()
+        );
+    }
+    if setup.victory != VictoryCondition::default() {
+        println!(
+            "Victory: {} ({})",
+            setup.victory.label(),
+            setup.victory.describe()
         );
     }
 

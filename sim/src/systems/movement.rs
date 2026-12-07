@@ -179,6 +179,7 @@ type SeparationQuery<'w, 's> = Query<
         Option<&'static mut Velocity>,
         Option<&'static Mobility>,
         Option<&'static Fisher>,
+        Option<&'static mut Path>,
     ),
     (With<Unit>, Without<Inside>),
 >;
@@ -207,7 +208,10 @@ struct Body {
 ///
 /// A walking unit that is pushed within [`UNIT_SPACING`] of where it is
 /// going has arrived: the spot is taken, so it stops beside it instead of
-/// shoving forever. Pushes into water are skipped.
+/// shoving forever. In the same way, one held off the next waypoint of its
+/// path by a unit that holds its spot has passed that waypoint: the worker
+/// standing on it will not move, so it goes on to the one after. Pushes into
+/// water are skipped.
 ///
 /// Deterministic: units are visited in sim-id order and only sums and square
 /// roots are used.
@@ -221,7 +225,7 @@ pub fn separation_system(
 
     let mut bodies: Vec<Body> = units
         .iter()
-        .map(|(_, sim, pos, target, task, _, _, fisher)| {
+        .map(|(_, sim, pos, target, task, _, _, fisher, _)| {
             // Working citizens and boats casting their nets hold their spot.
             let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }))
                 || fisher.is_some_and(|f| f.casting);
@@ -240,20 +244,37 @@ pub fn separation_system(
     bodies.sort_by_key(|body| body.id);
 
     let pushes = separation_pushes(&bodies);
-    let pushed: BTreeMap<EntityId, (f32, f32)> = bodies
+    let pushed: BTreeMap<EntityId, Push> = bodies
         .iter()
         .zip(pushes)
-        .filter(|(_, push)| *push != (0.0, 0.0))
+        .filter(|(_, push)| push.by != (0.0, 0.0) || push.held_off)
         .map(|(body, push)| (body.id, push))
         .collect();
     if pushed.is_empty() {
         return;
     }
 
-    for (entity, sim, mut pos, target, task, velocity, mobility, _) in units.iter_mut() {
-        let Some(&(px, pz)) = pushed.get(&sim.id) else {
+    for (entity, sim, mut pos, target, task, velocity, mobility, _, path) in units.iter_mut() {
+        let Some(&Push {
+            by: (px, pz),
+            held_off,
+        }) = pushed.get(&sim.id)
+        else {
             continue;
         };
+        // Held off its next waypoint by someone who won't move: as near as
+        // it will ever get, so it goes on from here.
+        if held_off && target.is_some() {
+            if let Some(mut path) = path {
+                let near = path
+                    .waypoints
+                    .first()
+                    .is_some_and(|&(wx, wz)| shared::distance(pos.x, pos.z, wx, wz) < UNIT_SPACING);
+                if near {
+                    path.waypoints.remove(0);
+                }
+            }
+        }
         let (x, z) = (pos.x + px, pos.z + pz);
         let walker = Walker::new(
             &obstacles,
@@ -291,7 +312,7 @@ pub fn separation_system(
 /// around them, or they finished building it and have no work there) step
 /// out to the nearest free cell.
 fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obstacles: &Obstacles) {
-    for (_, _, mut pos, target, task, _, mobility, _) in units.iter_mut() {
+    for (_, _, mut pos, target, task, _, mobility, _, _) in units.iter_mut() {
         if target.is_some() {
             continue;
         }
@@ -344,10 +365,19 @@ fn give_way(body: &Body, away: (f32, f32)) -> (f32, f32) {
     }
 }
 
+/// What separation does to one unit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Push {
+    /// How far it is moved.
+    by: (f32, f32),
+    /// Whether a unit that holds its spot is among those pushing it.
+    held_off: bool,
+}
+
 /// How far to move each of `bodies` (sorted by id) so that no two stand
 /// closer than [`UNIT_SPACING`]. Neighbours are found through a grid of
 /// [`UNIT_SPACING`]-sized cells.
-fn separation_pushes(bodies: &[Body]) -> Vec<(f32, f32)> {
+fn separation_pushes(bodies: &[Body]) -> Vec<Push> {
     let cell = |v: f32| (v / UNIT_SPACING).floor() as i32;
     let mut grid: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
     for (i, body) in bodies.iter().enumerate() {
@@ -356,7 +386,7 @@ fn separation_pushes(bodies: &[Body]) -> Vec<(f32, f32)> {
             .push(i);
     }
 
-    let mut pushes = vec![(0.0f32, 0.0f32); bodies.len()];
+    let mut pushes = vec![Push::default(); bodies.len()];
     for (i, a) in bodies.iter().enumerate() {
         let (cx, cz) = (cell(a.x), cell(a.z));
         for nz in cz - 1..=cz + 1 {
@@ -400,10 +430,12 @@ fn separation_pushes(bodies: &[Body]) -> Vec<(f32, f32)> {
                             )
                         }
                     };
-                    pushes[i].0 += push_a.0 * amount;
-                    pushes[i].1 += push_a.1 * amount;
-                    pushes[j].0 += push_b.0 * amount;
-                    pushes[j].1 += push_b.1 * amount;
+                    pushes[i].by.0 += push_a.0 * amount;
+                    pushes[i].by.1 += push_a.1 * amount;
+                    pushes[j].by.0 += push_b.0 * amount;
+                    pushes[j].by.1 += push_b.1 * amount;
+                    pushes[i].held_off |= b.holds && !a.holds;
+                    pushes[j].held_off |= a.holds && !b.holds;
                 }
             }
         }
@@ -478,20 +510,20 @@ mod tests {
     #[test]
     fn overlapping_units_push_apart_equally() {
         let pushes = separation_pushes(&[body(1, 0.0, 0.0), body(2, 0.2, 0.0)]);
-        assert!(pushes[0].0 < 0.0 && pushes[1].0 > 0.0);
-        assert_eq!(pushes[0].0, -pushes[1].0);
-        assert_eq!((pushes[0].1, pushes[1].1), (0.0, 0.0));
+        assert!(pushes[0].by.0 < 0.0 && pushes[1].by.0 > 0.0);
+        assert_eq!(pushes[0].by.0, -pushes[1].by.0);
+        assert_eq!((pushes[0].by.1, pushes[1].by.1), (0.0, 0.0));
         // Far enough apart: nothing.
         let apart = separation_pushes(&[body(1, 0.0, 0.0), body(2, UNIT_SPACING, 0.0)]);
-        assert_eq!(apart, vec![(0.0, 0.0); 2]);
+        assert_eq!(apart, vec![Push::default(); 2]);
     }
 
     #[test]
     fn units_on_one_spot_still_separate() {
         let pushes = separation_pushes(&[body(1, 3.0, 3.0), body(2, 3.0, 3.0)]);
-        assert_ne!(pushes[0], (0.0, 0.0));
-        assert_eq!(pushes[0].0, -pushes[1].0);
-        assert_eq!(pushes[0].1, -pushes[1].1);
+        assert_ne!(pushes[0].by, (0.0, 0.0));
+        assert_eq!(pushes[0].by.0, -pushes[1].by.0);
+        assert_eq!(pushes[0].by.1, -pushes[1].by.1);
     }
 
     #[test]
@@ -501,17 +533,20 @@ mod tests {
         let mut walker = body(2, -0.3, 0.0);
         walker.heading = Some((1.0, 0.0));
         let pushes = separation_pushes(&[worker, walker]);
-        assert_eq!(pushes[0], (0.0, 0.0));
-        // Pushed back against its heading, the walker slides around.
-        assert!(pushes[1].0 < 0.0 && pushes[1].1 != 0.0);
+        assert_eq!(pushes[0], Push::default());
+        // Pushed back against its heading, the walker slides around, and
+        // knows it was a unit holding its spot that pushed it.
+        assert!(pushes[1].by.0 < 0.0 && pushes[1].by.1 != 0.0);
+        assert!(pushes[1].held_off);
 
         // An idle unit in a walker's path steps sideways; the walker doesn't
         // slow down.
         let idle = body(1, 0.0, 0.0);
         let pushes = separation_pushes(&[idle, walker]);
-        assert_eq!(pushes[1], (0.0, 0.0));
-        assert_eq!(pushes[0].0, 0.0);
-        assert_ne!(pushes[0].1, 0.0);
+        assert_eq!(pushes[1], Push::default());
+        assert!(!pushes[0].held_off);
+        assert_eq!(pushes[0].by.0, 0.0);
+        assert_ne!(pushes[0].by.1, 0.0);
     }
 
     #[test]

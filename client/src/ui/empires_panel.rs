@@ -49,20 +49,21 @@ pub fn ui_empires_panel(
         )
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let territory = session
-                .info
-                .as_ref()
-                .is_some_and(|info| info.victory() == shared::VictoryCondition::Territory);
+            let victory = session.info.as_ref().map(|info| info.victory());
+            let territory = victory == Some(shared::VictoryCondition::Territory);
+            let wonder_race = victory == Some(shared::VictoryCondition::Wonders);
             for seat in &roster.seats {
                 let player = snapshot
                     .players
                     .iter()
                     .find(|player| player.id == seat.player);
+                let info = session.info.as_ref();
                 let standing = Standing {
                     status: player.map_or(PlayerStatus::Playing, |p| p.status),
                     land: territory.then(|| player.map_or(0, |p| p.land_share)),
+                    wonders: wonder_race
+                        .then(|| info.map_or(0, |info| info.wonders_held(seat.player, snapshot))),
                 };
-                let info = session.info.as_ref();
                 let age = player
                     .and_then(|p| info?.tech_tree().get_age(&p.current_age.0))
                     .map_or(1, |age| age.order);
@@ -129,20 +130,33 @@ struct Standing {
     status: PlayerStatus,
     /// Their share of the land, in thousandths, in a territory match.
     land: Option<u32>,
+    /// The wonders they hold that count towards the win, in a match won by
+    /// wonders.
+    wonders: Option<u32>,
 }
 
 impl Standing {
     /// What goes beside the name besides who plays: out of the match, the
-    /// winner, or (in a territory match) the share of the land held.
+    /// winner, or how near the win they are: the share of the land held in
+    /// a territory match, the wonders held of those it takes in a wonders
+    /// match (in gold once one more wins).
     fn note(&self, role: String) -> (String, Color32) {
-        match (self.status, self.land) {
-            (PlayerStatus::Defeated, _) => ("Defeated".to_owned(), palette::DANGER),
-            (PlayerStatus::Won, _) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
-            (PlayerStatus::Playing, Some(land)) => (
+        match (self.status, self.land, self.wonders) {
+            (PlayerStatus::Defeated, ..) => ("Defeated".to_owned(), palette::DANGER),
+            (PlayerStatus::Won, ..) => ("Victor".to_owned(), palette::GOLD_BRIGHT),
+            (PlayerStatus::Playing, Some(land), _) => (
                 format!("{role} · {}% land", land / 10),
                 palette::PARCHMENT_DIM,
             ),
-            (PlayerStatus::Playing, None) => (role, palette::PARCHMENT_DIM),
+            (PlayerStatus::Playing, None, Some(wonders)) => (
+                format!("{role} · {wonders}/{} wonders", shared::WONDERS_TO_WIN),
+                if wonders + 1 >= shared::WONDERS_TO_WIN {
+                    palette::GOLD_BRIGHT
+                } else {
+                    palette::PARCHMENT_DIM
+                },
+            ),
+            (PlayerStatus::Playing, None, None) => (role, palette::PARCHMENT_DIM),
         }
     }
 }
@@ -371,13 +385,41 @@ mod tests {
         let playing = |land| Standing {
             status: PlayerStatus::Playing,
             land,
+            wonders: None,
         };
         assert_eq!(playing(None).note("You".into()).0, "You");
         assert_eq!(playing(Some(347)).note("You".into()).0, "You · 34% land");
         let out = Standing {
             status: PlayerStatus::Defeated,
             land: Some(0),
+            wonders: None,
         };
         assert_eq!(out.note("Hard AI".into()).0, "Defeated");
+    }
+
+    #[test]
+    fn standing_counts_wonders_in_a_wonders_match() {
+        let holding = |wonders, status| Standing {
+            status,
+            land: None,
+            wonders: Some(wonders),
+        };
+        let enough = shared::WONDERS_TO_WIN;
+        let (note, colour) = holding(2, PlayerStatus::Playing).note("You".into());
+        assert_eq!(note, format!("You · 2/{enough} wonders"));
+        assert_eq!(colour, palette::PARCHMENT_DIM);
+        // One short of the win stands out.
+        let (note, colour) = holding(enough - 1, PlayerStatus::Playing).note("Hard AI".into());
+        assert_eq!(note, format!("Hard AI · {}/{enough} wonders", enough - 1));
+        assert_eq!(colour, palette::GOLD_BRIGHT);
+        // The match over, how it stands says more than the count.
+        assert_eq!(
+            holding(enough, PlayerStatus::Won).note("You".into()).0,
+            "Victor"
+        );
+        assert_eq!(
+            holding(1, PlayerStatus::Defeated).note("You".into()).0,
+            "Defeated"
+        );
     }
 }
