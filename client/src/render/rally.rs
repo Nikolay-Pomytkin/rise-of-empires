@@ -1,5 +1,7 @@
 //! Rally points: where a selected building sends the units it trains, drawn
-//! as a dashed line from the building to a small team-coloured flag.
+//! as a dashed line from the building to a small team-coloured flag. A
+//! selected soldier's patrol is drawn the same way, from the end it set out
+//! from to the one it was sent to.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::NonSend;
@@ -33,6 +35,28 @@ pub struct RallyLine {
 /// The lines the current markers were built from.
 #[derive(Resource, Default)]
 pub struct DrawnRally(Vec<RallyLine>);
+
+/// The patrols of `player`'s own selected soldiers that are on one: each
+/// from where it set out to where it was sent. Nobody is shown a rival's.
+pub fn patrol_lines(
+    snapshot: &WorldSnapshot,
+    selected: &[shared::EntityId],
+    player: PlayerId,
+) -> Vec<RallyLine> {
+    selected
+        .iter()
+        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter(|soldier| soldier.owner == Some(player))
+        .filter_map(|soldier| {
+            let [from, to] = soldier.standing?.patrol?;
+            Some(RallyLine {
+                from: Vec2::from(from),
+                to: Vec2::from(to),
+                owner: player,
+            })
+        })
+        .collect()
+}
 
 /// Rally lines for the selected buildings that have a rally point.
 pub fn rally_lines(snapshot: &WorldSnapshot, selected: &[shared::EntityId]) -> Vec<RallyLine> {
@@ -122,10 +146,18 @@ pub fn update_rally_markers(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut line_materials: ResMut<Assets<LineMaterial>>,
 ) {
-    let lines = session
+    let lines: Vec<RallyLine> = session
         .current
         .as_ref()
-        .map(|snapshot| rally_lines(snapshot, &selection.selected))
+        .map(|snapshot| {
+            let mut lines = rally_lines(snapshot, &selection.selected);
+            lines.extend(patrol_lines(
+                snapshot,
+                &selection.selected,
+                selection.active_player,
+            ));
+            lines
+        })
         .unwrap_or_default();
     if lines == drawn.0 {
         return;
@@ -203,6 +235,7 @@ mod tests {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
     }
 
@@ -224,6 +257,39 @@ mod tests {
         );
         // Unselected buildings draw nothing.
         assert!(rally_lines(&snapshot, &ids[2..]).is_empty());
+    }
+
+    #[test]
+    fn a_patrol_is_drawn_for_the_players_own_selected_soldiers() {
+        let soldier = |id: u64, owner: PlayerId, patrol| EntitySnapshot {
+            entity_type: EntityType::Unit(shared::UnitType::Infantry),
+            owner: Some(owner),
+            production_queue: None,
+            standing: Some(shared::StandingOrders {
+                stance: shared::Stance::Defensive,
+                patrol,
+            }),
+            ..building(id, 0.0, None)
+        };
+        let route = Some([[1.0, 2.0], [7.0, 2.0]]);
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            soldier(1, PlayerId::PLAYER_1, route),
+            soldier(2, PlayerId::PLAYER_1, None),
+            soldier(3, PlayerId::PLAYER_2, route),
+        ];
+        let ids = [1, 2, 3].map(EntityId::new);
+        let lines = patrol_lines(&snapshot, &ids, PlayerId::PLAYER_1);
+        assert_eq!(
+            lines,
+            vec![RallyLine {
+                from: Vec2::new(1.0, 2.0),
+                to: Vec2::new(7.0, 2.0),
+                owner: PlayerId::PLAYER_1,
+            }]
+        );
+        // Not unless it is selected.
+        assert!(patrol_lines(&snapshot, &ids[1..], PlayerId::PLAYER_1).is_empty());
     }
 
     #[test]

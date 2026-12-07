@@ -43,7 +43,8 @@ impl Idle {
 /// `kind`. `before` is where it was in the snapshot before: a unit still on
 /// its way somewhere isn't idle, and nor is one that wasn't there (just
 /// trained, perhaps heading for a rally point) until it is seen standing,
-/// and nor is one standing still to fight (`EntitySnapshot::combat`).
+/// and nor is one standing still to fight (`EntitySnapshot::combat`) or
+/// turning round at an end of its patrol.
 pub fn is_idle(
     kind: Idle,
     entity: &EntitySnapshot,
@@ -71,7 +72,12 @@ pub fn is_idle(
         }
         // Standing still to shoot or strike is not idle.
         (Idle::Military, EntityType::Unit(unit)) if unit.is_military_or_scout() => {
-            still && !entity.exploring && entity.combat.is_none()
+            still
+                && !entity.exploring
+                && entity.combat.is_none()
+                && entity
+                    .standing
+                    .is_none_or(|standing| standing.patrol.is_none())
         }
         _ => false,
     }
@@ -260,6 +266,7 @@ mod tests {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
     }
 
@@ -302,6 +309,16 @@ mod tests {
             strikes: 3,
         });
         assert!(!is_idle(Idle::Military, &fighting, Some(here), me));
+        // Nor is a soldier turning round at an end of its patrol, whatever
+        // its stance.
+        let mut sentry = unit(43, UnitType::Infantry, 1, here, None);
+        sentry.standing = Some(shared::StandingOrders {
+            stance: shared::Stance::HoldGround,
+            patrol: None,
+        });
+        assert!(is_idle(Idle::Military, &sentry, Some(here), me));
+        sentry.standing.as_mut().unwrap().patrol = Some([[3.0, 4.0], [9.0, 4.0]]);
+        assert!(!is_idle(Idle::Military, &sentry, Some(here), me));
         let boat = unit(6, UnitType::FishingBoat, 1, here, None);
         assert!(!is_idle(Idle::Military, &boat, Some(here), me));
     }

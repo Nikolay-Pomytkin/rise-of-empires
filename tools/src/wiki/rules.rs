@@ -596,6 +596,11 @@ fn combat(data: &Data) -> Page {
             tiles(sim::systems::LEASH)
         ),
         "A move walks past enemies. An attack-move (<kbd>A</kbd>, then click) fights on the way. A right click on an enemy fights that one until it falls.".to_owned(),
+        format!(
+            "A soldier's stance says how far it goes after an enemy it takes on by itself, and is set on the army's card. Aggressive: as far as it takes, and it stays where the fight ends. Defensive, which every soldier starts with: up to {} tiles from where it stood, then it walks back, taking on nobody on the way. Hold ground: not a step, it strikes only what comes within its reach. A stance lasts until you change it, whatever else you order, and an order to attack something is always carried out.",
+            tiles(sim::systems::LEASH)
+        ),
+        "A patrol (<kbd>P</kbd>, then click) walks soldiers back and forth between where they stand and the place you clicked, each in its own spot of the formation, until they are given another order. They fight what they meet as their stance allows, then go on with their round; an end they can't get to is moved to where they had to stop. A selected soldier's patrol is drawn on the map.".to_owned(),
         "Drag with the right button to form up: the units line up in rows across the way you dragged, the front line hand-to-hand foot soldiers, then archers, then riders and vehicles, with siege engines and civilians at the back, and they turn to face that way once in place.".to_owned(),
         format!(
             "Citizens strike back at whoever hits them, chase at most {} tiles, then go back to work.",
@@ -966,6 +971,10 @@ fn controls(data: &Data) -> Page {
         (
             "<kbd>A</kbd>, then click",
             "Attack-move: fight whatever you meet on the way",
+        ),
+        (
+            "<kbd>P</kbd>, then click",
+            "Patrol: walk back and forth between where they stand and there",
         ),
         ("<kbd>S</kbd>", "Stop"),
         ("<kbd>E</kbd>", "Explore (scouts)"),

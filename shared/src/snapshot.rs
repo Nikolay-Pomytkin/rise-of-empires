@@ -7,8 +7,8 @@
 //! - State synchronization in netcode
 
 use crate::{
-    AgeId, BuildingType, EntityId, PlayerId, RallyPoint, ResourceBundle, ResourceType, StateHasher,
-    UnitType,
+    AgeId, BuildingType, EntityId, PlayerId, RallyPoint, ResourceBundle, ResourceType, Stance,
+    StateHasher, UnitType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +57,7 @@ impl MapNode {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
     }
 
@@ -154,6 +155,17 @@ pub struct CombatState {
     pub in_range: bool,
 }
 
+/// A soldier's standing orders: what it does until told otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StandingOrders {
+    /// How far it goes after an enemy it takes on by itself.
+    pub stance: Stance,
+    /// The two ends of its patrol (grid x, z), while it is on one
+    /// (`GameCommand::Patrol`): where it set out from, then where it was
+    /// sent.
+    pub patrol: Option<[[f32; 2]; 2]>,
+}
+
 /// A caravan's route: the two trade posts it walks between, and which it is
 /// heading for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +233,10 @@ pub struct EntitySnapshot {
     /// (`GameCommand::Garrison`), and is that unit again once inside.
     #[serde(default)]
     pub vocation: Option<UnitType>,
+    /// A soldier's stance and patrol (`GameCommand::SetStance`, `Patrol`).
+    /// `None` for anything that takes neither.
+    #[serde(default)]
+    pub standing: Option<StandingOrders>,
 }
 
 /// Snapshot of a player's state
@@ -411,6 +427,15 @@ impl WorldSnapshot {
                 h.f32(z);
             });
             h.option(entity.vocation, |h, unit| h.u8(unit as u8));
+            h.option(entity.standing, |h, standing| {
+                h.u8(standing.stance as u8);
+                h.option(standing.patrol, |h, ends| {
+                    for [x, z] in ends {
+                        h.f32(x);
+                        h.f32(z);
+                    }
+                });
+            });
         }
 
         h.len(self.players.len());

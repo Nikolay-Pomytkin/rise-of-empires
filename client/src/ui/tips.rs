@@ -89,6 +89,13 @@ pub const TIPS: &[Tip] = &[
                until it falls.",
     },
     Tip {
+        title: "Stances and patrols",
+        text: "A soldier's card has three stances. Aggressive chases an enemy as far as it \
+               takes, defensive chases a little way and walks back, and hold ground never \
+               leaves its place. Press P, then click, to send soldiers patrolling between \
+               where they stand and there.",
+    },
+    Tip {
         title: "Formations",
         text: "Drag with the right button to line your army up where you pressed, facing the \
                way you drag. Foot soldiers take the front, archers stand behind them, and \

@@ -662,6 +662,30 @@ pub fn paint_hud_ornaments(painter: &Painter, rect: Rect) {
     }
 }
 
+/// Frame for a HUD panel that sits in a top corner of the screen, right
+/// against its edges: the plaque with no border of its own.
+/// [`paint_corner_border`] draws one along the two edges away from the
+/// screen's.
+pub fn hud_corner_frame() -> egui::Frame {
+    hud_frame().stroke(Stroke::NONE).corner_radius(0)
+}
+
+/// The border of a HUD panel in a top corner of the screen: a line along
+/// its bottom and along the side away from the screen's edge (`side` is
+/// the edge it is against: `Min` the left, `Max` the right), and a diamond
+/// where they meet.
+pub fn paint_corner_border(painter: &Painter, rect: Rect, side: egui::Align) {
+    let stroke = Stroke::new(1.0_f32, GOLD_DIM);
+    let x = match side {
+        egui::Align::Max => rect.left() + 0.5,
+        _ => rect.right() - 0.5,
+    };
+    let y = rect.bottom() - 0.5;
+    painter.line_segment([pos2(x, rect.top()), pos2(x, y)], stroke);
+    painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], stroke);
+    paint_diamond(painter, pos2(x, y), 3.0, GOLD);
+}
+
 /// A small drawn icon for a resource, about 18 px across, centred on
 /// `center`: a wheat sheaf, a log, a block of stone, a stack of gold coins,
 /// or an open book.

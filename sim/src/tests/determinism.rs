@@ -171,6 +171,7 @@ fn test_snapshot_hash_consistency() {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -310,6 +311,7 @@ fn full_snapshot() -> WorldSnapshot {
                 trade: None,
                 facing: None,
                 vocation: None,
+                standing: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -343,6 +345,7 @@ fn full_snapshot() -> WorldSnapshot {
                 trade: None,
                 facing: None,
                 vocation: None,
+                standing: None,
             },
         ],
         players: vec![PlayerSnapshot {

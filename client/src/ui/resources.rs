@@ -1,15 +1,15 @@
-//! Resource bar driven by the latest sim snapshot. Population is with the
-//! city count at the top right (`limits`).
+//! Resource bar driven by the latest sim snapshot, in the top left corner
+//! of the screen: the resources and nothing else (the leader's plaque names
+//! the empire). Population is with the city count in the top right
+//! (`limits`).
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::vec2;
 use shared::{BuildingType, ResourceType};
-use sim::EmpireData;
 
 use super::theme::{self, palette};
-use crate::game_state::GameSetupData;
 use crate::input::SelectionState;
 use crate::session::SimSession;
 
@@ -17,8 +17,6 @@ pub fn ui_resources_panel(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
-    setup: Res<GameSetupData>,
-    empire_data: Res<EmpireData>,
 ) {
     let Some(snapshot) = session.current.as_ref() else {
         return;
@@ -34,11 +32,6 @@ pub fn ui_resources_panel(
         return;
     };
 
-    let empire = setup
-        .player_setup
-        .as_ref()
-        .and_then(|setup| empire_data.get_empire(&setup.empire))
-        .map_or("Skirmish", |empire| empire.name.as_str());
     let resources = &player.resources;
     // The buildings that raise each resource's storage, for the tooltip:
     // "Granary +300, Town Center +500".
@@ -62,15 +55,12 @@ pub fn ui_resources_panel(
     };
 
     egui::Area::new(egui::Id::new("resources_area"))
-        .fixed_pos(egui::pos2(10.0, 10.0))
+        // Right in the top left corner, with no border along the screen's
+        // edges.
+        .fixed_pos(egui::pos2(0.0, 0.0))
         .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
+            let panel = theme::hud_corner_frame().show(ui, |ui| {
                 ui.set_width(PANEL_WIDTH);
-                let label = theme::display_galley(ui, empire, 13.0, 1.0, palette::GOLD);
-                let (rect, _) = ui.allocate_exact_size(label.size(), egui::Sense::hover());
-                ui.painter().galley(rect.min, label, palette::GOLD);
-                ui.add_space(4.0);
-
                 // Oil once it can be pumped: from the age that allows oil
                 // wells, or as soon as there is some.
                 let oil_shown = resources.oil > 0
@@ -119,7 +109,7 @@ pub fn ui_resources_panel(
                     });
                 }
             });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            theme::paint_corner_border(ui.painter(), panel.response.rect, egui::Align::Min);
             // Where the panel ends, for the event log under it.
             let bottom = panel.response.rect.bottom();
             ui.ctx()

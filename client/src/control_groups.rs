@@ -315,6 +315,7 @@ mod tests {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
     }
 
@@ -374,11 +375,16 @@ mod tests {
         // One died, one went into a castle: the dead one is forgotten, the
         // one inside stays in the group but isn't selected until it is out.
         snapshot.entities.retain(|e| e.id != EntityId::new(2));
-        snapshot.entities[2].inside = Some(EntityId::new(40));
+        let third = snapshot
+            .entities
+            .iter()
+            .position(|e| e.id == EntityId::new(3))
+            .unwrap();
+        snapshot.entities[third].inside = Some(EntityId::new(40));
         let mut picked = selection(&[5]);
         call_up(&mut groups, 1, false, 10.0, &snapshot, &mut picked, None);
         assert_eq!(picked.selected, ids(&[1]));
-        snapshot.entities[2].inside = None;
+        snapshot.entities[third].inside = None;
         call_up(&mut groups, 1, false, 20.0, &snapshot, &mut picked, None);
         assert_eq!(picked.selected, ids(&[1, 3]));
 

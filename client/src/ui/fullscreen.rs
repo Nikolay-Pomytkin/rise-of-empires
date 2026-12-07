@@ -1,16 +1,18 @@
 //! Full screen in the browser. The page asks for it on the player's first
 //! click or key press (`client/index.html`: a browser allows it only in
 //! answer to one), and this draws a faint button in the top right corner
-//! that leaves it, whatever screen is up. Panels anchored to that corner
-//! make room for it ([`corner_room`]). The desktop game has no such button.
+//! that leaves it, whatever screen is up. During a match the limits panel
+//! is in that corner: it keeps its end clear ([`corner_room`]) and the
+//! button is drawn over it. The desktop game has no such button.
 
 use bevy_egui::{egui, EguiContexts};
 
 use super::theme::palette;
 
-/// The button's side, and its distance from the window's edges.
+/// The button's side, and its distance from the window's edges, which puts
+/// it at mid-height of the limits panel.
 const SIZE: f32 = 26.0;
-const MARGIN: f32 = 6.0;
+const MARGIN: f32 = 8.0;
 
 /// Whether the page is shown full screen.
 fn is_fullscreen() -> bool {
@@ -33,8 +35,8 @@ fn leave_fullscreen() {
     }
 }
 
-/// How far left of the corner a panel anchored to the top right goes, so
-/// the button stays clear: nothing unless it is shown.
+/// How much of its right end a panel in the top right corner keeps clear
+/// for the button, which is drawn over it: nothing unless it is shown.
 pub fn corner_room() -> f32 {
     if is_fullscreen() {
         SIZE + MARGIN

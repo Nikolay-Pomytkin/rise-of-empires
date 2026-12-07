@@ -96,6 +96,11 @@ pub fn ui_selection_panel(
         [one] if one.owner == Some(me) => back_inside_note(&session, one),
         _ => None,
     };
+    // One of the player's own soldiers: its stance, and its patrol.
+    let standing = match selected.as_slice() {
+        [one] if one.owner == Some(me) => one.standing.map(standing_line),
+        _ => None,
+    };
     let (stats, fight) = match selected.as_slice() {
         [one] => (
             stats_line(&session, one),
@@ -158,6 +163,7 @@ pub fn ui_selection_panel(
                     fight: fight.as_deref(),
                     rival: rival(one).as_deref(),
                     trade: trade.as_deref(),
+                    standing: standing.as_deref(),
                     note: note.as_deref(),
                 },
             ),
@@ -261,6 +267,8 @@ struct Lines<'a> {
     rival: Option<&'a str>,
     /// A caravan's route.
     trade: Option<&'a str>,
+    /// A soldier's stance and patrol.
+    standing: Option<&'a str>,
     /// What the player can do with it that nothing else shows.
     note: Option<&'a str>,
 }
@@ -362,7 +370,10 @@ fn single(
         );
         y += 18.0;
     }
-    if let Some(status) = status_line(entity, names).or(lines.trade.map(str::to_owned)) {
+    if let Some(status) = status_line(entity, names)
+        .or(lines.trade.map(str::to_owned))
+        .or(lines.standing.map(str::to_owned))
+    {
         painter.text(
             pos2(left, y),
             Align2::LEFT_TOP,
@@ -735,6 +746,17 @@ fn paint_portrait(
     );
 }
 
+/// A soldier's stance, and whether it is on patrol: shown for the player's
+/// own only.
+fn standing_line(standing: shared::StandingOrders) -> String {
+    let stance = format!("Stance: {}", standing.stance.label().to_lowercase());
+    if standing.patrol.is_some() {
+        format!("On patrol · {stance}")
+    } else {
+        stance
+    }
+}
+
 /// What the entity is doing, in a few words.
 fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
     if let Some(progress) = entity.construction {
@@ -914,6 +936,7 @@ mod tests {
             trade: None,
             facing: None,
             vocation: None,
+            standing: None,
         }
     }
 
@@ -1019,6 +1042,22 @@ mod tests {
             ..let_out
         };
         assert_eq!(status_line(&working, &NAMES).as_deref(), Some("Working"));
+    }
+
+    #[test]
+    fn a_soldiers_line_gives_its_stance_and_its_patrol() {
+        let standing = |stance, patrol| shared::StandingOrders { stance, patrol };
+        assert_eq!(
+            standing_line(standing(shared::Stance::Defensive, None)),
+            "Stance: defensive"
+        );
+        assert_eq!(
+            standing_line(standing(
+                shared::Stance::HoldGround,
+                Some([[0.0, 0.0], [5.0, 0.0]])
+            )),
+            "On patrol · Stance: hold ground"
+        );
     }
 
     #[test]

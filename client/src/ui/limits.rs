@@ -1,6 +1,8 @@
-//! The player's two limits, in a small strip at the top right: population
-//! (of the cap their houses, age and research allow) and cities (of the
-//! number they may found). Each turns red when it is reached.
+//! The player's two limits, in a small strip in the top right corner of the
+//! screen: population (of the cap their houses, age and research allow) and
+//! cities (of the number they may found). Each turns red when it is
+//! reached. In a browser's full screen the strip's end is where the button
+//! that leaves it is drawn (`fullscreen`).
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -15,6 +17,12 @@ use crate::session::SimSession;
 /// Height of a count, and the room its icon takes before the number.
 const HEIGHT: f32 = 24.0;
 const ICON: f32 = 24.0;
+/// Between the last separator and the leave-full-screen button's square.
+const BEFORE_BUTTON: f32 = 7.0;
+
+/// The key the panel's bottom edge is kept under in egui's memory, for the
+/// debug window under it.
+pub const PANEL_BOTTOM: &str = "limits_panel_bottom";
 
 /// How many cities `player` has (town centers, founded or going up) and how
 /// many they may have.
@@ -40,7 +48,6 @@ pub fn ui_limits_panel(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
-    settings: Res<crate::settings::Settings>,
 ) {
     let Some(snapshot) = session.current.as_ref() else {
         return;
@@ -58,18 +65,20 @@ pub fn ui_limits_panel(
     let at_cap = player.population >= player.population_cap;
     let cities = cities(&session, snapshot, player);
 
+    // The leave-full-screen button is drawn over the panel's end, so the
+    // panel reaches the corner under it and keeps its counts clear of it.
+    let button = super::fullscreen::corner_room();
+    let mut frame = theme::hud_corner_frame();
+    if button > 0.0 {
+        frame.inner_margin.right = 0;
+    }
+
     egui::Area::new(egui::Id::new("limits_panel"))
-        // Top right, beside the leave-full-screen button; below the debug
-        // window's title bar when that is shown.
-        .anchor(
-            Align2::RIGHT_TOP,
-            [
-                -10.0 - super::fullscreen::corner_room(),
-                if settings.show_debug { 46.0 } else { 10.0 },
-            ],
-        )
+        // Right in the top right corner, with no border along the screen's
+        // edges.
+        .anchor(Align2::RIGHT_TOP, [0.0, 0.0])
         .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
+            let panel = frame.show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.horizontal(|ui| {
                     cell(
@@ -115,9 +124,16 @@ pub fn ui_limits_panel(
                             }
                         });
                     }
+                    if button > 0.0 {
+                        separator(ui);
+                        ui.add_space(BEFORE_BUTTON + button - ui.spacing().item_spacing.x);
+                    }
                 });
             });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            theme::paint_corner_border(ui.painter(), panel.response.rect, egui::Align::Max);
+            let bottom = panel.response.rect.bottom();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(egui::Id::new(PANEL_BOTTOM), bottom));
         });
 }
 
