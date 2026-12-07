@@ -121,7 +121,7 @@ fn blurb(file: &str) -> &'static str {
     match file {
         "economy.html" => "Citizens, workplaces, borders, cities, storage and roads",
         "combat.html" => "Damage, counters, siege and capturing cities",
-        "victory.html" => "Capital, Conquest and Territory, and the score",
+        "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
         "maps.html" => "Islands, East–West, North–South, climates and starts",
         "units.html" => "Every unit's cost and stats, and who beats whom",
         "buildings.html" => "Every building, what it does and where it goes, and the wonders",
@@ -720,6 +720,18 @@ fn combat(data: &Data) -> Page {
 // Victory
 // ---------------------------------------------------------------------------
 
+/// A small number as its place in a row: 6 is "sixth".
+fn ordinal(n: u32) -> String {
+    const NAMES: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    match n.checked_sub(1).and_then(|i| NAMES.get(i as usize)) {
+        Some(name) => (*name).to_owned(),
+        None => format!("{n}th"),
+    }
+}
+
 fn victory() -> Page {
     let mut body = String::from(
         "<p>Chosen on the match settings screen or in the lobby. The last empire standing always wins, and the match carries on afterwards if you want to play on.</p>\n",
@@ -739,6 +751,11 @@ fn victory() -> Page {
             VictoryCondition::Territory => format!(
                 "The first empire to hold {}% of the land wins. Losing every city still puts you out.",
                 shared::TERRITORY_WIN_PERMILLE / 10
+            ),
+            VictoryCondition::Wonders => format!(
+                "The first empire to hold {wonders} <a href=\"wonders.html\">wonders</a> wins, at the moment its {nth} is finished. A city holds one wonder, so that takes {wonders} cities: your own, with <a href=\"technologies.html#civic\">Civic</a> research to allow them, or ones you capture. A wonder taken with a city counts once the city has assimilated. The empires panel shows how many each empire holds. Losing every city still puts you out.",
+                wonders = shared::WONDERS_TO_WIN,
+                nth = ordinal(shared::WONDERS_TO_WIN)
             ),
         };
         let _ = writeln!(
@@ -884,6 +901,11 @@ fn opponents() -> Page {
     }
     body.push_str("</tbody></table></div>\n");
     body.push_str("<p>Opponents at one level don't play alike: each has a temperament from the match seed, which sets its pace, army size, workforce split and build order. A patient one attacks a little later.</p>\n");
+    let _ = writeln!(
+        body,
+        "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
+        wonders = shared::WONDERS_TO_WIN
+    );
 
     body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {

@@ -630,3 +630,42 @@ fn an_opponent_across_the_sea_carries_its_army_over_in_transports() {
     assert!(carried, "its soldiers went aboard a transport");
     assert!(landed, "and were put ashore on player 1's island");
 }
+
+#[test]
+fn a_hard_opponent_left_in_peace_wins_a_wonders_match_by_its_wonders() {
+    // One hard opponent that never attacks, against a player who does
+    // nothing: the match can only end by wonders. (On this seed its caravans'
+    // way out of the market turns on a woodcutter's spot, which used to hold
+    // them there, and it without gold, for good.)
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        victory: VictoryCondition::Wonders,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 12345, &setup).0;
+    let (human, opponent) = (PlayerId(1), PlayerId(2));
+    runtime
+        .world_mut()
+        .resource_mut::<crate::systems::AiPlayers>()
+        .profile_mut(opponent)
+        .expect("a computer opponent")
+        .first_attack = u64::MAX;
+    let data = crate::data::GameData::embedded();
+    let wonders = |snapshot: &WorldSnapshot| {
+        crate::data::wonders_held(&snapshot.entities, opponent, &data).len() as u32
+    };
+    let mut most = 0;
+    for _minute in 1..=120 {
+        let snapshot = run(&mut runtime, 1200);
+        most = most.max(wonders(&snapshot));
+        if player(&snapshot, opponent).status == PlayerStatus::Won {
+            // By its wonders, a city of its own for each.
+            assert!(wonders(&snapshot) >= WONDERS_TO_WIN);
+            assert!(count(&snapshot, opponent, TOWN_CENTER) >= WONDERS_TO_WIN as usize);
+            assert_eq!(player(&snapshot, human).status, PlayerStatus::Defeated);
+            return;
+        }
+        assert_eq!(player(&snapshot, human).status, PlayerStatus::Playing);
+    }
+    panic!("no win in two hours: {most} wonders at most");
+}

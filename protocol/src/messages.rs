@@ -175,6 +175,17 @@ mod tests {
                 victory: VictoryCondition::Territory,
             },
         });
+        // Every way to win travels.
+        for victory in VictoryCondition::ALL {
+            roundtrip_client(ClientMessage::CreateLobby {
+                name: victory.label().to_string(),
+                public: false,
+                settings: LobbySettings {
+                    victory,
+                    ..LobbySettings::default()
+                },
+            });
+        }
         roundtrip_client(ClientMessage::JoinLobby {
             code: LobbyCode("ABC23".to_string()),
         });
