@@ -199,6 +199,26 @@ fn spawn_mountain(
         .collect()
 }
 
+/// A forest of `count` trees or a mountain of `count` peaks round
+/// `centre`, laid out as the map's own are, or a single other node there:
+/// for tests that need one in a particular place.
+#[cfg(test)]
+pub(crate) fn spawn_cluster(
+    world: &mut World,
+    resource: ResourceType,
+    centre: (f32, f32),
+    count: usize,
+    seed: u64,
+) -> Vec<EntityId> {
+    let map = world.resource::<WorldMap>().0.clone();
+    let mut rng = SplitMix(seed);
+    match resource {
+        ResourceType::Wood => spawn_forest(world, &map, centre, count, &mut rng),
+        ResourceType::Stone => spawn_mountain(world, &map, centre, count, &mut rng),
+        _ => vec![spawn_resource(world, resource, centre.0, centre.1)],
+    }
+}
+
 /// Forests of 4 to 16 trees and mountains of 3 to 9 peaks across the land,
 /// away from the starts.
 /// Positions come from a hash of the map's terrain (not its biomes), so

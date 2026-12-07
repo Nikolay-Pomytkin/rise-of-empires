@@ -693,7 +693,7 @@ fn combat(data: &Data) -> Page {
             "Gates go in by themselves: wherever a road crosses the wall, and about every {} tiles along it where there is open land on both sides. Your own units walk through your gates; to anyone else a gate is as shut as the wall.",
             shared::walls::GATE_EVERY
         ),
-        "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building, a tree or a peak stands on the border, the wall leaves that tile to it.".to_owned(),
+        "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building stands on the border, the wall leaves that tile to it. Through a wood or past a mountain it goes right up to the trees and peaks, and puts a piece among them wherever two stand far enough apart for someone to walk between.".to_owned(),
         format!(
             "Where something people walk over lies on the border (a farm, an oil seep, or a rare resource with the ground round it where merchants camp), the wall goes round its far side, up to {} tiles past your border on land no one holds, so it ends up inside the wall. Where that side is someone else's land, the wall goes round the near side instead, with a gate in it so your own can still get there.",
             shared::walls::PAST_BORDER
