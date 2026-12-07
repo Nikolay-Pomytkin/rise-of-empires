@@ -311,12 +311,24 @@ pub fn ui_event_log(mut contexts: EguiContexts, log: Res<EventLog>) {
     egui::Area::new(egui::Id::new("event_log"))
         .order(egui::Order::Background)
         .interactable(false)
-        .fixed_pos(pos2(10.0, top))
+        // Against the screen's left edge, like the resource bar above it,
+        // its lines starting where the bar's do.
+        .fixed_pos(pos2(0.0, top))
         .show(ctx, |ui| {
             egui::Frame::new()
                 .fill(Color32::from_black_alpha((95.0 * strongest) as u8))
-                .corner_radius(3.0)
-                .inner_margin(egui::Margin::symmetric(8, 5))
+                .corner_radius(egui::CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: 3,
+                    se: 3,
+                })
+                .inner_margin(egui::Margin {
+                    left: 12,
+                    right: 8,
+                    top: 5,
+                    bottom: 5,
+                })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
                     for (text, kind, alpha) in shown {

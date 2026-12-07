@@ -149,11 +149,13 @@ pub fn ui_debug_overlay(
         return;
     };
 
+    // Under the limits panel, which is in the corner.
+    let top = ctx
+        .data(|data| data.get_temp::<f32>(egui::Id::new(super::limits::PANEL_BOTTOM)))
+        .unwrap_or(42.0)
+        + 8.0;
     egui::Window::new("Debug")
-        .anchor(
-            egui::Align2::RIGHT_TOP,
-            [-10.0 - super::fullscreen::corner_room(), 10.0],
-        )
+        .anchor(egui::Align2::RIGHT_TOP, [-10.0, top])
         .default_open(false)
         .show(ctx, |ui| {
             ui.label(frames.line());

@@ -1,5 +1,6 @@
-//! Resource bar driven by the latest sim snapshot. Population is with the
-//! city count at the top right (`limits`).
+//! Resource bar driven by the latest sim snapshot, in the top left corner
+//! of the screen. Population is with the city count in the top right
+//! (`limits`).
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
@@ -62,9 +63,11 @@ pub fn ui_resources_panel(
     };
 
     egui::Area::new(egui::Id::new("resources_area"))
-        .fixed_pos(egui::pos2(10.0, 10.0))
+        // Right in the top left corner, with no border along the screen's
+        // edges.
+        .fixed_pos(egui::pos2(0.0, 0.0))
         .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
+            let panel = theme::hud_corner_frame().show(ui, |ui| {
                 ui.set_width(PANEL_WIDTH);
                 let label = theme::display_galley(ui, empire, 13.0, 1.0, palette::GOLD);
                 let (rect, _) = ui.allocate_exact_size(label.size(), egui::Sense::hover());
@@ -119,7 +122,7 @@ pub fn ui_resources_panel(
                     });
                 }
             });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
+            theme::paint_corner_border(ui.painter(), panel.response.rect, egui::Align::Min);
             // Where the panel ends, for the event log under it.
             let bottom = panel.response.rect.bottom();
             ui.ctx()
