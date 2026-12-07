@@ -371,8 +371,9 @@ enum Group {
     /// look it is.
     Culture(Culture),
     /// An era's look that every culture draws (no culture has one of its
-    /// own in that era: `town_center_industrial`), with a match that has a
-    /// player in that era.
+    /// own in that era: `town_center_industrial`, or something with one
+    /// look for every culture, as a wall's pieces and a merchant's camp:
+    /// `wall_post_industrial`), with a match that has a player in that era.
     Shared,
     /// With a match whose map has this climate.
     Biome(Biome),
@@ -568,6 +569,12 @@ fn group_of(
         } else {
             Group::Culture(culture)
         };
+    }
+    // An era's look of something every culture draws alike (a wall's
+    // pieces, a merchant's camp) loads with its era too; only the plain
+    // look loads at startup.
+    if era_of_name(name, eras).is_some() {
+        return Group::Shared;
     }
     match biome_of(name, &has, eras) {
         Some(biome) => Group::Biome(biome),
@@ -1359,7 +1366,8 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Market => "market",
         BuildingType::Temple => "temple",
         BuildingType::Refinery => "refinery",
-        // Walls: one look for every culture and era. A piece is a post, and
+        // Walls: one look for every culture (and one for each era with its
+        // own: `wall_post_industrial`). A piece is a post, and
         // `render::walls` draws the stretch between two pieces; a gate is
         // turned across its wall ([`gate_art`]).
         BuildingType::Wall => "wall_post",
