@@ -233,6 +233,22 @@ impl Territory {
         best.map(|(claim, _)| claim)
     }
 
+    /// The claim (town center) of `player` nearest grid position (x, z),
+    /// however far: for a piece of their wall past their border, which goes
+    /// with that city (the lowest id on a tie).
+    pub fn nearest_claim(&self, player: PlayerId, x: f32, z: f32) -> Option<&Claim> {
+        let mut best: Option<(&Claim, f32)> = None;
+        for claim in self.claims.iter().filter(|c| c.owner == player) {
+            let (dx, dz) = (x - claim.x, z - claim.z);
+            let d2 = dx * dx + dz * dz;
+            let nearer = best.is_none_or(|(b, bd)| d2 < bd || (d2 == bd && claim.id < b.id));
+            if nearer {
+                best = Some((claim, d2));
+            }
+        }
+        best.map(|(claim, _)| claim)
+    }
+
     /// Tiles owned by each player, indexed by player id (index 0 counts
     /// unclaimed tiles), counting only tiles for which `counts` is true.
     pub fn tally(&self, counts: impl Fn(i32, i32) -> bool) -> Vec<u32> {

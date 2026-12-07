@@ -655,7 +655,15 @@ pub fn check_site(
     if on_water {
         return Err(SiteProblem::Water);
     }
-    if !territory.covers(player, footprint_tiles(def.footprint, cx, cz)) {
+    // A wall may go a little past the border, to go round what stands on
+    // it (`walls::wall_plan`).
+    let inside = if def.building_type.is_wall() {
+        footprint_tiles(def.footprint, cx, cz)
+            .all(|(x, z)| crate::walls::may_stand(territory, player, x, z))
+    } else {
+        territory.covers(player, footprint_tiles(def.footprint, cx, cz))
+    };
+    if !inside {
         return Err(SiteProblem::OutsideBorders);
     }
 

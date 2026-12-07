@@ -930,17 +930,26 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
     };
     let members: Vec<(EntityId, Entity)> =
         world.resource_scope(|world, territory: Mut<TerritoryMap>| {
-            let mut buildings = world
-                .query_filtered::<(Entity, &SimEntity, &Owner, &SimPosition), With<Building>>();
+            let mut buildings =
+                world.query::<(Entity, &SimEntity, &Owner, &SimPosition, &Building)>();
             let mut members: Vec<(EntityId, Entity)> = buildings
                 .iter(world)
-                .filter(|(entity, _, owner, pos)| {
+                .filter(|(entity, _, owner, pos, building)| {
+                    let land = &territory.0;
+                    // What stands on the city's land, and a piece of wall
+                    // past the border (`walls::PAST_BORDER`) nearest it.
+                    let holding = match land.claim_holding(from, pos.x, pos.z) {
+                        Some(claim) => Some(claim),
+                        None if building.building_type.is_wall()
+                            && land.owner_at(pos.x, pos.z) != Some(from) =>
+                        {
+                            land.nearest_claim(from, pos.x, pos.z)
+                        }
+                        None => None,
+                    };
                     *entity == city
                         || (owner.player_id == from
-                            && territory
-                                .0
-                                .claim_holding(from, pos.x, pos.z)
-                                .is_some_and(|claim| claim.id == city_id.0))
+                            && holding.is_some_and(|claim| claim.id == city_id.0))
                 })
                 .map(|(entity, sim, ..)| (sim.id, entity))
                 .collect();

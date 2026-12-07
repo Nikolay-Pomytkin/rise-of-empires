@@ -695,6 +695,10 @@ fn combat(data: &Data) -> Page {
         ),
         "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building, a tree or a peak stands on the border, the wall leaves that tile to it.".to_owned(),
         format!(
+            "Where something people walk over lies on the border (a farm, an oil seep, or a rare resource with the ground round it where merchants camp), the wall goes round its far side, up to {} tiles past your border on land no one holds, so it ends up inside the wall. Where that side is someone else's land, the wall goes round the near side instead, with a gate in it so your own can still get there.",
+            shared::walls::PAST_BORDER
+        ),
+        format!(
             "A piece has {} hit points and {} armour, a gate the same. Soldiers who find no one to fight attack the wall in their way; siege engines and infantry bring it down fastest. A wall changes hands with its city.",
             wall.hp, wall.armor
         ),
