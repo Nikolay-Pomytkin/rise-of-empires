@@ -51,6 +51,8 @@ type FightState<'a> = (
         Option<&'a Tower>,
         Option<&'a Garrisoning>,
         Option<&'a Facing>,
+        Option<&'a Boarding>,
+        Option<&'a Unloading>,
     ),
 );
 
@@ -225,20 +227,30 @@ fn hidden_state_digest(
     // its way to a garrison is making for.
     let mut fighting: Vec<_> = fights
         .iter()
-        .filter(|(_, c, hit, a, levy, (tower, garrisoning, facing))| {
-            c.is_some()
-                || hit.is_some()
-                || a.is_some()
-                || levy.is_some()
-                || tower.is_some()
-                || garrisoning.is_some()
-                || facing.is_some()
-        })
+        .filter(
+            |(_, c, hit, a, levy, (tower, garrisoning, facing, boarding, unloading))| {
+                c.is_some()
+                    || hit.is_some()
+                    || a.is_some()
+                    || levy.is_some()
+                    || tower.is_some()
+                    || garrisoning.is_some()
+                    || facing.is_some()
+                    || boarding.is_some()
+                    || unloading.is_some()
+            },
+        )
         .collect();
     fighting.sort_by_key(|row| row.0.id);
     h.len(fighting.len());
-    for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning, facing)) in
-        fighting
+    for (
+        sim_entity,
+        combatant,
+        last_hit,
+        assimilating,
+        levy,
+        (tower, garrisoning, facing, boarding, unloading),
+    ) in fighting
     {
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
@@ -287,6 +299,18 @@ fn hidden_state_digest(
                 h.f32(value);
             }
         });
+        // Which ship each unit is making for, and where each transport is
+        // putting its passengers ashore (tagged, so rows without them hash
+        // as they did before transports).
+        if let Some(boarding) = boarding {
+            h.u8(0xB0);
+            h.u64(boarding.0 .0);
+        }
+        if let Some(unloading) = unloading {
+            h.u8(0xB1);
+            h.f32(unloading.land.0);
+            h.f32(unloading.land.1);
+        }
     }
 
     for value in rng.fingerprint() {

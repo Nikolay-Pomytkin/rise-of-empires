@@ -37,11 +37,14 @@ pub enum UnitType {
     /// Trained at a market; walks goods between two of its owner's cities
     /// and is paid in gold at each end (`GameCommand::Trade`). Never fights.
     Caravan,
+    /// Trained at a dockyard; carries land units across water
+    /// (`GameCommand::Board`, `GameCommand::Unload`). Never fights.
+    Transport,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 12] = [
+    pub const ALL: [UnitType; 13] = [
         UnitType::Citizen,
         UnitType::Infantry,
         UnitType::FishingBoat,
@@ -54,6 +57,7 @@ impl UnitType {
         UnitType::Catapult,
         UnitType::Trebuchet,
         UnitType::Caravan,
+        UnitType::Transport,
     ];
 
     /// The units that make up an army: those trained to fight. Citizens
@@ -84,6 +88,7 @@ impl UnitType {
             UnitType::Catapult => "catapults",
             UnitType::Trebuchet => "trebuchets",
             UnitType::Caravan => "caravans",
+            UnitType::Transport => "transports",
         }
     }
 
@@ -111,7 +116,8 @@ pub enum BuildingType {
     Granary,
     LumberMill,
     Smelter,
-    /// On the coast: trains boats, and lets its owner's units cross water.
+    /// On the coast: trains boats and transports, and lets its owner's
+    /// citizens, scouts and caravans cross water by themselves.
     Dockyard,
     /// Trains scholars, who work inside it for knowledge.
     University,
@@ -302,7 +308,8 @@ pub enum GameCommand {
 
     /// Kill some of the player's own units, at once and for nothing back:
     /// to make room under the population limit for others. Units inside a
-    /// building are left alone.
+    /// building or aboard a ship are left alone; a transport goes with
+    /// everyone aboard.
     Delete { entities: Vec<EntityId> },
 
     /// Buy or sell a lot ([`crate::market::LOT`]) of `resource` for gold at
@@ -313,6 +320,25 @@ pub enum GameCommand {
         market: EntityId,
         resource: ResourceType,
         deal: crate::market::Deal,
+    },
+
+    /// Send land units aboard `ship`, one of the player's transports: each
+    /// walks to the shore nearest it and goes aboard while there is room
+    /// (its `carries` in units.roe, counted in population). Aboard, a unit
+    /// is out of sight and out of the fighting, and goes down with the
+    /// ship. Units that can't board ignore it.
+    Board {
+        entities: Vec<EntityId>,
+        ship: EntityId,
+    },
+
+    /// Sail `ship`, one of the player's transports, to the shore nearest
+    /// the point and put everyone aboard ashore there, on the land beside
+    /// it. Given where the ship already is, it puts them ashore at once.
+    Unload {
+        ship: EntityId,
+        target_x: f32,
+        target_z: f32,
     },
 }
 

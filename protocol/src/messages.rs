@@ -218,6 +218,19 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::Ungarrison {
             building: EntityId(12),
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Board {
+            entities: vec![EntityId(4), EntityId(5)],
+            ship: EntityId(13),
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Unload {
+            ship: EntityId(13),
+            target_x: -3.5,
+            target_z: 40.25,
+        }));
+        roundtrip_client(ClientMessage::Command(GameCommand::QueueUnit {
+            building: EntityId(3),
+            unit_type: shared::UnitType::Transport,
+        }));
         roundtrip_client(ClientMessage::Command(GameCommand::ReachAge {
             age: shared::AgeId::new("industrial_age"),
         }));

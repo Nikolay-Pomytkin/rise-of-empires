@@ -1,5 +1,5 @@
-//! Water and learning: dockyards, units rowing across the sea, fishing, and
-//! scholars at a university.
+//! Water and learning: dockyards, citizens rowing across the sea, fishing,
+//! and scholars at a university. Transports are in `transport.rs`.
 
 use super::combat::{hp, order, until, RIVAL};
 use super::economy::{
@@ -8,7 +8,7 @@ use super::economy::{
 use crate::*;
 use shared::*;
 
-fn entity(runtime: &SimRuntime, id: EntityId) -> &EntitySnapshot {
+pub(super) fn entity(runtime: &SimRuntime, id: EntityId) -> &EntitySnapshot {
     snapshot(runtime)
         .entities
         .iter()
@@ -88,20 +88,24 @@ fn citizens_row_across_water_once_their_owner_has_a_dockyard() {
 }
 
 #[test]
-fn siege_engines_stay_ashore_even_with_a_dockyard() {
+fn soldiers_and_siege_engines_stay_ashore_even_with_a_dockyard() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (_, sea) = dockyard(&mut runtime, &layout);
     let [x, _, z] = entity(&runtime, layout.citizens[0]).position;
     let catapult = super::spawn_unit_at(&mut runtime, UnitType::Catapult, ME, (x, z));
+    let spearman = super::spawn_unit_at(&mut runtime, UnitType::Infantry, ME, (x, z));
     let citizen = layout.citizens[0];
     step(&mut runtime, 2);
-    move_to(&mut runtime, 0, vec![catapult, citizen], sea);
+    move_to(&mut runtime, 0, vec![catapult, spearman, citizen], sea);
     step(&mut runtime, 600);
-    let [cx, _, cz] = entity(&runtime, catapult).position;
-    assert!(
-        runtime.map().is_land(cx, cz),
-        "stayed ashore at ({cx}, {cz})"
-    );
+    // They cross only aboard a transport.
+    for unit in [catapult, spearman] {
+        let [ux, _, uz] = entity(&runtime, unit).position;
+        assert!(
+            runtime.map().is_land(ux, uz),
+            "stayed ashore at ({ux}, {uz})"
+        );
+    }
     // The citizen it set out with rowed on.
     let [x, _, z] = entity(&runtime, citizen).position;
     assert!(!runtime.map().is_land(x, z), "on the water at ({x}, {z})");
@@ -629,11 +633,11 @@ fn later_research_costs_knowledge() {
 
 // Fighting by the water: only ships fight on it.
 
-/// A dockyard near the start (so player 1's soldiers row), with a point on
+/// A dockyard near the start (so player 1's citizens row), with a point on
 /// the water `out` tiles beyond its waterside and the shore beside it: land
 /// a tile in from the water, three tiles along the coast from the dockyard
 /// so it isn't inside it.
-fn by_the_water(
+pub(super) fn by_the_water(
     runtime: &mut SimRuntime,
     layout: &SkirmishLayout,
     out: i32,
@@ -679,35 +683,31 @@ fn never_strikes(runtime: &mut SimRuntime, id: EntityId, ticks: u32) {
 }
 
 #[test]
-fn soldiers_on_the_water_come_ashore_before_they_strike() {
+fn rowers_come_ashore_before_they_strike() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (water, shore) = by_the_water(&mut runtime, &layout, 2);
-    let archer = super::spawn_unit_at(&mut runtime, UnitType::Archer, ME, water);
+    // A citizen rowing (soldiers cross only aboard a transport).
+    let rower = super::spawn_unit_at(&mut runtime, UnitType::Citizen, ME, water);
     // A scout can't fight back, and it stands still.
     let scout = super::spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, shore);
-    let range = runtime.unit_def(UnitType::Archer).unwrap().attack_range;
-    assert!(
-        distance(water.0, water.1, shore.0, shore.1) < range,
-        "in reach from the water"
-    );
     step(&mut runtime, 2);
     order(
         &mut runtime,
         ME,
         GameCommand::Attack {
-            entities: vec![archer],
+            entities: vec![rower],
             target: scout,
         },
     );
     for _ in 0..400 {
-        if strikes(&runtime, archer) > 0 {
+        if strikes(&runtime, rower) > 0 {
             break;
         }
         step(&mut runtime, 1);
     }
-    assert!(strikes(&runtime, archer) > 0, "it struck in the end");
-    // It loosed that first arrow standing on land, not from the boat.
-    let [x, _, z] = entity(&runtime, archer).position;
+    assert!(strikes(&runtime, rower) > 0, "it struck in the end");
+    // It struck that first blow standing on land, not from the boat.
+    let [x, _, z] = entity(&runtime, rower).position;
     assert!(runtime.map().is_land(x, z), "struck from ({x}, {z})");
 }
 

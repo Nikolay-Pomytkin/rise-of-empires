@@ -15,8 +15,8 @@
 //
 // - cost_step: added to `cost` for every one of the unit the player has
 //   already ordered (counted when ordered, given back when cancelled).
-// - domain: Land (the default) or Sea. Land units cross water in little
-//   boats while their owner has a finished dockyard.
+// - domain: Land (the default) or Sea. Land units cross water aboard a
+//   transport (`carries`), or by themselves with `crosses_water`.
 // - fishing: what a fishing boat catches each minute at a fish site.
 // - explores: it can be sent to explore by itself (the Explore order).
 // - attrition_immune: it loses no health inside other players' borders.
@@ -28,8 +28,11 @@
 //   anything longer is a missile that always hits. A unit with attack 0
 //   never fights. `vs_units` (100 by default) scales its attack against
 //   units it has no `bonus_vs` for.
-// - crosses_water: false keeps it off the little boats land units cross
-//   water in (siege engines).
+// - crosses_water: it rows across water by itself, in a little boat, while
+//   its owner has a finished dockyard (citizens, scouts, caravans). Every
+//   other land unit needs a transport.
+// - carries: how much population of land units it takes aboard (a
+//   transport, a ship that never fights). Those aboard go down with it.
 // - rank: where it stands in a formation (a right-button drag), front to
 //   back: Front (the default: foot soldiers who fight hand to hand), Ranged
 //   (foot soldiers who shoot), Mounted (riders and vehicles), Rear (siege
@@ -58,6 +61,7 @@ UnitDefs(
             attack_cooldown_ticks: 30,
             armor: 0,
             population: 1,
+            crosses_water: true,
         ),
         (
             id: "infantry",
@@ -147,6 +151,7 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
+            crosses_water: true,
         ),
         (
             id: "archer",
@@ -225,7 +230,6 @@ UnitDefs(
             population: 3,
             vs_buildings: 300,
             vs_units: 60,
-            crosses_water: false,
         ),
         (
             id: "trebuchet",
@@ -244,7 +248,6 @@ UnitDefs(
             population: 4,
             vs_buildings: 400,
             vs_units: 25,
-            crosses_water: false,
         ),
         (
             id: "caravan",
@@ -263,9 +266,28 @@ UnitDefs(
             attack_cooldown_ticks: 30,
             armor: 1,
             population: 1,
-            // Rows across water like other land units once its owner has a
-            // dockyard, so cities on other islands trade too.
+            // Rows across water by itself once its owner has a dockyard,
+            // so cities on other islands trade too.
             trades: true,
+            crosses_water: true,
+        ),
+        (
+            id: "transport",
+            name: "Transport",
+            unit_type: Transport,
+            cost: (wood: 150),
+            train_time_ticks: 90,
+            hp: 250,
+            speed: 3.4,
+            sight: 7.0,
+            attack: 0,
+            attack_range: 0.0,
+            attack_cooldown_ticks: 30,
+            armor: 2,
+            population: 1,
+            domain: Sea,
+            // Ten soldiers, or a few with a siege engine.
+            carries: 10,
         ),
         // Later tiers: one each era for the soldiers, scouts, siege engines and warships, the
         // next researched at their building (techs.roe), which promotes every
@@ -398,6 +420,7 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
+            crosses_water: true,
             tier: 2,
         ),
         (
@@ -417,6 +440,7 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
+            crosses_water: true,
             tier: 3,
         ),
         (
@@ -436,6 +460,7 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
+            crosses_water: true,
             tier: 4,
         ),
         (
@@ -569,7 +594,6 @@ UnitDefs(
             population: 3,
             vs_buildings: 300,
             vs_units: 60,
-            crosses_water: false,
             tier: 2,
         ),
         (
@@ -589,7 +613,6 @@ UnitDefs(
             population: 3,
             vs_buildings: 300,
             vs_units: 60,
-            crosses_water: false,
             tier: 3,
         ),
         (
@@ -609,7 +632,6 @@ UnitDefs(
             population: 3,
             vs_buildings: 300,
             vs_units: 60,
-            crosses_water: false,
             tier: 4,
         ),
         (
@@ -629,7 +651,6 @@ UnitDefs(
             population: 4,
             vs_buildings: 400,
             vs_units: 25,
-            crosses_water: false,
             tier: 2,
         ),
         (
@@ -649,7 +670,6 @@ UnitDefs(
             population: 4,
             vs_buildings: 400,
             vs_units: 25,
-            crosses_water: false,
             tier: 3,
         ),
         (
@@ -669,7 +689,6 @@ UnitDefs(
             population: 4,
             vs_buildings: 400,
             vs_units: 25,
-            crosses_water: false,
             tier: 4,
         ),
         (

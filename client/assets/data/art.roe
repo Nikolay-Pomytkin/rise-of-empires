@@ -608,6 +608,17 @@
                 "walk": (frames: 8, fps: 16.0, frame: (180, 140), anchor: (71.88, 33.79)),
             },
         ),
+        "transport": (
+            sheet: "sprites/units/transport_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(2.0000),
+            footprint: 203.6,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (243, 246), anchor: (121.70, 57.44)),
+                "sail": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42)),
+            },
+        ),
     },
     terrain: (
         layers: {
@@ -776,5 +787,6 @@
         "statue_of_liberty": "sprites/portraits/statue_of_liberty_{layer}.png",
         "taj_mahal": "sprites/portraits/taj_mahal_{layer}.png",
         "versailles": "sprites/portraits/versailles_{layer}.png",
+        "transport": "sprites/portraits/transport_{layer}.png",
     },
 )

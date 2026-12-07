@@ -420,6 +420,11 @@ const NODE_MARGIN: f32 = 4.0;
 /// And this far, in tiles, from any other building, so there is always a way
 /// between two of them and nothing gets walled in.
 const BUILDING_GAP: f32 = 1.0;
+/// Transports it keeps for carrying its army over the sea, at most.
+const TRANSPORTS: u32 = 3;
+/// A transport this close to its dockyard, in tiles, is in harbour: its
+/// soldiers board it there.
+const HARBOUR: f32 = 10.0;
 /// A soldier this close to its muster post is left alone.
 const MUSTER_SLACK: f32 = 1.0;
 /// A site nobody is building is given to a different citizen every this
@@ -443,6 +448,12 @@ struct UnitView {
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
     trading: bool,
+    /// The ship it is aboard, or the building it is inside.
+    inside: Option<EntityId>,
+    /// The transport it is on its way aboard.
+    boarding: Option<EntityId>,
+    /// A transport sailing to put those aboard ashore.
+    unloading: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -508,6 +519,11 @@ type AiUnits<'w, 's> = Query<
         Option<&'static Combatant>,
         Option<&'static Fisher>,
         Option<&'static Trader>,
+        (
+            Option<&'static Inside>,
+            Option<&'static Boarding>,
+            Has<Unloading>,
+        ),
     ),
 >;
 
@@ -608,7 +624,19 @@ pub fn ai_system(
 
 fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> WorldView {
     let mut view = WorldView::default();
-    for (sim, owner, pos, unit, task, target, fighter, fisher, trader) in units.iter() {
+    for (
+        sim,
+        owner,
+        pos,
+        unit,
+        task,
+        target,
+        fighter,
+        fisher,
+        trader,
+        (inside, boarding, unloading),
+    ) in units.iter()
+    {
         view.units.push(UnitView {
             id: sim.id,
             owner: owner.player_id,
@@ -620,6 +648,9 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             engaged: fighter.is_some_and(|f| f.engaged()),
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
+            inside: inside.map(|inside| inside.0),
+            boarding: boarding.map(|boarding| boarding.0),
+            unloading,
         });
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
@@ -1213,17 +1244,32 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Its soldiers on land, in id order.
+    /// Its soldiers on land that can take orders, in id order: not aboard
+    /// a ship or inside a building, nor on their way aboard.
     fn army(&self) -> Vec<&'a UnitView> {
-        self.view
-            .units
-            .iter()
-            .filter(|unit| {
-                unit.owner == self.player
-                    && unit.unit_type.is_military()
-                    && unit.unit_type != UnitType::Warship
-            })
+        self.soldiers()
+            .filter(|unit| unit.inside.is_none() && unit.boarding.is_none())
             .collect()
+    }
+
+    /// Its soldiers that fight on land, wherever they are: ashore, aboard
+    /// a transport or on their way aboard one.
+    fn soldiers(&self) -> impl Iterator<Item = &'a UnitView> + '_ {
+        let player = self.player;
+        self.view.units.iter().filter(move |unit| {
+            unit.owner == player
+                && unit.unit_type.is_military()
+                && unit.unit_type != UnitType::Warship
+        })
+    }
+
+    /// The population of `unit`'s kind.
+    fn population_of(&self, unit: UnitType) -> u32 {
+        self.rules
+            .data
+            .unit_defs
+            .for_type(unit)
+            .map_or(1, |def| def.population)
     }
 
     /// Soldiers on land, alive or in a queue.
@@ -1291,9 +1337,8 @@ impl<'a> Turn<'a> {
         if self.now < self.profile.first_attack {
             return false;
         }
-        let army = self.army();
         let wave = self.profile.soldiers.max(2) as usize;
-        if army.len() < wave {
+        if self.soldiers().count() < wave {
             return false;
         }
         let Some(home) = self.towns().next() else {
@@ -1313,7 +1358,12 @@ impl<'a> Turn<'a> {
         let Some(target) = target else {
             return false;
         };
-        let free: Vec<EntityId> = army
+        if self.across_water(home, target) {
+            self.invade(home, target);
+            return true;
+        }
+        let free: Vec<EntityId> = self
+            .army()
             .iter()
             .filter(|u| !u.engaged && !u.moving)
             .map(|u| u.id)
@@ -1326,6 +1376,141 @@ impl<'a> Turn<'a> {
             });
         }
         true
+    }
+
+    /// Carry the army over the sea to `target`, a rival city across the
+    /// water from `home`, a shipload at a time: soldiers waiting at home
+    /// board a transport lying in its harbour, a transport full (or with
+    /// nobody left to take) sails over and puts them ashore by the city,
+    /// and an empty one comes back for more. Those put ashore march on the
+    /// city. Until it has transports (`train_transports`), they wait.
+    fn invade(&mut self, home: &BuildingView, target: &BuildingView) {
+        let Some(regions) = self.rules.regions else {
+            return;
+        };
+        let (here, there) = (regions.at(home.x, home.z), regions.at(target.x, target.z));
+        let army = self.army();
+        let landed: Vec<EntityId> = army
+            .iter()
+            .filter(|u| regions.at(u.x, u.z) == there && !u.engaged && !u.moving)
+            .map(|u| u.id)
+            .collect();
+        if !landed.is_empty() {
+            self.commands.push(GameCommand::AttackMove {
+                entities: landed,
+                target_x: target.x,
+                target_z: target.z,
+            });
+        }
+        let Some(harbour) = self
+            .own_buildings()
+            .find(|b| b.building_type == BuildingType::Dockyard && !b.under_construction)
+            .map(|b| (b.x, b.z))
+        else {
+            return;
+        };
+        let carries = self
+            .rules
+            .data
+            .unit_defs
+            .for_type(UnitType::Transport)
+            .map_or(0, |def| def.carries);
+        let mut waiting = army
+            .into_iter()
+            .filter(|u| regions.at(u.x, u.z) == here && !u.engaged)
+            .peekable();
+        let ships: Vec<&UnitView> = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner == self.player && u.unit_type == UnitType::Transport)
+            .collect();
+        for ship in ships {
+            if ship.unloading || ship.moving {
+                continue;
+            }
+            let carried = |on: fn(&UnitView) -> Option<EntityId>| -> u32 {
+                self.soldiers()
+                    .filter(|u| on(u) == Some(ship.id))
+                    .map(|u| self.population_of(u.unit_type))
+                    .sum()
+            };
+            let (aboard, coming) = (carried(|u| u.inside), carried(|u| u.boarding));
+            let unload = GameCommand::Unload {
+                ship: ship.id,
+                target_x: target.x,
+                target_z: target.z,
+            };
+            if shared::distance(ship.x, ship.z, harbour.0, harbour.1) > HARBOUR {
+                // Away from home: over to the city with whoever is aboard,
+                // or back for more.
+                if aboard > 0 {
+                    self.commands.push(unload);
+                } else if let Some(water) = self.rules.map.nearest_for(
+                    shared::Domain::Sea,
+                    harbour.0,
+                    harbour.1,
+                    HARBOUR as i32,
+                ) {
+                    self.commands.push(GameCommand::Move {
+                        entities: vec![ship.id],
+                        target_x: water.0,
+                        target_z: water.1,
+                        facing: None,
+                    });
+                }
+                continue;
+            }
+            let mut room = carries.saturating_sub(aboard + coming);
+            let mut picked = Vec::new();
+            while let Some(soldier) = waiting.peek() {
+                let takes = self.population_of(soldier.unit_type);
+                if takes > room {
+                    break;
+                }
+                room -= takes;
+                picked.push(soldier.id);
+                waiting.next();
+            }
+            if !picked.is_empty() {
+                self.commands.push(GameCommand::Board {
+                    entities: picked,
+                    ship: ship.id,
+                });
+            } else if coming == 0 && aboard > 0 {
+                self.commands.push(unload);
+            }
+        }
+    }
+
+    /// Whether every rival city is across the water from its home, so its
+    /// army can only go to war aboard transports.
+    fn rivals_overseas(&self) -> bool {
+        let Some(home) = self.towns().next() else {
+            return false;
+        };
+        let mut cities = self.enemy_cities().peekable();
+        cities.peek().is_some() && cities.all(|city| self.across_water(home, city))
+    }
+
+    /// With every rival over the sea and a finished dockyard, transports
+    /// enough to carry its army: one for each shipload, up to
+    /// [`TRANSPORTS`].
+    fn train_transports(&mut self) -> bool {
+        if !self.rivals_overseas() || !self.has_a_finished(BuildingType::Dockyard) {
+            return false;
+        }
+        let carries = self
+            .rules
+            .data
+            .unit_defs
+            .for_type(UnitType::Transport)
+            .map_or(0, |def| def.carries);
+        if carries == 0 {
+            return false;
+        }
+        let wanted = self.profile.soldiers.div_ceil(carries).clamp(1, TRANSPORTS);
+        self.train(UnitType::Transport, wanted)
     }
 
     /// Finished town centers of its rivals.
@@ -1356,14 +1541,10 @@ impl<'a> Turn<'a> {
     /// rival city is across the water and it has none, finished or going
     /// up.
     fn needs_a_dockyard(&self) -> bool {
-        let Some(home) = self.towns().next() else {
-            return false;
-        };
         let has_one = self
             .own_buildings()
             .any(|b| b.building_type == BuildingType::Dockyard);
-        let mut cities = self.enemy_cities().peekable();
-        !has_one && cities.peek().is_some() && cities.all(|city| self.across_water(home, city))
+        !has_one && self.rivals_overseas()
     }
 
     /// Train one more soldier of whichever kind its army is shortest of,
@@ -1668,6 +1849,10 @@ impl<'a> Turn<'a> {
         // With its army ready, no city to found, and every rival over the
         // sea, a dockyard, so the army can sail.
         if self.needs_a_dockyard() && self.construct(BuildingType::Dockyard) {
+            return true;
+        }
+        // And transports to carry it over.
+        if self.train_transports() {
             return true;
         }
         if self.profile.improves
@@ -3289,6 +3474,9 @@ mod tests {
                 engaged: false,
                 fishing: false,
                 trading: false,
+                inside: None,
+                boarding: None,
+                unloading: false,
             });
             self.state.population += 1;
             id
