@@ -45,6 +45,9 @@ pub struct InputState {
     /// An order armed by its key (or the command card), which the next
     /// left click on the map gives the selected soldiers.
     pub armed: Option<Armed>,
+    /// The left press under way gave the armed order: letting it go
+    /// selects nothing, so the soldiers it went to stay selected.
+    pub order_press: bool,
     /// How long A has been held, in seconds: held to pan the camera, it
     /// doesn't arm an attack-move.
     pub a_held: f32,
@@ -247,6 +250,11 @@ pub fn handle_pointer(
     if fighters.is_empty() {
         input_state.armed = None;
     }
+    // A press that gave an armed order is over once the button is up,
+    // wherever it was let go.
+    if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
+        input_state.order_press = false;
+    }
 
     if keyboard_blocked {
         // The UI owns the keys.
@@ -350,6 +358,7 @@ pub fn handle_pointer(
                 session.enqueue(armed.order(fighters.clone(), grid));
                 move_markers.0.push(grid);
             }
+            input_state.order_press = true;
             return;
         }
     }
@@ -394,7 +403,10 @@ pub fn handle_pointer(
         }
     }
 
-    if mouse.just_released(MouseButton::Left) {
+    if mouse.just_released(MouseButton::Left) && input_state.order_press {
+        // The click that said where an armed order goes selects nothing.
+        input_state.order_press = false;
+    } else if mouse.just_released(MouseButton::Left) {
         let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
         let snapshot = session.current.clone();
         if input_state.dragging {

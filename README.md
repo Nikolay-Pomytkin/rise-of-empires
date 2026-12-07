@@ -234,8 +234,8 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **Idle units**: the round buttons under the minimap's left and right corners find your idle citizens and your idle military (soldiers, scouts and galleys standing still; a scout exploring isn't idle). Click one to select the idle unit nearest the middle of the screen, double-click it to select them all; each shows how many there are.
 - **Right click**: move; on a rival's unit or building, attack it (a finished wonder can't be attacked, so a right click on one is a move); on one of your buildings, build it, work in it, or (if it is damaged) repair it; with fishing boats, on a fish site, fish there. Units find their way around buildings and water (they walk straight across farms). A group spreads into a formation around the spot, and units never stand on top of each other: idle units step aside for anyone walking through. A red ring marks the spot you clicked, and four red arrows swoop down onto its edge.
 - **S**: stop
-- **A**, then left click (soldiers or galleys selected): attack-move. They go there, fighting whatever they meet on the way. Right click or Esc puts it away
-- **P**, then left click (soldiers or galleys selected): patrol. They walk back and forth between where they stand and there. Right click or Esc puts it away
+- **A**, then left click (soldiers or galleys selected): attack-move. They go there, fighting whatever they meet on the way, and stay selected. Right click or Esc puts it away
+- **P**, then left click (soldiers or galleys selected): patrol. They walk back and forth between where they stand and there, and stay selected. Right click or Esc puts it away
 - **Stance tiles** (soldiers or galleys selected, on their card beside the orders): Aggressive, Defensive, Hold ground. The one they all have is lit
 - **E** (scouts selected): explore. Press it again, or give any other order, to call them off
 - **Esc**: pause; while placing a building, cancel it; on a page of the build menu, back to the building types

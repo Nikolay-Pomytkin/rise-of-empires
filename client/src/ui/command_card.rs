@@ -183,8 +183,11 @@ const ATTACK_MOVE_KEY: &str = "A";
 const PATROL_KEY: &str = "P";
 const STOP_KEY: &str = "S";
 
-/// Space between the army card's orders and its stances.
-const GROUP_GAP: f32 = 12.0;
+/// The army card's two rows of tiles (orders, stances): the room their
+/// names take before them, a tile's height, and the gap between the rows.
+const ARMY_LABEL: f32 = 66.0;
+const ARMY_TILE_HEIGHT: f32 = 56.0;
+const ARMY_ROW_GAP: f32 = 4.0;
 
 /// The army card's orders, in the order of their tiles: the two that wait
 /// for a click on the map, then stop.
@@ -980,24 +983,18 @@ pub fn ui_command_card(
                 armed,
                 stance,
             } => {
-                // One row: what to do on the left, how far to chase on the
-                // right.
-                let side = ((width - GROUP_GAP) / 6.0).min(ICON_MAX);
+                // Two rows of wide tiles, each with its name before it:
+                // what to do, and how far to chase.
+                let size = vec2(
+                    ((width - ARMY_LABEL) / 3.0).floor(),
+                    ARMY_TILE_HEIGHT.min(ICON_MAX),
+                );
                 let orders = order_tiles(*armed);
                 let stances = Stance::ALL.map(|each| stance_tile(each, *stance == Some(each)));
                 let mut picked = (None, None);
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.vertical(|ui| {
-                        heading(ui, "Orders", side * 3.0);
-                        picked.0 = tile_row(ui, &orders, side);
-                    });
-                    ui.add_space(GROUP_GAP);
-                    ui.vertical(|ui| {
-                        heading(ui, "Stance", side * 3.0);
-                        picked.1 = tile_row(ui, &stances, side);
-                    });
-                });
+                picked.0 = labelled_row(ui, "Orders", &orders, size);
+                ui.add_space(ARMY_ROW_GAP);
+                picked.1 = labelled_row(ui, "Stance", &stances, size);
                 let toggled =
                     |order: Armed, armed: Option<Armed>| (armed != Some(order)).then_some(order);
                 match picked.0 {
@@ -2260,33 +2257,57 @@ fn icon_grid_clicks<'a>(
     let tiles: Vec<&Tile> = tiles.collect();
     let side = icon_side(ui, tiles.len(), width);
     let columns = ((width / side).floor() as usize).max(1);
-    cells(ui, &tiles, side, columns)
+    cells(ui, &tiles, vec2(side, side), columns)
 }
 
-/// One row of square cells of `side`. Returns the index of the one clicked.
-fn tile_row(ui: &mut egui::Ui, tiles: &[Tile], side: f32) -> Option<usize> {
-    let tiles: Vec<&Tile> = tiles.iter().collect();
-    match cells(ui, &tiles, side, tiles.len().max(1)) {
-        Some(TileClick::Primary(index)) => Some(index),
-        _ => None,
-    }
+/// One row of text cells of `size`, with `label` before it, in the middle
+/// of the row's height. Returns the index of the cell clicked. Each row has
+/// its own ids, by its label: two rows' cells would otherwise share them,
+/// and a pointer on one row would count for the other.
+fn labelled_row(ui: &mut egui::Ui, label: &str, tiles: &[Tile], size: egui::Vec2) -> Option<usize> {
+    let mut picked = None;
+    ui.push_id(label, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let galley = theme::display_galley(ui, label, 13.0, 1.2, palette::GOLD);
+            let (rect, _) = ui.allocate_exact_size(vec2(ARMY_LABEL, size.y), egui::Sense::hover());
+            ui.painter().galley(
+                rect.left_center() - vec2(0.0, galley.size().y / 2.0),
+                galley,
+                palette::GOLD,
+            );
+            let tiles: Vec<&Tile> = tiles.iter().collect();
+            if let Some(TileClick::Primary(index)) = cells(ui, &tiles, size, tiles.len().max(1)) {
+                picked = Some(index);
+            }
+        });
+    });
+    picked
 }
 
-/// Square cells of `side`, `columns` to a row, with no gaps. Reports a
-/// click on one.
-fn cells(ui: &mut egui::Ui, tiles: &[&Tile], side: f32, columns: usize) -> Option<TileClick> {
+/// Cells of `size`, `columns` to a row, with no gaps. Reports a click on
+/// one.
+fn cells(
+    ui: &mut egui::Ui,
+    tiles: &[&Tile],
+    size: egui::Vec2,
+    columns: usize,
+) -> Option<TileClick> {
     let origin = ui.cursor().min;
     let rows = tiles.len().div_ceil(columns);
     ui.allocate_exact_size(
-        vec2(columns.min(tiles.len()) as f32 * side, rows as f32 * side),
+        vec2(
+            columns.min(tiles.len()) as f32 * size.x,
+            rows as f32 * size.y,
+        ),
         egui::Sense::hover(),
     );
     let mut clicked = None;
     for (index, tile) in tiles.iter().enumerate() {
         let (row, col) = (index / columns, index % columns);
         let rect = egui::Rect::from_min_size(
-            origin + vec2(col as f32 * side, row as f32 * side),
-            vec2(side, side),
+            origin + vec2(col as f32 * size.x, row as f32 * size.y),
+            size,
         );
         let response = ui.interact(rect, ui.id().with(("cell", index)), egui::Sense::click());
         paint_cell(ui, rect, tile, response.hovered());
@@ -2911,6 +2932,56 @@ mod tests {
             assert_eq!(tile.title, stance.label());
             assert!(tile.enabled && !tile.subtitle.is_empty() && !tile.tooltip.is_empty());
         }
+    }
+
+    #[test]
+    fn a_click_on_a_stance_tile_counts_for_its_own_row_only() {
+        // The army card's two rows, with the pointer pressed and let go on
+        // the second row's first tile.
+        let size = vec2(100.0, 56.0);
+        let on_stance = egui::pos2(ARMY_LABEL + 50.0, size.y + ARMY_ROW_GAP + 28.0);
+        let orders = order_tiles(None);
+        let stances = Stance::ALL.map(|each| stance_tile(each, false));
+        let ctx = egui::Context::default();
+        let mut picked = (None, None);
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::Area::new(egui::Id::new("card"))
+                    .fixed_pos(egui::pos2(0.0, 0.0))
+                    .show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        if let Some(index) = labelled_row(ui, "Orders", &orders, size) {
+                            picked.0 = Some(index);
+                        }
+                        ui.add_space(ARMY_ROW_GAP);
+                        if let Some(index) = labelled_row(ui, "Stance", &stances, size) {
+                            picked.1 = Some(index);
+                        }
+                    });
+            });
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: on_stance,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(on_stance)]);
+        frame(vec![egui::Event::PointerMoved(on_stance)]);
+        frame(vec![button(true)]);
+        // The interface has the press: it doesn't fall through to the map.
+        assert!(ctx.wants_pointer_input());
+        frame(vec![button(false)]);
+        frame(Vec::new());
+        assert_eq!(picked, (None, Some(0)));
     }
 
     #[test]
