@@ -2443,6 +2443,55 @@ mod tests {
     }
 
     #[test]
+    fn walls_and_camps_take_their_owners_era() {
+        // A wall's pieces and a merchant's camp look the same in every
+        // culture, but each later era has a look of its own: it loads with
+        // its era, never at startup, and every culture draws it.
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let names: HashSet<String> = manifest.sprites.keys().cloned().collect();
+        let keys = era_keys();
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        let pieces = [
+            gate_art(true),
+            gate_art(false),
+            wall_span_art(true),
+            wall_span_art(false),
+            building_art(BuildingType::Wall),
+            "merchant_camp",
+        ];
+        for piece in pieces {
+            assert_eq!(catalog.groups.get(piece), Some(&Group::Always), "{piece}");
+        }
+        for key in ["industrial", "modern"] {
+            let era = keys
+                .iter()
+                .position(|k| k.as_deref() == Some(key))
+                .map(|index| index as u8 + 1)
+                .expect("an era with this key");
+            let pairs: Vec<(Culture, u8)> = Culture::ALL.map(|culture| (culture, era)).to_vec();
+            let wanted = wanted_looks(
+                &catalog.bases,
+                &pairs,
+                &keys,
+                &catalog.own_era_looks,
+                |name| catalog.looks.contains_key(name),
+            );
+            for piece in pieces {
+                let look = format!("{piece}_{key}");
+                assert!(names.contains(&look), "{look} missing from the manifest");
+                assert_eq!(catalog.groups.get(&look), Some(&Group::Shared), "{look}");
+                assert_eq!(wanted.get(&look).map(Vec::len), Some(Culture::ALL.len()));
+                for culture in Culture::ALL {
+                    let best = looks(piece, culture, Some(key), &catalog.own_era_looks)
+                        .into_iter()
+                        .find(|name| names.contains(name));
+                    assert_eq!(best, Some(look.clone()), "{piece} in {culture:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn little_art_loads_before_a_match() {
         // What every screen holds: the sprites and portraits that load at
         // startup, decoded at 4 bytes a texel. Units, terrain and each
