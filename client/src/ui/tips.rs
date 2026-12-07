@@ -66,6 +66,12 @@ pub const TIPS: &[Tip] = &[
                lot sold cheaper, so sell what others want and buy what they don't.",
     },
     Tip {
+        title: "Rare resources",
+        text: "Horses, salt, copper and more lie in sites over the map. Train merchants at a \
+               market and right-click a site with them: while one is camped there, its \
+               bonus is yours. A site's rare shows once your age reveals it.",
+    },
+    Tip {
         title: "Roads",
         text: "Roads lay themselves around your buildings and on to your town centers, and \
                units walk faster on them. A caravan's first trip between two cities lays a \
@@ -112,6 +118,12 @@ pub const TIPS: &[Tip] = &[
         text: "Town centers are captured, never destroyed: bring one to nothing and it is \
                yours, with every building in its city. In a Capital match, lose your capital and \
                you have only until it assimilates to take it back.",
+    },
+    Tip {
+        title: "Walls",
+        text: "From the Classical Age you can wall your border: pick Wall in the military \
+               buildings, click your border where it starts and where it ends. Gates go in by \
+               themselves at roads and along it, open to you and shut to everyone else.",
     },
     Tip {
         title: "Castles",

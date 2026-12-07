@@ -24,6 +24,8 @@ pub struct GameData {
     pub building_defs: BuildingDefs,
     /// The empires and their leaders, with the bonuses they give.
     pub empires: EmpireData,
+    /// The rare resources, with what holding each gives.
+    pub rares: crate::data::RareDefs,
 }
 
 impl Default for GameData {
@@ -97,11 +99,16 @@ impl GameData {
                 ));
             }
         }
+        let rares = crate::data::RareDefs::embedded().map_err(|err| format!("rares: {err}"))?;
+        rares
+            .validate(&tech_tree)
+            .map_err(|err| format!("rares: {err}"))?;
         Ok(Self {
             tech_tree,
             unit_defs,
             building_defs,
             empires: crate::data::load_empire_data(),
+            rares,
         })
     }
 
@@ -315,12 +322,13 @@ impl PlayerModifiers {
         player_id: PlayerId,
         researched_techs: &[String],
         current_age: &str,
+        rares: &[shared::Rare],
         ruler: Option<&Ruler>,
         data: &GameData,
     ) {
         let wonders = self.wonders(player_id).to_vec();
         *self.get_mut(player_id) =
-            Modifiers::compute(researched_techs, current_age, &wonders, ruler, data);
+            Modifiers::compute(researched_techs, current_age, &wonders, rares, ruler, data);
     }
 
     /// The wonders `player_id` holds, finished and settled.
@@ -436,6 +444,7 @@ impl Modifiers {
         researched: &[String],
         current_age: &str,
         wonders: &[BuildingType],
+        rares: &[shared::Rare],
         ruler: Option<&Ruler>,
         data: &GameData,
     ) -> Self {
@@ -449,6 +458,15 @@ impl Modifiers {
             .iter()
             .filter_map(|&wonder| data.building_defs.for_type(wonder))
         {
+            for effect in &def.effects {
+                mods.apply_effect(effect);
+            }
+        }
+        // A rare counts once, however many of its sites are worked.
+        let mut held = rares.to_vec();
+        held.sort_unstable();
+        held.dedup();
+        for def in held.iter().filter_map(|&rare| data.rares.get(rare)) {
             for effect in &def.effects {
                 mods.apply_effect(effect);
             }
@@ -474,6 +492,7 @@ impl Modifiers {
             &player.researched_techs,
             &player.current_age.0,
             &wonders,
+            &player.rares,
             player.ruler.as_ref(),
             data,
         )
@@ -800,7 +819,7 @@ mod tests {
             .storage;
         for age in tree.ages.iter().skip(1) {
             let before = tree.age_before(age).unwrap();
-            let mods = Modifiers::compute(&[], &before.id, &[], None, &data);
+            let mods = Modifiers::compute(&[], &before.id, &[], &[], None, &data);
             let mut room = town;
             room.add(&ResourceBundle::splat(mods.storage_bonus));
             for resource in ResourceType::ALL {
@@ -841,7 +860,7 @@ mod tests {
                 .as_deref()
                 .expect("a wonder waits for an age");
             // The ages' storage, but no research and no other wonder.
-            let mods = Modifiers::compute(&[], age, &[], None, &data);
+            let mods = Modifiers::compute(&[], age, &[], &[], None, &data);
             let mut room = city;
             room.add(&ResourceBundle::splat(mods.storage_bonus));
             for resource in ResourceType::ALL {
@@ -963,8 +982,8 @@ mod tests {
     #[test]
     fn an_ages_effects_count_from_that_age_on() {
         let data = GameData::embedded();
-        let first = Modifiers::compute(&[], "ancient_age", &[], None, &data);
-        let third = Modifiers::compute(&[], "medieval_age", &[], None, &data);
+        let first = Modifiers::compute(&[], "ancient_age", &[], &[], None, &data);
+        let third = Modifiers::compute(&[], "medieval_age", &[], &[], None, &data);
         assert_eq!(first.storage_bonus, 0);
         let expected: u32 = data
             .tech_tree

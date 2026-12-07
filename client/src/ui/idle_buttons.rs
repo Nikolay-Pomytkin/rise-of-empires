@@ -267,6 +267,7 @@ mod tests {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }
     }
 

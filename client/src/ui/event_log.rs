@@ -60,6 +60,8 @@ pub struct Seen {
     age: String,
     /// What they had in store.
     stock: ResourceBundle,
+    /// The rare resources they held.
+    rares: Vec<shared::Rare>,
     /// Units and buildings someone else holds: one that passes between
     /// players (a captured city) was taken, not built, trained or
     /// destroyed.
@@ -81,6 +83,8 @@ impl Seen {
                 EntityType::Unit(_) => {
                     seen.units.insert(entity.id, entity.entity_type);
                 }
+                // A wall goes up a piece at a time: no line for each.
+                EntityType::Building(building) if building.is_wall() => {}
                 EntityType::Building(building) => {
                     seen.buildings
                         .insert(entity.id, (building, entity.construction.is_none()));
@@ -92,6 +96,7 @@ impl Seen {
             seen.techs = me.researched_techs.clone();
             seen.age = me.current_age.0.clone();
             seen.stock = me.resources;
+            seen.rares = me.rares.clone();
         }
         seen
     }
@@ -107,6 +112,7 @@ pub struct Names<'a> {
     pub tech: &'a dyn Fn(&str) -> String,
     pub age: &'a dyn Fn(&str) -> String,
     pub city: &'a dyn Fn(EntityId) -> Option<String>,
+    pub rare: &'a dyn Fn(shared::Rare) -> String,
 }
 
 /// What happened between `before` and `now`, in the order it is logged.
@@ -191,6 +197,18 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
             Happening::Research,
         ));
     }
+    for &rare in now.rares.iter().filter(|r| !before.rares.contains(r)) {
+        out.push((
+            format!("{} held: a merchant camps by it", (names.rare)(rare)),
+            Happening::Gain,
+        ));
+    }
+    for &rare in before.rares.iter().filter(|r| !now.rares.contains(r)) {
+        out.push((
+            format!("{} no longer held", (names.rare)(rare)),
+            Happening::Loss,
+        ));
+    }
     if now.age != before.age && !now.age.is_empty() {
         out.push((
             format!("{} reached", (names.age)(&now.age)),
@@ -267,6 +285,10 @@ pub fn track_events(
             .map_or_else(|| id.to_owned(), |age| age.name.clone())
     };
     let city = |id: EntityId| cities.of(id).map(str::to_owned);
+    let rare = |rare: shared::Rare| {
+        info.rare_def(rare)
+            .map_or_else(|| format!("{rare:?}"), |def| def.name.clone())
+    };
     let names = Names {
         unit: &unit,
         building: &building,
@@ -274,6 +296,7 @@ pub fn track_events(
         tech: &tech,
         age: &age,
         city: &city,
+        rare: &rare,
     };
     let at = log.clock;
     for (text, kind) in happenings(&before, &now, &names) {
@@ -360,6 +383,7 @@ mod tests {
             tech: &|id| format!("tech {id}"),
             age: &|id| format!("age {id}"),
             city: &|id| (id == EntityId::new(1)).then(|| "Moscow".to_owned()),
+            rare: &|rare| format!("{rare:?}"),
         }
     }
 
@@ -376,8 +400,42 @@ mod tests {
             techs: Vec::new(),
             age: "dark".to_owned(),
             stock: ResourceBundle::default(),
+            rares: Vec::new(),
             others: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_rare_held_and_lost_is_logged_and_a_wall_piece_is_not() {
+        let names = names_for_tests();
+        let mut before = seen(&[], &[]);
+        let mut now = seen(&[], &[]);
+        now.rares = vec![shared::Rare::Salt];
+        assert_eq!(
+            happenings(&before, &now, &names),
+            vec![(
+                "Salt held: a merchant camps by it".to_owned(),
+                Happening::Gain
+            )]
+        );
+        before.rares = vec![shared::Rare::Salt];
+        now.rares.clear();
+        assert_eq!(
+            happenings(&before, &now, &names),
+            vec![("Salt no longer held".to_owned(), Happening::Loss)]
+        );
+        // Pieces of wall, finished or gone, make no lines.
+        let mut snapshot = WorldSnapshot::new(1);
+        let mut piece = shared::MapNode {
+            id: EntityId::new(7),
+            resource: ResourceType::Wood,
+            position: [0.0; 3],
+        }
+        .entity();
+        piece.entity_type = EntityType::Building(BuildingType::Wall);
+        piece.owner = Some(PlayerId::PLAYER_1);
+        snapshot.entities.push(piece);
+        assert!(Seen::of(&snapshot, PlayerId::PLAYER_1).buildings.is_empty());
     }
 
     #[test]

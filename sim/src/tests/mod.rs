@@ -12,6 +12,7 @@ mod idle;
 mod market;
 mod naval;
 mod oil;
+mod rares;
 mod roads;
 mod runtime_flow;
 mod scout;
@@ -20,6 +21,7 @@ mod temple;
 mod tiers;
 mod trade;
 mod transport;
+mod walls;
 mod wonders;
 
 use crate::*;

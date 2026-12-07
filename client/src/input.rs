@@ -178,6 +178,11 @@ pub struct BuildingPlacementState {
     /// For a building that claims resource nodes (a lumber camp's trees):
     /// the ones it would claim under the cursor, highlighted on the map.
     pub claims: Vec<shared::EntityId>,
+    /// Placing a wall: the border tile clicked first, where it starts. The
+    /// second click is where it ends (`GameCommand::BuildWall`).
+    pub wall_from: Option<(i32, i32)>,
+    /// Placing a wall: how many pieces it would be, and its gates.
+    pub wall_note: Option<String>,
 }
 
 const DRAG_THRESHOLD: f32 = 6.0;
@@ -364,6 +369,37 @@ pub fn handle_pointer(
     }
 
     if mouse.just_pressed(MouseButton::Left) {
+        // A wall: the first click is where it starts on the border, the
+        // second where it ends.
+        if placement.placing == Some(BuildingType::Wall) {
+            // Like an armed order's, these clicks select nothing when let go:
+            // the builders stay selected between the two.
+            input_state.order_press = true;
+            if let Some(grid) = input_state.mouse_grid {
+                let me = selection.active_player;
+                let snapped = session.info.as_ref().and_then(|info| {
+                    shared::walls::snap_to_border(info.map(), info.territory(), me, grid.x, grid.y)
+                });
+                match (placement.wall_from, snapped) {
+                    (None, Some(start)) => placement.wall_from = Some(start),
+                    (Some(start), Some(end)) => {
+                        let preview =
+                            crate::render::walls::wall_preview(&session, me, Some(start), grid);
+                        if preview.problem.is_none() && !preview.plan.is_empty() {
+                            session.enqueue(GameCommand::BuildWall {
+                                builders: selection.selected.clone(),
+                                from: [start.0, start.1],
+                                to: [end.0, end.1],
+                            });
+                            placement.placing = None;
+                            placement.wall_from = None;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         if let Some(building) = placement.placing {
             if let Some(grid) = input_state.mouse_grid {
                 // Same rules the sim enforces; a refused site keeps placement
@@ -520,6 +556,40 @@ pub fn handle_pointer(
                 });
             if let (Some(node), false) = (fish, boats.is_empty()) {
                 session.enqueue(GameCommand::Fish { boats, node });
+                if let (Some(grid), false) = (input_state.mouse_grid, others.is_empty()) {
+                    session.enqueue(GameCommand::Move {
+                        entities: others,
+                        target_x: grid.x,
+                        target_z: grid.y,
+                        facing: None,
+                    });
+                }
+                return;
+            }
+            // Right click a rare site with merchants: they camp there, once
+            // the player's age shows what it is (anyone else selected goes
+            // there).
+            let merchants: Vec<EntityId> = selection
+                .selected
+                .iter()
+                .copied()
+                .filter(|id| is_merchant(snapshot.as_ref(), *id))
+                .collect();
+            let site = input_state.mouse_grid.and_then(|grid| {
+                let info = session.info.as_ref()?;
+                let site = crate::rare_sites::site_at(info, grid)?;
+                let player = snapshot.as_ref()?.players.iter().find(|p| p.id == me)?;
+                info.rare_revealed(&player.current_age.0, site.rare)
+                    .then_some(site.id)
+            });
+            if let (Some(site), false) = (site, merchants.is_empty()) {
+                let others: Vec<EntityId> = selection
+                    .selected
+                    .iter()
+                    .copied()
+                    .filter(|id| !merchants.contains(id))
+                    .collect();
+                session.enqueue(GameCommand::Exploit { merchants, site });
                 if let (Some(grid), false) = (input_state.mouse_grid, others.is_empty()) {
                     session.enqueue(GameCommand::Move {
                         entities: others,
@@ -715,6 +785,15 @@ fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Arm
                 colour,
             );
         });
+}
+
+/// Whether `id` is a merchant in `snapshot`.
+fn is_merchant(snapshot: Option<&shared::WorldSnapshot>, id: EntityId) -> bool {
+    snapshot.is_some_and(|s| {
+        s.entities
+            .iter()
+            .any(|e| e.id == id && e.entity_type == EntityType::Unit(shared::UnitType::Merchant))
+    })
 }
 
 fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
@@ -1085,6 +1164,7 @@ mod tests {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }
     }
 

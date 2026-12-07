@@ -20,7 +20,8 @@ const GHOST_OK: Color = Color::srgba(0.75, 1.0, 0.75, 0.6);
 const GHOST_BLOCKED: Color = Color::srgba(1.0, 0.4, 0.35, 0.6);
 
 /// Everything on the map a new building must keep clear of, or (forests,
-/// deposits, mines) may need nearby, from the latest snapshot.
+/// deposits, mines) may need nearby, from the latest snapshot: as the sim
+/// counts them (`occupants_now` in `command_processor.rs`).
 pub fn occupants(session: &SimSession) -> Vec<Occupant> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
@@ -48,7 +49,16 @@ pub fn occupants(session: &SimSession) -> Vec<Occupant> {
         owner: None,
         claimed: claimed.contains(&node.id),
     });
-    buildings.chain(nodes).collect()
+    // Rare resource sites: nothing is built on one.
+    let rares = info.rares().iter().map(|site| Occupant {
+        x: site.position[0],
+        z: site.position[2],
+        size: shared::SITE_SIZE,
+        kind: OccupantKind::Rare,
+        owner: None,
+        claimed: false,
+    });
+    buildings.chain(nodes).chain(rares).collect()
 }
 
 /// Every resource node a workplace has claimed (lumber camps' trees).
@@ -226,6 +236,14 @@ pub fn update_placement_ghost(
         &mut bevy::sprite::Anchor,
     )>,
 ) {
+    // A wall is laid by two clicks along the border, and drawn as it would
+    // go by `walls::update_wall_ghost`.
+    if placement.placing.is_some_and(|building| building.is_wall()) {
+        if let Ok((entity, ..)) = ghost.single() {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
     let step = input_state
         .mouse_grid
         .map(|grid| placement_step(&session, placement.placing, grid));

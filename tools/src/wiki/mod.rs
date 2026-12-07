@@ -214,8 +214,9 @@ impl Page {
 }
 
 /// The wiki's sections, in the side bar and on the main page.
-pub(crate) const SECTIONS: [(&str, &str); 10] = [
+pub(crate) const SECTIONS: [(&str, &str); 11] = [
     ("economy.html", "Economy"),
+    ("rares.html", "Rare resources"),
     ("combat.html", "Combat"),
     ("victory.html", "Victory"),
     ("maps.html", "Maps"),
@@ -352,6 +353,7 @@ pub(crate) fn unit_page(unit: UnitType) -> &'static str {
         UnitType::Trebuchet => "trebuchet.html",
         UnitType::Caravan => "caravan.html",
         UnitType::Transport => "transport.html",
+        UnitType::Merchant => "merchant.html",
     }
 }
 
@@ -393,6 +395,8 @@ pub(crate) fn building_page(building: BuildingType) -> &'static str {
         BuildingType::Market => "market.html",
         BuildingType::Temple => "temple.html",
         BuildingType::Refinery => "refinery.html",
+        BuildingType::Wall => "wall.html",
+        BuildingType::Gate => "gate.html",
     }
 }
 
@@ -413,6 +417,7 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Trebuchet => ("trebuchet", false),
         UnitType::Caravan => ("caravan", false),
         UnitType::Transport => ("transport", false),
+        UnitType::Merchant => ("merchant", false),
     }
 }
 
@@ -455,6 +460,8 @@ pub(crate) fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Market => "market",
         BuildingType::Temple => "temple",
         BuildingType::Refinery => "refinery",
+        BuildingType::Wall => "wall",
+        BuildingType::Gate => "gate",
     }
 }
 

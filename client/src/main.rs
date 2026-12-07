@@ -24,6 +24,7 @@ mod net;
 mod overlays;
 mod pacing;
 mod presentation;
+mod rare_sites;
 mod render;
 mod save_load;
 mod session;

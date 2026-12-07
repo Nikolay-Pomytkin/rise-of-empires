@@ -263,6 +263,7 @@ pub fn ui_minimap(
                 // Resources first, so units and buildings draw on top of them.
                 if let Some(info) = session.info.as_ref() {
                     paint_nodes(&painter, d, info.nodes(), &selection, fog.as_deref());
+                    paint_rares(&painter, d, info.rares(), &selection, fog.as_deref());
                 }
                 paint_entities(&painter, d, snapshot, &selection, fog.as_deref());
             }
@@ -463,6 +464,35 @@ fn paint_nodes(
             2.4
         };
         painter.circle_filled(d.to_minimap(Vec2::new(x, z)), radius, color);
+    }
+}
+
+/// The rare resource sites the player has found: a small gold-rimmed
+/// diamond each, so they stand out from the nodes.
+fn paint_rares(
+    painter: &egui::Painter,
+    d: Diamond,
+    sites: &[shared::MapRare],
+    selection: &SelectionState,
+    fog: Option<&FogOfWar>,
+) {
+    for site in sites {
+        let (x, z) = site.at();
+        if fog.is_some_and(|fog| !fog.shows(selection.active_player, None, x, z)) {
+            continue;
+        }
+        let at = d.to_minimap(Vec2::new(x, z));
+        let r = 3.2;
+        painter.add(Shape::convex_polygon(
+            vec![
+                at + egui::vec2(0.0, -r),
+                at + egui::vec2(r, 0.0),
+                at + egui::vec2(0.0, r),
+                at + egui::vec2(-r, 0.0),
+            ],
+            egui::Color32::from_rgb(196, 120, 220),
+            Stroke::new(1.0_f32, palette::GOLD_BRIGHT),
+        ));
     }
 }
 

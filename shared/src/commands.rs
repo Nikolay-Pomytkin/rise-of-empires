@@ -40,11 +40,15 @@ pub enum UnitType {
     /// Trained at a dockyard; carries land units across water
     /// (`GameCommand::Board`, `GameCommand::Unload`). Never fights.
     Transport,
+    /// Trained at a market; camps at a rare resource site
+    /// (`GameCommand::Exploit`), bringing its owner the rare's bonus and a
+    /// little of its resource. Never fights.
+    Merchant,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 13] = [
+    pub const ALL: [UnitType; 14] = [
         UnitType::Citizen,
         UnitType::Infantry,
         UnitType::FishingBoat,
@@ -58,6 +62,7 @@ impl UnitType {
         UnitType::Trebuchet,
         UnitType::Caravan,
         UnitType::Transport,
+        UnitType::Merchant,
     ];
 
     /// The units that make up an army: those trained to fight. Citizens
@@ -89,6 +94,7 @@ impl UnitType {
             UnitType::Trebuchet => "trebuchets",
             UnitType::Caravan => "caravans",
             UnitType::Transport => "transports",
+            UnitType::Merchant => "merchants",
         }
     }
 
@@ -162,6 +168,12 @@ pub enum BuildingType {
     Kremlin,
     HadronCollider,
     Cosmodrome,
+    /// A tile of wall, laid along its owner's border with others
+    /// (`GameCommand::BuildWall`).
+    Wall,
+    /// A tile of wall its owner's units walk through and nobody else's: laid
+    /// by itself in a wall, where a road crosses it and every few tiles.
+    Gate,
 }
 
 /// Where a building sends the units it trains.
@@ -357,6 +369,28 @@ pub enum GameCommand {
         entities: Vec<EntityId>,
         target_x: f32,
         target_z: f32,
+    },
+
+    /// Send merchants to camp at a rare resource site: each walks to a free
+    /// spot beside it (there are [`crate::rares::MERCHANT_SPOTS`], whoever's
+    /// merchants take them) and sets up camp. While one is camped there,
+    /// its owner has the site's rare. Refused before the player's age
+    /// reveals the rare; merchants with no spot left, and units that aren't
+    /// merchants, ignore it.
+    Exploit {
+        merchants: Vec<EntityId>,
+        site: EntityId,
+    },
+
+    /// Lay a wall along the player's border from tile `from` to tile `to`
+    /// (each moved to the nearest tile of the border, as
+    /// [`crate::walls::wall_plan`] plans it), gates and all, and send
+    /// `builders` to build it. Each piece is paid for as it is laid, in
+    /// order from `from`, while the player can pay.
+    BuildWall {
+        builders: Vec<EntityId>,
+        from: [i32; 2],
+        to: [i32; 2],
     },
 }
 

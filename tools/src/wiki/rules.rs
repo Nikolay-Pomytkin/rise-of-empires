@@ -513,6 +513,13 @@ fn economy(data: &Data) -> Page {
         "Computer opponents trade too. One with a store nearly full sells the surplus, and one with gold piling up buys what it has least of, so their trading moves your prices as well.".to_owned(),
     ]));
 
+    body.push_str("<h2 id=\"rares\">Rare resources</h2>\n");
+    let _ = writeln!(
+        body,
+        "<p>Horses, salt, copper, silk and more lie in sites over the map, each with a bonus for whoever holds it. Your merchants, trained at a {market}, hold one by camping at its site: see <a href=\"rares.html\">Rare resources</a>.</p>",
+        market = name_of(data, BuildingType::Market),
+    );
+
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,
@@ -667,6 +674,31 @@ fn combat(data: &Data) -> Page {
             .to_owned(),
     );
     body.push_str(&list(&castle_lines));
+
+    body.push_str("<h2 id=\"walls\">Walls</h2>\n");
+    let wall = data.building(BuildingType::Wall);
+    body.push_str(&list(&[
+        format!(
+            "From the {age}, walls go along your own border. Choose {name} in the build menu, click your border where it starts and again where it ends: it follows the border between, a piece a tile, {cost} a piece, at most {most} pieces at a time. Only borders on land: a coast needs no wall.",
+            age = wall
+                .required_age
+                .as_deref()
+                .and_then(|age| data.game.tech_tree.get_age(age))
+                .map_or("Classical Age", |age| age.name.as_str()),
+            name = name_of(data, BuildingType::Wall),
+            cost = cost(&wall.cost),
+            most = shared::walls::MAX_WALL_TILES,
+        ),
+        format!(
+            "Gates go in by themselves: wherever a road crosses the wall, and about every {} tiles along it where there is open land on both sides. Your own units walk through your gates; to anyone else a gate is as shut as the wall.",
+            shared::walls::GATE_EVERY
+        ),
+        "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building, a tree or a peak stands on the border, the wall leaves that tile to it.".to_owned(),
+        format!(
+            "A piece has {} hit points and {} armour, a gate the same. Soldiers who find no one to fight attack the wall in their way; siege engines and infantry bring it down fastest. A wall changes hands with its city.",
+            wall.hp, wall.armor
+        ),
+    ]));
 
     body.push_str("<h2 id=\"temples\">Temples</h2>\n");
     let temple = data.building(BuildingType::Temple);
@@ -958,7 +990,7 @@ fn controls(data: &Data) -> Page {
         ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers and scouts) and others (citizens, boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
-        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On your transport, land units go aboard; with a loaded transport selected, on land, it sails there and puts them ashore. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On your transport, land units go aboard; with a loaded transport selected, on land, it sails there and puts them ashore. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it. On a rare resource with merchants, camp at it"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
@@ -993,6 +1025,7 @@ fn controls(data: &Data) -> Page {
             "<kbd>V</kbd> <kbd>M</kbd>",
             "Cavalry, mounted archer (stable)",
         ),
+        ("<kbd>T</kbd> <kbd>N</kbd>", "Caravan, merchant (market)"),
         (
             "Right click a unit's button",
             "Cancel one; its cost comes back",

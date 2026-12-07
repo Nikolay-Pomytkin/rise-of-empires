@@ -12,8 +12,8 @@ use shared::BuildingType;
 pub struct BuildIcons(pub HashMap<BuildingType, Handle<Image>>);
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
-/// building that has none yet (shown by its portrait). Every building has
-/// one today.
+/// building that has none (shown by its portrait): the gate, which is laid
+/// with the wall and never from the menu.
 fn file_name(building: BuildingType) -> Option<&'static str> {
     Some(match building {
         BuildingType::TownCenter => "town_center",
@@ -51,6 +51,9 @@ fn file_name(building: BuildingType) -> Option<&'static str> {
         BuildingType::Kremlin => "kremlin",
         BuildingType::HadronCollider => "hadron_collider",
         BuildingType::Cosmodrome => "cosmodrome",
+        BuildingType::Wall => "wall",
+        // Laid with the wall, never from the menu.
+        BuildingType::Gate => return None,
     })
 }
 

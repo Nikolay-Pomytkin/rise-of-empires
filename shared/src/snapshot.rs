@@ -58,6 +58,7 @@ impl MapNode {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }
     }
 
@@ -237,6 +238,9 @@ pub struct EntitySnapshot {
     /// `None` for anything that takes neither.
     #[serde(default)]
     pub standing: Option<StandingOrders>,
+    /// A merchant's camp at a rare resource site (`GameCommand::Exploit`).
+    #[serde(default)]
+    pub merchant: Option<crate::rares::MerchantState>,
 }
 
 /// Snapshot of a player's state
@@ -277,6 +281,11 @@ pub struct PlayerSnapshot {
     /// their modifiers (`sim::Modifiers`); `None` for one who leads none.
     #[serde(default)]
     pub ruler: Option<crate::empires::Ruler>,
+    /// The rare resources the player holds: those with a merchant of
+    /// theirs camped at one of their sites, sorted. Their bonuses count in
+    /// the player's modifiers.
+    #[serde(default)]
+    pub rares: Vec<crate::rares::Rare>,
 }
 
 impl PlayerSnapshot {
@@ -436,6 +445,10 @@ impl WorldSnapshot {
                     }
                 });
             });
+            h.option(entity.merchant, |h, merchant| {
+                h.u64(merchant.site.0);
+                h.bool(merchant.deployed);
+            });
         }
 
         h.len(self.players.len());
@@ -473,6 +486,10 @@ impl WorldSnapshot {
                 h.str(&ruler.empire.0);
                 h.str(&ruler.leader.0);
             });
+            h.len(player.rares.len());
+            for rare in &player.rares {
+                h.u8(*rare as u8);
+            }
         }
 
         h.u64(self.sim_digest);

@@ -127,6 +127,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         facing,
         vocation,
         standing,
+        merchant,
     } = a;
     *id == b.id
         && *entity_type == b.entity_type
@@ -148,6 +149,7 @@ fn same_entity(a: &EntitySnapshot, b: &EntitySnapshot) -> bool {
         && *vocation == b.vocation
         && facing.map(|f| f.map(f32::to_bits)) == b.facing.map(|f| f.map(f32::to_bits))
         && standing.map(standing_bits) == b.standing.map(standing_bits)
+        && *merchant == b.merchant
 }
 
 /// A soldier's standing orders with their floats as bit patterns.

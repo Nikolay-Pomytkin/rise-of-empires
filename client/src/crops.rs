@@ -303,6 +303,7 @@ mod tests {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         };
         let working = at_work(&[
             citizen(1, CitizenActivity::Working, Some(9)),

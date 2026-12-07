@@ -356,6 +356,12 @@ impl SimRuntime {
         self.app.world().resource::<crate::world::MapNodes>().all()
     }
 
+    /// The rare resource sites on the map, in id order. Like the nodes, they
+    /// never change, so no snapshot carries them: read them once per match.
+    pub fn rares(&self) -> &[shared::MapRare] {
+        self.app.world().resource::<crate::world::MapRares>().all()
+    }
+
     /// Read the latest generated snapshot.
     pub fn get_snapshot(&self) -> Option<&WorldSnapshot> {
         self.latest_snapshot.as_ref()

@@ -400,6 +400,41 @@ fn single(
     }
 }
 
+/// A merchant's camp: "Camped at Salt · 22 food a minute", on its way to
+/// one, or that it has none.
+fn merchant_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+    let info = session.info.as_ref()?;
+    let Some(camp) = entity.merchant else {
+        return Some("Right-click a rare resource to camp at it".to_owned());
+    };
+    let site = info.rare_site(camp.site)?;
+    let def = info.rare_def(site.rare)?;
+    if !camp.deployed {
+        return Some(format!("Setting out for the {}", def.name.to_lowercase()));
+    }
+    // What the sim pays it (`work_system`): more on its owner's land.
+    let snapshot = session.current.as_ref()?;
+    let owner = entity.owner?;
+    let player = snapshot.players.iter().find(|p| p.id == owner)?;
+    let mods = info.modifiers(player, snapshot);
+    let at_home = info
+        .territory()
+        .owner_at(site.position[0], site.position[2])
+        == Some(owner);
+    let bonus = mods
+        .gather_rate_bonus
+        .get(&def.resource)
+        .copied()
+        .unwrap_or(0);
+    let percent = shared::merchant_percent(at_home, mods.tax_percent, bonus);
+    let per_minute = def.per_minute * percent / 100;
+    Some(format!(
+        "Camped at the {} · {per_minute} {} a minute",
+        def.name.to_lowercase(),
+        def.resource.word()
+    ))
+}
+
 /// A caravan's route: "Trading with Lyon · 3 gold a trip", or that it has
 /// none.
 fn trade_line(
@@ -411,6 +446,9 @@ fn trade_line(
         return None;
     };
     let info = session.info.as_ref()?;
+    if info.unit_def(unit)?.exploits {
+        return merchant_line(session, entity);
+    }
     if !info.unit_def(unit)?.trades {
         return None;
     }
@@ -867,6 +905,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Trebuchet) => "Trebuchet",
         EntityType::Unit(UnitType::Caravan) => "Caravan",
         EntityType::Unit(UnitType::Transport) => "Transport",
+        EntityType::Unit(UnitType::Merchant) => "Merchant",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
@@ -898,6 +937,8 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Building(shared::BuildingType::Kremlin) => "Kremlin",
         EntityType::Building(shared::BuildingType::HadronCollider) => "Large Hadron Collider",
         EntityType::Building(shared::BuildingType::Cosmodrome) => "Cosmodrome",
+        EntityType::Building(shared::BuildingType::Wall) => "Wall",
+        EntityType::Building(shared::BuildingType::Gate) => "Gate",
         EntityType::Building(shared::BuildingType::OilWell) => "Oil Well",
         EntityType::Building(shared::BuildingType::Castle) => "Castle",
         EntityType::Building(shared::BuildingType::Market) => "Market",
@@ -937,6 +978,7 @@ mod tests {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }
     }
 

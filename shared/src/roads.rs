@@ -29,7 +29,9 @@
 //! sim state: units walk on any road tile, joined or not.
 //!
 //! A road never goes on water, on a tile any building covers (finished or
-//! not), or on a tile holding a tree or a mountain peak. Roads never block
+//! not) but a gate, or on a tile holding a tree or a mountain peak. Walls
+//! and gates get no ring and are joined to nothing: a road crosses a wall
+//! only through a gate. Roads never block
 //! anything either: a building laid over one just moves the road the next
 //! time roads are worked out.
 //!
@@ -85,6 +87,30 @@ pub struct RoadSite {
     pub footprint: u32,
     /// Built, rather than a construction site.
     pub finished: bool,
+    /// Whether it is a piece of wall.
+    pub barrier: Barrier,
+}
+
+/// Whether a building is a piece of wall, as roads see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Barrier {
+    /// Any other building.
+    #[default]
+    None,
+    /// Wall: no road on it, and none round it.
+    Wall,
+    /// A gate: a road may run through it.
+    Gate,
+}
+
+impl Barrier {
+    pub fn of(kind: crate::BuildingType) -> Self {
+        match kind {
+            crate::BuildingType::Wall => Barrier::Wall,
+            crate::BuildingType::Gate => Barrier::Gate,
+            _ => Barrier::None,
+        }
+    }
 }
 
 /// Everything besides the map and the borders that roads depend on.
@@ -195,6 +221,7 @@ impl RoadFingerprint {
             u64::from(site.z.to_bits()),
             u64::from(site.footprint),
             u64::from(site.finished),
+            site.barrier as u64,
         ]);
     }
 
@@ -401,7 +428,14 @@ impl RoadNetwork {
             laid: Vec::new(),
             links: vec![0; grid.len()],
         };
-        for rect in &footprints {
+        // A gate leaves its tile open.
+        let solid = inputs
+            .sites
+            .iter()
+            .zip(&footprints)
+            .filter(|(site, _)| site.barrier != Barrier::Gate)
+            .map(|(_, rect)| rect);
+        for rect in solid {
             for z in rect.z0..=rect.z1 {
                 for x in rect.x0..=rect.x1 {
                     if let Some(i) = grid.index(x, z) {
@@ -421,7 +455,7 @@ impl RoadNetwork {
                 .sites
                 .iter()
                 .zip(&footprints)
-                .filter(|(site, _)| site.finished)
+                .filter(|(site, _)| site.finished && site.barrier == Barrier::None)
         };
         // Rings first, so the joining roads can follow them.
         for (_, rect) in finished() {
@@ -833,6 +867,7 @@ mod tests {
             z,
             footprint,
             finished: true,
+            barrier: Barrier::None,
         }
     }
 
@@ -894,6 +929,29 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_road_crosses_a_wall_only_at_its_gate() {
+        let map = open_map();
+        let piece = |id: u64, z: i32, barrier: Barrier| RoadSite {
+            barrier,
+            ..site(id, 7.0, z as f32, 1)
+        };
+        let mut sites = vec![town_center(1, 0.0, 0.0), site(2, 14.5, 0.5, 3)];
+        for z in -6..=6 {
+            let barrier = if z == 0 { Barrier::Gate } else { Barrier::Wall };
+            sites.push(piece(10 + (z + 6) as u64, z, barrier));
+        }
+        let (roads, _) = roads(&map, &sites, &[]);
+        assert!(roads.is_road(7, 0), "through the gate");
+        for z in (-6..=6).filter(|&z| z != 0) {
+            assert!(!roads.is_road(7, z), "over the wall at {z}");
+            // No ring round the wall.
+            assert!(
+                !roads.is_road(6, z) || z.abs() <= 1,
+                "beside the wall at {z}"
+            );
+        }
+    }
     #[test]
     fn a_trade_road_joins_two_cities_along_the_line_between_them() {
         let (_, sites, without) = trade_town(&[], true);

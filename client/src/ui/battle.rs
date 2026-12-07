@@ -909,6 +909,7 @@ mod tests {
                 land_share: 0,
                 trade_roads: Vec::new(),
                 ruler: None,
+                rares: Vec::new(),
             })
             .collect();
         snapshot
@@ -1171,6 +1172,7 @@ mod tests {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }
     }
 

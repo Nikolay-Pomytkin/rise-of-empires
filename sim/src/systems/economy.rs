@@ -315,7 +315,12 @@ pub fn citizen_system(
     }
 }
 
-/// Builders standing at a site add progress; finished buildings start work.
+/// How far the builders of a finished piece of wall look for the next piece
+/// to build, in tiles.
+pub const WALL_HOP: f32 = 12.0;
+
+/// Builders standing at a site add progress; finished buildings start work,
+/// and the builders of a piece of wall go on to the next.
 #[allow(clippy::type_complexity)]
 pub fn construction_system(
     mut commands: Commands,
@@ -460,6 +465,16 @@ pub fn construction_system(
     if finished.is_empty() {
         return;
     }
+    // Wall pieces still to be built, in id order: the builders of a piece
+    // just finished go on to the nearest of their owner's.
+    let mut walls_left: Vec<(EntityId, PlayerId, (f32, f32))> = sites
+        .iter()
+        .filter(|(_, sim, _, b, ..)| {
+            b.building_type.is_wall() && !finished.iter().any(|f| f.0 == sim.id)
+        })
+        .map(|(_, sim, owner, _, pos, ..)| (sim.id, owner.player_id, (pos.x, pos.z)))
+        .collect();
+    walls_left.sort_by_key(|(id, ..)| *id);
 
     for (site, player, building_type, pos, workplace) in finished {
         let Some(def) = game_data.building_defs.for_type(building_type) else {
@@ -489,14 +504,33 @@ pub fn construction_system(
                 _ => None,
             })
             .collect();
-        let mut crew: Vec<(EntityId, Mut<CitizenTask>)> = citizens
+        let mut crew: Vec<(EntityId, Mut<CitizenTask>, (f32, f32))> = citizens
             .iter_mut()
             .filter(|(_, task, _)| {
                 task.task == Task::Build(site) || task.task == Task::Repair(site)
             })
-            .map(|(entity, task, _)| (entity.id, task))
+            .map(|(entity, task, at)| (entity.id, task, (at.x, at.z)))
             .collect();
-        crew.sort_by_key(|(id, _)| *id);
+        crew.sort_by_key(|(id, ..)| *id);
+        if building_type.is_wall() {
+            let next = walls_left
+                .iter()
+                .filter(|(_, owner, at)| {
+                    *owner == player && shared::distance(pos.0, pos.1, at.0, at.1) <= WALL_HOP
+                })
+                .min_by(|a, b| {
+                    let da = shared::distance(pos.0, pos.1, a.2 .0, a.2 .1);
+                    let db = shared::distance(pos.0, pos.1, b.2 .0, b.2 .1);
+                    da.total_cmp(&db).then(a.0.cmp(&b.0))
+                })
+                .copied();
+            if let Some((next, _, at)) = next {
+                for (_, mut task, from) in crew {
+                    assign_build(&mut task, next, at, def.footprint, from);
+                }
+                continue;
+            }
+        }
         // Only a workplace for citizens takes its builders on (scholars
         // work in a university).
         let for_citizens = def.work.is_some_and(|w| w.workers == UnitType::Citizen);
@@ -506,7 +540,7 @@ pub fn construction_system(
             .map_or(0, |w| w.slots);
         let claims = workplace.as_ref().map_or(&[][..], |w| &w.nodes[..]);
         let mut free = (0..slots).filter(|slot| !busy.contains(slot));
-        for (_, mut task) in crew {
+        for (_, mut task, _) in crew {
             let slot = free.next().unwrap_or(slots);
             if slot < slots {
                 let (goal, facing) = work_spot(def, pos, slot, claims, &map);
@@ -631,6 +665,11 @@ pub fn work_system(
     // Land tiles each player holds, for taxation: worked out from the
     // borders and the map whenever the borders change, so not state.
     (map, mut land): (Res<WorldMap>, Local<BTreeMap<PlayerId, u32>>),
+    // Merchants camped at rare resource sites.
+    (mut merchants, rare_sites): (
+        Query<(&SimEntity, &Owner, &mut Merchant)>,
+        Res<crate::world::MapRares>,
+    ),
 ) {
     if territory.is_changed() || map.is_changed() {
         *land = territory
@@ -761,6 +800,47 @@ pub fn work_system(
         if gathered.total() > 0 {
             if let Some(player) = sim_world.get_player_mut(owner.player_id) {
                 player.storage = storage.get(&id).copied().unwrap_or_default();
+                player.gather(&gathered);
+            }
+        }
+    }
+
+    // Merchants camped at rare resource sites, in id order: each brings in
+    // its rare's resource, more on its owner's land (and more again with
+    // their taxation).
+    let mut camped: Vec<_> = merchants
+        .iter_mut()
+        .filter(|(.., merchant)| merchant.deployed)
+        .collect();
+    camped.sort_by_key(|(sim, ..)| sim.id);
+    for (_, owner, mut merchant) in camped {
+        let Some(site) = merchant.site.and_then(|id| rare_sites.get(id)) else {
+            continue;
+        };
+        let Some(def) = game_data.rares.get(site.rare) else {
+            continue;
+        };
+        let mods = modifiers.get(owner.player_id);
+        let at_home =
+            territory.0.owner_at(site.position[0], site.position[2]) == Some(owner.player_id);
+        let bonus = mods
+            .gather_rate_bonus
+            .get(&def.resource)
+            .copied()
+            .unwrap_or(0);
+        let percent = shared::merchant_percent(at_home, mods.tax_percent, bonus);
+        let gained =
+            (u64::from(def.per_minute) * 1000 * u64::from(percent) / 100 / ticks_per_minute) as u32;
+        let id = owner.player_id.0;
+        *income.entry((id, def.resource as u8)).or_default() += u64::from(gained);
+        merchant.milli += gained;
+        let whole = merchant.milli / 1000;
+        merchant.milli %= 1000;
+        if whole > 0 {
+            if let Some(player) = sim_world.get_player_mut(owner.player_id) {
+                player.storage = storage.get(&id).copied().unwrap_or_default();
+                let mut gathered = shared::ResourceBundle::ZERO;
+                gathered.set(def.resource, whole);
                 player.gather(&gathered);
             }
         }

@@ -172,6 +172,7 @@ fn test_snapshot_hash_consistency() {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -188,6 +189,7 @@ fn test_snapshot_hash_consistency() {
             land_share: 0,
             trade_roads: Vec::new(),
             ruler: None,
+            rares: Vec::new(),
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -225,6 +227,7 @@ fn test_snapshot_hash_different() {
             land_share: 0,
             trade_roads: Vec::new(),
             ruler: None,
+            rares: Vec::new(),
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -312,6 +315,7 @@ fn full_snapshot() -> WorldSnapshot {
                 facing: None,
                 vocation: None,
                 standing: None,
+                merchant: None,
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -346,6 +350,7 @@ fn full_snapshot() -> WorldSnapshot {
                 facing: None,
                 vocation: None,
                 standing: None,
+                merchant: None,
             },
         ],
         players: vec![PlayerSnapshot {
@@ -363,6 +368,7 @@ fn full_snapshot() -> WorldSnapshot {
             land_share: 0,
             trade_roads: Vec::new(),
             ruler: None,
+            rares: Vec::new(),
         }],
         sim_digest: 0,
         market: MarketPrices::default(),

@@ -70,6 +70,10 @@ pub struct UnitDef {
     /// `GameCommand::Trade`).
     #[serde(default)]
     pub trades: bool,
+    /// Whether it camps at rare resource sites, bringing its owner the
+    /// rare (a merchant; see `GameCommand::Exploit`).
+    #[serde(default)]
+    pub exploits: bool,
     /// Where it stands in a formation, front to back.
     #[serde(default)]
     pub rank: shared::FormationRank,
@@ -154,6 +158,7 @@ fn same_shape(a: &UnitDef, b: &UnitDef) -> bool {
         && a.crosses_water == b.crosses_water
         && a.carries == b.carries
         && a.trades == b.trades
+        && a.exploits == b.exploits
         && a.fights() == b.fights()
         && a.is_ranged() == b.is_ranged()
         && a.rank == b.rank
@@ -236,8 +241,8 @@ impl UnitDefs {
                 if !same_shape(first, other) {
                     return Err(format!(
                         "'{}' must be the same kind of unit as '{}' (population, domain, \
-                         fishing, exploring, attrition, water, carrying, trade, fighting, range, \
-                         rank)",
+                         fishing, exploring, attrition, water, carrying, trade, rares, fighting, \
+                         range, rank)",
                         other.id, first.id
                     ));
                 }
@@ -261,6 +266,12 @@ impl UnitDefs {
             }
             if unit.trades && unit.fights() {
                 return Err(format!("unit '{}' trades, so it can't fight", unit.id));
+            }
+            if unit.exploits && (unit.fights() || unit.domain != Domain::Land) {
+                return Err(format!(
+                    "unit '{}' camps at rare resources, so it must be a land unit that doesn't fight",
+                    unit.id
+                ));
             }
             if unit.carries > 0 && (unit.domain != Domain::Sea || unit.fights()) {
                 return Err(format!(
@@ -329,15 +340,21 @@ mod tests {
         attack_range: 0.0, attack_cooldown_ticks: 30, armor: 2, population: 1, domain: Sea,
         carries: 10)"#;
 
+    const MERCHANT: &str = r#"(id: "merchant", name: "Merchant", unit_type: Merchant,
+        cost: (food: 50, gold: 40), train_time_ticks: 80, hp: 70, speed: 2.8, sight: 6.0,
+        attack: 0, attack_range: 0.0, attack_cooldown_ticks: 30, armor: 1, population: 1,
+        exploits: true, crosses_water: true)"#;
+
     #[test]
     fn one_definition_per_unit_type_is_accepted() {
         let defs = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {TRANSPORT}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {TRANSPORT}, {MERCHANT}])"
         ))
         .expect("valid defs");
-        // Only the caravan trades.
+        // Only the caravan trades, and only the merchant camps at rares.
         for def in &defs.units {
             assert_eq!(def.trades, def.unit_type == UnitType::Caravan);
+            assert_eq!(def.exploits, def.unit_type == UnitType::Merchant);
         }
         // Only the scout explores and is spared attrition.
         for def in &defs.units {
@@ -403,7 +420,7 @@ mod tests {
     fn a_unit_type_has_tiers_one_after_another_of_the_same_kind() {
         let all = |extra: &str| {
             format!(
-                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {TRANSPORT}{extra}])"
+                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {TRANSPORT}, {MERCHANT}{extra}])"
             )
         };
         let pikeman = MILITIA
@@ -434,7 +451,7 @@ mod tests {
     fn a_trader_never_fights() {
         let armed = CARAVAN.replace("attack: 0,", "attack: 2,");
         let err = UnitDefs::from_ron(&format!(
-            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {armed}, {TRANSPORT}])"
+            "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {armed}, {TRANSPORT}, {MERCHANT}])"
         ))
         .unwrap_err();
         assert!(err.contains("trades"), "{err}");
@@ -444,7 +461,7 @@ mod tests {
     fn only_a_ship_that_never_fights_carries_others() {
         let all = |transport: &str| {
             format!(
-                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {transport}])"
+                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {transport}, {MERCHANT}])"
             )
         };
         assert!(UnitDefs::from_ron(&all(TRANSPORT)).is_ok());
@@ -453,5 +470,18 @@ mod tests {
         assert!(err.contains("carries"), "{err}");
         let ashore = TRANSPORT.replace("domain: Sea,", "");
         assert!(UnitDefs::from_ron(&all(&ashore)).is_err());
+    }
+
+    #[test]
+    fn a_merchant_never_fights() {
+        let all = |merchant: &str| {
+            format!(
+                "UnitDefs(units: [{CITIZEN}, {MILITIA}, {BOATS_AND_SCHOLAR}, {SCOUT}, {ARMY}, {SIEGE}, {CARAVAN}, {TRANSPORT}, {merchant}])"
+            )
+        };
+        assert!(UnitDefs::from_ron(&all(MERCHANT)).is_ok());
+        let armed = MERCHANT.replace("attack: 0,", "attack: 3,");
+        let err = UnitDefs::from_ron(&all(&armed)).unwrap_err();
+        assert!(err.contains("rare"), "{err}");
     }
 }

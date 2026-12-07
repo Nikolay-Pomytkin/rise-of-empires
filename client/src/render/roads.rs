@@ -1251,6 +1251,7 @@ mod tests {
             z,
             footprint,
             finished: true,
+            barrier: shared::Barrier::None,
         };
         let sites = [site(1, 0.0, 0.0, 4), site(2, 0.5, 6.5, 3)];
         let inputs = shared::RoadInputs::new(sites, std::iter::empty());

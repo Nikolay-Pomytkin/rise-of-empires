@@ -289,6 +289,25 @@ UnitDefs(
             // Ten soldiers, or a few with a siege engine.
             carries: 25,
         ),
+        (
+            id: "merchant",
+            name: "Merchant",
+            unit_type: Merchant,
+            rank: Rear,
+            cost: (food: 50, gold: 40),
+            train_time_ticks: 80,
+            hp: 70,
+            speed: 2.8,
+            sight: 6.0,
+            attack: 0,
+            attack_range: 0.0,
+            attack_cooldown_ticks: 30,
+            armor: 1,
+            population: 1,
+            // Camps at rare resource sites (rares.roe).
+            exploits: true,
+            crosses_water: true,
+        ),
         // Later tiers: one each era for the soldiers, scouts, siege engines and warships, the
         // next researched at their building (techs.roe), which promotes every
         // one its player has. Generated from tier 1; balance them with it.

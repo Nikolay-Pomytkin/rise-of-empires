@@ -17,6 +17,7 @@ mod rally;
 mod resolution;
 mod roads;
 mod terrain;
+pub mod walls;
 mod water;
 
 pub use art::*;
@@ -52,6 +53,8 @@ impl Plugin for RenderPlugin {
             .init_resource::<DrawnFormation>()
             .init_resource::<DrawnRoads>()
             .init_resource::<MatchArtLoading>()
+            .init_resource::<walls::WallSpans>()
+            .init_resource::<walls::WallGhosts>()
             // Out of a match, nothing is waited for, and its units and
             // wonders are let go (a culture's art stays loaded, for a next
             // match that has it).
@@ -82,7 +85,15 @@ impl Plugin for RenderPlugin {
             )
             .add_systems(
                 Update,
-                update_placement_ghost.run_if(in_state(GameState::InGame)),
+                (update_placement_ghost, walls::update_wall_ghost)
+                    .run_if(in_state(GameState::InGame)),
+            )
+            // Once the pieces are drawn.
+            .add_systems(
+                Update,
+                walls::sync_wall_spans
+                    .after(crate::presentation::sync_presentation)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
             .add_systems(
                 Update,
@@ -104,6 +115,7 @@ impl Plugin for RenderPlugin {
                     teardown_rally_markers,
                     teardown_move_markers,
                     teardown_formation_preview,
+                    walls::teardown_walls,
                 ),
             )
             .add_systems(
@@ -114,6 +126,7 @@ impl Plugin for RenderPlugin {
                     teardown_rally_markers,
                     teardown_move_markers,
                     teardown_formation_preview,
+                    walls::teardown_walls,
                 ),
             )
             .add_systems(
@@ -124,6 +137,7 @@ impl Plugin for RenderPlugin {
                     teardown_rally_markers,
                     teardown_move_markers,
                     teardown_formation_preview,
+                    walls::teardown_walls,
                 ),
             )
             .add_systems(
@@ -134,6 +148,7 @@ impl Plugin for RenderPlugin {
                     teardown_rally_markers,
                     teardown_move_markers,
                     teardown_formation_preview,
+                    walls::teardown_walls,
                 ),
             );
     }

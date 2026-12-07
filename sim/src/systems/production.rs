@@ -268,6 +268,7 @@ pub(crate) fn complete_research(
             player_id,
             &state.researched_techs,
             id,
+            &state.rares,
             state.ruler.as_ref(),
             game_data,
         );
@@ -284,6 +285,7 @@ pub(crate) fn complete_research(
             player_id,
             &state.researched_techs,
             &state.current_age.0,
+            &state.rares,
             state.ruler.as_ref(),
             game_data,
         );
@@ -386,6 +388,9 @@ fn insert_role(entity_commands: &mut EntityCommands, def: &UnitDef) {
     if def.trades {
         entity_commands.insert(Trader::default());
     }
+    if def.exploits {
+        entity_commands.insert(Merchant::default());
+    }
     if def.fights() {
         entity_commands.insert(Combatant::default());
     }
@@ -417,7 +422,14 @@ pub(crate) fn become_unit(
     health.max = def.hp;
     let mut entity_commands = commands.entity(entity);
     entity_commands
-        .remove::<(Fisher, Explorer, AttritionImmune, Trader, Combatant)>()
+        .remove::<(
+            Fisher,
+            Explorer,
+            AttritionImmune,
+            Trader,
+            Merchant,
+            Combatant,
+        )>()
         .remove::<(Citizen, CitizenTask, IdleTicks, CombatStats)>()
         .remove::<(MoveTarget, Path, Repath, Garrisoning, Vocation)>()
         .insert((

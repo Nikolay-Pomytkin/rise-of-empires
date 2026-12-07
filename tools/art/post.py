@@ -51,6 +51,31 @@ SHOWCASE_COLOR = (0.3, 0.46, 0.78)
 SILHOUETTE_FILL = 0.45  # fill opacity
 SILHOUETTE_RIM = 0.35  # rim brightness (the tint is darkened to this)
 
+# Rare resource sites (`RARES` in blender/rares.py), and what a site looks
+# like before its age reveals it.
+RARE_SITES = tuple(
+    f"rare_{rare}"
+    for rare in (
+        "horses",
+        "salt",
+        "spices",
+        "copper",
+        "marble",
+        "papyrus",
+        "furs",
+        "cotton",
+        "gems",
+        "wine",
+        "silk",
+        "iron",
+        "sulphur",
+        "coal",
+        "rubber",
+        "uranium",
+        "hidden",
+    )
+)
+
 # Per-asset settings: output folder, Kuwahara radius (render pixels), ground
 # shadow radius in tiles (0 = none), and ground radius in tiles. The ground
 # radius covers anything baked onto the ground (dirt patches), so selection
@@ -69,6 +94,9 @@ ASSETS_CFG = {
     "stone_quarry": ("resources", 4, 0.0, 1.05),
     "fish": ("resources", 3, 0.0, 0.62),
     "oil_seep": ("resources", 3, 0.0, 1.5),
+    # Rare resource sites (blender/rares.py): 2 x 2 tile patches with no
+    # team colour, like the oil seep; the ring goes round the footprint.
+    **{name: ("resources", 3, 0.0, 1.0) for name in RARE_SITES},
     **{
         f"mountain_{n}{suffix}": ("resources", 0, 0.0, 1.5)
         for suffix in ("", "_winter", "_desert")
@@ -90,6 +118,11 @@ ASSETS_CFG = {
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
     "scaffold_6": ("buildings", 3, 0.0, 3.0),
+    # A merchant's camp beside a rare site: one look for every culture.
+    "merchant_camp": ("buildings", 5, 0.0, 0.6),
+    # Walls and gates (blender/walls.py), one look for every culture: a
+    # tile each, composed by the game from these pieces.
+    **{name: ("buildings", 4, 0.0, 0.5) for name in ("wall_post", "wall_span_x", "wall_span_z", "gate_x", "gate_z")},
     # Wonders: one look for every culture.
     **{
         name: ("buildings", 6, 0.0, 3.0)
@@ -141,6 +174,8 @@ SPRITE_DENSITY = {
         "cosmodrome",
     )
 }
+# The rare sites too: small, low patches, many of them on a map.
+SPRITE_DENSITY.update({name: 2.0 for name in RARE_SITES})
 
 
 def at_density(images, anchor, scale):
@@ -271,6 +306,10 @@ UNIT_CFG = {
     # stay planted at that ground per cycle); standing, the mule shifts
     # slowly.
     "caravan": (CITIZEN_KUWAHARA, 0.8, 0.95, {"idle": 4.0, "walk": 16.0}),
+    # The merchant: on foot, with the citizen's filter, shadow and a ring a
+    # little wider for his pack. His walk is a walker's stride, drawn for
+    # 16 fps (merchant.WALK_FPS); standing, he shifts slowly under the load.
+    "merchant": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, 0.36, {"idle": 4.0, "walk": 16.0}),
     # Era looks take their plain one's settings (`unit_cfg`), except where
     # they are another shape: a tank and an armoured car are longer than a
     # horse.

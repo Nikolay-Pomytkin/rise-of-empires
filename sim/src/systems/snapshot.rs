@@ -14,7 +14,7 @@ use crate::{
     data::PlayerModifiers,
     rng::SimRng,
     systems::{AiPlayers, Exploration, Roads},
-    world::{EntityIdGenerator, MapNodes, SimWorld, WorldMap},
+    world::{EntityIdGenerator, MapNodes, MapRares, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
 
@@ -35,7 +35,11 @@ type HiddenState<'a> = (
     Option<&'a Fisher>,
     Option<&'a IdleTicks>,
     // (Nested: a query holds fifteen at most.)
-    (Option<&'a Explorer>, Option<&'a Trader>),
+    (
+        Option<&'a Explorer>,
+        Option<&'a Trader>,
+        Option<&'a Merchant>,
+    ),
 );
 
 /// Fighting state that the snapshot carries only in part, the countdowns
@@ -65,6 +69,7 @@ fn hidden_state_digest(
     hidden: &Query<HiddenState, Without<ResourceNode>>,
     fights: &Query<FightState, Without<ResourceNode>>,
     nodes: &MapNodes,
+    rares: &MapRares,
     sim_world: &SimWorld,
     rng: &SimRng,
     id_gen: &EntityIdGenerator,
@@ -79,6 +84,7 @@ fn hidden_state_digest(
     // The nodes never change, so their digest is worked out as they are
     // placed and not again.
     h.u64(nodes.digest());
+    h.u64(rares.digest());
     // Roads speed units up and steer their paths.
     h.u64(roads.network().digest());
 
@@ -101,9 +107,16 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        (explorer, trader),
+        (explorer, trader, merchant),
     ) in rows
     {
+        h.option(merchant, |h, merchant| {
+            h.option(merchant.site, |h, id| h.u64(id.0));
+            h.u8(merchant.spot);
+            h.u32(merchant.setting_up);
+            h.bool(merchant.deployed);
+            h.u32(merchant.milli);
+        });
         h.option(trader, |h, trader| {
             h.option(trader.home, |h, id| h.u64(id.0));
             h.option(trader.away, |h, id| h.u64(id.0));
@@ -416,6 +429,7 @@ pub fn generate_snapshot(
                 Option<&Trader>,
                 Option<&Facing>,
                 Option<&Vocation>,
+                Option<&Merchant>,
             ),
         ),
         Without<ResourceNode>,
@@ -423,6 +437,7 @@ pub fn generate_snapshot(
     hidden: Query<HiddenState, Without<ResourceNode>>,
     fights: Query<FightState, Without<ResourceNode>>,
     nodes: Res<MapNodes>,
+    rares: Res<MapRares>,
     rng: Res<SimRng>,
     id_gen: Res<EntityIdGenerator>,
     modifiers: Res<PlayerModifiers>,
@@ -467,7 +482,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing, vocation),
+        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -570,6 +585,12 @@ pub fn generate_snapshot(
                     stance: c.stance,
                     patrol: c.patrol().map(|ends| ends.map(|(x, z)| [x, z])),
                 }),
+            merchant: merchant.and_then(|m| {
+                m.site.map(|site| shared::MerchantState {
+                    site,
+                    deployed: m.deployed,
+                })
+            }),
         };
 
         snapshot.entities.push(entity_snapshot);
@@ -596,6 +617,7 @@ pub fn generate_snapshot(
             land_share: player.land_share,
             trade_roads: player.trade_roads.iter().copied().collect(),
             ruler: player.ruler.clone(),
+            rares: player.rares.clone(),
         };
         snapshot.players.push(player_snapshot);
     }
@@ -608,6 +630,7 @@ pub fn generate_snapshot(
         &hidden,
         &fights,
         &nodes,
+        &rares,
         &sim_world,
         &rng,
         &id_gen,

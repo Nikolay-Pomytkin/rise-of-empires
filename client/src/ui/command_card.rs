@@ -55,7 +55,7 @@ fn queued_population(snapshot: &WorldSnapshot, session: &SimSession, player: Pla
 
 /// The build menu, in the order it is shown: each building type's page
 /// shows its own, in this order (see [`BuildingCategory`]).
-const BUILD_MENU: [BuildingType; 35] = [
+const BUILD_MENU: [BuildingType; 36] = [
     BuildingType::Farm,
     BuildingType::LumberCamp,
     BuildingType::Mine,
@@ -74,6 +74,7 @@ const BUILD_MENU: [BuildingType; 35] = [
     BuildingType::SiegeFactory,
     BuildingType::Dockyard,
     BuildingType::Castle,
+    BuildingType::Wall,
     BuildingType::HangingGardens,
     BuildingType::GreatLibrary,
     BuildingType::Colossus,
@@ -375,6 +376,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::Cavalry => Some((KeyCode::KeyV, "V")),
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
         UnitType::Caravan => Some((KeyCode::KeyT, "T")),
+        UnitType::Merchant => Some((KeyCode::KeyN, "N")),
         UnitType::Warship
         | UnitType::Scout
         | UnitType::Catapult
@@ -2670,7 +2672,13 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                     );
                     let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
                     ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
-                    if let Some(line) = claims_line(placement, session) {
+                    let walling = building == BuildingType::Wall;
+                    let line = if walling {
+                        placement.wall_note.clone()
+                    } else {
+                        claims_line(placement, session)
+                    };
+                    if let Some(line) = line {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(line)
@@ -2680,12 +2688,16 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                             .wrap_mode(egui::TextWrapMode::Extend),
                         );
                     }
+                    let ready = if !walling {
+                        "Click to place · the selected citizens build it · Esc to cancel"
+                    } else if placement.wall_from.is_none() {
+                        "Click your border where the wall starts · Esc to cancel"
+                    } else {
+                        "Click where it ends · the selected citizens build it · Esc to cancel"
+                    };
                     let (hint, color) = match placement.blocked.as_deref() {
                         Some(reason) => (reason, palette::DANGER),
-                        None => (
-                            "Click to place · the selected citizens build it · Esc to cancel",
-                            palette::PARCHMENT_DIM,
-                        ),
+                        None => (ready, palette::PARCHMENT_DIM),
                     };
                     ui.label(egui::RichText::new(hint).size(11.5).color(color));
                 });
@@ -2724,10 +2736,12 @@ mod tests {
 
     #[test]
     fn the_build_menu_has_every_building_once_and_every_type_some() {
+        // A gate is laid with its wall, never by itself.
         for building in BuildingType::ALL {
+            let wanted = usize::from(building != BuildingType::Gate);
             assert_eq!(
                 BUILD_MENU.iter().filter(|&&b| b == building).count(),
-                1,
+                wanted,
                 "{building:?}"
             );
         }
@@ -2785,7 +2799,11 @@ mod tests {
 
     #[test]
     fn a_research_says_what_it_unlocks() {
-        let info = crate::session::MatchInfo::new(1, &shared::SkirmishSetup::default(), Vec::new());
+        let info = crate::session::MatchInfo::new(
+            1,
+            &shared::SkirmishSetup::default(),
+            Default::default(),
+        );
         let tip = |tech: &str| with_unlocks("About", &info.unlocked_by(tech));
         assert_eq!(tip("science_2"), "About");
         assert_eq!(tip("science_1"), "About\nUnlocks the university");
@@ -2843,6 +2861,7 @@ mod tests {
             EntitySnapshot {
                 vocation: None,
                 standing: None,
+                merchant: None,
                 ..let_out(5, 1.0, me)
             },
         ];

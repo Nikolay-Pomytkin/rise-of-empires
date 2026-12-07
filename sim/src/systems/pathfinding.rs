@@ -6,7 +6,8 @@
 //! building, tree or mountain peak whose
 //! solid square, grown by [`UNIT_RADIUS`], covers the cell's centre. Farms
 //! are fields and never block. A unit is never blocked by the building it is building or working
-//! in, nor by one it is standing inside (so it can walk out).
+//! in, nor by one it is standing inside (so it can walk out), nor by a gate
+//! in its owner's wall (gates are shut to everyone else).
 //!
 //! A unit can also end up in a space closed off on every side: a gap among
 //! the trees it was cutting, or a yard that buildings were laid around. From
@@ -41,7 +42,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, Domain, EntityId, GameMap, GRID_STEPS};
+use shared::{BuildingType, Domain, EntityId, GameMap, PlayerId, GRID_STEPS};
 
 use crate::components::*;
 use crate::systems::roads::Roads;
@@ -136,9 +137,24 @@ pub struct Obstacles {
     /// blocks, by id.
     buildings: Vec<(EntityId, f32, f32, f32)>,
     cells: CellMap<EntityId>,
+    /// The gates among them, and whose each is: it lets only their units
+    /// through.
+    gates: BTreeMap<EntityId, PlayerId>,
 }
 
 impl Obstacles {
+    /// Set the gates among what blocks, and whose each is.
+    pub fn set_gates(&mut self, gates: BTreeMap<EntityId, PlayerId>) {
+        if gates != self.gates {
+            self.gates = gates;
+        }
+    }
+
+    /// Whether `building` is a gate that lets `player`'s units through.
+    pub fn opens_for(&self, building: EntityId, player: Option<PlayerId>) -> bool {
+        player.is_some() && self.gates.get(&building).copied() == player
+    }
+
     /// Rebuild from what blocks, given in id order.
     pub fn set(&mut self, buildings: Vec<(EntityId, f32, f32, f32)>) {
         if buildings == self.buildings {
@@ -188,6 +204,8 @@ pub struct Walker {
     pub escape: Option<Cell>,
     /// Land, sea, or both.
     pub domain: Domain,
+    /// Whose unit it is: their gates let it through.
+    pub player: Option<PlayerId>,
 }
 
 impl Walker {
@@ -197,12 +215,21 @@ impl Walker {
             inside: obstacles.building_at(cell_of(x, z)),
             escape: None,
             domain: Domain::Land,
+            player: None,
         }
     }
 
     /// The same walker, going where `domain` allows.
     pub fn on(self, domain: Domain) -> Self {
         Self { domain, ..self }
+    }
+
+    /// The same walker, one of `player`'s units.
+    pub fn of(self, player: PlayerId) -> Self {
+        Self {
+            player: Some(player),
+            ..self
+        }
     }
 
     /// Whether `cell` is near enough to where they were hemmed in for them
@@ -219,12 +246,13 @@ impl Walker {
 }
 
 /// Whether nothing solid on `cell` stops `walker`: no building, tree or
-/// peak, or one it passes, or one it may push past while escaping.
+/// peak, or one it passes (its own gate among them), or one it may push
+/// past while escaping.
 fn unobstructed(obstacles: &Obstacles, walker: &Walker, cell: Cell) -> bool {
     walker.escapes(cell)
-        || obstacles
-            .building_at(cell)
-            .is_none_or(|building| walker.passes(building))
+        || obstacles.building_at(cell).is_none_or(|building| {
+            walker.passes(building) || obstacles.opens_for(building, walker.player)
+        })
 }
 
 /// Whether `walker` may stand on `cell`: its centre is on terrain it can
@@ -245,13 +273,19 @@ pub fn point_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, x: f32,
 /// the map.
 pub fn obstacle_system(
     mut obstacles: ResMut<Obstacles>,
-    buildings: Query<(&SimEntity, &SimPosition, &Building)>,
+    buildings: Query<(&SimEntity, &SimPosition, &Building, &Owner)>,
     nodes: Query<(&SimEntity, &SimPosition, &ResourceNode)>,
 ) {
+    let gates: BTreeMap<EntityId, PlayerId> = buildings
+        .iter()
+        .filter(|(.., b, _)| b.building_type == BuildingType::Gate)
+        .map(|(sim, .., owner)| (sim.id, owner.player_id))
+        .collect();
+    obstacles.set_gates(gates);
     let mut list: Vec<(EntityId, f32, f32, f32)> = buildings
         .iter()
-        .filter(|(_, _, b)| b.building_type != BuildingType::Farm)
-        .map(|(sim, pos, b)| (sim.id, pos.x, pos.z, b.footprint as f32 / 2.0))
+        .filter(|(_, _, b, _)| b.building_type != BuildingType::Farm)
+        .map(|(sim, pos, b, _)| (sim.id, pos.x, pos.z, b.footprint as f32 / 2.0))
         .chain(
             nodes
                 .iter()
@@ -276,6 +310,8 @@ type PathQuery<'w, 's> = Query<
         Option<&'static Mobility>,
         // A formation's spot moves with the destination.
         Option<&'static mut Facing>,
+        // Their own gates let them through.
+        Option<&'static Owner>,
     ),
     Or<(Changed<MoveTarget>, With<Repath>)>,
 >;
@@ -294,10 +330,14 @@ pub fn pathfinding_system(
     roads: Res<Roads>,
     mut units: PathQuery,
 ) {
-    for (entity, pos, mut target, mut task, repath, mobility, mut facing) in units.iter_mut() {
+    for (entity, pos, mut target, mut task, repath, mobility, mut facing, owner) in units.iter_mut()
+    {
         let own = task.as_ref().and_then(|t| t.building());
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let mut walker = Walker::new(&obstacles, own, pos.x, pos.z).on(domain);
+        if let Some(owner) = owner {
+            walker = walker.of(owner.player_id);
+        }
         if repath.is_some() {
             commands.entity(entity).remove::<Repath>();
         }
@@ -1214,6 +1254,34 @@ mod tests {
             );
             at = next;
         }
+    }
+
+    #[test]
+    fn a_gate_lets_its_owner_through_and_no_one_else() {
+        let map = open_map();
+        let mut obstacles = Obstacles::default();
+        // A wall along x = 5 from z = -8 to 8, a gate in its middle.
+        let wall: Vec<(EntityId, f32, f32, f32)> = (-8..=8)
+            .map(|z| (EntityId(100 + (z + 8) as u64), 5.0, z as f32, 0.5))
+            .collect();
+        let gate = EntityId(108);
+        obstacles.set(wall);
+        obstacles.set_gates(BTreeMap::from([(gate, PlayerId::PLAYER_1)]));
+        let (from, to) = (cell_of(0.0, 0.0), cell_of(10.0, 0.0));
+        let length = |walker: &Walker| {
+            find_path(&map, &obstacles, &Roads::default(), walker, from, to)
+                .expect("a way")
+                .len()
+        };
+        let mine = Walker::default().of(PlayerId::PLAYER_1);
+        let theirs = Walker::default().of(PlayerId::PLAYER_2);
+        // Straight through for its owner: twenty cells.
+        assert!(length(&mine) <= 21, "{}", length(&mine));
+        // Round the end of the wall for anyone else.
+        assert!(length(&theirs) > 30, "{}", length(&theirs));
+        // Nor may they stand in it.
+        assert!(!cell_free(&map, &obstacles, &theirs, cell_of(5.0, 0.0)));
+        assert!(cell_free(&map, &obstacles, &mine, cell_of(5.0, 0.0)));
     }
 
     #[test]
