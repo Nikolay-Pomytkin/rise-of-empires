@@ -6,10 +6,15 @@
 //! shortest way between them along it (through their [`on_border`] tiles,
 //! four ways from tile to tile, so the wall has no gaps a unit could slip
 //! through diagonally) and lays a piece on each tile of the way that
-//! nothing stands on. Something solid in the way (a building, a tree, a
-//! peak) closes the line itself. Something people walk over (a farm, an
-//! oil seep, a rare site and the ground its merchants camp on) would leave
-//! a gap, so the way goes round it: round its far side, on no one's land
+//! nothing stands on. A building in the way closes the line itself. A tree
+//! or a peak stops a walker only round its middle, so it takes only the
+//! tiles whose middle it blocks, and the wall goes right up to it; and
+//! since two trees side by side may still stand far enough apart to walk
+//! between, the line is followed on the movement grid as pathfinding has it,
+//! and a piece goes on a tree or peak wherever a walker would otherwise get
+//! across ([`seal`]). Something people walk over (a farm, an oil seep, a
+//! rare site and the ground its merchants camp on) would leave a gap, so
+//! the way goes round it: round its far side, on no one's land
 //! up to [`PAST_BORDER`] tiles past the border, so it ends up inside the
 //! wall; where that side is closed (someone else's land, water), round its
 //! near side on the player's own land, with a gate in the way round so
@@ -24,11 +29,15 @@
 //! both plan with this, so they agree.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use crate::ids::PlayerId;
 use crate::map::{GameMap, Terrain};
-use crate::placement::{footprint_tiles, Occupant, OccupantKind};
+use crate::placement::{
+    footprint_tiles, grid_position, Occupant, OccupantKind, GRID_STEPS, UNIT_RADIUS,
+};
+use crate::resources::ResourceType;
 use crate::territory::Territory;
 use crate::BuildingType;
 
@@ -69,8 +78,51 @@ pub enum WallGround {
     /// site and the ring round it its merchants camp on): no wall goes
     /// there, so the wall goes round it.
     Taken,
-    /// Something solid: a building, a tree, a peak, a wall.
+    /// A tree or a mountain peak, solid round its middle only, on a tile
+    /// whose middle it blocks. No wall goes there unless a walker could
+    /// get through between it and the next ([`seal`]).
+    Node,
+    /// Something solid: a building, a wall.
     Solid,
+}
+
+impl WallGround {
+    /// Which wins where two things share a tile.
+    fn weight(self) -> u8 {
+        match self {
+            WallGround::Open => 0,
+            WallGround::Node => 1,
+            WallGround::Taken => 2,
+            WallGround::Solid => 3,
+        }
+    }
+}
+
+/// A cell of the movement grid, half a tile across ([`GRID_STEPS`] to a
+/// tile), as pathfinding has them: centre at (x, z) / [`GRID_STEPS`].
+type Cell = (i32, i32);
+
+// A tile's cells below are its middle, its edges and its corners.
+const _: () = assert!(GRID_STEPS == 2);
+
+/// The cells of tile (x, z), edges and corners included: those a piece of
+/// wall on it blocks.
+fn cells_of((x, z): (i32, i32)) -> impl Iterator<Item = Cell> {
+    (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (2 * x + dx, 2 * z + dz)))
+}
+
+/// The tiles cell `cell` lies on: one, or two or four where it is on their
+/// edge.
+fn tiles_of((cx, cz): Cell) -> impl Iterator<Item = (i32, i32)> {
+    let span = |c: i32| {
+        if c % 2 == 0 {
+            c / 2..=c / 2
+        } else {
+            (c - 1).div_euclid(2)..=(c + 1).div_euclid(2)
+        }
+    };
+    let xs = span(cx);
+    span(cz).flat_map(move |z| xs.clone().map(move |x| (x, z)))
 }
 
 /// What stands on each tile, from everything on the map that a building
@@ -79,21 +131,38 @@ pub enum WallGround {
 pub struct TileGround {
     /// Looked up, never iterated.
     tiles: HashMap<(i32, i32), WallGround>,
+    /// The solid squares that stop a walker (centre and how far from it a
+    /// walker's centre is stopped), under each tile they reach into, as
+    /// pathfinding's obstacles are: buildings but farms, trees, peaks and
+    /// oil seeps. Looked up, never iterated.
+    solids: HashMap<(i32, i32), Vec<(f32, f32, f32)>>,
 }
 
 impl TileGround {
     pub fn new(occupants: &[Occupant]) -> Self {
-        let mut tiles: HashMap<(i32, i32), WallGround> = HashMap::new();
+        let mut ground = Self::default();
         for occupant in occupants {
+            // How far round its centre it stops a walker, if it does.
             let solid = match occupant.kind {
-                OccupantKind::Building(kind) => kind != BuildingType::Farm,
-                OccupantKind::Resource(resource) => resource.solid_half() > 0.0,
-                OccupantKind::Rare => false,
+                OccupantKind::Building(BuildingType::Farm) | OccupantKind::Rare => None,
+                OccupantKind::Building(_) => Some(occupant.size as f32 / 2.0),
+                OccupantKind::Resource(resource) => {
+                    Some(resource.solid_half()).filter(|&half| half > 0.0)
+                }
             };
-            let ground = if solid {
-                WallGround::Solid
-            } else {
-                WallGround::Taken
+            let reach = solid.map(|half| half + UNIT_RADIUS);
+            if let Some(reach) = reach {
+                ground.add_solid(occupant.x, occupant.z, reach);
+            }
+            let kind = match occupant.kind {
+                OccupantKind::Building(BuildingType::Farm) => WallGround::Taken,
+                OccupantKind::Building(_) => WallGround::Solid,
+                OccupantKind::Resource(ResourceType::Wood | ResourceType::Stone) => {
+                    WallGround::Node
+                }
+                // An oil seep is walked over round its middle, and an oil
+                // well goes on it; fish are out on the water.
+                OccupantKind::Resource(_) | OccupantKind::Rare => WallGround::Taken,
             };
             // A rare site keeps the ring of tiles round it, where its
             // merchants camp (`rares::spot`), clear of wall too.
@@ -101,19 +170,50 @@ impl TileGround {
                 OccupantKind::Rare => occupant.size + 2,
                 _ => occupant.size,
             };
-            for tile in footprint_tiles(size, occupant.x, occupant.z) {
-                let here = tiles.entry(tile).or_insert(ground);
-                if ground == WallGround::Solid {
-                    *here = WallGround::Solid;
+            for (x, z) in footprint_tiles(size, occupant.x, occupant.z) {
+                // A tree or a peak only where it blocks the tile's middle:
+                // a piece of wall may stand right beside it.
+                if kind == WallGround::Node {
+                    let reach = reach.unwrap_or(0.0);
+                    if (x as f32 - occupant.x).abs() >= reach
+                        || (z as f32 - occupant.z).abs() >= reach
+                    {
+                        continue;
+                    }
+                }
+                let here = ground.tiles.entry((x, z)).or_insert(kind);
+                if kind.weight() > here.weight() {
+                    *here = kind;
                 }
             }
         }
-        Self { tiles }
+        ground
+    }
+
+    fn add_solid(&mut self, x: f32, z: f32, reach: f32) {
+        let tiles = |c: f32| (c - reach + 0.5).floor() as i32..=(c + reach + 0.5).floor() as i32;
+        for tz in tiles(z) {
+            for tx in tiles(x) {
+                self.solids.entry((tx, tz)).or_default().push((x, z, reach));
+            }
+        }
     }
 
     /// What stands on tile (x, z).
     pub fn at(&self, x: i32, z: i32) -> WallGround {
         self.tiles.get(&(x, z)).copied().unwrap_or(WallGround::Open)
+    }
+
+    /// Whether something solid stops a walker on `cell`, as pathfinding
+    /// would have it: the cell's centre within reach of a solid square.
+    fn blocks(&self, (cx, cz): Cell) -> bool {
+        let (x, z) = grid_position(cx, cz);
+        let tile = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
+        self.solids.get(&tile).is_some_and(|squares| {
+            squares
+                .iter()
+                .any(|&(sx, sz, reach)| (sx - x).abs() < reach && (sz - z).abs() < reach)
+        })
     }
 }
 
@@ -189,20 +289,23 @@ const STEPS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 
 /// The wall `player` would lay along their border from tile `from` to tile
 /// `to` (each one of their [`on_border`] tiles): a piece on every tile of
-/// the way whose `ground` is open, in order from `from`. The way keeps to
-/// the border, and goes round what its `ground` calls [`WallGround::Taken`]
-/// (see the module's notes). `road` is whether a road crosses a tile. `None` if the two are not joined by the
-/// border within [`MAX_WALL_TILES`]. A way with nowhere open on it is an
-/// empty plan.
+/// the way whose ground (`tiles`) is open, and on a tree or a peak wherever the
+/// line would let a walker through without one ([`seal`]), in order from
+/// `from`. The way keeps to the border, and goes round what `tiles` calls
+/// [`WallGround::Taken`] (see the module's notes). `road` is whether
+/// a road crosses a tile. `None` if the two are not joined by the border
+/// within [`MAX_WALL_TILES`]. A way with nowhere open on it is an empty
+/// plan.
 pub fn wall_plan(
     map: &GameMap,
     territory: &Territory,
     player: PlayerId,
     from: (i32, i32),
     to: (i32, i32),
-    ground: impl Fn(i32, i32) -> WallGround,
+    tiles: &TileGround,
     road: impl Fn(i32, i32) -> bool,
 ) -> Option<Vec<WallPiece>> {
+    let ground = |x: i32, z: i32| tiles.at(x, z);
     let border = |(x, z): (i32, i32)| on_border(map, territory, player, x, z);
     if !border(from) || !border(to) {
         return None;
@@ -234,7 +337,8 @@ pub fn wall_plan(
         |(x, z): (i32, i32)| map.terrain(x, z) == Terrain::Land && ground(x, z) == WallGround::Open;
     // Whether a walker could cross it (a farm or a rare site's ground too).
     let walkable = |(x, z): (i32, i32)| {
-        map.terrain(x, z) == Terrain::Land && ground(x, z) != WallGround::Solid
+        map.terrain(x, z) == Terrain::Land
+            && matches!(ground(x, z), WallGround::Open | WallGround::Taken)
     };
     // The tiles either side of the line at way[i], across it, if it runs
     // straight there.
@@ -279,19 +383,22 @@ pub fn wall_plan(
             .min_by_key(|&j| ((2 * j as i64 - middle).abs(), j));
         round_gates.extend(best);
     }
+    let pieced = seal(map, tiles, &way);
     let mut pieces = Vec::new();
     // Tiles since the last gate (or since the start: half the stretch, so
     // even a short wall gets one in its middle).
     let mut since = GATE_EVERY / 2;
     for (i, &tile) in way.iter().enumerate() {
         since += 1;
-        if ground(tile.0, tile.1) != WallGround::Open {
+        if !pieced[i] {
             continue;
         }
-        let crossed = road(tile.0, tile.1);
+        // A piece among the trees is never a gate.
+        let clear = ground(tile.0, tile.1) == WallGround::Open;
+        let crossed = clear && road(tile.0, tile.1);
         // A gate in a straight stretch, with open ground either side to
         // walk through to.
-        let straight = across(i).is_some_and(|sides| sides.iter().all(|&t| open(t)));
+        let straight = clear && across(i).is_some_and(|sides| sides.iter().all(|&t| open(t)));
         let gate = crossed || round_gates.contains(&i) || (since >= GATE_EVERY && straight);
         if gate {
             since = 0;
@@ -299,6 +406,172 @@ pub fn wall_plan(
         pieces.push(WallPiece { tile, gate });
     }
     Some(pieces)
+}
+
+/// Which tiles of `way` get a piece of wall: each open one, then a tree or
+/// a peak wherever a walker could still get across the line without one.
+///
+/// A tree stops a walker only round its trunk, so a tree on the line between
+/// two pieces closes it, but two side by side on it may stand far enough
+/// apart for a walker to pass between them, and so may a peak and what is
+/// beside it. So each stretch of the line without pieces (between pieces,
+/// or the line's ends) is followed on the movement grid as pathfinding has
+/// it ([`TileGround::blocks`]), and while there is a way across it a piece
+/// goes on the first tree or peak that way passes. Ground people walk over
+/// is left to its gap.
+fn seal(map: &GameMap, tiles: &TileGround, way: &[(i32, i32)]) -> Vec<bool> {
+    let ground = |k: usize| tiles.at(way[k].0, way[k].1);
+    let mut pieced: Vec<bool> = (0..way.len())
+        .map(|k| ground(k) == WallGround::Open)
+        .collect();
+    // Looked up, never iterated.
+    let index: HashMap<(i32, i32), usize> = way.iter().enumerate().map(|(k, &t)| (t, k)).collect();
+    let mut start = 0;
+    while start < way.len() {
+        let bare = |k: usize, pieced: &[bool]| !pieced[k] && ground(k) != WallGround::Taken;
+        if !bare(start, &pieced) {
+            start += 1;
+            continue;
+        }
+        let mut end = start;
+        while end < way.len() && bare(end, &pieced) {
+            end += 1;
+        }
+        while let Some(passed) = way_across(map, tiles, way, &index, start..end, &pieced) {
+            let Some(k) = passed.into_iter().find(|&k| ground(k) == WallGround::Node) else {
+                break;
+            };
+            pieced[k] = true;
+        }
+        start = end;
+    }
+    pieced
+}
+
+/// A way a walker could cross the line at `way[run]` (tiles without a
+/// piece), on the movement grid: from a cell beside the line on one side to
+/// one on the other, through the cells of the run's tiles and of those
+/// beside them. Every other tile of the way, and the ground just past
+/// either end of the line, counts as shut. The tiles of the run it passes,
+/// in order, if there is one.
+fn way_across(
+    map: &GameMap,
+    tiles: &TileGround,
+    way: &[(i32, i32)],
+    index: &HashMap<(i32, i32), usize>,
+    run: Range<usize>,
+    pieced: &[bool],
+) -> Option<Vec<usize>> {
+    let step = |a: (i32, i32), b: (i32, i32)| (b.0 - a.0, b.1 - a.1);
+    // The tiles to the left and the right of each step into and out of the
+    // run's tiles.
+    let mut left = BTreeSet::new();
+    let mut right = BTreeSet::new();
+    for k in run.clone() {
+        let tile = way[k];
+        let into = k.checked_sub(1).map(|j| step(way[j], tile));
+        let out = way.get(k + 1).map(|&next| step(tile, next));
+        for (dx, dz) in into.into_iter().chain(out) {
+            // A quarter turn to the left of the step.
+            let (lx, lz) = (-dz, dx);
+            for (side, (sx, sz)) in [(&mut left, (lx, lz)), (&mut right, (-lx, -lz))] {
+                let beside = (tile.0 + sx, tile.1 + sz);
+                if !index.contains_key(&beside) {
+                    side.insert(beside);
+                }
+            }
+        }
+    }
+    // A tile on both sides lies between two stretches of the run: it is on
+    // neither.
+    let between: Vec<(i32, i32)> = left.intersection(&right).copied().collect();
+    for tile in &between {
+        left.remove(tile);
+        right.remove(tile);
+    }
+    // Just past the line's ends, where the wall stops.
+    let past_ends: Vec<(i32, i32)> = [
+        (run.start == 0 && way.len() > 1).then(|| {
+            let (dx, dz) = step(way[0], way[1]);
+            (way[0].0 - dx, way[0].1 - dz)
+        }),
+        (run.end == way.len() && way.len() > 1).then(|| {
+            let last = way.len() - 1;
+            let (dx, dz) = step(way[last - 1], way[last]);
+            (way[last].0 + dx, way[last].1 + dz)
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let shut = |cell: Cell| {
+        tiles_of(cell).any(|tile| {
+            past_ends.contains(&tile)
+                || index
+                    .get(&tile)
+                    .is_some_and(|&k| !run.contains(&k) || pieced[k])
+        })
+    };
+    // Looked up, never iterated.
+    let region: HashSet<Cell> = run
+        .clone()
+        .map(|k| way[k])
+        .chain(left.iter().copied())
+        .chain(right.iter().copied())
+        .chain(between)
+        .flat_map(cells_of)
+        .collect();
+    let free = |cell: Cell| {
+        let (x, z) = grid_position(cell.0, cell.1);
+        region.contains(&cell) && !shut(cell) && map.is_land(x, z) && !tiles.blocks(cell)
+    };
+    // Beside the line, not on it.
+    let off_line = |cell: Cell| tiles_of(cell).all(|tile| !index.contains_key(&tile));
+    let ends: HashSet<Cell> = right
+        .iter()
+        .flat_map(|&tile| cells_of(tile))
+        .filter(|&cell| off_line(cell) && free(cell))
+        .collect();
+    // Each cell reached, from the cell before it. Looked up, never iterated.
+    let mut came: HashMap<Cell, Cell> = HashMap::new();
+    let mut queue = VecDeque::new();
+    for cell in left.iter().flat_map(|&tile| cells_of(tile)) {
+        if off_line(cell) && free(cell) && !came.contains_key(&cell) {
+            came.insert(cell, cell);
+            queue.push_back(cell);
+        }
+    }
+    while let Some(cell) = queue.pop_front() {
+        if ends.contains(&cell) {
+            let mut cells = vec![cell];
+            let mut at = cell;
+            while came[&at] != at {
+                at = came[&at];
+                cells.push(at);
+            }
+            let mut passed = Vec::new();
+            for cell in cells.into_iter().rev() {
+                for tile in tiles_of(cell) {
+                    if let Some(&k) = index.get(&tile) {
+                        if run.contains(&k) && !passed.contains(&k) {
+                            passed.push(k);
+                        }
+                    }
+                }
+            }
+            return Some(passed);
+        }
+        // Four ways: a diagonal step needs both cells beside it free, so it
+        // reaches nothing these don't.
+        for (dx, dz) in STEPS {
+            let next = (cell.0 + dx, cell.1 + dz);
+            if !came.contains_key(&next) && free(next) {
+                came.insert(next, cell);
+                queue.push_back(next);
+            }
+        }
+    }
+    None
 }
 
 /// The cheapest way from `from` to `to`, each tile costing what `cost`
@@ -404,7 +677,7 @@ mod tests {
             me,
             from,
             to,
-            |_, _| WallGround::Open,
+            &TileGround::default(),
             |_, _| false,
         )
         .unwrap();
@@ -433,7 +706,7 @@ mod tests {
             me,
             from,
             to,
-            |_, _| WallGround::Open,
+            &TileGround::default(),
             |_, _| false,
         )
         .unwrap();
@@ -444,13 +717,14 @@ mod tests {
             me,
             from,
             to,
-            |x, z| {
-                if (x, z) == tree {
-                    WallGround::Solid
-                } else {
-                    WallGround::Open
-                }
-            },
+            &TileGround::new(&[Occupant {
+                x: tree.0 as f32,
+                z: tree.1 as f32,
+                size: 1,
+                kind: OccupantKind::Building(BuildingType::Wall),
+                owner: Some(me),
+                claimed: false,
+            }]),
             |x, z| (x, z) == road,
         )
         .unwrap();
@@ -458,6 +732,118 @@ mod tests {
         assert!(!tiles.contains(&tree));
         assert_eq!(tiles.len(), open.len() - 1);
         assert!(plan.iter().any(|p| p.tile == road && p.gate));
+    }
+
+    /// A tree at (x, z).
+    fn tree(x: f32, z: f32) -> Occupant {
+        Occupant {
+            x,
+            z,
+            size: ResourceType::Wood.footprint(),
+            kind: OccupantKind::Resource(ResourceType::Wood),
+            owner: None,
+            claimed: false,
+        }
+    }
+
+    /// Two tiles side by side on a straight stretch of a wall from (12, 0)
+    /// to (0, 12) on open ground, and the way it takes from one to the other
+    /// (a step of one tile).
+    fn straight_stretch() -> ((i32, i32), (i32, i32), (i32, i32)) {
+        let (map, territory) = world();
+        let open = wall_plan(
+            &map,
+            &territory,
+            PlayerId(1),
+            (12, 0),
+            (0, 12),
+            &TileGround::default(),
+            |_, _| false,
+        )
+        .unwrap();
+        let tiles: Vec<(i32, i32)> = open.iter().map(|p| p.tile).collect();
+        let i = (1..tiles.len() - 2)
+            .find(|&i| {
+                let step = |a: (i32, i32), b: (i32, i32)| (b.0 - a.0, b.1 - a.1);
+                let s = step(tiles[i], tiles[i + 1]);
+                step(tiles[i - 1], tiles[i]) == s && step(tiles[i + 1], tiles[i + 2]) == s
+            })
+            .expect("a straight stretch");
+        let s = (tiles[i + 1].0 - tiles[i].0, tiles[i + 1].1 - tiles[i].1);
+        (tiles[i], tiles[i + 1], s)
+    }
+
+    #[test]
+    fn a_tree_takes_only_the_tiles_whose_middle_it_blocks() {
+        // Near a tile's middle: that tile only.
+        let ground = TileGround::new(&[tree(3.1, 4.0)]);
+        assert_eq!(ground.at(3, 4), WallGround::Node);
+        assert_eq!(ground.at(4, 4), WallGround::Open);
+        assert_eq!(ground.at(2, 4), WallGround::Open);
+        // On the edge between two: both, as it blocks both middles.
+        let ground = TileGround::new(&[tree(3.48, 4.0)]);
+        assert_eq!(ground.at(3, 4), WallGround::Node);
+        assert_eq!(ground.at(4, 4), WallGround::Node);
+        // An oil seep is walked over round its middle, and an oil well goes
+        // on it: the wall goes round it.
+        let seep = TileGround::new(&[Occupant {
+            size: ResourceType::Oil.footprint(),
+            kind: OccupantKind::Resource(ResourceType::Oil),
+            ..tree(3.0, 4.0)
+        }]);
+        assert_eq!(seep.at(4, 5), WallGround::Taken);
+    }
+
+    #[test]
+    fn a_wall_goes_between_the_trees_and_on_one_only_where_a_walker_would_pass() {
+        let (map, territory) = world();
+        let me = PlayerId(1);
+        let plan = |trees: &[Occupant]| {
+            wall_plan(
+                &map,
+                &territory,
+                me,
+                (12, 0),
+                (0, 12),
+                &TileGround::new(trees),
+                |_, _| false,
+            )
+            .unwrap()
+        };
+        let open = plan(&[]);
+        let (a, b, (dx, dz)) = straight_stretch();
+        let has = |plan: &[WallPiece], tile| plan.iter().any(|p| p.tile == tile);
+
+        // A tree on the line between two pieces closes it: no piece on it,
+        // and one on each tile beside it.
+        let lone = plan(&[tree(a.0 as f32, a.1 as f32)]);
+        assert!(!has(&lone, a));
+        assert_eq!(lone.len(), open.len() - 1);
+
+        // Two side by side, but standing apart along the line (each well
+        // off its tile's middle, away from the other): a walker passes
+        // between them, so one of them gets a piece too.
+        let apart = [
+            tree(a.0 as f32 - 0.4 * dx as f32, a.1 as f32 - 0.4 * dz as f32),
+            tree(b.0 as f32 + 0.4 * dx as f32, b.1 as f32 + 0.4 * dz as f32),
+        ];
+        let ground = TileGround::new(&apart);
+        assert_eq!(ground.at(a.0, a.1), WallGround::Node);
+        assert_eq!(ground.at(b.0, b.1), WallGround::Node);
+        let sealed = plan(&apart);
+        assert!(has(&sealed, a) != has(&sealed, b), "{a:?} {b:?}");
+        assert_eq!(sealed.len(), open.len() - 1);
+        // No gate among the trees.
+        assert!(sealed.iter().all(|p| !p.gate || p.tile != a && p.tile != b));
+
+        // Close together, they shut the line between them themselves.
+        let close = [
+            tree(a.0 as f32 + 0.3 * dx as f32, a.1 as f32 + 0.3 * dz as f32),
+            tree(b.0 as f32 - 0.3 * dx as f32, b.1 as f32 - 0.3 * dz as f32),
+        ];
+        let shut = plan(&close);
+        assert!(!has(&shut, a) && !has(&shut, b));
+        assert_eq!(shut.len(), open.len() - 2);
     }
 
     /// [`world`], with player 2 holding a disc right beside player 1's east
@@ -484,16 +870,7 @@ mod tests {
         let me = PlayerId(1);
         let from = snap_to_border(map, territory, me, 12.0, -7.0).unwrap();
         let to = snap_to_border(map, territory, me, 12.0, 7.0).unwrap();
-        wall_plan(
-            map,
-            territory,
-            me,
-            from,
-            to,
-            |x, z| ground.at(x, z),
-            |_, _| false,
-        )
-        .unwrap()
+        wall_plan(map, territory, me, from, to, ground, |_, _| false).unwrap()
     }
 
     /// A rare site on player 1's east border, at (11, 0).
@@ -648,7 +1025,7 @@ mod tests {
     fn no_wall_off_the_border() {
         let (map, territory) = world();
         let me = PlayerId(1);
-        let open = |_: i32, _: i32| WallGround::Open;
+        let open = &TileGround::default();
         let no_road = |_: i32, _: i32| false;
         assert!(wall_plan(&map, &territory, me, (0, 0), (12, 0), open, no_road).is_none());
         // Too far round in one go.
