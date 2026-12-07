@@ -649,7 +649,7 @@ pub fn process_commands(
                     player,
                     from,
                     to,
-                    |x, z| ground.at(x, z),
+                    &ground,
                     |x, z| roads.network().is_road(x, z),
                 ) else {
                     continue;

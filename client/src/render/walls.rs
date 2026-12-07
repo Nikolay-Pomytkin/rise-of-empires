@@ -223,7 +223,7 @@ pub fn wall_preview(
         player,
         from,
         to,
-        |x, z| ground.at(x, z),
+        &ground,
         |x, z| info.roads().is_road(x, z),
     ) else {
         return problem("No way along your border between these");

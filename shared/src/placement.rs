@@ -668,8 +668,14 @@ pub fn check_site(
     }
 
     let size = def.footprint as f32;
-    // The deposit a building that stands on one covers (see `on_deposit`).
+    // The deposit a building that stands on one covers (see `on_deposit`),
+    // and the trees and peaks a wall goes beside, or on where they would
+    // leave a way through (`walls::wall_plan` keeps it off them otherwise).
     let covered = |occupant: &Occupant| match def.placement {
+        _ if def.building_type.is_wall() => matches!(
+            occupant.kind,
+            OccupantKind::Resource(ResourceType::Wood | ResourceType::Stone)
+        ),
         Placement::OnDeposit { resource } => on_deposit(occupant, resource, cx, cz),
         _ => false,
     };
