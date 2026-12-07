@@ -916,7 +916,7 @@ fn animate_citizen(
             }
         }
         // Boats sail, and a fishing boat at its site casts its nets.
-        UnitType::FishingBoat | UnitType::Warship => {
+        UnitType::FishingBoat | UnitType::Warship | UnitType::Transport => {
             if let Some(fish) = fish {
                 citizen.direction = direction_index(fish - shown, directions);
                 CitizenAnim::Fish

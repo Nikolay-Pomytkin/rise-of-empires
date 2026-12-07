@@ -56,9 +56,10 @@ impl Fisher {
     }
 }
 
-/// A unit inside a building, out of sight: a scholar working in its
-/// university, or a soldier garrisoned in a castle. It takes no orders and
-/// doesn't move.
+/// A unit inside a building or aboard a ship, out of sight: a scholar
+/// working in its university, a soldier garrisoned in a castle, or a land
+/// unit aboard a transport (which carries it along: `ferry_system`). It
+/// takes no orders and doesn't move by itself.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Inside(pub EntityId);
 
@@ -81,6 +82,20 @@ pub const ON_SPOT: f32 = 0.75;
 /// there, if there is room; any other order calls it off.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Garrisoning(pub EntityId);
+
+/// A land unit on its way aboard one of its owner's transports
+/// (`GameCommand::Board`). `ferry_system` takes it aboard once it is
+/// beside the ship, if there is room; any other order calls it off.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Boarding(pub EntityId);
+
+/// A transport sailing to put those aboard ashore (`GameCommand::Unload`):
+/// `ferry_system` lets them off on the land beside it once it stops,
+/// nearest `land` first. Any other order calls it off.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Unloading {
+    pub land: (f32, f32),
+}
 
 /// What a citizen was before it was let out of the building it worked
 /// inside (a scholar, out of a university). It lives as any other citizen,
