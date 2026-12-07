@@ -29,6 +29,7 @@ import kit  # noqa: E402
 import leaders  # noqa: E402
 import models  # noqa: E402
 import terra  # noqa: E402
+import transport  # noqa: E402
 import wonders  # noqa: E402
 import wonders_enlightenment  # noqa: E402
 import wonders_gunpowder  # noqa: E402
@@ -244,6 +245,9 @@ CARAVAN_BOUNDS = ((-1.25, -1.25, 0.0), (1.25, 1.25, 1.5))
 UNITS = {
     "fishing_boat": (models.FishingBoat, {"idle": 6, "sail": 8, "fish": 8}, ((-1.05, -1.05, 0.0), (1.05, 1.05, 1.25)), models.FISHING_BOAT_SCALE),
     "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
+    # The transport (transport.py): one look for every culture and era. It
+    # never fights; those it carries are hidden aboard.
+    "transport": (transport.Transport, {"idle": 6, "sail": 8}, transport.BOUNDS, 1.0),
     # One look for every culture. It doesn't work, so it has no `gather`.
     "scout": (models.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
     # Soldiers (army.py), one look for every culture. On foot they are the
@@ -362,6 +366,7 @@ PORTRAITS = {
     "dockyard_asian": (lambda: _dockyard_scene("_asian"), (0.45, -0.45, 0.45), 5.0, 22, True),
     "fishing_boat": (lambda: _boat_scene(models.FishingBoat, "idle", 0.0, 155), (0.14, -0.06, 0.5), 2.15, 14, True),
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
+    "transport": (lambda: _boat_scene(transport.Transport, "sail", 0.25, 150), (0.0, 0.0, 0.95), 3.3, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
     "scout": (_scout_bust, (0, 0, 1.12), 0.76, 6, True),
     "infantry": (lambda: _soldier_bust(army.Infantry), (0, 0, 1.14), 0.82, 6, True),
@@ -385,7 +390,7 @@ for _name, (_z, _size) in {
 }.items():
     PORTRAITS[_name] = (WONDERS[_name][0], (0, 0, _z), _size, 22, True)
 # Portraits on water instead of grass.
-WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}
+WATER_PORTRAITS = {"fish", "fishing_boat", "warship", "transport"}
 # Culture variants of the building and citizen portraits.
 for _culture in CULTURES:
     PORTRAITS[f"citizen_{_culture}"] = (
@@ -417,7 +422,7 @@ for _leader in leaders.LEADERS:
 
 # Things on the water cast no shadow on the ground (the game draws foam
 # where they meet the water instead).
-NO_SHADOW = {"fish", "fishing_boat", "warship"}
+NO_SHADOW = {"fish", "fishing_boat", "warship", "transport"}
 
 
 # -----------------------------------------------------------------------------
@@ -505,6 +510,7 @@ UNIT_PORTRAITS = {
     "trebuchet": ("engine", 160),
     "caravan": ("engine", 265),
     "warship": ("boat", "sail", 0.25, 150),
+    "transport": ("boat", "sail", 0.25, 150),
     "fishing_boat": ("boat", "idle", 0.0, 155),
 }
 

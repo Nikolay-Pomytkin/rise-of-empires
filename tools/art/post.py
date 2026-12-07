@@ -253,6 +253,7 @@ ANIM_FPS = {
 UNIT_CFG = {
     "fishing_boat": (3, 0.0, 0.55, {"idle": 4.0}),
     "warship": (3, 0.0, 0.95, {"idle": 4.0}),
+    "transport": (3, 0.0, 0.9, {"idle": 4.0}),
     # On foot, like a citizen: the same filter, shadow and ring.
     "scout": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
     # Soldiers on foot: the citizen's filter, shadow and ring too.
