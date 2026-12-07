@@ -54,6 +54,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
+        UnitType::Transport => "Carries soldiers, horsemen and siege engines across the water, and puts them ashore wherever you send it. Never fights; those aboard go down with it.",
     }
 }
 

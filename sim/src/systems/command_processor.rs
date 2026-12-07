@@ -14,9 +14,10 @@ use crate::{
     components::*,
     data::{GameData, PlayerModifiers},
     systems::{
-        assign_build, become_unit, formation_spots, free_slot, garrison_exits, nearest_other,
-        occupied_slots, reaches, remove_unit, route_tiles_of, spawn_building, trade_posts,
-        work_spot, Obstacles, Post, TerritoryMap,
+        assign_build, become_unit, cell_of, formation_spots, free_slot, garrison_exits,
+        nearest_other, occupied_slots, reaches, remove_unit, route_tiles_of, shore_beside,
+        spawn_building, trade_posts, work_spot, Obstacles, Post, TerritoryMap, BOARD_REACH,
+        LANDING_RINGS,
     },
     world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
     TickConfig, TickScheduler,
@@ -98,6 +99,7 @@ pub fn process_commands(
         obstacles,
         mut traders,
         mut regions,
+        ships,
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
@@ -119,6 +121,8 @@ pub fn process_commands(
         Query<&mut Trader>,
         // Derived from the map alone, so not part of the state.
         Local<Option<LandRegions>>,
+        // Whether a ship is under way, and sent to unload.
+        Query<(Has<MoveTarget>, Has<Unloading>)>,
     ),
 ) {
     // Advance tick
@@ -153,7 +157,8 @@ pub fn process_commands(
             GameCommand::Move { entities, .. }
             | GameCommand::Stop { entities }
             | GameCommand::Work { entities, .. }
-            | GameCommand::Garrison { entities, .. } => Some(entities.as_slice()),
+            | GameCommand::Garrison { entities, .. }
+            | GameCommand::Board { entities, .. } => Some(entities.as_slice()),
             GameCommand::Build { builders, .. } => Some(builders.as_slice()),
             GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
             GameCommand::Explore { scouts } => Some(scouts.as_slice()),
@@ -166,8 +171,9 @@ pub fn process_commands(
                 }
             });
         }
-        // And any order to a unit calls off its way into a garrison (a new
-        // Garrison order gives it a new one).
+        // And any order to a unit calls off its way into a garrison or
+        // aboard a ship, and a transport's unloading (a new order of the
+        // kind gives it a new one).
         let ordered = match &stamped.command {
             GameCommand::Attack { entities, .. } | GameCommand::AttackMove { entities, .. } => {
                 Some(entities.as_slice())
@@ -177,7 +183,9 @@ pub fn process_commands(
         if let Some(ids) = ordered {
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
                 // A formation's facing too (a new one is given below).
-                commands.entity(entity).remove::<(Garrisoning, Facing)>();
+                commands
+                    .entity(entity)
+                    .remove::<(Garrisoning, Facing, Boarding, Unloading)>();
             });
         }
         // And any order to a caravan other than to trade ends its trading.
@@ -186,7 +194,8 @@ pub fn process_commands(
             | GameCommand::Stop { entities }
             | GameCommand::Work { entities, .. }
             | GameCommand::Attack { entities, .. }
-            | GameCommand::AttackMove { entities, .. } => Some(entities.as_slice()),
+            | GameCommand::AttackMove { entities, .. }
+            | GameCommand::Board { entities, .. } => Some(entities.as_slice()),
             GameCommand::Build { builders, .. } => Some(builders.as_slice()),
             GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
             GameCommand::Explore { scouts } => Some(scouts.as_slice()),
@@ -926,6 +935,125 @@ pub fn process_commands(
                         player,
                         unit_type,
                     );
+                }
+            }
+
+            GameCommand::Board { entities, ship } => {
+                // Only aboard one of the player's own transports.
+                let Some((ship_entity, ship_at)) = sim_world
+                    .get_bevy_entity(ship)
+                    .and_then(|entity| Some((units.get(entity).ok()?, kinds.get(entity).ok()?)))
+                    .filter(|((_, _, owner, ..), (unit, _))| {
+                        owner.player_id == player
+                            && game_data
+                                .unit_defs
+                                .for_type(unit.unit_type)
+                                .is_some_and(|def| def.is_transport())
+                    })
+                    .map(|((entity, _, _, pos, _), _)| (entity, (pos.x, pos.z)))
+                else {
+                    continue;
+                };
+                // A ship lying idle comes in to the shore the first of
+                // them makes for, if that is out of its reach.
+                let idle = ships
+                    .get(ship_entity)
+                    .is_ok_and(|(moving, unloading)| !moving && !unloading);
+                let mut fetch: Option<(f32, f32)> = None;
+                if regions.is_none() || map.is_changed() {
+                    *regions = Some(map.0.land_regions());
+                }
+                let regions = regions.as_ref().expect("worked out above");
+                for_each_unit(
+                    &sim_world,
+                    &mut units,
+                    &entities,
+                    player,
+                    |entity, at, task| {
+                        let boards = kinds.get(entity).is_ok_and(|(unit, _)| {
+                            game_data
+                                .unit_defs
+                                .for_type(unit.unit_type)
+                                .is_some_and(|def| def.boards())
+                        });
+                        if !boards {
+                            return;
+                        }
+                        // To the shore beside the ship, on the land it
+                        // stands on, clear of buildings.
+                        let home = regions.at(at.0, at.1);
+                        let Some(goal) = shore_beside(&map.0, ship_at, |x, z| {
+                            regions.at(x, z) == home
+                                && obstacles.building_at(cell_of(x, z)).is_none()
+                        }) else {
+                            return;
+                        };
+                        if let Some(mut task) = task {
+                            *task = CitizenTask::idle();
+                        }
+                        if let Ok(mut explorer) = explorers.get_mut(entity) {
+                            explorer.stop();
+                        }
+                        commands
+                            .entity(entity)
+                            .insert((Boarding(ship), MoveTarget::new(goal.0, goal.1)));
+                        fetch.get_or_insert(goal);
+                    },
+                );
+                let near = |shore: (f32, f32)| {
+                    shared::distance(shore.0, shore.1, ship_at.0, ship_at.1) <= BOARD_REACH - 0.5
+                };
+                if let Some(shore) = fetch.filter(|&shore| idle && !near(shore)) {
+                    if let Some(water) = map.0.nearest_for(Domain::Sea, shore.0, shore.1, 4) {
+                        commands
+                            .entity(ship_entity)
+                            .insert(MoveTarget::new(water.0, water.1));
+                    }
+                }
+            }
+
+            GameCommand::Unload {
+                ship,
+                target_x,
+                target_z,
+            } => {
+                let Some((x, z)) = sanitize_target(target_x, target_z) else {
+                    continue;
+                };
+                let Some((entity, at)) = sim_world
+                    .get_bevy_entity(ship)
+                    .and_then(|entity| Some((units.get(entity).ok()?, kinds.get(entity).ok()?)))
+                    .filter(|((_, _, owner, ..), (unit, _))| {
+                        owner.player_id == player
+                            && game_data
+                                .unit_defs
+                                .for_type(unit.unit_type)
+                                .is_some_and(|def| def.is_transport())
+                    })
+                    .map(|((entity, _, _, pos, _), _)| (entity, (pos.x, pos.z)))
+                else {
+                    continue;
+                };
+                // The land nearest the point, and the water nearest that.
+                let Some(land) = map.0.nearest_land(x, z, LANDING_RINGS) else {
+                    continue;
+                };
+                let Some(goal) = map
+                    .0
+                    .nearest_for(Domain::Sea, land.0, land.1, LANDING_RINGS)
+                else {
+                    continue;
+                };
+                if let Ok(mut fighter) = fighters.get_mut(entity) {
+                    fighter.stand_down();
+                }
+                let mut ship = commands.entity(entity);
+                ship.remove::<(Path, Facing)>().insert(Unloading { land });
+                // Already there: ashore at once.
+                if shared::distance(at.0, at.1, goal.0, goal.1) > 0.5 {
+                    ship.insert(MoveTarget::new(goal.0, goal.1));
+                } else {
+                    ship.remove::<MoveTarget>();
                 }
             }
 
