@@ -152,3 +152,86 @@ fn walls_are_laid_only_by_the_wall_order_and_not_too_soon() {
     step(&mut runtime, 1);
     assert!(pieces(&runtime, RIVAL).is_empty());
 }
+
+/// A field across player 1's border is something people walk over: the
+/// wall goes round its far side, a little past the border, so the field is
+/// inside it, and those pieces change hands with their city.
+#[test]
+fn a_wall_goes_round_a_field_on_the_border_past_it_and_goes_with_its_city() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::ReachAge {
+            age: AgeId::new("classical_age"),
+        },
+    );
+    // The new age's borders.
+    step(&mut runtime, 2);
+    let (sx, sz) = layout.start;
+    let snap = |runtime: &SimRuntime, dz: f32| {
+        walls::snap_to_border(
+            runtime.map(),
+            runtime.territory(),
+            ME,
+            sx + BORDER_RADIUS,
+            sz + dz,
+        )
+        .expect("the border there")
+    };
+    let (from, to) = (snap(&runtime, -8.0), snap(&runtime, 8.0));
+    // On the middle of the line the wall would take over open ground.
+    let line = walls::wall_plan(
+        runtime.map(),
+        runtime.territory(),
+        ME,
+        from,
+        to,
+        |_, _| walls::WallGround::Open,
+        |_, _| false,
+    )
+    .unwrap();
+    let field = line[line.len() / 2].tile;
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    super::spawn_finished(&mut runtime, &farm, ME, (field.0 as f32, field.1 as f32));
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::BuildWall {
+            builders: layout.citizens.clone(),
+            from: [from.0, from.1],
+            to: [to.0, to.1],
+        },
+    );
+    step(&mut runtime, 1);
+    let laid = pieces(&runtime, ME);
+    let past: Vec<EntityId> = laid
+        .iter()
+        .filter(|piece| {
+            let (x, z) = tile_of(piece);
+            runtime.territory().owner(x, z).is_none()
+        })
+        .map(|piece| piece.id)
+        .collect();
+    assert!(
+        !past.is_empty(),
+        "field {field:?}: {:?}",
+        laid.iter().map(tile_of).collect::<Vec<_>>()
+    );
+    // None on the field, and none beyond what a wall may reach.
+    for piece in &laid {
+        let (x, z) = tile_of(piece);
+        assert!(
+            (x - field.0).abs() > 1 || (z - field.1).abs() > 1,
+            "({x}, {z})"
+        );
+        assert!(walls::may_stand(runtime.territory(), ME, x, z));
+    }
+
+    super::combat::take_the_capital(&mut runtime, std::slice::from_ref(&layout));
+    step(&mut runtime, 1);
+    for id in past {
+        let piece = super::combat::entity(&runtime, id).expect("still standing");
+        assert_eq!(piece.owner, Some(RIVAL));
+    }
+}
