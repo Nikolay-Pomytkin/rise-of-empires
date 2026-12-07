@@ -1,0 +1,206 @@
+// Rare resources (shared/src/rares.rs): sites on the map where a player's
+// merchants camp. While one of their merchants is camped at a site, the
+// player holds its rare: its effects (once, however many sites of it they
+// work) and, from each merchant camped there, `per_minute` of `resource`,
+// more on their own land (shared::rares::merchant_percent).
+//
+// - revealed_in: the age from which a player sees the rare and can work it.
+//   Before that its sites are unmarked outcrops to them.
+// - effects: those that last the whole match (as an empire's bonuses), but
+//   none that changes borders, the city limit or attrition's sparing:
+//     GatherRateBonus(resource, percent), BuildSpeedBonus(percent),
+//     ProductionSpeedBonus(percent), UnitAttackBonus(amount),
+//     BoostBonus(resource, percent), StorageBonus(amount),
+//     ResearchDiscount(percent), Tribute(resource, per_minute),
+//     AttritionBonus(per_second), TradeBonus(percent), Healing(per_second),
+//     AttackBonus(unit, percent), ArmorBonus(unit, amount),
+//     SpeedBonus(unit, percent).
+(
+    rares: [
+        // Seen from the start.
+        (
+            rare: Horses,
+            name: "Horses",
+            description: "A wild herd on open grass",
+            revealed_in: "ancient_age",
+            resource: Food,
+            per_minute: 14,
+            effects: [
+                SpeedBonus(unit: Cavalry, percent: 8),
+                SpeedBonus(unit: MountedArcher, percent: 8),
+            ],
+        ),
+        (
+            rare: Salt,
+            name: "Salt",
+            description: "A white crust of salt pans",
+            revealed_in: "ancient_age",
+            resource: Food,
+            per_minute: 18,
+            effects: [
+                StorageBonus(amount: 100),
+            ],
+        ),
+        (
+            rare: Copper,
+            name: "Copper",
+            description: "Green-streaked rock rich in copper",
+            revealed_in: "ancient_age",
+            resource: Stone,
+            per_minute: 14,
+            effects: [
+                ArmorBonus(unit: Infantry, amount: 1),
+            ],
+        ),
+        (
+            rare: Marble,
+            name: "Marble",
+            description: "A quarry face of pale stone",
+            revealed_in: "ancient_age",
+            resource: Stone,
+            per_minute: 18,
+            effects: [
+                BuildSpeedBonus(percent: 8),
+            ],
+        ),
+        (
+            rare: Papyrus,
+            name: "Papyrus",
+            description: "Reeds by still water, for paper",
+            revealed_in: "ancient_age",
+            resource: Knowledge,
+            per_minute: 8,
+            effects: [
+                ResearchDiscount(percent: 4),
+            ],
+        ),
+        (
+            rare: Furs,
+            name: "Furs",
+            description: "Trapping grounds for warm pelts",
+            revealed_in: "ancient_age",
+            resource: Gold,
+            per_minute: 12,
+            effects: [
+                Healing(per_second: 1),
+            ],
+        ),
+        // From the Classical Age.
+        (
+            rare: Wine,
+            name: "Wine",
+            description: "Terraced vines and a press",
+            revealed_in: "classical_age",
+            resource: Gold,
+            per_minute: 16,
+            effects: [
+                GatherRateBonus(resource: Food, percent: 5),
+            ],
+        ),
+        (
+            rare: Spices,
+            name: "Spices",
+            description: "Groves of pepper and cinnamon",
+            revealed_in: "classical_age",
+            resource: Gold,
+            per_minute: 20,
+            effects: [
+                TradeBonus(percent: 10),
+            ],
+        ),
+        (
+            rare: Cotton,
+            name: "Cotton",
+            description: "Fields of cotton bolls",
+            revealed_in: "classical_age",
+            resource: Wood,
+            per_minute: 18,
+            effects: [
+                ProductionSpeedBonus(percent: 5),
+            ],
+        ),
+        (
+            rare: Iron,
+            name: "Iron",
+            description: "Rust-red ore near the surface",
+            revealed_in: "classical_age",
+            resource: Stone,
+            per_minute: 16,
+            effects: [
+                AttackBonus(unit: Infantry, percent: 8),
+            ],
+        ),
+        // From the Medieval Age.
+        (
+            rare: Silk,
+            name: "Silk",
+            description: "Mulberry groves for silkworms",
+            revealed_in: "medieval_age",
+            resource: Gold,
+            per_minute: 26,
+            effects: [
+                GatherRateBonus(resource: Gold, percent: 8),
+            ],
+        ),
+        (
+            rare: Gems,
+            name: "Gems",
+            description: "Bright stones in a broken cliff",
+            revealed_in: "medieval_age",
+            resource: Gold,
+            per_minute: 30,
+            effects: [
+                AttritionBonus(per_second: 1),
+            ],
+        ),
+        // From the Gunpowder Age.
+        (
+            rare: Sulphur,
+            name: "Sulphur",
+            description: "Yellow vents of brimstone",
+            revealed_in: "gunpowder_age",
+            resource: Stone,
+            per_minute: 18,
+            effects: [
+                AttackBonus(unit: Archer, percent: 8),
+                AttackBonus(unit: Catapult, percent: 8),
+            ],
+        ),
+        // From the Industrial Age.
+        (
+            rare: Coal,
+            name: "Coal",
+            description: "A black seam at the hillside",
+            revealed_in: "industrial_age",
+            resource: Stone,
+            per_minute: 20,
+            effects: [
+                BoostBonus(resource: Stone, percent: 10),
+            ],
+        ),
+        (
+            rare: Rubber,
+            name: "Rubber",
+            description: "Tapped trees bleeding latex",
+            revealed_in: "industrial_age",
+            resource: Wood,
+            per_minute: 20,
+            effects: [
+                SpeedBonus(unit: Caravan, percent: 12),
+                SpeedBonus(unit: Catapult, percent: 8),
+            ],
+        ),
+        // From the Modern Age.
+        (
+            rare: Uranium,
+            name: "Uranium",
+            description: "A fenced pit of heavy ore",
+            revealed_in: "modern_age",
+            resource: Knowledge,
+            per_minute: 16,
+            effects: [
+                ResearchDiscount(percent: 8),
+            ],
+        ),
+    ],
+)

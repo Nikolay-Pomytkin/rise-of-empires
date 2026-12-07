@@ -16,7 +16,7 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
 use shared::{
@@ -30,7 +30,7 @@ use crate::{
     components::*,
     data::{AgeDef, GameData, Modifiers, TechEffect},
     systems::TerritoryMap,
-    world::{CommandBuffer, PlayerState, SimWorld, Victory, WorldMap},
+    world::{CommandBuffer, MapRares, PlayerState, SimWorld, Victory, WorldMap},
     TickScheduler,
 };
 
@@ -400,6 +400,11 @@ const SCHOLARS: u32 = 3;
 const MOST_SCHOLARS: u32 = 6;
 /// Caravans it keeps trading, for gold where there are no fish to net it.
 const CARAVANS: u32 = 4;
+/// Merchants it keeps, at most, camped at rare resources.
+const MERCHANTS: u32 = 3;
+/// How far from one of its town centers a rare site it sends merchants to
+/// lies, at most, in tiles.
+const RARE_REACH: f32 = 36.0;
 /// It looks for a way to come by gold over land while it has less than
 /// this in store and nothing bringing any in: the most an age costs.
 const GOLD_RESERVE: u32 = 500;
@@ -467,6 +472,8 @@ struct UnitView {
     boarding: Option<EntityId>,
     /// A transport sailing to put those aboard ashore.
     unloading: bool,
+    /// The rare resource site a merchant is sent to or camped at.
+    camp: Option<EntityId>,
 }
 
 #[derive(Clone, Debug)]
@@ -499,12 +506,22 @@ struct NodeView {
     claimed: bool,
 }
 
+/// A rare resource site.
+#[derive(Clone, Copy, Debug)]
+struct RareView {
+    id: EntityId,
+    rare: shared::Rare,
+    x: f32,
+    z: f32,
+}
+
 /// The world for one decision, with every list in sim-id order.
 #[derive(Default)]
 struct WorldView {
     units: Vec<UnitView>,
     buildings: Vec<BuildingView>,
     nodes: Vec<NodeView>,
+    rares: Vec<RareView>,
 }
 
 /// What a decision reads besides the world: the rules and the land.
@@ -538,6 +555,7 @@ type AiUnits<'w, 's> = Query<
             Option<&'static Inside>,
             Option<&'static Boarding>,
             Has<Unloading>,
+            Option<&'static Merchant>,
         ),
     ),
 >;
@@ -582,6 +600,7 @@ pub fn ai_system(
     units: AiUnits,
     buildings: AiBuildings,
     nodes: AiNodes,
+    rares: Res<MapRares>,
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<(u64, LandRegions)>>,
 ) {
@@ -594,7 +613,7 @@ pub fn ai_system(
         *regions = Some((digest, map.0.land_regions()));
     }
 
-    let view = collect_view(&units, &buildings, &nodes);
+    let view = collect_view(&units, &buildings, &nodes, &rares);
     let rules = Rules {
         data: &game_data,
         map: &map.0,
@@ -639,7 +658,12 @@ pub fn ai_system(
     }
 }
 
-fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> WorldView {
+fn collect_view(
+    units: &AiUnits,
+    buildings: &AiBuildings,
+    nodes: &AiNodes,
+    rares: &MapRares,
+) -> WorldView {
     let mut view = WorldView::default();
     for (
         sim,
@@ -651,7 +675,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
         fighter,
         fisher,
         trader,
-        (inside, boarding, unloading),
+        (inside, boarding, unloading, merchant),
     ) in units.iter()
     {
         view.units.push(UnitView {
@@ -668,6 +692,7 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             inside: inside.map(|inside| inside.0),
             boarding: boarding.map(|boarding| boarding.0),
             unloading,
+            camp: merchant.and_then(|merchant| merchant.site),
         });
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
@@ -705,6 +730,17 @@ fn collect_view(units: &AiUnits, buildings: &AiBuildings, nodes: &AiNodes) -> Wo
             claimed: claimed.contains(&sim.id),
         });
     }
+    // Already in id order.
+    view.rares = rares
+        .all()
+        .iter()
+        .map(|site| RareView {
+            id: site.id,
+            rare: site.rare,
+            x: site.position[0],
+            z: site.position[2],
+        })
+        .collect();
     // Query order follows ECS storage; decisions must not.
     view.units.sort_by_key(|unit| unit.id);
     view.buildings.sort_by_key(|building| building.id);
@@ -831,6 +867,7 @@ impl<'a> Turn<'a> {
             &self.state.researched_techs,
             &self.state.current_age.0,
             &wonders,
+            &self.state.rares,
             self.state.ruler.as_ref(),
             self.rules.data,
         )
@@ -1972,8 +2009,12 @@ impl<'a> Turn<'a> {
         self.staff_wonders();
         self.go_fishing();
         self.send_caravans();
+        self.send_merchants();
         let citizens = self.profile.citizens + ADVANCING_CITIZENS + self.citizens_for_the_age();
         if self.train(UnitType::Citizen, citizens) {
+            return true;
+        }
+        if self.hire_merchants() {
             return true;
         }
         let Some(capital) = self.towns().next() else {
@@ -2560,6 +2601,107 @@ impl<'a> Turn<'a> {
                     to: to.id,
                 });
             }
+        }
+    }
+
+    /// The rare resource sites its merchants may camp at: revealed to it,
+    /// with a spot free (counting those its own merchants are headed for),
+    /// on its own land or no one's (attrition wears merchants down on
+    /// others'), and within [`RARE_REACH`] of one of its town centers; the
+    /// nearest to one first. A rare it already works counts less: its
+    /// bonus counts once.
+    fn open_rare_sites(&self) -> Vec<(EntityId, (f32, f32))> {
+        let towns: Vec<(f32, f32)> = self.towns().map(|t| (t.x, t.z)).collect();
+        let held: BTreeSet<shared::Rare> = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner == self.player)
+            .filter_map(|u| u.camp)
+            .filter_map(|site| self.view.rares.iter().find(|r| r.id == site))
+            .map(|r| r.rare)
+            .collect();
+        let mut sites: Vec<(bool, u32, EntityId, (f32, f32))> = self
+            .view
+            .rares
+            .iter()
+            .filter(|site| {
+                crate::systems::revealed(self.rules.data, &self.state.current_age.0, site.rare)
+            })
+            .filter(|site| {
+                self.rules
+                    .territory
+                    .owner_at(site.x, site.z)
+                    .is_none_or(|owner| owner == self.player)
+            })
+            .filter(|site| {
+                let campers = self
+                    .view
+                    .units
+                    .iter()
+                    .filter(|u| u.camp == Some(site.id))
+                    .count();
+                campers < shared::MERCHANT_SPOTS
+            })
+            .filter_map(|site| {
+                let near = towns
+                    .iter()
+                    .map(|&(x, z)| shared::distance(x, z, site.x, site.z))
+                    .fold(f32::INFINITY, f32::min);
+                (near <= RARE_REACH).then_some((
+                    held.contains(&site.rare),
+                    (near * 100.0) as u32,
+                    site.id,
+                    (site.x, site.z),
+                ))
+            })
+            .collect();
+        sites.sort_by_key(|&(worked, near, id, _)| (worked, near, id));
+        sites.into_iter().map(|(.., id, at)| (id, at)).collect()
+    }
+
+    /// Train merchants at its market, up to [`MERCHANTS`] and no more than
+    /// there are open rare sites for.
+    fn hire_merchants(&mut self) -> bool {
+        if !self.has_a_finished(BuildingType::Market) {
+            return false;
+        }
+        let open = self.open_rare_sites().len() as u32;
+        let have = self.count_units(UnitType::Merchant);
+        let target = MERCHANTS.min(have + open);
+        self.train(UnitType::Merchant, target)
+    }
+
+    /// Send each idle merchant to the nearest open rare site.
+    fn send_merchants(&mut self) {
+        let idle: Vec<(EntityId, (f32, f32))> = self
+            .view
+            .units
+            .iter()
+            .filter(|u| u.owner == self.player && u.unit_type == UnitType::Merchant)
+            .filter(|u| u.camp.is_none() && !u.moving && u.inside.is_none())
+            .map(|u| (u.id, (u.x, u.z)))
+            .collect();
+        if idle.is_empty() {
+            return;
+        }
+        let mut sites = self.open_rare_sites();
+        for (merchant, at) in idle {
+            let Some(index) = sites
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (id, (x, z)))| {
+                    ((shared::distance(at.0, at.1, *x, *z) * 100.0) as u32, *id)
+                })
+                .map(|(index, _)| index)
+            else {
+                return;
+            };
+            let (site, _) = sites.remove(index);
+            self.commands.push(GameCommand::Exploit {
+                merchants: vec![merchant],
+                site,
+            });
         }
     }
 
@@ -3225,6 +3367,20 @@ impl<'a> Turn<'a> {
                         claimed: node.claimed,
                     }),
             )
+            .chain(
+                self.view
+                    .rares
+                    .iter()
+                    .filter(|site| near_a_town(site.x, site.z))
+                    .map(|site| Occupant {
+                        x: site.x,
+                        z: site.z,
+                        size: shared::SITE_SIZE,
+                        kind: OccupantKind::Rare,
+                        owner: None,
+                        claimed: false,
+                    }),
+            )
             .chain(self.laid.iter().map(|laid| laid.ground))
             .collect();
         let free_standing = def.placement == Placement::Anywhere;
@@ -3276,7 +3432,7 @@ impl<'a> Turn<'a> {
                     }
                     if free_standing
                         && occupants.iter().any(|o| match o.kind {
-                            OccupantKind::Resource(_) => {
+                            OccupantKind::Resource(_) | OccupantKind::Rare => {
                                 shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
                             }
                             // Two squares are closer than the gap when their
@@ -3554,6 +3710,7 @@ mod tests {
                 inside: None,
                 boarding: None,
                 unloading: false,
+                camp: None,
             });
             self.state.population += 1;
             id

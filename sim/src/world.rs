@@ -88,6 +88,51 @@ impl MapNodes {
     }
 }
 
+/// The rare resource sites on the map, in id order: everything
+/// `scenario::scatter_rares` placed. Like [`MapNodes`], they never change,
+/// so they are kept here once and left out of the snapshots
+/// ([`shared::MapRare`]); their digest is part of the state hash.
+#[derive(Resource)]
+pub struct MapRares {
+    sites: Vec<shared::MapRare>,
+    hasher: shared::StateHasher,
+}
+
+impl Default for MapRares {
+    fn default() -> Self {
+        Self {
+            sites: Vec::new(),
+            hasher: shared::StateHasher::new(),
+        }
+    }
+}
+
+impl MapRares {
+    /// Record a site just placed. Ids only grow, so the list stays in order.
+    pub(crate) fn add(&mut self, site: shared::MapRare) {
+        debug_assert!(self.sites.last().is_none_or(|last| last.id < site.id));
+        site.hash_into(&mut self.hasher);
+        self.sites.push(site);
+    }
+
+    pub fn all(&self) -> &[shared::MapRare] {
+        &self.sites
+    }
+
+    /// The site with this id.
+    pub fn get(&self, id: EntityId) -> Option<&shared::MapRare> {
+        self.sites
+            .binary_search_by_key(&id, |site| site.id)
+            .ok()
+            .map(|at| &self.sites[at])
+    }
+
+    /// A digest of every site, in order.
+    pub fn digest(&self) -> u64 {
+        self.hasher.finish()
+    }
+}
+
 /// Player state in the simulation
 #[derive(Clone, Debug)]
 pub struct PlayerState {
@@ -118,6 +163,10 @@ pub struct PlayerState {
     /// The empire and leader the player leads, whose bonuses count in their
     /// modifiers; `None` for one who leads none.
     pub ruler: Option<shared::Ruler>,
+    /// The rare resources they hold: those with a merchant of theirs camped
+    /// at one of their sites, as of the last tick (`merchant_system`),
+    /// sorted.
+    pub rares: Vec<shared::Rare>,
 }
 
 impl PlayerState {
@@ -140,6 +189,7 @@ impl PlayerState {
             land_share: 0,
             trade_roads: Default::default(),
             ruler: None,
+            rares: Vec::new(),
         }
     }
 

@@ -23,6 +23,7 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
         wiki.add(building_page(building), building_article(data, building));
     }
     wiki.add("technologies.html", technologies(data));
+    wiki.add("rares.html", rares_page(data));
     wiki.add("empires.html", empires_index(data));
     for empire in &data.empires {
         wiki.add(&empire_page(empire), empire_article(data, empire));
@@ -55,6 +56,7 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
         UnitType::Transport => "Carries soldiers, horsemen and siege engines across the water, and puts them ashore wherever you send it. Never fights; those aboard go down with it.",
+        UnitType::Merchant => "Sets up camp at a rare resource. While one is camped there you hold the rare, with its bonus, and each merchant there brings in a little of its resource. Never fights; see <a href=\"rares.html\">Rare resources</a>.",
     }
 }
 
@@ -481,8 +483,8 @@ fn culture_gallery(picture: impl Fn(Culture) -> String) -> String {
 // Buildings
 // ---------------------------------------------------------------------------
 
-/// A building's portrait in `culture`'s look; a wonder has one look for
-/// every culture.
+/// A building's portrait in `culture`'s look; a wonder, and a wall, has
+/// one look for every culture.
 fn building_portrait(
     data: &Data,
     building: BuildingType,
@@ -490,7 +492,7 @@ fn building_portrait(
     name: &str,
     class: &str,
 ) -> String {
-    if data.building(building).is_wonder() {
+    if data.building(building).is_wonder() || building.is_wall() {
         portrait(building_art(building), name, class)
     } else {
         portrait(&in_culture(building_art(building), culture), name, class)
@@ -631,6 +633,12 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
         BuildingType::Dockyard => vec![
             "Once one is finished, your citizens, soldiers and scouts can row across water.".to_owned(),
         ],
+        BuildingType::Wall => vec![
+            "Laid along your own border by two clicks, a piece a tile, with gates in it: see <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
+        ],
+        BuildingType::Gate => vec![
+            "Laid with a wall, never by itself: where a road crosses it, and every so often where there is open land on both sides. Your units walk through; to anyone else it is as shut as the wall. See <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
+        ],
         BuildingType::Library => {
             vec!["Advances you to the next age. Research here counts for your whole empire.".to_owned()]
         }
@@ -661,6 +669,76 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             "Once finished it can't be attacked: it changes hands only with its city.".to_owned(),
         ],
         _ => Vec::new(),
+    }
+}
+
+/// The rare resources: how merchants hold them, and each one's bonus.
+fn rares_page(data: &Data) -> Page {
+    let merchant = data.unit(UnitType::Merchant);
+    let market = &data.building(BuildingType::Market).name;
+    let mut body = String::from("<p>Rare resources lie in sites over the map: a herd of horses, a salt pan, a vein of copper, a grove of silk trees. While one of your merchants is camped at a site, you hold its rare, and its bonus counts for your whole empire.</p>\n<ul>\n");
+    for line in [
+        format!(
+            "Train <a href=\"{page}\">merchants</a> at a {market} ({cost}), select them and right click a site. Each takes one of the {spots} places round it, whoever's merchants hold the others, and sets up camp in {deploy} seconds.",
+            page = unit_page(UnitType::Merchant),
+            market = esc(market),
+            cost = cost(&merchant.cost),
+            spots = shared::MERCHANT_SPOTS,
+            deploy = shared::DEPLOY_SECONDS,
+        ),
+        "A rare counts once, however many of its sites you hold.".to_owned(),
+        format!(
+            "Each merchant camped brings in a little of its rare's resource every minute. Inside your own borders it brings {}% more, and a {} of your taxation's percent on top.",
+            shared::OWN_LAND_PERCENT,
+            match shared::TAX_SHARE_DIVISOR {
+                2 => "half",
+                3 => "third",
+                4 => "quarter",
+                _ => "share",
+            }
+        ),
+        "A site shows as an unmarked outcrop until you reach the age that reveals its rare, and your merchants can't camp there before.".to_owned(),
+        "Every start has two rares near it, one of the first age and one of the second; more lie over the map. Nothing can be built on a site.".to_owned(),
+        "Give a merchant any other order and it packs up at once. Merchants never fight: kill an enemy's merchants and their rare goes with them.".to_owned(),
+    ] {
+        let _ = writeln!(body, "<li>{line}</li>");
+    }
+    body.push_str("</ul>\n");
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Rare</th><th>Shows from</th><th>Each merchant brings</th><th>Bonus</th></tr></thead>\n<tbody>\n");
+    for rare in shared::Rare::ALL {
+        let Some(def) = data.game.rares.get(rare) else {
+            continue;
+        };
+        let age = data
+            .game
+            .tech_tree
+            .get_age(&def.revealed_in)
+            .map_or(def.revealed_in.as_str(), |age| age.name.as_str());
+        let bonus: Vec<String> = def
+            .effects
+            .iter()
+            .filter_map(|effect| effect.describe())
+            .map(|text| esc(&text))
+            .collect();
+        let _ = writeln!(
+            body,
+            "<tr id=\"{id}\"><td class=\"name\">{icon}{name}</td><td>{age}</td><td>{amount} {resource} a minute</td><td>{bonus}</td></tr>",
+            id = rare.art(),
+            icon = plain_portrait(rare.art(), "", "icon"),
+            name = esc(&def.name),
+            age = esc(age),
+            amount = def.per_minute,
+            resource = resource_name(def.resource),
+            bonus = bonus.join("<br>"),
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Rare resources",
+            "Rare resources in Rise of Empires: what each gives, and how merchants hold them.",
+        )
     }
 }
 
@@ -920,8 +998,8 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         }
     }
 
-    // A wonder looks the same whoever builds it.
-    if !def.is_wonder() {
+    // A wonder, or a wall, looks the same whoever builds it.
+    if !def.is_wonder() && !building.is_wall() {
         body.push_str("<h2 id=\"looks\">Looks</h2>\n");
         body.push_str(&culture_gallery(|culture| {
             building_portrait(
@@ -1455,7 +1533,7 @@ fn empire_article(data: &Data, empire: &shared::EmpireDef) -> Page {
     body.push_str("<div class=\"gallery-grid\">\n");
     // Its own look of every building; wonders look the same for everyone.
     for building in BuildingType::ALL {
-        if data.building(building).is_wonder() {
+        if data.building(building).is_wonder() || building.is_wall() {
             continue;
         }
         let name = &data.building(building).name;

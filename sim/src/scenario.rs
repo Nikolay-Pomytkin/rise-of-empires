@@ -116,6 +116,7 @@ pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayou
     scatter_fish(world, &map);
     // Last of all, so everything before keeps its ids.
     scatter_oil(world, &map);
+    scatter_rares(world, &map);
     bases
 }
 
@@ -506,6 +507,141 @@ fn scatter_oil(world: &mut World, map: &GameMap) {
         }
         z += OIL_STEP;
     }
+}
+
+/// Rare resource sites by each start: one the first age shows, and one the
+/// second does, beyond its city and inside its borders.
+const START_RARE_REACH: i32 = 16;
+/// Spacing of the grid rare resource sites are scattered on, in tiles.
+const RARE_STEP: i32 = 26;
+/// Out of a hundred, the chance a point of that grid has a site.
+const RARE_CHANCE: u64 = 45;
+/// A site keeps this far from any resource node or other site, in tiles.
+const RARE_CLEARANCE: f32 = 4.5;
+
+/// Rare resource sites (`shared::rares`): one revealed in the first age and
+/// one in the second a little way out from every start, and more of every
+/// rare scattered over open land, away from the starts, the rares taken in
+/// a seeded order so every one turns up. Seeded from the terrain, like the
+/// forests; placed after everything else, so earlier ids stay put.
+fn scatter_rares(world: &mut World, map: &GameMap) {
+    let mut taken: Vec<(f32, f32)> = world
+        .resource::<crate::world::MapNodes>()
+        .all()
+        .iter()
+        .map(|node| (node.position[0], node.position[2]))
+        .collect();
+    // The rares in the order their ages come, and the first two ages' own.
+    let (first, second) = {
+        let data = world.resource::<GameData>();
+        let order = |rare: shared::Rare| {
+            data.rares
+                .get(rare)
+                .and_then(|def| data.tech_tree.get_age(&def.revealed_in))
+                .map_or(u32::MAX, |age| age.order)
+        };
+        let earliest = shared::Rare::ALL.iter().map(|&r| order(r)).min();
+        let of = |age: Option<u32>| -> Vec<shared::Rare> {
+            shared::Rare::ALL
+                .iter()
+                .copied()
+                .filter(|&r| Some(order(r)) == age)
+                .collect()
+        };
+        let next = shared::Rare::ALL
+            .iter()
+            .map(|&r| order(r))
+            .filter(|&o| Some(o) > earliest)
+            .min();
+        (of(earliest), of(next))
+    };
+    let mut rng = SplitMix(map.terrain_digest() ^ 0x5a1e_0f_ea57_0000);
+    // Land under the whole site and a tile round it, clear of other nodes.
+    let open = |taken: &[(f32, f32)], x: f32, z: f32| {
+        [-2.0, 0.0, 2.0].iter().all(|&dx| {
+            [-2.0, 0.0, 2.0]
+                .iter()
+                .all(|&dz| map.on_map(x + dx, z + dz) && map.is_land(x + dx, z + dz))
+        }) && taken
+            .iter()
+            .all(|&(tx, tz)| shared::distance(x, z, tx, tz) >= RARE_CLEARANCE)
+    };
+
+    // Near each start: one of each of the first two ages', each along the
+    // first direction (from a seeded one) with room for it.
+    for &(sx, sz) in map.starts() {
+        for pool in [&first, &second] {
+            if pool.is_empty() {
+                continue;
+            }
+            let rare = pool[(rng.next() % pool.len() as u64) as usize];
+            let start = (rng.next() % 8) as usize;
+            for turn in 0..8 {
+                let (dx, dz) = STEPS[(start + turn) % 8];
+                let scale = if dx != 0 && dz != 0 { 0.71 } else { 1.0 };
+                let r = START_RARE_REACH as f32 * scale;
+                let (x, z) = ((sx + dx as f32 * r).round(), (sz + dz as f32 * r).round());
+                if open(&taken, x, z) {
+                    taken.push((x, z));
+                    spawn_rare(world, rare, x, z);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Elsewhere: every rare in turn, in a seeded order.
+    let mut order: Vec<shared::Rare> = shared::Rare::ALL.to_vec();
+    for i in (1..order.len()).rev() {
+        order.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+    }
+    let mut next = 0;
+    let half = map.half();
+    let starts = map.starts().to_vec();
+    let mut z = -half + RARE_STEP / 2;
+    while z < half {
+        let mut x = -half + RARE_STEP / 2;
+        while x < half {
+            let jx = (rng.next() % 13) as i32 - 6;
+            let jz = (rng.next() % 13) as i32 - 6;
+            let roll = rng.next() % 100;
+            let (cx, cz) = ((x + jx) as f32, (z + jz) as f32);
+            x += RARE_STEP;
+            let clear = starts
+                .iter()
+                .all(|&(sx, sz)| shared::distance(cx, cz, sx, sz) > START_CLEARING);
+            if clear && roll < RARE_CHANCE && open(&taken, cx, cz) {
+                taken.push((cx, cz));
+                spawn_rare(world, order[next % order.len()], cx, cz);
+                next += 1;
+            }
+        }
+        z += RARE_STEP;
+    }
+}
+
+fn spawn_rare(world: &mut World, rare: shared::Rare, x: f32, z: f32) -> EntityId {
+    let sim_id = world.resource_mut::<EntityIdGenerator>().next();
+    let position = SimPosition::new(x, z);
+    let entity = world
+        .spawn((
+            SimEntity::new(sim_id),
+            position,
+            Owner::neutral(),
+            RareSite(rare),
+        ))
+        .id();
+    world
+        .resource_mut::<SimWorld>()
+        .register_entity(sim_id, entity);
+    world
+        .get_resource_or_init::<crate::world::MapRares>()
+        .add(shared::MapRare {
+            id: sim_id,
+            rare,
+            position: position.to_array(),
+        });
+    sim_id
 }
 
 pub(crate) fn spawn_resource(
