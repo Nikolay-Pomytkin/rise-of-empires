@@ -153,6 +153,26 @@ fn camped(entity: &EntitySnapshot) -> bool {
     entity.merchant.is_some_and(|camp| camp.deployed)
 }
 
+/// A camped merchant's sprite, in its owner's culture and era where the art
+/// has one ([`ArtAssets::cultured_sprite`]).
+const CAMP_ART: &str = "merchant_camp";
+
+/// The still sprite `entity` is drawn with in `era`, to tell whether a new
+/// era changes how it looks: a building's (a gate's either way, as both
+/// turns have the same looks), or a camped merchant's camp.
+fn still_look<'a>(
+    art: &'a ArtAssets,
+    entity: &EntitySnapshot,
+    culture: Culture,
+    era: u8,
+) -> Option<&'a crate::render::ArtSprite> {
+    if camped(entity) {
+        return art.cultured_sprite(CAMP_ART, culture, era);
+    }
+    let biome = shared::Biome::Temperate;
+    art.for_entity(entity.entity_type, entity.id, culture, biome, era)
+}
+
 /// The era a unit or building of `entity`'s owner is drawn in: a unit by
 /// its tier, or its owner's era if it has one tier only
 /// (`MatchInfo::look_era`), anything else by its owner's era.
@@ -510,7 +530,7 @@ pub fn sync_presentation(
         let era = era_of(session.info.as_ref(), entity);
         let new_look = |link: &VisualLink| {
             link.era != era
-                && !matches!(entity.entity_type, EntityType::Unit(_))
+                && (camped(entity) || !matches!(entity.entity_type, EntityType::Unit(_)))
                 && art.as_deref().is_some_and(|art| {
                     let culture = cultures.of(entity.owner);
                     // Not before the era's looks are loaded for its owner's
@@ -522,10 +542,8 @@ pub fn sync_presentation(
                     if link.era == 0 {
                         return true;
                     }
-                    let biome = shared::Biome::Temperate;
-                    let then =
-                        art.for_entity(entity.entity_type, entity.id, culture, biome, link.era);
-                    let now = art.for_entity(entity.entity_type, entity.id, culture, biome, era);
+                    let then = still_look(art, entity, culture, link.era);
+                    let now = still_look(art, entity, culture, era);
                     !matches!((then, now), (Some(a), Some(b)) if std::ptr::eq(a, b))
                         && (then.is_some() || now.is_some())
                 })
@@ -1172,10 +1190,12 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
             art.dockyard(side, culture, era)
         }
-        (EntityType::Building(BuildingType::Gate), Some(side)) => {
-            art.sprite(crate::render::gate_art(side == shared::Side::PlusX))
-        }
-        _ if camped => art.sprite("merchant_camp"),
+        (EntityType::Building(BuildingType::Gate), Some(side)) => art.cultured_sprite(
+            crate::render::gate_art(side == shared::Side::PlusX),
+            culture,
+            era,
+        ),
+        _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
         _ if farm => art
             .cultured_sprite(FarmStage::Tilled.art(), culture, era)
