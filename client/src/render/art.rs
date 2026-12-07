@@ -1220,6 +1220,7 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Catapult) => "catapult",
             EntityType::Unit(UnitType::Trebuchet) => "trebuchet",
             EntityType::Unit(UnitType::Caravan) => "caravan",
+            EntityType::Unit(UnitType::Transport) => "transport",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
             EntityType::Building(building) => building_art(building),
@@ -1304,6 +1305,7 @@ fn unit_art(unit: UnitType) -> Option<&'static str> {
         UnitType::Catapult => "catapult",
         UnitType::Trebuchet => "trebuchet",
         UnitType::Caravan => "caravan",
+        UnitType::Transport => "transport",
     })
 }
 

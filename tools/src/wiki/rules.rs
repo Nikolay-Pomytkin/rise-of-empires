@@ -351,7 +351,7 @@ fn economy(data: &Data) -> Page {
             temple = name_of(data, BuildingType::Temple)
         ),
         format!(
-            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, those fighting, and the units of whoever holds the {}.",
+            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle or aboard a transport, those fighting, and the units of whoever holds the {}.",
             sim::systems::ATTRITION_PER_SECOND,
             name_of(data, BuildingType::StatueOfLiberty)
         ),
@@ -467,7 +467,7 @@ fn economy(data: &Data) -> Page {
         "The first time a caravan arrives at the far end of its route, a trade road is laid between the two, close to the straight line between them, and caravans walk it from then on, faster than over open ground. It lasts as long as both ends stand. Roads stay on land, so cities across water get none.".to_owned(),
         "A new caravan sets out by itself for your farthest city. Select caravans and right click your market or town center in another city to send them there; any other order ends their trading.".to_owned(),
         "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight.".to_owned(),
-        "With a dockyard, caravans row across water like other land units, so cities on other islands trade too. Without one, a caravan trades only with cities on its own land.".to_owned(),
+        "With a dockyard, caravans row across water by themselves, so cities on other islands trade too. Without one, a caravan trades only with cities on its own land.".to_owned(),
         "What trade brings in counts in your income, like work, and storage limits it.".to_owned(),
     ]));
 
@@ -516,12 +516,18 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your citizens, soldiers and scouts row across water. A {boat} fishes and a {galley} fights; both only sail.</p>\
+        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your citizens, scouts and caravans row across water by themselves. A {boat} fishes and a {galley} fights; both only sail.</p>\
+        <p>Soldiers and siege engines cross only aboard a {transport}, which the {dock} builds. It carries {carries} population of land units: select them and right click it, and they walk to the shore beside it and go aboard (a ship lying off the shore comes in for them). Right click land with it selected, and it sails to the nearest shore and puts everyone ashore there; its Unload button puts them ashore where it lies. Aboard, they are out of sight and out of the fighting, and they go down with the ship.</p>\
         <p>Only ships fight on the water. A unit rowing strikes nothing, not even back; sent to attack, it comes ashore first. It never rows out after something on the water, though archers on the beach can shoot a boat in reach.</p>",
         dock = name_of(data, BuildingType::Dockyard),
         boat = unit_of(data, UnitType::FishingBoat),
         galley = unit_of(data, UnitType::Warship),
+        transport = unit_of(data, UnitType::Transport),
+        carries = data.unit(UnitType::Transport).carries,
     );
+    body.push_str(&list(&[
+        "Computer opponents whose rivals are all over the sea build a dockyard and transports, and ferry their army across a shipload at a time.".to_owned(),
+    ]));
 
     Page {
         body,
@@ -947,7 +953,7 @@ fn controls(data: &Data) -> Page {
         ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers and scouts) and others (citizens, boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
-        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On your transport, land units go aboard; with a loaded transport selected, on land, it sails there and puts them ashore. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),

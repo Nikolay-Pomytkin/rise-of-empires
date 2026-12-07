@@ -915,7 +915,7 @@ pub(crate) fn remove_unit(
 /// Remove units and buildings that have run out of health. A building's
 /// queue is lost (its units were never made, so their prices come down
 /// again), and anyone working inside it dies with it; a garrison is put
-/// outside it instead, alive. A finished town center is never destroyed: it
+/// outside it instead, alive. Those aboard a transport go down with it. A finished town center is never destroyed: it
 /// is captured (`capture_system`).
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
@@ -1012,13 +1012,22 @@ pub fn death_system(
         }
     }
 
+    // Those aboard a ship that sank, or that is gone (deleted), go down
+    // with it.
+    let sunk: BTreeSet<EntityId> = units
+        .iter()
+        .filter(|(.., health, _)| health.is_dead())
+        .map(|(_, sim_entity, ..)| sim_entity.id)
+        .collect();
+    let lost = |holder: EntityId| {
+        (gone.contains(&holder) && !strongholds.contains_key(&holder))
+            || sunk.contains(&holder)
+            || sim_world.get_bevy_entity(holder).is_none()
+    };
     let mut dead: Vec<(EntityId, Entity, PlayerId, UnitType)> = units
         .iter()
         .filter(|(.., health, inside)| {
-            health.is_dead()
-                || inside.is_some_and(|inside| {
-                    gone.contains(&inside.0) && !strongholds.contains_key(&inside.0)
-                })
+            health.is_dead() || inside.is_some_and(|inside| lost(inside.0))
         })
         .map(|(entity, sim_entity, owner, unit, ..)| {
             (sim_entity.id, entity, owner.player_id, unit.unit_type)
@@ -1210,16 +1219,20 @@ pub fn find_work_system(
     map: Res<WorldMap>,
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<(u64, LandRegions)>>,
-    mut citizens: Query<(
-        &SimEntity,
-        &Owner,
-        &SimPosition,
-        &mut CitizenTask,
-        &mut IdleTicks,
-        Option<&Mobility>,
-        Has<MoveTarget>,
-        Option<&Combatant>,
-    )>,
+    // Not those aboard a ship: they wait to be put ashore.
+    mut citizens: Query<
+        (
+            &SimEntity,
+            &Owner,
+            &SimPosition,
+            &mut CitizenTask,
+            &mut IdleTicks,
+            Option<&Mobility>,
+            Has<MoveTarget>,
+            Option<&Combatant>,
+        ),
+        Without<Inside>,
+    >,
     buildings: Query<(
         &SimEntity,
         &Owner,

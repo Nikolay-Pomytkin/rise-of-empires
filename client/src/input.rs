@@ -194,13 +194,15 @@ pub fn handle_pointer(
         _ => None,
     };
 
-    // What has died or been destroyed drops out of the selection.
+    // What has died or been destroyed drops out of the selection, and so
+    // does whoever went aboard a ship or into a building: out of sight, it
+    // takes no orders.
     if let Some(snapshot) = session.current.as_ref() {
         selection.selected.retain(|id| {
             snapshot
                 .entities
                 .binary_search_by_key(id, |entity| entity.id)
-                .is_ok()
+                .is_ok_and(|at| snapshot.entities[at].inside.is_none())
         });
     }
     let me = selection.active_player;
@@ -492,6 +494,21 @@ pub fn handle_pointer(
                 });
                 return;
             }
+            // Right click one of your transports with land units selected:
+            // they go aboard. Anyone else selected stays where they are.
+            let ship = pick_kind(&visuals, world, |kind| matches!(kind, EntityType::Unit(_)))
+                .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player))
+                .filter(|id| is_transport(&session, snapshot.as_ref(), *id));
+            if let Some(ship) = ship {
+                let boarders = boarders(&session, snapshot.as_ref(), &selection.selected);
+                if !boarders.is_empty() {
+                    session.enqueue(GameCommand::Board {
+                        entities: boarders,
+                        ship,
+                    });
+                    return;
+                }
+            }
             // Right click on one of your buildings: build it if unfinished,
             // otherwise work in it (or repair it, if damaged); soldiers go
             // into a finished castle. Anywhere else: move there.
@@ -536,6 +553,38 @@ pub fn handle_pointer(
                         building,
                     });
                 }
+            } else if let Some((grid, loaded)) = input_state.mouse_grid.and_then(|grid| {
+                // Right click land with transports that carry anyone: they
+                // sail there and put them ashore. The rest move there.
+                let land = session
+                    .info
+                    .as_ref()
+                    .is_some_and(|info| info.map().is_land(grid.x, grid.y));
+                let loaded = loaded_transports(&session, snapshot.as_ref(), &selection.selected);
+                (land && !loaded.is_empty()).then_some((grid, loaded))
+            }) {
+                for &ship in &loaded {
+                    session.enqueue(GameCommand::Unload {
+                        ship,
+                        target_x: grid.x,
+                        target_z: grid.y,
+                    });
+                }
+                let others: Vec<EntityId> = selection
+                    .selected
+                    .iter()
+                    .copied()
+                    .filter(|id| !loaded.contains(id))
+                    .collect();
+                if !others.is_empty() {
+                    session.enqueue(GameCommand::Move {
+                        entities: others,
+                        target_x: grid.x,
+                        target_z: grid.y,
+                        facing: None,
+                    });
+                }
+                move_markers.0.push(grid);
             } else if let (Some(grid), Some(screen)) =
                 (input_state.mouse_grid, input_state.mouse_screen)
             {
@@ -716,6 +765,67 @@ fn caravans_selected(session: &SimSession, selection: &SelectionState) -> Vec<En
             _ => false,
         })
         .map(|e| e.id)
+        .collect()
+}
+
+/// Whether `id` is a transport (a ship that carries land units).
+fn is_transport(
+    session: &SimSession,
+    snapshot: Option<&shared::WorldSnapshot>,
+    id: EntityId,
+) -> bool {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), snapshot) else {
+        return false;
+    };
+    snapshot
+        .entities
+        .iter()
+        .find(|e| e.id == id)
+        .is_some_and(|e| match e.entity_type {
+            EntityType::Unit(unit) => info.unit_def(unit).is_some_and(|def| def.is_transport()),
+            _ => false,
+        })
+}
+
+/// Those of `selected` that may go aboard a transport: land units.
+fn boarders(
+    session: &SimSession,
+    snapshot: Option<&shared::WorldSnapshot>,
+    selected: &[EntityId],
+) -> Vec<EntityId> {
+    let (Some(info), Some(snapshot)) = (session.info.as_ref(), snapshot) else {
+        return Vec::new();
+    };
+    selected
+        .iter()
+        .copied()
+        .filter(|id| {
+            snapshot
+                .entities
+                .iter()
+                .find(|e| e.id == *id)
+                .is_some_and(|e| match e.entity_type {
+                    EntityType::Unit(unit) => info.unit_def(unit).is_some_and(|def| def.boards()),
+                    _ => false,
+                })
+        })
+        .collect()
+}
+
+/// Those of `selected` that are transports with anyone aboard.
+fn loaded_transports(
+    session: &SimSession,
+    snapshot: Option<&shared::WorldSnapshot>,
+    selected: &[EntityId],
+) -> Vec<EntityId> {
+    let Some(snapshot) = snapshot else {
+        return Vec::new();
+    };
+    selected
+        .iter()
+        .copied()
+        .filter(|id| is_transport(session, Some(snapshot), *id))
+        .filter(|id| snapshot.entities.iter().any(|e| e.inside == Some(*id)))
         .collect()
 }
 
@@ -940,6 +1050,41 @@ mod tests {
         assert_eq!(
             own_units(&snapshot, &selected, me),
             vec![EntityId::new(5), EntityId::new(1)]
+        );
+    }
+
+    #[test]
+    fn land_units_board_a_transport_and_a_loaded_one_is_sent_to_unload() {
+        let me = PlayerId::PLAYER_1;
+        let mut session = crate::session::SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &shared::SkirmishSetup::default(),
+        );
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            entity(1, EntityType::Unit(UnitType::Transport), me),
+            entity(2, EntityType::Unit(UnitType::Transport), me),
+            entity(3, EntityType::Unit(UnitType::Infantry), me),
+            entity(4, EntityType::Unit(UnitType::Catapult), me),
+            entity(5, EntityType::Unit(UnitType::Warship), me),
+            entity(6, EntityType::Building(BuildingType::Barracks), me),
+            EntitySnapshot {
+                inside: Some(EntityId::new(2)),
+                ..entity(7, EntityType::Unit(UnitType::Cavalry), me)
+            },
+        ];
+        let ids = |ids: &[u64]| ids.iter().map(|&id| EntityId::new(id)).collect::<Vec<_>>();
+        let all = ids(&[1, 2, 3, 4, 5, 6]);
+        assert!(is_transport(&session, Some(&snapshot), EntityId::new(1)));
+        assert!(!is_transport(&session, Some(&snapshot), EntityId::new(5)));
+        // Soldiers and siege engines go aboard; ships and buildings don't.
+        assert_eq!(boarders(&session, Some(&snapshot), &all), ids(&[3, 4]));
+        // Only the transport with someone aboard is sent to unload.
+        assert_eq!(
+            loaded_transports(&session, Some(&snapshot), &all),
+            ids(&[2])
         );
     }
 

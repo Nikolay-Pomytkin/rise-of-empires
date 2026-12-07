@@ -156,8 +156,10 @@ fn opponents_build_an_economy_and_an_army() {
                 assert_ne!(citizen.activity, CitizenActivity::Idle, "{who}");
             }
         }
+        // With its rivals over the water, a transport to carry them across.
+        let transports = count(&snapshot, id, EntityType::Unit(UnitType::Transport)) as u32;
         let state = player(&snapshot, id);
-        assert_eq!(state.population, profile.citizens + soldiers);
+        assert_eq!(state.population, profile.citizens + soldiers + transports);
     }
 }
 
@@ -576,6 +578,57 @@ fn hard_opponents_raise_a_temple_and_research_there() {
         }
     }
     panic!("no temple, or no research at it, in fifty minutes");
+}
+
+#[test]
+fn an_opponent_across_the_sea_carries_its_army_over_in_transports() {
+    // An islands map: the computer's soldiers can't row, so to go to war
+    // it builds a dockyard and transports, and puts its army ashore on
+    // player 1's island, where nobody defends.
+    let setup = SkirmishSetup {
+        map: MapKind::Islands,
+        ..SkirmishSetup::against_ai(1, AiDifficulty::Hard)
+    };
+    let mut runtime = SimRuntime::start_skirmish(20, 7, &setup).0;
+    let ai = PlayerId(2);
+    let regions = runtime.map().land_regions();
+    let home = runtime.map().starts()[0];
+    let ours = regions.at(home.0, home.1);
+    let (mut carried, mut landed) = (false, false);
+    for _ in 0..45 {
+        let snapshot = run(&mut runtime, 1200);
+        let units = || {
+            snapshot
+                .entities
+                .iter()
+                .filter(move |e| e.owner == Some(ai))
+        };
+        carried |= units().any(|e| {
+            e.inside.is_some_and(|ship| {
+                snapshot
+                    .entities
+                    .iter()
+                    .any(|s| s.id == ship && s.entity_type == EntityType::Unit(UnitType::Transport))
+            })
+        });
+        landed |= units().any(|e| {
+            matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military())
+                && e.inside.is_none()
+                && regions.at(e.position[0], e.position[2]) == ours
+        });
+        // None of them rows: a soldier is never out on the water by itself.
+        for e in units().filter(|e| e.inside.is_none()) {
+            if matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military() && unit != UnitType::Warship)
+            {
+                assert!(runtime.map().is_land(e.position[0], e.position[2]));
+            }
+        }
+        if carried && landed {
+            break;
+        }
+    }
+    assert!(carried, "its soldiers went aboard a transport");
+    assert!(landed, "and were put ashore on player 1's island");
 }
 
 #[test]

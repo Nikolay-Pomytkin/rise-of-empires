@@ -122,11 +122,13 @@ impl bevy_app::Plugin for SimPlugin {
                     systems::movement_system,
                     systems::separation_system,
                     // Citizens, boats and soldiers that got where they
-                    // were going start work, cast their nets or garrison.
+                    // were going start work, cast their nets, garrison or
+                    // go aboard; transports carry and put ashore.
                     (
                         systems::citizen_system,
                         systems::fishing_system,
                         systems::garrison_system,
+                        systems::ferry_system,
                     )
                         .chain(),
                     systems::construction_system,
