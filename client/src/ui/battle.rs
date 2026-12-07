@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use shared::{BuildingType, EntityId, EntityType, PlayerId, PlayerStatus, VictoryCondition};
+use shared::{
+    BuildingType, EntityId, EntityType, PlayerId, PlayerStatus, VictoryCondition, WONDERS_TO_WIN,
+};
 
 use super::theme::{self, palette};
 use crate::camera::MainCamera;
@@ -119,6 +121,40 @@ fn wonder_news(
                 Tone::Bad,
             ));
         }
+    }
+    news
+}
+
+/// In a match won by wonders: who has come within one wonder of winning
+/// between two looks (the wonders each player holds that count), as notices
+/// for `me`. Empires are named by `name`.
+fn wonder_race_news(
+    before: &BTreeMap<PlayerId, u32>,
+    now: &BTreeMap<PlayerId, u32>,
+    me: PlayerId,
+    name: impl Fn(PlayerId) -> String,
+) -> Vec<(String, Tone)> {
+    let short = WONDERS_TO_WIN.saturating_sub(1);
+    let mut news = Vec::new();
+    for (player, held) in now {
+        let was = before.get(player).copied().unwrap_or(0);
+        if *held != short || was >= short {
+            continue;
+        }
+        news.push(if *player == me {
+            (
+                format!("You hold {held} of {WONDERS_TO_WIN} wonders: one more wins the match!"),
+                Tone::Good,
+            )
+        } else {
+            (
+                format!(
+                    "{} holds {held} of {WONDERS_TO_WIN} wonders: one more and the match is theirs!",
+                    capitalised(&name(*player))
+                ),
+                Tone::Bad,
+            )
+        });
     }
     news
 }
@@ -296,6 +332,11 @@ pub struct BattleNews {
     cities: BTreeMap<EntityId, Option<PlayerId>>,
     /// Every wonder, finished or going up, as last seen.
     wonders: BTreeMap<EntityId, WonderSeen>,
+    /// In a match won by wonders, the wonders each player held that count
+    /// towards the win, as last seen.
+    wonders_held: BTreeMap<PlayerId, u32>,
+    /// Who has won the match by their wonders, if that is how it was won.
+    won_by_wonders: Option<PlayerId>,
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Every player's age, as last seen.
     ages: BTreeMap<PlayerId, String>,
@@ -458,6 +499,32 @@ pub fn watch_the_war(
         }
     }
     news.wonders = wonders;
+
+    // A match won by wonders: who is one short of the win, and whose
+    // wonders have won it.
+    if victory == VictoryCondition::Wonders {
+        if let Some(info) = session.info.as_ref() {
+            let held: BTreeMap<PlayerId, u32> = snapshot
+                .players
+                .iter()
+                .filter(|p| p.status != PlayerStatus::Defeated)
+                .map(|p| (p.id, info.wonders_held(p.id, snapshot)))
+                .collect();
+            if !first {
+                let names = |p| roster.empire_name(p);
+                for (text, tone) in wonder_race_news(&news.wonders_held, &held, me, names) {
+                    news.tell(text, tone.colour());
+                }
+            }
+            news.won_by_wonders = snapshot
+                .players
+                .iter()
+                .find(|p| p.status == PlayerStatus::Won)
+                .map(|p| p.id)
+                .filter(|winner| held.get(winner).is_some_and(|n| *n >= WONDERS_TO_WIN));
+            news.wonders_held = held;
+        }
+    }
 
     // Players going up the ages.
     let ages: BTreeMap<PlayerId, String> = snapshot
@@ -634,24 +701,41 @@ pub fn ui_assimilating_labels(
 }
 
 /// What the end-of-match screen says: its title, the line under it, and
-/// the button that closes it. `winner` names a player's empire.
+/// the button that closes it. `by_wonders` is who won the match by their
+/// wonders, if that is how it was won, and `winner` names a player's empire.
 fn ending_words(
     ending: Ending,
+    by_wonders: Option<PlayerId>,
     winner: impl Fn(PlayerId) -> String,
 ) -> (&'static str, String, &'static str) {
-    match ending {
-        Ending::Victory => (
+    let their_wonders = |player: PlayerId| {
+        format!(
+            "{} holds {WONDERS_TO_WIN} wonders and has won the match.",
+            capitalised(&winner(player))
+        )
+    };
+    match (ending, by_wonders) {
+        (Ending::Victory, Some(_)) => (
+            "Victory",
+            format!("Your {WONDERS_TO_WIN} wonders have won you the match."),
+            "Keep Playing",
+        ),
+        (Ending::Victory, None) => (
             "Victory",
             "Every rival has fallen before you.".to_owned(),
             "Keep Playing",
         ),
         // Out of the match, there is nothing left to play with.
-        Ending::Defeat => (
+        (Ending::Defeat, Some(player)) => ("Defeat", their_wonders(player), "Keep Watching"),
+        (Ending::Defeat, None) => (
             "Defeat",
             "Your empire has fallen.".to_owned(),
             "Keep Watching",
         ),
-        Ending::Finished { winner: player } => (
+        (Ending::Finished { winner: player }, Some(_)) => {
+            ("Game Finished", their_wonders(player), "Keep Watching")
+        }
+        (Ending::Finished { winner: player }, None) => (
             "Game Finished",
             format!("{} has won the match.", capitalised(&winner(player))),
             "Keep Watching",
@@ -677,7 +761,9 @@ pub fn ui_match_end(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let (title, line, stay) = ending_words(ending, |player| roster.empire_name(player));
+    let (title, line, stay) = ending_words(ending, news.won_by_wonders, |player| {
+        roster.empire_name(player)
+    });
     theme::paint_modal_scrim(ctx);
     // Nothing behind the screen takes a click.
     let screen = ctx.screen_rect();
@@ -871,7 +957,7 @@ mod tests {
             _ => format!("Player {}", player.0),
         };
         assert_eq!(
-            ending_words(Ending::Finished { winner: THIRD }, name),
+            ending_words(Ending::Finished { winner: THIRD }, None, name),
             (
                 "Game Finished",
                 "The Russian Empire has won the match.".to_owned(),
@@ -879,8 +965,72 @@ mod tests {
             )
         );
         // A defeated player has nothing left to play with.
-        assert_eq!(ending_words(Ending::Defeat, name).2, "Keep Watching");
-        assert_eq!(ending_words(Ending::Victory, name).2, "Keep Playing");
+        assert_eq!(ending_words(Ending::Defeat, None, name).2, "Keep Watching");
+        assert_eq!(ending_words(Ending::Victory, None, name).2, "Keep Playing");
+    }
+
+    #[test]
+    fn a_match_won_by_wonders_says_so() {
+        let name = |player: PlayerId| match player {
+            THIRD => "the Russian Empire".to_owned(),
+            _ => format!("Player {}", player.0),
+        };
+        let theirs =
+            format!("The Russian Empire holds {WONDERS_TO_WIN} wonders and has won the match.");
+        // Nobody attacked the loser: the screen says what beat them.
+        assert_eq!(
+            ending_words(Ending::Defeat, Some(THIRD), name),
+            ("Defeat", theirs.clone(), "Keep Watching")
+        );
+        assert_eq!(
+            ending_words(Ending::Finished { winner: THIRD }, Some(THIRD), name),
+            ("Game Finished", theirs, "Keep Watching")
+        );
+        assert_eq!(
+            ending_words(Ending::Victory, Some(ME), name),
+            (
+                "Victory",
+                format!("Your {WONDERS_TO_WIN} wonders have won you the match."),
+                "Keep Playing"
+            )
+        );
+    }
+
+    #[test]
+    fn one_wonder_short_of_the_win_is_news() {
+        let name = |_| "the Franks".to_owned();
+        let held = |mine: u32, theirs: u32| BTreeMap::from([(ME, mine), (RIVAL, theirs)]);
+        let short = WONDERS_TO_WIN - 1;
+        // Nothing until someone is one short.
+        assert!(wonder_race_news(&held(0, 0), &held(1, short - 1), ME, name).is_empty());
+        // A rival's last step but one is a warning, told once.
+        let news = wonder_race_news(&held(1, short - 1), &held(1, short), ME, name);
+        assert_eq!(
+            news,
+            vec![(
+                format!(
+                    "The Franks holds {short} of {WONDERS_TO_WIN} wonders: one more and the match is theirs!"
+                ),
+                Tone::Bad
+            )]
+        );
+        assert!(wonder_race_news(&held(1, short), &held(2, short), ME, name).is_empty());
+        // The player's own is good news.
+        let news = wonder_race_news(&held(short - 1, 0), &held(short, 0), ME, name);
+        assert_eq!(news.len(), 1);
+        assert_eq!(news[0].1, Tone::Good);
+        assert!(news[0]
+            .0
+            .starts_with(&format!("You hold {short} of {WONDERS_TO_WIN}")));
+        // Losing one and winning it back is told again; reaching the win
+        // is the end of the match, not a notice.
+        assert_eq!(
+            wonder_race_news(&held(0, short - 1), &held(0, short), ME, name).len(),
+            1
+        );
+        assert!(wonder_race_news(&held(0, short), &held(0, short + 1), ME, name).is_empty());
+        // Two cities settling at once can skip past it.
+        assert!(wonder_race_news(&held(0, short - 1), &held(0, short + 1), ME, name).is_empty());
     }
 
     #[test]

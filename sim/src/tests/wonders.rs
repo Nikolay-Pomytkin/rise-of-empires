@@ -1,11 +1,12 @@
 //! Wonders: one of a kind in the world, raced for, and their bonuses.
 
 use super::combat::{
-    entity, hp, no_mans_land, order, squad, take_the_capital, two_player_match, until, RIVAL,
+    entity, hp, no_mans_land, order, squad, status, take_the_capital, two_player_match, until,
+    RIVAL,
 };
 use super::economy::{build, find_site, me, rich_runtime, snapshot, spawn_citizen, step, ME};
 use super::{spawn_finished, spawn_site, spawn_unit_at};
-use crate::components::{CitizenTask, Health, Owner, Task, UnderConstruction};
+use crate::components::{Assimilating, CitizenTask, Health, Owner, Task, UnderConstruction};
 use crate::systems::Exploration;
 use crate::*;
 use shared::*;
@@ -696,4 +697,133 @@ fn the_cosmodrome_shows_its_holder_the_map_for_good() {
     assert!(!modifiers(&mut runtime, ME).reveals_map);
     assert_eq!(seen(&mut runtime, ME), (total, total));
     assert_eq!(seen(&mut runtime, RIVAL), (total, total));
+}
+
+/// `count` finished wonders for `player` in a row on nobody's land near
+/// `layout`'s start: the wonders from `first` on in [`BuildingType::WONDERS`].
+fn hold_wonders(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    player: PlayerId,
+    first: usize,
+    count: usize,
+) -> Vec<EntityId> {
+    (0..count)
+        .map(|i| {
+            let spot = no_mans_land(runtime, layout, i as f32 * 5.0);
+            spawn_wonder(
+                runtime,
+                BuildingType::WONDERS[first + i],
+                player,
+                spot,
+                true,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_sixth_wonder_wins_a_wonders_match() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Wonders);
+    let short = WONDERS_TO_WIN as usize - 1;
+    hold_wonders(&mut runtime, &bases[0], ME, 0, short);
+    step(&mut runtime, 40);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Playing);
+
+    // The last one, a step from finished: it wins as it is finished.
+    let spot = no_mans_land(&runtime, &bases[0], short as f32 * 5.0);
+    let site = spawn_wonder(&mut runtime, BuildingType::WONDERS[short], ME, spot, false);
+    let (_, total) = progress(&mut runtime, site);
+    set_progress(&mut runtime, site, total - 1);
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    crew(&mut runtime, ME, site, 1);
+    until(&mut runtime, 20, |r| {
+        entity(r, site).is_some_and(|e| e.construction.is_none())
+    });
+    assert_eq!(status(&runtime, ME), PlayerStatus::Won);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Defeated);
+    // What the loser had is the winner's, as when a match is won any other
+    // way.
+    let rival_capital = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| {
+            e.entity_type == EntityType::Building(BuildingType::TownCenter) && e.owner != Some(ME)
+        })
+        .map(|e| e.id);
+    assert_eq!(rival_capital, None);
+}
+
+#[test]
+fn wonders_win_only_a_wonders_match() {
+    for victory in VictoryCondition::ALL {
+        if victory == VictoryCondition::Wonders {
+            continue;
+        }
+        let (mut runtime, bases) = two_player_match(victory);
+        hold_wonders(&mut runtime, &bases[0], ME, 0, WONDERS_TO_WIN as usize + 1);
+        step(&mut runtime, 40);
+        assert_eq!(status(&runtime, ME), PlayerStatus::Playing, "{victory:?}");
+        assert_eq!(
+            status(&runtime, RIVAL),
+            PlayerStatus::Playing,
+            "{victory:?}"
+        );
+    }
+}
+
+#[test]
+fn a_wonder_taken_counts_towards_the_win_once_it_has_settled() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Wonders);
+    let held = hold_wonders(&mut runtime, &bases[1], RIVAL, 0, WONDERS_TO_WIN as usize);
+    // The last of them was player 1's until a moment ago.
+    let taken = runtime
+        .sim_world_mut()
+        .get_bevy_entity(held[held.len() - 1])
+        .unwrap();
+    runtime.world_mut().entity_mut(taken).insert(Assimilating {
+        ticks_left: 30,
+        from: ME,
+    });
+    step(&mut runtime, 29);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Playing);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
+}
+
+#[test]
+fn two_reaching_the_wonders_together_the_one_with_more_wins() {
+    let enough = WONDERS_TO_WIN as usize;
+    // Both with enough in the same tick: player 2 has one more.
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Wonders);
+    hold_wonders(&mut runtime, &bases[0], ME, 0, enough);
+    hold_wonders(&mut runtime, &bases[1], RIVAL, enough, enough + 1);
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
+
+    // As many each: the lower player id.
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Wonders);
+    hold_wonders(&mut runtime, &bases[0], ME, 0, enough);
+    hold_wonders(&mut runtime, &bases[1], RIVAL, enough, enough);
+    step(&mut runtime, 1);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Won);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Defeated);
+}
+
+#[test]
+fn a_wonders_match_is_still_lost_with_the_last_city() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Wonders);
+    // Player 1 is well ahead on wonders, and loses its only city.
+    hold_wonders(&mut runtime, &bases[0], ME, 0, WONDERS_TO_WIN as usize - 1);
+    take_the_capital(&mut runtime, &bases);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    until(&mut runtime, 20 * 70, |r| {
+        me(r).status == PlayerStatus::Defeated
+    });
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
 }

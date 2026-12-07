@@ -16,8 +16,9 @@
 //!   destroyed by `death_system`.
 //! - [`victory_system`]: counts assimilation down; when a captured city
 //!   has settled, works out who is out of the match by the match's
-//!   [`VictoryCondition`]; keeps land shares in a territory match; and names
-//!   the last player standing the winner.
+//!   [`VictoryCondition`]; keeps land shares in a territory match; names the
+//!   first to hold enough land, or enough wonders, the winner of a match won
+//!   that way; and names the last player standing the winner.
 //!
 //! Everything here goes through units and buildings in id order, and keeps
 //! its own state on components that the state hash covers.
@@ -27,7 +28,7 @@ use std::collections::{BTreeMap, HashMap};
 use bevy_ecs::prelude::*;
 use shared::{
     BuildingAttack, BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, PlayerStatus,
-    UnitType, VictoryCondition, TERRITORY_WIN_PERMILLE,
+    UnitType, VictoryCondition, TERRITORY_WIN_PERMILLE, WONDERS_TO_WIN,
 };
 
 use crate::components::*;
@@ -969,7 +970,9 @@ fn transfer_city(world: &mut World, city: Entity, to: PlayerId) {
 }
 
 /// Count assimilation down, put out the players who have lost, keep land
-/// shares in a territory match, and name the winner. See the module docs.
+/// shares in a territory match, and name the winner: of a territory or a
+/// wonders match the first to hold enough, of any match the last player
+/// left. See the module docs.
 pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
     let rate = u64::from(world.resource::<TickScheduler>().tick_rate.max(1));
     let now = world.resource::<TickScheduler>().tick();
@@ -1032,14 +1035,25 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
             }
         }
         if let Some((_, winner)) = leader {
-            for (player, _) in contenders(world) {
-                if player != winner {
-                    defeat(world, player, winner);
-                }
+            win_outright(world, winner);
+        }
+    }
+
+    // A wonders match: the first to hold enough wonders wins. Looked at
+    // every tick, so the match ends as the wonder is finished (or as the
+    // city it came with settles).
+    if condition == VictoryCondition::Wonders {
+        let held = wonders_held_by(world);
+        // Whoever holds the most; between equals, the lower id.
+        let mut leader: Option<(u32, PlayerId)> = None;
+        for (player, _) in contenders(world) {
+            let wonders = held.get(&player).copied().unwrap_or(0);
+            if wonders >= WONDERS_TO_WIN && leader.is_none_or(|(most, _)| wonders > most) {
+                leader = Some((wonders, player));
             }
-            if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(winner) {
-                state.status = PlayerStatus::Won;
-            }
+        }
+        if let Some((_, winner)) = leader {
+            win_outright(world, winner);
         }
     }
 
@@ -1073,6 +1087,35 @@ fn contenders(world: &World) -> Vec<(PlayerId, EntityId)> {
         .filter(|s| s.status == PlayerStatus::Playing)
         .filter_map(|s| s.capital.map(|capital| (s.id, capital)))
         .collect()
+}
+
+/// `winner` has won the match outright: everyone else still in it is out,
+/// and what they had goes to the winner.
+fn win_outright(world: &mut World, winner: PlayerId) {
+    for (player, _) in contenders(world) {
+        if player != winner {
+            defeat(world, player, winner);
+        }
+    }
+    if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(winner) {
+        state.status = PlayerStatus::Won;
+    }
+}
+
+/// How many wonders each player holds: finished, and settled (a wonder
+/// taken with a city counts once the city has assimilated), as their
+/// bonuses count (`modifiers_system`).
+fn wonders_held_by(world: &mut World) -> BTreeMap<PlayerId, u32> {
+    let mut wonders = world.query_filtered::<&Owner, (
+        With<Wonder>,
+        Without<UnderConstruction>,
+        Without<Assimilating>,
+    )>();
+    let mut held = BTreeMap::new();
+    for owner in wonders.iter(world) {
+        *held.entry(owner.player_id).or_insert(0) += 1;
+    }
+    held
 }
 
 /// Whether a city taken from `player` is still assimilating, so they may

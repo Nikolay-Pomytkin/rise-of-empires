@@ -32,6 +32,17 @@ type Preview = (egui::TextureHandle, Vec<(f32, f32)>, f32);
 type Previews = HashMap<(u64, MapKind, u8), Preview>;
 /// Width of the widest row (the difficulty cards), which sets the window's.
 const CONTENT_WIDTH: f32 = 3.0 * CARD_SIZE.x + 2.0 * CARD_GAP;
+/// Space between the victory cards: there are more of them than fit the
+/// row at full width, so they are narrower and closer together.
+const VICTORY_GAP: f32 = 14.0;
+
+/// The size of each of `count` cards sharing one row of the window with
+/// `gap` between them: a full card where they fit, narrower where not.
+fn row_card_size(count: usize, gap: f32) -> egui::Vec2 {
+    let count = count.max(1) as f32;
+    let width = (CONTENT_WIDTH - (count - 1.0) * gap) / count;
+    vec2(width.min(CARD_SIZE.x), CARD_SIZE.y)
+}
 
 pub fn ui_match_settings(
     mut contexts: EguiContexts,
@@ -114,7 +125,7 @@ pub fn ui_match_settings(
     }
 }
 
-/// Everything to choose: colour, map, opponents and difficulty.
+/// Everything to choose: colour, map, opponents, difficulty and victory.
 fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Previews) {
     ui.vertical_centered(|ui| {
         section_label(ui, "Your Colour");
@@ -193,9 +204,12 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
 
         section_label(ui, "Victory");
         ui.add_space(12.0);
-        centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
+        let ways = VictoryCondition::ALL.len();
+        let card = row_card_size(ways, VICTORY_GAP);
+        let row = ways as f32 * card.x + (ways as f32 - 1.0) * VICTORY_GAP;
+        centred_row(ui, row, VICTORY_GAP, |ui| {
             for victory in VictoryCondition::ALL {
-                if victory_card(ui, victory, setup_data.victory == victory).clicked() {
+                if victory_card(ui, victory, card, setup_data.victory == victory).clicked() {
                     setup_data.victory = victory;
                 }
             }
@@ -468,6 +482,7 @@ fn difficulty_card(
     let pips = (difficulty as usize + 1, AiDifficulty::ALL.len());
     choice_card(
         ui,
+        CARD_SIZE,
         difficulty.label(),
         difficulty.describe(),
         Some(pips),
@@ -476,9 +491,15 @@ fn difficulty_card(
     )
 }
 
-fn victory_card(ui: &mut egui::Ui, victory: VictoryCondition, selected: bool) -> egui::Response {
+fn victory_card(
+    ui: &mut egui::Ui,
+    victory: VictoryCondition,
+    size: egui::Vec2,
+    selected: bool,
+) -> egui::Response {
     choice_card(
         ui,
+        size,
         victory.label(),
         victory.describe(),
         None,
@@ -489,21 +510,24 @@ fn victory_card(ui: &mut egui::Ui, victory: VictoryCondition, selected: bool) ->
 
 /// A card to choose one of a few options: its name, a row of `pips` (lit,
 /// of all) if given, and a line or two describing it. A card not `lit` is
-/// shown faded, as not applying.
+/// shown faded, as not applying. One narrower than [`CARD_SIZE`] has a
+/// smaller name and may take a third line.
 fn choice_card(
     ui: &mut egui::Ui,
+    size: egui::Vec2,
     label: &str,
     describe: &str,
     pips: Option<(usize, usize)>,
     selected: bool,
     lit: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(CARD_SIZE, egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         theme::paint_card(painter, rect, response.hovered(), selected && lit);
         let fade = if lit { 1.0 } else { 0.45 };
-        let inner = rect.shrink(14.0);
+        let narrow = size.x < CARD_SIZE.x;
+        let inner = rect.shrink2(vec2(if narrow { 10.0 } else { 14.0 }, 14.0));
 
         let name_color = if selected {
             palette::GOLD_BRIGHT
@@ -511,7 +535,8 @@ fn choice_card(
             palette::PARCHMENT
         }
         .gamma_multiply(fade);
-        let name = theme::display_galley(ui, label, 22.0, 1.5, name_color);
+        let name_size = if narrow { 18.0 } else { 22.0 };
+        let name = theme::display_galley(ui, label, name_size, 1.5, name_color);
         let name_height = name.size().y;
         painter.galley(
             pos2(inner.center().x - name.size().x / 2.0, inner.top()),
@@ -533,7 +558,7 @@ fn choice_card(
             }
         }
 
-        // Two centred lines along the bottom edge.
+        // Two centred lines along the bottom edge (three on a narrow card).
         let text_color = palette::PARCHMENT_DIM.gamma_multiply(fade);
         let mut job = egui::text::LayoutJob::single_section(
             describe.to_owned(),
@@ -544,7 +569,7 @@ fn choice_card(
             },
         );
         job.wrap.max_width = inner.width();
-        job.wrap.max_rows = 2;
+        job.wrap.max_rows = if narrow { 3 } else { 2 };
         job.halign = egui::Align::Center;
         let description = painter.layout_job(job);
         painter.galley(

@@ -72,17 +72,25 @@ pub enum VictoryCondition {
     /// The first player to hold [`TERRITORY_WIN_PERMILLE`] of the map's land
     /// wins outright. Losing every city still puts a player out.
     Territory,
+    /// The first player to hold [`WONDERS_TO_WIN`] wonders, finished and
+    /// settled, wins outright. Losing every city still puts a player out.
+    Wonders,
 }
 
 /// The share of the map's land, in thousandths, that wins a
 /// [`VictoryCondition::Territory`] match.
 pub const TERRITORY_WIN_PERMILLE: u32 = 600;
 
+/// How many wonders win a [`VictoryCondition::Wonders`] match. A city holds
+/// one wonder, so this is also how many cities the winner needs.
+pub const WONDERS_TO_WIN: u32 = 6;
+
 impl VictoryCondition {
-    pub const ALL: [VictoryCondition; 3] = [
+    pub const ALL: [VictoryCondition; 4] = [
         VictoryCondition::Capital,
         VictoryCondition::Conquest,
         VictoryCondition::Territory,
+        VictoryCondition::Wonders,
     ];
 
     pub fn label(self) -> &'static str {
@@ -90,6 +98,7 @@ impl VictoryCondition {
             VictoryCondition::Capital => "Capital",
             VictoryCondition::Conquest => "Conquest",
             VictoryCondition::Territory => "Territory",
+            VictoryCondition::Wonders => "Wonders",
         }
     }
 
@@ -99,6 +108,7 @@ impl VictoryCondition {
             VictoryCondition::Capital => "Lose your capital and you are out",
             VictoryCondition::Conquest => "You are out once you hold no city",
             VictoryCondition::Territory => "Hold 60% of the land to win",
+            VictoryCondition::Wonders => "Hold 6 wonders to win",
         }
     }
 
@@ -196,6 +206,24 @@ mod tests {
         }
         assert_eq!(AiDifficulty::parse("HARD"), Some(AiDifficulty::Hard));
         assert_eq!(AiDifficulty::parse("brutal"), None);
+    }
+
+    #[test]
+    fn victory_conditions_parse_and_say_what_wins() {
+        for victory in VictoryCondition::ALL {
+            assert_eq!(VictoryCondition::parse(victory.label()), Some(victory));
+        }
+        assert_eq!(
+            VictoryCondition::parse("wonders"),
+            Some(VictoryCondition::Wonders)
+        );
+        // The setup screen's lines name the numbers the sim plays by.
+        assert!(VictoryCondition::Territory
+            .describe()
+            .contains(&format!("{}%", TERRITORY_WIN_PERMILLE / 10)));
+        assert!(VictoryCondition::Wonders
+            .describe()
+            .contains(&format!("{WONDERS_TO_WIN} wonders")));
     }
 
     #[test]
