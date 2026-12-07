@@ -436,7 +436,7 @@ fn trade_line(
 }
 
 /// "Attack 6 · Armour 1 · Range 5" for a unit that fights (at its tier);
-/// "Armour 2 · Aboard 4 / 10" for a transport; a building's armour.
+/// "Armour 2 · Aboard 4 / 25" for a transport; a building's armour.
 fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
     let info = session.info.as_ref()?;
     match entity.entity_type {

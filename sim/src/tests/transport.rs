@@ -147,10 +147,11 @@ fn soldiers_stay_ashore_with_a_dockyard_and_cross_aboard_a_transport() {
 
 #[test]
 fn a_transport_carries_only_what_it_has_room_for() {
-    let (mut runtime, ship, soldiers) = a_transport_and_soldiers(12);
+    let (mut runtime, ship, soldiers) = a_transport_and_soldiers(28);
     let room = runtime.unit_def(UnitType::Transport).unwrap().carries;
+    assert!(soldiers.len() as u32 > room, "more than it holds");
     board(&mut runtime, &soldiers, ship);
-    step(&mut runtime, 600);
+    step(&mut runtime, 900);
     let carried = soldiers
         .iter()
         .filter(|&&s| aboard(&runtime, s) == Some(ship))
