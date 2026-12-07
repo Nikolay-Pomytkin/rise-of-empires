@@ -49,6 +49,7 @@ pub fn modifiers_system(
             player.id,
             &player.researched_techs,
             &player.current_age.0,
+            &player.rares,
             player.ruler.as_ref(),
             &game_data,
         );

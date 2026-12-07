@@ -45,6 +45,9 @@ pub struct MatchInfo {
     /// The map's resource nodes, in id order. They never move or change, so
     /// no snapshot carries them.
     nodes: Vec<MapNode>,
+    /// The map's rare resource sites, in id order: like the nodes, fixed
+    /// for the match and in no snapshot.
+    rares: Vec<shared::MapRare>,
     data: sim::GameData,
     territory: Territory,
     roads: RoadNetwork,
@@ -74,9 +77,14 @@ struct Looks {
 
 impl MatchInfo {
     /// The match `setup` describes, on the map generated from `seed`, with
-    /// the resource `nodes` the sim put on it (`SimRuntime::nodes`, or
-    /// [`Self::placed_nodes`] when a server runs the sim).
-    pub fn new(seed: u64, setup: &SkirmishSetup, mut nodes: Vec<MapNode>) -> Self {
+    /// the resource `nodes` and rare sites the sim put on it
+    /// (`SimRuntime::nodes` and `rares`, or [`Self::placed`] when a server
+    /// runs the sim).
+    pub fn new(
+        seed: u64,
+        setup: &SkirmishSetup,
+        (mut nodes, mut rares): (Vec<MapNode>, Vec<shared::MapRare>),
+    ) -> Self {
         let map = GameMap::generate_for_players(
             setup.map,
             seed,
@@ -84,6 +92,7 @@ impl MatchInfo {
             usize::from(setup.player_count()),
         );
         nodes.sort_unstable_by_key(|node| node.id);
+        rares.sort_unstable_by_key(|site| site.id);
         Self {
             territory: Territory::compute(map.half(), &[]),
             roads: RoadNetwork::default(),
@@ -93,19 +102,20 @@ impl MatchInfo {
             road_print: None,
             map,
             nodes,
+            rares,
             data: sim::GameData::embedded(),
             victory: setup.victory,
             looks: BTreeMap::new(),
         }
     }
 
-    /// Where the sim puts the resource nodes of the match `setup` describes
-    /// on the map from `seed`: what a client works out for itself when a
-    /// server runs the match, as it works out the map. A sim that is set up
-    /// and never stepped does it, so the two can't disagree.
-    pub fn placed_nodes(seed: u64, setup: &SkirmishSetup) -> Vec<MapNode> {
+    /// Where the sim puts the resource nodes and rare sites of the match
+    /// `setup` describes on the map from `seed`: what a client works out for
+    /// itself when a server runs the match, as it works out the map. A sim
+    /// that is set up and never stepped does it, so the two can't disagree.
+    pub fn placed(seed: u64, setup: &SkirmishSetup) -> (Vec<MapNode>, Vec<shared::MapRare>) {
         let (runtime, _) = sim::SimRuntime::start_match(DEFAULT_TICK_RATE, seed, setup);
-        runtime.nodes().to_vec()
+        (runtime.nodes().to_vec(), runtime.rares().to_vec())
     }
 
     /// How the match is won.
@@ -126,6 +136,32 @@ impl MatchInfo {
             .binary_search_by_key(&id, |node| node.id)
             .ok()
             .map(|index| &self.nodes[index])
+    }
+
+    /// The map's rare resource sites, in id order. Like the nodes, they are
+    /// there for the whole match and in no snapshot.
+    pub fn rares(&self) -> &[shared::MapRare] {
+        &self.rares
+    }
+
+    /// The rare site with this id, if it is one.
+    pub fn rare_site(&self, id: EntityId) -> Option<&shared::MapRare> {
+        self.rares
+            .binary_search_by_key(&id, |site| site.id)
+            .ok()
+            .map(|index| &self.rares[index])
+    }
+
+    /// A rare's definition (`assets/data/rares.roe`).
+    pub fn rare_def(&self, rare: shared::Rare) -> Option<&shared::RareDef> {
+        self.data.rares.get(rare)
+    }
+
+    /// Whether a player in `age` sees which rare a site is, and may send
+    /// merchants to it.
+    pub fn rare_revealed(&self, age: &str, rare: shared::Rare) -> bool {
+        self.rare_def(rare)
+            .is_some_and(|def| self.data.tech_tree.age_reached(age, &def.revealed_in))
     }
 
     /// The match's terrain. It is fixed for the whole match.
@@ -348,6 +384,7 @@ impl MatchInfo {
                     z: entity.position[2],
                     footprint: self.building_def(building)?.footprint,
                     finished: entity.construction.is_none(),
+                    barrier: shared::Barrier::of(building),
                 })
             })
         };
@@ -466,7 +503,8 @@ impl SimSession {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         runtime.capture_snapshot();
         let snap = runtime.get_snapshot().cloned();
-        let info = MatchInfo::new(seed, setup, runtime.nodes().to_vec());
+        let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
+        let info = MatchInfo::new(seed, setup, placed);
         *self = Self {
             runtime: Some(runtime),
             info: Some(info),
@@ -490,9 +528,9 @@ impl SimSession {
         player: PlayerId,
     ) {
         // The server sends neither the map nor what stands on it.
-        let nodes = MatchInfo::placed_nodes(seed, setup);
+        let placed = MatchInfo::placed(seed, setup);
         *self = Self {
-            info: Some(MatchInfo::new(seed, setup, nodes)),
+            info: Some(MatchInfo::new(seed, setup, placed)),
             remote: true,
             tick_rate: tick_rate.max(1),
             player,
@@ -910,7 +948,7 @@ mod tests {
 
     #[test]
     fn units_with_tiers_look_their_tier_and_the_rest_their_owners_era() {
-        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Vec::new());
+        let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Default::default());
         let me = PlayerId::PLAYER_1;
         info.looks.insert(
             me,
@@ -932,7 +970,7 @@ mod tests {
 
     #[test]
     fn a_building_research_unlocks_says_what_it_needs() {
-        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Vec::new());
+        let info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Default::default());
         let none: Vec<String> = Vec::new();
         assert_eq!(info.locked_because(BuildingType::Farm, &none), None);
         assert_eq!(
@@ -1167,6 +1205,8 @@ mod tests {
         // And the same trees, peaks, fish and oil on it, under the same ids.
         assert!(info.nodes().len() > 500);
         assert_eq!(info.nodes(), server.nodes());
+        assert!(!info.rares().is_empty());
+        assert_eq!(info.rares(), server.rares());
         assert!(ours.unwrap().entities.len() < 100);
 
         // An update from before the keyframe changes nothing.

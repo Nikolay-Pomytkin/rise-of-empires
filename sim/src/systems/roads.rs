@@ -84,6 +84,7 @@ fn sites<'a>(buildings: &'a SiteQuery) -> impl Iterator<Item = RoadSite> + 'a {
             z: pos.z,
             footprint: building.footprint,
             finished: !site,
+            barrier: shared::Barrier::of(building.building_type),
         })
 }
 

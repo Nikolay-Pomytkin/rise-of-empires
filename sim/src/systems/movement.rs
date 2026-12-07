@@ -139,8 +139,9 @@ pub fn movement_system(
             }
             continue;
         }
-        let mut walker =
-            Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z).on(domain);
+        let mut walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z)
+            .on(domain)
+            .of(owner.player_id);
         // On a path planned to get it out of where it was hemmed in.
         walker.escape = path.as_ref().and_then(|p| p.escape);
         if !point_free(&map.0, &obstacles, &walker, next_x, next_z) {
@@ -180,6 +181,9 @@ type SeparationQuery<'w, 's> = Query<
         Option<&'static Mobility>,
         Option<&'static Fisher>,
         Option<&'static mut Path>,
+        // Gates let their owner's units through; a camped merchant holds
+        // its spot.
+        (&'static Owner, Option<&'static Merchant>),
     ),
     (With<Unit>, Without<Inside>),
 >;
@@ -225,21 +229,25 @@ pub fn separation_system(
 
     let mut bodies: Vec<Body> = units
         .iter()
-        .map(|(_, sim, pos, target, task, _, _, fisher, _)| {
-            // Working citizens and boats casting their nets hold their spot.
-            let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }))
-                || fisher.is_some_and(|f| f.casting);
-            let commuting = task.is_some_and(|t| !t.arrived && t.building().is_some());
-            let heading = target.and_then(|t| unit_vector(t.x - pos.x, t.z - pos.z));
-            Body {
-                id: sim.id,
-                x: pos.x,
-                z: pos.z,
-                holds,
-                commuting,
-                heading,
-            }
-        })
+        .map(
+            |(_, sim, pos, target, task, _, _, fisher, _, (_, merchant))| {
+                // Working citizens, boats casting their nets and merchants
+                // camped at a rare hold their spot.
+                let holds = task.is_some_and(|t| t.arrived && matches!(t.task, Task::Work { .. }))
+                    || fisher.is_some_and(|f| f.casting)
+                    || merchant.is_some_and(|m| m.deployed || m.setting_up > 0);
+                let commuting = task.is_some_and(|t| !t.arrived && t.building().is_some());
+                let heading = target.and_then(|t| unit_vector(t.x - pos.x, t.z - pos.z));
+                Body {
+                    id: sim.id,
+                    x: pos.x,
+                    z: pos.z,
+                    holds,
+                    commuting,
+                    heading,
+                }
+            },
+        )
         .collect();
     bodies.sort_by_key(|body| body.id);
 
@@ -254,7 +262,9 @@ pub fn separation_system(
         return;
     }
 
-    for (entity, sim, mut pos, target, task, velocity, mobility, _, path) in units.iter_mut() {
+    for (entity, sim, mut pos, target, task, velocity, mobility, _, path, (owner, _)) in
+        units.iter_mut()
+    {
         let Some(&Push {
             by: (px, pz),
             held_off,
@@ -282,7 +292,8 @@ pub fn separation_system(
             pos.x,
             pos.z,
         )
-        .on(mobility.map_or(Domain::Land, |m| m.0));
+        .on(mobility.map_or(Domain::Land, |m| m.0))
+        .of(owner.player_id);
         if !point_free(&map.0, &obstacles, &walker, x, z) {
             continue;
         }
@@ -312,7 +323,7 @@ pub fn separation_system(
 /// around them, or they finished building it and have no work there) step
 /// out to the nearest free cell.
 fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obstacles: &Obstacles) {
-    for (_, _, mut pos, target, task, _, mobility, _, _) in units.iter_mut() {
+    for (_, _, mut pos, target, task, _, mobility, _, _, (owner, _)) in units.iter_mut() {
         if target.is_some() {
             continue;
         }
@@ -320,12 +331,14 @@ fn eject_from_buildings(units: &mut SeparationQuery, map: &shared::GameMap, obst
         let Some(building) = obstacles.building_at(cell_of(pos.x, pos.z)) else {
             continue;
         };
-        if Some(building) == own {
+        // Standing in its own gate is no trouble.
+        if Some(building) == own || obstacles.opens_for(building, Some(owner.player_id)) {
             continue;
         }
         let walker = Walker {
             own,
             domain: mobility.map_or(Domain::Land, |m| m.0),
+            player: Some(owner.player_id),
             ..Walker::default()
         };
         if let Some(cell) = nearest_free_cell(map, obstacles, &walker, cell_of(pos.x, pos.z)) {

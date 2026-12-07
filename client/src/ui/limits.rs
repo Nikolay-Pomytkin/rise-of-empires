@@ -1,7 +1,7 @@
 //! The player's two limits, in a small strip in the top right corner of the
 //! screen: population (of the cap their houses, age and research allow) and
 //! cities (of the number they may found). Each turns red when it is
-//! reached. In a browser's full screen the strip's end is where the button
+//! reached. Then the rare resources they hold, each one's bonus under it. In a browser's full screen the strip's end is where the button
 //! that leaves it is drawn (`fullscreen`).
 
 use bevy::ecs::system::NonSend;
@@ -124,6 +124,8 @@ pub fn ui_limits_panel(
                             }
                         });
                     }
+                    separator(ui);
+                    rares_cell(ui, &session, player);
                     if button > 0.0 {
                         separator(ui);
                         ui.add_space(BEFORE_BUTTON + button - ui.spacing().item_spacing.x);
@@ -172,6 +174,75 @@ fn cell(
         palette::PARCHMENT_DIM,
     );
     response
+}
+
+/// The rare resources `player` holds: how many, and each with what it
+/// gives under the pointer.
+fn rares_cell(ui: &mut egui::Ui, session: &SimSession, player: &PlayerSnapshot) {
+    let colour = if player.rares.is_empty() {
+        palette::PARCHMENT_DIM
+    } else {
+        palette::PARCHMENT
+    };
+    let value = theme::display_galley(ui, &player.rares.len().to_string(), 15.0, 0.5, colour);
+    let width = ICON + value.size().x;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), egui::Sense::hover());
+    let painter = ui.painter();
+    paint_gem(painter, rect.left_center() + vec2(9.0, 0.0), colour);
+    let value_size = value.size();
+    painter.galley(
+        rect.left_center() + vec2(ICON, -value_size.y / 2.0),
+        value,
+        colour,
+    );
+    response.on_hover_ui(|ui| {
+        title(ui, "Rare resources");
+        let Some(info) = session.info.as_ref() else {
+            return;
+        };
+        if player.rares.is_empty() {
+            line(
+                ui,
+                "None yet. Train merchants at a market and right-click a rare resource with them: while one is camped there, you hold it.",
+            );
+            return;
+        }
+        for &rare in &player.rares {
+            let Some(def) = info.rare_def(rare) else {
+                continue;
+            };
+            ui.label(
+                egui::RichText::new(&def.name)
+                    .color(palette::GOLD)
+                    .size(12.5),
+            );
+            for effect in &def.effects {
+                if let Some(text) = effect.describe() {
+                    line(ui, &format!("• {text}"));
+                }
+            }
+        }
+    });
+}
+
+/// A cut gem: the rare resources' glyph.
+fn paint_gem(painter: &egui::Painter, at: egui::Pos2, colour: Color32) {
+    let points = vec![
+        at + vec2(-7.0, -2.5),
+        at + vec2(-3.5, -6.0),
+        at + vec2(3.5, -6.0),
+        at + vec2(7.0, -2.5),
+        at + vec2(0.0, 7.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        points,
+        colour.gamma_multiply(0.35),
+        egui::Stroke::new(1.5_f32, colour),
+    ));
+    painter.line_segment(
+        [at + vec2(-7.0, -2.5), at + vec2(7.0, -2.5)],
+        egui::Stroke::new(1.0_f32, colour),
+    );
 }
 
 fn separator(ui: &mut egui::Ui) {

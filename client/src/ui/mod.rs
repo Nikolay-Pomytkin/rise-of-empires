@@ -197,6 +197,11 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 chat::ui_chat.run_if(in_state(GameState::InGame)),
+            )
+            // What the rare site under the pointer is.
+            .add_systems(
+                EguiPrimaryContextPass,
+                crate::rare_sites::ui_rare_site_tooltip.run_if(in_state(GameState::InGame)),
             );
     }
 }

@@ -56,6 +56,34 @@ impl Fisher {
     }
 }
 
+/// A merchant's camp (`GameCommand::Exploit`): the rare resource site it
+/// was sent to, the spot beside it it holds (`shared::rares::spot`, one
+/// merchant to a spot, whoever's), how long it has been setting up there,
+/// and its income in progress (thousandths of a unit). While it is
+/// `deployed`, its owner holds the site's rare.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Merchant {
+    pub site: Option<EntityId>,
+    pub spot: u8,
+    pub setting_up: u32,
+    pub deployed: bool,
+    pub milli: u32,
+}
+
+impl Merchant {
+    /// Pack up and leave (a new order): the rare goes at once.
+    pub fn stop(&mut self) {
+        self.site = None;
+        self.setting_up = 0;
+        self.deployed = false;
+    }
+}
+
+/// A rare resource site: part of the map, like a resource node, but worked
+/// by merchants rather than citizens (`shared::rares`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RareSite(pub shared::Rare);
+
 /// A unit inside a building or aboard a ship, out of sight: a scholar
 /// working in its university, a soldier garrisoned in a castle, or a land
 /// unit aboard a transport (which carries it along: `ferry_system`). It

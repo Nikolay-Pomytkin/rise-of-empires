@@ -16,7 +16,7 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 35] = [
+    pub const ALL: [BuildingType; 37] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -52,6 +52,8 @@ impl BuildingType {
         BuildingType::Kremlin,
         BuildingType::HadronCollider,
         BuildingType::Cosmodrome,
+        BuildingType::Wall,
+        BuildingType::Gate,
     ];
 
     /// The wonders (`category: Wonder` in buildings.roe, which the sim checks
@@ -120,6 +122,8 @@ impl BuildingType {
             BuildingType::Kremlin => "the Kremlin",
             BuildingType::HadronCollider => "the Large Hadron Collider",
             BuildingType::Cosmodrome => "the Cosmodrome",
+            BuildingType::Wall => "walls",
+            BuildingType::Gate => "gates",
         }
     }
 
@@ -161,7 +165,16 @@ impl BuildingType {
             BuildingType::Kremlin => "the Kremlin",
             BuildingType::HadronCollider => "the Large Hadron Collider",
             BuildingType::Cosmodrome => "the Cosmodrome",
+            BuildingType::Wall => "wall",
+            BuildingType::Gate => "gate",
         }
+    }
+
+    /// Whether it is a piece of wall: a wall or a gate, laid a tile at a
+    /// time along a border (`GameCommand::BuildWall`) rather than one by
+    /// one.
+    pub fn is_wall(self) -> bool {
+        matches!(self, BuildingType::Wall | BuildingType::Gate)
     }
 }
 
@@ -170,6 +183,8 @@ impl BuildingType {
 pub enum OccupantKind {
     Building(BuildingType),
     Resource(ResourceType),
+    /// A rare resource site: nothing is built on it, but it stops no one.
+    Rare,
 }
 
 /// Something on the map a new building may not overlap, and that some
