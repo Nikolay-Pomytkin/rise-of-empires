@@ -54,7 +54,17 @@ pub struct GameSetupData {
     /// follow from it. Rolled afresh for every match (see
     /// [`Self::roll_seed`]), before the settings screen previews the map.
     pub seed: u64,
+    /// The next match is the tutorial (`ui::tutorial`): its own map, seed,
+    /// empire and peaceful rival, whatever the rest says. Every other way
+    /// into a match clears it.
+    pub tutorial: bool,
 }
+
+/// The tutorial's map, always the same: open land, the player in the
+/// British Empire under Elizabeth, one peaceful rival.
+pub const TUTORIAL_SEED: u64 = 1_840_617;
+const TUTORIAL_EMPIRE: &str = "british";
+const TUTORIAL_LEADER: &str = "elizabeth";
 
 impl Default for GameSetupData {
     fn default() -> Self {
@@ -68,6 +78,7 @@ impl Default for GameSetupData {
             color: 0,
             victory: VictoryCondition::default(),
             seed: random_u64(),
+            tutorial: false,
         }
     }
 }
@@ -76,6 +87,16 @@ impl GameSetupData {
     /// The match the sim should start: the chosen opponents on the chosen
     /// map, the player leading the empire and leader they chose.
     pub fn skirmish_setup(&self) -> SkirmishSetup {
+        if self.tutorial {
+            return SkirmishSetup {
+                map: MapKind::Open,
+                rulers: vec![Some(shared::Ruler {
+                    empire: EmpireId::new(TUTORIAL_EMPIRE),
+                    leader: LeaderId::new(TUTORIAL_LEADER),
+                })],
+                ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
+            };
+        }
         let ruler = self.player_setup.as_ref().map(|setup| shared::Ruler {
             empire: setup.empire.clone(),
             leader: setup.leader.clone(),
@@ -86,6 +107,27 @@ impl GameSetupData {
             rulers: ruler.into_iter().map(Some).collect(),
             ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
         }
+    }
+
+    /// The seed the next match plays: the tutorial's own, or the one rolled.
+    pub fn match_seed(&self) -> u64 {
+        if self.tutorial {
+            TUTORIAL_SEED
+        } else {
+            self.seed
+        }
+    }
+
+    /// Set the next match up as the tutorial, in the first colour. The
+    /// player leads its empire, so the roster and the art follow.
+    pub fn start_tutorial(&mut self) {
+        self.tutorial = true;
+        self.color = 0;
+        let empire = EmpireId::new(TUTORIAL_EMPIRE);
+        let leader = LeaderId::new(TUTORIAL_LEADER);
+        self.selected_empire = Some(empire.clone());
+        self.selected_leader = Some(leader.clone());
+        self.player_setup = Some(PlayerSetup::new(empire, leader));
     }
 
     pub fn select_empire(&mut self, empire: EmpireId) {
@@ -109,6 +151,7 @@ impl GameSetupData {
     /// a new map, as a quick battle does. Keeps the current empire if there
     /// are none.
     pub fn choose_random_empire(&mut self, empires: &sim::EmpireData) {
+        self.tutorial = false;
         self.roll_seed();
         self.color = (random_u64() % crate::render::TEAM_RGB.len() as u64) as u8;
         if let Some(setup) = random_setup(empires, random_u64()) {
@@ -122,6 +165,7 @@ impl GameSetupData {
     /// match's seed. The opponent settings stay as the player last left
     /// them.
     pub fn reset(&mut self) {
+        self.tutorial = false;
         self.player_setup = None;
         self.selected_empire = None;
         self.selected_leader = None;
@@ -257,6 +301,42 @@ mod tests {
     }
 
     #[test]
+    fn the_tutorial_is_its_own_match_and_ends_with_it() {
+        let empires = sim::load_empire_data();
+        let mut data = GameSetupData::default();
+        data.ai_opponents = 4;
+        data.difficulty = AiDifficulty::Hard;
+        data.start_tutorial();
+        let setup = data.skirmish_setup();
+        assert_eq!(setup.map, MapKind::Open);
+        assert_eq!(setup.ai_count(), 1);
+        assert_eq!(setup.difficulty, AiDifficulty::Peaceful);
+        assert_eq!(data.match_seed(), TUTORIAL_SEED);
+        // The player leads an empire and leader that exist.
+        let ruler = setup.rulers[0].clone().expect("a ruler");
+        let empire = empires.get_empire(&ruler.empire).expect("the empire");
+        assert!(empire
+            .leaders
+            .iter()
+            .any(|leader| leader.id == ruler.leader));
+        assert_eq!(
+            data.player_setup.as_ref().map(|p| &p.empire),
+            Some(&ruler.empire)
+        );
+
+        // A quick battle after it is a quick battle again, with the
+        // opponents the player left set.
+        data.choose_random_empire(&empires);
+        assert!(!data.tutorial);
+        assert_eq!(data.skirmish_setup().ai_count(), 4);
+        assert_eq!(data.skirmish_setup().difficulty, AiDifficulty::Hard);
+        assert_eq!(data.match_seed(), data.seed);
+        data.start_tutorial();
+        data.reset();
+        assert!(!data.tutorial);
+    }
+
+    #[test]
     fn cultures_default_to_european_for_unknown_players() {
         let mut cultures = PlayerCultures::default();
         cultures.set(shared::PlayerId(3), shared::Culture::Asian);
@@ -342,8 +422,8 @@ fn handle_pause_input(
     // on a page of the build menu, it goes back to the building types;
     // armed for an attack-move or a patrol, it disarms; in a right-button drag, it
     // calls that off; with the console or the chat
-    // open, it closes that, and the tips too. Over the end of the match it
-    // does nothing.
+    // open, it closes that, and the tips and the tutorial's plaques too.
+    // Over the end of the match it does nothing.
     if keyboard.just_pressed(KeyCode::Escape)
         && placement.placing.is_none()
         && placement.category.is_none()
@@ -351,7 +431,7 @@ fn handle_pause_input(
         && input.right_press.is_none()
         && !console.open
         && !chat.open
-        && !tips.open
+        && !tips.holds()
         && !news.ending_shown()
     {
         next_state.set(GameState::Paused);
