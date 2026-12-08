@@ -22,8 +22,9 @@ pub fn ui_main_menu(
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
     mut setup: ResMut<crate::game_state::GameSetupData>,
     empires: Option<Res<sim::EmpireData>>,
-    settings: Res<crate::settings::Settings>,
+    mut settings: ResMut<crate::settings::Settings>,
     update: Res<crate::update::UpdateNotice>,
+    keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -82,6 +83,12 @@ pub fn ui_main_menu(
                         }
                         next_state.set(GameState::InGame);
                     }
+                    if theme::atlas_button(ui, "Tutorial", BUTTON_SIZE, true)
+                        .on_hover_text("Learn to play: build a town and win a first fight")
+                        .clicked()
+                    {
+                        start_tutorial(&mut setup, &mut settings, &mut next_state);
+                    }
                     if theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, true).clicked() {
                         next_state.set(GameState::Multiplayer);
                     }
@@ -108,6 +115,15 @@ pub fn ui_main_menu(
                 theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
             });
         });
+
+    // The first time the game starts, offer the tutorial.
+    if !settings.tutorial_offered {
+        match super::tutorial::offer(ctx, &keyboard) {
+            Some(true) => start_tutorial(&mut setup, &mut settings, &mut next_state),
+            Some(false) => settings.tutorial_offered = true,
+            None => {}
+        }
+    }
 
     // Version, bottom centre.
     let painter = ctx.layer_painter(egui::LayerId::background());
@@ -138,6 +154,19 @@ pub fn ui_main_menu(
                 }
             });
     }
+}
+
+/// Start the tutorial's match, and never offer it again.
+fn start_tutorial(
+    setup: &mut crate::game_state::GameSetupData,
+    settings: &mut crate::settings::Settings,
+    next_state: &mut NextState<GameState>,
+) {
+    setup.start_tutorial();
+    if !settings.tutorial_offered {
+        settings.tutorial_offered = true;
+    }
+    next_state.set(GameState::InGame);
 }
 
 /// Open the website's download section in a new tab. The web game is served

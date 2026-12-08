@@ -27,6 +27,10 @@ pub enum AiDifficulty {
     #[default]
     Medium,
     Hard,
+    /// The tutorial's opponent: builds a small town with a guard, defends
+    /// it, and never attacks. Not one of [`AiDifficulty::ALL`], so no setup
+    /// screen offers it.
+    Peaceful,
 }
 
 impl AiDifficulty {
@@ -38,6 +42,7 @@ impl AiDifficulty {
             AiDifficulty::Easy => "Easy",
             AiDifficulty::Medium => "Medium",
             AiDifficulty::Hard => "Hard",
+            AiDifficulty::Peaceful => "Peaceful",
         }
     }
 
@@ -47,6 +52,7 @@ impl AiDifficulty {
             AiDifficulty::Easy => "Slow to act, and content with a small town",
             AiDifficulty::Medium => "Builds a steady economy and a modest army",
             AiDifficulty::Hard => "Acts quickly, expands, and fields all it can",
+            AiDifficulty::Peaceful => "Builds a small town, defends it, and never attacks",
         }
     }
 

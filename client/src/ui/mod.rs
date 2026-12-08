@@ -13,6 +13,7 @@ mod empires_panel;
 mod event_log;
 mod fullscreen;
 mod group_tabs;
+mod hints;
 mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
@@ -32,6 +33,7 @@ mod selection;
 mod settings_menu;
 pub mod theme;
 mod tips;
+pub mod tutorial;
 mod unit_icons;
 mod workplace_label;
 
@@ -56,6 +58,7 @@ pub use resources::*;
 pub use selection::*;
 pub use settings_menu::*;
 pub use tips::Tips;
+pub use tutorial::Tutorial;
 pub use unit_icons::UnitIcons;
 
 use bevy::prelude::*;
@@ -119,6 +122,37 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 tips::ui_tips.run_if(in_state(GameState::InGame)),
+            )
+            // The tutorial, in its own match.
+            .init_resource::<Tutorial>()
+            .add_systems(
+                Update,
+                tutorial::track_tutorial
+                    .after(crate::session::drive_sim)
+                    .run_if(in_state(GameState::InGame)),
+            )
+            .add_systems(OnEnter(GameState::MainMenu), tutorial::reset_tutorial)
+            .add_systems(OnEnter(GameState::Multiplayer), tutorial::reset_tutorial)
+            .add_systems(OnEnter(GameState::GameSetup), tutorial::reset_tutorial)
+            .add_systems(
+                EguiPrimaryContextPass,
+                tutorial::ui_tutorial.run_if(in_state(GameState::InGame)),
+            )
+            // Hints when something happens in a match that they explain.
+            .init_resource::<hints::Hints>()
+            .add_systems(
+                Update,
+                hints::watch_for_hints
+                    .after(crate::session::drive_sim)
+                    .after(watch_the_war)
+                    .run_if(in_state(GameState::InGame)),
+            )
+            .add_systems(OnEnter(GameState::MainMenu), hints::reset_hints)
+            .add_systems(OnEnter(GameState::Multiplayer), hints::reset_hints)
+            .add_systems(OnEnter(GameState::GameSetup), hints::reset_hints)
+            .add_systems(
+                EguiPrimaryContextPass,
+                hints::ui_hints.run_if(in_state(GameState::InGame)),
             )
             .init_resource::<ChatBox>()
             .add_systems(OnExit(GameState::InGame), close_chat)
