@@ -996,7 +996,9 @@ pub(crate) fn remove_unit(
 /// queue is lost (its units were never made, so their prices come down
 /// again), and anyone working inside it dies with it; a garrison is put
 /// outside it instead, alive. Those aboard a transport go down with it. A finished town center is never destroyed: it
-/// is captured (`capture_system`).
+/// is captured (`capture_system`). The player whose blow brought a building
+/// down (`LastHit`) takes its loot (`shared::loot`), in id order, through
+/// `PlayerState::gather`, so their storage caps it.
 #[allow(clippy::type_complexity)]
 #[allow(clippy::too_many_arguments)]
 pub fn death_system(
@@ -1014,8 +1016,9 @@ pub fn death_system(
             &Building,
             &Health,
             Option<&ProductionQueue>,
-            Has<UnderConstruction>,
+            Option<&UnderConstruction>,
             Has<Wonder>,
+            Option<&LastHit>,
         ),
         Without<Unit>,
     >,
@@ -1028,34 +1031,46 @@ pub fn death_system(
         BuildingType,
         bool,
         Vec<QueueKind>,
+        Option<(PlayerId, ResourceBundle)>,
     )> = buildings
         .iter()
         // A finished town center is captured instead (`capture_system`), and
         // a finished wonder can't fall at all.
-        .filter(|(_, _, _, building, health, _, site, wonder)| {
+        .filter(|(_, _, _, building, health, _, site, wonder, _)| {
             health.is_dead()
-                && (*site || (building.building_type != BuildingType::TownCenter && !*wonder))
+                && (site.is_some()
+                    || (building.building_type != BuildingType::TownCenter && !*wonder))
         })
-        .map(|(entity, sim_entity, owner, building, _, queue, site, _)| {
-            let queued = queue
-                .map(|q| q.items.iter().map(|item| item.kind.clone()).collect())
-                .unwrap_or_default();
-            (
-                sim_entity.id,
-                entity,
-                owner.player_id,
-                building.building_type,
-                !site,
-                queued,
-            )
-        })
+        .map(
+            |(entity, sim_entity, owner, building, _, queue, site, _, last_hit)| {
+                let queued = queue
+                    .map(|q| q.items.iter().map(|item| item.kind.clone()).collect())
+                    .unwrap_or_default();
+                let loot = last_hit
+                    .filter(|hit| hit.0 != owner.player_id)
+                    .zip(game_data.building_defs.for_type(building.building_type))
+                    .map(|(hit, def)| {
+                        let built = site.map(|site| (site.progress, site.total));
+                        (hit.0, shared::loot(&def.cost, built))
+                    });
+                (
+                    sim_entity.id,
+                    entity,
+                    owner.player_id,
+                    building.building_type,
+                    site.is_none(),
+                    queued,
+                    loot,
+                )
+            },
+        )
         .collect();
     fallen.sort_by_key(|(id, ..)| *id);
     let gone: BTreeSet<EntityId> = fallen.iter().map(|(id, ..)| *id).collect();
     // Fallen buildings that held a garrison, and where they stood.
     let strongholds: BTreeMap<EntityId, ((f32, f32), u32)> = fallen
         .iter()
-        .filter(|(.., building_type, _, _)| {
+        .filter(|(.., building_type, _, _, _)| {
             game_data
                 .building_defs
                 .for_type(*building_type)
@@ -1125,7 +1140,21 @@ pub fn death_system(
         );
     }
 
-    for (id, entity, player, building_type, finished, queued) in fallen {
+    for (id, entity, player, building_type, finished, queued, loot) in fallen {
+        if let Some((looter, loot)) = loot {
+            if let Some(state) = sim_world.get_player_mut(looter) {
+                let before = state.resources;
+                state.gather(&loot);
+                for resource in ResourceType::ALL {
+                    let rise = state
+                        .resources
+                        .get(resource)
+                        .saturating_sub(before.get(resource));
+                    let total = state.looted.get(resource).saturating_add(rise);
+                    state.looted.set(resource, total);
+                }
+            }
+        }
         commands.entity(entity).despawn();
         sim_world.unregister_entity(id);
         let population = game_data

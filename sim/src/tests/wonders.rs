@@ -4,7 +4,9 @@ use super::combat::{
     entity, hp, no_mans_land, order, squad, status, take_the_capital, two_player_match, until,
     RIVAL,
 };
-use super::economy::{build, find_site, me, rich_runtime, snapshot, spawn_citizen, step, ME};
+use super::economy::{
+    build, find_site, me, rich_runtime, set_stock, snapshot, spawn_citizen, step, ME,
+};
 use super::{spawn_finished, spawn_site, spawn_unit_at};
 use crate::components::{Assimilating, CitizenTask, Health, Owner, Task, UnderConstruction};
 use crate::systems::Exploration;
@@ -213,6 +215,18 @@ fn the_first_to_finish_keeps_it_and_the_others_lose_their_foundations() {
     );
     let (sx, sz) = bases[1].start;
     let theirs = spawn_wonder(&mut runtime, COLOSSUS, RIVAL, (sx + 8.0, sz), false);
+    // Half built, and struck by player 1 (whose stores have room): razed,
+    // it is still no loot.
+    for resource in ResourceType::ALL {
+        set_stock(&mut runtime, resource, 0);
+    }
+    let (_, their_total) = progress(&mut runtime, theirs);
+    set_progress(&mut runtime, theirs, their_total / 2);
+    let their_entity = runtime.sim_world_mut().get_bevy_entity(theirs).unwrap();
+    runtime
+        .world_mut()
+        .entity_mut(their_entity)
+        .insert(crate::components::LastHit(ME));
     let rival_stock = stock(&runtime, RIVAL);
     let my_site = all_of(&runtime, COLOSSUS)
         .into_iter()
@@ -229,6 +243,7 @@ fn the_first_to_finish_keeps_it_and_the_others_lose_their_foundations() {
     assert_eq!(all_of(&runtime, COLOSSUS), vec![(my_site, Some(ME), true)]);
     assert!(entity(&runtime, theirs).is_none());
     assert_eq!(stock(&runtime, RIVAL).wood, rival_stock.wood);
+    assert_eq!(me(&runtime).looted, ResourceBundle::ZERO);
     // Nobody may lay it again.
     order(
         &mut runtime,
