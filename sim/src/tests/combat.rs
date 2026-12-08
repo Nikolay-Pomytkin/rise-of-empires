@@ -1,9 +1,11 @@
 //! Fighting, capture, and winning and losing a match.
 
 use super::economy::{
-    command, finish_at_nearest_site, me, rich_runtime, set_stock, snapshot, step, ME,
+    command, find_site, finish_at_nearest_site, me, resources, rich_runtime, set_stock, snapshot,
+    step, ME,
 };
 use super::{spawn_finished, spawn_unit_at};
+use crate::components::LastHit;
 use crate::*;
 use shared::*;
 
@@ -777,4 +779,91 @@ fn wounded_units_heal_slowly_at_home_and_not_outside() {
     // Given long enough it is whole again, and no more.
     step(&mut runtime, 20 * (max / per_second + 2));
     assert_eq!(hp(&runtime, at_home), Some(max));
+}
+
+fn looted(runtime: &SimRuntime, player: PlayerId) -> ResourceBundle {
+    snapshot(runtime)
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .expect("a player")
+        .looted
+}
+
+/// Bring `building` down at once, struck last by `by` (or by nobody).
+fn bring_down(runtime: &mut SimRuntime, building: EntityId, by: Option<PlayerId>) {
+    let fallen = runtime.sim_world_mut().get_bevy_entity(building).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(fallen)
+        .unwrap()
+        .current = 0;
+    if let Some(by) = by {
+        runtime.world_mut().entity_mut(fallen).insert(LastHit(by));
+    }
+    step(runtime, 1);
+    assert!(entity(runtime, building).is_none());
+}
+
+#[test]
+fn whoever_brings_a_building_down_takes_its_loot() {
+    let (mut runtime, layout) = rich_runtime(38);
+    for resource in ResourceType::ALL {
+        set_stock(&mut runtime, resource, 0);
+    }
+    let def = runtime
+        .building_def(BuildingType::Barracks)
+        .unwrap()
+        .clone();
+    let cost = def.cost;
+    // A rival's barracks, on a site by player 1's start.
+    let rivals = |runtime: &mut SimRuntime| {
+        let site = find_site(runtime, &layout, BuildingType::Barracks, |_, _| true);
+        let id = spawn_finished(runtime, &def, RIVAL, (site.0 as f32, site.1 as f32));
+        runtime.capture_snapshot();
+        id
+    };
+
+    // Struck down by player 1's soldiers: a share of its price.
+    let finished = rivals(&mut runtime);
+    let entity_of = runtime.sim_world_mut().get_bevy_entity(finished).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(entity_of)
+        .unwrap()
+        .current = 40;
+    let place = at(&runtime, finished);
+    let raiders = squad(&mut runtime, UnitType::Infantry, ME, place, 8);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Attack {
+            entities: raiders,
+            target: finished,
+        },
+    );
+    until(&mut runtime, 20 * 5, |r| entity(r, finished).is_none());
+    let whole = shared::loot(&cost, None);
+    assert!(whole.wood > 0);
+    assert_eq!(looted(&runtime, ME), whole);
+    assert_eq!(resources(&runtime), whole);
+
+    // A foundation half built: that share of what was built.
+    let site = rivals(&mut runtime);
+    let entity_of = runtime.sim_world_mut().get_bevy_entity(site).unwrap();
+    let mut foundation = crate::components::UnderConstruction::new(100);
+    foundation.progress = foundation.total / 2;
+    let built = (foundation.progress, foundation.total);
+    runtime.world_mut().entity_mut(entity_of).insert(foundation);
+    bring_down(&mut runtime, site, Some(ME));
+    let mut total = whole;
+    total.add(&shared::loot(&cost, Some(built)));
+    assert!(total.wood > whole.wood);
+    assert_eq!(looted(&runtime, ME), total);
+
+    // One nobody struck yields nothing.
+    let unstruck = rivals(&mut runtime);
+    bring_down(&mut runtime, unstruck, None);
+    assert_eq!(looted(&runtime, ME), total);
+    assert_eq!(looted(&runtime, RIVAL), ResourceBundle::ZERO);
 }

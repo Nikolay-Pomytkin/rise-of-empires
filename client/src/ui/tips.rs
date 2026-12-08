@@ -120,6 +120,11 @@ pub const TIPS: &[Tip] = &[
                you have only until it assimilates to take it back.",
     },
     Tip {
+        title: "Loot",
+        text: "Bring down a rival's building and you take a fifth of what it cost, as far \
+               as your stores have room. Raids on outlying farms and mines pay for themselves.",
+    },
+    Tip {
         title: "Walls",
         text: "From the Classical Age you can wall your border: pick Wall in the military \
                buildings, click your border where it starts and where it ends. Gates go in by \

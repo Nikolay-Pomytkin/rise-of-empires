@@ -295,3 +295,39 @@ pub enum Placement {
     /// dockyard). See [`crate::coast_side`].
     Coast,
 }
+
+/// The share of a building's price, in percent, that the player who brings
+/// it down takes as loot.
+pub const LOOT_PERCENT: u32 = 20;
+
+/// What bringing down a building of price `cost` yields: [`LOOT_PERCENT`]
+/// of the price, and of a foundation only as much as was built of it
+/// (`built` out of `total`), so a site just laid yields next to nothing.
+/// Rounded down.
+pub fn loot(cost: &ResourceBundle, built: Option<(u32, u32)>) -> ResourceBundle {
+    let share = cost.scaled(LOOT_PERCENT, 100);
+    match built {
+        None => share,
+        Some((built, total)) => share.scaled(built.min(total), total.max(1)),
+    }
+}
+
+#[cfg(test)]
+mod loot_tests {
+    use super::*;
+
+    #[test]
+    fn a_building_yields_a_share_of_its_price() {
+        let cost = ResourceBundle {
+            wood: 150,
+            stone: 51,
+            ..ResourceBundle::ZERO
+        };
+        let finished = loot(&cost, None);
+        assert_eq!((finished.wood, finished.stone, finished.gold), (30, 10, 0));
+        let half = loot(&cost, Some((500, 1000)));
+        assert_eq!((half.wood, half.stone), (15, 5));
+        assert_eq!(loot(&cost, Some((0, 1000))), ResourceBundle::ZERO);
+        assert_eq!(loot(&cost, Some((2000, 1000))), finished);
+    }
+}
