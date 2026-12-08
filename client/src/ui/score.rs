@@ -95,6 +95,7 @@ mod tests {
             trade_roads: vec![],
             ruler: None,
             rares: Vec::new(),
+            looted: shared::ResourceBundle::ZERO,
         }
     }
 

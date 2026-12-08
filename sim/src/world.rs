@@ -167,6 +167,9 @@ pub struct PlayerState {
     /// at one of their sites, as of the last tick (`merchant_system`),
     /// sorted.
     pub rares: Vec<shared::Rare>,
+    /// Everything they have taken as loot this match, as it reached their
+    /// stores (`death_system`): the client tells new loot from its rise.
+    pub looted: ResourceBundle,
 }
 
 impl PlayerState {
@@ -190,6 +193,7 @@ impl PlayerState {
             trade_roads: Default::default(),
             ruler: None,
             rares: Vec::new(),
+            looted: ResourceBundle::ZERO,
         }
     }
 

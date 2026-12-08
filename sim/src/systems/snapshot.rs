@@ -618,6 +618,7 @@ pub fn generate_snapshot(
             trade_roads: player.trade_roads.iter().copied().collect(),
             ruler: player.ruler.clone(),
             rares: player.rares.clone(),
+            looted: player.looted,
         };
         snapshot.players.push(player_snapshot);
     }

@@ -286,6 +286,10 @@ pub struct PlayerSnapshot {
     /// the player's modifiers.
     #[serde(default)]
     pub rares: Vec<crate::rares::Rare>,
+    /// Everything the player has taken as loot this match (bringing down
+    /// their rivals' buildings: [`crate::loot`]), as it reached their stores.
+    #[serde(default)]
+    pub looted: ResourceBundle,
 }
 
 impl PlayerSnapshot {
@@ -489,6 +493,9 @@ impl WorldSnapshot {
             h.len(player.rares.len());
             for rare in &player.rares {
                 h.u8(*rare as u8);
+            }
+            for resource in crate::ResourceType::ALL {
+                h.u32(player.looted.get(resource));
             }
         }
 

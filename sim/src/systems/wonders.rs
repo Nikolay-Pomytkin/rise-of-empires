@@ -59,11 +59,13 @@ pub fn modifiers_system(
 /// Take down the foundations of wonders that can't be finished any more:
 /// every foundation of a wonder someone has finished, and a player's second
 /// foundation of the same wonder (one they captured with a city: they keep
-/// the one further along).
+/// the one further along). Nobody brought them down, so they yield no loot.
 #[allow(clippy::type_complexity)]
 pub fn wonder_system(
+    mut commands: Commands,
     mut wonders: Query<
         (
+            Entity,
             &SimEntity,
             &Owner,
             &Building,
@@ -76,11 +78,11 @@ pub fn wonder_system(
     let finished: Vec<BuildingType> = wonders
         .iter()
         .filter(|(.., site)| site.is_none())
-        .map(|(_, _, building, ..)| building.building_type)
+        .map(|(_, _, _, building, ..)| building.building_type)
         .collect();
     // (type, owner) -> the foundation kept: (progress, id)
     let mut kept: BTreeMap<(BuildingType, PlayerId), (u32, EntityId)> = BTreeMap::new();
-    for (sim_entity, owner, building, _, site) in &wonders {
+    for (_, sim_entity, owner, building, _, site) in &wonders {
         let Some(site) = site else { continue };
         let kind = building.building_type;
         if finished.contains(&kind) {
@@ -96,7 +98,7 @@ pub fn wonder_system(
             })
             .or_insert(mine);
     }
-    for (sim_entity, owner, building, mut health, site) in &mut wonders {
+    for (entity, sim_entity, owner, building, mut health, site) in &mut wonders {
         if site.is_none() || health.is_dead() {
             continue;
         }
@@ -107,6 +109,7 @@ pub fn wonder_system(
                 .is_some_and(|(_, id)| *id != sim_entity.id);
         if lost {
             health.current = 0;
+            commands.entity(entity).remove::<LastHit>();
         }
     }
 }

@@ -910,6 +910,7 @@ mod tests {
                 trade_roads: Vec::new(),
                 ruler: None,
                 rares: Vec::new(),
+                looted: shared::ResourceBundle::ZERO,
             })
             .collect();
         snapshot

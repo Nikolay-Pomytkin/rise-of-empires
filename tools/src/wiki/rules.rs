@@ -656,6 +656,10 @@ fn combat(data: &Data) -> Page {
     body.push_str(&list(&[
         "A building brought to nothing is gone, with whatever it was training, except a town center (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
         "Right click a damaged building of yours with citizens to repair it, free, at the pace of construction.".to_owned(),
+        format!(
+            "Loot: whoever strikes the last blow on a rival's building takes {}% of its price, as far as their storage has room. A foundation yields that share of what was built of it, so a site just laid yields next to nothing.",
+            shared::LOOT_PERCENT
+        ),
     ]));
 
     body.push_str("<h2 id=\"castles\">Castles</h2>\n");
