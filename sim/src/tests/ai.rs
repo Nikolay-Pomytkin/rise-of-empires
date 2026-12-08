@@ -170,11 +170,13 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
         let snapshot = run(&mut runtime, ticks);
         let me = PlayerId(2);
         let has = |kind| count(&snapshot, me, EntityType::Building(kind));
-        // (granaries, lumber mills, boost on each farm and lumber camp)
+        // (granaries, lumber mills, boost on each finished farm and lumber
+        // camp: a foundation has none yet, and it may be laying farms for
+        // the Hanging Gardens)
         let boosts: Vec<(BuildingType, u32)> = snapshot
             .entities
             .iter()
-            .filter(|e| e.owner == Some(me))
+            .filter(|e| e.owner == Some(me) && e.construction.is_none())
             .filter_map(|e| match (e.entity_type, &e.workplace) {
                 (
                     EntityType::Building(kind @ (BuildingType::Farm | BuildingType::LumberCamp)),

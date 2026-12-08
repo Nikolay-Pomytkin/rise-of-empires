@@ -357,6 +357,9 @@ struct Tile {
     picture: Option<theme::Portrait>,
     /// The tile the tutorial's step needs: outlined in a pulsing gold.
     glow: bool,
+    /// What the player must have first (a wonder's requirements), each
+    /// with whether they have it, for the tooltip.
+    checklist: Vec<crate::session::Checked>,
 }
 
 impl Tile {
@@ -550,6 +553,12 @@ pub fn ui_command_card(
                 // Then a building of that type, or back.
                 Some(category) => {
                     heading(ui, category.name(), width);
+                    // What the player holds, for what the buildings here
+                    // require of them.
+                    let holdings = session
+                        .info
+                        .as_ref()
+                        .map(|info| info.holdings(player.id, &snapshot));
                     let mut tiles: Vec<(BuildingType, Tile)> = BUILD_MENU
                         .iter()
                         .filter_map(|&building| {
@@ -579,6 +588,17 @@ pub fn ui_command_card(
                                 // stone" under "Built by the Romans" only
                                 // misleads.
                                 tile.short = ResourceBundle::ZERO;
+                            }
+                            // What it requires, ticked off, unless it is no
+                            // longer theirs to build at all.
+                            if wonder_taken(def, &player, &snapshot, &roster).is_none() {
+                                tile.checklist = holdings
+                                    .as_ref()
+                                    .map(|holdings| info.checklist(building, holdings))
+                                    .unwrap_or_default();
+                                if tile.checklist.iter().any(|line| !line.met) {
+                                    tile.enabled = false;
+                                }
                             }
                             Some((building, tile))
                         })
@@ -1565,23 +1585,8 @@ fn build_blocker(
     info: &crate::session::MatchInfo,
     roster: &crate::session::MatchRoster,
 ) -> Option<String> {
-    if def.is_wonder() {
-        let finished = snapshot.entities.iter().find(|e| {
-            e.entity_type == EntityType::Building(def.building_type) && e.construction.is_none()
-        });
-        if let Some(wonder) = finished {
-            return Some(match wonder.owner {
-                Some(owner) if owner == player.id => "You have built it".to_owned(),
-                Some(owner) => format!("Built by {}", roster.empire_name(owner)),
-                None => "Already built".to_owned(),
-            });
-        }
-        let building = snapshot.entities.iter().any(|e| {
-            e.entity_type == EntityType::Building(def.building_type) && e.owner == Some(player.id)
-        });
-        if building {
-            return Some(shared::SiteProblem::AlreadyBuilding.describe());
-        }
+    if let Some(taken) = wonder_taken(def, player, snapshot, roster) {
+        return Some(taken);
     }
     if let Some(age) = &def.required_age {
         let tree = info.tech_tree();
@@ -1593,6 +1598,33 @@ fn build_blocker(
         }
     }
     storage_blocker(&def.cost, &player.storage, &player.resources)
+}
+
+/// Why a wonder is no longer the player's to lay, whatever else they do:
+/// someone has finished it, or they are building it already.
+fn wonder_taken(
+    def: &BuildingDef,
+    player: &PlayerSnapshot,
+    snapshot: &WorldSnapshot,
+    roster: &crate::session::MatchRoster,
+) -> Option<String> {
+    if !def.is_wonder() {
+        return None;
+    }
+    let finished = snapshot.entities.iter().find(|e| {
+        e.entity_type == EntityType::Building(def.building_type) && e.construction.is_none()
+    });
+    if let Some(wonder) = finished {
+        return Some(match wonder.owner {
+            Some(owner) if owner == player.id => "You have built it".to_owned(),
+            Some(owner) => format!("Built by {}", roster.empire_name(owner)),
+            None => "Already built".to_owned(),
+        });
+    }
+    let building = snapshot.entities.iter().any(|e| {
+        e.entity_type == EntityType::Building(def.building_type) && e.owner == Some(player.id)
+    });
+    building.then(|| shared::SiteProblem::AlreadyBuilding.describe())
 }
 
 /// Why a price can't be paid however long one saves: more of a resource
@@ -2638,6 +2670,12 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
                 .size(12.0),
         );
     }
+    if !tile.checklist.is_empty() {
+        tooltip_note(ui, "Requires", palette::PARCHMENT);
+        for line in &tile.checklist {
+            checklist_line(ui, line);
+        }
+    }
     // Training one now doesn't stop it saying why another can't be.
     if let Some(blocker) = &tile.blocker {
         ui.label(
@@ -2659,6 +2697,39 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
             );
         });
     }
+}
+
+/// One line of what a building requires: a tick and the line in green
+/// once the player has it, an empty box and the line in red until then.
+fn checklist_line(ui: &mut egui::Ui, line: &crate::session::Checked) {
+    let colour = if line.met {
+        palette::BONUS
+    } else {
+        palette::DANGER
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(11.0, 13.0), egui::Sense::hover());
+        let mark = egui::Rect::from_center_size(rect.center(), egui::vec2(9.0, 9.0));
+        let stroke = egui::Stroke::new(1.5_f32, colour);
+        if line.met {
+            let (left, low, right) = (
+                egui::pos2(mark.left(), mark.center().y),
+                egui::pos2(mark.left() + 3.0, mark.bottom()),
+                mark.right_top(),
+            );
+            ui.painter().line_segment([left, low], stroke);
+            ui.painter().line_segment([low, right], stroke);
+        } else {
+            ui.painter().rect_stroke(
+                mark,
+                1.0_f32,
+                egui::Stroke::new(1.0_f32, colour),
+                egui::StrokeKind::Inside,
+            );
+        }
+        tooltip_note(ui, &line.text, colour);
+    });
 }
 
 fn tooltip_note(ui: &mut egui::Ui, text: &str, colour: Color32) {

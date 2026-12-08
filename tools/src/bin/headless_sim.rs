@@ -4,8 +4,10 @@
 //!
 //! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
 //! [--map <islands|east-west|north-south|open>]
-//! [--victory <capital|conquest|territory|wonders>] [--ages]`
+//! [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--ages]`
 //!
+//! `--no-requirements` plays without what buildings require (a wonder's
+//! farms, cities or army), as the match settings screen's switch does.
 //! `--ages` also prints when each player reached each age (to the second),
 //! for balancing the pace of the ages.
 
@@ -19,8 +21,9 @@ use shared::{
 };
 use tools::simulate_skirmish;
 
-/// Split `--ai`, `--difficulty`, `--map` and `--victory` out of the
-/// arguments, leaving the positional ones in place.
+/// Split `--ai`, `--difficulty`, `--map`, `--victory` and
+/// `--no-requirements` out of the arguments, leaving the positional ones in
+/// place.
 fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     let mut setup = SkirmishSetup::default();
     let mut take = |flag: &str| -> Result<Option<String>, String> {
@@ -55,6 +58,10 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
         setup.victory = VictoryCondition::parse(&value).ok_or(format!(
             "--victory takes capital, conquest, territory or wonders, got {value}"
         ))?;
+    }
+    if let Some(at) = args.iter().position(|arg| arg == "--no-requirements") {
+        args.remove(at);
+        setup.requirements = false;
     }
     Ok(setup)
 }
@@ -148,6 +155,9 @@ fn main() -> ExitCode {
             setup.victory.label(),
             setup.victory.describe()
         );
+    }
+    if !setup.requirements {
+        println!("Requirements: off");
     }
 
     let commands = if let Some(path) = commands_file {

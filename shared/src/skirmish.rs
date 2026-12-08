@@ -129,7 +129,7 @@ impl VictoryCondition {
 /// Everything besides the seed that decides how a skirmish starts.
 ///
 /// The default is the original skirmish: no computer opponents.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkirmishSetup {
     #[serde(default)]
     pub map: MapKind,
@@ -152,6 +152,23 @@ pub struct SkirmishSetup {
     /// computer opponents' are dealt by the sim (`sim::rulers_of`).
     #[serde(default)]
     pub rulers: Vec<Option<Ruler>>,
+    /// Whether buildings' requirements apply (`requires` in buildings.roe:
+    /// a wonder's "a library in 2 cities"). On unless the match is set up
+    /// without them; see [`crate::requirements`].
+    #[serde(default = "on")]
+    pub requirements: bool,
+}
+
+/// What a setting that is on unless switched off reads as when a file
+/// leaves it out.
+fn on() -> bool {
+    true
+}
+
+impl Default for SkirmishSetup {
+    fn default() -> Self {
+        Self::against_ai(0, AiDifficulty::default())
+    }
 }
 
 impl SkirmishSetup {
@@ -163,6 +180,7 @@ impl SkirmishSetup {
             extra_humans: 0,
             victory: VictoryCondition::Capital,
             rulers: Vec::new(),
+            requirements: true,
         }
     }
 
@@ -261,5 +279,16 @@ mod tests {
         assert_eq!(setup.extra_humans, 0);
         assert_eq!(setup.human_count(), 1);
         assert_eq!(setup.player_count(), 3);
+    }
+
+    #[test]
+    fn requirements_are_on_unless_a_setup_switches_them_off() {
+        assert!(SkirmishSetup::default().requirements);
+        assert!(SkirmishSetup::against_ai(2, AiDifficulty::Hard).requirements);
+        // A replay written before there were any plays with them.
+        let old: SkirmishSetup = ron::from_str("(map: Islands, ai_opponents: 2)").unwrap();
+        assert!(old.requirements);
+        let off: SkirmishSetup = ron::from_str("(requirements: false)").unwrap();
+        assert!(!off.requirements);
     }
 }

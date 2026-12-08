@@ -109,6 +109,37 @@ fn spawn_wonder(
     id
 }
 
+/// Play this match without requirements: for tests of everything else
+/// about a wonder.
+fn ask_nothing(runtime: &mut SimRuntime) {
+    runtime.world_mut().insert_resource(Requirements(false));
+}
+
+/// A finished building of `kind` for `player`, put straight on the map.
+fn stands(
+    runtime: &mut SimRuntime,
+    kind: BuildingType,
+    player: PlayerId,
+    at: (f32, f32),
+) -> EntityId {
+    let def = runtime.building_def(kind).unwrap().clone();
+    let id = spawn_finished(runtime, &def, player, at);
+    runtime.capture_snapshot();
+    id
+}
+
+/// Order `kind` laid on a free site in player 1's capital, and count the
+/// foundations of it there are after.
+fn lay_in_the_capital(
+    runtime: &mut SimRuntime,
+    layout: &SkirmishLayout,
+    kind: BuildingType,
+) -> usize {
+    let site = city_site(runtime, layout, kind);
+    order(runtime, ME, build(&layout.citizens[..1], kind, site));
+    all_of(runtime, kind).len()
+}
+
 /// A city site for `kind` near player 1's start.
 fn city_site(runtime: &SimRuntime, layout: &SkirmishLayout, kind: BuildingType) -> (i32, i32) {
     find_site(runtime, layout, kind, |_, _| true)
@@ -117,6 +148,7 @@ fn city_site(runtime: &SimRuntime, layout: &SkirmishLayout, kind: BuildingType) 
 #[test]
 fn a_wonder_waits_for_its_age_and_each_player_lays_one() {
     let (mut runtime, layout) = rich_runtime(7);
+    ask_nothing(&mut runtime);
     let site = city_site(&runtime, &layout, GARDENS);
     let lay = |runtime: &mut SimRuntime, at: (i32, i32)| {
         order(runtime, ME, build(&layout.citizens[..1], GARDENS, at));
@@ -157,6 +189,7 @@ fn a_wonder_waits_for_its_age_and_each_player_lays_one() {
 fn a_city_holds_one_wonder_and_another_city_has_room() {
     let mut runtime = SimRuntime::init_with_map(20, 7, MapKind::Open);
     let layout = runtime.bootstrap_skirmish();
+    ask_nothing(&mut runtime);
     give(&mut runtime, ME, 50_000);
     reach_age(&mut runtime, ME, "classical_age");
     let gardens = city_site(&runtime, &layout, GARDENS);
@@ -841,4 +874,132 @@ fn a_wonders_match_is_still_lost_with_the_last_city() {
         me(r).status == PlayerStatus::Defeated
     });
     assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
+}
+
+#[test]
+fn a_wonder_waits_for_what_it_requires() {
+    let (mut runtime, layout) = rich_runtime(7);
+    reach_age(&mut runtime, ME, "classical_age");
+    let (sx, sz) = layout.start;
+    // The Hanging Gardens ask for a granary and six farms. With neither:
+    // no foundation, and nothing paid.
+    let before = stock(&runtime, ME);
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GARDENS), 0);
+    assert_eq!(stock(&runtime, ME), before);
+
+    let granary = stands(
+        &mut runtime,
+        BuildingType::Granary,
+        ME,
+        (sx + 8.0, sz + 8.0),
+    );
+    for i in 0..5 {
+        let at = (sx - 8.0 + 3.0 * i as f32, sz - 9.0);
+        stands(&mut runtime, BuildingType::Farm, ME, at);
+    }
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GARDENS), 0);
+    // A sixth farm still going up is not a farm yet, and a rival's is not
+    // the player's.
+    let farm = runtime.building_def(BuildingType::Farm).unwrap().clone();
+    spawn_site(&mut runtime, &farm, ME, (sx - 9.0, sz + 6.0));
+    stands(
+        &mut runtime,
+        BuildingType::Farm,
+        RIVAL,
+        (sx - 9.0, sz + 9.0),
+    );
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GARDENS), 0);
+    stands(&mut runtime, BuildingType::Farm, ME, (sx - 9.0, sz + 2.0));
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GARDENS), 1);
+    let cost = runtime.building_def(GARDENS).unwrap().cost;
+    assert_eq!(stock(&runtime, ME).food, before.food - cost.food);
+
+    // It was asked once, when the foundation was laid: the granary gone,
+    // the foundation stays and can be built.
+    let (site, ..) = all_of(&runtime, GARDENS)[0];
+    let fallen = runtime.sim_world_mut().get_bevy_entity(granary).unwrap();
+    runtime
+        .world_mut()
+        .get_mut::<Health>(fallen)
+        .unwrap()
+        .current = 0;
+    step(&mut runtime, 2);
+    assert!(entity(&runtime, granary).is_none());
+    crew(&mut runtime, ME, site, 2);
+    let (start, _) = progress(&mut runtime, site);
+    step(&mut runtime, 5);
+    assert!(progress(&mut runtime, site).0 > start);
+}
+
+#[test]
+fn a_building_in_two_cities_is_asked_of_two_cities() {
+    const LIBRARY: BuildingType = BuildingType::Library;
+    const GREAT_LIBRARY: BuildingType = BuildingType::GreatLibrary;
+    let mut runtime = SimRuntime::init_with_map(20, 7, MapKind::Open);
+    let layout = runtime.bootstrap_skirmish();
+    give(&mut runtime, ME, 50_000);
+    reach_age(&mut runtime, ME, "classical_age");
+    let (sx, sz) = layout.start;
+    // Two libraries in the capital are one city with a library.
+    stands(&mut runtime, LIBRARY, ME, (sx + 8.0, sz + 8.0));
+    stands(&mut runtime, LIBRARY, ME, (sx - 8.0, sz + 8.0));
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GREAT_LIBRARY), 0);
+
+    // A second city, and a library there that was just taken with it and
+    // has not settled: not yet.
+    let second = (sx + 40.0, sz);
+    stands(&mut runtime, BuildingType::TownCenter, ME, second);
+    step(&mut runtime, 1);
+    let taken = stands(&mut runtime, LIBRARY, ME, (second.0 + 8.0, second.1 + 8.0));
+    let settling = runtime.sim_world_mut().get_bevy_entity(taken).unwrap();
+    runtime
+        .world_mut()
+        .entity_mut(settling)
+        .insert(Assimilating {
+            ticks_left: 600,
+            from: RIVAL,
+        });
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GREAT_LIBRARY), 0);
+    runtime
+        .world_mut()
+        .entity_mut(settling)
+        .remove::<Assimilating>();
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, GREAT_LIBRARY), 1);
+}
+
+#[test]
+fn the_terracotta_army_asks_for_an_army() {
+    const ARMY: BuildingType = BuildingType::TerracottaArmy;
+    let (mut runtime, layout) = rich_runtime(7);
+    give(&mut runtime, ME, 50_000);
+    reach_age(&mut runtime, ME, "medieval_age");
+    let muster = (layout.start.0 - 10.0, layout.start.1 - 10.0);
+    // Nineteen soldiers, and citizens and a scout who are none.
+    squad(&mut runtime, UnitType::Infantry, ME, muster, 12);
+    squad(&mut runtime, UnitType::Archer, ME, muster, 7);
+    squad(&mut runtime, UnitType::Scout, ME, muster, 1);
+    let abroad = no_mans_land(&runtime, &layout, 0.0);
+    squad(&mut runtime, UnitType::Infantry, RIVAL, abroad, 5);
+    runtime.capture_snapshot();
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, ARMY), 0);
+    squad(&mut runtime, UnitType::Cavalry, ME, muster, 1);
+    runtime.capture_snapshot();
+    assert_eq!(lay_in_the_capital(&mut runtime, &layout, ARMY), 1);
+}
+
+#[test]
+fn a_match_set_up_without_requirements_asks_for_nothing() {
+    let start = |requirements| {
+        let setup = SkirmishSetup {
+            requirements,
+            ..SkirmishSetup::default()
+        };
+        let (mut runtime, bases) = SimRuntime::start_match(20, 7, &setup);
+        give(&mut runtime, ME, 50_000);
+        reach_age(&mut runtime, ME, "classical_age");
+        let layout = bases.into_iter().next().expect("player 1's base");
+        lay_in_the_capital(&mut runtime, &layout, GARDENS)
+    };
+    assert_eq!(start(true), 0);
+    assert_eq!(start(false), 1);
 }

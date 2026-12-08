@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::{BuildingType, UnitType};
 use crate::effects::Effect;
+use crate::requirements::{Holdings, Requirement};
 use crate::resources::{ResourceBundle, ResourceType};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +98,11 @@ pub struct BuildingDef {
     /// ([`Effect::CityDefenceBonus`]), which also pushes its border further.
     #[serde(default)]
     pub arms_city: Option<BuildingAttack>,
+    /// What a player must have before they may lay one (a wonder's
+    /// requirements), judged when the foundation is laid, in a match that
+    /// plays with them (see [`crate::requirements`]).
+    #[serde(default)]
+    pub requires: Vec<Requirement>,
 }
 
 /// A building that shoots: volleys of arrows at the nearest enemy unit in
@@ -207,6 +213,17 @@ impl BuildingDef {
         self.unlocked_by
             .as_deref()
             .filter(|tech| !researched.iter().any(|done| done == tech))
+    }
+
+    /// What it requires that a player with `holdings` lacks, in the data's
+    /// order.
+    pub fn unmet<'a>(
+        &'a self,
+        holdings: &'a Holdings,
+    ) -> impl Iterator<Item = &'a Requirement> + 'a {
+        self.requires
+            .iter()
+            .filter(move |requirement| !requirement.met(holdings))
     }
 
     /// Its work, if units kept inside it do it (a university's scholars)
