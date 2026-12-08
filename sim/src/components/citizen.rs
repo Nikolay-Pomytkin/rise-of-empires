@@ -4,7 +4,7 @@
 use bevy_ecs::prelude::*;
 use shared::EntityId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Task {
     #[default]
     Idle,
@@ -19,7 +19,7 @@ pub enum Task {
 
 /// A citizen's assignment. The citizen walks to `goal`; once it has
 /// `arrived` it builds or works, facing `facing`.
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CitizenTask {
     pub task: Task,
     /// Grid point to stand on.
@@ -47,10 +47,12 @@ impl CitizenTask {
 /// How many ticks in a row a citizen has stood idle: no task, and not
 /// walking anywhere. Past [`crate::systems::FIND_WORK_AFTER_SECONDS`] it
 /// goes to work by itself (`find_work_system`).
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct IdleTicks(pub u32);
 
 /// A unit just trained at a building with a rally point. `rally_system`
 /// gives it its orders and removes this the same tick.
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Rallying(pub shared::RallyPoint);

@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use shared::{EntityId, PlayerId, Stance};
 
 /// What a player told a unit to fight.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum CombatOrder {
     /// No order to fight: it takes on enemies that come near if it is a
     /// soldier standing idle, and strikes back at whoever hits it.
@@ -32,7 +32,7 @@ pub enum CombatOrder {
 
 /// A unit that can fight (attack above 0 in units.roe). `combat_system`
 /// picks its targets, walks it into reach and strikes.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Combatant {
     pub order: CombatOrder,
     /// How far it goes after an enemy it takes on by itself
@@ -85,14 +85,14 @@ impl Combatant {
 
 /// The player whose unit last struck a building. A town center taken down
 /// to nothing goes to them.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LastHit(pub PlayerId);
 
 /// A captured building settling in under its new owner. Until the time is
 /// up it trains nothing, researches nothing and can't be repaired. When a
 /// city finishes assimilating, the player it was taken from may be out of
 /// the match (`victory_system`).
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Assimilating {
     pub ticks_left: u32,
     /// Who held it before.
@@ -105,7 +105,9 @@ pub const ASSIMILATION_SECONDS: u32 = 60;
 /// A building that shoots (`attack` in buildings.roe): a castle. Once it is
 /// finished and settled, `combat_system` keeps it on the nearest enemy unit
 /// in reach and looses a volley on its cooldown.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct Tower {
     /// The enemy unit it is shooting at.
     pub target: Option<EntityId>,

@@ -566,7 +566,12 @@ pub fn construction_system(
 pub fn dispatch_citizens(
     mut commands: Commands,
     citizens: Query<(Entity, &CitizenTask, Option<&Combatant>), Changed<CitizenTask>>,
+    ticks: bevy_ecs::system::SystemChangeTick,
+    mut noticed: ResMut<crate::save::Noticed>,
 ) {
+    // A task that changes after this waits for the next tick: a saved match
+    // keeps which.
+    noticed.tasks = Some(ticks.this_run());
     for (entity, task, combat) in citizens.iter() {
         // A citizen fighting is walked by `combat_system`.
         let fighting = combat.is_some_and(|c| c.target.is_some());

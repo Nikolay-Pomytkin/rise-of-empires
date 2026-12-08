@@ -41,6 +41,13 @@ impl Default for Requirements {
     }
 }
 
+/// How the match was set up, kept so it can be saved
+/// ([`crate::SimRuntime::save`]): with the seed it gives the map, what is
+/// placed on it and the opponents again. Absent in a world set up any other
+/// way than [`crate::SimRuntime::start_match`].
+#[derive(Resource, Clone, Debug)]
+pub struct Setup(pub shared::SkirmishSetup);
+
 /// Generator for unique entity IDs
 #[derive(Resource, Default)]
 pub struct EntityIdGenerator {
@@ -147,7 +154,7 @@ impl MapRares {
 }
 
 /// Player state in the simulation
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlayerState {
     pub id: PlayerId,
     pub resources: ResourceBundle,
@@ -155,6 +162,7 @@ pub struct PlayerState {
     pub population_cap: u32,
     pub current_age: AgeId,
     pub researched_techs: Vec<String>,
+    #[serde(skip)]
     pub tech_modifiers: TechModifiers,
     /// The most of each resource the player can hold, from their finished
     /// buildings. Recounted every tick by `work_system`.
@@ -389,5 +397,29 @@ impl CommandBuffer {
     /// Get the number of pending commands
     pub fn len(&self) -> usize {
         self.commands.len()
+    }
+
+    /// What a saved match keeps of the buffer: the commands waiting for
+    /// their tick, the next sequence number, and how many came too late.
+    pub(crate) fn saved(&self) -> (Vec<shared::StampedCommand>, u64, u64) {
+        (
+            self.commands.clone(),
+            self.command_sequence,
+            self.dropped_late,
+        )
+    }
+
+    /// The buffer as [`Self::saved`] gave it.
+    pub(crate) fn restore(
+        &mut self,
+        commands: Vec<shared::StampedCommand>,
+        command_sequence: u64,
+        dropped_late: u64,
+    ) {
+        *self = Self {
+            commands,
+            command_sequence,
+            dropped_late,
+        };
     }
 }

@@ -19,7 +19,7 @@ use crate::systems::AiPlayers;
 /// - `step`
 /// - `get_snapshot`
 pub struct SimRuntime {
-    app: App,
+    pub(crate) app: App,
     latest_snapshot: Option<WorldSnapshot>,
 }
 
@@ -149,6 +149,9 @@ impl SimRuntime {
         runtime
             .app
             .insert_resource(crate::world::Requirements(setup.requirements));
+        runtime
+            .app
+            .insert_resource(crate::world::Setup(setup.clone()));
         (runtime, bases)
     }
 
@@ -186,7 +189,7 @@ impl SimRuntime {
     /// before the first tick: as wide as each player's empire and leader
     /// make them, so the modifiers are worked out first, as at the start of
     /// every tick.
-    fn compute_borders(&mut self) {
+    pub(crate) fn compute_borders(&mut self) {
         let world = self.app.world_mut();
         if let Err(err) = world.run_system_cached(crate::systems::modifiers_system) {
             bevy_log::error!("could not work out the starting modifiers: {err}");
