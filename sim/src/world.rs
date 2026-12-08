@@ -28,6 +28,19 @@ pub struct Cheats(pub bool);
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Victory(pub shared::VictoryCondition);
 
+/// Whether buildings' requirements apply in this match (`requires` in
+/// buildings.roe, `SkirmishSetup::requirements`): on unless the match was
+/// set up without them. Fixed for the whole match, so not part of the state
+/// hash.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Requirements(pub bool);
+
+impl Default for Requirements {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 /// Generator for unique entity IDs
 #[derive(Resource, Default)]
 pub struct EntityIdGenerator {

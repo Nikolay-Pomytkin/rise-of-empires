@@ -420,6 +420,10 @@ BuildingDefs(
         // Medieval ones 4; prices fit what a city can store with its
         // storehouses (Classical) or with Commerce research or a second town
         // center (Medieval).
+        // `requires` is what a player must have before they may lay one
+        // (judged then, and never again), in a match that plays with
+        // requirements: so far only what can be counted, their buildings,
+        // their cities with a building, and their soldiers.
         (
             building_type: HangingGardens,
             category: Wonder,
@@ -434,6 +438,10 @@ BuildingDefs(
             city_only: true,
             required_age: Some("classical_age"),
             max_builders: Some(10),
+            requires: [
+                Buildings(building: Granary, count: 1),
+                Buildings(building: Farm, count: 6),
+            ],
             population: 10,
             effects: [
                 GatherRateBonus(resource: Food, percent: 25),
@@ -453,6 +461,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("classical_age"),
             max_builders: Some(10),
+            requires: [
+                CitiesWith(building: Library, cities: 2),
+            ],
             effects: [
                 ResearchDiscount(percent: 25),
                 Tribute(resource: Knowledge, per_minute: 20),
@@ -506,6 +517,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("medieval_age"),
             max_builders: Some(10),
+            requires: [
+                Soldiers(count: 20),
+            ],
             effects: [
                 FreeUnit(unit: Infantry, every_seconds: 30),
                 ProductionSpeedBonus(percent: 25),
@@ -525,6 +539,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("medieval_age"),
             max_builders: Some(10),
+            requires: [
+                Buildings(building: Wall, count: 40),
+            ],
             effects: [
                 BorderBonus(tiles: 5),
                 AttritionBonus(per_second: 2),
@@ -544,6 +561,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("medieval_age"),
             max_builders: Some(10),
+            requires: [
+                CitiesWith(building: Temple, cities: 2),
+            ],
             effects: [
                 CityLimitBonus(amount: 2),
                 BuildSpeedBonus(percent: 30),
@@ -697,6 +717,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("modern_age"),
             max_builders: Some(10),
+            requires: [
+                Buildings(building: Castle, count: 3),
+            ],
             effects: [
                 AttritionBonus(per_second: 4),
                 StorageBonus(amount: 600),

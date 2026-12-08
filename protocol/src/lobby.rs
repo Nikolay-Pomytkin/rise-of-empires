@@ -48,7 +48,7 @@ impl std::fmt::Debug for SessionToken {
 
 /// What the host chooses for the match. The human players are whoever is
 /// seated when the match starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LobbySettings {
     pub map: MapKind,
     /// Computer opponents. The server lowers it to the seats left free.
@@ -57,6 +57,21 @@ pub struct LobbySettings {
     pub difficulty: AiDifficulty,
     /// How the match is won.
     pub victory: VictoryCondition,
+    /// Whether buildings ask for what they require
+    /// (`SkirmishSetup::requirements`). On unless the host switches it off.
+    pub requirements: bool,
+}
+
+impl Default for LobbySettings {
+    fn default() -> Self {
+        Self {
+            map: MapKind::default(),
+            ai_opponents: 0,
+            difficulty: AiDifficulty::default(),
+            victory: VictoryCondition::default(),
+            requirements: true,
+        }
+    }
 }
 
 /// What a player chooses for their own seat. Presentation only: the

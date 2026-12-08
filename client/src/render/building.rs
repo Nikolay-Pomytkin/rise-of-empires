@@ -201,6 +201,11 @@ pub fn placement_problem(
             return Some(problem.describe());
         }
     }
+    // What it requires of the player, as the sim will ask when the
+    // foundation is laid.
+    if let Some(lacking) = info.requires_first(building, player, snapshot) {
+        return Some(lacking);
+    }
     if let Err(problem) = check_site(
         info.map(),
         info.territory(),

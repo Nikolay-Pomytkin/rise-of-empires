@@ -90,6 +90,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(SimWorld::default())
             .insert_resource(Cheats::default())
             .insert_resource(Victory::default())
+            .insert_resource(Requirements::default())
             .insert_resource(WorldMap(shared::GameMap::generate_for_players(
                 self.map,
                 self.rng_seed,

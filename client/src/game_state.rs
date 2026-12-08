@@ -50,6 +50,9 @@ pub struct GameSetupData {
     pub color: u8,
     /// How the match is won.
     pub victory: VictoryCondition,
+    /// Whether buildings ask for what they require (a wonder's farms,
+    /// cities or army: `shared::Requirement`). On unless switched off.
+    pub requirements: bool,
     /// The seed of the next match: its map and its opponents' temperaments
     /// follow from it. Rolled afresh for every match (see
     /// [`Self::roll_seed`]), before the settings screen previews the map.
@@ -77,6 +80,7 @@ impl Default for GameSetupData {
             map: MapKind::default(),
             color: 0,
             victory: VictoryCondition::default(),
+            requirements: true,
             seed: random_u64(),
             tutorial: false,
         }
@@ -104,6 +108,7 @@ impl GameSetupData {
         SkirmishSetup {
             map: self.map,
             victory: self.victory,
+            requirements: self.requirements,
             rulers: ruler.into_iter().map(Some).collect(),
             ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
         }

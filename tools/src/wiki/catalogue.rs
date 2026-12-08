@@ -666,11 +666,17 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             let _ = data;
             vec!["Its field grows through the seasons while it is worked. Units walk across farms.".to_owned()]
         }
-        _ if data.building(building).is_wonder() => vec![
-            "A <a href=\"wonders.html\">wonder</a>: one in the whole world. The first empire to finish it keeps it, and everyone else's foundation of it is lost."
-                .to_owned(),
-            "Once finished it can't be attacked: it changes hands only with its city.".to_owned(),
-        ],
+        _ if data.building(building).is_wonder() => {
+            let mut notes = vec![
+                "A <a href=\"wonders.html\">wonder</a>: one in the whole world. The first empire to finish it keeps it, and everyone else's foundation of it is lost."
+                    .to_owned(),
+                "Once finished it can't be attacked: it changes hands only with its city.".to_owned(),
+            ];
+            if !data.building(building).requires.is_empty() {
+                notes.push("What it requires is asked once, when you lay its foundation, unless the match was set up without requirements.".to_owned());
+            }
+            notes
+        }
         _ => Vec::new(),
     }
 }
@@ -745,6 +751,21 @@ fn rares_page(data: &Data) -> Page {
     }
 }
 
+/// What a building requires of whoever lays it (`requires` in
+/// `buildings.roe`), a line each, linked to the building it asks for.
+fn requirement_lines(def: &shared::BuildingDef) -> Vec<String> {
+    def.requires
+        .iter()
+        .map(|requirement| {
+            let text = esc(&requirement.describe());
+            match requirement.building() {
+                Some(building) => format!("<a href=\"{}\">{text}</a>", building_page(building)),
+                None => text,
+            }
+        })
+        .collect()
+}
+
 /// The wonders: their rules, and each one's price and bonus.
 fn wonders_page(data: &Data) -> Page {
     let wonders: Vec<BuildingType> = BuildingType::ALL
@@ -763,6 +784,7 @@ fn wonders_page(data: &Data) -> Page {
     body.push_str("<ul>\n");
     for line in [
         "Lay one inside a city, once you have reached its age. Each city holds one wonder, finished or still going up, so more wonders take more cities. You may have one foundation of each wonder at a time.".to_owned(),
+        "Some wonders require something more of you, listed with their age below: buildings standing finished, a building in several of your cities, an army. It is asked once, when you lay the foundation; what you lose afterwards neither stops the work nor takes the wonder away. The wonder's tile on the build menu ticks off what you have. A match can be set up without requirements.".to_owned(),
         format!("They cost a great deal and take long to build: at most {crew} builders count at once, and more add nothing."),
         "Everyone is told when a wonder is begun, and when it is finished.".to_owned(),
         "If two empires build the same wonder, the first to finish keeps it. The others' foundations are lost, with nothing paid back. Once it stands, nobody else may lay it.".to_owned(),
@@ -780,12 +802,17 @@ fn wonders_page(data: &Data) -> Page {
             .as_deref()
             .map(|age| age_name(data, age))
             .unwrap_or_default();
+        // Its age, then what it requires, a line each.
+        let needs: Vec<String> = std::iter::once(esc(&age))
+            .filter(|age| !age.is_empty())
+            .chain(requirement_lines(def))
+            .collect();
         let _ = writeln!(
             body,
-            "<tr><td class=\"name\">{icon}{link}</td><td>{age}</td><td>{cost}</td><td>{time}</td><td class=\"does\">{bonus}</td></tr>",
+            "<tr><td class=\"name\">{icon}{link}</td><td>{needs}</td><td>{cost}</td><td>{time}</td><td class=\"does\">{bonus}</td></tr>",
             icon = building_portrait(data, building, Culture::European, "", "icon"),
             link = building_link(data, building),
-            age = esc(&age),
+            needs = needs.join("<br>"),
             cost = cost(&def.cost),
             time = crew_time(def),
             bonus = bonus_lines(data, def).join("<br>"),
@@ -954,6 +981,7 @@ fn building_article(data: &Data, building: BuildingType) -> Page {
         ),
         ("Needs", age),
         ("Unlocked by", unlocked_by),
+        ("Requires", requirement_lines(def).join("<br>")),
         ("Cost", cost(&def.cost)),
         ("Build time", seconds(def.build_ticks)),
         ("Builders", builders),

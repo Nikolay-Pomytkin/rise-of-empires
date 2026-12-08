@@ -965,6 +965,7 @@ fn opponents() -> Page {
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
         wonders = shared::WONDERS_TO_WIN
     );
+    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and builds its way to the rest where buildings will do it: farms, a library or a temple in a second city, castles. It passes over a wonder that asks for soldiers or walls it doesn't have.</p>\n");
 
     body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {

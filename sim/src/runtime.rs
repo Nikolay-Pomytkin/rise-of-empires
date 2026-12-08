@@ -146,6 +146,9 @@ impl SimRuntime {
         runtime
             .app
             .insert_resource(crate::world::Victory(setup.victory));
+        runtime
+            .app
+            .insert_resource(crate::world::Requirements(setup.requirements));
         (runtime, bases)
     }
 

@@ -20,7 +20,8 @@ use crate::{
         TerritoryMap, BOARD_REACH, LANDING_RINGS, PATROL_MIN,
     },
     world::{
-        Cheats, CommandBuffer, EntityIdGenerator, MapRares, SimWorld, WorldMap, WORLD_HALF_EXTENT,
+        Cheats, CommandBuffer, EntityIdGenerator, MapRares, Requirements, SimWorld, WorldMap,
+        WORLD_HALF_EXTENT,
     },
     TickConfig, TickScheduler,
 };
@@ -105,6 +106,8 @@ pub fn process_commands(
         mut campers,
         map_rares,
         roads,
+        requirements,
+        everyone,
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
@@ -131,6 +134,9 @@ pub fn process_commands(
         Query<&mut Merchant>,
         Res<MapRares>,
         Res<Roads>,
+        Res<Requirements>,
+        // Every unit alive, wherever it is, for what a building requires.
+        Query<(&Unit, &Owner)>,
     ),
 ) {
     // Advance tick
@@ -484,6 +490,30 @@ pub fn process_commands(
                         game_data.tech_tree.age_reached(&state.current_age.0, age)
                     });
                     if !reached {
+                        continue;
+                    }
+                }
+                // Nor before the player has what it requires of them (a
+                // wonder's requirements), where the match plays with them.
+                // Judged now, as the foundation is laid, and never again.
+                if requirements.0 && !def.requires.is_empty() {
+                    let standing = buildings
+                        .iter()
+                        .filter(|(.., site, _, _, (_, settling))| site.is_none() && !settling)
+                        .map(|(_, owner, b, at, ..)| {
+                            (b.building_type, owner.player_id, at.x, at.z)
+                        });
+                    let units = everyone
+                        .iter()
+                        .map(|(unit, owner)| (unit.unit_type, owner.player_id));
+                    let holdings = shared::Holdings::of(player, &territory.0, standing, units);
+                    let lacking = def.unmet(&holdings).next().copied();
+                    if let Some(lacking) = lacking {
+                        bevy_log::debug!(
+                            "player {} can't lay {building_type:?} without {}",
+                            player.0,
+                            lacking.describe()
+                        );
                         continue;
                     }
                 }

@@ -22,15 +22,15 @@ use bevy_ecs::prelude::*;
 use shared::{
     check_site, gold_per_trip, route_tiles, tile_grid_step, AiDifficulty, BuildingDef,
     BuildingType, EntityId, GameCommand, GameMap, LandRegions, Occupant, OccupantKind, Placement,
-    PlayerId, QueueKind, ResourceBundle, ResourceType, StampedCommand, TechId, Territory, UnitType,
-    VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
+    PlayerId, QueueKind, Requirement, ResourceBundle, ResourceType, StampedCommand, TechId,
+    Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
 };
 
 use crate::{
     components::*,
     data::{AgeDef, GameData, Modifiers, TechEffect},
     systems::TerritoryMap,
-    world::{CommandBuffer, MapRares, PlayerState, SimWorld, Victory, WorldMap},
+    world::{CommandBuffer, MapRares, PlayerState, Requirements, SimWorld, Victory, WorldMap},
     TickScheduler,
 };
 
@@ -561,6 +561,8 @@ struct Rules<'a> {
     regions: Option<&'a LandRegions>,
     /// How the match is won.
     victory: VictoryCondition,
+    /// Whether buildings' requirements apply (`BuildingDef::requires`).
+    requirements: bool,
     /// The market's prices, which every player shares.
     market: shared::MarketPrices,
 }
@@ -624,6 +626,7 @@ pub fn ai_system(
     map: Res<WorldMap>,
     territory: Res<TerritoryMap>,
     victory: Res<Victory>,
+    requirements: Res<Requirements>,
     units: AiUnits,
     buildings: AiBuildings,
     nodes: AiNodes,
@@ -647,6 +650,7 @@ pub fn ai_system(
         territory: &territory.0,
         regions: regions.as_ref().map(|(_, regions)| regions),
         victory: victory.0,
+        requirements: requirements.0,
         market: sim_world.market,
     };
 
@@ -2955,6 +2959,8 @@ impl<'a> Turn<'a> {
     }
 
     /// Lay the cheapest wonder it may build that fits in its storehouses,
+    /// one it already has what it requires for before any other, first
+    /// building what it requires and lacks ([`Self::meet_requirements`]),
     /// once it can pay for it (saving until then); if none fits, research
     /// the next Commerce level to store more. Underway while a wonder of its
     /// is going up; out of reach when its age opens none it can gather for.
@@ -2987,6 +2993,7 @@ impl<'a> Turn<'a> {
             .iter()
             .map(|b| (b.building_type, Some(b.owner), !b.under_construction))
             .collect();
+        let holdings = self.holdings();
         let mut open: Vec<&'a BuildingDef> = self
             .rules
             .data
@@ -3004,9 +3011,17 @@ impl<'a> Turn<'a> {
                     .is_none()
             })
             .filter(|def| self.can_come_by(&def.cost))
+            // And only one it has what it requires for, or can build its
+            // way to.
+            .filter(|def| {
+                self.lacking(def, &holdings)
+                    .iter()
+                    .all(|requirement| self.can_build_toward(requirement))
+            })
             .collect();
-        // Cheapest first; the sort is stable, so ties keep the data's order.
-        open.sort_by_key(|def| def.cost.total());
+        // Those it needs nothing more for first, then the cheapest; the sort
+        // is stable, so ties keep the data's order.
+        open.sort_by_key(|def| (!self.lacking(def, &holdings).is_empty(), def.cost.total()));
         let storage = self.state.storage;
         let fits = |def: &&BuildingDef| {
             ResourceType::ALL
@@ -3037,6 +3052,15 @@ impl<'a> Turn<'a> {
         let Some(def) = pick else {
             return Progress::OutOfReach;
         };
+        // What it requires comes before its price. Racing, it doesn't wait
+        // on that either.
+        let lacking = self.lacking(def, &holdings);
+        if !lacking.is_empty() {
+            return match self.meet_requirements(&lacking) {
+                Progress::Saving if racing => Progress::OutOfReach,
+                progress => progress,
+            };
+        }
         if !self.budget.can_afford(&def.cost) {
             return Progress::Saving;
         }
@@ -3055,6 +3079,88 @@ impl<'a> Turn<'a> {
         }
         self.lay_at(def, builders, site);
         Progress::Ordered
+    }
+
+    /// What it holds, as requirements count it (`shared::Holdings`, the
+    /// sim's own reckoning when a foundation is laid).
+    fn holdings(&self) -> shared::Holdings {
+        let standing = self
+            .view
+            .buildings
+            .iter()
+            .filter(|b| !b.under_construction && !b.assimilating)
+            .map(|b| (b.building_type, b.owner, b.x, b.z));
+        let units = self.view.units.iter().map(|u| (u.unit_type, u.owner));
+        shared::Holdings::of(self.player, self.rules.territory, standing, units)
+    }
+
+    /// What `def` requires that it lacks: nothing, in a match played
+    /// without requirements.
+    fn lacking(&self, def: &BuildingDef, holdings: &shared::Holdings) -> Vec<Requirement> {
+        if !self.rules.requirements {
+            return Vec::new();
+        }
+        def.unmet(holdings).copied().collect()
+    }
+
+    /// Whether it can build its way to `requirement`: a building its age
+    /// allows, of which its cities can hold as many as are asked. Soldiers
+    /// come with its army or not at all, and walls it doesn't lay.
+    fn can_build_toward(&self, requirement: &Requirement) -> bool {
+        let Some(def) = requirement.building().and_then(|kind| self.def(kind)) else {
+            return false;
+        };
+        if def.building_type.is_wall() || !self.age_allows(def) {
+            return false;
+        }
+        let towns = self.towns().count() as u32;
+        match *requirement {
+            Requirement::Buildings { count, .. } => {
+                def.per_city.is_none_or(|limit| limit * towns >= count)
+            }
+            Requirement::CitiesWith { cities, .. } => towns >= cities,
+            Requirement::Soldiers { .. } => false,
+        }
+    }
+
+    /// Work toward the first of the requirements it is `lacking`: the
+    /// research that unlocks the building it asks for, then one more of
+    /// that building, in a city without one where it is asked city by city.
+    /// One at a time: underway while one is going up.
+    fn meet_requirements(&mut self, lacking: &[Requirement]) -> Progress {
+        let Some(requirement) = lacking.first() else {
+            return Progress::OutOfReach;
+        };
+        let Some(def) = requirement.building().and_then(|kind| self.def(kind)) else {
+            return Progress::OutOfReach;
+        };
+        let kind = def.building_type;
+        if self
+            .own_buildings()
+            .any(|b| b.building_type == kind && b.under_construction)
+        {
+            return Progress::Underway;
+        }
+        if def.locked_for(&self.state.researched_techs).is_some() {
+            return self.unlock(kind);
+        }
+        let by_city = matches!(requirement, Requirement::CitiesWith { .. });
+        let holdings = self.holdings();
+        let town = self.towns().find(|town| {
+            (!by_city || !holdings.city_has(town.id.0, kind))
+                && self.find_site_in(def, Some(town)).is_some()
+        });
+        let Some(town) = town else {
+            return Progress::OutOfReach;
+        };
+        if !self.budget.can_afford(&def.cost) {
+            return Progress::Saving;
+        }
+        if self.construct_in(kind, Some(town)) {
+            Progress::Ordered
+        } else {
+            Progress::OutOfReach
+        }
     }
 
     /// Whether it has, or has a way to gather, every resource in `cost`:
@@ -3704,6 +3810,9 @@ mod tests {
         next_id: u64,
         /// How the table's match is won.
         victory: VictoryCondition,
+        /// Whether it is played with buildings' requirements, as a match
+        /// is unless set up without.
+        requirements: bool,
     }
 
     impl Table {
@@ -3723,6 +3832,7 @@ mod tests {
                 state,
                 next_id: 0,
                 victory: VictoryCondition::default(),
+                requirements: true,
             };
             table.building(BuildingType::TownCenter, (0.0, 0.0), false);
             // A forest inside the borders, and a stone deposit inside the city.
@@ -3820,6 +3930,7 @@ mod tests {
                     territory: &self.territory,
                     regions: None,
                     victory: self.victory,
+                    requirements: self.requirements,
                     market: shared::MarketPrices::default(),
                 },
                 now,
@@ -4402,6 +4513,8 @@ mod tests {
     #[test]
     fn it_lays_the_cheapest_wonder_it_can_gather_for_with_a_crew() {
         let mut table = advancing(AiDifficulty::Medium);
+        // Price alone chooses: a match without requirements.
+        table.requirements = false;
         table.building(BuildingType::Library, (-6.0, 6.0), false);
         in_age_with_research_done(&mut table, "classical_age");
         without_gold_or_knowledge(&mut table);
@@ -4427,6 +4540,7 @@ mod tests {
     #[test]
     fn a_wonder_someone_finished_is_passed_over() {
         let mut table = advancing(AiDifficulty::Medium);
+        table.requirements = false;
         table.building(BuildingType::Library, (-6.0, 6.0), false);
         in_age_with_research_done(&mut table, "classical_age");
         without_gold_or_knowledge(&mut table);
@@ -4442,6 +4556,177 @@ mod tests {
             .owner = PlayerId(3);
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
+    }
+
+    /// [`advancing`] in the Classical Age with its research for the next
+    /// done and neither gold nor knowledge: of its age's wonders only the
+    /// Hanging Gardens are within its means. It has the granary they
+    /// require, and one of their six farms.
+    fn after_the_gardens() -> Table {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age_with_research_done(&mut table, "classical_age");
+        without_gold_or_knowledge(&mut table);
+        table
+    }
+
+    /// Finished farms in the capital, `count` more.
+    fn more_farms(table: &mut Table, count: usize) {
+        let spots = [
+            (-4.0, -11.0),
+            (-1.0, -11.0),
+            (2.0, -11.0),
+            (5.0, -11.0),
+            (2.0, -8.0),
+        ];
+        for &at in &spots[..count] {
+            table.building(BuildingType::Farm, at, false);
+        }
+    }
+
+    #[test]
+    fn it_builds_what_a_wonder_requires_before_the_wonder() {
+        // One farm of the six the Hanging Gardens ask for: another farm.
+        let mut table = after_the_gardens();
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Farm]);
+        // One going up: it waits for that one, and lays no second.
+        let rising = table.building(BuildingType::Farm, (-4.0, -11.0), true);
+        let commands = table.decide(AiDifficulty::Medium);
+        let farms_or_wonders = |table: &Table, commands: &[GameCommand]| {
+            laid(table, commands)
+                .into_iter()
+                .filter(|kind| *kind == BuildingType::Farm || kind.is_wonder())
+                .count()
+        };
+        assert_eq!(farms_or_wonders(&table, &commands), 0, "{commands:?}");
+        table.view.buildings.retain(|b| b.id != rising);
+        // Five: still a farm short.
+        more_farms(&mut table, 4);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Farm]);
+        // All six: the wonder.
+        more_farms(&mut table, 5);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::HangingGardens]);
+    }
+
+    #[test]
+    fn what_a_wonder_requires_is_unlocked_and_saved_for() {
+        // Six farms and no granary, with Commerce not yet researched: the
+        // research that unlocks one.
+        let mut table = after_the_gardens();
+        more_farms(&mut table, 5);
+        table
+            .view
+            .buildings
+            .retain(|b| b.building_type != BuildingType::Granary);
+        table.state.researched_techs.retain(|id| id != "commerce_1");
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(researches(&commands), vec!["commerce_1".to_owned()]);
+        assert!(laid(&table, &commands).is_empty());
+        // Researched: the granary, once there is the wood for it.
+        table.state.researched_techs.push("commerce_1".to_owned());
+        let wood = table.state.resources.wood;
+        table.state.resources.wood = 50;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(laid(&table, &commands).is_empty(), "{commands:?}");
+        table.state.resources.wood = wood;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Granary]);
+    }
+
+    #[test]
+    fn a_wonder_it_has_everything_for_comes_before_a_cheaper_one_it_must_work_for() {
+        // Gold and knowledge in store and a second city: the Great Library
+        // is the cheapest, but asks for a library in both cities; the
+        // Colossus asks for nothing.
+        let mut table = after_the_gardens();
+        table.state.resources.gold = 200;
+        table.state.resources.knowledge = 200;
+        second_city(&mut table, (32.0, 0.0));
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Colossus]);
+        // Played without requirements, the cheapest.
+        table.requirements = false;
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::GreatLibrary]);
+    }
+
+    #[test]
+    fn a_library_for_the_great_library_goes_in_the_city_without_one() {
+        // Knowledge in store, no gold: the Great Library, or the gardens.
+        let mut table = after_the_gardens();
+        table.state.resources.knowledge = 200;
+        // With one city it can't have a library in two: the gardens' farm.
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Farm]);
+        // With two, a library in the one that has none.
+        let town = second_city(&mut table, (32.0, 0.0));
+        let commands = table.decide(AiDifficulty::Medium);
+        let sites: Vec<(BuildingType, i32, i32)> = commands
+            .iter()
+            .filter_map(|command| match command {
+                GameCommand::Build {
+                    building_type,
+                    grid_x,
+                    grid_z,
+                    ..
+                } => Some((*building_type, *grid_x, *grid_z)),
+                _ => None,
+            })
+            .collect();
+        let [(BuildingType::Library, x, z)] = sites[..] else {
+            panic!("{sites:?}");
+        };
+        let (x, z) = shared::grid_position(x, z);
+        let city = table.territory.city_at(ME, x, z).map(|city| city.id);
+        assert_eq!(city, Some(town.0));
+        // Both cities with one: the wonder itself.
+        table.building(BuildingType::Library, (x, z), false);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::GreatLibrary]);
+    }
+
+    #[test]
+    fn a_wonder_that_asks_for_soldiers_or_walls_waits_until_it_has_them() {
+        let open = |table: &Table| {
+            let commands = table.decide(AiDifficulty::Medium);
+            laid(table, &commands)
+        };
+        // In the Medieval Age, with gold, and a rival holding every
+        // Classical wonder and the Great Pyramid. Of the three left the
+        // Terracotta Army asks for twenty soldiers, the Great Wall for a
+        // wall, and the Hagia Sophia for temples in two cities.
+        let mut table = after_the_gardens();
+        in_age_with_research_done(&mut table, "medieval_age");
+        table.state.resources.gold = 3000;
+        for (i, kind) in [
+            BuildingType::HangingGardens,
+            BuildingType::GreatLibrary,
+            BuildingType::Colossus,
+            BuildingType::GreatPyramid,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let theirs = table.building(kind, (200.0 + 10.0 * i as f32, 200.0), false);
+            let wonder = table.view.buildings.iter_mut().find(|b| b.id == theirs);
+            wonder.unwrap().owner = PlayerId(3);
+        }
+        let soldiers = table
+            .view
+            .units
+            .iter()
+            .filter(|u| u.unit_type.is_military())
+            .count();
+        assert!(soldiers < 20, "{soldiers}");
+        // None of the three left is one it can build its way to.
+        assert!(open(&table).iter().all(|kind| !kind.is_wonder()));
+        for _ in soldiers..20 {
+            table.unit(UnitType::Infantry, None);
+        }
+        assert_eq!(open(&table), vec![BuildingType::TerracottaArmy]);
     }
 
     #[test]
@@ -4729,6 +5014,8 @@ mod tests {
     fn racing_for_wonders_it_saves_for_its_first_and_no_other() {
         let (mut table, profile) =
             with_a_wonder_up(AiDifficulty::Medium, VictoryCondition::Wonders, true);
+        // Prices alone here: a match without requirements.
+        table.requirements = false;
         // A rival has the Colossus, so the Great Library is the one left to
         // it in its age. It has plenty of everything but knowledge: enough
         // for the Medieval Age, and less than the wonder's price.
@@ -4761,6 +5048,7 @@ mod tests {
         // Its first wonder it does save for, as in any match.
         let (mut table, profile) =
             with_a_wonder_up(AiDifficulty::Medium, VictoryCondition::Wonders, false);
+        table.requirements = false;
         table
             .view
             .buildings
@@ -4850,6 +5138,7 @@ mod tests {
             territory: &table.territory,
             regions,
             victory: table.victory,
+            requirements: table.requirements,
             market: shared::MarketPrices::default(),
         };
         let mut turn = Turn {
@@ -5112,6 +5401,7 @@ mod tests {
         // Without them, the Colossus's gold is out of reach: the Hanging
         // Gardens. With one, it saves for the cheaper Colossus.
         let mut table = advancing(AiDifficulty::Medium);
+        table.requirements = false;
         table.building(BuildingType::Library, (-6.0, 6.0), false);
         in_age_with_research_done(&mut table, "classical_age");
         without_gold_or_knowledge(&mut table);
@@ -5880,6 +6170,7 @@ mod tests {
                 territory: &table.territory,
                 regions: None,
                 victory: table.victory,
+                requirements: table.requirements,
                 market: shared::MarketPrices::default(),
             };
             let mut turn = Turn {
