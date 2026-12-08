@@ -190,6 +190,7 @@ fn test_snapshot_hash_consistency() {
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
+            looted: shared::ResourceBundle::ZERO,
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -228,6 +229,7 @@ fn test_snapshot_hash_different() {
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
+            looted: shared::ResourceBundle::ZERO,
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -369,6 +371,7 @@ fn full_snapshot() -> WorldSnapshot {
             trade_roads: Vec::new(),
             ruler: None,
             rares: Vec::new(),
+            looted: shared::ResourceBundle::ZERO,
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -379,7 +382,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 31] = [
+    let edits: [(&str, Edit); 32] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -467,6 +470,7 @@ fn hash_covers_every_snapshot_field() {
         ("trade roads", |s| {
             s.players[0].trade_roads = vec![(EntityId(2), EntityId(9))]
         }),
+        ("loot", |s| s.players[0].looted.stone = 7),
     ];
 
     let base = full_snapshot();

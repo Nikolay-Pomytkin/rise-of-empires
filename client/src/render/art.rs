@@ -2816,6 +2816,74 @@ mod tests {
     }
 
     #[test]
+    fn antiquity_has_a_look_per_culture() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let keys = era_keys();
+        let ancient = era_key(&keys, 1).expect("Antiquity has its own art");
+        let dress: HashSet<String> = manifest
+            .citizens
+            .keys()
+            .map(|key| format!("citizen_{key}"))
+            .collect();
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        let data = sim::GameData::embedded();
+        for culture in Culture::ALL {
+            // Every building there is in Antiquity, in the culture's own
+            // look then: never another culture's.
+            for building in BuildingType::ALL {
+                let Some(def) = data.building_defs.for_type(building) else {
+                    continue;
+                };
+                let later = def
+                    .required_age
+                    .as_deref()
+                    .is_some_and(|age| data.tech_tree.get_age(age).is_some_and(|age| age.era > 1));
+                if building.is_wall() || def.is_wonder() || later {
+                    continue;
+                }
+                let bases: Vec<String> = if building == BuildingType::Dockyard {
+                    ["px", "pz", "nx", "nz"]
+                        .map(|turn| format!("dockyard_{turn}"))
+                        .into()
+                } else {
+                    vec![building_art(building).to_owned()]
+                };
+                for base in bases {
+                    let own = format!("{}_{ancient}", cultured(&base, culture));
+                    let best = looks(&base, culture, Some(ancient), &catalog.own_era_looks)
+                        .into_iter()
+                        .find(|name| catalog.looks.contains_key(name));
+                    assert_eq!(best, Some(own), "{base} in {culture:?}");
+                }
+            }
+            // Citizens in the culture's ancient dress.
+            let own = format!("{}_{ancient}", cultured("citizen", culture));
+            assert!(dress.contains(&own), "{own}");
+            // The hoplite is Antiquity's infantry; the bombard keeps the
+            // catapult's plain name, Antiquity's catapult its era's.
+            let unit = |unit, era| catalog.need_name(Need::Unit(unit, culture, era), &keys);
+            assert_eq!(
+                unit(UnitType::Infantry, 1),
+                Some(format!("infantry_{ancient}"))
+            );
+            assert_eq!(
+                unit(UnitType::Catapult, 1),
+                Some(format!("catapult_{ancient}"))
+            );
+            assert_eq!(unit(UnitType::Catapult, 2).as_deref(), Some("catapult"));
+            // A fishing boat steams, then motors, in the later eras.
+            for era in [3, 4] {
+                let key = era_key(&keys, era).expect("the era has its own art");
+                assert_eq!(
+                    unit(UnitType::FishingBoat, era),
+                    Some(format!("fishing_boat_{key}")),
+                    "{culture:?}, era {era}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_units_portrait_stays_while_units_are_drawn_in_its_era() {
         let keys = era_keys();
         let (industrial, modern) = (era_key(&keys, 3).unwrap(), era_key(&keys, 4).unwrap());

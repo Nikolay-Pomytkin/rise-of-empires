@@ -62,6 +62,8 @@ pub struct Seen {
     stock: ResourceBundle,
     /// The rare resources they held.
     rares: Vec<shared::Rare>,
+    /// Everything they had taken as loot.
+    looted: ResourceBundle,
     /// Units and buildings someone else holds: one that passes between
     /// players (a captured city) was taken, not built, trained or
     /// destroyed.
@@ -97,6 +99,7 @@ impl Seen {
             seen.age = me.current_age.0.clone();
             seen.stock = me.resources;
             seen.rares = me.rares.clone();
+            seen.looted = me.looted;
         }
         seen
     }
@@ -208,6 +211,19 @@ pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happ
             format!("{} no longer held", (names.rare)(rare)),
             Happening::Loss,
         ));
+    }
+    let loot: Vec<String> = shared::ResourceType::ALL
+        .into_iter()
+        .filter_map(|resource| {
+            let rise = now
+                .looted
+                .get(resource)
+                .saturating_sub(before.looted.get(resource));
+            (rise > 0).then(|| format!("+{rise} {}", resource.word()))
+        })
+        .collect();
+    if !loot.is_empty() {
+        out.push((format!("Loot: {}", loot.join(", ")), Happening::Gain));
     }
     if now.age != before.age && !now.age.is_empty() {
         out.push((
@@ -401,8 +417,24 @@ mod tests {
             age: "dark".to_owned(),
             stock: ResourceBundle::default(),
             rares: Vec::new(),
+            looted: ResourceBundle::default(),
             others: Default::default(),
         }
+    }
+
+    #[test]
+    fn new_loot_is_logged_once() {
+        let names = names_for_tests();
+        let mut before = seen(&[], &[]);
+        before.looted.wood = 40;
+        let mut now = before.clone();
+        now.looted.wood = 70;
+        now.looted.stone = 12;
+        assert_eq!(
+            happenings(&before, &now, &names),
+            vec![("Loot: +30 wood, +12 stone".to_owned(), Happening::Gain)]
+        );
+        assert!(happenings(&now, &now, &names).is_empty());
     }
 
     #[test]
