@@ -171,6 +171,37 @@ fn a_match_seats_its_rulers_with_their_starting_stock() {
     assert_eq!(seen.attack_percent, mods.attack_percent);
 }
 
+#[test]
+fn an_empires_wider_borders_are_there_before_the_first_tick() {
+    // How far player 1's border reaches as the match starts, and the
+    // borders then.
+    let started = |empire: &str, leader: &str| {
+        let setup = SkirmishSetup {
+            ai_opponents: 1,
+            rulers: vec![Some(ruler(empire, leader))],
+            ..SkirmishSetup::default()
+        };
+        let (runtime, _) = SimRuntime::start_match(20, 7, &setup);
+        let claims = runtime.territory().claims().to_vec();
+        let mine = claims
+            .iter()
+            .find(|claim| claim.owner == ME)
+            .expect("a town center")
+            .radius;
+        (runtime, claims, mine)
+    };
+    // Caesar adds nothing to borders; the Chinese add a tile, and so does
+    // Augustus.
+    let (_, _, plain) = started("romans", "julius_caesar");
+    for (empire, leader) in [("chinese", "qin_shi_huang"), ("romans", "augustus")] {
+        let (mut runtime, claims, radius) = started(empire, leader);
+        assert_eq!(radius, plain + 1.0, "{empire} under {leader}");
+        // And the first tick finds nothing to change.
+        step(&mut runtime, 1);
+        assert_eq!(runtime.territory().claims(), claims.as_slice());
+    }
+}
+
 /// The hit points `ours` and `theirs` have lost once both have struck a
 /// first blow at each other, one on one in open country.
 fn first_blows(runtime: &mut SimRuntime, unit: UnitType, spot: (f32, f32)) -> (u32, u32) {

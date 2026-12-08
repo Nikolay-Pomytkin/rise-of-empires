@@ -141,6 +141,46 @@ fn a_site_takes_four_merchants() {
 }
 
 #[test]
+fn a_camped_merchant_sent_to_a_full_site_keeps_its_camp() {
+    let (mut runtime, _) = rich_runtime(12345);
+    let sites = first_age_sites(&runtime);
+    let (full, other) = (sites[0], sites[1]);
+    let (x, z) = full.at();
+    let four: Vec<EntityId> = (0..shared::MERCHANT_SPOTS)
+        .map(|i| {
+            spawn_unit_at(
+                &mut runtime,
+                UnitType::Merchant,
+                ME,
+                (x + 4.0, z + i as f32),
+            )
+        })
+        .collect();
+    let fifth = spawn_unit_at(
+        &mut runtime,
+        UnitType::Merchant,
+        ME,
+        shared::spot(other.at(), 0),
+    );
+    step(&mut runtime, 1);
+    exploit(&mut runtime, &four, full.id);
+    exploit(&mut runtime, &[fifth], other.id);
+    let ticks = (shared::DEPLOY_SECONDS + 10) * 20;
+    until(&mut runtime, ticks, |runtime| {
+        camp(runtime, fifth).is_some_and(|c| c.deployed)
+    });
+    step(&mut runtime, 2);
+    assert_eq!(me(&runtime).rares, vec![other.rare]);
+
+    // Sent to the site with no place left, it stays camped where it is.
+    exploit(&mut runtime, &[fifth], full.id);
+    step(&mut runtime, 2);
+    let still = camp(&runtime, fifth).expect("still camped");
+    assert_eq!((still.site, still.deployed), (other.id, true));
+    assert_eq!(me(&runtime).rares, vec![other.rare]);
+}
+
+#[test]
 fn a_rare_waits_for_its_age() {
     let (mut runtime, _) = rich_runtime(12345);
     let data = GameData::embedded();

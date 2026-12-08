@@ -630,9 +630,12 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             ),
             "Brought to nothing, it is <a href=\"combat.html#capture\">captured</a>, not destroyed.".to_owned(),
         ],
-        BuildingType::Dockyard => vec![
-            "Once one is finished, your citizens, soldiers and scouts can row across water.".to_owned(),
-        ],
+        BuildingType::Dockyard => vec![format!(
+            "Once one is finished, your {} can row across water. Soldiers and siege engines cross only aboard a <a href=\"{}\">{}</a>: see <a href=\"economy.html#water\">Water</a>.",
+            super::rules::rowers(data),
+            unit_page(UnitType::Transport),
+            esc(&data.unit(UnitType::Transport).name.to_lowercase()),
+        )],
         BuildingType::Wall => vec![
             "Laid along your own border by two clicks, a piece a tile, with gates in it: see <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
         ],

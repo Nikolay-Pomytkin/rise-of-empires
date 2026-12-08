@@ -180,9 +180,14 @@ impl SimRuntime {
     }
 
     /// Borders, and the roads round the town centers, exist from the start,
-    /// before the first tick.
+    /// before the first tick: as wide as each player's empire and leader
+    /// make them, so the modifiers are worked out first, as at the start of
+    /// every tick.
     fn compute_borders(&mut self) {
         let world = self.app.world_mut();
+        if let Err(err) = world.run_system_cached(crate::systems::modifiers_system) {
+            bevy_log::error!("could not work out the starting modifiers: {err}");
+        }
         if let Err(err) = world.run_system_cached(crate::systems::territory_system) {
             bevy_log::error!("could not compute starting borders: {err}");
         }
