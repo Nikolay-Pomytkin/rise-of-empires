@@ -3,7 +3,8 @@
 //!
 //! A command that changes the match is sent to the sim as a stamped
 //! [`GameCommand`], like any other order. The console never writes sim state
-//! itself.
+//! itself. One that changes only what this player is shown (`fog`) is done
+//! here on the client, which is all the fog of war is.
 
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
@@ -13,6 +14,7 @@ use sim::AgeDef;
 
 use super::hud_bar::bar_layout;
 use super::theme::{self, palette};
+use crate::fog::FogOfWar;
 use crate::session::SimSession;
 use crate::settings::Settings;
 
@@ -68,11 +70,15 @@ enum ConsoleCommand {
     /// Go to this age (its id), with its Library research and the ages'
     /// before it.
     Age(String),
+    /// The fog of war on (`Some(true)`) or off, or the other way from how
+    /// it is (`None`).
+    Fog(Option<bool>),
     Help,
 }
 
 const GIVE_USAGE: &str = "give <resource|all> <amount>";
 const AGE_USAGE: &str = "age <number|name>";
+const FOG_USAGE: &str = "fog [on|off]";
 
 /// Every age by number and name, for the help and for a mistyped one:
 /// "Ages: 1 ancient, 2 classical, …".
@@ -136,6 +142,10 @@ fn parse(line: &str, ages: &[AgeDef]) -> Result<ConsoleCommand, String> {
         ["age", name @ ..] => find_age(ages, name)
             .map(|age| ConsoleCommand::Age(age.id.clone()))
             .ok_or_else(|| format!("'{}' is not an age.\n{}", name.join(" "), age_list(ages))),
+        ["fog"] => Ok(ConsoleCommand::Fog(None)),
+        ["fog", "on"] => Ok(ConsoleCommand::Fog(Some(true))),
+        ["fog", "off"] => Ok(ConsoleCommand::Fog(Some(false))),
+        ["fog", ..] => Err(format!("Usage: {FOG_USAGE}")),
         _ => Err(format!(
             "Unknown command '{}'. Type help for the list.",
             words.first().copied().unwrap_or_default()
@@ -160,8 +170,24 @@ fn describe(bundle: &ResourceBundle) -> String {
     parts.join(", ")
 }
 
+/// Take the fog of war off (`wanted` false) or put it back, or with `None`
+/// whichever it isn't now, and say what the player is shown after. It is
+/// the debug window's "Reveal map" ([`FogOfWar::reveal_all`]): only what
+/// this player is shown, which the sim never hears of.
+fn set_fog(fog: &mut FogOfWar, wanted: Option<bool>) -> &'static str {
+    let reveal = wanted.map_or(!fog.reveal_all, |on| !on);
+    fog.reveal_all = reveal;
+    match (reveal, fog.reveals_map) {
+        (true, _) => "Fog of war off: the whole map is shown.",
+        (false, false) => "Fog of war on.",
+        // A reveal of the match's own stays.
+        (false, true) => "Fog of war on, but a wonder of yours still shows the whole map.",
+    }
+}
+
 /// Run a line the player entered: echo it, act on it, and say what happened.
-fn submit(console: &mut DevConsole, session: &mut SimSession) {
+/// `fog` is the match's fog of war, if there is a map yet.
+fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut FogOfWar>) {
     let line = console.input.trim().to_owned();
     console.input.clear();
     console.recalled = None;
@@ -217,12 +243,17 @@ fn submit(console: &mut DevConsole, session: &mut SimSession) {
                 }
             }
         }
+        Ok(ConsoleCommand::Fog(wanted)) => match fog {
+            Some(fog) => console.print(set_fog(fog, wanted), palette::BONUS),
+            None => console.print("There is no map to show yet.", palette::DANGER),
+        },
         Ok(ConsoleCommand::Help) => {
             for text in [
                 format!("{GIVE_USAGE}: add to your stock"),
                 resource_list(),
                 format!("{AGE_USAGE}: go to that age, with all Library research up to it"),
                 age_list(&ages),
+                format!("{FOG_USAGE}: show the whole map, or bring the fog of war back"),
                 "help: list the commands".to_owned(),
                 "Up and Down recall commands. ~ or Esc closes.".to_owned(),
             ] {
@@ -278,6 +309,7 @@ pub fn ui_console(
     settings: Res<Settings>,
     mut console: ResMut<DevConsole>,
     mut session: NonSendMut<SimSession>,
+    mut fog: Option<ResMut<FogOfWar>>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -347,7 +379,7 @@ pub fn ui_console(
                             .lock_focus(true),
                     );
                     if enter {
-                        submit(console, &mut session);
+                        submit(console, &mut session, fog.as_deref_mut());
                     } else if up || down {
                         console.recall(if up { -1 } else { 1 });
                         // Leave the cursor after the recalled command.
@@ -447,7 +479,7 @@ mod tests {
             input: "age medieval".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session);
+        submit(&mut console, &mut session, None);
         session.runtime.as_mut().unwrap().step();
         let me = mine(&session);
         assert_eq!(me.current_age, AgeId::new("medieval_age"));
@@ -461,11 +493,93 @@ mod tests {
         session.current = session.runtime.as_ref().unwrap().get_snapshot().cloned();
         let sent = session.next_sequence;
         console.input = "age 2".to_owned();
-        submit(&mut console, &mut session);
+        submit(&mut console, &mut session, None);
         assert_eq!(session.next_sequence, sent);
         let last = console.log.last().unwrap();
         assert_eq!(last.text, "You are past the Classical Age already.");
         assert_eq!(last.color, palette::DANGER);
+    }
+
+    fn fog() -> FogOfWar {
+        FogOfWar::new(8, Handle::default(), Handle::default())
+    }
+
+    #[test]
+    fn fog_is_turned_off_and_on_or_the_other_way() {
+        assert_eq!(parse("fog", &[]), Ok(ConsoleCommand::Fog(None)));
+        assert_eq!(parse("fog on", &[]), Ok(ConsoleCommand::Fog(Some(true))));
+        assert_eq!(
+            parse(" FOG  Off ", &[]),
+            Ok(ConsoleCommand::Fog(Some(false)))
+        );
+        for line in ["fog maybe", "fog on off", "fog 1"] {
+            let problem = parse(line, &[]).expect_err(line);
+            assert!(problem.contains(FOG_USAGE), "{line}: {problem}");
+        }
+
+        let mut fog = fog();
+        // Off: the whole map is shown. Said again, nothing changes.
+        assert!(set_fog(&mut fog, Some(false)).contains("off"));
+        assert!(fog.reveal_all && fog.revealed());
+        assert!(set_fog(&mut fog, Some(false)).contains("off"));
+        assert!(fog.reveal_all);
+        // On again, and by itself it goes the other way from how it is.
+        assert_eq!(set_fog(&mut fog, Some(true)), "Fog of war on.");
+        assert!(!fog.reveal_all && !fog.revealed());
+        assert!(set_fog(&mut fog, None).contains("off"));
+        assert!(fog.reveal_all);
+        assert_eq!(set_fog(&mut fog, None), "Fog of war on.");
+        assert!(!fog.reveal_all);
+        // A wonder's reveal is the match's own: the console leaves it, and
+        // says why the map is still shown.
+        fog.reveals_map = true;
+        assert!(set_fog(&mut fog, Some(true)).contains("wonder"));
+        assert!(!fog.reveal_all && fog.reveals_map && fog.revealed());
+    }
+
+    #[test]
+    fn fog_changes_what_is_shown_and_sends_the_sim_nothing() {
+        let mut session = SimSession::default();
+        let mut fog = fog();
+        let mut console = DevConsole {
+            input: "fog off".to_owned(),
+            ..Default::default()
+        };
+        submit(&mut console, &mut session, Some(&mut fog));
+        assert!(fog.reveal_all);
+        assert_eq!(session.next_sequence, 0);
+        let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            log,
+            ["> fog off", "Fog of war off: the whole map is shown."]
+        );
+        assert_eq!(console.log[1].color, palette::BONUS);
+
+        // With no map yet there is no fog to take off.
+        console.input = "fog".to_owned();
+        submit(&mut console, &mut session, None);
+        let last = console.log.last().unwrap();
+        assert_eq!(last.text, "There is no map to show yet.");
+        assert_eq!(last.color, palette::DANGER);
+    }
+
+    #[test]
+    fn help_lists_every_command_and_fits_the_log() {
+        let mut session = SimSession::default();
+        let mut console = DevConsole {
+            input: "help".to_owned(),
+            ..Default::default()
+        };
+        submit(&mut console, &mut session, None);
+        // Nothing scrolled off: the line typed is still the first.
+        assert_eq!(console.log[0].text, "> help");
+        let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
+        for usage in [GIVE_USAGE, AGE_USAGE, FOG_USAGE, "help"] {
+            assert!(
+                log.iter().skip(1).any(|line| line.starts_with(usage)),
+                "{usage}: {log:?}"
+            );
+        }
     }
 
     #[test]
@@ -524,7 +638,7 @@ mod tests {
             input: "give wood 250".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session);
+        submit(&mut console, &mut session, None);
         // Nothing changes until the sim runs the command on its next tick.
         assert_eq!(stock(&session), before);
         session.runtime.as_mut().unwrap().step();
@@ -537,7 +651,7 @@ mod tests {
         // An amount of 0 sends no command.
         let sent = session.next_sequence;
         console.input = "give all 0".to_owned();
-        submit(&mut console, &mut session);
+        submit(&mut console, &mut session, None);
         assert_eq!(session.next_sequence, sent);
         assert_eq!(console.log.last().unwrap().text, "Gave you nothing.");
     }
@@ -566,7 +680,7 @@ mod tests {
             input: "give silver 5".to_owned(),
             ..Default::default()
         };
-        submit(&mut console, &mut session);
+        submit(&mut console, &mut session, None);
         assert_eq!(session.next_sequence, 0);
         let log: Vec<&str> = console.log.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(
@@ -581,7 +695,7 @@ mod tests {
 
         // A blank line is ignored.
         console.input = "   ".to_owned();
-        submit(&mut console, &mut session);
+        submit(&mut console, &mut session, None);
         assert_eq!(console.log.len(), 3);
         assert_eq!(console.history, ["give silver 5"]);
     }
@@ -592,7 +706,7 @@ mod tests {
         let mut console = DevConsole::default();
         for line in ["give food 1", "give wood 2", "give wood 2"] {
             console.input = line.to_owned();
-            submit(&mut console, &mut session);
+            submit(&mut console, &mut session, None);
         }
         // The same command twice in a row is kept once.
         assert_eq!(console.history, ["give food 1", "give wood 2"]);
