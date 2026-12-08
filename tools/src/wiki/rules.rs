@@ -1062,7 +1062,7 @@ fn controls(data: &Data) -> Page {
         ("<kbd>1</kbd>…<kbd>0</kbd>", "Select that control group; press it twice quickly to go there. With <kbd>Shift</kbd>, add the group to the selection. Each group also has a tab beside the clock"),
         ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
         ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
-        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>help</code>"),
+        ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>fog off</code> and <code>fog on</code> (the whole map shown, or the fog of war back), <code>help</code>"),
     ]));
     body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition.</p>\n");
     Page {
