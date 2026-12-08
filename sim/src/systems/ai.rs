@@ -515,6 +515,17 @@ struct RareView {
     z: f32,
 }
 
+/// A rare resource site its merchants may camp at (`open_rare_sites`).
+#[derive(Clone, Copy, Debug)]
+struct OpenSite {
+    id: EntityId,
+    rare: shared::Rare,
+    at: (f32, f32),
+    /// One of its merchants is camped at a site of this rare already, or
+    /// on its way to one.
+    worked: bool,
+}
+
 /// The world for one decision, with every list in sim-id order.
 #[derive(Default)]
 struct WorldView {
@@ -2533,20 +2544,25 @@ impl<'a> Turn<'a> {
             .collect()
     }
 
-    /// Whether its caravans can row across water: with a finished dockyard
-    /// (`sailing_system`).
+    /// Whether its caravans and merchants can row across water: with a
+    /// finished dockyard (`sailing_system`).
     fn caravans_cross_water(&self) -> bool {
         self.has_a_finished(BuildingType::Dockyard)
     }
 
-    /// Whether a caravan at `at` can get to `post`: across water only once
-    /// it can row there.
-    fn caravan_reaches(&self, at: (f32, f32), post: &BuildingView) -> bool {
+    /// Whether one of its units that row (a caravan, a merchant) can get
+    /// from `from` to `to`: across water only once it can row there.
+    fn rows_to(&self, from: (f32, f32), to: (f32, f32)) -> bool {
         self.caravans_cross_water()
             || self
                 .rules
                 .regions
-                .is_none_or(|regions| regions.at(at.0, at.1) == regions.at(post.x, post.z))
+                .is_none_or(|regions| regions.at(from.0, from.1) == regions.at(to.0, to.1))
+    }
+
+    /// Whether a caravan at `at` can get to `post`.
+    fn caravan_reaches(&self, at: (f32, f32), post: &BuildingView) -> bool {
+        self.rows_to(at, (post.x, post.z))
     }
 
     /// Its other cities its caravans can get to from the capital (on its
@@ -2607,10 +2623,11 @@ impl<'a> Turn<'a> {
     /// The rare resource sites its merchants may camp at: revealed to it,
     /// with a spot free (counting those its own merchants are headed for),
     /// on its own land or no one's (attrition wears merchants down on
-    /// others'), and within [`RARE_REACH`] of one of its town centers; the
-    /// nearest to one first. A rare it already works counts less: its
-    /// bonus counts once.
-    fn open_rare_sites(&self) -> Vec<(EntityId, (f32, f32))> {
+    /// others'), and within [`RARE_REACH`] of one of its town centers that
+    /// a merchant could get to it from (`rows_to`: not over water without
+    /// a dockyard); the nearest to one first. A rare it already works
+    /// counts less: its bonus counts once.
+    fn open_rare_sites(&self) -> Vec<OpenSite> {
         let towns: Vec<(f32, f32)> = self.towns().map(|t| (t.x, t.z)).collect();
         let held: BTreeSet<shared::Rare> = self
             .view
@@ -2621,7 +2638,7 @@ impl<'a> Turn<'a> {
             .filter_map(|site| self.view.rares.iter().find(|r| r.id == site))
             .map(|r| r.rare)
             .collect();
-        let mut sites: Vec<(bool, u32, EntityId, (f32, f32))> = self
+        let mut sites: Vec<(u32, OpenSite)> = self
             .view
             .rares
             .iter()
@@ -2644,35 +2661,51 @@ impl<'a> Turn<'a> {
                 campers < shared::MERCHANT_SPOTS
             })
             .filter_map(|site| {
+                let at = (site.x, site.z);
                 let near = towns
                     .iter()
+                    .filter(|&&town| self.rows_to(town, at))
                     .map(|&(x, z)| shared::distance(x, z, site.x, site.z))
                     .fold(f32::INFINITY, f32::min);
                 (near <= RARE_REACH).then_some((
-                    held.contains(&site.rare),
                     (near * 100.0) as u32,
-                    site.id,
-                    (site.x, site.z),
+                    OpenSite {
+                        id: site.id,
+                        rare: site.rare,
+                        at,
+                        worked: held.contains(&site.rare),
+                    },
                 ))
             })
             .collect();
-        sites.sort_by_key(|&(worked, near, id, _)| (worked, near, id));
-        sites.into_iter().map(|(.., id, at)| (id, at)).collect()
+        sites.sort_by_key(|(near, site)| (site.worked, *near, site.id));
+        sites.into_iter().map(|(_, site)| site).collect()
     }
 
     /// Train merchants at its market, up to [`MERCHANTS`] and no more than
-    /// there are open rare sites for.
+    /// there are open rare sites one could get to from a market of its.
     fn hire_merchants(&mut self) -> bool {
-        if !self.has_a_finished(BuildingType::Market) {
+        let markets: Vec<(f32, f32)> = self
+            .own_buildings()
+            .filter(|b| b.building_type == BuildingType::Market && !b.under_construction)
+            .map(|b| (b.x, b.z))
+            .collect();
+        if markets.is_empty() {
             return false;
         }
-        let open = self.open_rare_sites().len() as u32;
+        let open = self
+            .open_rare_sites()
+            .iter()
+            .filter(|site| markets.iter().any(|&market| self.rows_to(market, site.at)))
+            .count() as u32;
         let have = self.count_units(UnitType::Merchant);
         let target = MERCHANTS.min(have + open);
         self.train(UnitType::Merchant, target)
     }
 
-    /// Send each idle merchant to the nearest open rare site.
+    /// Send each idle merchant to an open rare site it can get to: one of
+    /// a rare it doesn't work yet before one it does, and of those the
+    /// nearest. Each goes to a site of its own.
     fn send_merchants(&mut self) {
         let idle: Vec<(EntityId, (f32, f32))> = self
             .view
@@ -2690,17 +2723,24 @@ impl<'a> Turn<'a> {
             let Some(index) = sites
                 .iter()
                 .enumerate()
-                .min_by_key(|(_, (id, (x, z)))| {
-                    ((shared::distance(at.0, at.1, *x, *z) * 100.0) as u32, *id)
+                .filter(|(_, site)| self.rows_to(at, site.at))
+                .min_by_key(|(_, site)| {
+                    let far = shared::distance(at.0, at.1, site.at.0, site.at.1);
+                    (site.worked, (far * 100.0) as u32, site.id)
                 })
                 .map(|(index, _)| index)
             else {
-                return;
+                // Nowhere this one can go.
+                continue;
             };
-            let (site, _) = sites.remove(index);
+            let site = sites.remove(index);
+            // The rare is worked from now on, wherever else it lies.
+            for other in &mut sites {
+                other.worked |= other.rare == site.rare;
+            }
             self.commands.push(GameCommand::Exploit {
                 merchants: vec![merchant],
-                site,
+                site: site.id,
             });
         }
     }
@@ -4709,6 +4749,161 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A rare resource site at `at`.
+    fn rare_site(table: &mut Table, rare: shared::Rare, at: (f32, f32)) -> EntityId {
+        let id = table.id();
+        table.view.rares.push(RareView {
+            id,
+            rare,
+            x: at.0,
+            z: at.1,
+        });
+        id
+    }
+
+    /// A merchant of its own standing at `at` with nothing to do.
+    fn merchant(table: &mut Table, at: (f32, f32)) -> EntityId {
+        let id = table.unit(UnitType::Merchant, None);
+        let unit = table.view.units.last_mut().unwrap();
+        (unit.x, unit.z) = at;
+        id
+    }
+
+    /// The merchants' part of a turn at `table`, on land split up as
+    /// `regions` say: whether one was hired, and whom it sent where.
+    fn merchants_turn(
+        table: &Table,
+        regions: Option<&LandRegions>,
+    ) -> (bool, Vec<(EntityId, EntityId)>) {
+        let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
+        let rules = Rules {
+            data: &table.data,
+            map: &table.map,
+            territory: &table.territory,
+            regions,
+            victory: table.victory,
+            market: shared::MarketPrices::default(),
+        };
+        let mut turn = Turn {
+            player: ME,
+            profile: &profile,
+            state: &table.state,
+            view: &table.view,
+            rules: &rules,
+            commands: Vec::new(),
+            budget: table.state.resources,
+            idle: Vec::new(),
+            crew: BTreeMap::new(),
+            laid: Vec::new(),
+            reassigned: Vec::new(),
+            dice: Dice(1),
+            now: 0,
+        };
+        turn.send_merchants();
+        let sent = turn
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                GameCommand::Exploit { merchants, site } => Some((merchants[0], *site)),
+                _ => None,
+            })
+            .collect();
+        (turn.hire_merchants(), sent)
+    }
+
+    /// Two rares the first age shows.
+    fn two_rares(table: &Table) -> (shared::Rare, shared::Rare) {
+        let mut shown = shared::Rare::ALL.into_iter().filter(|&rare| {
+            crate::systems::revealed(&table.data, &table.state.current_age.0, rare)
+        });
+        (shown.next().unwrap(), shown.next().unwrap())
+    }
+
+    #[test]
+    fn a_merchant_goes_to_a_rare_it_doesnt_work_before_a_nearer_one_it_does() {
+        let mut table = Table::new();
+        let (salt, furs) = two_rares(&table);
+        // One merchant camped at a site of the first rare already.
+        let worked = rare_site(&mut table, salt, (0.0, 14.0));
+        let camped = merchant(&mut table, (0.0, 13.0));
+        table.view.units.last_mut().unwrap().camp = Some(worked);
+        // Another site of it close by, and one of the other rare further
+        // off: the idle merchant goes to the one that adds a bonus.
+        let near = rare_site(&mut table, salt, (4.0, 4.0));
+        let far = rare_site(&mut table, furs, (20.0, 4.0));
+        let idle = merchant(&mut table, (0.0, 4.0));
+        let (_, sent) = merchants_turn(&table, None);
+        assert_eq!(sent, vec![(idle, far)]);
+        assert!(sent.iter().all(|&(who, _)| who != camped));
+
+        // With nothing worked yet, two idle merchants take the nearest
+        // site and then the other rare's, not the first rare's second site.
+        table.view.units.retain(|unit| unit.id != camped);
+        let second = merchant(&mut table, (0.0, 5.0));
+        let (_, sent) = merchants_turn(&table, None);
+        assert_eq!(sent, vec![(idle, near), (second, far)]);
+    }
+
+    #[test]
+    fn merchants_arent_hired_or_sent_for_a_site_over_the_water_without_a_dockyard() {
+        // Two islands: its town on one, the only rare site on the other,
+        // within reach as the crow flies.
+        let mut table = Table::new();
+        table.map = GameMap::generate_for_players(MapKind::Islands, 1, 64, 2);
+        let regions = table.map.land_regions();
+        let home = table.map.starts()[1];
+        let half = table.map.half();
+        let over_the_water = (-half..half)
+            .flat_map(|z| (-half..half).map(move |x| (x as f32, z as f32)))
+            .find(|&(x, z)| {
+                regions.at(x, z).is_some()
+                    && regions.at(x, z) != regions.at(home.0, home.1)
+                    && shared::distance(x, z, home.0, home.1) <= RARE_REACH - 4.0
+            })
+            .expect("land on the other island near the town");
+        table.view.nodes.clear();
+        (table.view.buildings[0].x, table.view.buildings[0].z) = home;
+        table.territory = Territory::compute(half, &[Claim::new(1, ME, home.0, home.1)]);
+        let beside = table
+            .map
+            .nearest_land(home.0 + 5.0, home.1, 6)
+            .expect("land by the town");
+        assert_eq!(regions.at(beside.0, beside.1), regions.at(home.0, home.1));
+        table.building(BuildingType::Market, beside, false);
+        table.state.resources = ResourceBundle::splat(3000);
+        let (rare, _) = two_rares(&table);
+        let site = rare_site(&mut table, rare, over_the_water);
+
+        // Nobody is hired for it, and one it has is not sent: it would
+        // stop at the shore, and be sent again every turn.
+        assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
+        let idle = merchant(&mut table, beside);
+        assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
+
+        // With a dockyard its merchants row: it sends that one and hires
+        // another.
+        let dockyard = table.building(BuildingType::Dockyard, beside, true);
+        assert_eq!(merchants_turn(&table, Some(&regions)), (false, vec![]));
+        let built = table.view.buildings.iter_mut().find(|b| b.id == dockyard);
+        built.unwrap().under_construction = false;
+        assert_eq!(
+            merchants_turn(&table, Some(&regions)),
+            (true, vec![(idle, site)])
+        );
+
+        // A site on its own island needs none.
+        let mut table = Table::new();
+        table.building(BuildingType::Market, (6.0, 0.0), false);
+        table.state.resources = ResourceBundle::splat(3000);
+        let site = rare_site(&mut table, rare, (10.0, 4.0));
+        let idle = merchant(&mut table, (0.0, 4.0));
+        let regions = table.map.land_regions();
+        assert_eq!(
+            merchants_turn(&table, Some(&regions)),
+            (true, vec![(idle, site)])
+        );
     }
 
     #[test]

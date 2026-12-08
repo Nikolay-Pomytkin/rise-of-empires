@@ -112,6 +112,18 @@ fn plural(name: &str) -> String {
     }
 }
 
+/// The land units that row across water by themselves once their owner
+/// has a dockyard (`crosses_water` in units.roe): "citizens, scouts,
+/// caravans and merchants".
+pub(super) fn rowers(data: &Data) -> String {
+    let names: Vec<&str> = UnitType::ALL
+        .into_iter()
+        .filter(|&unit| data.unit(unit).crosses_water)
+        .map(UnitType::line)
+        .collect();
+    and_list(&names)
+}
+
 // ---------------------------------------------------------------------------
 // Main page
 // ---------------------------------------------------------------------------
@@ -120,6 +132,7 @@ fn plural(name: &str) -> String {
 fn blurb(file: &str) -> &'static str {
     match file {
         "economy.html" => "Citizens, workplaces, borders, cities, storage and roads",
+        "rares.html" => "Sites over the map, the merchants who hold them and what each gives",
         "combat.html" => "Damage, counters, siege and capturing cities",
         "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
         "maps.html" => "Islands, East–West, North–South, climates and starts",
@@ -523,10 +536,11 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your citizens, scouts and caravans row across water by themselves. A {boat} fishes and a {galley} fights; both only sail.</p>\
+        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your {rowers} row across water by themselves. A {boat} fishes and a {galley} fights; both only sail.</p>\
         <p>Soldiers and siege engines cross only aboard a {transport}, which the {dock} builds. It carries {carries} population of land units: select them and right click it, and they walk to the shore beside it and go aboard (a ship lying off the shore comes in for them). Right click land with it selected, and it sails to the nearest shore and puts everyone ashore there; its Unload button puts them ashore where it lies. Aboard, they are out of sight and out of the fighting, and they go down with the ship.</p>\
         <p>Only ships fight on the water. A unit rowing strikes nothing, not even back; sent to attack, it comes ashore first. It never rows out after something on the water, though archers on the beach can shoot a boat in reach.</p>",
         dock = name_of(data, BuildingType::Dockyard),
+        rowers = rowers(data),
         boat = unit_of(data, UnitType::FishingBoat),
         galley = unit_of(data, UnitType::Warship),
         transport = unit_of(data, UnitType::Transport),

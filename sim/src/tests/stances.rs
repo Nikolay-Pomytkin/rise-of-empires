@@ -291,6 +291,63 @@ fn a_defensive_patrol_drawn_too_far_goes_back_to_where_it_left_its_way() {
     );
 }
 
+/// A defensive soldier of player 1's on patrol, drawn off its way by a rival
+/// citizen that runs from it, at the tick it gives the chase up at its
+/// leash and turns back: the match, the soldier and the patrol's two ends.
+fn a_patrol_turning_back() -> (SimRuntime, EntityId, [[f32; 2]; 2]) {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Capital);
+    let a = no_mans_land(&runtime, &bases[0], 0.0);
+    let b = no_mans_land(&runtime, &bases[0], 6.0);
+    let soldier = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, a);
+    let bait = no_mans_land(&runtime, &bases[0], 11.0);
+    let runner = spawn_unit_at(&mut runtime, UnitType::Citizen, RIVAL, bait);
+    patrol(&mut runtime, soldier, b);
+    let ends = patrol_of(&runtime, soldier).expect("on patrol");
+    until(&mut runtime, 20 * 10, |r| after(r, soldier) == Some(runner));
+    let far = no_mans_land(&runtime, &bases[0], 30.0);
+    walk(&mut runtime, RIVAL, runner, far);
+    until(&mut runtime, 20 * 30, |r| after(r, soldier).is_none());
+    assert!(apart(at(&runtime, soldier), a) > LEASH - 0.5);
+    (runtime, soldier, ends)
+}
+
+/// Whom `unit` is after.
+fn after(runtime: &SimRuntime, unit: EntityId) -> Option<EntityId> {
+    entity(runtime, unit)
+        .and_then(|e| e.combat)
+        .map(|c| c.target)
+}
+
+#[test]
+fn a_patrol_walking_back_made_aggressive_takes_on_whom_it_sees() {
+    let (mut runtime, soldier, ends) = a_patrol_turning_back();
+    // Walking back, it takes on nobody: not a rival three tiles off.
+    let (x, z) = at(&runtime, soldier);
+    let idler = spawn_unit_at(&mut runtime, UnitType::Citizen, RIVAL, (x + 3.0, z));
+    step(&mut runtime, 5);
+    assert_eq!(after(&runtime, soldier), None);
+    // Aggressive, it has no place to go back to: it is after the rival at
+    // once, and gets it.
+    set_stance(&mut runtime, ME, soldier, Stance::Aggressive);
+    until(&mut runtime, 20, |r| after(r, soldier) == Some(idler));
+    until(&mut runtime, 20 * 60, |r| entity(r, idler).is_none());
+    // Its patrol is the one it was given.
+    assert_eq!(patrol_of(&runtime, soldier), Some(ends));
+}
+
+#[test]
+fn a_patrol_walking_back_told_to_hold_its_ground_goes_on_with_its_patrol() {
+    let (mut runtime, soldier, ends) = a_patrol_turning_back();
+    set_stance(&mut runtime, ME, soldier, Stance::HoldGround);
+    // On to the end it was heading for and back to the other: the place it
+    // had left its way at is not taken for an end of the patrol.
+    let [from, to] = ends.map(|[x, z]| (x, z));
+    until(&mut runtime, 20 * 60, |r| apart(at(r, soldier), to) < 0.5);
+    assert_eq!(patrol_of(&runtime, soldier), Some(ends));
+    until(&mut runtime, 20 * 60, |r| apart(at(r, soldier), from) < 0.5);
+    assert_eq!(patrol_of(&runtime, soldier), Some(ends));
+}
+
 #[test]
 fn a_patrol_to_a_place_it_cant_reach_turns_round_where_it_had_to_stop() {
     // Each player on an island of their own: a soldier can't walk to the

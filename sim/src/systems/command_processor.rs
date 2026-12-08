@@ -599,10 +599,11 @@ pub fn process_commands(
                     if merchant.site == Some(site) {
                         return; // already there
                     }
-                    merchant.stop();
+                    // No room there: it stays as it is, camp and all.
                     let Some(spot) = free_spot(rare.at(), &taken, at) else {
                         return;
                     };
+                    merchant.stop();
                     taken.push(spot);
                     merchant.site = Some(site);
                     merchant.spot = spot;
@@ -1001,10 +1002,21 @@ pub fn process_commands(
                             return;
                         }
                         fighter.stance = stance;
-                        // In a fight, it no longer goes back to where it
-                        // stood when the fight is over.
-                        if stance != Stance::Defensive && fighter.target.is_some() {
-                            fighter.anchor = None;
+                        if stance == Stance::Defensive {
+                            return;
+                        }
+                        // It no longer goes back to where it stood when
+                        // the fight is over. One already walking back there
+                        // from a patrol goes on with its patrol instead
+                        // (left walking there, it would take that place
+                        // for the patrol's end).
+                        let walking_back =
+                            fighter.anchor.take().is_some() && fighter.target.is_none();
+                        if let (true, CombatOrder::Patrol { from, to, outbound }) =
+                            (walking_back, fighter.order)
+                        {
+                            let (x, z) = if outbound { to } else { from };
+                            commands.entity(entity).insert(MoveTarget::new(x, z));
                         }
                     },
                 );

@@ -161,8 +161,10 @@ enum Card {
     /// Transports: who is aboard, a tile to put them ashore where the
     /// ships lie, and how to load and send them.
     Transport {
-        /// Each selected transport and where it is.
-        ships: Vec<(EntityId, [f32; 2])>,
+        /// Each selected transport with anyone aboard, and where it is:
+        /// those the Unload tile orders (an empty one has nobody to put
+        /// ashore, and stays where it is).
+        loaded: Vec<(EntityId, [f32; 2])>,
         aboard: u32,
         capacity: u32,
     },
@@ -288,6 +290,18 @@ fn shared_stance(snapshot: &WorldSnapshot, units: &[EntityId]) -> Option<Stance>
     });
     let first = stances.next()??;
     stances.all(|stance| stance == Some(first)).then_some(first)
+}
+
+/// Those of `ships` with anyone aboard.
+fn loaded_ships(
+    snapshot: &WorldSnapshot,
+    ships: &[(EntityId, [f32; 2])],
+) -> Vec<(EntityId, [f32; 2])> {
+    ships
+        .iter()
+        .copied()
+        .filter(|(ship, _)| snapshot.entities.iter().any(|e| e.inside == Some(*ship)))
+        .collect()
 }
 
 /// Keyboard shortcut for the Explore order.
@@ -902,7 +916,7 @@ pub fn ui_command_card(
                 );
             }
             Card::Transport {
-                ships,
+                loaded,
                 aboard,
                 capacity,
             } => {
@@ -929,7 +943,7 @@ pub fn ui_command_card(
                 ];
                 ui.horizontal_top(|ui| {
                     if icon_grid(ui, std::iter::once(&tile), ICON_MAX).is_some() && *aboard > 0 {
-                        more.extend(ships.iter().map(|(ship, at)| GameCommand::Unload {
+                        more.extend(loaded.iter().map(|(ship, at)| GameCommand::Unload {
                             ship: *ship,
                             target_x: at[0],
                             target_z: at[1],
@@ -1146,7 +1160,7 @@ fn choose_card(
             })
             .sum();
         return Card::Transport {
-            ships,
+            loaded: loaded_ships(snapshot, &ships),
             aboard,
             capacity: mine.iter().map(|e| carries(e)).sum(),
         };
@@ -2890,6 +2904,36 @@ mod tests {
             .tooltip
             .starts_with("Call the 2 scholars you let out"));
         assert_eq!(tile(2, 4).subtitle, "2 out");
+    }
+
+    #[test]
+    fn the_unload_tile_orders_only_the_transports_with_someone_aboard() {
+        let unit = |id: u64, unit: UnitType, inside: Option<u64>| EntitySnapshot {
+            entity_type: EntityType::Unit(unit),
+            owner: Some(PlayerId::PLAYER_1),
+            inside: inside.map(EntityId::new),
+            ..shared::MapNode {
+                id: EntityId::new(id),
+                resource: ResourceType::Wood,
+                position: [0.0; 3],
+            }
+            .entity()
+        };
+        let mut snapshot = WorldSnapshot::new(0);
+        snapshot.entities = vec![
+            unit(1, UnitType::Transport, None),
+            unit(2, UnitType::Transport, None),
+            unit(3, UnitType::Infantry, Some(2)),
+        ];
+        let ships = [
+            (EntityId::new(1), [4.0, 5.0]),
+            (EntityId::new(2), [8.0, 9.0]),
+        ];
+        // The empty one is left out: unloading it would sail it off to the
+        // nearest shore with nobody to land.
+        assert_eq!(loaded_ships(&snapshot, &ships), vec![ships[1]]);
+        snapshot.entities.pop();
+        assert_eq!(loaded_ships(&snapshot, &ships), vec![]);
     }
 
     #[test]

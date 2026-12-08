@@ -306,12 +306,11 @@ pub fn ui_rare_site_tooltip(
                                 line(ui, &format!("• {text}"));
                             }
                         }
-                        if player.rares.contains(&site.rare) {
-                            good(
-                                ui,
-                                &format!("You hold it: {mine} of your merchants here"),
-                            );
-                        } else {
+                        if let Some(text) = hold_line(player.rares.contains(&site.rare), mine) {
+                            good(ui, &text);
+                        }
+                        // How to camp here, while nobody of theirs has.
+                        if mine == 0 {
                             dim(
                                 ui,
                                 &format!(
@@ -324,6 +323,20 @@ pub fn ui_rare_site_tooltip(
                 });
             });
         });
+}
+
+/// What a site's tooltip says of the player's hold on its rare, if they
+/// hold it (`held`: a merchant of theirs is camped at some site of it):
+/// with `mine` of their merchants camped at this site, or from another.
+fn hold_line(held: bool, mine: usize) -> Option<String> {
+    match (mine, held) {
+        (0, false) => None,
+        (0, true) => Some("You hold it, from another site".to_owned()),
+        (1, _) => Some("You hold it: 1 of your merchants is camped here".to_owned()),
+        (n, _) => Some(format!(
+            "You hold it: {n} of your merchants are camped here"
+        )),
+    }
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
@@ -357,6 +370,21 @@ fn good(ui: &mut egui::Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sites_tooltip_tells_a_camp_here_from_a_hold_from_elsewhere() {
+        assert_eq!(hold_line(false, 0), None);
+        // Held through another site: no merchants are counted here.
+        let elsewhere = hold_line(true, 0).unwrap();
+        assert!(elsewhere.contains("another site"), "{elsewhere}");
+        assert!(!elsewhere.contains('0'), "{elsewhere}");
+        assert!(hold_line(true, 1)
+            .unwrap()
+            .contains("1 of your merchants is"));
+        assert!(hold_line(true, 3)
+            .unwrap()
+            .contains("3 of your merchants are"));
+    }
 
     #[test]
     fn the_site_under_the_pointer_is_found_by_its_square() {

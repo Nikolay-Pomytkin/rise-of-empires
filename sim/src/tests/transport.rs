@@ -5,7 +5,7 @@ use super::combat::{order, RIVAL};
 use super::economy::{command, me, step, ME};
 use super::naval::{by_the_water, entity};
 use super::{spawn_site, spawn_unit_at};
-use crate::components::Health;
+use crate::components::{Boarding, Health};
 use crate::*;
 use shared::*;
 
@@ -276,6 +276,36 @@ fn those_aboard_go_down_with_their_ship() {
     step(&mut runtime, 2);
     let snapshot = runtime.get_snapshot().unwrap();
     assert!(snapshot.entities.iter().all(|e| e.id != soldiers[0]));
+}
+
+#[test]
+fn those_making_for_a_ship_give_up_when_the_last_transport_is_gone() {
+    let (mut runtime, ship, soldiers) = a_transport_out_and_soldiers(6, 2);
+    let boarding = |runtime: &mut SimRuntime, id: EntityId| {
+        let entity = runtime.sim_world_mut().get_bevy_entity(id).unwrap();
+        runtime.world_mut().get::<Boarding>(entity).is_some()
+    };
+    board(&mut runtime, &soldiers, ship);
+    step(&mut runtime, 3);
+    for &soldier in &soldiers {
+        assert!(boarding(&mut runtime, soldier), "{soldier:?} making for it");
+    }
+    // The only transport there is goes.
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::Delete {
+            entities: vec![ship],
+        },
+    );
+    step(&mut runtime, 2);
+    for &soldier in &soldiers {
+        assert!(
+            !boarding(&mut runtime, soldier),
+            "{soldier:?} still making for a ship that is gone"
+        );
+        assert_eq!(aboard(&runtime, soldier), None);
+    }
 }
 
 #[test]
