@@ -19,6 +19,7 @@ mod leader_medallion;
 mod leader_select;
 mod limits;
 mod loading_note;
+mod loot_text;
 mod main_menu;
 mod match_settings;
 mod minimap;
@@ -90,6 +91,7 @@ impl Plugin for UiPlugin {
             .init_resource::<FrameTimes>()
             .add_systems(Update, note_frame)
             .init_resource::<event_log::EventLog>()
+            .init_resource::<loot_text::LootText>()
             // What happened since the last snapshot, for the event log.
             .add_systems(
                 Update,
@@ -99,9 +101,13 @@ impl Plugin for UiPlugin {
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
             .add_systems(OnEnter(GameState::MainMenu), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::MainMenu), loot_text::reset_loot_text)
             .add_systems(OnEnter(GameState::PlayMenu), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::PlayMenu), loot_text::reset_loot_text)
             .add_systems(OnEnter(GameState::Multiplayer), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::Multiplayer), loot_text::reset_loot_text)
             .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
+            .add_systems(OnEnter(GameState::GameSetup), loot_text::reset_loot_text)
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
             .add_systems(OnExit(GameState::InGame), close_console)
             // Tips at the start of a match.
@@ -174,6 +180,7 @@ impl Plugin for UiPlugin {
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
                     city_labels::ui_city_labels,
+                    loot_text::ui_loot_text,
                     ui_command_card,
                     ui_minimap,
                     loading_note::ui_loading_note,
