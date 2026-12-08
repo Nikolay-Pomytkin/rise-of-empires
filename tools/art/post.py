@@ -312,7 +312,8 @@ UNIT_CFG = {
     "merchant": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, 0.36, {"idle": 4.0, "walk": 16.0}),
     # Era looks take their plain one's settings (`unit_cfg`), except where
     # they are another shape: a tank and an armoured car are longer than a
-    # horse.
+    # horse, and so is a chariot behind its pair.
+    "mounted_archer_ancient": (CITIZEN_KUWAHARA, 0.7, 0.85, None),
     "cavalry_modern": (CITIZEN_KUWAHARA, 0.75, 0.85, None),
     "mounted_archer_modern": (CITIZEN_KUWAHARA, 0.65, 0.75, None),
 }

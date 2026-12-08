@@ -281,7 +281,7 @@ UNITS = {
     # bigger. Rowing, the rider sits in the boat without the horse.
     "cavalry": (army.Cavalry, SOLDIER_ANIMS, MOUNTED_BOUNDS, CITIZEN_SCALE),
     "mounted_archer": (army.MountedArcher, SOLDIER_ANIMS, MOUNTED_BOUNDS, CITIZEN_SCALE),
-    "catapult": (siege.Catapult, SIEGE_ANIMS, CATAPULT_BOUNDS, CITIZEN_SCALE),
+    "catapult": (siege.Bombard, SIEGE_ANIMS, CATAPULT_BOUNDS, CITIZEN_SCALE),
     "trebuchet": (siege.Trebuchet, SIEGE_ANIMS, TREBUCHET_BOUNDS, CITIZEN_SCALE),
     "caravan": (caravan.Caravan, CARAVAN_ANIMS, CARAVAN_BOUNDS, CITIZEN_SCALE),
     "merchant": (merchant.Merchant, MERCHANT_ANIMS, merchant.BOUNDS, CITIZEN_SCALE),
@@ -396,7 +396,7 @@ PORTRAITS = {
     "archer": (lambda: _soldier_bust(army.Archer), (0, 0, 1.2), 0.84, 6, True),
     "cavalry": (lambda: _rider(army.Cavalry), (0.08, 0, 1.3), 1.75, 10, True),
     "mounted_archer": (lambda: _rider(army.MountedArcher), (0.08, 0, 1.3), 1.75, 10, True),
-    "catapult": (lambda: _engine(siege.Catapult), (0.0, 0, 0.6), 2.5, 14, True),
+    "catapult": (lambda: _engine(siege.Bombard), (0.0, 0, 0.38), 1.95, 14, True),
     "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
     "caravan": (lambda: _engine(caravan.Caravan, 265), (0.0, 0, 0.7), 2.5, 12, True),
     # Low enough to see his face under the brim, wide enough for the pack.
@@ -483,6 +483,7 @@ NO_SHADOW = {"fish", "fishing_boat", "warship", "transport"}
 # Anything an era doesn't have is drawn with the plain art.
 import ancient_asian  # noqa: E402
 import ancient_citizens  # noqa: E402
+import ancient_engines  # noqa: E402
 import ancient_european  # noqa: E402
 import ancient_mediterranean  # noqa: E402
 import ancient_units  # noqa: E402
@@ -517,6 +518,7 @@ ERA_MODULES = {
         ancient_mediterranean,
         ancient_asian,
         ancient_units,
+        ancient_engines,
         ancient_citizens,
     ),
     "industrial": (
