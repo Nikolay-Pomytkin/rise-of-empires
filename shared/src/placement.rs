@@ -16,7 +16,7 @@ use crate::territory::Territory;
 pub const MAX_FOOTPRINT: u32 = 6;
 
 impl BuildingType {
-    pub const ALL: [BuildingType; 35] = [
+    pub const ALL: [BuildingType; 37] = [
         BuildingType::TownCenter,
         BuildingType::Farm,
         BuildingType::LumberCamp,
@@ -52,6 +52,8 @@ impl BuildingType {
         BuildingType::Kremlin,
         BuildingType::HadronCollider,
         BuildingType::Cosmodrome,
+        BuildingType::Wall,
+        BuildingType::Gate,
     ];
 
     /// The wonders (`category: Wonder` in buildings.roe, which the sim checks
@@ -120,6 +122,8 @@ impl BuildingType {
             BuildingType::Kremlin => "the Kremlin",
             BuildingType::HadronCollider => "the Large Hadron Collider",
             BuildingType::Cosmodrome => "the Cosmodrome",
+            BuildingType::Wall => "walls",
+            BuildingType::Gate => "gates",
         }
     }
 
@@ -161,7 +165,16 @@ impl BuildingType {
             BuildingType::Kremlin => "the Kremlin",
             BuildingType::HadronCollider => "the Large Hadron Collider",
             BuildingType::Cosmodrome => "the Cosmodrome",
+            BuildingType::Wall => "wall",
+            BuildingType::Gate => "gate",
         }
+    }
+
+    /// Whether it is a piece of wall: a wall or a gate, laid a tile at a
+    /// time along a border (`GameCommand::BuildWall`) rather than one by
+    /// one.
+    pub fn is_wall(self) -> bool {
+        matches!(self, BuildingType::Wall | BuildingType::Gate)
     }
 }
 
@@ -170,6 +183,8 @@ impl BuildingType {
 pub enum OccupantKind {
     Building(BuildingType),
     Resource(ResourceType),
+    /// A rare resource site: nothing is built on it, but it stops no one.
+    Rare,
 }
 
 /// Something on the map a new building may not overlap, and that some
@@ -640,13 +655,27 @@ pub fn check_site(
     if on_water {
         return Err(SiteProblem::Water);
     }
-    if !territory.covers(player, footprint_tiles(def.footprint, cx, cz)) {
+    // A wall may go a little past the border, to go round what stands on
+    // it (`walls::wall_plan`).
+    let inside = if def.building_type.is_wall() {
+        footprint_tiles(def.footprint, cx, cz)
+            .all(|(x, z)| crate::walls::may_stand(territory, player, x, z))
+    } else {
+        territory.covers(player, footprint_tiles(def.footprint, cx, cz))
+    };
+    if !inside {
         return Err(SiteProblem::OutsideBorders);
     }
 
     let size = def.footprint as f32;
-    // The deposit a building that stands on one covers (see `on_deposit`).
+    // The deposit a building that stands on one covers (see `on_deposit`),
+    // and the trees and peaks a wall goes beside, or on where they would
+    // leave a way through (`walls::wall_plan` keeps it off them otherwise).
     let covered = |occupant: &Occupant| match def.placement {
+        _ if def.building_type.is_wall() => matches!(
+            occupant.kind,
+            OccupantKind::Resource(ResourceType::Wood | ResourceType::Stone)
+        ),
         Placement::OnDeposit { resource } => on_deposit(occupant, resource, cx, cz),
         _ => false,
     };

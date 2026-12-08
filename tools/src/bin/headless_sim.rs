@@ -232,7 +232,7 @@ fn main() -> ExitCode {
                     })
                     .collect();
                 println!(
-                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {} oil {}, income {} a minute{}",
+                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {} oil {}, income {} a minute{}{}",
                     player.id.0,
                     match player.status {
                         shared::PlayerStatus::Playing => "",
@@ -258,6 +258,13 @@ fn main() -> ExitCode {
                         String::new()
                     } else {
                         format!(", wonders: {}", wonders.join(", "))
+                    },
+                    if player.rares.is_empty() {
+                        String::new()
+                    } else {
+                        let held: Vec<String> =
+                            player.rares.iter().map(|rare| format!("{rare:?}")).collect();
+                        format!(", rares: {}", held.join(", "))
                     },
                 );
             }

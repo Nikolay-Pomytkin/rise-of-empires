@@ -14,12 +14,14 @@ use crate::{
     components::*,
     data::{GameData, PlayerModifiers},
     systems::{
-        assign_build, become_unit, cell_of, formation_spots, free_slot, garrison_exits,
-        nearest_other, occupied_slots, reaches, remove_unit, route_tiles_of, shore_beside,
-        spawn_building, trade_posts, work_spot, Obstacles, Post, TerritoryMap, BOARD_REACH,
-        LANDING_RINGS, PATROL_MIN,
+        assign_build, become_unit, cell_of, formation_spots, free_slot, free_spot, garrison_exits,
+        nearest_other, occupied_slots, reaches, remove_unit, revealed, route_tiles_of,
+        shore_beside, spawn_building, spots_taken, trade_posts, work_spot, Obstacles, Post, Roads,
+        TerritoryMap, BOARD_REACH, LANDING_RINGS, PATROL_MIN,
     },
-    world::{Cheats, CommandBuffer, EntityIdGenerator, SimWorld, WorldMap, WORLD_HALF_EXTENT},
+    world::{
+        Cheats, CommandBuffer, EntityIdGenerator, MapRares, SimWorld, WorldMap, WORLD_HALF_EXTENT,
+    },
     TickConfig, TickScheduler,
 };
 
@@ -100,6 +102,9 @@ pub fn process_commands(
         mut traders,
         mut regions,
         ships,
+        mut campers,
+        map_rares,
+        roads,
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
@@ -123,6 +128,9 @@ pub fn process_commands(
         Local<Option<LandRegions>>,
         // Whether a ship is under way, and sent to unload.
         Query<(Has<MoveTarget>, Has<Unloading>)>,
+        Query<&mut Merchant>,
+        Res<MapRares>,
+        Res<Roads>,
     ),
 ) {
     // Advance tick
@@ -159,9 +167,12 @@ pub fn process_commands(
             | GameCommand::Work { entities, .. }
             | GameCommand::Garrison { entities, .. }
             | GameCommand::Board { entities, .. } => Some(entities.as_slice()),
-            GameCommand::Build { builders, .. } => Some(builders.as_slice()),
+            GameCommand::Build { builders, .. } | GameCommand::BuildWall { builders, .. } => {
+                Some(builders.as_slice())
+            }
             GameCommand::Fish { boats, .. } => Some(boats.as_slice()),
             GameCommand::Explore { scouts } => Some(scouts.as_slice()),
+            GameCommand::Exploit { merchants, .. } => Some(merchants.as_slice()),
             _ => None,
         };
         if let Some(ids) = fight_ends {
@@ -205,6 +216,18 @@ pub fn process_commands(
             for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
                 if let Ok(mut trader) = traders.get_mut(entity) {
                     trader.stop();
+                }
+            });
+        }
+        // And any order to a merchant but to camp packs its camp up.
+        let camp_ends = match &stamped.command {
+            GameCommand::Exploit { .. } => None,
+            _ => ordered,
+        };
+        if let Some(ids) = camp_ends {
+            for_each_unit(&sim_world, &mut units, ids, player, |entity, _, _| {
+                if let Ok(mut merchant) = campers.get_mut(entity) {
+                    merchant.stop();
                 }
             });
         }
@@ -439,6 +462,11 @@ pub fn process_commands(
                 let Some(def) = game_data.building_defs.for_type(building_type) else {
                     continue;
                 };
+                // Walls are laid a line at a time, and gates come by
+                // themselves (`GameCommand::BuildWall`).
+                if building_type.is_wall() {
+                    continue;
+                }
                 // Not before the research that unlocks it.
                 let researched = sim_world
                     .get_player(player)
@@ -465,7 +493,9 @@ pub fn process_commands(
                     });
                     let laid = laid_this_tick.iter().map(|o| match o.kind {
                         OccupantKind::Building(kind) => (kind, o.owner, false),
-                        OccupantKind::Resource(_) => (BuildingType::TownCenter, None, false),
+                        OccupantKind::Resource(_) | OccupantKind::Rare => {
+                            (BuildingType::TownCenter, None, false)
+                        }
                     });
                     if let Some(problem) =
                         shared::wonder_problem(building_type, player, standing.chain(laid))
@@ -477,26 +507,8 @@ pub fn process_commands(
                         continue;
                     }
                 }
-                let mut occupants: Vec<Occupant> = buildings
-                    .iter()
-                    .map(|(_, owner, b, pos, ..)| Occupant {
-                        x: pos.x,
-                        z: pos.z,
-                        size: b.footprint,
-                        kind: OccupantKind::Building(b.building_type),
-                        owner: Some(owner.player_id),
-                        claimed: false,
-                    })
-                    .chain(nodes.iter().map(|(sim, pos, node)| Occupant {
-                        x: pos.x,
-                        z: pos.z,
-                        size: node.resource_type.footprint(),
-                        kind: OccupantKind::Resource(node.resource_type),
-                        owner: None,
-                        claimed: claimed.contains(&sim.id),
-                    }))
-                    .collect();
-                occupants.extend(laid_this_tick.iter().copied());
+                let occupants =
+                    occupants_now(&buildings, &nodes, &map_rares, &claimed, &laid_this_tick);
                 if building_type == BuildingType::TownCenter {
                     // Founded and unfinished town centers count against the
                     // city limit.
@@ -559,6 +571,142 @@ pub fn process_commands(
                 for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
                     if let Some(mut task) = task {
                         assign_build(&mut task, site, pos, def.footprint, at);
+                    }
+                });
+            }
+
+            GameCommand::Exploit {
+                merchants: sent,
+                site,
+            } => {
+                let Some(rare) = map_rares.get(site).copied() else {
+                    continue;
+                };
+                // Not before the player's age shows them the rare.
+                let seen = sim_world
+                    .get_player(player)
+                    .is_some_and(|state| revealed(&game_data, &state.current_age.0, rare.rare));
+                if !seen {
+                    continue;
+                }
+                let mut taken = spots_taken(campers.iter())
+                    .remove(&site)
+                    .unwrap_or_default();
+                for_each_unit(&sim_world, &mut units, &sent, player, |entity, at, _| {
+                    let Ok(mut merchant) = campers.get_mut(entity) else {
+                        return; // only merchants camp
+                    };
+                    if merchant.site == Some(site) {
+                        return; // already there
+                    }
+                    merchant.stop();
+                    let Some(spot) = free_spot(rare.at(), &taken, at) else {
+                        return;
+                    };
+                    taken.push(spot);
+                    merchant.site = Some(site);
+                    merchant.spot = spot;
+                    let (x, z) = shared::spot(rare.at(), usize::from(spot));
+                    commands.entity(entity).insert(MoveTarget::new(x, z));
+                });
+            }
+
+            GameCommand::BuildWall { builders, from, to } => {
+                let (Some(wall), Some(gate)) = (
+                    game_data.building_defs.for_type(BuildingType::Wall),
+                    game_data.building_defs.for_type(BuildingType::Gate),
+                ) else {
+                    continue;
+                };
+                let researched = sim_world
+                    .get_player(player)
+                    .map_or(&[][..], |state| state.researched_techs.as_slice());
+                if wall.locked_for(researched).is_some() {
+                    continue;
+                }
+                if let Some(age) = &wall.required_age {
+                    let reached = sim_world.get_player(player).is_some_and(|state| {
+                        game_data.tech_tree.age_reached(&state.current_age.0, age)
+                    });
+                    if !reached {
+                        continue;
+                    }
+                }
+                // Each end moved onto the border, as the player's ghost
+                // showed it.
+                let snap = |[x, z]: [i32; 2]| {
+                    shared::walls::snap_to_border(&map.0, &territory.0, player, x as f32, z as f32)
+                };
+                let (Some(from), Some(to)) = (snap(from), snap(to)) else {
+                    continue;
+                };
+                let mut occupants =
+                    occupants_now(&buildings, &nodes, &map_rares, &claimed, &laid_this_tick);
+                let ground = shared::walls::TileGround::new(&occupants);
+                let Some(plan) = shared::walls::wall_plan(
+                    &map.0,
+                    &territory.0,
+                    player,
+                    from,
+                    to,
+                    &ground,
+                    |x, z| roads.network().is_road(x, z),
+                ) else {
+                    continue;
+                };
+                // Laid in order from `from` while the player can pay.
+                let mut laid: Vec<(EntityId, (f32, f32))> = Vec::new();
+                for piece in plan {
+                    let def = if piece.gate { gate } else { wall };
+                    let (gx, gz) = (
+                        shared::tile_grid_step(piece.tile.0),
+                        shared::tile_grid_step(piece.tile.1),
+                    );
+                    if check_site(&map.0, &territory.0, player, def, gx, gz, &occupants).is_err() {
+                        continue;
+                    }
+                    let paid = sim_world
+                        .get_player_mut(player)
+                        .is_some_and(|state| state.spend(&def.cost));
+                    if !paid {
+                        break;
+                    }
+                    let pos = shared::grid_position(gx, gz);
+                    let id = spawn_building(
+                        &mut commands,
+                        &mut sim_world,
+                        &mut id_gen,
+                        def,
+                        tick_config.tick_rate,
+                        player,
+                        pos,
+                        false,
+                    );
+                    let occupant = Occupant {
+                        x: pos.0,
+                        z: pos.1,
+                        size: def.footprint,
+                        kind: OccupantKind::Building(def.building_type),
+                        owner: Some(player),
+                        claimed: false,
+                    };
+                    laid_this_tick.push(occupant);
+                    occupants.push(occupant);
+                    laid.push((id, pos));
+                }
+                // Each builder starts on the piece nearest it, and goes on
+                // to the next as each is finished (`construction_system`).
+                for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
+                    let Some(mut task) = task else {
+                        return;
+                    };
+                    let nearest = laid.iter().min_by(|a, b| {
+                        let da = shared::distance(at.0, at.1, a.1 .0, a.1 .1);
+                        let db = shared::distance(at.0, at.1, b.1 .0, b.1 .1);
+                        da.total_cmp(&db).then(a.0.cmp(&b.0))
+                    });
+                    if let Some(&(site, pos)) = nearest {
+                        assign_build(&mut task, site, pos, wall.footprint, at);
                     }
                 });
             }
@@ -1211,6 +1359,49 @@ pub fn process_commands(
 
 /// Run `f` for each of `ids` that is a unit owned by `player`, with its
 /// entity, position and citizen task (if it is a citizen).
+/// Everything a new building may not overlap: every building, resource
+/// node and rare resource site, and the buildings laid earlier this tick
+/// (spawned through deferred commands, so the queries can't see them yet).
+/// Nodes a workplace already claimed are marked, so placement rules skip
+/// them.
+fn occupants_now(
+    buildings: &Buildings,
+    nodes: &Query<(&SimEntity, &SimPosition, &ResourceNode)>,
+    rares: &MapRares,
+    claimed: &std::collections::BTreeSet<EntityId>,
+    laid_this_tick: &[Occupant],
+) -> Vec<Occupant> {
+    let mut occupants: Vec<Occupant> = buildings
+        .iter()
+        .map(|(_, owner, b, pos, ..)| Occupant {
+            x: pos.x,
+            z: pos.z,
+            size: b.footprint,
+            kind: OccupantKind::Building(b.building_type),
+            owner: Some(owner.player_id),
+            claimed: false,
+        })
+        .chain(nodes.iter().map(|(sim, pos, node)| Occupant {
+            x: pos.x,
+            z: pos.z,
+            size: node.resource_type.footprint(),
+            kind: OccupantKind::Resource(node.resource_type),
+            owner: None,
+            claimed: claimed.contains(&sim.id),
+        }))
+        .chain(rares.all().iter().map(|site| Occupant {
+            x: site.position[0],
+            z: site.position[2],
+            size: shared::SITE_SIZE,
+            kind: OccupantKind::Rare,
+            owner: None,
+            claimed: false,
+        }))
+        .collect();
+    occupants.extend(laid_this_tick.iter().copied());
+    occupants
+}
+
 fn for_each_unit(
     sim_world: &SimWorld,
     units: &mut Units,

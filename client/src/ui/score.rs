@@ -94,6 +94,7 @@ mod tests {
             land_share: 0,
             trade_roads: vec![],
             ruler: None,
+            rares: Vec::new(),
         }
     }
 
@@ -118,6 +119,7 @@ mod tests {
             facing: None,
             vocation: None,
             standing: None,
+            merchant: None,
         }
     }
 

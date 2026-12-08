@@ -371,8 +371,9 @@ enum Group {
     /// look it is.
     Culture(Culture),
     /// An era's look that every culture draws (no culture has one of its
-    /// own in that era: `town_center_industrial`), with a match that has a
-    /// player in that era.
+    /// own in that era: `town_center_industrial`, or something with one
+    /// look for every culture, as a wall's pieces and a merchant's camp:
+    /// `wall_post_industrial`), with a match that has a player in that era.
     Shared,
     /// With a match whose map has this climate.
     Biome(Biome),
@@ -568,6 +569,12 @@ fn group_of(
         } else {
             Group::Culture(culture)
         };
+    }
+    // An era's look of something every culture draws alike (a wall's
+    // pieces, a merchant's camp) loads with its era too; only the plain
+    // look loads at startup.
+    if era_of_name(name, eras).is_some() {
+        return Group::Shared;
     }
     match biome_of(name, &has, eras) {
         Some(biome) => Group::Biome(biome),
@@ -1221,8 +1228,11 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Trebuchet) => "trebuchet",
             EntityType::Unit(UnitType::Caravan) => "caravan",
             EntityType::Unit(UnitType::Transport) => "transport",
+            EntityType::Unit(UnitType::Merchant) => "merchant",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
+            EntityType::Building(BuildingType::Wall) => "wall",
+            EntityType::Building(BuildingType::Gate) => "gate",
             EntityType::Building(building) => building_art(building),
             EntityType::ResourceNode(ResourceType::Wood) => "tree",
             EntityType::ResourceNode(ResourceType::Stone) => "mountain",
@@ -1239,6 +1249,12 @@ impl ArtAssets {
         .iter()
         .find_map(|name| self.portraits.get(name))
         .cloned()
+    }
+
+    /// A portrait by its name in the manifest (a rare's, `rare_horses`), if
+    /// it is loaded: its base layer only.
+    pub fn named_portrait(&self, name: &str) -> Option<Handle<Image>> {
+        self.portraits.get(name).map(|layers| layers.base.clone())
     }
 
     /// A leader's portrait (`leader_<id>` in the manifest), if one exists.
@@ -1306,6 +1322,7 @@ fn unit_art(unit: UnitType) -> Option<&'static str> {
         UnitType::Trebuchet => "trebuchet",
         UnitType::Caravan => "caravan",
         UnitType::Transport => "transport",
+        UnitType::Merchant => "merchant",
     })
 }
 
@@ -1349,6 +1366,31 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Market => "market",
         BuildingType::Temple => "temple",
         BuildingType::Refinery => "refinery",
+        // Walls: one look for every culture (and one for each era with its
+        // own: `wall_post_industrial`). A piece is a post, and
+        // `render::walls` draws the stretch between two pieces; a gate is
+        // turned across its wall ([`gate_art`]).
+        BuildingType::Wall => "wall_post",
+        BuildingType::Gate => "gate_x",
+    }
+}
+
+/// Sprite name for a gate in a wall that runs along x (`true`) or z.
+pub fn gate_art(along_x: bool) -> &'static str {
+    if along_x {
+        "gate_x"
+    } else {
+        "gate_z"
+    }
+}
+
+/// Sprite name for the stretch of wall between two pieces side by side
+/// along x (`true`) or z.
+pub fn wall_span_art(along_x: bool) -> &'static str {
+    if along_x {
+        "wall_span_x"
+    } else {
+        "wall_span_z"
     }
 }
 
@@ -2078,11 +2120,27 @@ mod tests {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         validate(&manifest).expect("art.roe is usable");
         // Every building type has a sprite and a portrait; a dockyard has a
-        // sprite for each way it can face the water.
+        // sprite for each way it can face the water, a gate one for each way
+        // its wall runs, and a wall's pieces a stretch for each way between
+        // them.
         let portrait_of = |building: BuildingType| match building {
             BuildingType::Dockyard => "dockyard",
+            BuildingType::Wall => "wall",
+            BuildingType::Gate => "gate",
             _ => building_art(building),
         };
+        for along_x in [true, false] {
+            for name in [gate_art(along_x), wall_span_art(along_x)] {
+                assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
+            }
+        }
+        // A merchant camped at a rare, and every rare's site and portrait.
+        assert!(manifest.sprites.contains_key("merchant_camp"));
+        assert!(manifest.sprites.contains_key(shared::HIDDEN_ART));
+        for rare in shared::Rare::ALL {
+            assert!(manifest.sprites.contains_key(rare.art()), "{rare:?}");
+            assert!(manifest.portraits.contains_key(rare.art()), "{rare:?}");
+        }
         for building in BuildingType::ALL {
             let name = building_art(building);
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
@@ -2181,12 +2239,14 @@ mod tests {
             }
         }
         // Every culture has its own buildings, citizens and portraits; a
-        // wonder has one look for all of them.
+        // wonder, and a wall, has one look for all of them.
         let data = sim::GameData::embedded();
-        let wonder = |building| {
-            data.building_defs
-                .for_type(building)
-                .is_some_and(|def| def.is_wonder())
+        let wonder = |building: BuildingType| {
+            building.is_wall()
+                || data
+                    .building_defs
+                    .for_type(building)
+                    .is_some_and(|def| def.is_wonder())
         };
         for culture in Culture::ALL {
             for building in BuildingType::ALL.into_iter().filter(|&b| !wonder(b)) {
@@ -2306,11 +2366,11 @@ mod tests {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         let has = |name: &str| manifest.sprites.contains_key(name);
         // Every building, and every stage of a farm, belongs to its culture,
-        // but a wonder looks the same to every culture.
+        // but a wonder, and a wall, looks the same to every culture.
         let data = sim::GameData::embedded();
         for building in BuildingType::ALL {
             let def = data.building_defs.for_type(building).expect("defined");
-            if def.is_wonder() {
+            if def.is_wonder() || building.is_wall() {
                 let name = building_art(building);
                 assert!(has(name), "{name} missing from the manifest");
                 assert_eq!(culture_of(name, has, &era_keys()), None, "{name}");
@@ -2318,10 +2378,11 @@ mod tests {
         }
         for culture in Culture::ALL {
             let cultured_buildings = BuildingType::ALL.into_iter().filter(|&b| {
-                !data
-                    .building_defs
-                    .for_type(b)
-                    .is_some_and(|def| def.is_wonder())
+                !b.is_wall()
+                    && !data
+                        .building_defs
+                        .for_type(b)
+                        .is_some_and(|def| def.is_wonder())
             });
             for building in cultured_buildings {
                 let name = cultured(building_art(building), culture);
@@ -2378,6 +2439,55 @@ mod tests {
         }
         for name in &wonders {
             assert!(catalog.wonders.contains_key(*name), "{name}");
+        }
+    }
+
+    #[test]
+    fn walls_and_camps_take_their_owners_era() {
+        // A wall's pieces and a merchant's camp look the same in every
+        // culture, but each later era has a look of its own: it loads with
+        // its era, never at startup, and every culture draws it.
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let names: HashSet<String> = manifest.sprites.keys().cloned().collect();
+        let keys = era_keys();
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        let pieces = [
+            gate_art(true),
+            gate_art(false),
+            wall_span_art(true),
+            wall_span_art(false),
+            building_art(BuildingType::Wall),
+            "merchant_camp",
+        ];
+        for piece in pieces {
+            assert_eq!(catalog.groups.get(piece), Some(&Group::Always), "{piece}");
+        }
+        for key in ["industrial", "modern"] {
+            let era = keys
+                .iter()
+                .position(|k| k.as_deref() == Some(key))
+                .map(|index| index as u8 + 1)
+                .expect("an era with this key");
+            let pairs: Vec<(Culture, u8)> = Culture::ALL.map(|culture| (culture, era)).to_vec();
+            let wanted = wanted_looks(
+                &catalog.bases,
+                &pairs,
+                &keys,
+                &catalog.own_era_looks,
+                |name| catalog.looks.contains_key(name),
+            );
+            for piece in pieces {
+                let look = format!("{piece}_{key}");
+                assert!(names.contains(&look), "{look} missing from the manifest");
+                assert_eq!(catalog.groups.get(&look), Some(&Group::Shared), "{look}");
+                assert_eq!(wanted.get(&look).map(Vec::len), Some(Culture::ALL.len()));
+                for culture in Culture::ALL {
+                    let best = looks(piece, culture, Some(key), &catalog.own_era_looks)
+                        .into_iter()
+                        .find(|name| names.contains(name));
+                    assert_eq!(best, Some(look.clone()), "{piece} in {culture:?}");
+                }
+            }
         }
     }
 
@@ -2684,7 +2794,7 @@ mod tests {
                     .building_defs
                     .for_type(building)
                     .cloned();
-                if def.is_some_and(|def| def.is_wonder()) {
+                if building.is_wall() || def.is_some_and(|def| def.is_wonder()) {
                     continue;
                 }
                 let base = building_art(building);

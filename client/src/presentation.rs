@@ -143,6 +143,34 @@ struct VisualLink {
     /// What it was drawn as: a unit that becomes another (a scholar let out
     /// of its university is a citizen) is drawn again.
     kind: EntityType,
+    /// A merchant drawn as its camp: drawn again when it packs up or sets
+    /// up.
+    camped: bool,
+}
+
+/// Whether `entity` is a merchant camped at a rare site, drawn as its camp.
+fn camped(entity: &EntitySnapshot) -> bool {
+    entity.merchant.is_some_and(|camp| camp.deployed)
+}
+
+/// A camped merchant's sprite, in its owner's culture and era where the art
+/// has one ([`ArtAssets::cultured_sprite`]).
+const CAMP_ART: &str = "merchant_camp";
+
+/// The still sprite `entity` is drawn with in `era`, to tell whether a new
+/// era changes how it looks: a building's (a gate's either way, as both
+/// turns have the same looks), or a camped merchant's camp.
+fn still_look<'a>(
+    art: &'a ArtAssets,
+    entity: &EntitySnapshot,
+    culture: Culture,
+    era: u8,
+) -> Option<&'a crate::render::ArtSprite> {
+    if camped(entity) {
+        return art.cultured_sprite(CAMP_ART, culture, era);
+    }
+    let biome = shared::Biome::Temperate;
+    art.for_entity(entity.entity_type, entity.id, culture, biome, era)
 }
 
 /// The era a unit or building of `entity`'s owner is drawn in: a unit by
@@ -212,6 +240,17 @@ pub struct NodeVisuals {
 }
 
 impl VisualMap {
+    /// The sprite an entity is drawn with, if it is drawn.
+    pub fn root(&self, id: EntityId) -> Option<Entity> {
+        self.entities.get(&id).map(|link| link.root)
+    }
+
+    /// Whether `root` is the sprite of something drawn now (not one gone,
+    /// fading, or drawn again since).
+    pub fn has_root(&self, root: Entity) -> bool {
+        self.entities.values().any(|link| link.root == root)
+    }
+
     /// How far above an entity's ground point its health bar floats, in
     /// world px, if it is on screen and has one.
     pub fn bar_height(&self, id: EntityId) -> Option<f32> {
@@ -228,26 +267,50 @@ impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VisualMap>()
             .init_resource::<NodeVisuals>()
+            .init_resource::<crate::rare_sites::RareVisuals>()
             .init_resource::<FarmStages>()
             .add_systems(
                 OnEnter(GameState::InGame),
                 spawn_terrain.after(crate::session::begin_match),
             )
-            .add_systems(OnEnter(GameState::MainMenu), (teardown_match, teardown_fog))
-            .add_systems(OnEnter(GameState::PlayMenu), (teardown_match, teardown_fog))
+            .add_systems(
+                OnEnter(GameState::MainMenu),
+                (
+                    teardown_match,
+                    teardown_fog,
+                    crate::rare_sites::teardown_rare_sites,
+                ),
+            )
+            .add_systems(
+                OnEnter(GameState::PlayMenu),
+                (
+                    teardown_match,
+                    teardown_fog,
+                    crate::rare_sites::teardown_rare_sites,
+                ),
+            )
             .add_systems(
                 OnEnter(GameState::Multiplayer),
-                (teardown_match, teardown_fog),
+                (
+                    teardown_match,
+                    teardown_fog,
+                    crate::rare_sites::teardown_rare_sites,
+                ),
             )
             .add_systems(
                 OnEnter(GameState::GameSetup),
-                (teardown_match, teardown_fog),
+                (
+                    teardown_match,
+                    teardown_fog,
+                    crate::rare_sites::teardown_rare_sites,
+                ),
             )
             .add_systems(
                 Update,
                 (
                     sync_presentation,
                     sync_nodes,
+                    crate::rare_sites::sync_rare_sites,
                     show_wonder_tops,
                     crate::crops::grow_crops,
                     sync_team_layers,
@@ -467,7 +530,7 @@ pub fn sync_presentation(
         let era = era_of(session.info.as_ref(), entity);
         let new_look = |link: &VisualLink| {
             link.era != era
-                && !matches!(entity.entity_type, EntityType::Unit(_))
+                && (camped(entity) || !matches!(entity.entity_type, EntityType::Unit(_)))
                 && art.as_deref().is_some_and(|art| {
                     let culture = cultures.of(entity.owner);
                     // Not before the era's looks are loaded for its owner's
@@ -479,10 +542,8 @@ pub fn sync_presentation(
                     if link.era == 0 {
                         return true;
                     }
-                    let biome = shared::Biome::Temperate;
-                    let then =
-                        art.for_entity(entity.entity_type, entity.id, culture, biome, link.era);
-                    let now = art.for_entity(entity.entity_type, entity.id, culture, biome, era);
+                    let then = still_look(art, entity, culture, link.era);
+                    let now = still_look(art, entity, culture, era);
                     !matches!((then, now), (Some(a), Some(b)) if std::ptr::eq(a, b))
                         && (then.is_some() || now.is_some())
                 })
@@ -490,6 +551,7 @@ pub fn sync_presentation(
         let redraw = |link: &VisualLink| {
             link.owner != entity.owner
                 || link.kind != entity.entity_type
+                || link.camped != camped(entity)
                 || (link.stand_in
                     && art.as_deref().is_some_and(|art| {
                         art.loaded_cultures().contains(&cultures.of(entity.owner))
@@ -527,10 +589,22 @@ pub fn sync_presentation(
                 .map_or(shared::Biome::Temperate, |info| {
                     info.map().biome_at(current_grid.x, current_grid.y)
                 });
-            // A dockyard turns its jetty toward the water.
+            // A dockyard turns its jetty toward the water, and a gate
+            // across its wall (`PlusX` for a wall along x, `PlusZ` along z).
             let waterside = match (entity.entity_type, session.info.as_ref(), tiles) {
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
                     shared::coast_side(info.map(), tiles, current_grid.x, current_grid.y)
+                }
+                (EntityType::Building(BuildingType::Gate), ..) => {
+                    let tile = crate::render::walls::tile_of(entity);
+                    let walled = crate::render::walls::walled(current, entity.owner);
+                    Some(
+                        if shared::walls::runs_along_x(tile, |x, z| walled.contains(&(x, z))) {
+                            shared::Side::PlusX
+                        } else {
+                            shared::Side::PlusZ
+                        },
+                    )
                 }
                 _ => None,
             };
@@ -1104,8 +1178,11 @@ fn spawn_visual(
     let mut silhouette = None;
     let position = screen.extend(object_depth(entity.entity_type, grid));
 
+    let camped = camped(entity);
     let unit_art = match entity.entity_type {
-        EntityType::Unit(unit) => art.and_then(|art| Some((unit, art.unit(unit, culture, era)?))),
+        EntityType::Unit(unit) if !camped => {
+            art.and_then(|art| Some((unit, art.unit(unit, culture, era)?)))
+        }
         _ => None,
     };
     let farm = entity.entity_type == EntityType::Building(BuildingType::Farm);
@@ -1113,6 +1190,12 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
             art.dockyard(side, culture, era)
         }
+        (EntityType::Building(BuildingType::Gate), Some(side)) => art.cultured_sprite(
+            crate::render::gate_art(side == shared::Side::PlusX),
+            culture,
+            era,
+        ),
+        _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
         _ if farm => art
             .cultured_sprite(FarmStage::Tilled.art(), culture, era)
@@ -1328,7 +1411,10 @@ fn spawn_visual(
         )
     });
 
+    // A piece of wall goes up without scaffolding: it is too small for it.
+    let wall = matches!(entity.entity_type, EntityType::Building(b) if b.is_wall());
     let scaffold = footprint_tiles
+        .filter(|_| !wall)
         .and_then(|tiles| art.and_then(|art| art.scaffold(tiles)))
         .map(|sprite| {
             commands
@@ -1359,6 +1445,7 @@ fn spawn_visual(
         silhouette,
         owner: entity.owner,
         kind: entity.entity_type,
+        camped,
         // Drawn before its era's looks were loaded: an era of none, so it is
         // drawn again once they are, if they look any different.
         era: if art.is_some_and(|art| art.has_look(culture, era)) {
@@ -1541,7 +1628,7 @@ fn object_depth(kind: EntityType, grid: Vec2) -> f32 {
     }
 }
 
-fn depth(grid: Vec2) -> f32 {
+pub(crate) fn depth(grid: Vec2) -> f32 {
     layers::OBJECTS - (grid.x + grid.y) * layers::DEPTH_PER_TILE
 }
 

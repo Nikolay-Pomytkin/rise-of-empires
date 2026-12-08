@@ -27,9 +27,12 @@ import fields  # noqa: E402
 import flora  # noqa: E402
 import kit  # noqa: E402
 import leaders  # noqa: E402
+import merchant  # noqa: E402
 import models  # noqa: E402
+import rares  # noqa: E402
 import terra  # noqa: E402
 import transport  # noqa: E402
+import walls  # noqa: E402
 import wonders  # noqa: E402
 import wonders_enlightenment  # noqa: E402
 import wonders_gunpowder  # noqa: E402
@@ -98,6 +101,9 @@ STATIC = {
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
     "scaffold_6": (lambda: models.scaffold(6), (-3.25, -3.25, 0), (3.1, 3.1, 3.75), False),
+    # A merchant camped beside a rare site (merchant.py): a stall about a
+    # tile across, one look for every culture and era.
+    "merchant_camp": (merchant.camp, (-0.75, -0.75, 0), (0.75, 0.75, 1.0), True),
 }
 
 # Wonders (wonders.py): 6 x 6 tiles, one look for every culture, so they sit
@@ -114,6 +120,19 @@ WONDERS = {
 WONDERS.update({_name: (_builder, _top) for _name, (_builder, _top, _) in LATER_WONDERS.items()})
 for _name, (_builder, _top) in WONDERS.items():
     STATIC[_name] = (_builder, (-3.1, -3.1, 0), (3.1, 3.1, _top), True)
+
+# Rare resource sites (rares.py): 2 x 2 tile patches nobody owns, so no
+# team colour, like the oil seep. name -> (builder, height, portrait).
+for _name, (_builder, _top, _) in rares.RARES.items():
+    STATIC[_name] = (_builder, (-1.1, -1.1, 0), (1.1, 1.1, _top), False)
+
+# Walls and gates (walls.py), one look for every culture and era. The game
+# composes a wall from these pieces: `wall_post` and `gate_x`/`gate_z` are
+# anchored at a wall tile's centre, `wall_span_x`/`wall_span_z` at the
+# midpoint between two neighbouring tiles' centres. Only the post's pennant
+# and the gate's banner take team colour.
+for _name, (_builder, (_lo, _hi)) in walls.SPRITES.items():
+    STATIC[_name] = (_builder, _lo, _hi, not _name.startswith("wall_span"))
 
 # Cultures. European art uses the plain names above; the others add a suffix:
 # town_center_mediterranean, citizen_asian, ...
@@ -237,6 +256,9 @@ TREBUCHET_BOUNDS = ((-1.7, -1.7, 0.0), (1.7, 1.7, 2.7))
 # so no `attack`; across water the trader rows a boat (`row`).
 CARAVAN_ANIMS = {"idle": 6, "walk": 8, "row": 8}
 CARAVAN_BOUNDS = ((-1.25, -1.25, 0.0), (1.25, 1.25, 1.5))
+# The merchant (merchant.py) walks with his pack and staff, and rows the
+# citizen's boat with his pack aboard (`row`); he never fights.
+MERCHANT_ANIMS = {"idle": 6, "walk": 8, "row": 8}
 
 # Other animated units: name -> (rig factory, animations {name: frames},
 # world bounds (lo, hi), scale). Each gets the citizen's sheet layout.
@@ -262,6 +284,7 @@ UNITS = {
     "catapult": (siege.Catapult, SIEGE_ANIMS, CATAPULT_BOUNDS, CITIZEN_SCALE),
     "trebuchet": (siege.Trebuchet, SIEGE_ANIMS, TREBUCHET_BOUNDS, CITIZEN_SCALE),
     "caravan": (caravan.Caravan, CARAVAN_ANIMS, CARAVAN_BOUNDS, CITIZEN_SCALE),
+    "merchant": (merchant.Merchant, MERCHANT_ANIMS, merchant.BOUNDS, CITIZEN_SCALE),
 }
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
@@ -376,6 +399,8 @@ PORTRAITS = {
     "catapult": (lambda: _engine(siege.Catapult), (0.0, 0, 0.6), 2.5, 14, True),
     "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
     "caravan": (lambda: _engine(caravan.Caravan, 265), (0.0, 0, 0.7), 2.5, 12, True),
+    # Low enough to see his face under the brim, wide enough for the pack.
+    "merchant": (lambda: _soldier_bust(merchant.Merchant), (0, 0, 1.16), 0.95, 3, True),
 }
 # Wonders, framed a little wider than a town center (look-at height, size).
 for _name, (_z, _size) in {
@@ -389,6 +414,14 @@ for _name, (_z, _size) in {
     **{_name: _framing for _name, (_, _, _framing) in LATER_WONDERS.items()},
 }.items():
     PORTRAITS[_name] = (WONDERS[_name][0], (0, 0, _z), _size, 22, True)
+# Rare sites, framed close: the game shows them as small icons in lists and
+# tooltips. `rare_hidden` has none.
+for _name, (_builder, _, _framing) in rares.RARES.items():
+    if _framing is not None:
+        PORTRAITS[_name] = (_builder, *_framing, False)
+# Walls: a short straight run of wall, and the gatehouse with wall either side.
+for _name, (_builder, _target, _size, _elevation) in walls.PORTRAITS.items():
+    PORTRAITS[_name] = (_builder, _target, _size, _elevation, True)
 # Portraits on water instead of grass.
 WATER_PORTRAITS = {"fish", "fishing_boat", "warship", "transport"}
 # Culture variants of the building and citizen portraits.
@@ -435,6 +468,12 @@ NO_SHADOW = {"fish", "fishing_boat", "warship", "transport"}
 # look every culture shares in that era, one with a culture's suffix
 # (`town_center_asian`) that culture's own. Optional tables:
 # - `TOPS`: {look: height} where it stands taller than the plain one;
+# - `LOOKS`: {plain sprite: builder} for static sprites outside the
+#   buildings above (the walls' pieces, the merchant's camp), framed like the
+#   plain one (`wall_post` -> `wall_post_industrial`), or by `LOOK_BOUNDS`
+#   {plain sprite: (lo, hi)} where it needs more room;
+# - `PORTRAIT_LOOKS`: {plain portrait: builder} for their portraits (`wall`,
+#   `gate`), framed like the plain one unless `PORTRAIT_FRAMING` says;
 # - `PORTRAIT_FRAMING`: {look or unit sheet: (look-at target, framed size)};
 # - `UNITS`: {unit sheet: rig class} (`infantry`: the line's look in the era);
 # - `UNIT_BOUNDS`, `UNIT_ANIMS`: {unit sheet: ...} where they differ;
@@ -444,19 +483,23 @@ import industrial  # noqa: E402
 import industrial_citizen  # noqa: E402
 import industrial_civic  # noqa: E402
 import industrial_engines  # noqa: E402
+import industrial_merchant  # noqa: E402
 import industrial_military  # noqa: E402
 import industrial_mounted  # noqa: E402
 import industrial_trade  # noqa: E402
 import industrial_units  # noqa: E402
+import industrial_walls  # noqa: E402
 import industrial_works  # noqa: E402
 import modern  # noqa: E402
 import modern_citizen  # noqa: E402
 import modern_civic  # noqa: E402
+import modern_merchant  # noqa: E402
 import modern_military  # noqa: E402
 import modern_navy  # noqa: E402
 import modern_trade  # noqa: E402
 import modern_units  # noqa: E402
 import modern_vehicles  # noqa: E402
+import modern_walls  # noqa: E402
 import modern_works  # noqa: E402
 
 ERA_MODULES = {
@@ -469,6 +512,8 @@ ERA_MODULES = {
         industrial_mounted,
         industrial_engines,
         industrial_trade,
+        industrial_merchant,
+        industrial_walls,
         industrial_citizen,
     ),
     "modern": (
@@ -480,6 +525,8 @@ ERA_MODULES = {
         modern_vehicles,
         modern_navy,
         modern_trade,
+        modern_merchant,
+        modern_walls,
         modern_citizen,
     ),
 }
@@ -509,6 +556,7 @@ UNIT_PORTRAITS = {
     "catapult": ("engine", 160),
     "trebuchet": ("engine", 160),
     "caravan": ("engine", 265),
+    "merchant": ("bust",),
     "warship": ("boat", "sail", 0.25, 150),
     "transport": ("boat", "sail", 0.25, 150),
     "fishing_boat": ("boat", "idle", 0.0, 155),
@@ -577,6 +625,15 @@ for _era, _modules in ERA_MODULES.items():
             models.portrait_water(1.5)
 
         PORTRAITS[f"dockyard{_suffix}_{_era}"] = (_dock_scene, *PORTRAITS[f"dockyard{_suffix}"][1:])
+    _look_bounds = _era_table(_modules, "LOOK_BOUNDS")
+    for _name, _builder in _era_table(_modules, "LOOKS").items():
+        _, _lo, _hi, _team = STATIC[_name]
+        _lo, _hi = _look_bounds.get(_name, (_lo, (_hi[0], _hi[1], _tops.get(_name, _hi[2]))))
+        STATIC[f"{_name}_{_era}"] = (_builder, _lo, _hi, _team)
+    for _name, _builder in _era_table(_modules, "PORTRAIT_LOOKS").items():
+        _, _target, _size, _elevation, _team = PORTRAITS[_name]
+        _target, _size = _framing.get(_name, (_target, _size))
+        PORTRAITS[f"{_name}_{_era}"] = (_builder, _target, _size, _elevation, _team)
     _bounds = _era_table(_modules, "UNIT_BOUNDS")
     _anims = _era_table(_modules, "UNIT_ANIMS")
     for _base, _rig in _era_table(_modules, "UNITS").items():
