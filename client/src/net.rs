@@ -296,6 +296,8 @@ impl MatchParams<'_> {
             .iter()
             .find(|seat| seat.player == you)
             .map(|seat| &seat.choice);
+        // Not the tutorial, whatever was played last.
+        self.setup.tutorial = false;
         self.setup.player_setup = choice.and_then(|choice| {
             Some(PlayerSetup::new(
                 choice.empire.clone()?,

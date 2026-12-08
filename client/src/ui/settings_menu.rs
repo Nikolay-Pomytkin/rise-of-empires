@@ -118,6 +118,9 @@ pub fn ui_settings_menu(
                         row(ui, "Tips at match start", |ui| {
                             on_off(ui, &mut edited.show_tips)
                         });
+                        row(ui, "Hints during a match", |ui| {
+                            on_off(ui, &mut edited.show_hints)
+                        });
                         row(ui, "Debug readout (F3)", |ui| {
                             on_off(ui, &mut edited.show_debug)
                         });

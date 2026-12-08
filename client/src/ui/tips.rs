@@ -184,12 +184,16 @@ pub struct Tips {
     at: usize,
     /// Whether this match has had its chance to show them.
     offered: bool,
+    /// One of the tutorial's plaques is up (`ui::tutorial`), which holds a
+    /// match the same way.
+    pub tutorial_holds: bool,
 }
 
 impl Tips {
-    /// Whether a match the client runs waits for the plaque to close.
+    /// Whether a match the client runs waits for the plaque to close, or
+    /// for one of the tutorial's.
     pub fn holds(&self) -> bool {
-        self.open
+        self.open || self.tutorial_holds
     }
 
     /// Show the tips, from the one after the last seen, if the player
@@ -221,10 +225,20 @@ impl Tips {
     }
 }
 
-/// Bring the tips up once a match has begun, once per match.
-pub fn offer_tips(session: NonSend<SimSession>, settings: Res<Settings>, mut tips: ResMut<Tips>) {
+/// Bring the tips up once a match has begun, once per match; never in the
+/// tutorial, which explains things its own way.
+pub fn offer_tips(
+    session: NonSend<SimSession>,
+    settings: Res<Settings>,
+    setup: Res<crate::game_state::GameSetupData>,
+    mut tips: ResMut<Tips>,
+) {
     if session.started && !tips.offered {
-        tips.offer(&settings);
+        if setup.tutorial && !session.remote {
+            tips.offered = true;
+        } else {
+            tips.offer(&settings);
+        }
     }
 }
 
@@ -232,6 +246,7 @@ pub fn offer_tips(session: NonSend<SimSession>, settings: Res<Settings>, mut tip
 pub fn reset_tips(mut tips: ResMut<Tips>) {
     tips.open = false;
     tips.offered = false;
+    tips.tutorial_holds = false;
 }
 
 const WIDTH: f32 = 340.0;

@@ -355,6 +355,8 @@ struct Tile {
     caption: Option<String>,
     /// A picture at the top of the tooltip: a unit upgrade's new unit.
     picture: Option<theme::Portrait>,
+    /// The tile the tutorial's step needs: outlined in a pulsing gold.
+    glow: bool,
 }
 
 impl Tile {
@@ -431,7 +433,13 @@ pub fn ui_command_card(
     build_icons: Res<super::BuildIcons>,
     unit_pictures: Res<super::UnitIcons>,
     tips: Res<super::Tips>,
+    tutorial: Res<super::tutorial::Tutorial>,
 ) {
+    // The building the tutorial's step wants laid, and its page.
+    let focus = tutorial.focus();
+    let wanted = focus.and_then(|focus| focus.building());
+    let wanted_category =
+        wanted.and_then(|building| Some(session.info.as_ref()?.building_def(building)?.category));
     // Every unit tier's painted icon, the same for everyone: on the
     // training tiles and the upgrades' tooltips.
     let tier_pictures: HashMap<(UnitType, u8), theme::Portrait> = unit_pictures
@@ -528,6 +536,7 @@ pub fn ui_command_card(
                                 enabled: true,
                                 icon: icons.get(&category_art(category)).copied(),
                                 caption: Some(category.name().to_owned()),
+                                glow: wanted_category == Some(category),
                                 ..Default::default()
                             };
                             (category, tile)
@@ -551,6 +560,7 @@ pub fn ui_command_card(
                             }
                             let mut tile = build_tile(def, &player, &placement);
                             tile.icon = icons.get(&building).copied();
+                            tile.glow = wanted == Some(building);
                             let blocker = info
                                 .locked_because(building, &player.researched_techs)
                                 .or_else(|| {
@@ -577,6 +587,13 @@ pub fn ui_command_card(
                     // shown a page at a time.
                     let page = page_of(tiles.len(), tiles_that_fit(ui, width), placement.page);
                     placement.page = page.index;
+                    // The building wanted is on another page, or another
+                    // menu: the way there glows instead.
+                    let elsewhere = wanted.is_some()
+                        && !tiles[page.shown.clone()]
+                            .iter()
+                            .any(|(building, _)| Some(*building) == wanted);
+                    let on_this_menu = wanted_category == Some(category);
                     let mut tiles: Vec<(MenuTile, Tile)> = tiles
                         .drain(page.shown.clone())
                         .map(|(building, tile)| (MenuTile::Building(building), tile))
@@ -594,6 +611,7 @@ pub fn ui_command_card(
                                     page.count
                                 ),
                                 enabled: true,
+                                glow: elsewhere && on_this_menu,
                                 ..Default::default()
                             },
                         ));
@@ -605,6 +623,7 @@ pub fn ui_command_card(
                             subtitle: "Esc".to_owned(),
                             tooltip: "Back to the building types".to_owned(),
                             enabled: true,
+                            glow: elsewhere && !on_this_menu,
                             ..Default::default()
                         },
                     ));
@@ -721,6 +740,7 @@ pub fn ui_command_card(
                                         badge: Some(here),
                                         hotkey: train_hotkey(unit).map(|(_, label)| label),
                                         icon: unit_icons.get(&unit).copied(),
+                                        glow: focus.is_some_and(|focus| focus.trains(unit)),
                                         ..Default::default()
                                     },
                                 ))
@@ -2546,6 +2566,19 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
         Stroke::new(width, stroke),
         egui::StrokeKind::Inside,
     );
+    if tile.glow {
+        // The tutorial's tile: a bright edge breathing in and out.
+        let time = ui.ctx().input(|input| input.time) as f32;
+        let pulse = 0.5 + 0.5 * (time * 4.0).sin();
+        let colour = theme::with_alpha(palette::GOLD_BRIGHT, (140.0 + 115.0 * pulse) as u8);
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            0.0,
+            Stroke::new(2.0 + 1.5 * pulse, colour),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().request_repaint();
+    }
 }
 
 fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {

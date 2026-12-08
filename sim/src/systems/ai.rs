@@ -161,6 +161,15 @@ impl AiProfile {
                 fortifies: true,
                 ..plain
             },
+            // The tutorial's rival: a small town and a guard of two, which
+            // defend it, in the first age for good. Never sets out.
+            AiDifficulty::Peaceful => Self {
+                think_interval: 100,
+                citizens: 4,
+                soldiers: 2,
+                first_attack: u64::MAX,
+                ..plain
+            },
         }
     }
 
@@ -213,7 +222,9 @@ impl AiProfile {
         // second.
         self.breather = 40 + dice.below(201);
         // Its first attack up to two minutes later than its level's.
-        self.first_attack += dice.below(2 * 60 * 20 + 1);
+        self.first_attack = self
+            .first_attack
+            .saturating_add(dice.below(2 * 60 * 20 + 1));
         self
     }
 }
@@ -3908,6 +3919,18 @@ mod tests {
         assert!(easy.soldiers < medium.soldiers && medium.soldiers < hard.soldiers);
         assert!(hard.expands && !easy.expands);
         assert!(hard.improves && medium.improves && !easy.improves);
+    }
+
+    #[test]
+    fn a_peaceful_opponent_never_sets_out_whatever_its_temperament() {
+        assert!(!AiDifficulty::ALL.contains(&AiDifficulty::Peaceful));
+        for seed in 0..50 {
+            let profile = AiProfile::for_opponent(AiDifficulty::Peaceful, seed, PlayerId(2));
+            assert_eq!(profile.first_attack, u64::MAX, "seed {seed}");
+            assert_eq!(profile.last_age, 1);
+            assert!(!profile.expands && profile.wonders == 0 && !profile.fortifies);
+            assert!(profile.soldiers >= 1);
+        }
     }
 
     #[test]

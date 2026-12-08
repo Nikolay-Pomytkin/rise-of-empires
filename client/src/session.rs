@@ -875,7 +875,7 @@ pub fn begin_match(
     crate::render::set_player_colors(crate::render::match_colors(setup.color));
     // Every match has a seed of its own, rolled during setup: the one the
     // settings screen showed the map for.
-    let seed = setup.seed;
+    let seed = setup.match_seed();
     session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
 
     let opponents = computer_players(&skirmish);
