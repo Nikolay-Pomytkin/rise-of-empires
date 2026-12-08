@@ -388,6 +388,11 @@ const DEAREST_BUY: u32 = 150;
 
 /// Citizens a profile that advances trains beyond its own target, once it
 /// starts to (see [`AiProfile::last_age`]).
+/// The share of its army ([`AiProfile::soldiers`]), one in this many, it
+/// trains before putting the next age first in the first era
+/// ([`Turn::climbs_early`]).
+const EARLY_GUARD: u32 = 3;
+
 const ADVANCING_CITIZENS: u32 = 6;
 /// And this many more for every age past the first: each age's prices
 /// are bigger.
@@ -1848,6 +1853,17 @@ impl<'a> Turn<'a> {
             return self.construct(BuildingType::Barracks);
         }
         let soldiers = self.profile.soldiers;
+        // Out of the first age early: with a guard up, the next age's
+        // library, research and advance come before improvements, the rest
+        // of the army and new cities, so an opponent that goes up the ages
+        // is in the second before its army is at full strength.
+        if self.climbs_early() && self.army_size() * EARLY_GUARD >= soldiers {
+            match self.climb_or_save() {
+                Progress::Ordered => return true,
+                Progress::Saving => return false,
+                Progress::Underway | Progress::OutOfReach => {}
+            }
+        }
         let before_the_army = if self.profile.improves_first {
             Improve::Everything
         } else {
@@ -1961,6 +1977,13 @@ impl<'a> Turn<'a> {
             return true;
         }
         self.raise_a_market()
+    }
+
+    /// Whether it puts the next age first ([`Self::spend`]): it goes on up
+    /// the ages and is still in the first one.
+    fn climbs_early(&self) -> bool {
+        self.profile.last_age > 1
+            && self.state.current_age.0 == self.rules.data.tech_tree.first_age().id
     }
 
     /// With nothing else to spend on and a store filling up, a market in
@@ -4219,6 +4242,26 @@ mod tests {
         table.state.current_age = shared::AgeId::new(age);
     }
 
+    /// In the second age: past the first, where an opponent that goes up
+    /// the ages puts the next one before everything but a guard
+    /// ([`Turn::climbs_early`]), with the citizens the age adds, busy at
+    /// its town center.
+    fn past_the_first_age(table: &mut Table) {
+        let tree = &table.data.tech_tree;
+        let second = tree.next_age(&tree.first_age().id).expect("a second age");
+        table.state.current_age = shared::AgeId::new(&second.id);
+        let town = table
+            .view
+            .buildings
+            .iter()
+            .find(|b| b.building_type == BuildingType::TownCenter)
+            .expect("a town center")
+            .id;
+        for _ in 0..CITIZENS_PER_AGE {
+            table.citizen(Task::Repair(town));
+        }
+    }
+
     /// In `age`, with the Library research its advance needs already done
     /// (the age's first techs in the data, whatever they are).
     fn in_age_with_research_done(table: &mut Table, age: &str) {
@@ -5141,6 +5184,7 @@ mod tests {
     /// `towns` town centers in all, `researched` done, and plenty to spend.
     fn ready_to_expand(difficulty: AiDifficulty, towns: usize, researched: &[&str]) -> Table {
         let (mut table, ..) = garrisoned(difficulty);
+        past_the_first_age(&mut table);
         table.building(BuildingType::Granary, (3.0, -6.0), false);
         table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
         table.building(BuildingType::Smelter, (-3.0, 6.0), false);
@@ -5377,6 +5421,7 @@ mod tests {
     #[test]
     fn improvements_go_up_one_at_a_time_and_only_where_they_help() {
         let (mut table, farm, _) = garrisoned(AiDifficulty::Medium);
+        past_the_first_age(&mut table);
         for _ in 0..AiProfile::for_difficulty(AiDifficulty::Medium).soldiers {
             table.unit(UnitType::Infantry, None);
         }
@@ -5615,6 +5660,7 @@ mod tests {
     fn a_forward_looking_profile_founds_a_city_before_its_army_is_complete() {
         // Every improvement built, and the army two soldiers short.
         let (mut table, ..) = garrisoned(AiDifficulty::Hard);
+        past_the_first_age(&mut table);
         table.building(BuildingType::Granary, (3.0, -6.0), false);
         table.building(BuildingType::LumberMill, (-6.0, 0.0), false);
         table.building(BuildingType::Smelter, (-3.0, 6.0), false);
@@ -5650,6 +5696,32 @@ mod tests {
         let commands = table.decide_as(&ahead, 0, &mut fresh());
         assert!(!laid(&table, &commands).contains(&BuildingType::TownCenter));
         assert!(trains_army(&commands));
+    }
+
+    #[test]
+    fn in_the_first_age_the_next_one_comes_first_once_a_guard_is_up() {
+        let (mut table, ..) = garrisoned(AiDifficulty::Hard);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.resources(1000, 1000, 1000);
+        let data = crate::data::GameData::embedded();
+        let first_age_research = |commands: &[GameCommand]| {
+            let tree = &data.tech_tree;
+            let first = &tree.first_age().id;
+            researches(commands)
+                .iter()
+                .filter_map(|id| tree.get_tech(id))
+                .any(|tech| tree.age_of_tech(tech).id == *first)
+        };
+        // No guard yet: soldiers before the research.
+        let commands = table.decide(AiDifficulty::Hard);
+        assert!(!first_age_research(&commands));
+        // A third of its army: the Library research the advance needs.
+        let soldiers = AiProfile::for_difficulty(AiDifficulty::Hard).soldiers;
+        for _ in 0..soldiers.div_ceil(EARLY_GUARD) {
+            table.unit(UnitType::Infantry, None);
+        }
+        let commands = table.decide(AiDifficulty::Hard);
+        assert!(first_age_research(&commands), "{commands:?}");
     }
 
     #[test]

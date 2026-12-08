@@ -16,13 +16,17 @@ counterweight, and on both pennants. Built at the origin facing +X,
 standing on Z = 0, each has a `root`, `face(direction)` and
 `pose(anim, t)` for render_all.py, and can also stand still in a scene (the
 siege factory's yard).
+
+The catapult line's plain sheet is the Middle Ages' `Bombard`, a gun that
+fires on the first frame of `attack` (README "Guns"); the `Catapult` here
+is its Antiquity look (`ancient_engines.py`).
 """
 
 import math
 
 from mathutils import Vector
 
-from kit import box, cylinder, empty, ring, sphere
+from kit import box, cylinder, empty, paint, ring, solid_emission, sphere
 from models import BM, rod, stretch
 
 
@@ -313,3 +317,162 @@ class Trebuchet(_Engine):
         jolt = math.exp(-((t - 0.1) / 0.07) ** 2)
         self.body.rotation_euler = (0, 0.02 * jolt, 0)
         self._stir(t, 0.35)
+
+
+class Bombard(_Engine):
+    """A great bombard of the Middle Ages: a short, fat gun of wrought-iron
+    staves bound by close iron hoops, its narrow powder chamber at the back
+    and its wide mouth for a stone ball at the front, strapped down into a
+    heavy timber bed. The bed rides a low sled on four small plank wheels,
+    with a baulk at its tail to take the recoil, a wedge under the muzzle to
+    raise it, stone balls and a powder keg behind, a rammer and a linstock.
+    Team colour is on the painted sides of the bed and the pennant.
+
+    Like the field gun (industrial_engines.py, README "Guns"), `attack`
+    fires on frame 0: a flash at the mouth and a burst of powder smoke; the
+    whole bed jumps back and its front kicks up, then it settles back to
+    its place by the last frame, which the game holds until the next shot.
+    `idle` and `walk` are the plain engines'. No crew, like the others.
+
+    Materials are named `bomb_*` (`kit.paint` keeps one material per name);
+    the flash and the smoke are the Industrial guns' (`industrial_engines`),
+    imported when one is built, since that module builds on this one."""
+
+    SPOKES = 4  # the plank wheels show a quarter turn's symmetry
+    ELEV = math.radians(7)
+    TRUNNION = (-0.05, 0.0, 0.36)  # where the bore's axis crosses the bed's middle
+    MUZZLE = 0.62  # from there along the bore
+    BLAST = 0.95
+
+    def __init__(self):
+        super().__init__("bombard")
+        import industrial_engines as ie
+
+        self._ie = ie
+        m, b = self.m, self.body
+        m.update(
+            {
+                "bomb_iron": paint("bomb_wrought_iron", (0.19, 0.18, 0.18), (0.1, 0.095, 0.09), scale=7, roughness=0.55, metallic=0.45),
+                "bomb_hoop": paint("bomb_hoop_iron", (0.26, 0.24, 0.23), (0.14, 0.12, 0.11), scale=9, roughness=0.5, metallic=0.5),
+                "bomb_rust": paint("bomb_rust", (0.2, 0.13, 0.09), (0.11, 0.07, 0.05), scale=9, roughness=0.8),
+                "bomb_bore": paint("bomb_bore", (0.03, 0.03, 0.03), (0.01, 0.01, 0.01), roughness=0.7),
+                "bomb_oak": paint("bomb_oak", (0.42, 0.29, 0.17), (0.27, 0.18, 0.1), scale=10),
+                "bomb_ball": paint("bomb_ball", (0.5, 0.48, 0.44), (0.34, 0.33, 0.3), scale=7),
+                "bomb_ember": solid_emission("bomb_ember", (1.0, 0.45, 0.1)),
+                "smoke": ie._haze("bomb_powder_smoke", (0.86, 0.85, 0.82), (0.55, 0.55, 0.55)),
+                "flash": ie._glow("bomb_flash", (1.0, 0.42, 0.04), 2.2),
+                "halo": ie._halo("bomb_flash_halo", (1.0, 0.36, 0.03), 1.3),
+                "flash_core": ie._glow("bomb_flash_core", (1.0, 0.92, 0.7), 20.0),
+            }
+        )
+        oak, iron, hoop = m["bomb_oak"], m["bomb_iron"], m["bomb_hoop"]
+
+        # The sled: two runners on cross bearers, with low plank wheels.
+        for y in (-0.27, 0.27):
+            box((1.42, 0.1, 0.09), (-0.05, y, 0.16), m["timber"], parent=b)
+        for x in (-0.62, -0.25, 0.15, 0.5):
+            box((0.1, 0.64, 0.07), (x, 0, 0.17), m["timber"], parent=b)
+        for x in (-0.48, 0.38):
+            cylinder(0.026, 0.8, (x, 0, 0.12), iron, verts=8, rot=(math.pi / 2, 0, 0), parent=b)
+            for y in (-0.36, 0.36):
+                self.wheels.append(self._plank_wheel(m, b, (x, y, 0.12), 0.12, 0.07))
+
+        # The bed: a deep trough of oak, its sides painted, iron-strapped.
+        tilt = (0, -self.ELEV, 0)
+        bed = empty("bed", self.TRUNNION, parent=b)
+        bed.rotation_euler = tilt
+        for y in (-0.17, 0.17):
+            box((1.22, 0.09, 0.2), (-0.02, y, -0.08), oak, parent=bed)
+            box((1.0, 0.012, 0.11), (-0.06, y * 1.3, -0.07), m["team"], parent=bed, bevel=False)
+        box((1.22, 0.36, 0.07), (-0.02, 0, -0.16), oak, parent=bed)
+        for x in (-0.55, -0.12, 0.3):
+            box((0.05, 0.4, 0.24), (x, 0, -0.07), hoop, parent=bed)
+        # The wedge under the front of the bed and the baulk behind it.
+        box((0.26, 0.42, 0.06), (0.4, 0, 0.23), oak, rot=(0, -0.2, 0), parent=b)
+        box((0.16, 0.56, 0.2), (-0.72, 0, 0.3), m["timber"], parent=b)
+        for y in (-0.2, 0.2):
+            stretch(rod(0.026, m["timber"], parent=b), (-0.66, y, 0.36), (-0.5, y, 0.26))
+
+        # The gun: the chamber behind, the hooped flight in front.
+        gun = self.gun = empty("gun", self.TRUNNION, parent=b)
+        gun.rotation_euler = tilt
+        along = (0, math.pi / 2, 0)
+        cylinder(0.1, 0.36, (-0.42, 0, 0.0), iron, verts=16, rot=along, parent=gun)
+        cylinder(0.104, 0.03, (-0.615, 0, 0), hoop, verts=16, rot=along, parent=gun)
+        sphere(0.06, (-0.63, 0, 0), iron, scale=(0.6, 1, 1), parent=gun)
+        cylinder(0.12, 0.06, (-0.22, 0, 0), hoop, verts=18, radius_top=0.16, rot=along, parent=gun)
+        cylinder(0.16, 0.82, (0.2, 0, 0), iron, verts=24, radius_top=0.165, rot=along, parent=gun)
+        # Staves: a dark, rusty seam down the flight between each pair.
+        for k in range(12):
+            a = 2 * math.pi * (k + 0.5) / 12
+            box((0.82, 0.008, 0.008), (0.2, 0.163 * math.cos(a), 0.163 * math.sin(a)), m["bomb_rust"], rot=(a, 0, 0), parent=gun, bevel=False)
+        for x in [-0.17 + 0.085 * k for k in range(9)]:
+            ring(0.163 + 0.0006 * (x + 0.2) * 10, 0.013, (x, 0, 0), hoop, rot=along, segments=24, parent=gun)
+        for x in (-0.54, -0.45, -0.36, -0.28):
+            ring(0.103, 0.011, (x, 0, 0), hoop, rot=along, segments=18, parent=gun)
+        ring(0.17, 0.024, (0.6, 0, 0), hoop, rot=along, segments=24, parent=gun)
+        cylinder(0.132, 0.01, (self.MUZZLE + 0.0, 0, 0), m["bomb_bore"], verts=20, rot=along, parent=gun)
+        # Lifting rings and the touch hole.
+        for x in (-0.05, 0.42):
+            ring(0.04, 0.009, (x, 0, 0.18), hoop, rot=(0, 0, 0), segments=10, parent=gun).rotation_euler = (math.pi / 2, 0, 0)
+        cylinder(0.014, 0.02, (-0.5, 0, 0.1), m["bomb_bore"], verts=8, parent=gun)
+
+        # Stores on the sled behind: stone balls, a powder keg, the rammer
+        # and a linstock with its match smouldering.
+        for k, (x, y) in enumerate(((-0.42, -0.2), (-0.56, 0.22), (-0.4, 0.24))):
+            sphere(0.075, (x, y, 0.28), m["bomb_ball"], subdiv=2, parent=b)
+        cylinder(0.06, 0.13, (-0.55, -0.2, 0.27), oak, verts=12, parent=b)
+        for z in (0.23, 0.31):
+            ring(0.061, 0.006, (-0.55, -0.2, z), hoop, segments=12, parent=b)
+        stretch(rod(0.012, m["wood"], parent=b), (-0.6, -0.3, 0.22), (0.45, -0.31, 0.22))
+        sphere(0.035, (0.45, -0.31, 0.22), m["sack"], scale=(1.6, 1, 1), parent=b)
+        stretch(rod(0.01, m["wood"], parent=b), (-0.68, 0.3, 0.2), (-0.75, 0.3, 0.62))
+        sphere(0.012, (-0.75, 0.3, 0.63), m["bomb_ember"], subdiv=1, parent=b)
+        self.pennant = _pennant(m, b, (-0.72, -0.24, 0.4), 0.62)
+
+        # The shot: a flash at the mouth and a cloud of powder smoke, which
+        # stays where it was fired while the gun jumps back.
+        axis = Vector((math.cos(self.ELEV), 0.0, math.sin(self.ELEV)))
+        muzzle = Vector(self.TRUNNION) + axis * self.MUZZLE
+        self.axis = axis
+        self.flash = ie._flash(m, b, muzzle + axis * 0.01, axis, self.BLAST * 1.1)
+        self.smoke = ie._ShotSmoke(self.root, m["smoke"], muzzle, axis, self.BLAST, count=16, seed=9)
+        self.pose("idle", 0.0)
+
+    @staticmethod
+    def _plank_wheel(m, parent, at, r, width):
+        """A small solid wheel of three planks, cleated across, in an iron
+        tyre, turning about Y."""
+        hub = empty("wheel", at, parent=parent)
+        oak = m["bomb_oak"]
+        cylinder(r - 0.01, width, (0, 0, 0), oak, verts=20, rot=(math.pi / 2, 0, 0), parent=hub)
+        ring(r - 0.006, 0.012, (0, 0, 0), m["bomb_hoop"], rot=(math.pi / 2, 0, 0), segments=24, parent=hub)
+        for side in (-1, 1):
+            for x in (-0.04, 0.04):
+                box((0.008, 0.006, 2 * r - 0.04), (x, side * width / 2, 0), m["timber"], parent=hub, bevel=False)
+            box((2 * r - 0.06, 0.008, 0.03), (0, side * (width / 2 + 0.002), 0), m["timber"], parent=hub, bevel=False)
+            cylinder(0.03, 0.02, (0, side * (width / 2 + 0.008), 0), m["bomb_hoop"], verts=10, rot=(math.pi / 2, 0, 0), parent=hub)
+        return hub
+
+    def pose(self, anim, t):
+        ie = self._ie
+        ie._show(self.flash, False)
+        self.smoke.shot(None)
+        if anim == "walk":
+            self._roll(t)
+            self._stir(t, 0.4)
+            return
+        self._still()
+        self._stir(t)
+        if anim != "attack":
+            return
+        # Fired on the first frame: the bed jumps back and its front kicks
+        # up, then it settles back to its place.
+        back = _keyframes([(0.0, 0.45), (0.1, 1.0), (0.75, 0.0)], t)
+        kick = math.exp(-((t - 0.07) / 0.08) ** 2)
+        self.body.location = (-0.14 * back, 0, 0.015 * kick)
+        self.body.rotation_euler = (0, -0.06 * kick, 0)
+        for wheel in self.wheels:
+            wheel.rotation_euler = (0, -0.9 * back, 0)
+        ie._show(self.flash, t < 0.06)
+        self.smoke.shot(t, 0.0)

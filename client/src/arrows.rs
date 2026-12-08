@@ -1,7 +1,8 @@
 //! Missiles in flight: each blow an archer, mounted archer or galley strikes
-//! looses an arrow from the shooter to its target, and each a siege engine
+//! looses an arrow from the shooter to its target (a slinger, the archers'
+//! first tier, a small stone flown the same way), and each a siege engine
 //! strikes flings a stone, higher and slower, that raises a puff of dust
-//! where it lands. From the Industrial era's tier on ([`FIREARMS_TIER`])
+//! where it lands; the bombard, the first gun, fires its ball flat. From the Industrial era's tier on ([`FIREARMS_TIER`])
 //! they shoot with guns: riflemen and dragoons fire bullets, fast and flat,
 //! and guns and steam warships fire shells that burst where they land. A
 //! building that shoots (a castle) looses a volley of arrows from high on
@@ -67,12 +68,19 @@ const BURST_COLOR: Color = Color::srgba(0.3, 0.28, 0.26, 0.75);
 /// The first tier (an era's: tier 3 is the Industrial era's) whose units
 /// shoot with guns.
 pub const FIREARMS_TIER: u8 = 3;
+/// The catapult line's tier that is a gun (the bombard), and the archers'
+/// first that shoots arrows rather than stones.
+const BOMBARD_TIER: u8 = 2;
+/// A slinger's stone, its radius in world px.
+const SLING_STONE: f32 = 1.6;
 
 /// What a unit looses: arrows, bullets, (a siege engine) a stone of this
 /// radius in world px, or (a gun) a shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Missile {
     Arrow,
+    /// A slinger's stone: flown like an arrow, landing without a puff.
+    Sling,
     Bullet,
     Stone(f32),
     /// `radius` in world px; `lobbed` high (a field gun, a howitzer) or
@@ -100,7 +108,12 @@ impl Missile {
                 radius: 2.5,
                 lobbed: false,
             },
+            UnitType::Catapult if tier >= BOMBARD_TIER => Missile::Shell {
+                radius: 3.5,
+                lobbed: false,
+            },
             UnitType::Catapult => Missile::Stone(4.5),
+            UnitType::Archer if tier < BOMBARD_TIER => Missile::Sling,
             UnitType::Trebuchet => Missile::Stone(6.0),
             _ if guns => Missile::Bullet,
             _ => Missile::Arrow,
@@ -136,7 +149,7 @@ pub struct Arrow {
 impl Arrow {
     fn new(from: Vec2, to: Vec2, tiles: f32, missile: Missile) -> Self {
         let speed = match missile {
-            Missile::Arrow => SPEED,
+            Missile::Arrow | Missile::Sling => SPEED,
             Missile::Bullet => BULLET_SPEED,
             Missile::Stone(_) => STONE_SPEED,
             Missile::Shell { lobbed: true, .. } => LOBBED_SHELL_SPEED,
@@ -157,7 +170,7 @@ impl Arrow {
     fn arc(&self) -> f32 {
         let span = self.from.distance(self.to);
         match self.missile {
-            Missile::Arrow => (span * 0.25).min(40.0),
+            Missile::Arrow | Missile::Sling => (span * 0.25).min(40.0),
             Missile::Bullet => (span * 0.03).min(6.0),
             Missile::Stone(_) | Missile::Shell { lobbed: true, .. } => {
                 (span * 0.45).clamp(30.0, 120.0)
@@ -322,6 +335,14 @@ pub fn loose_arrows(
                         arrow,
                     ));
                 }
+                Missile::Sling => {
+                    commands.spawn((
+                        Mesh2d(stone_art.circle.clone()),
+                        MeshMaterial2d(stone_art.stone.clone()),
+                        at.with_scale(Vec3::splat(SLING_STONE)),
+                        arrow,
+                    ));
+                }
                 Missile::Stone(radius) => {
                     commands.spawn((
                         Mesh2d(stone_art.circle.clone()),
@@ -451,6 +472,14 @@ mod tests {
     #[test]
     fn siege_engines_lob_stones_high_and_slow() {
         assert_eq!(Missile::of(UnitType::Archer, 2), Missile::Arrow);
+        // A slinger slings a stone, flown like an arrow, that raises no
+        // dust; the bombard fires its ball flat, with a burst of smoke.
+        assert_eq!(Missile::of(UnitType::Archer, 1), Missile::Sling);
+        assert!(!Missile::Sling.bursts());
+        assert!(matches!(
+            Missile::of(UnitType::Catapult, 2),
+            Missile::Shell { lobbed: false, .. }
+        ));
         assert!(matches!(
             Missile::of(UnitType::Catapult, 1),
             Missile::Stone(_)
@@ -461,7 +490,7 @@ mod tests {
         ));
         let to = Vec2::new(100.0, 0.0);
         let arrow = Arrow::new(Vec2::ZERO, to, 5.0, Missile::Arrow);
-        let stone = Arrow::new(Vec2::ZERO, to, 5.0, Missile::of(UnitType::Catapult, 2));
+        let stone = Arrow::new(Vec2::ZERO, to, 5.0, Missile::of(UnitType::Catapult, 1));
         assert!(stone.arc() > arrow.arc());
         assert!(stone.flight > arrow.flight);
         let (end, _) = stone.at(1.0);
