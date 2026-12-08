@@ -35,6 +35,18 @@ const CONTENT_WIDTH: f32 = 3.0 * CARD_SIZE.x + 2.0 * CARD_GAP;
 /// Space between the victory cards: there are more of them than fit the
 /// row at full width, so they are narrower and closer together.
 const VICTORY_GAP: f32 = 14.0;
+/// A card of the requirements switch: lower than a [`CARD_SIZE`] card, with
+/// no pips to make room for.
+const SWITCH_SIZE: egui::Vec2 = egui::vec2(CARD_SIZE.x, 86.0);
+/// The requirements switch: the setting, its name and what it means.
+const REQUIREMENTS: [(bool, &str, &str); 2] = [
+    (
+        true,
+        "On",
+        "Some wonders ask for farms, cities or an army first",
+    ),
+    (false, "Off", "A wonder asks only for its age and its price"),
+];
 
 /// The size of each of `count` cards sharing one row of the window with
 /// `gap` between them: a full card where they fit, narrower where not.
@@ -125,7 +137,8 @@ pub fn ui_match_settings(
     }
 }
 
-/// Everything to choose: colour, map, opponents, difficulty and victory.
+/// Everything to choose: colour, map, opponents, difficulty, victory and
+/// whether wonders have requirements.
 fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Previews) {
     ui.vertical_centered(|ui| {
         section_label(ui, "Your Colour");
@@ -219,6 +232,23 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
             ui,
             "A city brought to nothing is taken, and settles in for a minute: \
              until then its owner can take it back",
+        );
+        ui.add_space(22.0);
+
+        section_label(ui, "Wonder Requirements");
+        ui.add_space(12.0);
+        centred_row(ui, 2.0 * SWITCH_SIZE.x + CARD_GAP, CARD_GAP, |ui| {
+            for (on, label, describe) in REQUIREMENTS {
+                let selected = setup_data.requirements == on;
+                if choice_card(ui, SWITCH_SIZE, label, describe, None, selected, true).clicked() {
+                    setup_data.requirements = on;
+                }
+            }
+        });
+        ui.add_space(10.0);
+        caption(
+            ui,
+            "A wonder's tile on the build menu lists what it asks for, and how far along you are",
         );
         ui.add_space(6.0);
     });

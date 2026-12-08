@@ -468,6 +468,27 @@ fn lobby_view(
             }
         }
     });
+    setting_row(ui, "Wonders", |ui| {
+        for (on, label, describe) in [
+            (
+                true,
+                "Requirements",
+                "Some wonders ask for farms, cities or an army first",
+            ),
+            (
+                false,
+                "No requirements",
+                "A wonder asks only for its age and its price",
+            ),
+        ] {
+            if text_chip(ui, label, settings.requirements == on, host)
+                .on_hover_text(describe)
+                .clicked()
+            {
+                settings.requirements = on;
+            }
+        }
+    });
     if host && settings != lobby.settings {
         net.send(ClientMessage::UpdateSettings(settings));
     }

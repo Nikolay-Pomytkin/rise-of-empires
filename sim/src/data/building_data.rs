@@ -113,6 +113,21 @@ impl BuildingDefs {
                     return Err(format!("building '{name}' sends out units with no wait"));
                 }
             }
+            for requirement in &b.requires {
+                // Something a player can count up to: at least one, of a
+                // building that isn't this one, a wonder (one in the world)
+                // or a gate (which come with a wall, and count as pieces
+                // of it).
+                let (_, need) = requirement.progress(&shared::Holdings::default());
+                let asks_too_much = requirement.building().is_some_and(|wanted| {
+                    wanted == b.building_type || wanted.is_wonder() || wanted == BuildingType::Gate
+                });
+                if need == 0 || asks_too_much {
+                    return Err(format!(
+                        "building '{name}' has a requirement nobody can meet: {requirement:?}"
+                    ));
+                }
+            }
             if let Some(boost) = b.boost {
                 if boost.percent == 0 || boost.percent > 500 {
                     return Err(format!("building '{name}' has a boost outside 1-500%"));

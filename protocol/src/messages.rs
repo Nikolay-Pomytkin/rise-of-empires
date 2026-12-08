@@ -173,8 +173,11 @@ mod tests {
                 ai_opponents: 3,
                 difficulty: AiDifficulty::Hard,
                 victory: VictoryCondition::Territory,
+                requirements: false,
             },
         });
+        // Requirements are on unless the host switches them off.
+        assert!(LobbySettings::default().requirements);
         // Every way to win travels.
         for victory in VictoryCondition::ALL {
             roundtrip_client(ClientMessage::CreateLobby {

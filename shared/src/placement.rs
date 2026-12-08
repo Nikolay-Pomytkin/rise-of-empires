@@ -829,6 +829,7 @@ mod tests {
             trade_post: false,
             exchange: false,
             arms_city: None,
+            requires: Vec::new(),
         }
     }
 

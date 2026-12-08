@@ -63,8 +63,19 @@ pub struct MatchInfo {
     road_print: Option<RoadFingerprint>,
     /// How the match is won.
     victory: shared::VictoryCondition,
+    /// Whether it is played with buildings' requirements.
+    requirements: bool,
     /// Each player's era and unit tiers, as of the last snapshot.
     looks: BTreeMap<PlayerId, Looks>,
+}
+
+/// One line of a building's checklist of requirements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    /// What is asked, "A granary", with how far along the player is while
+    /// they lack some of several: "6 farms (4 of 6)".
+    pub text: String,
+    pub met: bool,
 }
 
 /// How a player's things look and what their units are: the era of their
@@ -105,6 +116,7 @@ impl MatchInfo {
             rares,
             data: sim::GameData::embedded(),
             victory: setup.victory,
+            requirements: setup.requirements,
             looks: BTreeMap::new(),
         }
     }
@@ -293,6 +305,82 @@ impl MatchInfo {
                 .unwrap_or_default()
         });
         Some(format!("Needs {} ({line}research at a {place})", def.name))
+    }
+
+    /// What `player` holds as `snapshot` shows it, as requirements count
+    /// it: the sim reckons the same when a foundation is laid
+    /// (`shared::Holdings`).
+    pub fn holdings(&self, player: PlayerId, snapshot: &WorldSnapshot) -> shared::Holdings {
+        let standing = snapshot
+            .entities
+            .iter()
+            .filter_map(|e| match e.entity_type {
+                EntityType::Building(kind)
+                    if e.construction.is_none() && e.assimilating.is_none() =>
+                {
+                    Some((kind, e.owner?, e.position[0], e.position[2]))
+                }
+                _ => None,
+            });
+        let units = snapshot
+            .entities
+            .iter()
+            .filter_map(|e| match e.entity_type {
+                EntityType::Unit(kind) => Some((kind, e.owner?)),
+                _ => None,
+            });
+        shared::Holdings::of(player, &self.territory, standing, units)
+    }
+
+    /// What `building` requires of a player with `holdings`, line by line,
+    /// each with whether they have it. Empty for a building that asks for
+    /// nothing, and in a match played without requirements.
+    pub fn checklist(&self, building: BuildingType, holdings: &shared::Holdings) -> Vec<Checked> {
+        if !self.requirements {
+            return Vec::new();
+        }
+        let Some(def) = self.building_def(building) else {
+            return Vec::new();
+        };
+        def.requires
+            .iter()
+            .map(|requirement| {
+                let (have, need) = requirement.progress(holdings);
+                let met = have >= need;
+                // How far along, where there is more than one to count.
+                let text = if met || need == 1 {
+                    requirement.describe()
+                } else {
+                    format!("{} ({have} of {need})", requirement.describe())
+                };
+                Checked { text, met }
+            })
+            .collect()
+    }
+
+    /// The first thing `building` requires that `player` lacks, as the
+    /// placement ghost says it: "Requires 6 farms (4 of 6)".
+    pub fn requires_first(
+        &self,
+        building: BuildingType,
+        player: PlayerId,
+        snapshot: &WorldSnapshot,
+    ) -> Option<String> {
+        if !self.requirements || self.building_def(building)?.requires.is_empty() {
+            return None;
+        }
+        let holdings = self.holdings(player, snapshot);
+        let lacking = self
+            .checklist(building, &holdings)
+            .into_iter()
+            .find(|line| !line.met)?;
+        // "A granary" reads on as "Requires a granary".
+        let mut text = lacking.text.chars();
+        let first = text.next()?.to_lowercase();
+        Some(format!(
+            "Requires {}",
+            first.chain(text).collect::<String>()
+        ))
     }
 
     /// Every player's borders, as of the last snapshot.
@@ -966,6 +1054,55 @@ mod tests {
         assert_eq!(info.look_era(None, UnitType::Citizen), 1);
         // Both eras' units are on show, so both keep their portraits.
         assert!(info.unit_eras().is_superset(&BTreeSet::from([3, 4])));
+    }
+
+    #[test]
+    fn a_wonders_requirements_read_as_a_checklist_with_how_far_along() {
+        let mut session = SimSession::default();
+        session.start_skirmish(DEFAULT_TICK_RATE, DEFAULT_SEED, &SkirmishSetup::default());
+        let me = session.player;
+        let snapshot = session.current.clone().expect("a snapshot");
+        let info = session.info.as_ref().expect("the match");
+        // A new town: a town center, and neither granary nor farms.
+        let holdings = info.holdings(me, &snapshot);
+        assert_eq!(holdings.count(BuildingType::TownCenter), 1);
+        let lines: Vec<(String, bool)> = info
+            .checklist(BuildingType::HangingGardens, &holdings)
+            .into_iter()
+            .map(|line| (line.text, line.met))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("A granary".to_owned(), false),
+                ("6 farms (0 of 6)".to_owned(), false)
+            ]
+        );
+        assert_eq!(
+            info.requires_first(BuildingType::HangingGardens, me, &snapshot)
+                .as_deref(),
+            Some("Requires a granary")
+        );
+        // The Colossus asks for nothing.
+        assert!(info.checklist(BuildingType::Colossus, &holdings).is_empty());
+        assert_eq!(
+            info.requires_first(BuildingType::Colossus, me, &snapshot),
+            None
+        );
+
+        // A match set up without requirements asks for nothing at all.
+        let free = SkirmishSetup {
+            requirements: false,
+            ..SkirmishSetup::default()
+        };
+        let info = MatchInfo::new(DEFAULT_SEED, &free, Default::default());
+        assert!(info
+            .checklist(BuildingType::HangingGardens, &holdings)
+            .is_empty());
+        assert_eq!(
+            info.requires_first(BuildingType::HangingGardens, me, &snapshot),
+            None
+        );
     }
 
     #[test]

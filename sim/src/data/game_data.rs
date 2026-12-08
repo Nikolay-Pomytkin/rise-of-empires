@@ -69,6 +69,27 @@ impl GameData {
                 }
             }
         }
+        // What a building requires can be built by the age it opens in.
+        for def in &building_defs.buildings {
+            for wanted in def.requires.iter().filter_map(|r| r.building()) {
+                let Some(age) = building_defs
+                    .for_type(wanted)
+                    .and_then(|wanted| wanted.required_age.as_ref())
+                else {
+                    continue;
+                };
+                let in_time = def
+                    .required_age
+                    .as_ref()
+                    .is_some_and(|opens| tech_tree.age_reached(opens, age));
+                if !in_time {
+                    return Err(format!(
+                        "buildings: '{}' requires {wanted:?}, which opens in a later age ({age})",
+                        def.name
+                    ));
+                }
+            }
+        }
         // A unit sent out every so often is a building's doing.
         for tech in &tech_tree.techs {
             if tech
@@ -719,6 +740,73 @@ mod tests {
         );
         assert_ne!(circular, BUILDINGS_ROE);
         assert!(GameData::load(TECHS_ROE, UNITS_ROE, &circular).is_err());
+    }
+
+    #[test]
+    fn a_requirement_asks_for_something_a_player_can_have_by_then() {
+        use shared::{BuildingType::*, Requirement};
+        let data = GameData::embedded();
+        let requires = |building| &data.building_defs.for_type(building).unwrap().requires;
+        // Six wonders have requirements, and nothing else does yet.
+        assert_eq!(
+            requires(GreatLibrary).as_slice(),
+            [Requirement::CitiesWith {
+                building: Library,
+                cities: 2
+            }]
+        );
+        assert_eq!(requires(HangingGardens).len(), 2);
+        let with: Vec<_> = data
+            .building_defs
+            .buildings
+            .iter()
+            .filter(|def| !def.requires.is_empty())
+            .map(|def| def.building_type)
+            .collect();
+        assert_eq!(
+            with,
+            [
+                HangingGardens,
+                GreatLibrary,
+                TerracottaArmy,
+                GreatWall,
+                HagiaSophia,
+                Kremlin
+            ]
+        );
+        assert!(with.iter().all(|kind| kind.is_wonder()));
+
+        let refused = |from: &str, to: &str| {
+            let changed = BUILDINGS_ROE.replacen(from, to, 1);
+            assert_ne!(changed, BUILDINGS_ROE, "{from}");
+            GameData::load(TECHS_ROE, UNITS_ROE, &changed).err()
+        };
+        // A castle opens in the Medieval Age: too late for a Classical wonder.
+        let late = refused(
+            "CitiesWith(building: Library, cities: 2)",
+            "CitiesWith(building: Castle, cities: 2)",
+        )
+        .unwrap();
+        assert!(late.contains("later age"), "{late}");
+        // None of something, another wonder, or itself: nobody can meet it.
+        for (from, to) in [
+            ("Soldiers(count: 20)", "Soldiers(count: 0)"),
+            (
+                "CitiesWith(building: Library, cities: 2)",
+                "Buildings(building: Colossus, count: 1)",
+            ),
+            (
+                "CitiesWith(building: Library, cities: 2)",
+                "Buildings(building: GreatLibrary, count: 1)",
+            ),
+            (
+                "Buildings(building: Wall, count: 40)",
+                "Buildings(building: Gate, count: 4)",
+            ),
+        ] {
+            let err = refused(from, to).unwrap();
+            assert!(err.contains("nobody can meet"), "{to}: {err}");
+        }
     }
 
     #[test]
