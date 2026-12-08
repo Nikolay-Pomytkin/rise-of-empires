@@ -12,6 +12,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
 use bevy_egui::EguiGlobalSettings;
 
+use crate::game_state::GameState;
+
 /// Side of the cursor image, in pixels.
 const SIZE: usize = 32;
 /// The pixel the pointer points with: the arrow's tip.
@@ -98,17 +100,25 @@ fn set_cursor(
     commands.insert_resource(cursors);
 }
 
+/// Whether the pointer is the hammer: while a building is being placed in
+/// a match that is going on. Over the pause menu (the building stays
+/// chosen, for when the match goes on) it is the arrow, like on any menu.
+fn hammer_shown(state: Option<&GameState>, placing: bool) -> bool {
+    placing && state == Some(&GameState::InGame)
+}
+
 /// The hammer while a building is being placed, the arrow otherwise.
 fn show_cursor(
     cursors: Option<Res<Cursors>>,
     placement: Option<Res<crate::input::BuildingPlacementState>>,
+    state: Option<Res<State<GameState>>>,
     mut windows: Query<&mut CursorIcon, With<PrimaryWindow>>,
 ) {
     let Some(cursors) = cursors else {
         return;
     };
     let placing = placement.is_some_and(|placement| placement.placing.is_some());
-    let wanted = if placing {
+    let wanted = if hammer_shown(state.as_deref().map(|state| state.get()), placing) {
         &cursors.hammer
     } else {
         &cursors.arrow
@@ -288,6 +298,16 @@ mod tests {
     fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
         let i = (y * SIZE + x) * 4;
         [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+    }
+
+    #[test]
+    fn the_hammer_is_shown_only_while_placing_in_a_match_that_is_going_on() {
+        assert!(hammer_shown(Some(&GameState::InGame), true));
+        assert!(!hammer_shown(Some(&GameState::InGame), false));
+        // Paused with a building still chosen: the menu gets the arrow.
+        assert!(!hammer_shown(Some(&GameState::Paused), true));
+        assert!(!hammer_shown(Some(&GameState::MainMenu), true));
+        assert!(!hammer_shown(None, true));
     }
 
     #[test]

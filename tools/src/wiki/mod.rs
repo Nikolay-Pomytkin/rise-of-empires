@@ -654,6 +654,32 @@ mod tests {
     }
 
     #[test]
+    fn the_main_page_says_what_every_section_is_about() {
+        let main = &wiki().pages["index.html"];
+        assert_eq!(main.matches("class=\"portal\"").count(), SECTIONS.len());
+        assert!(
+            !main.contains("<span class=\"portal-sub\"></span>"),
+            "a section has no line under its title"
+        );
+    }
+
+    #[test]
+    fn the_dockyard_names_everyone_who_rows_and_nobody_who_doesnt() {
+        let data = Data::load();
+        let page = &wiki().pages[building_page(BuildingType::Dockyard)];
+        let line = page
+            .lines()
+            .find(|line| line.contains("can row across water"))
+            .expect("the dockyard's note");
+        for unit in UnitType::ALL {
+            let rows = data.unit(unit).crosses_water;
+            assert_eq!(line.contains(unit.line()), rows, "{unit:?}: {line}");
+        }
+        // Soldiers go by ship.
+        assert!(line.contains(unit_page(UnitType::Transport)), "{line}");
+    }
+
+    #[test]
     fn times_read_as_people_say_them() {
         assert_eq!(seconds(50), "2.5 s");
         assert_eq!(seconds(400), "20 s");

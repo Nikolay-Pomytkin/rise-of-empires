@@ -245,7 +245,8 @@ pub fn ferry_system(
             ))
         })
         .collect();
-    if fleet.is_empty() {
+    // With no transport left, those still making for one give up below.
+    if fleet.is_empty() && boarders.is_empty() {
         return;
     }
 
