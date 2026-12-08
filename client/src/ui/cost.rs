@@ -32,6 +32,34 @@ pub fn shortfall(cost: &ResourceBundle, have: &ResourceBundle) -> ResourceBundle
     short
 }
 
+/// The least share of a tile's height a shortfall covers in red, so a small
+/// one still shows.
+pub const SHORT_COVER_LEAST: f32 = 0.15;
+
+/// How much of a tile's height, from the bottom, to cover in red for what is
+/// still missing of its `price` (`short`, from [`shortfall`]): nothing when
+/// it can be paid, else the share of the price missing (all resources
+/// counted together), never under [`SHORT_COVER_LEAST`].
+pub fn short_cover(price: &ResourceBundle, short: &ResourceBundle) -> f32 {
+    let missing: u64 = ResourceType::ALL
+        .into_iter()
+        .map(|resource| u64::from(short.get(resource)))
+        .sum();
+    if missing == 0 {
+        return 0.0;
+    }
+    let total: u64 = ResourceType::ALL
+        .into_iter()
+        .map(|resource| u64::from(price.get(resource)))
+        .sum();
+    let share = if total == 0 {
+        1.0
+    } else {
+        (missing as f32 / total as f32).min(1.0)
+    };
+    share.max(SHORT_COVER_LEAST)
+}
+
 /// A glyph's width beside text of `size`: a little taller than the digits.
 fn glyph(size: f32) -> f32 {
     size * 1.25
@@ -228,6 +256,19 @@ fn paint_line(painter: &Painter, left: Pos2, line: &[(ResourceType, Arc<Galley>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn red_covers_as_much_of_a_tile_as_its_price_is_missing() {
+        let price = ResourceBundle::new(100, 100, 0);
+        let cover = |have: ResourceBundle| short_cover(&price, &shortfall(&price, &have));
+        // Paid for: no red.
+        assert_eq!(cover(ResourceBundle::new(100, 150, 0)), 0.0);
+        // One short of 200: still the least cover.
+        assert_eq!(cover(ResourceBundle::new(99, 100, 0)), SHORT_COVER_LEAST);
+        // Half missing covers half; all of it, the whole tile.
+        assert_eq!(cover(ResourceBundle::new(0, 100, 0)), 0.5);
+        assert_eq!(cover(ResourceBundle::ZERO), 1.0);
+    }
 
     #[test]
     fn prices_skip_what_they_dont_ask_for() {
