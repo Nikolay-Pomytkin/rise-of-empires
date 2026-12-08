@@ -364,6 +364,9 @@ impl Tile {
     }
 }
 
+/// The red a tile the player can't pay for is washed with.
+const SHORT_RED: Color32 = Color32::from_rgba_premultiplied(92, 17, 13, 120);
+
 /// A click on a tile: left to use it, right to undo one (cancel training).
 enum TileClick {
     Primary(usize),
@@ -2492,13 +2495,18 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             ),
         );
         painter.rect_filled(filled, 0.0, palette::GOLD_BRIGHT);
-    } else if !tile.enabled && tile.unaffordable() {
-        // Short of resources: a thin red bar along the bottom.
-        let bar = egui::Rect::from_min_max(
-            rect.left_bottom() + vec2(1.0, -3.0),
-            rect.right_bottom() - vec2(1.0, 1.0),
+    } else if !tile.enabled && tile.unaffordable() && tile.blocker.is_none() {
+        // Short of resources, and nothing else in the way: red rising from
+        // the bottom, as high as the share of the price missing (never
+        // under `SHORT_COVER_LEAST`). A tile locked for another reason (a
+        // later level, a later age) is only greyed: its price isn't why.
+        let inner = rect.shrink(1.0);
+        let cover = cost::short_cover(&tile.price.unwrap_or_default(), &tile.short);
+        let red = egui::Rect::from_min_max(
+            egui::pos2(inner.left(), inner.bottom() - inner.height() * cover),
+            inner.right_bottom(),
         );
-        painter.rect_filled(bar, 0.0, palette::DANGER.gamma_multiply(0.85));
+        painter.rect_filled(red, 0.0, SHORT_RED);
     }
     if let Some(count) = tile.badge.filter(|&n| n > 0) {
         let center = rect.right_top() + vec2(-10.0, 10.0);
