@@ -1037,7 +1037,7 @@ fn controls(data: &Data) -> Page {
             "<kbd>Delete</kbd>",
             "Delete the selected units, to make room under the population cap (also the cross in the corner of the selection). Nothing is refunded",
         ),
-        ("<kbd>Esc</kbd>", "Cancel, or pause"),
+        ("<kbd>Esc</kbd>", "Cancel, or pause. The pause menu saves a single-player match and loads a saved one"),
     ]));
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");
@@ -1065,7 +1065,8 @@ fn controls(data: &Data) -> Page {
         ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
         ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>fog off</code> and <code>fog on</code> (the whole map shown, or the fog of war back), <code>help</code>"),
     ]));
-    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition.</p>\n");
+    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition, or load a saved match.</p>\n");
+    body.push_str("<p id=\"saving\">A single-player match is saved from the pause menu, under a name, and carried on from there or from Play Game exactly where it was. The downloaded game keeps saves as files; the browser keeps them for the site, so a match saved in one is not in the other. The tutorial and multiplayer matches can't be saved.</p>\n");
     Page {
         body,
         ..Page::new("Controls", "Rise of Empires controls and hotkeys.")

@@ -373,6 +373,18 @@ impl SimRuntime {
         self.app.world().resource::<crate::world::MapRares>().all()
     }
 
+    /// Whether `player` has ever seen tile (x, z), as the sim keeps it
+    /// (`systems::Exploration`). The client's fog is its own, built from
+    /// snapshots; it asks this only to start from when a saved match is
+    /// carried on.
+    pub fn has_seen(&self, player: PlayerId, x: i32, z: i32) -> bool {
+        self.app
+            .world()
+            .resource::<crate::systems::Exploration>()
+            .of(player)
+            .is_some_and(|seen| seen.has((x, z)))
+    }
+
     /// Read the latest generated snapshot.
     pub fn get_snapshot(&self) -> Option<&WorldSnapshot> {
         self.latest_snapshot.as_ref()

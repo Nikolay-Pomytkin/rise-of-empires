@@ -28,6 +28,7 @@ mod multiplayer;
 mod pause_menu;
 mod play_menu;
 mod resources;
+mod saves;
 mod score;
 mod selection;
 mod settings_menu;
@@ -55,6 +56,7 @@ pub use multiplayer::*;
 pub use pause_menu::*;
 pub use play_menu::*;
 pub use resources::*;
+pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
 pub use settings_menu::*;
 pub use tips::Tips;
@@ -72,6 +74,16 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
+            // The Save Game and Load Game screens, over the pause menu or
+            // the play menu.
+            .init_resource::<SavesMenu>()
+            .add_systems(
+                EguiPrimaryContextPass,
+                saves::ui_saves_menu
+                    .run_if(in_state(GameState::Paused).or(in_state(GameState::PlayMenu))),
+            )
+            .add_systems(OnExit(GameState::Paused), saves::close_saves_menu)
+            .add_systems(OnExit(GameState::PlayMenu), saves::close_saves_menu)
             .add_systems(
                 Startup,
                 (build_icons::load_build_icons, unit_icons::load_unit_icons),
@@ -168,12 +180,18 @@ impl Plugin for UiPlugin {
             // Main menu (only in MainMenu state)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_main_menu.run_if(in_state(GameState::MainMenu).and(settings_closed)),
+                // (Not for the moment a saved match passes through here on
+                // its way in from another match: see `save_load`.)
+                ui_main_menu.run_if(
+                    in_state(GameState::MainMenu)
+                        .and(settings_closed)
+                        .and(crate::save_load::not_loading),
+                ),
             )
             // Play menu (choose new game or load)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_play_menu.run_if(in_state(GameState::PlayMenu)),
+                ui_play_menu.run_if(in_state(GameState::PlayMenu).and(saves_closed)),
             )
             // Empire selection (in GameSetup state)
             .add_systems(
@@ -193,7 +211,11 @@ impl Plugin for UiPlugin {
             // Pause menu (only in Paused state)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_pause_menu.run_if(in_state(GameState::Paused).and(settings_closed)),
+                ui_pause_menu.run_if(
+                    in_state(GameState::Paused)
+                        .and(settings_closed)
+                        .and(saves_closed),
+                ),
             )
             // Settings, over the main menu or the pause menu.
             .add_systems(

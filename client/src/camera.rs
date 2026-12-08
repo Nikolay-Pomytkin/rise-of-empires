@@ -260,28 +260,46 @@ fn edge_pan_vector(cursor: Vec2, window: Vec2, margin: f32) -> Vec2 {
 }
 
 /// Set when a match is torn down: the next match starts with the camera over
-/// the player's home.
+/// the player's home, or, carried on from a save, where it was.
 #[derive(Resource, Default)]
-struct CameraHome {
+pub struct CameraHome {
     pending: bool,
+    /// Where the camera was in the save being carried on.
+    pub resume: Option<crate::save_load::SavedCamera>,
 }
 
 /// Centre the camera on the player's start when a new match begins (not when
 /// resuming from pause, which also enters `InGame`).
 fn go_home(
     mut home: ResMut<CameraHome>,
+    settings: Res<CameraSettings>,
     session: NonSend<crate::session::SimSession>,
-    mut camera: Query<&mut Transform, With<MainCamera>>,
+    mut camera: Query<(&mut Transform, &mut Projection, &mut CameraState), With<MainCamera>>,
 ) {
+    let resume = home.resume.take();
     if !home.pending {
         return;
     }
     let Some(info) = session.info.as_ref() else {
         return;
     };
-    let Ok(mut transform) = camera.single_mut() else {
+    let Ok((mut transform, mut projection, mut state)) = camera.single_mut() else {
         return;
     };
+    // A saved match opens where the player was looking (the bounds are
+    // kept by `clamp_camera_to_bounds`, as ever).
+    if let Some(saved) = resume.filter(|saved| saved.x.is_finite() && saved.y.is_finite()) {
+        transform.translation.x = saved.x;
+        transform.translation.y = saved.y;
+        if saved.zoom.is_finite() {
+            state.zoom = saved.zoom.clamp(settings.min_zoom, settings.max_zoom);
+            if let Projection::Orthographic(ref mut ortho) = *projection {
+                ortho.scale = state.zoom;
+            }
+        }
+        home.pending = false;
+        return;
+    }
     // Players start at the map's start positions, in player order.
     let (x, z) = info
         .map()

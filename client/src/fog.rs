@@ -171,6 +171,20 @@ impl FogOfWar {
         self.reveal_all || self.reveals_map
     }
 
+    /// Start from what the player had explored when a match was saved:
+    /// every tile `seen` says they had seen, as the sim keeps it (by the
+    /// rule this fog explores by). The soft edges are not kept: they come
+    /// back wherever the player looks again.
+    fn remember(&mut self, seen: impl Fn(i32, i32) -> bool) {
+        for z in -self.half..=self.half {
+            for x in -self.half..=self.half {
+                if let Some(i) = self.index(x, z).filter(|_| seen(x, z)) {
+                    self.explored[i] = 1.0;
+                }
+            }
+        }
+    }
+
     /// While the Cosmodrome holds, every tile is explored, so that once it
     /// is lost the map stays explored, as the sim's exploration keeps it,
     /// and live sight is the player's own again. Returns true if anything
@@ -457,6 +471,16 @@ fn update_fog(
     if !new_tick && !toggled {
         return;
     }
+    // A saved match carried on: the map the player had explored is still
+    // explored. Asked of the sim once, when the fog is new; after that the
+    // fog goes by the snapshots, as in any match.
+    let remembered = fog.last_tick.is_none() && session.loaded;
+    if remembered {
+        if let Some(runtime) = session.runtime.as_ref() {
+            let player = selection.active_player;
+            fog.remember(|x, z| runtime.has_seen(player, x, z));
+        }
+    }
     fog.last_tick = Some(snapshot.tick);
 
     let viewers = viewers(snapshot, &session, selection.active_player);
@@ -466,7 +490,7 @@ fn update_fog(
         .as_ref()
         .is_some_and(|info| fog.explore_territory(info.territory(), selection.active_player));
     let everything_explored = fog.reveals_map && fog.explore_everything();
-    let area = if toggled || borders_explored || everything_explored {
+    let area = if toggled || remembered || borders_explored || everything_explored {
         fog.shown_revealed = fog.revealed();
         Some((0, 0, fog.side - 1, fog.side - 1))
     } else {
@@ -568,6 +592,19 @@ mod tests {
         assert!(other.revealed());
         other.reveal_all = false;
         assert_eq!(other.tile(14, -14), Knowledge::Unexplored);
+    }
+
+    #[test]
+    fn a_saved_match_starts_from_what_was_explored() {
+        let mut fog = fog(10);
+        fog.remember(|x, _| x >= 4);
+        assert_eq!(fog.tile(3, 0), Knowledge::Unexplored);
+        assert_eq!(fog.tile(4, -10), Knowledge::Explored);
+        assert_eq!(fog.tile(10, 10), Knowledge::Explored);
+        // And what is in sight now is, as ever.
+        fog.restamp(&[(Vec2::new(-5.0, 0.0), 2.0)]);
+        assert_eq!(fog.tile(-5, 0), Knowledge::InSight);
+        assert_eq!(fog.tile(6, 0), Knowledge::Explored);
     }
 
     #[test]

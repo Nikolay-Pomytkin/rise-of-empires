@@ -43,6 +43,8 @@ fn carried_on_from(mut runtime: SimRuntime, at: &[u64], after: u64) -> SimRuntim
         let saved = runtime.save().expect("a match that was set up");
         let mut restored = SimRuntime::restore(&through_a_file(&saved)).expect("restores");
         assert_eq!(restored.current_tick(), tick);
+        // What the player is shown on carrying on is what they saved.
+        assert_eq!(hash(&runtime), hash(&restored), "as saved at tick {tick}");
         for step in 1..=after {
             runtime.step();
             restored.step();

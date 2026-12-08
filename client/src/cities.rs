@@ -51,6 +51,9 @@ pub struct CityNames {
     by_town_center: HashMap<EntityId, String>,
     /// Each player's names still to give.
     pools: BTreeMap<PlayerId, CityPool>,
+    /// Every town center named, in the order they were, with its owner
+    /// then: all a save needs to give every city its name back.
+    order: Vec<(EntityId, PlayerId)>,
     /// The match the names belong to: its seed, and who leads which empire.
     key: Option<u64>,
 }
@@ -108,6 +111,76 @@ impl CityNames {
     pub fn of(&self, id: EntityId) -> Option<&str> {
         self.by_town_center.get(&id).map(String::as_str)
     }
+
+    /// Every town center named, in the order they were, with its owner
+    /// then.
+    pub fn named_in_order(&self) -> &[(EntityId, PlayerId)] {
+        &self.order
+    }
+
+    /// The names of a match carried on from a save: every town center in
+    /// `order` named again as it was, so those founded later go on from
+    /// where the names had got to.
+    pub fn resume(
+        &mut self,
+        seed: u64,
+        roster: &MatchRoster,
+        empires: &sim::EmpireData,
+        order: &[(EntityId, PlayerId)],
+    ) {
+        *self = Self {
+            key: Some(match_key(seed, roster)),
+            ..Self::default()
+        };
+        for &(id, owner) in order {
+            self.name(seed, roster, empires, id, owner);
+        }
+    }
+
+    /// Name town center `id`, which `owner` has, if it has no name yet.
+    fn name(
+        &mut self,
+        seed: u64,
+        roster: &MatchRoster,
+        empires: &sim::EmpireData,
+        id: EntityId,
+        owner: PlayerId,
+    ) {
+        if self.by_town_center.contains_key(&id) {
+            return;
+        }
+        let pool = match self.pools.get_mut(&owner) {
+            Some(pool) => pool,
+            None => {
+                let seat = roster.seat(owner);
+                let culture = seat.map_or(Culture::default(), |seat| seat.culture);
+                let Some(empire) =
+                    lists_for(seat.and_then(|s| s.empire_id.as_ref()), culture, empires)
+                else {
+                    return;
+                };
+                self.pools
+                    .entry(owner)
+                    .or_insert_with(|| CityPool::new(&empire.capitals, &empire.cities))
+            }
+        };
+        let name = pool.next(seed, owner, id);
+        self.by_town_center.insert(id, name);
+        self.order.push((id, owner));
+    }
+}
+
+/// What tells one match's names from another's: the seed, and who leads
+/// which empire.
+fn match_key(seed: u64, roster: &MatchRoster) -> u64 {
+    let mut hasher = StateHasher::default();
+    hasher.u64(seed);
+    for seat in &roster.seats {
+        hasher.u8(seat.player.0);
+        hasher.option(seat.empire_id.as_ref(), |h, id| h.str(&id.0));
+        hasher.str(seat.culture.key());
+    }
+    hasher.finish()
 }
 
 /// A well-mixed 64-bit hash of `x` (SplitMix64's finaliser).
@@ -162,14 +235,7 @@ pub fn update_city_names(
     };
     // A new match, or the empires settled after the first snapshot: start
     // over.
-    let mut hasher = StateHasher::default();
-    hasher.u64(session.seed);
-    for seat in &roster.seats {
-        hasher.u8(seat.player.0);
-        hasher.option(seat.empire_id.as_ref(), |h, id| h.str(&id.0));
-        hasher.str(seat.culture.key());
-    }
-    let key = hasher.finish();
+    let key = match_key(session.seed, &roster);
     if names.key != Some(key) {
         *names = CityNames {
             key: Some(key),
@@ -185,25 +251,9 @@ pub fn update_city_names(
         if owner.is_neutral() || names.by_town_center.contains_key(&entity.id) {
             continue;
         }
-        let names = &mut *names;
-        let pool = match names.pools.get_mut(&owner) {
-            Some(pool) => pool,
-            None => {
-                let seat = roster.seat(owner);
-                let culture = seat.map_or(Culture::default(), |seat| seat.culture);
-                let Some(empire) =
-                    lists_for(seat.and_then(|s| s.empire_id.as_ref()), culture, &empires)
-                else {
-                    continue;
-                };
-                names
-                    .pools
-                    .entry(owner)
-                    .or_insert_with(|| CityPool::new(&empire.capitals, &empire.cities))
-            }
-        };
-        let name = pool.next(session.seed, owner, entity.id);
-        names.by_town_center.insert(entity.id, name);
+        // (Bypassing change detection would gain nothing: a new name is a
+        // change.)
+        names.name(session.seed, &roster, &empires, entity.id, owner);
     }
 }
 
