@@ -205,6 +205,14 @@ pub struct Settings {
     pub show_tips: bool,
     /// The tip the next match opens on: the one after the last seen.
     pub next_tip: usize,
+    /// Whether the main menu has offered the tutorial yet: it does once, the
+    /// first time the game starts (`ui::tutorial`).
+    pub tutorial_offered: bool,
+    /// Bring up a hint when something happens in a match that it explains
+    /// (`ui::hints`): stores full, the population cap, the first attack.
+    pub show_hints: bool,
+    /// The hints already shown, by key: each comes up once, ever.
+    pub hints_seen: Vec<String>,
     /// How many of the display's pixels the map is drawn with
     /// (`render::apply_render_scale`). Saved as `map_resolution`: the
     /// `render_scale` of files written before there was `Auto` is whatever
@@ -235,6 +243,9 @@ impl Default for Settings {
             check_for_updates: true,
             show_tips: true,
             next_tip: 0,
+            tutorial_offered: false,
+            show_hints: true,
+            hints_seen: Vec::new(),
             render_scale: RenderScale::default(),
             auto_scale: None,
             frame_limit: FrameLimit::Sixty,
@@ -270,12 +281,15 @@ impl Settings {
         Some(settings)
     }
 
-    /// The defaults, but still knowing which tip comes next and what the
-    /// machine was found to draw in time: those are where the player has
-    /// got to and what they play on, not preferences.
+    /// The defaults, but still knowing which tip comes next, which hints
+    /// were shown, whether the tutorial was offered, and what the machine
+    /// was found to draw in time: those are where the player has got to and
+    /// what they play on, not preferences.
     pub fn defaults(&self) -> Self {
         Self {
             next_tip: self.next_tip,
+            tutorial_offered: self.tutorial_offered,
+            hints_seen: self.hints_seen.clone(),
             auto_scale: self.auto_scale,
             ..Self::default()
         }
@@ -446,6 +460,9 @@ mod tests {
             check_for_updates: false,
             show_tips: false,
             next_tip: 7,
+            tutorial_offered: true,
+            show_hints: false,
+            hints_seen: vec!["storage_full".to_owned()],
             render_scale: RenderScale::Balanced,
             auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
@@ -468,6 +485,11 @@ mod tests {
         // And so do those saved before the tips.
         assert!(settings.show_tips);
         assert_eq!(settings.next_tip, 0);
+        // Or before the tutorial and the hints: offered the one, shown the
+        // others.
+        assert!(!settings.tutorial_offered);
+        assert!(settings.show_hints);
+        assert!(settings.hints_seen.is_empty());
         // Or before the map's resolution could be chosen, or a frame limit.
         assert_eq!(settings.render_scale, RenderScale::default());
         assert_eq!(settings.auto_scale, None);
@@ -514,6 +536,16 @@ mod tests {
         let learnt = Settings::parse("(auto_scale: Some(1.25), map_resolution: Fast)").unwrap();
         assert_eq!(learnt.auto_scale, Some(1.25));
         assert_eq!(learnt.defaults().auto_scale, Some(1.25));
+        // Nor does it offer the tutorial again, or show hints already seen.
+        let seasoned = Settings {
+            tutorial_offered: true,
+            show_hints: false,
+            hints_seen: vec!["pop_cap".to_owned()],
+            ..Settings::default()
+        };
+        assert!(seasoned.defaults().tutorial_offered);
+        assert!(seasoned.defaults().show_hints);
+        assert_eq!(seasoned.defaults().hints_seen, ["pop_cap"]);
         assert_eq!(learnt.defaults().render_scale, RenderScale::default());
         // Nonsense is nothing learnt.
         for bad in ["Some(0.0)", "Some(-2.0)", "Some(inf)", "Some(NaN)", "None"] {
