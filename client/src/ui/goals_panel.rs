@@ -82,6 +82,7 @@ pub fn ui_goals_panel(
     selection: Res<SelectionState>,
     roster: Res<MatchRoster>,
     mut panel: ResMut<GoalsPanel>,
+    mut pins: ResMut<super::Pins>,
 ) {
     if !panel.open {
         return;
@@ -104,7 +105,7 @@ pub fn ui_goals_panel(
     egui::Area::new(egui::Id::new("goals_panel"))
         .anchor(Align2::RIGHT_TOP, [-6.0, top + BELOW_STRIP])
         .show(ctx, |ui| {
-            theme::hud_frame().show(ui, |ui| {
+            let panel = theme::hud_frame().show(ui, |ui| {
                 ui.set_width(WIDTH);
                 ui.horizontal(|ui| {
                     ui.label(
@@ -129,33 +130,44 @@ pub fn ui_goals_panel(
                     });
                 });
                 ui.add_space(2.0);
+                // A scroll bar of its own room, never over the Pin labels.
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
                 egui::ScrollArea::vertical()
                     .max_height(ui.ctx().screen_rect().height() * 0.6)
                     .show(ui, |ui| {
                         for goal in info.goals() {
                             ui.add_space(6.0);
-                            goal_row(
+                            let pin = super::Pin::Goal(goal.id.clone());
+                            let pinned = pins.is_pinned(&pin);
+                            let toggled = goal_row(
                                 ui,
                                 goal,
                                 goal_state(goal, me, snapshot),
+                                pinned,
                                 || info.goal_checklist(goal, &holdings),
                                 |player| roster.empire_name(player),
                             );
+                            if toggled {
+                                pins.toggle(pin);
+                            }
                         }
                     });
             });
+            super::limits::column_reaches(ui.ctx(), panel.response.rect.bottom());
         });
 }
 
 /// One goal: its name (and whether it is a race), what it pays, and where
-/// it stands.
+/// it stands; one still open can be pinned. Whether its pin was clicked.
 fn goal_row(
     ui: &mut egui::Ui,
     goal: &GoalDef,
     state: GoalState,
+    pinned: bool,
     checklist: impl FnOnce() -> Vec<crate::session::Checked>,
     name: impl Fn(PlayerId) -> String,
-) {
+) -> bool {
+    let mut toggled = false;
     let closed = matches!(state, GoalState::WonBy(_));
     let heading = if closed {
         palette::PARCHMENT_DIM
@@ -171,6 +183,27 @@ fn goal_row(
                     .size(11.0),
             )
             .on_hover_text("Only the first to reach it is rewarded");
+        }
+        if state == GoalState::Open {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (text, colour, hover) = if pinned {
+                    ("Pinned", palette::GOLD_BRIGHT, "Click to unpin it")
+                } else {
+                    (
+                        "Pin",
+                        palette::PARCHMENT_DIM,
+                        "Keep its checklist on screen while the panel is closed",
+                    )
+                };
+                let pin = ui.add(
+                    egui::Label::new(RichText::new(text).color(colour).size(11.0))
+                        .sense(egui::Sense::click()),
+                );
+                toggled = pin
+                    .on_hover_text(hover)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+            });
         }
     });
     ui.label(
@@ -208,6 +241,7 @@ fn goal_row(
             }
         }
     }
+    toggled
 }
 
 #[cfg(test)]

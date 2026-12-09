@@ -97,6 +97,9 @@ pub struct SavedView {
     pub groups: Vec<Vec<EntityId>>,
     /// What was selected.
     pub selected: Vec<EntityId>,
+    /// What was pinned to the tracker (`ui::Pins`).
+    #[serde(default)]
+    pub pins: Vec<crate::ui::Pin>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -643,6 +646,7 @@ fn save_match(
     cities: Res<crate::cities::CityNames>,
     groups: Res<crate::control_groups::ControlGroups>,
     selection: Res<crate::input::SelectionState>,
+    pins: Res<crate::ui::Pins>,
     mut report: ResMut<SaveReport>,
     mut clock: ResMut<Autosave>,
     mut log: ResMut<crate::ui::EventLog>,
@@ -659,6 +663,7 @@ fn save_match(
             cities: cities.named_in_order().to_vec(),
             groups: groups.all().to_vec(),
             selected: selection.selected.clone(),
+            pins: pins.all().to_vec(),
         };
         let name = clean_name(&event.name);
         let written = save_of(&name, &mut session, &setup, &roster, view)
@@ -765,6 +770,14 @@ mod tests {
     }
 
     #[test]
+    fn a_view_saved_before_there_were_pins_has_none() {
+        let view: SavedView =
+            ron::from_str("(color: 2, camera: None, cities: [], groups: [], selected: [])")
+                .expect("reads");
+        assert!(view.pins.is_empty());
+    }
+
+    #[test]
     fn a_save_reads_back_as_the_match_it_was() {
         let (mut runtime, setup) = a_match(900);
         let view = SavedView {
@@ -777,6 +790,10 @@ mod tests {
             cities: vec![(EntityId::new(1), PlayerId::PLAYER_1)],
             groups: vec![vec![EntityId::new(4), EntityId::new(5)], Vec::new()],
             selected: vec![EntityId::new(4)],
+            pins: vec![
+                crate::ui::Pin::Building(shared::BuildingType::HagiaSophia),
+                crate::ui::Pin::Goal("settlers".to_owned()),
+            ],
         };
         let body = SaveBody {
             view: view.clone(),
@@ -857,6 +874,7 @@ mod tests {
             cities: cities.named_in_order().to_vec(),
             groups: groups.all().to_vec(),
             selected: vec![town_centers[0].0],
+            pins: vec![crate::ui::Pin::Goal("three_cities".to_owned())],
         };
         let (header, body) = save_of(
             "Before the war",
@@ -1096,6 +1114,7 @@ mod tests {
             .init_resource::<crate::cities::CityNames>()
             .init_resource::<crate::control_groups::ControlGroups>()
             .init_resource::<crate::input::SelectionState>()
+            .init_resource::<crate::ui::Pins>()
             .init_resource::<SaveReport>()
             .init_resource::<Autosave>()
             .init_resource::<crate::ui::EventLog>()

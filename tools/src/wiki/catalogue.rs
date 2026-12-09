@@ -770,6 +770,10 @@ fn goals_page(data: &Data) -> Page {
             "The goals panel lists them with how far along you are: click the flag in the top right corner of the screen, or press {}. Computer opponents are paid for the goals they reach too.",
             "G"
         ),
+        format!(
+            "Up to {} goals, or buildings' requirements, can be pinned to keep their checklists on screen: Pin, beside a goal in the panel, or a right click on a building's button on the build menu while it still lacks something. A pin goes by itself once it is met.",
+            3
+        ),
         "Goals are on unless switched off on the match settings screen or in the lobby. The tutorial has none.".to_owned(),
     ] {
         let _ = writeln!(body, "<li>{line}</li>");

@@ -360,6 +360,9 @@ struct Tile {
     /// What the player must have first (a wonder's requirements), each
     /// with whether they have it, for the tooltip.
     checklist: Vec<crate::session::Checked>,
+    /// A building whose requirements can be pinned to the tracker (it
+    /// still lacks some): whether they are.
+    pin: Option<bool>,
 }
 
 impl Tile {
@@ -435,8 +438,8 @@ pub fn ui_command_card(
     roster: Res<crate::session::MatchRoster>,
     build_icons: Res<super::BuildIcons>,
     unit_pictures: Res<super::UnitIcons>,
-    tips: Res<super::Tips>,
-    tutorial: Res<super::tutorial::Tutorial>,
+    (tips, tutorial): (Res<super::Tips>, Res<super::tutorial::Tutorial>),
+    mut pins: ResMut<super::Pins>,
 ) {
     // The building the tutorial's step wants laid, and its page.
     let focus = tutorial.focus();
@@ -598,6 +601,8 @@ pub fn ui_command_card(
                                     .unwrap_or_default();
                                 if tile.checklist.iter().any(|line| !line.met) {
                                     tile.enabled = false;
+                                    tile.pin =
+                                        Some(pins.is_pinned(&super::Pin::Building(building)));
                                 }
                             }
                             Some((building, tile))
@@ -647,7 +652,21 @@ pub fn ui_command_card(
                             ..Default::default()
                         },
                     ));
-                    if let Some(index) = icon_grid(ui, tiles.iter().map(|(_, t)| t), width) {
+                    let click = icon_grid_clicks(ui, tiles.iter().map(|(_, t)| t), width);
+                    // A right click pins (or unpins) what a building
+                    // requires.
+                    if let Some(TileClick::Secondary(index)) = click {
+                        if let (MenuTile::Building(building), Some(_)) =
+                            (&tiles[index].0, tiles[index].1.pin)
+                        {
+                            pins.toggle(super::Pin::Building(*building));
+                        }
+                    }
+                    let picked = match click {
+                        Some(TileClick::Primary(index)) => Some(index),
+                        _ => None,
+                    };
+                    if let Some(index) = picked {
                         match tiles[index].0 {
                             MenuTile::Building(building) => {
                                 placement.placing = if placement.placing == Some(building) {
@@ -2576,6 +2595,17 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
             palette::INK_DEEP,
         );
     }
+    // Pinned to the tracker: a small pennant in the top right corner.
+    if tile.pin == Some(true) {
+        let at = rect.right_top() + vec2(-11.0, 6.0);
+        let stroke = Stroke::new(1.5_f32, palette::GOLD_BRIGHT);
+        painter.line_segment([at, at + vec2(0.0, 12.0)], stroke);
+        painter.add(egui::Shape::convex_polygon(
+            vec![at, at + vec2(7.0, 2.5), at + vec2(0.0, 5.0)],
+            palette::GOLD_BRIGHT,
+            stroke,
+        ));
+    }
     if let Some(key) = tile.hotkey {
         painter.text(
             rect.left_top() + vec2(5.0, 3.0),
@@ -2675,6 +2705,15 @@ fn icon_tooltip(ui: &mut egui::Ui, tile: &Tile) {
         for line in &tile.checklist {
             checklist_line(ui, line);
         }
+    }
+    match tile.pin {
+        Some(true) => tooltip_note(ui, "Pinned. Right-click to unpin it", palette::GOLD),
+        Some(false) => tooltip_note(
+            ui,
+            "Right-click to pin what it requires on screen",
+            palette::PARCHMENT_DIM,
+        ),
+        None => {}
     }
     // Training one now doesn't stop it saying why another can't be.
     if let Some(blocker) = &tile.blocker {

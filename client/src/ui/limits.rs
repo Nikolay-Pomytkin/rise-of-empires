@@ -24,6 +24,27 @@ const BEFORE_BUTTON: f32 = 7.0;
 /// debug window under it.
 pub const PANEL_BOTTOM: &str = "limits_panel_bottom";
 
+/// The key the bottom of what is stacked under the strip (the goals panel
+/// or the pin tracker, if up; else the strip itself) is kept under this
+/// frame, for the plaques drawn below it (hints, the tutorial's step).
+const COLUMN_BOTTOM: &str = "right_column_bottom";
+
+/// Note that something stacked under the strip reaches down to `bottom`.
+pub fn column_reaches(ctx: &egui::Context, bottom: f32) {
+    let id = egui::Id::new(COLUMN_BOTTOM);
+    ctx.data_mut(|data| {
+        let lowest = data.get_temp::<f32>(id).unwrap_or(0.0).max(bottom);
+        data.insert_temp(id, lowest);
+    });
+}
+
+/// Where a plaque in the top right corner goes: `at` from the top, or
+/// under whatever is stacked under the strip if that reaches lower.
+pub fn below_column(ctx: &egui::Context, at: f32) -> f32 {
+    let bottom = ctx.data(|data| data.get_temp::<f32>(egui::Id::new(COLUMN_BOTTOM)));
+    bottom.map_or(at, |bottom| at.max(bottom + 8.0))
+}
+
 /// How many cities `player` has (town centers, founded or going up) and how
 /// many they may have.
 pub fn cities(
@@ -147,8 +168,11 @@ pub fn ui_limits_panel(
             });
             theme::paint_corner_border(ui.painter(), panel.response.rect, egui::Align::Max);
             let bottom = panel.response.rect.bottom();
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::new(PANEL_BOTTOM), bottom));
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new(PANEL_BOTTOM), bottom);
+                // The column starts over every frame at the strip.
+                data.insert_temp(egui::Id::new(COLUMN_BOTTOM), bottom);
+            });
         });
 }
 
