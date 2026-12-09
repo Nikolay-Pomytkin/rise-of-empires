@@ -456,6 +456,7 @@ fn everyone_sees_a_finished_wonder() {
 #[test]
 fn tribute_pays_exactly_its_rate_up_to_storage() {
     let (mut runtime, layout) = rich_runtime(9);
+    super::without_goals(&mut runtime);
     let (x, z) = layout.start;
     spawn_wonder(&mut runtime, COLOSSUS, ME, (x + 8.0, z), true);
     super::economy::set_stock(&mut runtime, ResourceType::Gold, 0);

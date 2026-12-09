@@ -47,6 +47,15 @@ const REQUIREMENTS: [(bool, &str, &str); 2] = [
     ),
     (false, "Off", "A wonder asks only for its age and its price"),
 ];
+/// The goals switch: the setting, its name and what it means.
+const GOALS: [(bool, &str, &str); 2] = [
+    (
+        true,
+        "On",
+        "Reaching goals (three cities, a trade road) pays rewards",
+    ),
+    (false, "Off", "No goals and no rewards"),
+];
 
 /// The size of each of `count` cards sharing one row of the window with
 /// `gap` between them: a full card where they fit, narrower where not.
@@ -137,8 +146,8 @@ pub fn ui_match_settings(
     }
 }
 
-/// Everything to choose: colour, map, opponents, difficulty, victory and
-/// whether wonders have requirements.
+/// Everything to choose: colour, map, opponents, difficulty, victory,
+/// whether wonders have requirements and whether the match has goals.
 fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Previews) {
     ui.vertical_centered(|ui| {
         section_label(ui, "Your Colour");
@@ -249,6 +258,23 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
         caption(
             ui,
             "A wonder's tile on the build menu lists what it asks for, and how far along you are",
+        );
+        ui.add_space(22.0);
+
+        section_label(ui, "Goals");
+        ui.add_space(12.0);
+        centred_row(ui, 2.0 * SWITCH_SIZE.x + CARD_GAP, CARD_GAP, |ui| {
+            for (on, label, describe) in GOALS {
+                let selected = setup_data.goals == on;
+                if choice_card(ui, SWITCH_SIZE, label, describe, None, selected, true).clicked() {
+                    setup_data.goals = on;
+                }
+            }
+        });
+        ui.add_space(10.0);
+        caption(
+            ui,
+            "Some goals go only to the first to reach them. The Goals panel (G) lists them all",
         );
         ui.add_space(6.0);
     });

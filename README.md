@@ -191,6 +191,10 @@ Seventeen wonders, 6 by 6 tiles each (a town center is 4 by 4), under **Wonders*
 
 The empires panel lists the wonders each empire holds when you hover its row.
 
+### Goals
+
+A match has goals to work toward, each paying a reward the moment you have everything it asks: Settlers (2 cities: 150 food and 150 wood), Three Cities (a race: 200 gold), Standing Army (10 soldiers: 150 food), Trade Route (a trade road: 150 gold), Prospector (a race, 2 rare resources: 200 gold), Fortress (a castle: 200 stone), Growing Nation (a population of 40: 2 citizens) and Wonder Builder (a race, a finished wonder: 300 gold). What a goal asks is counted as a building's requirements are. Resources arrive in full, past the storage limit, and units step out of your capital, past the population cap. A race pays only the first to reach it (players who reach it in the same second share it); every other goal pays each player who gets there, computer opponents too. The goals panel (G, or the flag in the top right corner) lists them, ticked off as you go, and a notice tells you of each you reach and each race a rival wins. Goals are on unless switched off on the match settings screen or in the lobby; the tutorial has none (`assets/data/goals.roe`).
+
 ### Empires and leaders
 
 You lead one of six empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines). Computer opponents have their empire's and leader's bonuses too: each is dealt an empire nobody else leads, in name order after yours, under its first leader (its second once every empire is taken). The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
@@ -244,10 +248,11 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **I**, **H** (barracks selected): train infantry, an archer. **V**, **M** (stable selected): train cavalry, a mounted archer
 - **Right click** with only a town center, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
+- **G**: open or close the goals panel (so does the flag in the top right corner)
 - **F3**: show or hide the debug readout
 - **~** (single-player only): open or close the developer console (Esc also closes it). `give <resource|all> <amount>` adds to your stock, past the storage limit, for example `give gold 500` or `give all 1000`; `age <number|name>` takes you to that age with all Library research up to it; `fog off` shows the whole map and `fog on` brings the fog of war back (`fog` alone switches between them); `help` lists the commands, and the up and down arrows recall earlier ones. While it is open the keyboard types into it, so hotkeys and camera keys wait. There is no console in a multiplayer match
 
-**Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings. **Play Game** lets you choose your empire, leader, colour (eight to pick from; computer players take the others), map, opponents, difficulty, how the match is won and whether wonders have requirements; the match settings screen scrolls on small windows.
+**Quick Battle** (main menu) starts straight away, leading a random empire under one of its leaders in a random colour, against the opponents last chosen in match settings. **Play Game** lets you choose your empire, leader, colour (eight to pick from; computer players take the others), map, opponents, difficulty, how the match is won, whether wonders have requirements and whether there are goals; the match settings screen scrolls on small windows.
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
@@ -258,7 +263,7 @@ Units behind a building, tree or mountain show through as an outline in their em
 ### Headless simulation
 
 ```bash
-cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--victory <capital|conquest|territory|wonders>] [--no-requirements]
+cargo run -p tools --bin headless_sim -- <ticks> <seed> [commands.ron] [--ai <0-7>] [--difficulty <easy|medium|hard>] [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--no-goals]
 ```
 
 The runner boots `SimRuntime`, spawns the skirmish, steps the requested ticks, and prints each player's totals and the snapshot hash. `--ai` adds computer opponents, which play as the run goes.

@@ -214,9 +214,10 @@ impl Page {
 }
 
 /// The wiki's sections, in the side bar and on the main page.
-pub(crate) const SECTIONS: [(&str, &str); 11] = [
+pub(crate) const SECTIONS: [(&str, &str); 12] = [
     ("economy.html", "Economy"),
     ("rares.html", "Rare resources"),
+    ("goals.html", "Goals"),
     ("combat.html", "Combat"),
     ("victory.html", "Victory"),
     ("maps.html", "Maps"),

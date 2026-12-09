@@ -157,6 +157,11 @@ pub struct SkirmishSetup {
     /// without them; see [`crate::requirements`].
     #[serde(default = "on")]
     pub requirements: bool,
+    /// Whether the match has goals (`assets/data/goals.roe`: "Three
+    /// cities: 200 gold"). On unless the match is set up without them; see
+    /// [`crate::goals`].
+    #[serde(default = "on")]
+    pub goals: bool,
 }
 
 /// What a setting that is on unless switched off reads as when a file
@@ -181,6 +186,7 @@ impl SkirmishSetup {
             victory: VictoryCondition::Capital,
             rulers: Vec::new(),
             requirements: true,
+            goals: true,
         }
     }
 
@@ -290,5 +296,14 @@ mod tests {
         assert!(old.requirements);
         let off: SkirmishSetup = ron::from_str("(requirements: false)").unwrap();
         assert!(!off.requirements);
+    }
+
+    #[test]
+    fn goals_are_on_unless_a_setup_switches_them_off() {
+        assert!(SkirmishSetup::default().goals);
+        let old: SkirmishSetup = ron::from_str("(map: Islands, ai_opponents: 2)").unwrap();
+        assert!(old.goals);
+        let off: SkirmishSetup = ron::from_str("(goals: false)").unwrap();
+        assert!(!off.goals);
     }
 }

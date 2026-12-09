@@ -489,6 +489,23 @@ fn lobby_view(
             }
         }
     });
+    setting_row(ui, "Goals", |ui| {
+        for (on, label, describe) in [
+            (
+                true,
+                "Goals",
+                "Reaching goals (three cities, a trade road) pays rewards",
+            ),
+            (false, "No goals", "No goals and no rewards"),
+        ] {
+            if text_chip(ui, label, settings.goals == on, host)
+                .on_hover_text(describe)
+                .clicked()
+            {
+                settings.goals = on;
+            }
+        }
+    });
     if host && settings != lobby.settings {
         net.send(ClientMessage::UpdateSettings(settings));
     }

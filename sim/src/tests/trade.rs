@@ -12,6 +12,7 @@ use shared::*;
 fn trading_runtime() -> (SimRuntime, SkirmishLayout, EntityId) {
     let mut runtime = SimRuntime::init_with_map(20, 77, MapKind::Open);
     let layout = runtime.bootstrap_skirmish();
+    super::without_goals(&mut runtime);
     runtime
         .sim_world_mut()
         .get_player_mut(ME)
