@@ -2716,7 +2716,10 @@ def farm(stage="ripe"):
     # Stooks clear of where the two workers stand (sim work_spot: about
     # (-1.0, 0.65) and (0.55, -1.0)).
     stooks = ((-0.85, -0.7), (0.05, 0.05), (0.95, 0.8), (-0.2, 1.05), (1.05, -0.3), (-1.05, 0.0), (0.4, -0.55), (0.6, 0.35))
-    fields.wheat_field(stage, -h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, soil=soil, stooks=stooks)
+    if stage == fields.PIGS:
+        fields.pig_pen(-h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11)
+    else:
+        fields.wheat_field(stage, -h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, soil=soil, stooks=stooks)
     # Rail fence round the plot, with an open gate at the front.
     e = h - 0.05
     _fence(m, (-e, -e), (-e, e), posts=7)
@@ -3929,7 +3932,11 @@ def farm_mediterranean(stage="ripe"):
     dirt_patch(h, h, seed=35)
     box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
     soil = fields.soil_material("field_soil_dry", (0.36, 0.26, 0.16), (0.2, 0.14, 0.085))
-    fields.wheat_field(stage, -h + 0.14, h - 0.14, -h + 0.16, -0.12, seed=40, soil=soil, stooks=((-0.6, -0.75), (0.95, -0.35), (0.2, -1.1)))
+    if stage == fields.PIGS:
+        fields.pig_pen(-h + 0.14, h - 0.14, -h + 0.16, -0.12, seed=40, pigs=6)
+    else:
+        fields.wheat_field(stage, -h + 0.14, h - 0.14, -h + 0.16, -0.12, seed=40, soil=soil, stooks=((-0.6, -0.75), (0.95, -0.35), (0.2, -1.1)))
+    stage = fields.crop_stage(stage)
     # Vines at the back, on plain earth, a worker's width apart (one
     # worker stands between the rows, about (-1.0, 0.65)).
     box((2 * h - 0.2, h - 0.1, 0.02), (0, h / 2, 0.05), soil, bevel=False)
@@ -3966,18 +3973,26 @@ def farm_asian(stage="ripe"):
     dirt_patch(h, h, seed=36)
     box((2 * h - 0.1, 2 * h - 0.1, 0.06), (0, 0, 0.03), m["soil"])
     rng = random.Random(36)
+    pigs = stage == fields.PIGS
+    stage = fields.crop_stage(stage)
     if stage == "harvested":
         floor = fields.soil_material("paddy_mud", (0.2, 0.15, 0.1), (0.1, 0.075, 0.05), roughness=0.45, scale=9.0)
     else:
         floor = fields.paddy_water()
     plants = fields.Plants(f"rice_{stage}")
     side = h - 0.16
-    for (cx, cy) in ((-q, -q), (q, -q), (-q, q)):
+    # Keeping pigs, the front paddies are drained into their pen.
+    for (cx, cy) in ((-q, q),) if pigs else ((-q, -q), (q, -q), (-q, q)):
         box((side, side, 0.02), (cx, cy, 0.065), floor, bevel=False)
         fields.paddy(plants, rng, cx, cy, side / 2 - 0.03, 0.075, stage)
-    for s in (-1, 1):
+    if pigs:
+        fields.pig_pen(-h + 0.1, h - 0.1, -h + 0.1, -0.08, seed=36, pigs=8, z=0.062)
+    for s in (-1, 1) if not pigs else (-1,):
         bund = box((2 * h - 0.1, 0.12, 0.07), (0, 0, 0.07), tint(m["soil"], 1.1))
         bund.rotation_euler = (0, 0, 0 if s < 0 else math.pi / 2)
+    if pigs:
+        # Only the back half still divided, between the paddy and the shelter.
+        box((0.12, h - 0.05, 0.07), (0, h / 2, 0.07), tint(m["soil"], 1.1))
     if stage == "harvested":
         # The harvest hung over a bamboo rack at the back of a paddy.
         x0, x1, y = -h + 0.15, -0.15, h - 0.22

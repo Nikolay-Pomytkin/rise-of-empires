@@ -583,7 +583,10 @@ def farm(stage="ripe"):
     mdl.dirt_patch(h, h, seed=11)
     box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
     soil = fields.soil_material("field_soil", (0.25, 0.18, 0.11), (0.13, 0.09, 0.055))
-    _wheat_field(stage, h, soil, (_PUMP_PLOT, _MACHINE_PLOT))
+    if stage == fields.PIGS:
+        fields.pig_pen(-h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, clear=(_PUMP_PLOT, _MACHINE_PLOT))
+    else:
+        _wheat_field(stage, h, soil, (_PUMP_PLOT, _MACHINE_PLOT))
 
     # The fence, with an opening at the front for the gates.
     e = h - 0.05
@@ -603,7 +606,11 @@ def farm(stage="ripe"):
 
     _hand_pump(m, 1.24, 1.2)
     _signpost(m, -e + 0.09, -e + 0.09)
-    if stage in ("tilled", "sprouting"):
+    if stage == fields.PIGS:
+        # Feed for the pigs, in sacks by the gate.
+        for k, (sx, sy) in enumerate(((-1.2, -1.1), (-1.05, -1.2), (-1.18, -0.95))):
+            mdl._sack(m, sx, sy, rot=0.4 + k * 0.7, r=0.075)
+    elif stage in ("tilled", "sprouting"):
         _seed_drill(m, -1.16, -0.93)
         mdl._sack(m, -0.82, -1.32, rot=0.4, r=0.07)
         mdl._sack(m, -0.95, -1.34, rot=1.1, r=0.065)

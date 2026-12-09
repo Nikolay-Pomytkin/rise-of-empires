@@ -907,6 +907,8 @@ def farm_asian(stage="ripe"):
     mdl.dirt_patch(h, h, seed=96, mat=m["loess"])
     box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
     rng = random.Random(96)
+    pigs = stage == fields.PIGS
+    stage = fields.crop_stage(stage)
     if stage == "harvested":
         floor = fields.soil_material("paddy_mud", (0.2, 0.15, 0.1), (0.1, 0.075, 0.05), roughness=0.45, scale=9.0)
     else:
@@ -934,7 +936,10 @@ def farm_asian(stage="ripe"):
     plants.finish()
     # Millet before the paddies.
     soil = fields.soil_material("anc_as_field_soil", (0.36, 0.25, 0.14), (0.2, 0.13, 0.07))
-    fields.wheat_field(stage, -0.1, h - 0.14, -h + 0.16, -0.06, seed=97, soil=soil, stooks=((0.3, -0.5), (0.95, -0.9), (0.85, -0.3)))
+    if pigs:
+        fields.pig_pen(-0.1, h - 0.14, -h + 0.16, -0.06, seed=97, pigs=5)
+    else:
+        fields.wheat_field(stage, -0.1, h - 0.14, -h + 0.16, -0.06, seed=97, soil=soil, stooks=((0.3, -0.5), (0.95, -0.9), (0.85, -0.3)))
     # A woven fence along the back.
     wattle_fence(m, (-e, e), (e, e), h=0.2)
     wattle_fence(m, (e, -e), (e, e), h=0.2)

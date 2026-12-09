@@ -218,7 +218,7 @@ for _culture in CULTURES:
     ):
         ASSETS_CFG[f"{_building}_{_culture}"] = ASSETS_CFG[_building]
 # Farms through the season: every stage of a culture's farm like the farm.
-FARM_STAGES = ("tilled", "sprouting", "growing", "harvested")  # and ripe: `farm`
+FARM_STAGES = ("tilled", "sprouting", "growing", "harvested", "pigs")  # and ripe: `farm`
 for _culture in ("", *(f"_{c}" for c in CULTURES)):
     for _stage in FARM_STAGES:
         ASSETS_CFG[f"farm_{_stage}{_culture}"] = ASSETS_CFG["farm"]

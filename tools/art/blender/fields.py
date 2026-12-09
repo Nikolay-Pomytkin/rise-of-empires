@@ -14,6 +14,13 @@ grapes beads. Every part carries its own colour in the `tint` attribute,
 varied a little at random, and one material shades them all. They stay
 about knee-high: the game draws fields flat under every unit, so a tall crop
 could never hide the legs of a citizen standing in it.
+
+Some farms keep pigs instead (`PIGS`, a look of its own the game gives
+some farms for the whole match): the field is a muddy pen with wallows, a
+feed trough, a bed of straw and a herd of pigs, some rooting, some lying
+down, a sow with her piglets (`pig_pen`). A builder draws it where its crop
+would be, and whatever else it grows beside it (vines, rice) as growing
+(`crop_stage`).
 """
 
 import math
@@ -26,6 +33,15 @@ from mathutils import Vector, noise
 import kit
 
 STAGES = ("tilled", "sprouting", "growing", "ripe", "harvested")
+# A farm that keeps pigs: not a stage of the season, the same all year.
+PIGS = "pigs"
+
+
+def crop_stage(stage):
+    """The stage a farm's other crops are drawn at: as they are, or growing
+    beside a pig pen."""
+    return "growing" if stage == PIGS else stage
+
 
 # Colours (linear RGB).
 SPROUT = (0.2, 0.42, 0.07)
@@ -41,6 +57,17 @@ RICE_RIPE_LEAF = (0.5, 0.44, 0.13)
 RICE_GRAIN = (0.74, 0.52, 0.14)
 VINE_WOOD = (0.2, 0.13, 0.08)
 GRAPE = (0.12, 0.05, 0.12)
+# Pigs: pink, pale, ginger and black coats, and the mud on their trotters.
+PIG_COATS = ((0.78, 0.4, 0.36), (0.86, 0.58, 0.5), (0.4, 0.16, 0.07), (0.05, 0.042, 0.04))
+SNOUT = (0.62, 0.27, 0.25)
+MUD = (0.12, 0.085, 0.05)
+TROUGH_WOOD = (0.25, 0.16, 0.09)
+STY_WOOD = (0.2, 0.13, 0.075)
+STY_ROOF = (0.16, 0.12, 0.08)
+DOORWAY = (0.02, 0.015, 0.01)
+# Pigs are drawn this much bigger than life beside the citizens, to read.
+PIG_SIZE = 1.35
+FEED = (0.55, 0.4, 0.17)
 
 # The wind: ripe crops lean a little this way.
 WIND = Vector((0.5, 0.3, 0.0))
@@ -257,6 +284,17 @@ class Plants:
         for i in range(4):
             self._face([ring[i], ring[(i + 1) % 4], t], tint)
             self._face([ring[(i + 1) % 4], ring[i], b], tint)
+
+    def slab(self, centre, size, heading, tint):
+        """A box `size` (along, across, up) on `centre` (its bottom middle),
+        turned to `heading`."""
+        c = Vector(centre)
+        d = Vector((math.cos(heading), math.sin(heading), 0.0))
+        s = Vector((-d.y, d.x, 0.0))
+        a, b, h = size[0] / 2, size[1] / 2, size[2]
+        v = [self.bm.verts.new(c + d * (a * i) + s * (b * j) + Vector((0, 0, h * k))) for k in (0, 1) for i in (-1, 1) for j in (-1, 1)]
+        for q in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            self._face([v[i] for i in q], tint)
 
     def finish(self, mat=None):
         mesh = bpy.data.meshes.new(self.name)
@@ -551,3 +589,217 @@ def olive_tree(x, y, seed=0):
     for tip in tips:
         flora.crown(cards, rng, tuple(tip + Vector((0.0, 0.0, 0.05))), (0.2, 0.2, 0.14), 260, 0.055)
     cards.finish()
+
+
+# -----------------------------------------------------------------------------
+# Pigs
+# -----------------------------------------------------------------------------
+
+
+def pig(plants, x, y, heading, coat, size=1.0, pose="stand", seed=0, z=0.0):
+    """A pig at (x, y) facing `heading`: a round barrel of a body on short
+    legs, a head that tapers to a flat snout, flopped ears and a curled
+    tail. `pose` is `stand`, `root` (snout in the mud) or `lie` (flat out on
+    its side, legs out)."""
+    rng = random.Random(seed)
+    size *= PIG_SIZE
+    d = Vector((math.cos(heading), math.sin(heading), 0.0))
+    s = Vector((-d.y, d.x, 0.0))
+    base = Vector((x, y, z))
+    coat = _vary(rng, coat, 0.06)
+    lying = pose == "lie"
+    length, r = 0.27 * size, 0.068 * size
+    leg = 0.0 if lying else 0.05 * size
+    zc = 0.055 * size if lying else leg + r * 0.9
+    roll = 0.035 * size if lying else 0.0  # a lying pig's back is off to one side
+
+    def at(along, across, up):
+        return base + d * along + s * (across + (roll if up > zc * 0.5 else 0.0)) + Vector((0.0, 0.0, up))
+
+    # The body: round in the middle, blunt at both ends, the shoulders a
+    # little higher than the rump.
+    rings = 9
+    points, radii = [], []
+    for k in range(rings + 1):
+        t = -1.0 + 2.0 * k / rings
+        points.append(at(t * length / 2, 0.0, zc + 0.008 * size * t))
+        radii.append(r * max(0.0, 1.0 - t * t) ** 0.42 * (1.0 + 0.06 * t))
+    radii[0] = radii[-1] = 0.0
+    plants.tube(points, radii, coat, sides=10)
+    # The head: down and forward from the shoulders to a flat snout.
+    front = length / 2 - 0.02 * size
+    drop = 0.08 * size if pose == "root" else (0.0 if lying else 0.018 * size)
+    hz = zc + (0.0 if lying else 0.012 * size)
+    head = [
+        at(front - 0.03 * size, 0.0, hz),
+        at(front + 0.02 * size, 0.0, hz - drop * 0.35),
+        at(front + 0.06 * size, 0.0, hz - drop * 0.75),
+        at(front + 0.095 * size, 0.0, hz - drop),
+        at(front + 0.1 * size, 0.0, hz - drop),
+    ]
+    plants.tube(head, [0.055 * size, 0.05 * size, 0.036 * size, 0.024 * size, 0.0], coat, sides=8)
+    tip = head[3]
+    toward = (head[4] - head[2]).normalized()
+    plants.tube([tip - toward * 0.004 * size, tip + toward * 0.006 * size, tip + toward * 0.0062 * size], [0.025 * size, 0.024 * size, 0.0], _vary(rng, SNOUT, 0.05), sides=8)
+    # Ears flopped forward over the eyes.
+    for side in (-1, 1):
+        root = head[1] + s * (side * 0.03 * size) + Vector((0, 0, 0.03 * size))
+        plants.blade(root, heading + side * 0.55, 0.05 * size, 0.018 * size, rise=0.9, droop=2.2, tint=_vary(rng, coat, 0.04), segments=3, twist=0.2)
+    # Legs: short, muddy at the trotters; a lying pig's stick out sideways.
+    for along in (-0.085, 0.08):
+        for side in (-1, 1):
+            if lying:
+                if side < 0:
+                    continue
+                top = at(along * size, -0.02 * size, zc - 0.01 * size)
+                foot = top + s * (-0.1 * size) + d * (0.02 * size * (1 if along > 0 else -1)) + Vector((0, 0, -0.035 * size))
+                plants.tube([top, top.lerp(foot, 0.6), foot], [0.016 * size, 0.013 * size, 0.011 * size], coat, sides=5)
+                plants.tube([top.lerp(foot, 0.75), foot], [0.012 * size, 0.011 * size], MUD, sides=5)
+            else:
+                top = at(along * size, side * 0.035 * size, zc - r * 0.4)
+                knee = at(along * size, side * 0.036 * size, leg * 0.45)
+                foot = at(along * size, side * 0.037 * size, 0.004)
+                plants.tube([top, knee], [0.019 * size, 0.015 * size], coat, sides=5)
+                plants.tube([knee, foot], [0.015 * size, 0.012 * size], MUD, sides=5)
+    # A curled tail.
+    tail = []
+    for k in range(6):
+        a = k * 1.3
+        tail.append(at(-length / 2 - 0.004 * size + 0.008 * size * math.sin(a), 0.008 * size * math.cos(a), zc + 0.025 * size + 0.004 * size * k))
+    plants.tube(tail, [0.0045 * size] * 5 + [0.0], coat, sides=4)
+
+
+def pen_mud():
+    """A pig pen's floor: churned, wet earth."""
+    return soil_material("pen_mud", (0.2, 0.12, 0.06), (0.06, 0.04, 0.022), roughness=0.55, scale=14.0)
+
+
+def wallow_water():
+    """A wallow: shallow brown water over mud, glossy."""
+    mat = bpy.data.materials.get("wallow")
+    if mat:
+        return mat
+    mat = paddy_water().copy()
+    mat.name = "wallow"
+    mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.11, 0.075, 0.04, 1.0)
+    return mat
+
+
+def _disc(name, x, y, rx, ry, z, mat, seed=0):
+    """A flat, wobbly ellipse at height z."""
+    bm = bmesh.new()
+    n = 20
+    centre = bm.verts.new((x, y, z))
+    ring = []
+    for k in range(n):
+        a = math.tau * k / n
+        wob = 1.0 + 0.12 * noise.noise(Vector((math.cos(a) * 2.0, math.sin(a) * 2.0, seed * 1.7)))
+        ring.append(bm.verts.new((x + rx * wob * math.cos(a), y + ry * wob * math.sin(a), z)))
+    for k in range(n):
+        bm.faces.new((centre, ring[k], ring[(k + 1) % n]))
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.data.materials.append(mat)
+    return obj
+
+
+# Where the sim stands a farm's two workers (`work_spot`): no pig there.
+_WORKERS = ((-1.0, 0.65), (0.55, -1.0))
+
+
+def pig_pen(x0, x1, y0, y1, seed, clear=(), pigs=10, workers=_WORKERS, z=0.045):
+    """A pig pen over the rectangle: trampled mud with a wallow or two, a
+    low plank sty at the back, a feed trough and a bed of straw, and `pigs` pigs among them (a sow among
+    them suckling piglets), kept off `clear` ((x0, x1, y0, y1) rectangles
+    where the farm's own things stand) and the workers' spots, its floor at
+    height `z`."""
+    rng = random.Random(seed)
+    furrowed_soil(x0, x1, y0, y1, 0.6, 0.006, pen_mud(), z=z, seed=seed, res=0.03, name="pen_floor")
+    dz = z - 0.045
+    w, h = x1 - x0, y1 - y0
+    taken = [(cx, cy, 0.26) for cx, cy in workers] + [((a + b) / 2, (c + e) / 2, 0.0) for a, b, c, e in clear]
+
+    def free(x, y, r):
+        if not (x0 + r <= x <= x1 - r and y0 + r <= y <= y1 - r):
+            return False
+        if any(a - r <= x <= b + r and c - r <= y <= e + r for a, b, c, e in clear):
+            return False
+        return all(math.hypot(x - tx, y - ty) >= r + tr for tx, ty, tr in taken)
+
+    def place(r, tries=400):
+        for _ in range(tries):
+            x, y = rng.uniform(x0, x1), rng.uniform(y0, y1)
+            if free(x, y, r):
+                taken.append((x, y, r))
+                return x, y
+        return None
+
+    plants = Plants("pigs")
+    # The sty, in the back corner (toward +x, +y, behind everything else).
+    sx, sy = x1 - 0.3, y1 - 0.26
+    if free(sx, sy, 0.0) and w > 1.2 and h > 1.0:
+        a = math.pi  # its doorway toward -x
+        plants.slab((sx, sy, 0.04 + dz), (0.44, 0.36, 0.2), a, STY_WOOD)
+        plants.slab((sx - 0.225, sy, 0.04 + dz), (0.012, 0.14, 0.14), a, DOORWAY)
+        for k in range(3):
+            # A low roof of planks, pitched front to back.
+            plants.slab((sx + 0.06 - 0.12 * k, sy, 0.24 + dz - 0.012 * k), (0.15, 0.42, 0.018), a, _vary(rng, STY_ROOF, 0.1))
+        taken.append((sx, sy, 0.3))
+        for k in range(30):
+            base = Vector((sx - 0.3 + rng.uniform(-0.06, 0.06), sy + rng.uniform(-0.15, 0.15), 0.05 + dz))
+            plants.blade(base, rng.uniform(0, math.tau), rng.uniform(0.04, 0.07), 0.006, rise=0.15, droop=0.2, tint=_vary(rng, STRAW, 0.15), segments=2, twist=1.4)
+    # Wallows.
+    for k in range(2 if w * h > 2.0 else 1):
+        spot = place(0.22)
+        if spot:
+            _disc(f"wallow_{k}", spot[0], spot[1], rng.uniform(0.17, 0.24), rng.uniform(0.11, 0.16), 0.052 + dz, wallow_water(), seed=seed + k)
+            # Someone always lies in the wallow.
+            if k == 0:
+                pig(plants, spot[0], spot[1], rng.uniform(0, math.tau), PIG_COATS[0], 0.95, "lie", seed=seed + 40, z=dz)
+    # The trough, with feed in it and pigs at it.
+    spot = place(0.24)
+    if spot:
+        tx, ty = spot
+        a = rng.choice((0.0, math.pi / 2)) + rng.uniform(-0.15, 0.15)
+        length = 0.36
+        plants.slab((tx, ty, 0.045 + dz), (length, 0.11, 0.015), a, TROUGH_WOOD)
+        for side in (-1, 1):
+            plants.slab((tx + side * 0.05 * -math.sin(a), ty + side * 0.05 * math.cos(a), 0.045 + dz), (length, 0.016, 0.07), a, _vary(rng, TROUGH_WOOD, 0.08))
+        for end in (-1, 1):
+            plants.slab((tx + end * (length / 2) * math.cos(a), ty + end * (length / 2) * math.sin(a), 0.045 + dz), (0.016, 0.11, 0.07), a, TROUGH_WOOD)
+        plants.slab((tx, ty, 0.06 + dz), (length - 0.03, 0.08, 0.035), a, FEED)
+        for side in (-1, 1):
+            # Heads in the trough from either side.
+            fx = tx + side * 0.2 * -math.sin(a) + rng.uniform(-0.06, 0.06) * math.cos(a)
+            fy = ty + side * 0.2 * math.cos(a) + rng.uniform(-0.06, 0.06) * math.sin(a)
+            pig(plants, fx, fy, a - side * math.pi / 2, rng.choice(PIG_COATS[:3]), 1.0, "root", seed=seed + 50 + side, z=dz)
+            taken.append((fx, fy, 0.14))
+    # A bed of straw, with the sow and her litter on it.
+    spot = place(0.24)
+    if spot:
+        bx, by = spot
+        for _ in range(140):
+            a, r = rng.uniform(0, math.tau), 0.2 * math.sqrt(rng.random())
+            base = Vector((bx + r * math.cos(a), by + r * math.sin(a) * 0.8, 0.05 + dz))
+            plants.blade(base, rng.uniform(0, math.tau), rng.uniform(0.04, 0.07), 0.006, rise=0.15, droop=0.2, tint=_vary(rng, STRAW, 0.15), segments=2, twist=1.4)
+        heading = rng.uniform(0, math.tau)
+        pig(plants, bx, by, heading, PIG_COATS[1], 1.1, "lie", seed=seed + 60, z=dz)
+        side = Vector((-math.sin(heading), math.cos(heading), 0.0))
+        for k in range(4):
+            along = -0.08 + 0.055 * k
+            px = bx + math.cos(heading) * along - side.x * 0.1
+            py = by + math.sin(heading) * along - side.y * 0.1
+            pig(plants, px, py, heading - math.pi / 2 + rng.uniform(-0.3, 0.3), PIG_COATS[1 if k % 2 else 0], 0.45, "root", seed=seed + 70 + k, z=dz)
+    # The rest of the herd about the pen.
+    left = max(0, pigs - 5)
+    for k in range(left):
+        spot = place(0.17)
+        if not spot:
+            continue
+        pose = ("stand", "root", "root", "stand", "lie")[k % 5]
+        coat = PIG_COATS[(k * 3 + seed) % len(PIG_COATS)]
+        pig(plants, spot[0], spot[1], rng.uniform(0, math.tau), coat, rng.uniform(0.9, 1.05), pose, seed=seed + 80 + k, z=dz)
+    plants.finish()

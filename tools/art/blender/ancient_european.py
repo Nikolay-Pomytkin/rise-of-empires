@@ -566,7 +566,10 @@ def farm(stage="ripe"):
     ground(m, h)
     box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
     soil = fields.soil_material("field_soil", (0.25, 0.18, 0.11), (0.13, 0.09, 0.055))
-    _field(stage, h, soil, (_STEADING_PLOT,))
+    if stage == fields.PIGS:
+        fields.pig_pen(-h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, clear=(_STEADING_PLOT,))
+    else:
+        _field(stage, h, soil, (_STEADING_PLOT,))
     e = h - 0.06
     hurdle(m, (-e, -0.6), (-e, e), h=0.24, seed=1)
     hurdle(m, (-e, e), (e, e), h=0.24, seed=2)
