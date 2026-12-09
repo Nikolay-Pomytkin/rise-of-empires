@@ -43,9 +43,13 @@ const REQUIREMENTS: [(bool, &str, &str); 2] = [
     (
         true,
         "On",
-        "Some wonders ask for farms, cities or an army first",
+        "Some wonders and buildings ask for others first, or an army",
     ),
-    (false, "Off", "A wonder asks only for its age and its price"),
+    (
+        false,
+        "Off",
+        "Nothing asks for more than its age, research and price",
+    ),
 ];
 /// The goals switch: the setting, its name and what it means.
 const GOALS: [(bool, &str, &str); 2] = [
@@ -244,7 +248,7 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
         );
         ui.add_space(22.0);
 
-        section_label(ui, "Wonder Requirements");
+        section_label(ui, "Building Requirements");
         ui.add_space(12.0);
         centred_row(ui, 2.0 * SWITCH_SIZE.x + CARD_GAP, CARD_GAP, |ui| {
             for (on, label, describe) in REQUIREMENTS {
@@ -257,7 +261,7 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
         ui.add_space(10.0);
         caption(
             ui,
-            "A wonder's tile on the build menu lists what it asks for, and how far along you are",
+            "A building's tile on the build menu lists what it asks for, and how far along you are",
         );
         ui.add_space(22.0);
 

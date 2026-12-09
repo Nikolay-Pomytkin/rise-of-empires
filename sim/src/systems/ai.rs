@@ -3224,6 +3224,15 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// A new city, for a building it must have in more cities than it has:
+    /// at its city limit, the research that allows another first.
+    fn found_a_city_for_a_requirement(&mut self) -> Progress {
+        match self.found_a_city_for_a_wonder() {
+            Progress::OutOfReach => self.raise_the_city_limit(),
+            progress => progress,
+        }
+    }
+
     /// What it holds, as requirements count it (`shared::Holdings`, the
     /// sim's own reckoning when a foundation is laid).
     fn holdings(&self) -> shared::Holdings {
@@ -3268,6 +3277,7 @@ impl<'a> Turn<'a> {
                 };
                 self.age_allows(def)
                     && (building.is_wall()
+                        || self.profile.expands
                         || def.per_city.is_none_or(|limit| limit * towns >= count))
             }
             Requirement::CitiesWith { building, cities } => {
@@ -3293,7 +3303,8 @@ impl<'a> Turn<'a> {
     /// Work toward the first of the requirements it is `lacking`, one step
     /// at a time: for a building, the research that unlocks it, then one
     /// more, in a city without one where it is asked city by city (a new
-    /// city, where it has too few), or a stretch of wall along its
+    /// city, where it has too few and founds cities; likewise for more of
+    /// a building than its cities may hold), or a stretch of wall along its
     /// capital's border; soldiers or the units asked for (and the building
     /// to hold them: a university for scholars); trade roads and rare
     /// resources through its markets, caravans and merchants. Underway
@@ -3345,10 +3356,7 @@ impl<'a> Turn<'a> {
             let towns = self.towns().count() as u32;
             let without = self.towns().any(|town| !holdings.city_has(town.id.0, kind));
             if towns < cities && !without {
-                return match self.found_a_city_for_a_wonder() {
-                    Progress::OutOfReach => self.raise_the_city_limit(),
-                    progress => progress,
-                };
+                return self.found_a_city_for_a_requirement();
             }
         }
         // A building that may stand outside its cities (an oil well, on a
@@ -3361,7 +3369,20 @@ impl<'a> Turn<'a> {
                     .is_some()
         });
         let Some(town) = town else {
-            return Progress::OutOfReach;
+            // So many to a city, and its cities too few to hold what is
+            // asked (three castles, one to a city): a new city, as for a
+            // building asked city by city.
+            let towns = self.towns().count() as u32;
+            let short = matches!(
+                requirement,
+                Requirement::Buildings { count, .. }
+                    if def.per_city.is_some_and(|limit| limit * towns < count)
+            );
+            return if short && self.profile.expands {
+                self.found_a_city_for_a_requirement()
+            } else {
+                Progress::OutOfReach
+            };
         };
         if !self.budget.can_afford(&def.cost) {
             return Progress::Saving;
@@ -3418,9 +3439,12 @@ impl<'a> Turn<'a> {
     }
 
     /// Toward `count` trade roads: what it trades for gold with (a city to
-    /// trade with, a market, caravans), a market in each of its trading
-    /// cities too, so there are pairs of posts to open, and a caravan more
-    /// while those it has all keep to roads already open.
+    /// trade with, a market, caravans), a market too in each of its trading
+    /// cities with room for one, so there are pairs of posts to open, and a
+    /// caravan more while those it has all keep to roads already open. It
+    /// saves only for a market it could lay: a city too full for one is
+    /// passed over (its town center is a post all the same), or everything
+    /// that waits on a wonder would wait on a market that never comes.
     fn open_trade_roads(&mut self, count: u32) -> Progress {
         let opened = self.state.trade_roads.len() as u32;
         if opened >= count {
@@ -3432,23 +3456,33 @@ impl<'a> Turn<'a> {
             Progress::Underway | Progress::OutOfReach => {}
         }
         let holdings = self.holdings();
-        let far: Vec<&'a BuildingView> = self
+        let without: Vec<&'a BuildingView> = self
             .trading_cities()
             .into_iter()
             .filter(|town| !holdings.city_has(town.id.0, BuildingType::Market))
             .collect();
-        if let Some(town) = far.first() {
+        if !without.is_empty() {
             if self
                 .own_buildings()
                 .any(|b| b.building_type == BuildingType::Market && b.under_construction)
             {
                 return Progress::Underway;
             }
-            return if self.construct_in(BuildingType::Market, Some(town)) {
-                Progress::Ordered
-            } else {
-                Progress::Saving
-            };
+            let room = self.def(BuildingType::Market).and_then(|def| {
+                let town = without
+                    .iter()
+                    .copied()
+                    .find(|town| self.find_site_in(def, Some(town)).is_some())?;
+                Some((def, town))
+            });
+            if let Some((def, town)) = room {
+                if !self.budget.can_afford(&def.cost) {
+                    return Progress::Saving;
+                }
+                if self.construct_in(BuildingType::Market, Some(town)) {
+                    return Progress::Ordered;
+                }
+            }
         }
         let caravans = self.count_units(UnitType::Caravan);
         if self.train(UnitType::Caravan, caravans.max(CARAVANS) + 1) {
@@ -5677,6 +5711,15 @@ mod tests {
     /// The commands `act` has a medium opponent's turn at `table` order.
     fn turn_orders(table: &Table, act: impl FnOnce(&mut Turn)) -> Vec<GameCommand> {
         let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
+        turn_orders_as(table, &profile, act)
+    }
+
+    /// [`turn_orders`], for an opponent of `profile`.
+    fn turn_orders_as(
+        table: &Table,
+        profile: &AiProfile,
+        act: impl FnOnce(&mut Turn),
+    ) -> Vec<GameCommand> {
         let rules = Rules {
             data: &table.data,
             map: &table.map,
@@ -5688,7 +5731,7 @@ mod tests {
         };
         let mut turn = Turn {
             player: ME,
-            profile: &profile,
+            profile,
             state: &table.state,
             view: &table.view,
             rules: &rules,
@@ -5703,6 +5746,116 @@ mod tests {
         };
         act(&mut turn);
         turn.commands
+    }
+
+    /// Working toward trade roads, a market is saved for only where one can
+    /// be laid: a trading city too full for one holds nothing back (as
+    /// `Saving` would: the age, the research and every other wonder wait on
+    /// it), and a caravan more goes between the posts there are.
+    #[test]
+    fn a_trading_city_with_no_room_for_a_market_holds_nothing_back() {
+        let mut table = Table::new();
+        in_age(&mut table, "classical_age");
+        table.state.storage = ResourceBundle::splat(2000);
+        table.building(BuildingType::Market, (-6.0, -6.0), false);
+        let far = (20.0, 0.0);
+        second_city(&mut table, far);
+        // Its usual caravans, all trading: nothing more to train for gold.
+        for _ in 0..CARAVANS {
+            table.unit(UnitType::Caravan, None);
+            table.view.units.last_mut().unwrap().trading = true;
+        }
+        table.state.population_cap = table.state.population + 10;
+        let citizen = table.citizen(Task::Idle);
+        let roads = |table: &Table| {
+            let mut progress = Progress::OutOfReach;
+            let commands = turn_orders(table, |turn| {
+                turn.idle.push(citizen);
+                progress = turn.open_trade_roads(2);
+            });
+            (progress, commands)
+        };
+
+        // With room for a market in the far city: saved for, then laid.
+        let (progress, commands) = roads(&table);
+        assert_eq!(progress, Progress::Saving);
+        assert!(commands.is_empty(), "{commands:?}");
+        table.state.resources = ResourceBundle::splat(2000);
+        let (progress, commands) = roads(&table);
+        assert_eq!(progress, Progress::Ordered);
+        assert_eq!(laid(&table, &commands), vec![BuildingType::Market]);
+
+        // The far city built up from end to end: no market, so a caravan
+        // more, and nothing saved for when that can't be paid either.
+        for dx in (-15..=15).step_by(3) {
+            for dz in (-15..=15).step_by(3) {
+                let at = (far.0 + dx as f32, far.1 + dz as f32);
+                table.building(BuildingType::Barracks, at, false);
+            }
+        }
+        let (progress, commands) = roads(&table);
+        assert_eq!(progress, Progress::Ordered);
+        assert!(laid(&table, &commands).is_empty());
+        assert!(trains(&commands, UnitType::Caravan), "{commands:?}");
+        table.state.resources = ResourceBundle::default();
+        let (progress, commands) = roads(&table);
+        assert_eq!(progress, Progress::Underway);
+        assert!(commands.is_empty(), "{commands:?}");
+    }
+
+    /// Three castles, one to a city (the Kremlin): an opponent that founds
+    /// cities can get there from one city, by founding more; one that
+    /// doesn't can't.
+    #[test]
+    fn an_opponent_that_founds_cities_founds_one_for_castles_it_has_no_city_for() {
+        let castles = Requirement::Buildings {
+            building: BuildingType::Castle,
+            count: 3,
+        };
+        let mut table = Table::new();
+        in_age(&mut table, "medieval_age");
+        table.state.resources = ResourceBundle::splat(5000);
+        table.state.storage = ResourceBundle::splat(5000);
+        // A second city allowed.
+        table.state.researched_techs.push("civic_1".into());
+        table.building(BuildingType::Barracks, (6.0, -6.0), false);
+        table.building(BuildingType::Castle, (-6.0, 6.0), false);
+        let citizen = table.citizen(Task::Idle);
+        let toward = |table: &Table, difficulty: AiDifficulty| {
+            let profile = AiProfile::for_difficulty(difficulty);
+            let mut can = false;
+            let mut progress = Progress::OutOfReach;
+            let commands = turn_orders_as(table, &profile, |turn| {
+                turn.idle.push(citizen);
+                can = turn.can_build_toward(&castles);
+                progress = turn.meet_requirements(&[castles]);
+            });
+            (can, progress, laid(table, &commands))
+        };
+
+        // Its one city has its castle.
+        assert_eq!(
+            toward(&table, AiDifficulty::Medium),
+            (false, Progress::OutOfReach, vec![])
+        );
+        assert_eq!(
+            toward(&table, AiDifficulty::Hard),
+            (true, Progress::Ordered, vec![BuildingType::TownCenter])
+        );
+        // A city without one gets its castle before another city is founded.
+        second_city(&mut table, (20.0, 0.0));
+        assert_eq!(
+            toward(&table, AiDifficulty::Hard),
+            (true, Progress::Ordered, vec![BuildingType::Castle])
+        );
+        // At its city limit, the research that allows another city.
+        table.building(BuildingType::Castle, (26.0, 6.0), false);
+        table.building(BuildingType::Library, (-6.0, -6.0), false);
+        let profile = AiProfile::for_difficulty(AiDifficulty::Hard);
+        let commands = turn_orders_as(&table, &profile, |turn| {
+            turn.meet_requirements(&[castles]);
+        });
+        assert_eq!(researches(&commands), vec!["civic_2".to_owned()]);
     }
 
     #[test]

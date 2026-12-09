@@ -135,6 +135,11 @@ impl Plugin for UiPlugin {
                 goals_panel::toggle_goals_panel.run_if(in_state(GameState::InGame)),
             )
             .add_systems(OnEnter(GameState::MainMenu), goals_panel::close_goals_panel)
+            // A multiplayer match is left for its lobby, not the main menu.
+            .add_systems(
+                OnEnter(GameState::Multiplayer),
+                goals_panel::close_goals_panel,
+            )
             // Pinned goals and buildings: met ones go, with a notice.
             .init_resource::<Pins>()
             .add_systems(
@@ -144,6 +149,7 @@ impl Plugin for UiPlugin {
                     .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
             )
             .add_systems(OnEnter(GameState::MainMenu), tracker::clear_pins)
+            .add_systems(OnEnter(GameState::Multiplayer), tracker::clear_pins)
             .add_systems(OnExit(GameState::InGame), close_console)
             // Tips at the start of a match.
             .init_resource::<Tips>()
