@@ -8,7 +8,7 @@ use shared::{Domain, EntityId, UnitType};
 use crate::data::UnitDef;
 
 /// Marker component for unit entities
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Unit {
     pub unit_type: UnitType,
     /// Its tier (`UnitDef::tier`): its owner's, kept up to date by
@@ -29,18 +29,22 @@ impl Unit {
 }
 
 /// Marker for citizen-specific behavior
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Citizen;
 
 /// Where a unit may go. Ships are always at sea. Land units take to the
 /// water, rowing little boats, while their owner has a finished dockyard
 /// (`sailing_system`).
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct Mobility(pub Domain);
 
 /// A fishing boat's job: the fish site it was sent to, whether it is there
 /// casting its nets, and its catch in progress (thousandths of a unit).
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct Fisher {
     pub node: Option<EntityId>,
     pub casting: bool,
@@ -61,7 +65,9 @@ impl Fisher {
 /// merchant to a spot, whoever's), how long it has been setting up there,
 /// and its income in progress (thousandths of a unit). While it is
 /// `deployed`, its owner holds the site's rare.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct Merchant {
     pub site: Option<EntityId>,
     pub spot: u8,
@@ -81,20 +87,20 @@ impl Merchant {
 
 /// A rare resource site: part of the map, like a resource node, but worked
 /// by merchants rather than citizens (`shared::rares`).
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RareSite(pub shared::Rare);
 
 /// A unit inside a building or aboard a ship, out of sight: a scholar
 /// working in its university, a soldier garrisoned in a castle, or a land
 /// unit aboard a transport (which carries it along: `ferry_system`). It
 /// takes no orders and doesn't move by itself.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Inside(pub EntityId);
 
 /// The way a unit is to face once it stands on `spot`, the place a
 /// formation gave it (`GameCommand::Move` with a facing). Any later order
 /// removes it.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Facing {
     pub spot: (f32, f32),
     /// A unit vector on the grid.
@@ -108,19 +114,19 @@ pub const ON_SPOT: f32 = 0.75;
 /// A soldier on its way into one of its owner's buildings to garrison it
 /// (`GameCommand::Garrison`). `garrison_system` lets it in once it gets
 /// there, if there is room; any other order calls it off.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Garrisoning(pub EntityId);
 
 /// A land unit on its way aboard one of its owner's transports
 /// (`GameCommand::Board`). `ferry_system` takes it aboard once it is
 /// beside the ship, if there is room; any other order calls it off.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Boarding(pub EntityId);
 
 /// A transport sailing to put those aboard ashore (`GameCommand::Unload`):
 /// `ferry_system` lets them off on the land beside it once it stops,
 /// nearest `land` first. Any other order calls it off.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Unloading {
     pub land: (f32, f32),
 }
@@ -129,17 +135,17 @@ pub struct Unloading {
 /// inside (a scholar, out of a university). It lives as any other citizen,
 /// and `GameCommand::Garrison` sends it back into such a building, where it
 /// is that unit again.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Vocation(pub UnitType);
 
 /// A unit spared attrition inside other players' borders
 /// (`attrition_immune` in units.roe): a scout.
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AttritionImmune;
 
 /// A unit that can explore by itself (`explores` in units.roe): a scout.
 /// `explore_system` steers it while `exploring`.
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Explorer {
     pub exploring: bool,
     /// The tile it is making for: the nearest it can reach from which it
@@ -182,7 +188,9 @@ impl Explorer {
 /// trained it) for a city to trade with, and sets out for the farthest as
 /// soon as there is one. With neither it is idle: any other order ends its
 /// trading, and so does losing both ends of its route.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(
+    Component, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub struct Trader {
     pub home: Option<EntityId>,
     pub away: Option<EntityId>,

@@ -26,6 +26,7 @@ pub mod components;
 pub mod data;
 pub mod rng;
 pub mod runtime;
+pub mod save;
 pub mod scenario;
 pub mod systems;
 pub mod tick;
@@ -44,6 +45,7 @@ pub use components::*;
 pub use data::*;
 pub use rng::*;
 pub use runtime::*;
+pub use save::{RestoreError, SavedEntity, SavedMatch};
 pub use scenario::SkirmishLayout;
 pub use tick::*;
 pub use world::*;
@@ -107,6 +109,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(systems::Roads::default())
             .insert_resource(systems::Obstacles::default())
             .insert_resource(systems::Exploration::default())
+            .insert_resource(save::Noticed::default())
             .add_message::<SnapshotEvent>()
             // One fixed order per tick. Deferred commands apply between
             // steps, so each system sees what the previous one spawned.

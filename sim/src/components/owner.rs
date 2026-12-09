@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use shared::PlayerId;
 
 /// Owner component - which player owns this entity
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Owner {
     pub player_id: PlayerId,
 }

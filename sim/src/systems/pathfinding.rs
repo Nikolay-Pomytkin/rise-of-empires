@@ -329,7 +329,12 @@ pub fn pathfinding_system(
     obstacles: Res<Obstacles>,
     roads: Res<Roads>,
     mut units: PathQuery,
+    ticks: bevy_ecs::system::SystemChangeTick,
+    mut noticed: ResMut<crate::save::Noticed>,
 ) {
+    // A destination that changes after this waits for the next tick: a
+    // saved match keeps which.
+    noticed.targets = Some(ticks.this_run());
     for (entity, pos, mut target, mut task, repath, mobility, mut facing, owner) in units.iter_mut()
     {
         let own = task.as_ref().and_then(|t| t.building());

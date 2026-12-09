@@ -5,7 +5,7 @@ use bevy_ecs::prelude::*;
 use crate::data::UnitDef;
 
 /// Health component for damageable entities
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Health {
     pub current: u32,
     pub max: u32,
@@ -42,7 +42,7 @@ impl Health {
 }
 
 /// Combat stats for units (stub for future implementation)
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CombatStats {
     /// Base attack damage
     pub attack_damage: u32,

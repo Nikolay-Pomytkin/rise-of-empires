@@ -5,6 +5,7 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{vec2, Color32};
 
 use super::theme::{self, palette};
+use crate::save_load::AUTOSAVE_MINUTES;
 use crate::settings::{FrameLimit, HealthBars, RenderScale, Settings, SettingsMenu};
 
 const WIDTH: f32 = 460.0;
@@ -121,6 +122,9 @@ pub fn ui_settings_menu(
                         row(ui, "Hints during a match", |ui| {
                             on_off(ui, &mut edited.show_hints)
                         });
+                        // Into the quick save, in a single-player match.
+                        let autosave = format!("Autosave ({AUTOSAVE_MINUTES} minutes)");
+                        row(ui, &autosave, |ui| on_off(ui, &mut edited.autosave));
                         row(ui, "Debug readout (F3)", |ui| {
                             on_off(ui, &mut edited.show_debug)
                         });

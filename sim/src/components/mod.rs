@@ -22,7 +22,7 @@ use bevy_ecs::prelude::*;
 use shared::EntityId;
 
 /// Marker component linking Bevy Entity to simulation EntityId
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SimEntity {
     pub id: EntityId,
 }
@@ -35,7 +35,7 @@ impl SimEntity {
 
 /// Position component for simulation entities
 /// Uses Vec3 where Y is height (for 3D orthographic rendering)
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SimPosition {
     pub x: f32,
     pub y: f32, // Height
@@ -64,7 +64,7 @@ impl SimPosition {
 }
 
 /// Velocity component for moving entities
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Velocity {
     pub x: f32,
     pub z: f32,
@@ -97,7 +97,7 @@ impl Velocity {
 }
 
 /// Movement target for units
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MoveTarget {
     pub x: f32,
     pub z: f32,
@@ -118,7 +118,7 @@ impl MoveTarget {
 /// Waypoints around buildings and water towards a [`MoveTarget`], nearest
 /// first. Set by `pathfinding_system` whenever the target changes; the unit
 /// walks to each in turn, then to the target itself.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Path {
     pub waypoints: Vec<(f32, f32)>,
     /// The movement cell the unit was hemmed in at when the path was
@@ -129,11 +129,11 @@ pub struct Path {
 
 /// Asks `pathfinding_system` for a new path: the old one ran into something
 /// that wasn't there when it was planned.
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Repath;
 
 /// Selection state - which players have this entity selected
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Selected {
     pub by_players: Vec<shared::PlayerId>,
 }

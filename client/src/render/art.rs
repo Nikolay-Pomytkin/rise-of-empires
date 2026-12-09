@@ -1465,6 +1465,13 @@ pub fn set_player_colors(colors: [u8; 8]) {
     }
 }
 
+/// The colour `player` has in this match, as an index into [`TEAM_RGB`]:
+/// what a save keeps, to give [`match_colors`] again.
+pub fn player_color(player: PlayerId) -> u8 {
+    let slot = team_index(Some(player)).min(PLAYER_COLORS.len() - 1);
+    PLAYER_COLORS[slot].load(Ordering::Relaxed)
+}
+
 /// The team colour of an owner, as sRGB bytes.
 pub fn team_rgb(owner: Option<PlayerId>) -> [u8; 3] {
     let player = team_index(owner).min(PLAYER_COLORS.len() - 1);

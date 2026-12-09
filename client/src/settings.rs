@@ -224,6 +224,9 @@ pub struct Settings {
     pub auto_scale: Option<f32>,
     /// The most frames a second a match is drawn at.
     pub frame_limit: FrameLimit,
+    /// Write a single-player match into the quick save every few minutes
+    /// (`save_load::autosave`).
+    pub autosave: bool,
 }
 
 impl Default for Settings {
@@ -249,6 +252,7 @@ impl Default for Settings {
             render_scale: RenderScale::default(),
             auto_scale: None,
             frame_limit: FrameLimit::Sixty,
+            autosave: true,
         }
     }
 }
@@ -466,6 +470,7 @@ mod tests {
             render_scale: RenderScale::Balanced,
             auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
+            autosave: false,
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));

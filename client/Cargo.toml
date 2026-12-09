@@ -18,6 +18,10 @@ protocol = { workspace = true }
 ewebsock = { workspace = true }
 serde = { workspace = true }
 ron = { workspace = true }
+# Saved matches are deflated and kept as text (src/save_load.rs): a browser
+# gives a page only a few megabytes to keep.
+miniz_oxide = "0.8"
+base64 = "0.22"
 bevy_egui = { workspace = true }
 # Derive macros emit `::bevy_ecs` / `::bevy_state` paths, and the water
 # material's `Asset`, `TypePath` and `AsBindGroup` emit `::bevy_asset`,

@@ -112,6 +112,25 @@ impl Seen {
         }
     }
 
+    /// What a player has seen, from the runs [`Self::saved`] gave. `None`
+    /// if they are not a map of this size's.
+    fn restored(half: i32, saved: &[(u32, u64)]) -> Option<Self> {
+        let mut seen = Self::new(half);
+        let bits = words(saved, seen.tiles.len())?;
+        for index in 0..seen.side * seen.side {
+            if bit(&bits, index) {
+                seen.mark(seen.tile_at(index));
+            }
+        }
+        Some(seen)
+    }
+
+    /// The tiles seen, one bit each, as runs of words: all a saved match
+    /// keeps, since the rest follows from it.
+    fn saved(&self) -> Vec<(u32, u64)> {
+        runs(&self.tiles)
+    }
+
     fn on_map(&self, (x, z): (i32, i32)) -> bool {
         x.abs() <= self.half && z.abs() <= self.half
     }
@@ -300,6 +319,42 @@ impl Seen {
     }
 }
 
+/// What every player has seen, as a saved match keeps it: the map's half
+/// extent, and for each player (by id) one bit per tile, set for those seen,
+/// row-major by z then x, 64 tiles to a word. Seen and unseen land both come
+/// in long stretches, so the words are kept as runs: how many in a row, and
+/// the word.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedSeen {
+    pub half: i32,
+    pub players: BTreeMap<u8, Vec<(u32, u64)>>,
+}
+
+/// `words` as runs of equal ones.
+fn runs(words: &[u64]) -> Vec<(u32, u64)> {
+    let mut runs: Vec<(u32, u64)> = Vec::new();
+    for &word in words {
+        match runs.last_mut() {
+            Some((count, last)) if *last == word && *count < u32::MAX => *count += 1,
+            _ => runs.push((1, word)),
+        }
+    }
+    runs
+}
+
+/// The words `runs` stand for, if there are `len` of them.
+fn words(runs: &[(u32, u64)], len: usize) -> Option<Vec<u64>> {
+    let total: u64 = runs.iter().map(|&(count, _)| u64::from(count)).sum();
+    if total != len as u64 {
+        return None;
+    }
+    let mut words = Vec::with_capacity(len);
+    for &(count, word) in runs {
+        words.extend(std::iter::repeat_n(word, count as usize));
+    }
+    Some(words)
+}
+
 /// What every player has seen of the map so far.
 #[derive(Resource, Clone, Debug)]
 pub struct Exploration {
@@ -369,6 +424,31 @@ impl Exploration {
                 }
             }
         }
+    }
+
+    /// What everyone has seen, for a saved match.
+    pub(crate) fn saved(&self) -> SavedSeen {
+        SavedSeen {
+            half: self.half,
+            players: self
+                .players
+                .iter()
+                .map(|(&id, seen)| (id, seen.saved()))
+                .collect(),
+        }
+    }
+
+    /// The record [`Self::saved`] was made from. `None` if the bits are not
+    /// a map of that size's.
+    pub(crate) fn restored(saved: &SavedSeen) -> Option<Self> {
+        let mut players = BTreeMap::new();
+        for (&id, bits) in &saved.players {
+            players.insert(id, Seen::restored(saved.half, bits)?);
+        }
+        Some(Self {
+            half: saved.half.max(0),
+            players,
+        })
     }
 
     /// For the state hash: each player's id, how many tiles they have seen,
@@ -788,6 +868,30 @@ pub fn explore_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_seen_is_saved_as_runs_and_read_back() {
+        let mut exploration = Exploration::new(40);
+        let me = PlayerId::PLAYER_1;
+        exploration.see(me, 3.0, -7.0, 9.0);
+        exploration.see(me, -30.0, 22.0, 5.0);
+        exploration.see_all(PlayerId::PLAYER_2);
+        let saved = exploration.saved();
+        // Far fewer runs than words: a map of 81 by 81 tiles has 103.
+        assert!(saved.players[&1].len() < 60, "{}", saved.players[&1].len());
+        assert_eq!(saved.players[&2].len(), 2);
+        let restored = Exploration::restored(&saved).expect("the same map");
+        assert_eq!(restored.fingerprint(), exploration.fingerprint());
+        assert_eq!(restored.of(me), exploration.of(me));
+        assert_eq!(restored.saved(), saved);
+
+        // Bits of a map of another size are refused.
+        let mut wrong = saved.clone();
+        wrong.half = 41;
+        assert!(Exploration::restored(&wrong).is_none());
+        assert_eq!(words(&runs(&[5, 5, 0, 7]), 4), Some(vec![5, 5, 0, 7]));
+        assert_eq!(words(&runs(&[5, 5, 0, 7]), 5), None);
+    }
     use shared::MapKind;
 
     const ME: PlayerId = PlayerId::PLAYER_1;

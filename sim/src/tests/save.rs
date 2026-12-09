@@ -1,0 +1,350 @@
+//! Saving a match and carrying it on.
+
+use bevy_ecs::prelude::*;
+use shared::{
+    AiDifficulty, GameCommand, MapKind, PlayerId, SkirmishSetup, StampedCommand, Stance, UnitType,
+};
+
+use super::spawn_unit_at;
+
+use crate::save::accounted_for;
+use crate::{RestoreError, SavedMatch, SimRuntime};
+
+const TICK_RATE: u32 = 20;
+
+fn setup(map: MapKind, opponents: u8, difficulty: AiDifficulty) -> SkirmishSetup {
+    SkirmishSetup {
+        map,
+        ai_opponents: opponents,
+        difficulty,
+        ..SkirmishSetup::default()
+    }
+}
+
+fn hash(runtime: &SimRuntime) -> u64 {
+    runtime.get_snapshot().expect("a snapshot").compute_hash()
+}
+
+/// The save as a file holds it, read back.
+fn through_a_file(saved: &SavedMatch) -> SavedMatch {
+    let text = ron::ser::to_string(saved).expect("a save is written");
+    ron::from_str(&text).expect("and read back")
+}
+
+/// Run `runtime` to each of `at`, and there save it, restore the save and
+/// check the restored match runs on for `after` ticks exactly as the one
+/// saved does. The original goes on from where the comparison left it.
+fn carried_on_from(mut runtime: SimRuntime, at: &[u64], after: u64) -> SimRuntime {
+    for &tick in at {
+        assert!(runtime.current_tick() <= tick, "tick {tick} has passed");
+        while runtime.current_tick() < tick {
+            runtime.step();
+        }
+        let saved = runtime.save().expect("a match that was set up");
+        let mut restored = SimRuntime::restore(&through_a_file(&saved)).expect("restores");
+        assert_eq!(restored.current_tick(), tick);
+        // What the player is shown on carrying on is what they saved.
+        assert_eq!(hash(&runtime), hash(&restored), "as saved at tick {tick}");
+        for step in 1..=after {
+            runtime.step();
+            restored.step();
+            assert_eq!(
+                hash(&runtime),
+                hash(&restored),
+                "saved at tick {tick}, apart {step} ticks later"
+            );
+        }
+    }
+    runtime
+}
+
+#[test]
+fn a_restored_match_runs_on_as_the_saved_one_would_have() {
+    // Opponents at war on open land: citizens at work, building, research,
+    // armies on the march and fighting, cities falling.
+    let open = setup(MapKind::Open, 3, AiDifficulty::Hard);
+    let (runtime, _) = SimRuntime::start_match(TICK_RATE, 77, &open);
+    carried_on_from(runtime, &[1, 500, 2_500, 6_000, 12_000], 400);
+}
+
+#[test]
+fn a_match_across_the_sea_is_restored_too() {
+    // Islands: fishing boats, dockyards, caravans rowing, transports
+    // loading and landing.
+    let islands = setup(MapKind::Islands, 2, AiDifficulty::Hard);
+    let (runtime, _) = SimRuntime::start_match(TICK_RATE, 4242, &islands);
+    carried_on_from(runtime, &[3_000, 9_000, 15_000], 400);
+}
+
+#[test]
+fn the_players_own_orders_carry_over() {
+    // Orders that keep state of their own between ticks: citizens sent off
+    // in formation, a scout exploring, soldiers on patrol and holding
+    // ground. And a command still waiting for its tick when the match is
+    // saved.
+    let (mut runtime, base) = SimRuntime::start_skirmish(
+        TICK_RATE,
+        9,
+        &setup(MapKind::EastWest, 1, AiDifficulty::Medium),
+    );
+    let me = PlayerId::PLAYER_1;
+    let (x, z) = base.start;
+    let spot = |runtime: &SimRuntime, dx: f32, dz: f32| {
+        runtime
+            .map()
+            .nearest_land(x + dx, z + dz, 6)
+            .expect("land by the town center")
+    };
+    let at = spot(&runtime, 3.0, 3.0);
+    let scout = spawn_unit_at(&mut runtime, UnitType::Scout, me, at);
+    let mut soldiers = Vec::new();
+    for step in 0..4 {
+        let at = spot(&runtime, -3.0 - step as f32, 3.0);
+        soldiers.push(spawn_unit_at(&mut runtime, UnitType::Infantry, me, at));
+    }
+    let at = spot(&runtime, 3.0, -4.0);
+    let archer = spawn_unit_at(&mut runtime, UnitType::Archer, me, at);
+    let order = |tick, sequence, command| StampedCommand::new(tick, me, sequence, command);
+    runtime.enqueue_commands(vec![
+        order(
+            2,
+            0,
+            GameCommand::Explore {
+                scouts: vec![scout],
+            },
+        ),
+        order(
+            2,
+            1,
+            GameCommand::Move {
+                entities: base.citizens.clone(),
+                target_x: x + 9.0,
+                target_z: z + 6.0,
+                facing: Some([1.0, 0.0]),
+            },
+        ),
+        order(
+            2,
+            2,
+            GameCommand::Patrol {
+                entities: soldiers,
+                target_x: x + 10.0,
+                target_z: z - 6.0,
+            },
+        ),
+        order(
+            2,
+            3,
+            GameCommand::SetStance {
+                entities: vec![archer],
+                stance: Stance::HoldGround,
+            },
+        ),
+        // Waiting when the match is saved at tick 30.
+        order(
+            45,
+            4,
+            GameCommand::Move {
+                entities: base.citizens[..2].to_vec(),
+                target_x: x - 8.0,
+                target_z: z - 5.0,
+                facing: None,
+            },
+        ),
+    ]);
+    let runtime = carried_on_from(runtime, &[30, 400, 1_500], 300);
+    let snapshot = runtime.get_snapshot().expect("a snapshot");
+    let exploring = snapshot
+        .entities
+        .iter()
+        .any(|entity| entity.id == scout && entity.exploring);
+    assert!(exploring, "the scout is still exploring");
+}
+
+#[test]
+fn a_match_saved_right_after_it_is_restored_is_the_same_save() {
+    let (mut runtime, _) =
+        SimRuntime::start_match(TICK_RATE, 5, &setup(MapKind::Open, 2, AiDifficulty::Hard));
+    for _ in 0..1_200 {
+        runtime.step();
+    }
+    let saved = runtime.save().expect("a match that was set up");
+    let first = ron::ser::to_string(&saved).expect("written");
+    let mut restored = SimRuntime::restore(&through_a_file(&saved)).expect("restores");
+    let again = ron::ser::to_string(&restored.save().expect("set up")).expect("written");
+    assert_eq!(first, again);
+}
+
+#[test]
+fn a_save_of_another_world_is_refused() {
+    let (mut runtime, _) =
+        SimRuntime::start_match(TICK_RATE, 5, &setup(MapKind::Open, 1, AiDifficulty::Easy));
+    runtime.step();
+    let saved = runtime.save().expect("a match that was set up");
+
+    // As a version of the game that made another map from the seed would
+    // find it.
+    let elsewhere = SavedMatch {
+        seed: saved.seed + 1,
+        ..saved.clone()
+    };
+    assert_eq!(
+        SimRuntime::restore(&elsewhere).err(),
+        Some(RestoreError::OtherWorld)
+    );
+
+    // And a save whose opponents are not the match's.
+    let fewer = SavedMatch {
+        opponents: Vec::new(),
+        ..saved.clone()
+    };
+    assert!(matches!(
+        SimRuntime::restore(&fewer),
+        Err(RestoreError::Damaged(_))
+    ));
+    assert!(SimRuntime::restore(&saved).is_ok());
+}
+
+#[test]
+fn a_world_with_no_setup_has_nothing_to_save() {
+    let mut runtime = SimRuntime::init(TICK_RATE, 1);
+    runtime.bootstrap_skirmish();
+    assert!(runtime.save().is_none());
+}
+
+#[test]
+fn every_component_in_a_match_is_saved_or_made_again() {
+    // A long match between hard opponents has most of what the game has.
+    let (mut runtime, _) = SimRuntime::start_match(
+        TICK_RATE,
+        4242,
+        &setup(MapKind::Islands, 2, AiDifficulty::Hard),
+    );
+    for _ in 0..6_000 {
+        runtime.step();
+    }
+    let known = accounted_for();
+    let world = runtime.world_mut();
+    let mut with_ids = world.query_filtered::<Entity, With<crate::SimEntity>>();
+    let entities: Vec<Entity> = with_ids.iter(world).collect();
+    for entity in entities {
+        for info in world.inspect_entity(entity).expect("it is there") {
+            let kind = info.type_id().expect("a Rust type");
+            assert!(
+                known.contains(&kind),
+                "{} is neither saved nor made again: add it to `saved_entity!` in save.rs",
+                info.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_kind_of_value_survives_the_file() {
+    use crate::components::*;
+    use shared::{EntityId, NodeClaim, RallyPoint, ResourceBundle, ResourceType};
+
+    // Values a match between opponents may never hold: each order, task
+    // and rally point, and numbers text could get wrong.
+    let awkward = [0.1 + 0.2, -0.0, 1.0e-7, f32::MAX, -123_456.79, 1.0 / 3.0];
+    let orders = [
+        CombatOrder::None,
+        CombatOrder::Attack(EntityId::new(7)),
+        CombatOrder::AttackMove { x: 0.3, z: -9.25 },
+        CombatOrder::Patrol {
+            from: (awkward[0], awkward[1]),
+            to: (awkward[2], awkward[5]),
+            outbound: true,
+        },
+    ];
+    let tasks = [
+        Task::Idle,
+        Task::Build(EntityId::new(3)),
+        Task::Work {
+            building: EntityId::new(4),
+            slot: 2,
+        },
+        Task::Repair(EntityId::new(5)),
+    ];
+    let rallies = [
+        RallyPoint::Ground {
+            x: 1.5,
+            z: awkward[4],
+        },
+        RallyPoint::Building(EntityId::new(11)),
+    ];
+    let mut entities = Vec::new();
+    for (index, &number) in awkward.iter().enumerate() {
+        let mut explorer = Explorer::default();
+        explorer.start();
+        explorer.goal = Some((3, -4));
+        explorer.skipped.insert((-7, 2));
+        explorer.skipped.insert((8, 8));
+        let mut queue = ProductionQueue::new(5);
+        queue.rally = Some(rallies[index % rallies.len()]);
+        queue.items.push(ProductionItem::research(
+            "bronze_working",
+            ResourceBundle::new(1, 2, 3),
+            40,
+        ));
+        let mut workplace = Workplace::new(ResourceType::Wood, 4, 60, TICK_RATE);
+        workplace.nodes.push(NodeClaim {
+            node: EntityId::new(21),
+            x: number,
+            z: 2.0,
+            stand: (number, -number),
+            second: (index % 2 == 0).then_some((0.5, number)),
+        });
+        entities.push(crate::SavedEntity {
+            id: index as u64 + 1,
+            position: Some(SimPosition::with_height(number, 0.0, -number)),
+            velocity: Some(Velocity::new(number, number)),
+            move_target: Some(MoveTarget::new(number, 2.0 * number)),
+            path: Some(Path {
+                waypoints: vec![(number, 1.0), (2.0, number)],
+                escape: (index % 2 == 1).then_some((4, -4)),
+            }),
+            facing: Some(Facing {
+                spot: (number, number),
+                toward: (0.0, 1.0),
+            }),
+            combatant: Some(Combatant {
+                order: orders[index % orders.len()],
+                stance: Stance::Aggressive,
+                target: Some(EntityId::new(9)),
+                anchor: Some((number, 3.0)),
+                chase: None,
+                strikes: 12,
+                in_range: true,
+                provoked_by: Some(EntityId::new(2)),
+            }),
+            task: Some(CitizenTask {
+                task: tasks[index % tasks.len()],
+                goal: (number, 1.0),
+                facing: (1.0, number),
+                arrived: index % 2 == 0,
+            }),
+            rallying: Some(Rallying(rallies[index % rallies.len()])),
+            explorer: Some(explorer),
+            queue: Some(queue),
+            workplace: Some(workplace),
+            citizen: Some(Citizen),
+            repath: Some(Repath),
+            new_task: index % 2 == 0,
+            new_target: index % 3 == 0,
+            ..crate::SavedEntity::default()
+        });
+    }
+    let text = ron::ser::to_string(&entities).expect("written");
+    let read: Vec<crate::SavedEntity> = ron::from_str(&text).expect("read back");
+    // Debug prints every float exactly enough to tell two apart.
+    assert_eq!(format!("{entities:?}"), format!("{read:?}"));
+    let bits = |entities: &[crate::SavedEntity]| -> Vec<u32> {
+        entities
+            .iter()
+            .filter_map(|entity| entity.position)
+            .flat_map(|position| [position.x.to_bits(), position.z.to_bits()])
+            .collect()
+    };
+    assert_eq!(bits(&entities), bits(&read));
+}
