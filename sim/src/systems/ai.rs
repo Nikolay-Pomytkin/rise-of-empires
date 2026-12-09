@@ -1319,6 +1319,9 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return false;
         }
+        if self.def_requires(def) && !self.lacking(def, &self.holdings()).is_empty() {
+            return false;
+        }
         let Some(site) = self.find_site(def) else {
             return false;
         };
@@ -1869,10 +1872,18 @@ impl<'a> Turn<'a> {
         // Check everything else first: a citizen is only taken off work for
         // a building that will really be laid. Not one research has yet to
         // unlock.
-        if def.locked_for(&self.state.researched_techs).is_some()
-            || !self.age_allows(def)
-            || !self.budget.can_afford(&def.cost)
-        {
+        if def.locked_for(&self.state.researched_techs).is_some() || !self.age_allows(def) {
+            return false;
+        }
+        // Nor one it lacks what it requires for (the sim would refuse it):
+        // it works toward that instead.
+        if self.def_requires(def) {
+            let lacking = self.lacking(def, &self.holdings());
+            if !lacking.is_empty() {
+                return self.meet_requirements(&lacking) == Progress::Ordered;
+            }
+        }
+        if !self.budget.can_afford(&def.cost) {
             return false;
         }
         let Some(site) = self.find_site_in(def, town) else {
@@ -3184,6 +3195,12 @@ impl<'a> Turn<'a> {
             .map(|b| (b.building_type, b.owner, b.x, b.z));
         let units = self.view.units.iter().map(|u| (u.unit_type, u.owner));
         shared::Holdings::of(self.player, self.rules.territory, standing, units)
+            .standing(self.state.standing())
+    }
+
+    /// Whether `def` asks anything of whoever lays it, in this match.
+    fn def_requires(&self, def: &BuildingDef) -> bool {
+        self.rules.requirements && !def.requires.is_empty()
     }
 
     /// What `def` requires that it lacks: nothing, in a match played
@@ -3211,7 +3228,7 @@ impl<'a> Turn<'a> {
                 def.per_city.is_none_or(|limit| limit * towns >= count)
             }
             Requirement::CitiesWith { cities, .. } => towns >= cities,
-            Requirement::Soldiers { .. } => false,
+            _ => false,
         }
     }
 
@@ -5272,6 +5289,70 @@ mod tests {
         let unit = table.view.units.last_mut().unwrap();
         (unit.x, unit.z) = at;
         id
+    }
+
+    /// The commands `act` has a medium opponent's turn at `table` order.
+    fn turn_orders(table: &Table, act: impl FnOnce(&mut Turn)) -> Vec<GameCommand> {
+        let profile = AiProfile::for_difficulty(AiDifficulty::Medium);
+        let rules = Rules {
+            data: &table.data,
+            map: &table.map,
+            territory: &table.territory,
+            regions: None,
+            victory: table.victory,
+            requirements: table.requirements,
+            market: shared::MarketPrices::default(),
+        };
+        let mut turn = Turn {
+            player: ME,
+            profile: &profile,
+            state: &table.state,
+            view: &table.view,
+            rules: &rules,
+            commands: Vec::new(),
+            budget: table.state.resources,
+            idle: Vec::new(),
+            crew: BTreeMap::new(),
+            laid: Vec::new(),
+            reassigned: Vec::new(),
+            dice: Dice(1),
+            now: 0,
+        };
+        act(&mut turn);
+        turn.commands
+    }
+
+    #[test]
+    fn it_lays_what_a_building_requires_before_the_building() {
+        let mut table = Table::new();
+        table.state.resources = ResourceBundle::splat(2000);
+        table.state.storage = ResourceBundle::splat(2000);
+        table.state.researched_techs.push("military_1".into());
+        let citizen = table.citizen(Task::Idle);
+        let lays = |table: &Table| {
+            let commands = turn_orders(table, |turn| {
+                turn.idle.push(citizen);
+                turn.construct_in(BuildingType::Stable, None);
+            });
+            laid(table, &commands)
+        };
+        // A stable asks for a barracks: that first.
+        assert_eq!(lays(&table), vec![BuildingType::Barracks]);
+        // Not in a match without requirements.
+        table.requirements = false;
+        assert_eq!(lays(&table), vec![BuildingType::Stable]);
+        table.requirements = true;
+        // Nothing while the barracks goes up, and the stable once it stands.
+        let barracks = table.building(BuildingType::Barracks, (6.0, -6.0), true);
+        assert!(lays(&table).is_empty());
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == barracks)
+            .unwrap()
+            .under_construction = false;
+        assert_eq!(lays(&table), vec![BuildingType::Stable]);
     }
 
     /// The merchants' part of a turn at `table`, on land split up as
