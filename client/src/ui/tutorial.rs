@@ -472,8 +472,10 @@ fn goal_panel(ctx: &egui::Context, tutorial: &Tutorial) -> bool {
     };
     let text = step.text.replace("{rival}", tutorial.rival);
     let mut skip = false;
+    // Under the pins, if any are up.
+    let top = super::limits::below_column(ctx, 58.0);
     egui::Area::new(egui::Id::new("tutorial_goal"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 58.0))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, top))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             theme::plaque_frame()

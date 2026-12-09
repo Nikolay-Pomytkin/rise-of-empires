@@ -35,6 +35,7 @@ mod selection;
 mod settings_menu;
 pub mod theme;
 mod tips;
+mod tracker;
 pub mod tutorial;
 mod unit_icons;
 mod workplace_label;
@@ -62,6 +63,7 @@ pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
 pub use settings_menu::*;
 pub use tips::Tips;
+pub use tracker::{Pin, Pins};
 pub use tutorial::Tutorial;
 pub use unit_icons::UnitIcons;
 
@@ -133,6 +135,15 @@ impl Plugin for UiPlugin {
                 goals_panel::toggle_goals_panel.run_if(in_state(GameState::InGame)),
             )
             .add_systems(OnEnter(GameState::MainMenu), goals_panel::close_goals_panel)
+            // Pinned goals and buildings: met ones go, with a notice.
+            .init_resource::<Pins>()
+            .add_systems(
+                Update,
+                tracker::settle_pins
+                    .after(watch_the_war)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
+            .add_systems(OnEnter(GameState::MainMenu), tracker::clear_pins)
             .add_systems(OnExit(GameState::InGame), close_console)
             // Tips at the start of a match.
             .init_resource::<Tips>()
@@ -157,7 +168,9 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::GameSetup), tutorial::reset_tutorial)
             .add_systems(
                 EguiPrimaryContextPass,
-                tutorial::ui_tutorial.run_if(in_state(GameState::InGame)),
+                tutorial::ui_tutorial
+                    .after(tracker::ui_tracker)
+                    .run_if(in_state(GameState::InGame)),
             )
             // Hints when something happens in a match that they explain.
             .init_resource::<hints::Hints>()
@@ -173,7 +186,10 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::GameSetup), hints::reset_hints)
             .add_systems(
                 EguiPrimaryContextPass,
-                hints::ui_hints.run_if(in_state(GameState::InGame)),
+                hints::ui_hints
+                    .after(tracker::ui_tracker)
+                    .after(goals_panel::ui_goals_panel)
+                    .run_if(in_state(GameState::InGame)),
             )
             .init_resource::<ChatBox>()
             .add_systems(OnExit(GameState::InGame), close_chat)
@@ -243,6 +259,7 @@ impl Plugin for UiPlugin {
                     ui_empires_panel,
                     limits::ui_limits_panel,
                     goals_panel::ui_goals_panel.after(limits::ui_limits_panel),
+                    tracker::ui_tracker.after(limits::ui_limits_panel),
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
                     city_labels::ui_city_labels,

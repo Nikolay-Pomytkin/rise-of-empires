@@ -1035,6 +1035,7 @@ pub fn begin_match(
     mut groups: ResMut<crate::control_groups::ControlGroups>,
     mut camera: ResMut<crate::camera::CameraHome>,
     mut autosave: ResMut<crate::save_load::Autosave>,
+    mut pins: ResMut<crate::ui::Pins>,
 ) {
     // Resuming from pause, or a multiplayer match `crate::net` has set up.
     if session.started {
@@ -1063,6 +1064,7 @@ pub fn begin_match(
         // groups, the selection and where the player was looking.
         cities.resume(seed, &roster, empires, &view.cities);
         groups.resume(&view.groups);
+        pins.resume(&view.pins);
         selection.select(view.selected.clone());
         camera.resume = view.camera;
         // The save it came from is as new as that: the autosave counts
@@ -1072,6 +1074,7 @@ pub fn begin_match(
         return;
     }
     autosave.begin(0);
+    pins.clear();
 
     let skirmish = setup.skirmish_setup();
     crate::render::set_player_colors(crate::render::match_colors(setup.color));

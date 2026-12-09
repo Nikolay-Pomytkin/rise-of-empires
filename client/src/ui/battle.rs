@@ -413,7 +413,7 @@ impl BattleNews {
         Some((&alarm.sites, alarm.age, fade))
     }
 
-    fn tell(&mut self, text: impl Into<String>, colour: egui::Color32) {
+    pub(crate) fn tell(&mut self, text: impl Into<String>, colour: egui::Color32) {
         self.notices.push(Notice {
             text: text.into(),
             colour,
