@@ -40,7 +40,7 @@
             id: LeaderId("qin_shi_huang"),
             name: "Qin Shi Huang",
             title: "The First Emperor",
-            description: "Unified China and built the Great Wall. Defensive structures are stronger and cheaper.",
+            description: "Unified China and began its Great Wall. His builders work fast, and his crossbowmen are well armoured.",
             effects: [
                 BuildSpeedBonus(percent: 10),
                 ArmorBonus(unit: Archer, amount: 1),
@@ -50,7 +50,7 @@
             id: LeaderId("wu_zetian"),
             name: "Wu Zetian",
             title: "The Empress",
-            description: "Only female emperor in Chinese history. Research is faster and spies are more effective.",
+            description: "The only woman to rule China in her own name. Her armies, strong in archers, pushed the empire's borders west.",
             effects: [
                 AttackBonus(unit: Archer, percent: 10),
                 SpeedBonus(unit: Archer, percent: 10),

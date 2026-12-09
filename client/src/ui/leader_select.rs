@@ -16,6 +16,8 @@ const CARD_SIZE: egui::Vec2 = egui::vec2(350.0, 340.0);
 /// Leader portrait radius on a card.
 const PORTRAIT_RADIUS: f32 = 30.0;
 const CARD_SPACING: f32 = 40.0;
+/// The most lines one bonus takes on a card.
+const BONUS_ROWS: usize = 3;
 
 pub fn ui_leader_select(
     mut contexts: EguiContexts,
@@ -228,14 +230,18 @@ fn leader_card(
                 2.5,
                 palette::GOLD_DIM,
             );
-            painter.text(
-                pos2(inner.left() + 14.0, y),
-                egui::Align2::LEFT_TOP,
-                line,
+            // A long bonus (religion, taxes, healing) takes more than a line.
+            let galley = theme::wrapped_galley(
+                ui,
+                &line,
                 FontId::proportional(12.0),
                 palette::BONUS,
+                inner.width() - 14.0,
+                BONUS_ROWS,
             );
-            y += 16.0;
+            let height = galley.size().y;
+            painter.galley(pos2(inner.left() + 14.0, y), galley, palette::BONUS);
+            y += height.max(14.0) + 2.0;
         }
         y += 8.0;
     }

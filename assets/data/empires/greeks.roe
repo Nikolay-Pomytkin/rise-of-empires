@@ -48,7 +48,7 @@
             id: LeaderId("pericles"),
             name: "Pericles",
             title: "The Statesman",
-            description: "Led Athens during its Golden Age. Under his guidance, research flourishes and the economy thrives.",
+            description: "Led Athens through its golden age. Its thinkers flourished, and its hoplites held the line.",
             effects: [
                 ArmorBonus(unit: Infantry, amount: 1),
                 ResearchDiscount(percent: 5),

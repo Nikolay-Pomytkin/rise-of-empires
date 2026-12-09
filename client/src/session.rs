@@ -896,6 +896,30 @@ impl MatchRoster {
         Self { seats }
     }
 
+    /// Seat the players of a saved match carried on: as [`Self::build`]
+    /// does, but each computer opponent leads who `led` says it led when
+    /// the match was saved (the sim's own record, from its snapshot),
+    /// whatever the sim would deal it today. An empire added since the save
+    /// changes the dealing, and the opponents must not change empires with
+    /// it.
+    pub fn resume(
+        player: Option<&shared::PlayerSetup>,
+        opponents: &[(PlayerId, AiDifficulty)],
+        empires: &EmpireData,
+        led: &[(PlayerId, Option<shared::Ruler>)],
+    ) -> Self {
+        let mut roster = Self::build(player, opponents, empires);
+        for seat in &mut roster.seats {
+            let SeatKind::Computer(difficulty) = seat.kind else {
+                continue;
+            };
+            if let Some((_, ruler)) = led.iter().find(|(id, _)| *id == seat.player) {
+                *seat = computer_seat(seat.player, difficulty, ruler.as_ref(), empires);
+            }
+        }
+        roster
+    }
+
     /// Seat the humans of a multiplayer match as they chose in the lobby,
     /// `you` being the local player, then each computer opponent with the
     /// empire the sim deals it (`sim::rulers_of`).
@@ -982,26 +1006,32 @@ fn computer_seats(
         .iter()
         .enumerate()
         .map(|(index, (id, difficulty))| {
-            let ruler = dealt.get(choices.len() + index).cloned().flatten();
-            let empire = ruler
-                .as_ref()
-                .and_then(|ruler| empires.get_empire(&ruler.empire));
-            let leader = ruler
-                .as_ref()
-                .and_then(|ruler| empires.get_leader(&ruler.leader))
-                .map(|(_, leader)| leader);
-            Seat {
-                player: *id,
-                kind: SeatKind::Computer(*difficulty),
-                name: String::new(),
-                empire: empire
-                    .map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
-                empire_id: empire.map(|empire| empire.id.clone()),
-                leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
-                culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
-            }
+            let ruler = dealt.get(choices.len() + index).and_then(Option::as_ref);
+            computer_seat(*id, *difficulty, ruler, empires)
         })
         .collect()
+}
+
+/// A computer opponent's seat, leading `ruler`'s empire as its leader.
+fn computer_seat(
+    id: PlayerId,
+    difficulty: AiDifficulty,
+    ruler: Option<&shared::Ruler>,
+    empires: &EmpireData,
+) -> Seat {
+    let empire = ruler.and_then(|ruler| empires.get_empire(&ruler.empire));
+    let leader = ruler
+        .and_then(|ruler| empires.get_leader(&ruler.leader))
+        .map(|(_, leader)| leader);
+    Seat {
+        player: id,
+        kind: SeatKind::Computer(difficulty),
+        name: String::new(),
+        empire: empire.map_or_else(|| format!("Empire {}", id.0), |empire| empire.name.clone()),
+        empire_id: empire.map(|empire| empire.id.clone()),
+        leader: leader.map(|leader| leader.name.clone()).unwrap_or_default(),
+        culture: empire.map_or_else(shared::Culture::default, |empire| empire.culture),
+    }
 }
 
 pub struct SessionPlugin;
@@ -1055,10 +1085,19 @@ pub fn begin_match(
         let view = loaded.view.clone();
         crate::render::set_player_colors(crate::render::match_colors(view.color));
         session.start_saved(loaded);
-        *roster = MatchRoster::build(
+        // Who leads what is the save's to say: the sim has each player's
+        // empire as it was dealt when the match began.
+        let led: Vec<(PlayerId, Option<shared::Ruler>)> = session
+            .current
+            .iter()
+            .flat_map(|snapshot| snapshot.players.iter())
+            .map(|player| (player.id, player.ruler.clone()))
+            .collect();
+        *roster = MatchRoster::resume(
             setup.player_setup.as_ref(),
             &computer_players(&skirmish),
             empires,
+            &led,
         );
         // What no snapshot gives back: the cities' names, the control
         // groups, the selection and where the player was looking.
@@ -1585,6 +1624,30 @@ mod tests {
         // The same choices seat the same empires.
         let again = MatchRoster::build(Some(&mine), &opponents(MAX_AI_OPPONENTS), &empires);
         assert_eq!(roster.seats, again.seats);
+    }
+
+    #[test]
+    fn a_saved_match_keeps_the_empires_its_opponents_led() {
+        let empires = sim::load_empire_data();
+        let mine = PlayerSetup::new("romans", "julius_caesar");
+        let dealt = MatchRoster::build(Some(&mine), &opponents(2), &empires);
+        // The save says otherwise for player 2, as one made before an
+        // empire was added would, and nothing for player 3.
+        let greeks = shared::Ruler {
+            empire: shared::EmpireId::new("greeks"),
+            leader: shared::LeaderId::new("pericles"),
+        };
+        assert_ne!(dealt.seats[1].empire, "Greek City-States");
+        let led = [(PlayerId::PLAYER_1, None), (PlayerId(2), Some(greeks))];
+        let resumed = MatchRoster::resume(Some(&mine), &opponents(2), &empires, &led);
+
+        assert_eq!(resumed.seats[0], dealt.seats[0], "the player is as chosen");
+        let second = &resumed.seats[1];
+        assert_eq!(second.empire, "Greek City-States");
+        assert_eq!(second.leader, "Pericles");
+        assert_eq!(second.culture, shared::Culture::Mediterranean);
+        assert_eq!(second.kind, SeatKind::Computer(AiDifficulty::Hard));
+        assert_eq!(resumed.seats[2], dealt.seats[2], "no word of it: as dealt");
     }
 
     #[test]

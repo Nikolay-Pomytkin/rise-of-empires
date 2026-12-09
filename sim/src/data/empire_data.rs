@@ -83,6 +83,10 @@ const EMPIRE_DATA: &[(&str, &str)] = &[
         include_str!("../../../assets/data/empires/chinese.roe"),
     ),
     (
+        "french",
+        include_str!("../../../assets/data/empires/french.roe"),
+    ),
+    (
         "greeks",
         include_str!("../../../assets/data/empires/greeks.roe"),
     ),
@@ -91,12 +95,20 @@ const EMPIRE_DATA: &[(&str, &str)] = &[
         include_str!("../../../assets/data/empires/japanese.roe"),
     ),
     (
+        "koreans",
+        include_str!("../../../assets/data/empires/koreans.roe"),
+    ),
+    (
         "romans",
         include_str!("../../../assets/data/empires/romans.roe"),
     ),
     (
         "russians",
         include_str!("../../../assets/data/empires/russians.roe"),
+    ),
+    (
+        "spanish",
+        include_str!("../../../assets/data/empires/spanish.roe"),
     ),
 ];
 
@@ -244,7 +256,10 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(
             ids,
-            ["british", "chinese", "greeks", "japanese", "romans", "russians"]
+            [
+                "british", "chinese", "french", "greeks", "japanese", "koreans", "romans",
+                "russians", "spanish"
+            ]
         );
         // Every culture is used, and each empire has two leaders.
         for culture in shared::Culture::ALL {

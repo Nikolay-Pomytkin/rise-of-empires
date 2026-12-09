@@ -16,7 +16,9 @@
 //! setup the server sends. So a change to how a map is generated or to
 //! where the scenario puts resources is a change of version too: a client
 //! built before it would draw a different world from the one the server
-//! plays.
+//! plays. The same goes for the empires in the data: computer opponents
+//! are dealt theirs from the list each end has compiled in, so an empire
+//! or a leader added, removed or renamed is a change of version.
 //!
 //! This crate has no Bevy and no I/O. It builds for the browser.
 
