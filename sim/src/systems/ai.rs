@@ -921,6 +921,12 @@ fn decide(
         turn.muster_soldiers();
     }
     turn.trade_at_the_market();
+    // Units with work to go back to (boats, caravans, merchants, a wonder's
+    // crew) are sent every turn, whatever it is saving for: the gold they
+    // bring is often what it saves for.
+    if profile.last_age > 1 {
+        turn.send_back_to_work();
+    }
     if now >= mind.rest_until && turn.spend() {
         mind.rest_until = now + turn.dice.below(profile.breather + 1);
     }
@@ -2085,6 +2091,16 @@ impl<'a> Turn<'a> {
         self.construct_in(kind, capital)
     }
 
+    /// Put back to work what it trained to bring in gold and build its
+    /// wonders: its wonders' crews, idle fishing boats, caravans and
+    /// merchants. Orders to units it has, so nothing is spent.
+    fn send_back_to_work(&mut self) {
+        self.staff_wonders();
+        self.go_fishing();
+        self.send_caravans();
+        self.send_merchants();
+    }
+
     /// Go up the ages and build wonders (see [`AiProfile::last_age`]), one
     /// step at a time: more citizens; a library in the capital; the Library
     /// research this age's advance needs, cheapest first; the advance itself
@@ -2100,10 +2116,6 @@ impl<'a> Turn<'a> {
     ///
     /// Returns whether anything was ordered.
     fn advance(&mut self) -> bool {
-        self.staff_wonders();
-        self.go_fishing();
-        self.send_caravans();
-        self.send_merchants();
         let citizens = self.profile.citizens + ADVANCING_CITIZENS + self.citizens_for_the_age();
         if self.train(UnitType::Citizen, citizens) {
             return true;
@@ -2122,20 +2134,6 @@ impl<'a> Turn<'a> {
         if !self.has_a_finished(BuildingType::Library) {
             return false;
         }
-        let next = self.next_age();
-        if let Some(next) = next {
-            match self.research_for_the_advance(next) {
-                Progress::Ordered => return true,
-                Progress::Saving => return false,
-                Progress::Underway | Progress::OutOfReach => {}
-            }
-            // Ages that cost only what its workers gather, at once.
-            let plain = next.cost.gold == 0 && next.cost.knowledge == 0;
-            if plain && self.research_done_for(next) {
-                return self.age_up(next);
-            }
-        }
-
         // Gold, from the sea, once past the first age.
         let first = self.rules.data.tech_tree.first_age().id.as_str();
         let gold =
@@ -2148,11 +2146,28 @@ impl<'a> Turn<'a> {
                 return true;
             }
         }
+        // Its first wonder comes before the next age (see
+        // [`Self::wonder_comes_first`]): saving for the next age's research
+        // first, where that costs knowledge it gathers slowly, it would
+        // never get to one.
         if self.wonder_comes_first() {
             match self.build_a_wonder() {
                 Progress::Ordered => return true,
                 Progress::Saving => return false,
                 Progress::Underway | Progress::OutOfReach => {}
+            }
+        }
+        let next = self.next_age();
+        if let Some(next) = next {
+            match self.research_for_the_advance(next) {
+                Progress::Ordered => return true,
+                Progress::Saving => return false,
+                Progress::Underway | Progress::OutOfReach => {}
+            }
+            // Ages that cost only what its workers gather, at once.
+            let plain = next.cost.gold == 0 && next.cost.knowledge == 0;
+            if plain && self.research_done_for(next) {
+                return self.age_up(next);
             }
         }
 
@@ -3109,8 +3124,14 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return Progress::Saving;
         }
-        let Some(site) = self.find_site(def) else {
-            return Progress::OutOfReach;
+        // Its cities full by its own tidy rules (every third tile, clear of
+        // trees and deposits), anywhere one fits; with none, a new city for
+        // it, while its city limit allows one.
+        let site = self
+            .find_site(def)
+            .or_else(|| self.search_sites(def, None, &site_offsets(), |_| true, true, false));
+        let Some(site) = site else {
+            return self.found_a_city_for_a_wonder();
         };
         let mut builders = Vec::new();
         for _ in 0..self.wonder_crew(def) {
@@ -3124,6 +3145,32 @@ impl<'a> Turn<'a> {
         }
         self.lay_at(def, builders, site);
         Progress::Ordered
+    }
+
+    /// A new city, for a wonder none of its cities has room for: underway
+    /// while a town center is going up, out of reach at its city limit.
+    fn found_a_city_for_a_wonder(&mut self) -> Progress {
+        let towns: Vec<&BuildingView> = self
+            .own_buildings()
+            .filter(|b| b.building_type == BuildingType::TownCenter)
+            .collect();
+        if towns.iter().any(|town| town.under_construction) {
+            return Progress::Underway;
+        }
+        if towns.len() as u32 >= self.modifiers().city_limit() {
+            return Progress::OutOfReach;
+        }
+        let Some(def) = self.def(BuildingType::TownCenter) else {
+            return Progress::OutOfReach;
+        };
+        if !self.budget.can_afford(&def.cost) {
+            return Progress::Saving;
+        }
+        if self.found_city() {
+            Progress::Ordered
+        } else {
+            Progress::OutOfReach
+        }
     }
 
     /// What it holds, as requirements count it (`shared::Holdings`, the
@@ -3533,7 +3580,7 @@ impl<'a> Turn<'a> {
         offsets: &[(i32, i32)],
         wanted: impl Fn((i32, i32)) -> bool,
     ) -> Option<(i32, i32)> {
-        self.search_sites(def, city, offsets, wanted, true)
+        self.search_sites(def, city, offsets, wanted, true, true)
     }
 
     /// [`Self::find_site_among`]. A workplace that claims its nodes is
@@ -3552,6 +3599,7 @@ impl<'a> Turn<'a> {
         offsets: &[(i32, i32)],
         wanted: impl Fn((i32, i32)) -> bool,
         quick: bool,
+        tidy: bool,
     ) -> Option<(i32, i32)> {
         let towns: Vec<&BuildingView> = match city {
             Some(town) => vec![town],
@@ -3642,10 +3690,12 @@ impl<'a> Turn<'a> {
                     .flatten();
                 for &(dx, dz) in offsets {
                     if free_standing {
-                        // On the grid, off the lane below the town center where
-                        // soldiers muster, and clear of the resources.
+                        // Off the lane below the town center where soldiers
+                        // muster, and (tidy) on the grid, clear of the
+                        // resources.
                         let in_lane = dz >= SITE_GRID && dx.abs() <= 2 * SITE_GRID;
-                        if dx % SITE_GRID != 0 || dz % SITE_GRID != 0 || in_lane {
+                        let off_grid = dx % SITE_GRID != 0 || dz % SITE_GRID != 0;
+                        if in_lane || (tidy && off_grid) {
                             continue;
                         }
                     }
@@ -3658,7 +3708,7 @@ impl<'a> Turn<'a> {
                     if free_standing
                         && occupants.iter().any(|o| match o.kind {
                             OccupantKind::Resource(_) | OccupantKind::Rare => {
-                                shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
+                                tidy && shared::distance(o.x, o.z, x as f32, z as f32) < NODE_MARGIN
                             }
                             // Two squares are closer than the gap when their
                             // centres are within half the sum of their sides,
@@ -4576,6 +4626,60 @@ mod tests {
         table.state.resources.gold = 200;
         let commands = table.decide(AiDifficulty::Medium);
         assert_eq!(laid_kinds(&table, &commands), vec![BuildingType::Colossus]);
+    }
+
+    #[test]
+    fn saving_for_a_wonder_it_still_sends_its_boats_for_the_gold() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.requirements = false;
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.building(BuildingType::Dockyard, (14.0, 14.0), false);
+        in_age_with_research_done(&mut table, "classical_age");
+        without_gold_or_knowledge(&mut table);
+        table.node(ResourceType::Food, 20.0, 20.0);
+        // A boat that has stopped fishing (its site was out of reach, or
+        // it fled a fight): the Colossus's gold waits on it.
+        let boat = table.unit(UnitType::FishingBoat, None);
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(table.foundations(&commands).is_empty());
+        assert!(
+            commands.iter().any(|command| matches!(
+                command,
+                GameCommand::Fish { boats, .. } if boats.contains(&boat)
+            )),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn with_no_room_for_its_wonder_it_founds_a_city_for_it() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.requirements = false;
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        in_age_with_research_done(&mut table, "classical_age");
+        table.state.resources.gold = 200;
+        // Room for a second city.
+        table.state.researched_techs.push("civic_1".into());
+        // Its city built up wall to wall: no wonder fits, tidily or not.
+        let side = table
+            .data
+            .building_defs
+            .for_type(BuildingType::Barracks)
+            .unwrap()
+            .footprint as i32;
+        for z in (-12..=12).step_by(side as usize) {
+            for x in (-12..=12).step_by(side as usize) {
+                if (x, z) != (0, 0) {
+                    table.building(BuildingType::Barracks, (x as f32, z as f32), false);
+                }
+            }
+        }
+        let commands = table.decide(AiDifficulty::Medium);
+        assert_eq!(
+            laid_kinds(&table, &commands),
+            vec![BuildingType::TownCenter],
+            "{commands:?}"
+        );
     }
 
     fn laid_kinds(table: &Table, commands: &[GameCommand]) -> Vec<BuildingType> {
@@ -6258,14 +6362,15 @@ mod tests {
                 let some = |(x, z): (i32, i32)| (x + 2 * z).rem_euclid(3) != 0;
                 for city in [None, Some(towns[0]), Some(towns[1])] {
                     let name = def.building_type;
-                    let quick = turn.search_sites(def, city, &nearest_first, anywhere, true);
-                    let thorough = turn.search_sites(def, city, &nearest_first, anywhere, false);
+                    let quick = turn.search_sites(def, city, &nearest_first, anywhere, true, true);
+                    let thorough =
+                        turn.search_sites(def, city, &nearest_first, anywhere, false, true);
                     assert_eq!(quick, thorough, "{name:?} in {:?}", city.map(|c| c.id));
                     if def.work.is_some_and(|work| work.per_node) && quick.is_some() {
                         claiming += 1;
                     }
-                    let quick = turn.search_sites(def, city, &farthest_first, some, true);
-                    let thorough = turn.search_sites(def, city, &farthest_first, some, false);
+                    let quick = turn.search_sites(def, city, &farthest_first, some, true, true);
+                    let thorough = turn.search_sites(def, city, &farthest_first, some, false, true);
                     assert_eq!(quick, thorough, "{name:?} far in {:?}", city.map(|c| c.id));
                 }
             }
