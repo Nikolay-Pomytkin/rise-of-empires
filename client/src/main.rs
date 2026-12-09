@@ -29,6 +29,7 @@ mod render;
 mod save_load;
 mod session;
 mod settings;
+mod telemetry;
 mod ui;
 mod update;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -117,6 +118,7 @@ fn main() {
             cities::CitiesPlugin,
             cursor::CursorPlugin,
             update::UpdatePlugin,
+            telemetry::TelemetryPlugin,
             control_groups::ControlGroupsPlugin,
         ))
         .add_systems(Startup, load_game_data)

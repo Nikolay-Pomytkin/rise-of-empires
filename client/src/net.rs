@@ -26,13 +26,19 @@ use crate::session::{computer_players, MatchRoster, SimSession};
 /// The server a new player is offered: the hosted one in a release build,
 /// one on this machine in a development build. `RISE_SERVER_URL`, set when
 /// building, overrides both.
+///
+/// The hosted one is named on the game's own domain, so it can move to
+/// another host without stranding the games already downloaded, which have
+/// this address compiled in. Games older than this name have the host's own
+/// (`rise-of-empires-server-production.up.railway.app`), which must go on
+/// answering for them.
 pub const DEFAULT_SERVER_URL: &str = match option_env!("RISE_SERVER_URL") {
     Some(url) => url,
     None => {
         if cfg!(debug_assertions) {
             "ws://127.0.0.1:8080/ws"
         } else {
-            "wss://rise-of-empires-server-production.up.railway.app/ws"
+            "wss://server.rise-of-empires.com/ws"
         }
     }
 };

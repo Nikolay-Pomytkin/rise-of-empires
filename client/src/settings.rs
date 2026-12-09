@@ -227,6 +227,12 @@ pub struct Settings {
     /// Write a single-player match into the quick save every few minutes
     /// (`save_load::autosave`).
     pub autosave: bool,
+    /// Send the game's server usage reports (`telemetry.rs`): that the
+    /// game started, what kind of match was begun and how it went.
+    pub share_usage: bool,
+    /// This copy of the game in those reports: a random number, made while
+    /// they are on and thrown away when they are switched off.
+    pub install_id: Option<String>,
 }
 
 impl Default for Settings {
@@ -253,6 +259,8 @@ impl Default for Settings {
             auto_scale: None,
             frame_limit: FrameLimit::Sixty,
             autosave: true,
+            share_usage: true,
+            install_id: None,
         }
     }
 }
@@ -282,19 +290,26 @@ impl Settings {
         settings.auto_scale = settings
             .auto_scale
             .filter(|scale| scale.is_finite() && *scale > 0.0);
+        settings.install_id = settings
+            .install_id
+            .filter(|id| crate::telemetry::is_install_id(id));
         Some(settings)
     }
 
     /// The defaults, but still knowing which tip comes next, which hints
     /// were shown, whether the tutorial was offered, and what the machine
     /// was found to draw in time: those are where the player has got to and
-    /// what they play on, not preferences.
+    /// what they play on, not preferences. And usage reports stay as they
+    /// were set: a player who switched them off must not find them on
+    /// again for having asked for the defaults.
     pub fn defaults(&self) -> Self {
         Self {
             next_tip: self.next_tip,
             tutorial_offered: self.tutorial_offered,
             hints_seen: self.hints_seen.clone(),
             auto_scale: self.auto_scale,
+            share_usage: self.share_usage,
+            install_id: self.install_id.clone(),
             ..Self::default()
         }
     }
@@ -471,6 +486,8 @@ mod tests {
             auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
             autosave: false,
+            share_usage: false,
+            install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
@@ -557,6 +574,32 @@ mod tests {
             let settings = Settings::parse(&format!("(auto_scale: {bad})")).unwrap();
             assert_eq!(settings.auto_scale, None, "{bad}");
         }
+    }
+
+    #[test]
+    fn usage_reports_stay_as_the_player_set_them() {
+        // On unless switched off, with no id until the game makes one.
+        let new = Settings::parse("()").unwrap();
+        assert!(new.share_usage);
+        assert_eq!(new.install_id, None);
+
+        // Switched off, the defaults button does not switch them on again.
+        let off = Settings::parse("(share_usage: false)").unwrap();
+        assert!(!off.defaults().share_usage);
+
+        // The id is written and read back, and outlasts the defaults.
+        let id = "0123456789abcdef0123456789abcdef";
+        let known = Settings {
+            install_id: Some(id.to_owned()),
+            ..Settings::default()
+        };
+        let read = Settings::parse(&known.encode().unwrap()).unwrap();
+        assert_eq!(read.install_id.as_deref(), Some(id));
+        assert_eq!(read.defaults().install_id.as_deref(), Some(id));
+
+        // Something else in its place is no id.
+        let odd = Settings::parse("(install_id: Some(\"<script>\"))").unwrap();
+        assert_eq!(odd.install_id, None);
     }
 
     #[test]

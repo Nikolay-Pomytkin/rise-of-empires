@@ -67,6 +67,8 @@ pub struct MatchInfo {
     requirements: bool,
     /// Whether it is played with goals.
     goals: bool,
+    /// The setup it was started from.
+    setup: SkirmishSetup,
     /// Each player's era and unit tiers, as of the last snapshot.
     looks: BTreeMap<PlayerId, Looks>,
 }
@@ -139,8 +141,15 @@ impl MatchInfo {
             victory: setup.victory,
             requirements: setup.requirements,
             goals: setup.goals,
+            setup: setup.clone(),
             looks: BTreeMap::new(),
         }
+    }
+
+    /// The setup the match was started from: its map, its opponents, its
+    /// rules.
+    pub fn setup(&self) -> &SkirmishSetup {
+        &self.setup
     }
 
     /// Where the sim puts the resource nodes and rare sites of the match

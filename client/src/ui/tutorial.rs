@@ -265,6 +265,13 @@ impl Tutorial {
         self.phase != Phase::Off
     }
 
+    /// How many of the tutorial's steps are done, and how many there are;
+    /// none outside the tutorial.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        self.running()
+            .then(|| (self.step.min(STEPS.len()), STEPS.len()))
+    }
+
     /// The command card tile the current step needs.
     pub fn focus(&self) -> Option<Focus> {
         match self.phase {
