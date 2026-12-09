@@ -329,7 +329,13 @@ impl MatchInfo {
                 EntityType::Unit(kind) => Some((kind, e.owner?)),
                 _ => None,
             });
-        shared::Holdings::of(player, &self.territory, standing, units)
+        let state = snapshot
+            .players
+            .iter()
+            .find(|p| p.id == player)
+            .map(shared::Standing::of_snapshot)
+            .unwrap_or_default();
+        shared::Holdings::of(player, &self.territory, standing, units).standing(state)
     }
 
     /// What `building` requires of a player with `holdings`, line by line,

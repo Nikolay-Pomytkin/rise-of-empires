@@ -506,7 +506,13 @@ pub fn process_commands(
                     let units = everyone
                         .iter()
                         .map(|(unit, owner)| (unit.unit_type, owner.player_id));
-                    let holdings = shared::Holdings::of(player, &territory.0, standing, units);
+                    let holdings = shared::Holdings::of(player, &territory.0, standing, units)
+                        .standing(
+                            sim_world
+                                .get_player(player)
+                                .map(crate::PlayerState::standing)
+                                .unwrap_or_default(),
+                        );
                     let lacking = def.unmet(&holdings).next().copied();
                     if let Some(lacking) = lacking {
                         bevy_log::debug!(

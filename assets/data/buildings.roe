@@ -45,6 +45,11 @@
 //   is lost (no refund). A finished wonder can't be attacked; it changes
 //   hands only with its city. Wonders aren't drawn per culture.
 // - required_age: the age (techs.roe id) its owner must have reached.
+// - requires: what its owner must have when they lay it, judged then and
+//   never again, unless the match is played without requirements:
+//   Buildings(building, count), CitiesWith(building, cities),
+//   Soldiers(count), Units(unit, count), TradeRoads(count), Rares(count),
+//   Population(count), Cities(count), Wonders(count). Never in a circle.
 // - max_builders: at most this many builders count; more add nothing.
 // - effects: what it does for its owner while held, finished and not
 //   assimilating, in techs.roe's terms (GatherRateBonus, BuildSpeedBonus,
@@ -252,6 +257,7 @@ BuildingDefs(
             boost: Some((resource: Oil, percent: 25, lands: true)),
             storage: (oil: 300),
             required_age: Some("industrial_age"),
+            requires: [Buildings(building: OilWell, count: 1)],
         ),
         (
             building_type: Market,
@@ -333,6 +339,7 @@ BuildingDefs(
             category: Military,
             name: "Stable",
             unlocked_by: Some("military_1"),
+            requires: [Buildings(building: Barracks, count: 1)],
             description: "Trains cavalry and mounted archers",
             cost: (wood: 175, stone: 75),
             build_ticks: 450,
@@ -349,6 +356,7 @@ BuildingDefs(
             category: Military,
             name: "Siege Factory",
             unlocked_by: Some("military_2"),
+            requires: [Buildings(building: Barracks, count: 1)],
             description: "Builds catapults and trebuchets, to knock down buildings from afar",
             cost: (wood: 200, stone: 150),
             build_ticks: 500,
@@ -374,6 +382,7 @@ BuildingDefs(
             city_only: true,
             per_city: Some(1),
             required_age: Some("medieval_age"),
+            requires: [Buildings(building: Barracks, count: 1)],
             attack: Some((
                 attack: 6,
                 range: 8.0,
@@ -422,8 +431,9 @@ BuildingDefs(
         // center (Medieval).
         // `requires` is what a player must have before they may lay one
         // (judged then, and never again), in a match that plays with
-        // requirements: so far only what can be counted, their buildings,
-        // their cities with a building, and their soldiers.
+        // requirements: what can be counted, their buildings, their cities
+        // with a building, their soldiers or units of a kind, their trade
+        // roads, rare resources, population, cities and wonders.
         (
             building_type: HangingGardens,
             category: Wonder,
@@ -602,6 +612,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("gunpowder_age"),
             max_builders: Some(10),
+            requires: [
+                TradeRoads(count: 2),
+            ],
             effects: [
                 TradeBonus(percent: 50),
             ],
@@ -620,6 +633,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("enlightenment_age"),
             max_builders: Some(10),
+            requires: [
+                Units(unit: Scholar, count: 8),
+            ],
             effects: [
                 Tribute(resource: Knowledge, per_minute: 40),
                 GatherRateBonus(resource: Knowledge, percent: 25),
@@ -657,6 +673,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("industrial_age"),
             max_builders: Some(10),
+            requires: [
+                Buildings(building: OilWell, count: 2),
+            ],
             effects: [
                 GatherRateBonus(resource: Oil, percent: 30),
                 BorderBonus(tiles: 3),
@@ -739,6 +758,9 @@ BuildingDefs(
             city_only: true,
             required_age: Some("information_age"),
             max_builders: Some(10),
+            requires: [
+                CitiesWith(building: University, cities: 3),
+            ],
             effects: [
                 ResearchDiscount(percent: 30),
                 Tribute(resource: Knowledge, per_minute: 80),
