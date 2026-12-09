@@ -194,6 +194,15 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
+    /// What their state says, as requirements count it.
+    pub fn standing(&self) -> shared::Standing {
+        shared::Standing {
+            population: self.population,
+            trade_roads: self.trade_roads.len() as u32,
+            rares: self.rares.len() as u32,
+        }
+    }
+
     /// A player as they join, in the starting age `start`.
     pub fn new(id: PlayerId, start: AgeId) -> Self {
         Self {

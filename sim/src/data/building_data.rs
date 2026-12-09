@@ -178,6 +178,34 @@ impl BuildingDefs {
                 return Err(format!("building '{name}' has an unusable placement rule"));
             }
         }
+        self.no_circular_requirements()
+    }
+
+    /// No building requires, however far round, a building that requires
+    /// it: nobody could lay the first of them.
+    fn no_circular_requirements(&self) -> Result<(), String> {
+        let wanted_by = |kind: BuildingType| -> Vec<BuildingType> {
+            self.for_type(kind)
+                .map(|def| def.requires.iter().filter_map(|r| r.building()).collect())
+                .unwrap_or_default()
+        };
+        for start in BuildingType::ALL {
+            // Everything `start` leads to, however far round.
+            let mut seen: Vec<BuildingType> = Vec::new();
+            let mut to_visit = wanted_by(start);
+            while let Some(kind) = to_visit.pop() {
+                if kind == start {
+                    let name = self.for_type(start).map_or("?", |def| def.name.as_str());
+                    return Err(format!(
+                        "building '{name}' requires, however far round, itself"
+                    ));
+                }
+                if !seen.contains(&kind) {
+                    seen.push(kind);
+                    to_visit.extend(wanted_by(kind));
+                }
+            }
+        }
         Ok(())
     }
 }

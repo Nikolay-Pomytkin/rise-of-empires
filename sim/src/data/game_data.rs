@@ -90,6 +90,30 @@ impl GameData {
                 }
             }
         }
+        // Units a building requires can be trained by the age it opens in:
+        // at a building with no age of its own, or one that opens by then.
+        for def in &building_defs.buildings {
+            for unit in def.requires.iter().filter_map(|r| match r {
+                shared::Requirement::Units { unit, .. } => Some(*unit),
+                _ => None,
+            }) {
+                let in_time = building_defs
+                    .buildings
+                    .iter()
+                    .filter(|at| at.trains.contains(&unit))
+                    .any(|at| match (&at.required_age, &def.required_age) {
+                        (None, _) => true,
+                        (Some(needed), Some(opens)) => tech_tree.age_reached(opens, needed),
+                        (Some(_), None) => false,
+                    });
+                if !in_time {
+                    return Err(format!(
+                        "buildings: '{}' requires {unit:?}, which nothing trains by then",
+                        def.name
+                    ));
+                }
+            }
+        }
         // A unit sent out every so often is a building's doing.
         for tech in &tech_tree.techs {
             if tech
@@ -747,7 +771,7 @@ mod tests {
         use shared::{BuildingType::*, Requirement};
         let data = GameData::embedded();
         let requires = |building| &data.building_defs.for_type(building).unwrap().requires;
-        // Six wonders have requirements, and nothing else does yet.
+        // Ten wonders have requirements, and four other buildings.
         assert_eq!(
             requires(GreatLibrary).as_slice(),
             [Requirement::CitiesWith {
@@ -766,15 +790,29 @@ mod tests {
         assert_eq!(
             with,
             [
+                Refinery,
+                Stable,
+                SiegeFactory,
+                Castle,
                 HangingGardens,
                 GreatLibrary,
                 TerracottaArmy,
                 GreatWall,
                 HagiaSophia,
-                Kremlin
+                GrandBazaar,
+                RoyalObservatory,
+                EiffelTower,
+                Kremlin,
+                HadronCollider
             ]
         );
-        assert!(with.iter().all(|kind| kind.is_wonder()));
+        // What a player opens a match with asks for nothing, nor does what
+        // the tutorial has them build.
+        for kind in [
+            TownCenter, Farm, LumberCamp, Mine, Barracks, Library, Dockyard,
+        ] {
+            assert!(requires(kind).is_empty(), "{kind:?}");
+        }
 
         let refused = |from: &str, to: &str| {
             let changed = BUILDINGS_ROE.replacen(from, to, 1);
@@ -807,6 +845,51 @@ mod tests {
             let err = refused(from, to).unwrap();
             assert!(err.contains("nobody can meet"), "{to}: {err}");
         }
+    }
+
+    #[test]
+    fn requirements_never_go_round_in_a_circle() {
+        // A stable that requires a siege factory, which requires a stable.
+        let barracks = "requires: [Buildings(building: Barracks, count: 1)]";
+        let circular = BUILDINGS_ROE
+            .replacen(
+                barracks,
+                "requires: [Buildings(building: SiegeFactory, count: 1)]",
+                1,
+            )
+            .replacen(
+                barracks,
+                "requires: [Buildings(building: Stable, count: 1)]",
+                1,
+            );
+        assert_ne!(circular, BUILDINGS_ROE);
+        let err = GameData::load(TECHS_ROE, UNITS_ROE, &circular).unwrap_err();
+        assert!(err.contains("itself"), "{err}");
+    }
+
+    #[test]
+    fn units_a_building_requires_are_trained_by_its_age() {
+        // Scholars come from a university, which opens with research and
+        // no age: the Royal Observatory's are in time.
+        let data = GameData::embedded();
+        assert!(data
+            .building_defs
+            .for_type(shared::BuildingType::RoyalObservatory)
+            .unwrap()
+            .requires
+            .contains(&shared::Requirement::Units {
+                unit: shared::UnitType::Scholar,
+                count: 8
+            }));
+        // A unit no building trains can't be asked for.
+        let changed = BUILDINGS_ROE.replacen(
+            "Units(unit: Scholar, count: 8)",
+            "Units(unit: Merchant, count: 8)",
+            1,
+        );
+        let changed = changed.replacen("trains: [Caravan, Merchant]", "trains: [Caravan]", 1);
+        let err = GameData::load(TECHS_ROE, UNITS_ROE, &changed).unwrap_err();
+        assert!(err.contains("nothing trains"), "{err}");
     }
 
     #[test]
