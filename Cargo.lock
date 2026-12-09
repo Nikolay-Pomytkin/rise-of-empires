@@ -1591,7 +1591,7 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "bevy",
@@ -3749,7 +3749,7 @@ checksum = "3eb8486b569e12e2c32ad3e204dbaba5e4b5b216e9367044f25f1dba42341773"
 
 [[package]]
 name = "protocol"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "postcard",
  "serde",
@@ -4258,7 +4258,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ron 0.8.1",
  "serde",
@@ -4272,7 +4272,7 @@ checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "sim"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4622,7 +4622,7 @@ dependencies = [
 
 [[package]]
 name = "tools"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ron 0.8.1",
  "serde",
