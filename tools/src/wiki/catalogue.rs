@@ -1254,6 +1254,11 @@ fn technologies(data: &Data) -> Page {
     let mut body = String::from(
         "<p>Ages and the Library's research count for your whole empire. Prices here are before <a href=\"#science\">Science</a> discounts.</p>\n",
     );
+    let _ = writeln!(
+        body,
+        "<p>A building researches one thing at a time and queues up to {} orders. Your buildings of one kind share their research: what you order at one goes to whichever has the shortest queue, and one with nothing to do takes what is waiting in another. So with two libraries, two things are researched at once.</p>",
+        number_word(shared::PRODUCTION_QUEUE_SIZE)
+    );
 
     let _ = writeln!(
         body,

@@ -18,6 +18,90 @@ use crate::{
 /// How far, in tiles, a finished unit may be moved to find dry land.
 const SPAWN_SEARCH_RINGS: i32 = 8;
 
+/// Research is its player's, not the building's it waits in: a finished,
+/// settled building with nothing to do takes the first research waiting
+/// behind something else in another of its owner's buildings of the same
+/// kind, so two libraries always research two things while two are queued.
+/// (A new order already goes to the shortest queue: `research` in
+/// `command_processor.rs`.) What is under way stays where it is. Among
+/// several with research waiting, it comes from the longest queue, the
+/// lowest id on a tie. Runs right before `production_system`, which then
+/// works on it this same tick.
+#[allow(clippy::type_complexity)]
+pub fn research_sharing_system(
+    mut buildings: Query<
+        (Entity, &SimEntity, &Owner, &Building, &mut ProductionQueue),
+        (
+            With<Researcher>,
+            Without<UnderConstruction>,
+            Without<Assimilating>,
+        ),
+    >,
+) {
+    /// A building's queue, as far as sharing goes.
+    struct Seat {
+        id: EntityId,
+        entity: Entity,
+        queued: usize,
+        /// Where the first research behind the item under way is.
+        waiting: Option<usize>,
+    }
+    let seat = |id: EntityId, entity: Entity, queue: &ProductionQueue| Seat {
+        id,
+        entity,
+        queued: queue.items.len(),
+        waiting: waiting_research(queue),
+    };
+
+    // Each player's buildings of each kind, in id order.
+    let mut kinds: BTreeMap<(PlayerId, BuildingType), Vec<Seat>> = BTreeMap::new();
+    for (entity, sim_entity, owner, building, queue) in buildings.iter() {
+        kinds
+            .entry((owner.player_id, building.building_type))
+            .or_default()
+            .push(seat(sim_entity.id, entity, queue));
+    }
+    for seats in kinds.values_mut() {
+        seats.sort_by_key(|seat| seat.id);
+        while let Some(idle) = seats.iter().position(|seat| seat.queued == 0) {
+            let from = seats
+                .iter()
+                .enumerate()
+                .filter(|(_, seat)| seat.waiting.is_some())
+                .max_by_key(|(_, seat)| (seat.queued, std::cmp::Reverse(seat.id)))
+                .map(|(index, _)| index);
+            let Some(from) = from else {
+                break;
+            };
+            let Some(index) = seats[from].waiting else {
+                break;
+            };
+            let Ok((.., mut queue)) = buildings.get_mut(seats[from].entity) else {
+                break;
+            };
+            let item = queue.items.remove(index);
+            seats[from] = seat(seats[from].id, seats[from].entity, &queue);
+            let Ok((.., mut queue)) = buildings.get_mut(seats[idle].entity) else {
+                break;
+            };
+            queue.items.push(item);
+            seats[idle] = seat(seats[idle].id, seats[idle].entity, &queue);
+        }
+    }
+}
+
+/// Where in `queue` the first research is that waits behind the item under
+/// way, if any does.
+fn waiting_research(queue: &ProductionQueue) -> Option<usize> {
+    queue
+        .items
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, item)| matches!(item.kind, QueueKind::Research(_)))
+        .map(|(index, _)| index)
+}
+
 /// Production system: advances training and research queues in finished
 /// buildings, spawns trained units and applies finished research.
 #[allow(clippy::type_complexity)]
