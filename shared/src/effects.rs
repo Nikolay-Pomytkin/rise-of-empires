@@ -129,7 +129,10 @@ impl Effect {
                 per_minute,
             } => format!("+{per_minute} {} a minute", resource.word()),
             Effect::AttritionBonus { per_second } => {
-                format!("Invaders lose {per_second} more hit points a second")
+                format!(
+                    "Invaders lose {per_second} more {} a second",
+                    hit_points(*per_second)
+                )
             }
             Effect::CityDefenceBonus {
                 border,
@@ -149,8 +152,9 @@ impl Effect {
                 format!("Caravans are paid {percent}% more for every trip")
             }
             Effect::Healing { per_second } => format!(
-                "Wounded units inside your borders heal {per_second} more hit points a second, \
-                 unless they are fighting"
+                "Wounded units inside your borders heal {per_second} more {} a second, \
+                 unless they are fighting",
+                hit_points(*per_second)
             ),
             Effect::NoAttrition => "Your units take no attrition on anyone else's land".to_owned(),
             Effect::RevealMap => "You see the whole map".to_owned(),
@@ -178,6 +182,15 @@ fn tiles(count: u32) -> &'static str {
     }
 }
 
+/// "hit point" for one, "hit points" for any other number.
+fn hit_points(count: u32) -> &'static str {
+    if count == 1 {
+        "hit point"
+    } else {
+        "hit points"
+    }
+}
+
 fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -192,4 +205,38 @@ pub const TAX_TILES: u32 = 30;
 /// rate of `percent`.
 pub fn tax_per_minute(land_tiles: u32, percent: u32) -> u32 {
     (u64::from(land_tiles) * u64::from(percent) / (100 * u64::from(TAX_TILES))) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bonus_of_one_reads_as_one() {
+        let line = |effect: Effect| effect.describe().expect("a line");
+        assert_eq!(
+            line(Effect::CityLimitBonus { amount: 1 }),
+            "1 more city allowed"
+        );
+        assert_eq!(
+            line(Effect::CityLimitBonus { amount: 2 }),
+            "2 more cities allowed"
+        );
+        assert_eq!(
+            line(Effect::AttritionBonus { per_second: 1 }),
+            "Invaders lose 1 more hit point a second"
+        );
+        assert_eq!(
+            line(Effect::AttritionBonus { per_second: 2 }),
+            "Invaders lose 2 more hit points a second"
+        );
+        assert!(line(Effect::Healing { per_second: 1 }).contains("heal 1 more hit point a second"));
+        let religion = line(Effect::CityDefenceBonus {
+            border: 1,
+            range: 2,
+            hp_percent: 25,
+        });
+        assert!(religion.contains("borders 1 more tile,"), "{religion}");
+        assert!(religion.contains("shoot 2 more tiles,"), "{religion}");
+    }
 }
