@@ -129,6 +129,17 @@ pub fn ui_settings_menu(
                             on_off(ui, &mut edited.show_debug)
                         });
 
+                        // What the game tells its server (`telemetry.rs`).
+                        section(ui, "Privacy");
+                        row(ui, "Usage reports", |ui| {
+                            on_off(ui, &mut edited.share_usage)
+                        });
+                        note(
+                            ui,
+                            "What kind of match you start and how it goes, to help \
+                             improve the game. No name and nothing you type.",
+                        );
+
                         // What only the downloaded game has: a window of its own,
                         // and versions to fall behind (the browser's is the newest).
                         if cfg!(not(target_arch = "wasm32")) {
@@ -218,6 +229,19 @@ fn row(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui)) {
         );
         control(ui);
     });
+}
+
+/// A line or two of small print under a row, saying what it does.
+fn note(ui: &mut egui::Ui, text: &str) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(text)
+                .size(12.0)
+                .color(palette::PARCHMENT_DIM),
+        )
+        .wrap(),
+    );
+    ui.add_space(2.0);
 }
 
 /// A small toggle tile; returns true when clicked.

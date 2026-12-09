@@ -13,6 +13,8 @@ postcard = { workspace = true }
 
 [dev-dependencies]
 sim = { workspace = true }
+# Checks the usage reports' hand-written JSON against serde's.
+serde_json = "1"
 
 [lints]
 workspace = true
