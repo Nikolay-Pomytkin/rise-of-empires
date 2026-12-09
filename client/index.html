@@ -293,7 +293,8 @@
 
         // Full screen on the first click or key press: a browser only allows
         // it in answer to one. Asked once, so a player who leaves full screen
-        // (the game's button in the top right corner, or Esc) stays out.
+        // (the game's button in the top right corner, or Esc held down)
+        // stays out.
         const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'];
         const listen = () => {
             window.addEventListener('pointerdown', goFullscreen, true);
@@ -317,6 +318,51 @@
             page.requestFullscreen({ navigationUI: 'hide' }).catch(listen);
         };
         listen();
+
+        // Esc is the game's key (it cancels, closes and pauses), but a
+        // browser takes it to leave full screen and never passes it on.
+        // Where the browser can lock the keyboard (Chrome, Edge), keep Esc
+        // for the game while full screen lasts. Full screen then ends when
+        // Esc is held down (the browser's own rule, a page can't change
+        // it), when Esc is pressed twice within a second (below), or by
+        // the game's button. The lock counts only in full screen the page
+        // asked for, so it is taken each time that starts. Elsewhere
+        // (Firefox, Safari) a page cannot have Esc. While the lock holds
+        // the page carries `data-esc-kept`, which the game's button reads
+        // to say how to leave (client/src/ui/fullscreen.rs).
+        const DOUBLE_ESC_MS = 1000;
+        let lastEsc = null;
+        document.addEventListener('fullscreenchange', () => {
+            const page = document.documentElement;
+            lastEsc = null;
+            delete page.dataset.escKept;
+            const keyboard = navigator.keyboard;
+            if (!keyboard || !keyboard.lock) {
+                return;
+            }
+            if (!document.fullscreenElement) {
+                keyboard.unlock();
+                return;
+            }
+            keyboard.lock(['Escape']).then(() => {
+                if (document.fullscreenElement) {
+                    page.dataset.escKept = '';
+                }
+            }, () => {});
+        });
+        // The game gets both presses of a double one, like any other Esc.
+        window.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || event.repeat || !document.fullscreenElement) {
+                return;
+            }
+            const now = performance.now();
+            if (lastEsc !== null && now - lastEsc <= DOUBLE_ESC_MS) {
+                lastEsc = null;
+                document.exitFullscreen();
+            } else {
+                lastEsc = now;
+            }
+        }, true);
 
         // Error handling
         window.addEventListener('error', (event) => {

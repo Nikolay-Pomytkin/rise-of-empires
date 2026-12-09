@@ -247,7 +247,7 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 - **P**, then left click (soldiers or galleys selected): patrol. They walk back and forth between where they stand and there, and stay selected. Right click or Esc puts it away
 - **Stance tiles** (soldiers or galleys selected, on their card beside the orders): Aggressive, Defensive, Hold ground. The one they all have is lit
 - **E** (scouts selected): explore. Press it again, or give any other order, to call them off
-- **Esc**: pause; while placing a building, cancel it; on a page of the build menu, back to the building types
+- **Esc**: pause; while placing a building, cancel it; on a page of the build menu, back to the building types. In the browser's full screen Chrome and Edge leave Esc to the game: to leave full screen, press Esc twice within a second, hold it down for a second or two, or use the button in the top right corner. Firefox and Safari keep Esc for leaving full screen, and the game can't have it there
 - **C** (town center selected): train a citizen. Right click the Citizen button to cancel one; its cost is refunded
 - **I**, **H** (barracks selected): train infantry, an archer. **V**, **M** (stable selected): train cavalry, a mounted archer
 - **Right click** with only a town center, barracks or dockyard selected: set its rally point. On the ground (or water, for ships), new units go there; on a farm, lumber camp or mine, new citizens go straight to work (or help build it). Right click the building itself to clear it. A university has none: its scholars stay inside
