@@ -290,6 +290,10 @@ pub struct PlayerSnapshot {
     /// their rivals' buildings: [`crate::loot`]), as it reached their stores.
     #[serde(default)]
     pub looted: ResourceBundle,
+    /// The goals the player has reached ([`crate::goals`]), by id, in the
+    /// order reached.
+    #[serde(default)]
+    pub goals: Vec<String>,
 }
 
 impl PlayerSnapshot {
@@ -496,6 +500,10 @@ impl WorldSnapshot {
             }
             for resource in crate::ResourceType::ALL {
                 h.u32(player.looted.get(resource));
+            }
+            h.len(player.goals.len());
+            for goal in &player.goals {
+                h.str(goal);
             }
         }
 

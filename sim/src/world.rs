@@ -35,6 +35,18 @@ pub struct Victory(pub shared::VictoryCondition);
 #[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Requirements(pub bool);
 
+/// Whether this match is played with goals (`assets/data/goals.roe`,
+/// `SkirmishSetup::goals`). Fixed for the whole match, so not part of the
+/// state hash.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Goals(pub bool);
+
+impl Default for Goals {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
 impl Default for Requirements {
     fn default() -> Self {
         Self(true)
@@ -191,6 +203,10 @@ pub struct PlayerState {
     /// Everything they have taken as loot this match, as it reached their
     /// stores (`death_system`): the client tells new loot from its rise.
     pub looted: ResourceBundle,
+    /// The goals they have reached (`goals_system`), by id, in the order
+    /// reached.
+    #[serde(default)]
+    pub goals: Vec<String>,
 }
 
 impl PlayerState {
@@ -224,6 +240,7 @@ impl PlayerState {
             ruler: None,
             rares: Vec::new(),
             looted: ResourceBundle::ZERO,
+            goals: Vec::new(),
         }
     }
 

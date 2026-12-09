@@ -65,6 +65,8 @@ pub struct MatchInfo {
     victory: shared::VictoryCondition,
     /// Whether it is played with buildings' requirements.
     requirements: bool,
+    /// Whether it is played with goals.
+    goals: bool,
     /// Each player's era and unit tiers, as of the last snapshot.
     looks: BTreeMap<PlayerId, Looks>,
 }
@@ -76,6 +78,25 @@ pub struct Checked {
     /// they lack some of several: "6 farms (4 of 6)".
     pub text: String,
     pub met: bool,
+}
+
+/// `requirements`, line by line, each with whether a player with
+/// `holdings` has it, and how far along they are while they lack some of
+/// several: "6 farms (4 of 6)".
+fn checked(requirements: &[shared::Requirement], holdings: &shared::Holdings) -> Vec<Checked> {
+    requirements
+        .iter()
+        .map(|requirement| {
+            let (have, need) = requirement.progress(holdings);
+            let met = have >= need;
+            let text = if met || need == 1 {
+                requirement.describe()
+            } else {
+                format!("{} ({have} of {need})", requirement.describe())
+            };
+            Checked { text, met }
+        })
+        .collect()
 }
 
 /// How a player's things look and what their units are: the era of their
@@ -117,6 +138,7 @@ impl MatchInfo {
             data: sim::GameData::embedded(),
             victory: setup.victory,
             requirements: setup.requirements,
+            goals: setup.goals,
             looks: BTreeMap::new(),
         }
     }
@@ -348,20 +370,32 @@ impl MatchInfo {
         let Some(def) = self.building_def(building) else {
             return Vec::new();
         };
-        def.requires
-            .iter()
-            .map(|requirement| {
-                let (have, need) = requirement.progress(holdings);
-                let met = have >= need;
-                // How far along, where there is more than one to count.
-                let text = if met || need == 1 {
-                    requirement.describe()
-                } else {
-                    format!("{} ({have} of {need})", requirement.describe())
-                };
-                Checked { text, met }
-            })
-            .collect()
+        checked(&def.requires, holdings)
+    }
+
+    /// The match's goals, in the data's order: none in a match played
+    /// without them.
+    pub fn goals(&self) -> &[shared::GoalDef] {
+        if self.goals {
+            &self.data.goals
+        } else {
+            &[]
+        }
+    }
+
+    /// The goal with id `id`, in a match played with goals.
+    pub fn goal(&self, id: &str) -> Option<&shared::GoalDef> {
+        self.goals().iter().find(|goal| goal.id == id)
+    }
+
+    /// What `goal` asks of a player with `holdings`, line by line, each
+    /// with whether they have it, as a building's [`Self::checklist`].
+    pub fn goal_checklist(
+        &self,
+        goal: &shared::GoalDef,
+        holdings: &shared::Holdings,
+    ) -> Vec<Checked> {
+        checked(&goal.requires, holdings)
     }
 
     /// The first thing `building` requires that `player` lacks, as the

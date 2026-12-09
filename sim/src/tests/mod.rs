@@ -8,6 +8,7 @@ mod determinism;
 mod economy;
 mod empires;
 mod formation;
+mod goals;
 mod idle;
 mod market;
 mod naval;
@@ -114,4 +115,12 @@ fn spawn_unit_at(
     });
     world.flush();
     id
+}
+
+/// Play `runtime`'s match without goals, for a test that counts resources
+/// exactly (a goal reached would pay into them).
+pub(super) fn without_goals(runtime: &mut crate::SimRuntime) {
+    runtime
+        .world_mut()
+        .insert_resource(crate::world::Goals(false));
 }

@@ -103,6 +103,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(world::MapNodes::default())
             .insert_resource(world::MapRares::default())
             .insert_resource(GameData::default())
+            .insert_resource(world::Goals::default())
             .insert_resource(PlayerModifiers::default())
             .insert_resource(systems::AiPlayers::default())
             .insert_resource(systems::TerritoryMap::default())
@@ -172,6 +173,8 @@ impl bevy_app::Plugin for SimPlugin {
                         systems::wonder_system,
                         systems::death_system,
                         systems::victory_system,
+                        // Then goals reached by those still playing pay.
+                        systems::goals_system,
                     )
                         .chain(),
                     // Computer players decide on the settled world and queue

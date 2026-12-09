@@ -4,10 +4,11 @@
 //!
 //! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
 //! [--map <islands|east-west|north-south|open>]
-//! [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--ages]`
+//! [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--no-goals] [--ages]`
 //!
 //! `--no-requirements` plays without what buildings require (a wonder's
-//! farms, cities or army), as the match settings screen's switch does.
+//! farms, cities or army), as the match settings screen's switch does, and
+//! `--no-goals` without goals.
 //! `--ages` also prints when each player reached each age (to the second),
 //! for balancing the pace of the ages.
 
@@ -21,8 +22,8 @@ use shared::{
 };
 use tools::simulate_skirmish;
 
-/// Split `--ai`, `--difficulty`, `--map`, `--victory` and
-/// `--no-requirements` out of the arguments, leaving the positional ones in
+/// Split `--ai`, `--difficulty`, `--map`, `--victory`, `--no-requirements`
+/// and `--no-goals` out of the arguments, leaving the positional ones in
 /// place.
 fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     let mut setup = SkirmishSetup::default();
@@ -62,6 +63,10 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     if let Some(at) = args.iter().position(|arg| arg == "--no-requirements") {
         args.remove(at);
         setup.requirements = false;
+    }
+    if let Some(at) = args.iter().position(|arg| arg == "--no-goals") {
+        args.remove(at);
+        setup.goals = false;
     }
     Ok(setup)
 }
@@ -159,6 +164,9 @@ fn main() -> ExitCode {
     if !setup.requirements {
         println!("Requirements: off");
     }
+    if !setup.goals {
+        println!("Goals: off");
+    }
 
     let commands = if let Some(path) = commands_file {
         println!("Loading commands from: {}", path.display());
@@ -242,7 +250,7 @@ fn main() -> ExitCode {
                     })
                     .collect();
                 println!(
-                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {} oil {}, income {} a minute{}{}",
+                    "  Player {}{}: {}, {} units ({} soldiers, {} idle citizens), {} buildings (worth {}), pop {}/{}, food {} wood {} stone {} gold {} knowledge {} oil {}, income {} a minute{}{}{}",
                     player.id.0,
                     match player.status {
                         shared::PlayerStatus::Playing => "",
@@ -275,6 +283,11 @@ fn main() -> ExitCode {
                         let held: Vec<String> =
                             player.rares.iter().map(|rare| format!("{rare:?}")).collect();
                         format!(", rares: {}", held.join(", "))
+                    },
+                    if player.goals.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", goals: {}", player.goals.join(", "))
                     },
                 );
             }

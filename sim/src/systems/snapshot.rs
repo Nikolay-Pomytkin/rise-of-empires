@@ -619,6 +619,7 @@ pub fn generate_snapshot(
             ruler: player.ruler.clone(),
             rares: player.rares.clone(),
             looted: player.looted,
+            goals: player.goals.clone(),
         };
         snapshot.players.push(player_snapshot);
     }

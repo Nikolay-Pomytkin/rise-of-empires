@@ -60,6 +60,9 @@ pub struct LobbySettings {
     /// Whether buildings ask for what they require
     /// (`SkirmishSetup::requirements`). On unless the host switches it off.
     pub requirements: bool,
+    /// Whether the match has goals (`SkirmishSetup::goals`). On unless the
+    /// host switches them off.
+    pub goals: bool,
 }
 
 impl Default for LobbySettings {
@@ -70,6 +73,7 @@ impl Default for LobbySettings {
             difficulty: AiDifficulty::default(),
             victory: VictoryCondition::default(),
             requirements: true,
+            goals: true,
         }
     }
 }

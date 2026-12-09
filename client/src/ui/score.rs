@@ -96,6 +96,7 @@ mod tests {
             ruler: None,
             rares: Vec::new(),
             looted: shared::ResourceBundle::ZERO,
+            goals: Vec::new(),
         }
     }
 

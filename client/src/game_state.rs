@@ -53,6 +53,9 @@ pub struct GameSetupData {
     /// Whether buildings ask for what they require (a wonder's farms,
     /// cities or army: `shared::Requirement`). On unless switched off.
     pub requirements: bool,
+    /// Whether the match has goals (`assets/data/goals.roe`: "Three
+    /// cities: 200 gold"). On unless switched off.
+    pub goals: bool,
     /// The seed of the next match: its map and its opponents' temperaments
     /// follow from it. Rolled afresh for every match (see
     /// [`Self::roll_seed`]), before the settings screen previews the map.
@@ -81,6 +84,7 @@ impl Default for GameSetupData {
             color: 0,
             victory: VictoryCondition::default(),
             requirements: true,
+            goals: true,
             seed: random_u64(),
             tutorial: false,
         }
@@ -98,6 +102,8 @@ impl GameSetupData {
                     empire: EmpireId::new(TUTORIAL_EMPIRE),
                     leader: LeaderId::new(TUTORIAL_LEADER),
                 })],
+                // Rewards out of nowhere would only puzzle a first match.
+                goals: false,
                 ..SkirmishSetup::against_ai(1, AiDifficulty::Peaceful)
             };
         }
@@ -109,6 +115,7 @@ impl GameSetupData {
             map: self.map,
             victory: self.victory,
             requirements: self.requirements,
+            goals: self.goals,
             rulers: ruler.into_iter().map(Some).collect(),
             ..SkirmishSetup::against_ai(self.ai_opponents.min(MAX_AI_OPPONENTS), self.difficulty)
         }
@@ -326,6 +333,8 @@ mod tests {
         assert_eq!(setup.map, MapKind::Open);
         assert_eq!(setup.ai_count(), 1);
         assert_eq!(setup.difficulty, AiDifficulty::Peaceful);
+        assert!(!setup.goals);
+        assert!(GameSetupData::default().skirmish_setup().goals);
         assert_eq!(data.match_seed(), TUTORIAL_SEED);
         // The player leads an empire and leader that exist.
         let ruler = setup.rulers[0].clone().expect("a ruler");

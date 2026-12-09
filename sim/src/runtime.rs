@@ -151,6 +151,9 @@ impl SimRuntime {
             .insert_resource(crate::world::Requirements(setup.requirements));
         runtime
             .app
+            .insert_resource(crate::world::Goals(setup.goals));
+        runtime
+            .app
             .insert_resource(crate::world::Setup(setup.clone()));
         (runtime, bases)
     }

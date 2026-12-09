@@ -1,0 +1,66 @@
+// Goals (shared/src/goals.rs): things to work toward in a match, each paid
+// for the moment a player has it, in a match played with goals.
+//
+// - id: how a goal is known in saves and snapshots. Never change one that
+//   has shipped.
+// - requires: what a player must have, all at once: the requirements
+//   buildings ask for (buildings.roe's `requires`), counted the same way.
+// - reward: resources, paid in full past the storage cap, and units that
+//   step out of the player's capital, past the population cap if need be.
+// - race: only the first to reach it is paid (everyone who reaches it in the
+//   same second shares it); otherwise every player who reaches it is, once.
+//
+// The sim looks once a second.
+[
+    (
+        id: "settlers",
+        name: "Settlers",
+        requires: [Cities(count: 2)],
+        reward: (resources: (food: 150, wood: 150)),
+    ),
+    (
+        id: "three_cities",
+        name: "Three Cities",
+        requires: [Cities(count: 3)],
+        reward: (resources: (gold: 200)),
+        race: true,
+    ),
+    (
+        id: "standing_army",
+        name: "Standing Army",
+        requires: [Soldiers(count: 10)],
+        reward: (resources: (food: 150)),
+    ),
+    (
+        id: "trade_route",
+        name: "Trade Route",
+        requires: [TradeRoads(count: 1)],
+        reward: (resources: (gold: 150)),
+    ),
+    (
+        id: "prospector",
+        name: "Prospector",
+        requires: [Rares(count: 2)],
+        reward: (resources: (gold: 200)),
+        race: true,
+    ),
+    (
+        id: "fortress",
+        name: "Fortress",
+        requires: [Buildings(building: Castle, count: 1)],
+        reward: (resources: (stone: 200)),
+    ),
+    (
+        id: "growing_nation",
+        name: "Growing Nation",
+        requires: [Population(count: 40)],
+        reward: (units: [(Citizen, 2)]),
+    ),
+    (
+        id: "wonder_builder",
+        name: "Wonder Builder",
+        requires: [Wonders(count: 1)],
+        reward: (resources: (gold: 300)),
+        race: true,
+    ),
+]
