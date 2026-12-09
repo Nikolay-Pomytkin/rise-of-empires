@@ -232,8 +232,10 @@ pub fn ui_hints(mut contexts: EguiContexts, mut hints: ResMut<Hints>) {
         .min(SHOWN_SECONDS - age)
         .clamp(0.0, 1.0);
     let mut close = false;
+    // Under the goals panel or the pins, if they are up.
+    let top = super::limits::below_column(ctx, 58.0);
     egui::Area::new(egui::Id::new("hint"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 58.0))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, top))
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             ui.set_opacity(fade);
