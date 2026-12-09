@@ -20,12 +20,16 @@
 //! are dealt theirs from the list each end has compiled in, so an empire
 //! or a leader added, removed or renamed is a change of version.
 //!
+//! [`telemetry`] is apart from all of that: the usage reports a game sends
+//! the server as JSON, which the version does not cover.
+//!
 //! This crate has no Bevy and no I/O. It builds for the browser.
 
 pub mod chat;
 pub mod delta;
 pub mod lobby;
 pub mod messages;
+pub mod telemetry;
 
 pub use chat::*;
 pub use delta::*;

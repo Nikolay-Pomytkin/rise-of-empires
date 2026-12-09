@@ -220,7 +220,7 @@ fn random_setup(empires: &sim::EmpireData, roll: u64) -> Option<PlayerSetup> {
 /// A fresh random number for choices outside the sim: a quick battle's
 /// empire, a match's seed. Never for anything the sim decides once a match
 /// is running, which must follow from the seed alone.
-fn random_u64() -> u64 {
+pub(crate) fn random_u64() -> u64 {
     #[cfg(target_arch = "wasm32")]
     {
         // 53 random bits from the browser.
