@@ -4,6 +4,12 @@
 //! frame, and the next stage fades in over the last moments of the one
 //! before.
 //!
+//! Some farms keep pigs instead ([`keeps_pigs`]: [`PIG_FARM_PERCENT`] of
+//! them, picked from the match seed and the farm's id, so every client
+//! picks the same ones and a farm keeps its look all match). A pig farm is
+//! one sprite all year ([`FARM_PIGS_ART`]), a muddy pen, and its farmers
+//! scatter feed (sow) the whole time.
+//!
 //! This is presentation only, like an animation clock: the sim knows nothing
 //! of it. Each client keeps its own season per farm, read off the snapshots
 //! (how many citizens are working the farm), so a farm nobody works stands
@@ -17,13 +23,27 @@ use shared::{CitizenActivity, Culture, EntityId, EntitySnapshot};
 use crate::game_state::GameState;
 use crate::overlays::TeamLayer;
 use crate::presentation::SimVisual;
-use crate::render::{ArtAssets, FARM_STAGE_ART};
+use crate::render::{ArtAssets, FARM_PIGS_ART, FARM_STAGE_ART};
 use crate::session::SimSession;
 
 /// Seconds a farm takes to go through a season with every slot worked.
 pub const SEASON_SECONDS: f32 = 90.0;
 /// Seconds (at that pace) the next stage takes to fade in.
 const FADE_SECONDS: f32 = 2.0;
+
+/// How many farms in a hundred keep pigs.
+pub const PIG_FARM_PERCENT: u64 = 30;
+
+/// Whether the farm `farm` keeps pigs in a match started from `seed`.
+pub fn keeps_pigs(seed: u64, farm: EntityId) -> bool {
+    // splitmix64 of the two, so neighbouring ids and seeds spread evenly.
+    let mut z = seed ^ farm.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    z % 100 < PIG_FARM_PERCENT
+}
 
 /// The stages of a farm's season, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +119,10 @@ pub struct FarmCrops {
     /// that changes its look).
     era: u8,
     shown: Option<FarmStage>,
+    /// Whether it keeps pigs, once worked out ([`keeps_pigs`]).
+    pigs: Option<bool>,
+    /// Its pig pen is up.
+    pen_shown: bool,
 }
 
 impl FarmCrops {
@@ -108,6 +132,8 @@ impl FarmCrops {
             culture,
             era,
             shown: None,
+            pigs: None,
+            pen_shown: false,
         }
     }
 }
@@ -178,6 +204,32 @@ pub fn grow_crops(
             continue;
         };
         let farm = &current.entities[index];
+        let pigs = *crops
+            .pigs
+            .get_or_insert_with(|| keeps_pigs(session.seed, visual.sim_id));
+        // Bare while it is laid out, like any field, then the same pen all
+        // year; its farmers sow (scatter feed).
+        if pigs && farm.construction.is_none() {
+            if !crops.pen_shown {
+                if let Some(look) = art.cultured_sprite(FARM_PIGS_ART, crops.culture, crops.era) {
+                    sprite.image = look.layers.base.clone();
+                    if let Some(team) = &look.layers.team {
+                        for child in children.iter() {
+                            if let Ok(mut layer) = team_layers.get_mut(child) {
+                                layer.image = team.clone();
+                            }
+                        }
+                    }
+                    crops.pen_shown = true;
+                }
+            }
+            for child in children.iter() {
+                if let Ok((_, mut visibility)) = fades.get_mut(child) {
+                    visibility.set_if_neq(Visibility::Hidden);
+                }
+            }
+            continue;
+        }
         // Nothing grows on a field still being laid out.
         if farm.construction.is_none() {
             let slots = farm.workplace.as_ref().map_or(1, |w| w.slots);
@@ -264,6 +316,28 @@ mod tests {
         let (stage, fade) = FarmStage::at(0.9999);
         assert_eq!(stage, FarmStage::Harvested);
         assert!(fade > 0.9);
+    }
+
+    #[test]
+    fn about_a_third_of_farms_keep_pigs_the_same_ones_every_time() {
+        let pigs = |seed: u64| {
+            (1..=1000)
+                .filter(|&id| keeps_pigs(seed, EntityId::new(id)))
+                .count()
+        };
+        for seed in [0, 1, 7, 123_456_789, u64::MAX] {
+            let n = pigs(seed);
+            assert!((250..=350).contains(&n), "seed {seed}: {n} of 1000");
+        }
+        // The same seed and farm always agree; another seed picks others.
+        assert_eq!(
+            keeps_pigs(42, EntityId::new(9)),
+            keeps_pigs(42, EntityId::new(9))
+        );
+        let differ = (1..=200)
+            .filter(|&id| keeps_pigs(1, EntityId::new(id)) != keeps_pigs(2, EntityId::new(id)))
+            .count();
+        assert!(differ > 50, "{differ}");
     }
 
     #[test]

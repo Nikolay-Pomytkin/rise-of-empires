@@ -816,10 +816,14 @@ def farm(stage="ripe"):
     soil = fields.soil_material("field_soil", (0.25, 0.18, 0.11), (0.13, 0.09, 0.055))
     stooks = ((-0.85, -0.7), (0.05, 0.05), (0.95, 0.8), (-0.2, 1.05), (1.05, -0.3), (-1.05, 0.0), (0.4, -0.55), (0.6, 0.35))
     before = {o.name for o in bpy.data.objects}
-    fields.wheat_field(stage, -h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, soil=soil, stooks=stooks)
     tank = (1.13, 1.13)
     tractor_at = (1.07, -1.18)
-    if stage != "tilled":
+    if stage == fields.PIGS:
+        yard = ((0.14, 1.42, 0.86, 1.42), (tractor_at[0] - 0.32, 1.42, -1.42, tractor_at[1] + 0.2))
+        fields.pig_pen(-h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, clear=yard)
+    else:
+        fields.wheat_field(stage, -h + 0.12, h - 0.12, -h + 0.16, h - 0.14, seed=11, soil=soil, stooks=stooks)
+    if stage not in ("tilled", fields.PIGS):
         _clear_crops(
             before,
             (

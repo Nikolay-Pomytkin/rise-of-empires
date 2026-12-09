@@ -869,7 +869,11 @@ def farm_mediterranean(stage="ripe"):
     mdl.dirt_patch(h, h, seed=35)
     box((2 * h - 0.1, 2 * h - 0.1, 0.04), (0, 0, 0.02), m["soil"])
     soil = fields.soil_material("anc_med_field_soil", (0.4, 0.29, 0.18), (0.22, 0.15, 0.09))
-    fields.wheat_field(stage, -0.36, e - 0.06, -e + 0.06, e - 0.06, seed=44, soil=soil, stooks=((0.1, -0.8), (0.75, 0.1), (0.2, 0.85), (1.0, -1.0)))
+    if stage == fields.PIGS:
+        fields.pig_pen(-0.36, e - 0.06, -e + 0.06, e - 0.06, seed=44)
+    else:
+        fields.wheat_field(stage, -0.36, e - 0.06, -e + 0.06, e - 0.06, seed=44, soil=soil, stooks=((0.1, -0.8), (0.75, 0.1), (0.2, 0.85), (1.0, -1.0)))
+    stage = fields.crop_stage(stage)
     # The back walls.
     for (a, b) in (((-e, e), (e, e)), ((e, -e), (e, e))):
         (ax, ay), (bx, by) = a, b

@@ -1305,6 +1305,10 @@ pub const FARM_STAGE_ART: [&str; 5] = [
     "farm_harvested",
 ];
 
+/// A farm that keeps pigs (`crate::crops::keeps_pigs`): its pen, all year,
+/// in the same frame as the farm's stages.
+pub const FARM_PIGS_ART: &str = "farm_pigs";
+
 /// Manifest name of a unit's sheets, for units other than citizens (whose
 /// sheets come with their culture). Scholars work inside their university,
 /// never on the map, so they have none.
@@ -2105,11 +2109,11 @@ mod tests {
     }
 
     #[test]
-    fn every_farm_has_every_stage_of_its_season_in_one_frame() {
+    fn every_farm_has_every_stage_of_its_season_and_its_pigs_in_one_frame() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         for culture in Culture::ALL {
             let farm = &manifest.sprites[&cultured("farm", culture)];
-            for stage in FARM_STAGE_ART {
+            for stage in FARM_STAGE_ART.into_iter().chain([FARM_PIGS_ART]) {
                 let name = cultured(stage, culture);
                 let sprite = manifest
                     .sprites
@@ -2395,7 +2399,7 @@ mod tests {
                 let name = cultured(building_art(building), culture);
                 assert_eq!(culture_of(&name, has, &era_keys()), Some(culture), "{name}");
             }
-            for stage in FARM_STAGE_ART {
+            for stage in FARM_STAGE_ART.into_iter().chain([FARM_PIGS_ART]) {
                 let name = cultured(stage, culture);
                 assert_eq!(culture_of(&name, has, &era_keys()), Some(culture), "{name}");
             }

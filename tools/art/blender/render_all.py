@@ -184,11 +184,12 @@ for _culture in CULTURES:
 
 # Farms through the season (fields.STAGES): `farm` is the ripe field, which
 # the portrait, the build menu and placement show; the other stages add
-# their name (`farm_sprouting`, `farm_sprouting_asian`). Every stage of a
+# their name (`farm_sprouting`, `farm_sprouting_asian`), and so does a farm
+# that keeps pigs (`farm_pigs`). Every stage of a
 # culture shares one frame, so the game swaps them in place.
 for _suffix in ("", *(f"_{c}" for c in CULTURES)):
     _, _lo, _hi, _team = STATIC[f"farm{_suffix}"]
-    for _stage in fields.STAGES:
+    for _stage in (*fields.STAGES, fields.PIGS):
         if _stage != "ripe":
             STATIC[f"farm_{_stage}{_suffix}"] = (
                 lambda st=_stage, c=_suffix: getattr(models, f"farm{c}")(st),
@@ -619,7 +620,7 @@ for _era, _modules in ERA_MODULES.items():
             if _building == "farm":
                 # Every stage of the season, the ripe field as the farm.
                 STATIC[f"{_look}_{_era}"] = (lambda b=_builder: b("ripe"), _lo, _hi, _team)
-                for _stage in fields.STAGES:
+                for _stage in (*fields.STAGES, fields.PIGS):
                     if _stage != "ripe":
                         STATIC[f"farm_{_stage}{_suffix}_{_era}"] = (lambda b=_builder, st=_stage: b(st), _lo, _hi, _team)
                 _portrait_builder = lambda b=_builder: b("ripe")  # noqa: E731
