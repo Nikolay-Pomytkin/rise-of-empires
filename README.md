@@ -9,7 +9,7 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 - **Economy**: food, wood, stone, gold, knowledge and oil; citizens, fishing boats and scholars; production queues and research; a market where every player buys and sells at shared prices that rise and fall with trading
 - **Combat**: infantry, archers, cavalry and mounted archers, each strong against another, and catapults and trebuchets to knock down buildings; cities are captured, not razed; win by taking capitals, every city, or most of the land
 - **Wonders**: seventeen huge, one-of-a-kind buildings, two or more for every age after the first, each with a bonus of its own, for the empires to race for
-- **Empires and leaders**: six empires, each with bonuses of its own for the whole match and a little more to start with, under one of two leaders who each add two more
+- **Empires and leaders**: nine empires, each with bonuses of its own for the whole match and a little more to start with, under one of two leaders who each add two more
 - **Computer opponents**: up to 7 AI empires at easy, medium or hard, chosen when setting up a game
 - **Browser build**: Bevy in a canvas via Trunk. Assets load over HTTP
 
@@ -197,16 +197,19 @@ A match has goals to work toward, each paying a reward the moment you have every
 
 ### Empires and leaders
 
-You lead one of six empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines). Computer opponents have their empire's and leader's bonuses too: each is dealt an empire nobody else leads, in name order after yours, under its first leader (its second once every empire is taken). The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
+You lead one of nine empires under one of its two leaders. The empire sets the look of your buildings and citizens and your cities' names, gives you two bonuses for the whole match and a little more to start with; the leader adds two more (Ivan IV's second covers both siege engines, and Isabella I's both scouts and transports). Computer opponents have their empire's and leader's bonuses too: each is dealt an empire nobody else leads, in name order after yours, under its first leader (its second once every empire is taken). The numbers are in `assets/data/empires/*.roe`, as `effects` like a technology's.
 
 | Empire | Bonuses | Leaders |
 |---|---|---|
 | British Empire | +10% wood, +10% gold; 100 more wood | Elizabeth I: warships +1 armour, 15% faster. Victoria: units train 10% faster, caravans paid 10% more |
 | Chinese Empire | research 10% cheaper and faster, borders 1 tile further; 100 more stone | Qin Shi Huang: buildings go up 10% faster, archers +1 armour. Wu Zetian: archers +10% attack, 10% faster |
+| French Empire | +10% food, cavalry +1 armour; 100 more food | Louis XIV: taxes up 50% (a gold a minute for every 60 land tiles inside your borders, before any Taxation research), 100 more storage of each resource. Napoleon: units train 10% faster, catapults +15% attack |
 | Greek City-States | +15% knowledge, caravans paid 15% more; 100 more food | Alexander: cavalry +10% attack, 10% faster. Pericles: infantry +1 armour, research 5% cheaper and faster |
 | Japanese Shogunate | +10% food, units train 10% faster; 100 more food | Oda Nobunaga: infantry and archers +10% attack. Tokugawa Ieyasu: infantry +1 armour, wounded units heal 1 more HP a second at home |
+| Korean Kingdom | +10% knowledge, enemies on your land lose 1 more HP a second; 100 more stone | Sejong: research 5% cheaper and faster, +10% food. Yi Sun-sin: warships +15% attack, +1 armour |
 | Roman Empire | +10% stone, buildings go up 10% faster; 100 more stone | Julius Caesar: infantry +10% attack, 10% faster. Augustus: buildings go up 10% faster, borders 1 tile further |
 | Russian Empire | +10% wood, enemies on your land lose 2 more HP a second; 100 more wood | Ivan IV: infantry, catapults and trebuchets +10% attack. Peter I: warships +10% attack, buildings go up 10% faster |
+| Spanish Empire | +10% gold, 1 more city allowed; 50 more gold | Isabella I: a level of Religion without the research (temples push borders 1 tile further, the town centers they arm shoot 1 tile further, town centers have 25% more hit points), scouts and transports 20% faster. Philip II: +10 gold a minute, infantry +1 armour |
 
 An attack bonus is a share of each tier's own attack, rounded to the nearest point (a Hoplite's 6 becomes 7), so it keeps pace as the unit is upgraded.
 

@@ -23,13 +23,13 @@ pub struct Ruler {
 /// The look an empire's buildings and citizens share.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Culture {
-    /// Timber framing, steep tiled roofs (British, Russian).
+    /// Timber framing, steep tiled roofs (British, French, Russian).
     #[default]
     European,
-    /// Pale stone, columns, low terracotta roofs (Roman, Greek).
+    /// Pale stone, columns, low terracotta roofs (Roman, Greek, Spanish).
     Mediterranean,
     /// Lacquered timber, curved tiled roofs with upturned eaves (Chinese,
-    /// Japanese).
+    /// Japanese, Korean).
     Asian,
 }
 

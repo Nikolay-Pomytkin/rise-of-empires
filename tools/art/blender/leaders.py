@@ -66,6 +66,24 @@ LEADERS = {
                      mustache=True, headwear=None, robe=(0.12, 0.12, 0.14), trim=True),
     "tokugawa": dict(skin="east", hair="topknot", hair_color=(0.1, 0.09, 0.08), beard="goatee",
                      headwear="eboshi", robe=(0.22, 0.3, 0.2), cloak=(0.36, 0.26, 0.16)),
+    # French
+    "louis_xiv": dict(skin="light", hair="periwig", hair_color=(0.13, 0.09, 0.07), beard=None,
+                      headwear=None, robe=(0.13, 0.2, 0.55), collar=(0.95, 0.94, 0.9), trim=True,
+                      cloak=(0.13, 0.2, 0.55)),
+    "napoleon": dict(skin="light", hair="cap", hair_color=(0.2, 0.14, 0.1), beard=None,
+                     headwear="bicorne", robe=(0.1, 0.24, 0.17), collar=(0.68, 0.12, 0.1),
+                     buttons=True, epaulettes=True),
+    # Koreans
+    "sejong": dict(skin="east", hair="cap", hair_color=(0.06, 0.05, 0.05), beard="goatee",
+                   mustache=True, headwear="ikseongwan", robe=(0.66, 0.1, 0.1), roundel=True,
+                   collar=(0.95, 0.94, 0.9)),
+    "yi_sun_sin": dict(skin="east", hair="cap", hair_color=(0.07, 0.06, 0.05), beard="short",
+                       headwear="tugu", robe=(0.4, 0.13, 0.1), studs=True),
+    # Spanish
+    "isabella": dict(skin="light", hair="parted", hair_color=(0.62, 0.4, 0.2), beard=None, female=True,
+                     headwear="veil_crown", robe=(0.14, 0.2, 0.15), cloak=(0.55, 0.1, 0.12), trim=True),
+    "philip_ii": dict(skin="light", hair="cap", hair_color=(0.5, 0.38, 0.22), beard="short",
+                      headwear="toque", robe=(0.08, 0.08, 0.09), ruff=True, chain=True),
 }
 
 # Framing: (look-at height, framed size). Tall headwear needs more room.
@@ -73,7 +91,9 @@ LEADERS = {
 FRAMING = {"feathers": (1.2, 0.78), "kidaris": (1.17, 0.64), "khepresh": (1.17, 0.64),
            "phoenix": (1.16, 0.6), "fur_cone": (1.17, 0.64), "corinthian": (1.17, 0.64),
            "monomakh": (1.16, 0.6), "mianguan": (1.15, 0.58), "crenellated": (1.15, 0.58),
-           "spangenhelm": (1.16, 0.6), "eboshi": (1.17, 0.64), "small_crown": (1.15, 0.6)}
+           "spangenhelm": (1.16, 0.6), "eboshi": (1.17, 0.64), "small_crown": (1.15, 0.6),
+           "bicorne": (1.16, 0.62), "ikseongwan": (1.16, 0.6), "tugu": (1.17, 0.64),
+           "veil_crown": (1.15, 0.6), "toque": (1.15, 0.58)}
 DEFAULT_FRAMING = (1.13, 0.54)
 
 
@@ -142,6 +162,30 @@ def _body(look, b, skin, robe, gold):
     if look.get("buttons"):
         for i in range(4):
             sphere(0.012, (0.172, 0, 0.93 - i * 0.055), gold, parent=b)
+    if look.get("epaulettes"):
+        for side in (-1, 1):
+            sphere(0.055, (0.0, 0.175 * side, 1.005), gold, scale=(1.0, 0.85, 0.3), parent=b)
+            for i in range(5):  # the fringe over the shoulder's edge
+                cylinder(0.007, 0.045, (-0.04 + i * 0.02, 0.22 * side, 0.975), gold, verts=6, parent=b)
+    if look.get("roundel"):
+        # The embroidered roundel on the chest of a king's robe.
+        cylinder(0.055, 0.012, (0.162, 0, 0.85), gold, rot=(0, math.pi / 2, 0), parent=b)
+    if look.get("studs"):
+        # A studded coat of plates: rows of rivets across the chest.
+        for row in range(4):
+            z = 0.9 - row * 0.05
+            radius = 0.19 - (z - 0.51) / 0.46 * 0.04 + 0.002
+            for i in range(7):
+                a = math.radians(-51 + i * 17)
+                sphere(0.008, (radius * math.cos(a), radius * math.sin(a), z), gold, parent=b)
+    if look.get("chain"):
+        # A chain of office hanging in a V, with its pendant.
+        for i in range(-5, 6):
+            a = math.radians(i * 10)
+            far = abs(i) / 5
+            radius = 0.164 + 0.032 * far
+            sphere(0.011, (radius * math.cos(a), radius * math.sin(a), 0.86 + 0.07 * far), gold, parent=b)
+        sphere(0.018, (0.168, 0, 0.835), gold, scale=(0.6, 1.0, 1.3), parent=b)
 
 
 def _face(look, b, skin, hair, dark, gold):
@@ -176,7 +220,7 @@ def _hair(style, b, hair):
             a = math.radians(-150 + i * 27)
             sphere(0.034, (-0.02 + 0.105 * math.cos(a) * 0.6 - 0.04, 0.115 * math.sin(a), 1.2 - 0.03 * abs(math.cos(a))),
                    hair, parent=b)
-    if style in ("long", "wig", "braids"):
+    if style in ("long", "wig", "braids", "parted"):
         sphere(0.1, (-0.075, 0, 1.04), hair, scale=(0.8, 1.15, 1.6), parent=b)  # down the back
     if style == "wig":
         for side in (-1, 1):
@@ -184,6 +228,19 @@ def _hair(style, b, hair):
     if style == "braids":
         for side in (-1, 1):
             cylinder(0.018, 0.22, (0.01, 0.1 * side, 0.99), hair, verts=8, parent=b)
+    if style == "parted":
+        # Parted in the middle and swept back over the temples.
+        for side in (-1, 1):
+            sphere(0.075, (0.022, 0.058 * side, 1.2), hair, scale=(1.0, 0.95, 0.62), parent=b)
+    if style == "periwig":
+        # A full-bottomed wig: curls piled high either side of the parting
+        # and falling over the shoulders.
+        sphere(0.11, (-0.09, 0, 1.03), hair, scale=(0.8, 1.25, 1.7), parent=b)
+        for side in (-1, 1):
+            sphere(0.07, (-0.015, 0.062 * side, 1.255), hair, scale=(1.0, 0.85, 0.85), parent=b)
+            for i in range(5):
+                sphere(0.06, (-0.025 - 0.008 * i, (0.118 + 0.008 * i) * side, 1.19 - 0.062 * i), hair,
+                       scale=(1.0, 0.75, 1.0), parent=b)
     if style == "bob":
         sphere(0.13, (-0.03, 0, 1.17), hair, scale=(1.0, 1.0, 0.8), parent=b)
         for side in (-1, 1):
@@ -326,3 +383,57 @@ def _headwear(look, leader_id, b, hair, gold):
         cylinder(0.008, 0.2, (0.03, -0.1, 1.15), lacquer, verts=6, parent=b)
     elif kind == "headband":
         ring(0.121, 0.012, (0.0, 0, 1.185), _mat("leather_band", (0.36, 0.22, 0.13)), parent=b)
+    elif kind == "bicorne":
+        # Worn athwart: a low crown, the brim turned up before and behind
+        # into a wide crescent, and a cockade.
+        felt = _mat("felt_black", (0.07, 0.07, 0.08), scale=10)
+        sphere(0.118, (-0.01, 0, 1.215), felt, scale=(0.95, 1.0, 0.55), parent=b)
+        for x in (0.075, -0.1):
+            for side in (-1, 1):  # each flap in two halves, its corners drooping
+                half = sphere(0.15, (x, 0.072 * side, 1.3), felt, scale=(0.13, 1.0, 0.62), parent=b)
+                half.rotation_euler = (-0.2 * side, 0, 0)
+        for radius, x, color in ((0.026, 0.094, (0.68, 0.12, 0.1)), (0.017, 0.098, (0.95, 0.94, 0.9)),
+                                 (0.009, 0.102, (0.14, 0.22, 0.55))):
+            sphere(radius, (x, 0.06, 1.32), _mat(f"cockade_{radius}", color, scale=14),
+                   scale=(0.35, 1.0, 1.0), parent=b)
+    elif kind == "ikseongwan":
+        # A king's cap: a low front, a higher dome behind it, and two wings
+        # standing up at the back.
+        silk = _mat("silk_black", (0.07, 0.06, 0.07), scale=10, roughness=0.5)
+        sphere(0.125, (-0.005, 0, 1.225), silk, scale=(1.0, 1.0, 0.6), parent=b)
+        sphere(0.1, (-0.055, 0, 1.285), silk, scale=(0.8, 0.95, 0.9), parent=b)
+        for side in (-1, 1):
+            sphere(0.04, (-0.135, 0.04 * side, 1.35), silk, scale=(0.22, 0.6, 0.95), parent=b)
+    elif kind == "tugu":
+        # A general's helmet: an iron bowl with a brow band and a peak, a
+        # spike with a red tassel, and padded flaps over the ears and neck.
+        iron = _mat("iron", IRON, roughness=0.4, metallic=0.7)
+        red = _mat("tassel_red", (0.66, 0.12, 0.1), scale=14)
+        flap = _mat("flap_red", (0.42, 0.11, 0.09), scale=8)
+        sphere(0.128, (-0.01, 0, 1.24), iron, scale=(1.0, 1.0, 0.8), parent=b)
+        ring(0.127, 0.012, (-0.01, 0, 1.215), gold, parent=b)
+        box((0.07, 0.19, 0.012), (0.125, 0, 1.2), iron, rot=(0, 0.3, 0), parent=b)
+        cylinder(0.007, 0.11, (-0.01, 0, 1.39), gold, verts=6, parent=b)
+        sphere(0.032, (-0.01, 0, 1.365), red, scale=(1.0, 1.0, 1.2), parent=b)
+        for side in (-1, 1):
+            box((0.11, 0.022, 0.17), (-0.03, 0.12 * side, 1.1), flap, parent=b)
+            for i in range(3):
+                sphere(0.008, (0.0, 0.133 * side, 1.15 - i * 0.045), gold, parent=b)
+        box((0.022, 0.2, 0.19), (-0.13, 0, 1.09), flap, parent=b)
+    elif kind == "veil_crown":
+        # An open crown of fleurons over a white veil.
+        veil = _mat("veil_white", (0.95, 0.94, 0.9), scale=20)
+        sphere(0.13, (-0.11, 0, 1.15), veil, scale=(1.0, 1.04, 0.8), parent=b)
+        sphere(0.11, (-0.1, 0, 1.02), veil, scale=(0.7, 1.3, 1.7), parent=b)
+        ring(0.12, 0.013, (-0.005, 0, 1.2), gold, parent=b)
+        for i in range(8):
+            a = 2 * math.pi * (i + 0.5) / 8
+            x, y = -0.005 + 0.12 * math.cos(a), 0.12 * math.sin(a)
+            box((0.014, 0.028, 0.045), (x, y, 1.228), gold, rot=(0, 0, a), parent=b)
+            sphere(0.012, (x, y, 1.258), gold, parent=b)
+    elif kind == "toque":
+        # A low black cap with a narrow brim and a jewel.
+        felt = _mat("felt_black", (0.07, 0.07, 0.08), scale=10)
+        cylinder(0.106, 0.075, (-0.015, 0, 1.268), felt, radius_top=0.118, parent=b)
+        ring(0.114, 0.012, (-0.015, 0, 1.232), felt, parent=b)
+        sphere(0.014, (0.085, 0.07, 1.265), gold, parent=b)

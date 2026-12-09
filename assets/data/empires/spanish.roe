@@ -1,0 +1,60 @@
+// Spanish Empire - Reconquest, treasure fleets and far colonies
+(
+    id: EmpireId("spanish"),
+    name: "Spanish Empire",
+    description: "Seven centuries of reconquest forged a kingdom that crossed the ocean and brought home the gold of a new world.",
+    theme: "Gold, Expansion",
+    effects: [
+        GatherRateBonus(resource: Gold, percent: 10),
+        CityLimitBonus(amount: 1),
+    ],
+    starting_resources: (gold: 50),
+    culture: Mediterranean,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Madrid",
+        "Toledo",
+        "Valladolid",
+    ],
+    cities: [
+        "Seville",
+        "Barcelona",
+        "Valencia",
+        "Granada",
+        "Cordoba",
+        "Zaragoza",
+        "Salamanca",
+        "Burgos",
+        "Leon",
+        "Santiago",
+        "Cadiz",
+        "Bilbao",
+        "Malaga",
+        "Pamplona",
+        "Segovia",
+        "Murcia",
+    ],
+    leaders: [
+        (
+            id: LeaderId("isabella"),
+            name: "Isabella I",
+            title: "The Catholic",
+            description: "United Spain, ended the reconquest and sent ships west across the ocean. Her faith built churches wherever her explorers landed.",
+            effects: [
+                CityDefenceBonus(border: 1, range: 1, hp_percent: 25),
+                SpeedBonus(unit: Scout, percent: 20),
+                SpeedBonus(unit: Transport, percent: 20),
+            ],
+        ),
+        (
+            id: LeaderId("philip_ii"),
+            name: "Philip II",
+            title: "The Prudent",
+            description: "Ruled an empire on four continents from his desk. Treasure fleets filled his coffers, and his tercios were the best infantry of the age.",
+            effects: [
+                Tribute(resource: Gold, per_minute: 10),
+                ArmorBonus(unit: Infantry, amount: 1),
+            ],
+        ),
+    ],
+)

@@ -37,7 +37,7 @@
             id: LeaderId("ivan_the_terrible"),
             name: "Ivan IV",
             title: "The Terrible",
-            description: "First Tsar of Russia who expanded the empire through ruthless conquest. Military units are stronger and strike fear into enemies.",
+            description: "First Tsar of Russia, who expanded it by ruthless conquest. His infantry and his siege engines hit hard.",
             effects: [
                 AttackBonus(unit: Infantry, percent: 10),
                 AttackBonus(unit: Catapult, percent: 10),
@@ -48,7 +48,7 @@
             id: LeaderId("peter_the_great"),
             name: "Peter I",
             title: "The Great",
-            description: "Modernized Russia and built a powerful navy. All units benefit from advanced training and technology.",
+            description: "Modernized Russia, built it a navy and raised a new capital on the Baltic. His warships hit hard and his builders work fast.",
             effects: [
                 AttackBonus(unit: Warship, percent: 10),
                 BuildSpeedBonus(percent: 10),

@@ -1,4 +1,4 @@
-"""Antiquity's Mediterranean buildings (the Greek and Roman empires in the
+"""Antiquity's Mediterranean buildings (the Greek, Roman and Spanish empires in the
 Ancient and Classical Ages): the classical world, in pale limestone and
 marble, warm stucco over a Pompeian-red dado, red terracotta tiles on
 low-pitched gables with pediments and antefixes, Doric, Ionic and

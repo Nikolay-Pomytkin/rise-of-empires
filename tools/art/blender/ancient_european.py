@@ -1,5 +1,5 @@
 """Antiquity's European buildings (era key `ancient`, the Ancient and
-Classical Ages): the British and Russian empires' look before the Middle
+Classical Ages): the British, French and Russian empires' look before the Middle
 Ages, a generic northern European Iron Age. Roundhouses of wattle and daub
 under steep conical thatch, timber longhalls with carved, crossed gable
 ends, palisades on earth banks, log stores, standing stones, a smithy

@@ -1,0 +1,59 @@
+// French Empire - Knights, farmland and the Grande Armée
+(
+    id: EmpireId("french"),
+    name: "French Empire",
+    description: "Rich farmland fed the knights of France, the heart of medieval Europe, and later the armies that marched across a continent.",
+    theme: "Cavalry, Wealth",
+    effects: [
+        GatherRateBonus(resource: Food, percent: 10),
+        ArmorBonus(unit: Cavalry, amount: 1),
+    ],
+    starting_resources: (food: 100),
+    culture: European,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Paris",
+        "Versailles",
+        "Bourges",
+    ],
+    cities: [
+        "Lyon",
+        "Marseille",
+        "Bordeaux",
+        "Toulouse",
+        "Rouen",
+        "Reims",
+        "Orleans",
+        "Tours",
+        "Nantes",
+        "Strasbourg",
+        "Lille",
+        "Dijon",
+        "Avignon",
+        "Poitiers",
+        "Amiens",
+        "Calais",
+    ],
+    leaders: [
+        (
+            id: LeaderId("louis_xiv"),
+            name: "Louis XIV",
+            title: "The Sun King",
+            description: "Ruled for seventy-two years from Versailles. His ministers taxed a whole kingdom and filled the royal storehouses.",
+            effects: [
+                Taxation(percent: 50),
+                StorageBonus(amount: 100),
+            ],
+        ),
+        (
+            id: LeaderId("napoleon"),
+            name: "Napoleon",
+            title: "The Emperor",
+            description: "An artillery officer who crowned himself emperor. He raised armies faster than any rival and massed his guns to break their lines.",
+            effects: [
+                ProductionSpeedBonus(percent: 10),
+                AttackBonus(unit: Catapult, percent: 15),
+            ],
+        ),
+    ],
+)

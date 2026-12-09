@@ -493,6 +493,11 @@ footer p {
         gap: 1.8rem 0.75rem;
     }
 
+    /* An odd one out sits in the middle of its row. */
+    .empire:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+
     .empire h3 {
         font-size: 0.95rem;
     }
