@@ -966,7 +966,7 @@ fn opponents() -> Page {
         "<p>In a match won by <a href=\"victory.html#wonders\">wonders</a>, an opponent that raises wonders goes for all {wonders}: one in every city of its that has room, each as soon as it can pay for one (it saves up only for its first), and one that founds cities founds up to {wonders} of them.</p>",
         wonders = shared::WONDERS_TO_WIN
     );
-    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and builds its way to the rest where buildings will do it: farms, a library or a temple in a second city, castles. It passes over a wonder that asks for soldiers or walls it doesn't have.</p>\n");
+    body.push_str("<p>What a <a href=\"wonders.html\">wonder requires</a> binds them too. An opponent lays a wonder it has everything for before a cheaper one it must work for, and works its way to the rest: farms, a library, a temple or a university in more of its cities, castles (an opponent that founds cities founds more for these), the soldiers or scholars asked for, trade roads (a market in each trading city with room for one, then a caravan more), oil wells, and a wall along its capital's border, a stretch at a time.</p>\n");
 
     body.push_str("<h2 id=\"multiplayer\">Multiplayer</h2>\n<p>Choose Multiplayer on the main menu, host a lobby and share its code, or join one. Computer opponents can fill the other seats. Everyone in the lobby can chat there, and in the match with <kbd>Enter</kbd>. The server runs the match; the developer console is off.</p>\n");
     Page {
@@ -1067,7 +1067,7 @@ fn controls(data: &Data) -> Page {
         ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
         ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>fog off</code> and <code>fog on</code> (the whole map shown, or the fog of war back), <code>help</code>"),
     ]));
-    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents, victory condition, and whether there are wonder requirements and goals, or load a saved match.</p>\n");
+    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents, victory condition, and whether buildings have requirements and there are goals, or load a saved match.</p>\n");
     body.push_str("<p id=\"saving\">A single-player match is saved from the pause menu, under a name, and carried on from there or from Play Game exactly where it was. Quick Save, on the same menu, saves at once into one save of its own, the Quick Save, and the game writes a single-player match there by itself every 5 minutes of play (Autosave in Settings switches that off) for as long as the match is still being played, so there is a save from shortly before a crash or a lost battle. There is only the one, so a new match's autosave replaces the last match's: a match to keep is saved under a name. The downloaded game keeps saves as files; the browser keeps them for the site, so a match saved in one is not in the other. The tutorial and multiplayer matches can't be saved.</p>\n");
     Page {
         body,

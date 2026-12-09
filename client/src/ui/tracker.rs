@@ -4,15 +4,17 @@
 //! its tile on the build menu; a goal from the goals panel. A pin goes by
 //! itself once it is met (a building with nothing left to ask, with a
 //! notice; a goal reached, or a race someone else won, which the news
-//! tells already). Presentation only: pins are kept in a saved match
-//! (`SavedView::pins`) and forgotten when a new one starts.
+//! tells already) or can't be any more (a wonder someone has finished, or
+//! the player is building already). Presentation only: pins are kept in a
+//! saved match (`SavedView::pins`) and forgotten when a new one starts or
+//! the match is left.
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{Align2, RichText};
 use serde::{Deserialize, Serialize};
-use shared::{BuildingType, PlayerId, WorldSnapshot};
+use shared::{BuildingType, EntityType, PlayerId, WorldSnapshot};
 
 use super::goals_panel::{goal_state, GoalState, GoalsPanel};
 use super::theme::{self, palette};
@@ -92,6 +94,11 @@ pub fn standing(pin: &Pin, info: &MatchInfo, me: PlayerId, snapshot: &WorldSnaps
             let Some(def) = info.building_def(*building) else {
                 return Standing::Gone;
             };
+            // A wonder that is no longer theirs to lay: its requirements,
+            // met later, would be told as news of something they can't build.
+            if def.is_wonder() && wonder_taken(*building, me, snapshot) {
+                return Standing::Gone;
+            }
             let checklist = info.checklist(*building, &holdings);
             if checklist.is_empty() {
                 Standing::Gone
@@ -113,6 +120,20 @@ pub fn standing(pin: &Pin, info: &MatchInfo, me: PlayerId, snapshot: &WorldSnaps
             }
         }
     }
+}
+
+/// Whether wonder `kind` is no longer `me`'s to lay: someone has finished
+/// it, or they have a foundation of it already (as the build menu's tile
+/// and the placement ghost tell it, by [`shared::wonder_problem`]).
+fn wonder_taken(kind: BuildingType, me: PlayerId, snapshot: &WorldSnapshot) -> bool {
+    let buildings = snapshot
+        .entities
+        .iter()
+        .filter_map(|e| match e.entity_type {
+            EntityType::Building(other) => Some((other, e.owner, e.construction.is_none())),
+            _ => None,
+        });
+    shared::wonder_problem(kind, me, buildings).is_some()
 }
 
 /// Unpin whatever is met or gone, with a notice for a building whose
@@ -295,5 +316,71 @@ mod tests {
             standing(&Pin::Goal("settlers".to_owned()), &info, me, &snapshot),
             Standing::Gone
         );
+    }
+
+    fn building(
+        id: u64,
+        kind: BuildingType,
+        owner: PlayerId,
+        construction: Option<f32>,
+    ) -> shared::EntitySnapshot {
+        shared::EntitySnapshot {
+            id: shared::EntityId::new(id),
+            entity_type: EntityType::Building(kind),
+            position: [0.0; 3],
+            owner: Some(owner),
+            health: Some((100, 100)),
+            selected_by: Vec::new(),
+            citizen: None,
+            production_queue: None,
+            construction,
+            workplace: None,
+            fishing: None,
+            inside: None,
+            exploring: false,
+            combat: None,
+            assimilating: None,
+            trade: None,
+            facing: None,
+            vocation: None,
+            standing: None,
+            merchant: None,
+        }
+    }
+
+    /// A wonder that can't be laid any more has nothing left to track: left
+    /// pinned, it would be told as ready once its requirements were met.
+    #[test]
+    fn a_wonder_taken_is_gone() {
+        let setup = shared::SkirmishSetup::default();
+        let info = MatchInfo::new(7, &setup, Default::default());
+        let (me, rival) = (PlayerId(1), PlayerId(2));
+        let sophia = Pin::Building(BuildingType::HagiaSophia);
+        let with = |entity: shared::EntitySnapshot| {
+            let mut snapshot = WorldSnapshot::new(0);
+            snapshot.entities.push(entity);
+            snapshot
+        };
+
+        // A rival's foundation leaves the race open.
+        let racing = with(building(9, BuildingType::HagiaSophia, rival, Some(0.5)));
+        assert!(matches!(
+            standing(&sophia, &info, me, &racing),
+            Standing::Open(..)
+        ));
+        // Finished by a rival, or by the player.
+        for owner in [rival, me] {
+            let built = with(building(9, BuildingType::HagiaSophia, owner, None));
+            assert_eq!(standing(&sophia, &info, me, &built), Standing::Gone);
+        }
+        // The player's own foundation: one is all they may have.
+        let laid = with(building(9, BuildingType::HagiaSophia, me, Some(0.1)));
+        assert_eq!(standing(&sophia, &info, me, &laid), Standing::Gone);
+        // Another wonder built changes nothing for this one.
+        let other = with(building(9, BuildingType::GreatPyramid, rival, None));
+        assert!(matches!(
+            standing(&sophia, &info, me, &other),
+            Standing::Open(..)
+        ));
     }
 }

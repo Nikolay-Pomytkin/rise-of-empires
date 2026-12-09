@@ -468,17 +468,17 @@ fn lobby_view(
             }
         }
     });
-    setting_row(ui, "Wonders", |ui| {
+    setting_row(ui, "Buildings", |ui| {
         for (on, label, describe) in [
             (
                 true,
                 "Requirements",
-                "Some wonders ask for farms, cities or an army first",
+                "Some wonders and buildings ask for others first, or an army",
             ),
             (
                 false,
                 "No requirements",
-                "A wonder asks only for its age and its price",
+                "Nothing asks for more than its age, research and price",
             ),
         ] {
             if text_chip(ui, label, settings.requirements == on, host)
