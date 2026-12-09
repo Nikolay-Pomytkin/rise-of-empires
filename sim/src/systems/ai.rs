@@ -496,6 +496,30 @@ const SITE_GRID: i32 = 3;
 /// They also keep this far from trees and deposits, so lumber camps and
 /// mines still fit beside them.
 const NODE_MARGIN: f32 = 4.0;
+/// The ways out from its capital whose meetings with its border it lays
+/// wall between, in order round it: a stretch is the border from one to
+/// the next. Whole steps (no angles, so every machine agrees).
+const WALL_HEADINGS: [(i32, i32); 12] = [
+    (2, 0),
+    (2, 1),
+    (1, 2),
+    (0, 2),
+    (-1, 2),
+    (-2, 1),
+    (-2, 0),
+    (-2, -1),
+    (-1, -2),
+    (0, -2),
+    (1, -2),
+    (2, -1),
+];
+/// Pieces of wall a stretch is saved up for, at the least.
+const WALL_STRETCH: u32 = 10;
+/// A stretch is done once a piece of wall stands this near its far end, in
+/// tiles along either axis.
+const WALL_DONE_NEAR: f32 = 2.0;
+/// Builders sent to lay a stretch of wall.
+const WALL_CREW: u32 = 3;
 /// And this far, in tiles, from any other building, so there is always a way
 /// between two of them and nothing gets walled in.
 const BUILDING_GAP: f32 = 1.0;
@@ -2710,16 +2734,26 @@ impl<'a> Turn<'a> {
                 .iter()
                 .filter(|(post, _)| self.caravan_reaches(at, post))
                 .collect();
-            let Some(&&(_, home)) = posts
+            let Some(&&(start, home)) = posts
                 .iter()
                 .min_by_key(|(post, _)| (tiles(at, post), post.id))
             else {
                 continue;
             };
+            // A pair of posts with no road between them yet first (a new
+            // road), then the farthest.
+            let opened = |to: &BuildingView| {
+                let pair = (start.id.min(to.id), start.id.max(to.id));
+                self.state.trade_roads.contains(&pair)
+            };
             let to = posts
                 .iter()
                 .filter(|(_, city)| *city != home)
-                .max_by(|(a, _), (b, _)| tiles(at, a).cmp(&tiles(at, b)).then(b.id.cmp(&a.id)));
+                .max_by(|(a, _), (b, _)| {
+                    (!opened(a), tiles(at, a))
+                        .cmp(&(!opened(b), tiles(at, b)))
+                        .then(b.id.cmp(&a.id))
+                });
             if let Some((to, _)) = to {
                 self.commands.push(GameCommand::Trade {
                     caravans: vec![caravan],
@@ -3212,34 +3246,79 @@ impl<'a> Turn<'a> {
         def.unmet(holdings).copied().collect()
     }
 
-    /// Whether it can build its way to `requirement`: a building its age
-    /// allows, of which its cities can hold as many as are asked. Soldiers
-    /// come with its army or not at all, and walls it doesn't lay.
+    /// Whether it can work its way to `requirement`: a building its age
+    /// allows, of which its cities can hold as many as are asked (more
+    /// cities, where it founds them); soldiers; units a building it can
+    /// raise trains; walls its age allows; trade roads and rare resources
+    /// once its age allows a market. Population, cities and wonders come
+    /// in the course of things or not at all.
     fn can_build_toward(&self, requirement: &Requirement) -> bool {
-        let Some(def) = requirement.building().and_then(|kind| self.def(kind)) else {
-            return false;
-        };
-        if def.building_type.is_wall() || !self.age_allows(def) {
-            return false;
-        }
         let towns = self.towns().count() as u32;
+        let allowed = |kind: BuildingType| self.def(kind).is_some_and(|def| self.age_allows(def));
         match *requirement {
-            Requirement::Buildings { count, .. } => {
-                def.per_city.is_none_or(|limit| limit * towns >= count)
+            Requirement::Buildings { building, count } => {
+                let Some(def) = self.def(building) else {
+                    return false;
+                };
+                self.age_allows(def)
+                    && (building.is_wall()
+                        || def.per_city.is_none_or(|limit| limit * towns >= count))
             }
-            Requirement::CitiesWith { cities, .. } => towns >= cities,
-            _ => false,
+            Requirement::CitiesWith { building, cities } => {
+                allowed(building) && (towns >= cities || self.profile.expands)
+            }
+            Requirement::Soldiers { .. } => true,
+            Requirement::Units { unit, .. } => self
+                .rules
+                .data
+                .building_defs
+                .buildings
+                .iter()
+                .any(|def| def.trains.contains(&unit) && self.age_allows(def)),
+            Requirement::TradeRoads { .. } | Requirement::Rares { .. } => {
+                allowed(BuildingType::Market)
+            }
+            Requirement::Population { .. }
+            | Requirement::Cities { .. }
+            | Requirement::Wonders { .. } => false,
         }
     }
 
-    /// Work toward the first of the requirements it is `lacking`: the
-    /// research that unlocks the building it asks for, then one more of
-    /// that building, in a city without one where it is asked city by city.
-    /// One at a time: underway while one is going up.
+    /// Work toward the first of the requirements it is `lacking`, one step
+    /// at a time: for a building, the research that unlocks it, then one
+    /// more, in a city without one where it is asked city by city (a new
+    /// city, where it has too few), or a stretch of wall along its
+    /// capital's border; soldiers or the units asked for (and the building
+    /// to hold them: a university for scholars); trade roads and rare
+    /// resources through its markets, caravans and merchants. Underway
+    /// while a step is under way.
     fn meet_requirements(&mut self, lacking: &[Requirement]) -> Progress {
-        let Some(requirement) = lacking.first() else {
+        let Some(&requirement) = lacking.first() else {
             return Progress::OutOfReach;
         };
+        match requirement {
+            Requirement::Soldiers { count } => {
+                return if self.train_army(count) {
+                    Progress::Ordered
+                } else {
+                    Progress::Underway
+                };
+            }
+            Requirement::Units { unit, count } => return self.gather_units(unit, count),
+            Requirement::TradeRoads { count } => return self.open_trade_roads(count),
+            Requirement::Rares { .. } => {
+                return if self.hire_merchants() {
+                    Progress::Ordered
+                } else {
+                    Progress::Underway
+                };
+            }
+            Requirement::Buildings {
+                building: BuildingType::Wall,
+                count,
+            } => return self.wall_the_capital(count),
+            _ => {}
+        }
         let Some(def) = requirement.building().and_then(|kind| self.def(kind)) else {
             return Progress::OutOfReach;
         };
@@ -3255,9 +3334,25 @@ impl<'a> Turn<'a> {
         }
         let by_city = matches!(requirement, Requirement::CitiesWith { .. });
         let holdings = self.holdings();
+        // City by city, a new city when every one has it.
+        if let Requirement::CitiesWith { cities, .. } = requirement {
+            let towns = self.towns().count() as u32;
+            let without = self.towns().any(|town| !holdings.city_has(town.id.0, kind));
+            if towns < cities && !without {
+                return match self.found_a_city_for_a_wonder() {
+                    Progress::OutOfReach => self.raise_the_city_limit(),
+                    progress => progress,
+                };
+            }
+        }
+        // A building that may stand outside its cities (an oil well, on a
+        // seep beyond them) is looked for round every town.
+        let in_city = by_city || def.city_only || def.per_city.is_some();
         let town = self.towns().find(|town| {
             (!by_city || !holdings.city_has(town.id.0, kind))
-                && self.find_site_in(def, Some(town)).is_some()
+                && self
+                    .find_site_in(def, Some(*town).filter(|_| in_city))
+                    .is_some()
         });
         let Some(town) = town else {
             return Progress::OutOfReach;
@@ -3265,11 +3360,205 @@ impl<'a> Turn<'a> {
         if !self.budget.can_afford(&def.cost) {
             return Progress::Saving;
         }
-        if self.construct_in(kind, Some(town)) {
+        if self.construct_in(kind, Some(town).filter(|_| in_city)) {
             Progress::Ordered
         } else {
             Progress::OutOfReach
         }
+    }
+
+    /// Toward `count` units of `unit`: the building that trains them first
+    /// (for scholars, enough universities to hold them, one a city), then
+    /// one more at a time.
+    fn gather_units(&mut self, unit: UnitType, count: u32) -> Progress {
+        let trainers: Vec<&'a BuildingDef> = self
+            .rules
+            .data
+            .building_defs
+            .buildings
+            .iter()
+            .filter(|def| def.trains.contains(&unit) && self.age_allows(def))
+            .collect();
+        let Some(&trainer) = trainers.first() else {
+            return Progress::OutOfReach;
+        };
+        // Room for them: a building whose own workers they are holds as
+        // many as it has slots.
+        let room_each = trainer
+            .work_inside()
+            .filter(|work| work.workers == unit)
+            .map(|work| work.slots);
+        let held: Vec<&BuildingView> = self
+            .own_buildings()
+            .filter(|b| b.building_type == trainer.building_type)
+            .collect();
+        let short_of_room =
+            room_each.is_some_and(|each| (held.len() as u32) * each < count) || held.is_empty();
+        if short_of_room {
+            if held.iter().any(|b| b.under_construction) {
+                return Progress::Underway;
+            }
+            let wanted = Requirement::CitiesWith {
+                building: trainer.building_type,
+                cities: held.len() as u32 + 1,
+            };
+            return self.meet_requirements(&[wanted]);
+        }
+        if self.train(unit, count) {
+            Progress::Ordered
+        } else {
+            Progress::Underway
+        }
+    }
+
+    /// Toward `count` trade roads: what it trades for gold with (a city to
+    /// trade with, a market, caravans), a market in each of its trading
+    /// cities too, so there are pairs of posts to open, and a caravan more
+    /// while those it has all keep to roads already open.
+    fn open_trade_roads(&mut self, count: u32) -> Progress {
+        let opened = self.state.trade_roads.len() as u32;
+        if opened >= count {
+            return Progress::Underway;
+        }
+        match self.trade_for_gold() {
+            Progress::Ordered => return Progress::Ordered,
+            Progress::Saving => return Progress::Saving,
+            Progress::Underway | Progress::OutOfReach => {}
+        }
+        let holdings = self.holdings();
+        let far: Vec<&'a BuildingView> = self
+            .trading_cities()
+            .into_iter()
+            .filter(|town| !holdings.city_has(town.id.0, BuildingType::Market))
+            .collect();
+        if let Some(town) = far.first() {
+            if self
+                .own_buildings()
+                .any(|b| b.building_type == BuildingType::Market && b.under_construction)
+            {
+                return Progress::Underway;
+            }
+            return if self.construct_in(BuildingType::Market, Some(town)) {
+                Progress::Ordered
+            } else {
+                Progress::Saving
+            };
+        }
+        let caravans = self.count_units(UnitType::Caravan);
+        if self.train(UnitType::Caravan, caravans.max(CARAVANS) + 1) {
+            Progress::Ordered
+        } else {
+            Progress::Underway
+        }
+    }
+
+    /// Toward `count` pieces of wall: a stretch at a time along its
+    /// capital's border, from one of the points where a line out from the
+    /// capital meets it to the next, the first stretch with no wall at its
+    /// far end. Underway while a piece of it is going up.
+    fn wall_the_capital(&mut self, count: u32) -> Progress {
+        let Some(def) = self.def(BuildingType::Wall) else {
+            return Progress::OutOfReach;
+        };
+        if !self.age_allows(def) {
+            return Progress::OutOfReach;
+        }
+        let pieces: Vec<&BuildingView> = self
+            .own_buildings()
+            .filter(|b| b.building_type.is_wall())
+            .collect();
+        if pieces.len() as u32 >= count || pieces.iter().any(|b| b.under_construction) {
+            return Progress::Underway;
+        }
+        let Some(capital) = self.towns().next() else {
+            return Progress::OutOfReach;
+        };
+        // A stretch's worth of stone, at the least.
+        let enough = ResourceBundle {
+            stone: def.cost.stone * WALL_STRETCH,
+            ..def.cost
+        };
+        if !self.budget.can_afford(&enough) {
+            return Progress::Saving;
+        }
+        let ends = self.border_points((capital.x, capital.z));
+        let walled = |(x, z): (i32, i32)| {
+            pieces.iter().any(|b| {
+                (b.x - x as f32).abs() <= WALL_DONE_NEAR && (b.z - z as f32).abs() <= WALL_DONE_NEAR
+            })
+        };
+        // As the sim will lay it: a stretch the border doesn't join (a
+        // coast between its ends), or with nowhere left open, is passed over.
+        let ground = shared::walls::TileGround::new(&self.occupants(|_, _| true));
+        let lays = |from: (i32, i32), to: (i32, i32)| {
+            shared::walls::wall_plan(
+                self.rules.map,
+                self.rules.territory,
+                self.player,
+                from,
+                to,
+                &ground,
+                |_, _| false,
+            )
+            .is_some_and(|plan| !plan.is_empty())
+        };
+        let stretch = (0..ends.len()).find_map(|i| {
+            let (from, to) = (ends[i]?, ends[(i + 1) % ends.len()]?);
+            (from != to && !walled(to) && lays(from, to)).then_some((from, to))
+        });
+        let Some((from, to)) = stretch else {
+            return Progress::OutOfReach;
+        };
+        let mut builders = Vec::new();
+        for _ in 0..WALL_CREW {
+            match self.take_builder() {
+                Some(builder) => builders.push(builder),
+                None => break,
+            }
+        }
+        if builders.is_empty() {
+            return Progress::Underway;
+        }
+        self.budget.subtract(&enough);
+        self.commands.push(GameCommand::BuildWall {
+            builders,
+            from: [from.0, from.1],
+            to: [to.0, to.1],
+        });
+        Progress::Ordered
+    }
+
+    /// Where a line out from `home` in each of [`WALL_HEADINGS`] first
+    /// meets its border, in order round it: `None` where it reaches water
+    /// or another's land first.
+    fn border_points(&self, home: (f32, f32)) -> Vec<Option<(i32, i32)>> {
+        let (hx, hz) = ((home.0 + 0.5).floor() as i32, (home.1 + 0.5).floor() as i32);
+        let reach = self.modifiers().border_radius() as i32 + 2;
+        WALL_HEADINGS
+            .iter()
+            .map(|&(dx, dz)| {
+                // Half a heading at a time, so no tile on the way is
+                // stepped over.
+                (1..=2 * reach)
+                    .find_map(|step| {
+                        let (x, z) = (hx + dx * step / 2, hz + dz * step / 2);
+                        if !self.rules.map.is_land(x as f32, z as f32)
+                            || self.rules.territory.owner(x, z) != Some(self.player)
+                        {
+                            return Some(None);
+                        }
+                        shared::walls::on_border(
+                            self.rules.map,
+                            self.rules.territory,
+                            self.player,
+                            x,
+                            z,
+                        )
+                        .then_some(Some((x, z)))
+                    })
+                    .flatten()
+            })
+            .collect()
     }
 
     /// Whether it has, or has a way to gather, every resource in `cost`:
@@ -3600,38 +3889,11 @@ impl<'a> Turn<'a> {
         self.search_sites(def, city, offsets, wanted, true, true)
     }
 
-    /// [`Self::find_site_among`]. A workplace that claims its nodes is
-    /// tried on a couple of thousand sites, and telling what one would claim
-    /// floods the ground around it (`shared::claim_nodes`, in `check_site`
-    /// and in [`Self::claimable`]). `quick` leaves out the work that can't
-    /// change the answer: a site with no more free nodes in reach than the
-    /// best site so far claims is passed over unchecked, and the nodes are
-    /// narrowed once a town to those near it ([`ClaimNodes`]). Without
-    /// `quick` every site is checked, against every node; the answer is the
-    /// same (a test compares them).
-    fn search_sites(
-        &self,
-        def: &BuildingDef,
-        city: Option<&BuildingView>,
-        offsets: &[(i32, i32)],
-        wanted: impl Fn((i32, i32)) -> bool,
-        quick: bool,
-        tidy: bool,
-    ) -> Option<(i32, i32)> {
-        let towns: Vec<&BuildingView> = match city {
-            Some(town) => vec![town],
-            None => self.towns().collect(),
-        };
-        // A town center founds a city of its own, outside the others.
-        let in_city = city.filter(|_| def.building_type != BuildingType::TownCenter);
-        // Everything that could be in the way or count for a placement rule.
-        let near_a_town = |x: f32, z: f32| {
-            towns
-                .iter()
-                .any(|town| shared::distance(x, z, town.x, town.z) <= (SITE_REACH + 8) as f32)
-        };
-        let occupants: Vec<Occupant> = self
-            .view
+    /// Every building (its own laid this turn too), node and rare site
+    /// whose centre `near` likes, as placement rules see them.
+    fn occupants(&self, near: impl Fn(f32, f32) -> bool) -> Vec<Occupant> {
+        let near_a_town = near;
+        self.view
             .buildings
             .iter()
             .filter(|b| near_a_town(b.x, b.z))
@@ -3672,7 +3934,40 @@ impl<'a> Turn<'a> {
                     }),
             )
             .chain(self.laid.iter().map(|laid| laid.ground))
-            .collect();
+            .collect()
+    }
+
+    /// [`Self::find_site_among`]. A workplace that claims its nodes is
+    /// tried on a couple of thousand sites, and telling what one would claim
+    /// floods the ground around it (`shared::claim_nodes`, in `check_site`
+    /// and in [`Self::claimable`]). `quick` leaves out the work that can't
+    /// change the answer: a site with no more free nodes in reach than the
+    /// best site so far claims is passed over unchecked, and the nodes are
+    /// narrowed once a town to those near it ([`ClaimNodes`]). Without
+    /// `quick` every site is checked, against every node; the answer is the
+    /// same (a test compares them).
+    fn search_sites(
+        &self,
+        def: &BuildingDef,
+        city: Option<&BuildingView>,
+        offsets: &[(i32, i32)],
+        wanted: impl Fn((i32, i32)) -> bool,
+        quick: bool,
+        tidy: bool,
+    ) -> Option<(i32, i32)> {
+        let towns: Vec<&BuildingView> = match city {
+            Some(town) => vec![town],
+            None => self.towns().collect(),
+        };
+        // A town center founds a city of its own, outside the others.
+        let in_city = city.filter(|_| def.building_type != BuildingType::TownCenter);
+        // Everything that could be in the way or count for a placement rule.
+        let near_a_town = |x: f32, z: f32| {
+            towns
+                .iter()
+                .any(|town| shared::distance(x, z, town.x, town.z) <= (SITE_REACH + 8) as f32)
+        };
+        let occupants = self.occupants(near_a_town);
         let free_standing = def.placement == Placement::Anywhere;
 
         // Free-standing buildings keep a gap from the others if they can;
@@ -4855,18 +5150,14 @@ mod tests {
     }
 
     #[test]
-    fn a_wonder_that_asks_for_soldiers_or_walls_waits_until_it_has_them() {
-        let open = |table: &Table| {
-            let commands = table.decide(AiDifficulty::Medium);
-            laid(table, &commands)
-        };
+    fn a_wonder_that_asks_for_walls_or_soldiers_is_worked_toward() {
         // In the Medieval Age, with gold, and a rival holding every
         // Classical wonder and the Great Pyramid. Of the three left the
         // Terracotta Army asks for twenty soldiers, the Great Wall for a
         // wall, and the Hagia Sophia for temples in two cities.
         let mut table = after_the_gardens();
         in_age_with_research_done(&mut table, "medieval_age");
-        table.state.resources.gold = 3000;
+        table.state.resources = ResourceBundle::splat(3000);
         for (i, kind) in [
             BuildingType::HangingGardens,
             BuildingType::GreatLibrary,
@@ -4887,12 +5178,98 @@ mod tests {
             .filter(|u| u.unit_type.is_military())
             .count();
         assert!(soldiers < 20, "{soldiers}");
-        // None of the three left is one it can build its way to.
-        assert!(open(&table).iter().all(|kind| !kind.is_wonder()));
+        // The cheapest, the Great Wall, first: a stretch of wall along its
+        // border, where the sim's plan lays some.
+        let commands = table.decide(AiDifficulty::Medium);
+        assert!(laid(&table, &commands).iter().all(|kind| !kind.is_wonder()));
+        let (from, to) = commands
+            .iter()
+            .find_map(|command| match command {
+                GameCommand::BuildWall { from, to, .. } => Some((*from, *to)),
+                _ => None,
+            })
+            .expect("a stretch of wall");
+        let border =
+            |[x, z]: [i32; 2]| shared::walls::on_border(&table.map, &table.territory, ME, x, z);
+        assert!(border(from) && border(to), "{from:?} {to:?}");
+
+        // With twenty soldiers the Terracotta Army asks for nothing more,
+        // so it comes first.
         for _ in soldiers..20 {
             table.unit(UnitType::Infantry, None);
         }
-        assert_eq!(open(&table), vec![BuildingType::TerracottaArmy]);
+        assert_eq!(
+            laid(&table, &table.decide(AiDifficulty::Medium)),
+            vec![BuildingType::TerracottaArmy]
+        );
+    }
+
+    #[test]
+    fn going_for_the_terracotta_army_it_trains_up_to_twenty_soldiers() {
+        let mut table = after_the_gardens();
+        in_age_with_research_done(&mut table, "medieval_age");
+        table.state.resources = ResourceBundle::splat(3000);
+        table.state.population_cap = table.state.population + 20;
+        let commands = turn_orders(&table, |turn| {
+            let lacking = [Requirement::Soldiers { count: 20 }];
+            assert_eq!(turn.meet_requirements(&lacking), Progress::Ordered);
+        });
+        assert!(
+            commands
+                .iter()
+                .any(|command| matches!(command, GameCommand::QueueUnit { unit_type, .. } if unit_type.is_military())),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn for_more_scholars_than_a_university_holds_it_raises_another_in_a_new_city() {
+        let mut table = after_the_gardens();
+        table.state.resources = ResourceBundle::splat(3000);
+        table.state.population_cap = table.state.population + 20;
+        table.state.researched_techs.push("science_1".to_owned());
+        table.building(BuildingType::University, (6.0, 6.0), false);
+        for _ in 0..5 {
+            table.unit(UnitType::Scholar, None);
+        }
+        let scholars = |table: &Table, count| {
+            let commands = turn_orders(table, |turn| {
+                turn.meet_requirements(&[Requirement::Units {
+                    unit: UnitType::Scholar,
+                    count,
+                }]);
+            });
+            (laid(table, &commands), trains(&commands, UnitType::Scholar))
+        };
+        // Room for one more in the university it has.
+        assert_eq!(scholars(&table, 6), (vec![], true));
+        // Eight don't fit in one: a second city for a second university
+        // (one to a city), its city limit allowing one.
+        table.state.researched_techs.push("civic_1".to_owned());
+        assert_eq!(scholars(&table, 8), (vec![BuildingType::TownCenter], false));
+    }
+
+    #[test]
+    fn an_idle_caravan_opens_a_new_trade_road_before_an_old_one() {
+        let (mut table, profile) = short_of_gold();
+        let near = second_city(&mut table, (20.0, 0.0));
+        let far = second_city(&mut table, (-21.0, 0.0));
+        table.building(BuildingType::Market, (-6.0, -6.0), false);
+        let capital = table
+            .view
+            .buildings
+            .iter()
+            .find(|b| b.building_type == BuildingType::TownCenter)
+            .unwrap()
+            .id;
+        // From its capital to the far city is opened already.
+        table
+            .state
+            .trade_roads
+            .insert((capital.min(far), capital.max(far)));
+        let idle = table.unit(UnitType::Caravan, None);
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert_eq!(trade_orders(&commands), vec![(vec![idle], near)]);
     }
 
     #[test]
