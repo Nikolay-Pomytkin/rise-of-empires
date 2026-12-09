@@ -24,6 +24,7 @@ pub(super) fn add(wiki: &mut Wiki, data: &Data) {
     }
     wiki.add("technologies.html", technologies(data));
     wiki.add("rares.html", rares_page(data));
+    wiki.add("goals.html", goals_page(data));
     wiki.add("empires.html", empires_index(data));
     for empire in &data.empires {
         wiki.add(&empire_page(empire), empire_article(data, empire));
@@ -747,6 +748,62 @@ fn rares_page(data: &Data) -> Page {
         ..Page::new(
             "Rare resources",
             "Rare resources in Rise of Empires: what each gives, and how merchants hold them.",
+        )
+    }
+}
+
+/// The goals: how they are reached and paid, and each one.
+fn goals_page(data: &Data) -> Page {
+    let mut body = String::from("<p>A match has goals to work toward: found three cities, open a trade road, raise a castle. The moment you have everything a goal asks, it pays you its reward, once.</p>\n<ul>\n");
+    for line in [
+        "What a goal asks is counted as a building's requirements are: buildings standing finished, units alive wherever they are.".to_owned(),
+        "Resources a goal pays arrive in full, even past what your stores hold. Units it gives step out of your capital, even past your population cap.".to_owned(),
+        "A <strong>race</strong> pays only the first to reach it, and is closed to everyone else after; players who reach it at the same moment share it. Every other goal pays each player who reaches it.".to_owned(),
+        format!(
+            "The game looks for goals reached every {}.",
+            match shared::GOAL_CHECK_SECONDS {
+                1 => "second".to_owned(),
+                seconds => format!("{seconds} seconds"),
+            }
+        ),
+        format!(
+            "The goals panel lists them with how far along you are: click the flag in the top right corner of the screen, or press {}. Computer opponents are paid for the goals they reach too.",
+            "G"
+        ),
+        "Goals are on unless switched off on the match settings screen or in the lobby. The tutorial has none.".to_owned(),
+    ] {
+        let _ = writeln!(body, "<li>{line}</li>");
+    }
+    body.push_str("</ul>\n");
+    body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Goal</th><th>Asks for</th><th>Reward</th><th>Race</th></tr></thead>\n<tbody>\n");
+    for goal in &data.game.goals {
+        let asks: Vec<String> = goal
+            .requires
+            .iter()
+            .map(|requirement| {
+                let text = esc(&requirement.describe());
+                match requirement.building() {
+                    Some(building) => format!("<a href=\"{}\">{text}</a>", building_page(building)),
+                    None => text,
+                }
+            })
+            .collect();
+        let _ = writeln!(
+            body,
+            "<tr id=\"{id}\"><td class=\"name\">{name}</td><td>{asks}</td><td>{reward}</td><td>{race}</td></tr>",
+            id = esc(&goal.id.replace('_', "-")),
+            name = esc(&goal.name),
+            asks = asks.join("<br>"),
+            reward = esc(&goal.reward.describe()),
+            race = if goal.race { "Yes" } else { "" },
+        );
+    }
+    body.push_str("</tbody></table></div>\n");
+    Page {
+        body,
+        ..Page::new(
+            "Goals",
+            "Goals in Rise of Empires: what to work toward in a match, and what each pays.",
         )
     }
 }

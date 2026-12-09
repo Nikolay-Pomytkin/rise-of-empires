@@ -48,6 +48,7 @@ pub fn ui_limits_panel(
     mut contexts: EguiContexts,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    mut goals: ResMut<super::goals_panel::GoalsPanel>,
 ) {
     let Some(snapshot) = session.current.as_ref() else {
         return;
@@ -126,6 +127,18 @@ pub fn ui_limits_panel(
                     }
                     separator(ui);
                     rares_cell(ui, &session, player);
+                    if let Some(info) = session.info.as_ref().filter(|i| !i.goals().is_empty()) {
+                        separator(ui);
+                        let reached = info
+                            .goals()
+                            .iter()
+                            .filter(|goal| player.goals.contains(&goal.id))
+                            .count();
+                        let cell = goals_cell(ui, reached, info.goals().len(), goals.open);
+                        if cell.clicked() {
+                            goals.open = !goals.open;
+                        }
+                    }
                     if button > 0.0 {
                         separator(ui);
                         ui.add_space(BEFORE_BUTTON + button - ui.spacing().item_spacing.x);
@@ -223,6 +236,62 @@ fn rares_cell(ui: &mut egui::Ui, session: &SimSession, player: &PlayerSnapshot) 
             }
         }
     });
+}
+
+/// The goals reached, of all the match's: opens the goals panel.
+fn goals_cell(ui: &mut egui::Ui, reached: usize, all: usize, open: bool) -> egui::Response {
+    let colour = if open {
+        palette::GOLD_BRIGHT
+    } else {
+        palette::PARCHMENT
+    };
+    let value = theme::display_galley(ui, &reached.to_string(), 15.0, 0.5, colour);
+    let of = ui.painter().layout_no_wrap(
+        format!("/{all}"),
+        FontId::proportional(11.5),
+        palette::PARCHMENT_DIM,
+    );
+    let width = ICON + value.size().x + 2.0 + of.size().x;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), egui::Sense::click());
+    let painter = ui.painter();
+    paint_flag(painter, rect.left_center() + vec2(9.0, 0.0), colour);
+    let value_size = value.size();
+    painter.galley(
+        rect.left_center() + vec2(ICON, -value_size.y / 2.0),
+        value,
+        colour,
+    );
+    painter.galley(
+        rect.left_center() + vec2(ICON + value_size.x + 2.0, 1.0 - of.size().y / 2.0),
+        of,
+        palette::PARCHMENT_DIM,
+    );
+    response.on_hover_ui(|ui| {
+        title(ui, "Goals");
+        line(ui, &format!("{reached} of {all} reached"));
+        line(
+            ui,
+            &format!(
+                "Click, or press {}, for the list.",
+                super::goals_panel::GOALS_KEY.1
+            ),
+        );
+    })
+}
+
+/// A pennant on a pole: the goals' glyph.
+fn paint_flag(painter: &egui::Painter, at: egui::Pos2, colour: Color32) {
+    let stroke = egui::Stroke::new(1.5_f32, colour);
+    painter.line_segment([at + vec2(-5.0, -7.0), at + vec2(-5.0, 7.0)], stroke);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            at + vec2(-5.0, -7.0),
+            at + vec2(6.0, -3.5),
+            at + vec2(-5.0, 0.0),
+        ],
+        colour.gamma_multiply(0.35),
+        stroke,
+    ));
 }
 
 /// A cut gem: the rare resources' glyph.

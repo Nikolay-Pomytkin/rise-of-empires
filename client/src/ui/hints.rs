@@ -324,6 +324,7 @@ mod tests {
             ruler: None,
             rares: Vec::new(),
             looted: shared::ResourceBundle::ZERO,
+            goals: Vec::new(),
         };
         // Nothing stored where nothing can be.
         assert!(!storage_full(&player));

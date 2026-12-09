@@ -12,6 +12,7 @@ mod empire_select;
 mod empires_panel;
 mod event_log;
 mod fullscreen;
+mod goals_panel;
 mod group_tabs;
 mod hints;
 mod hud_bar;
@@ -125,6 +126,13 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::GameSetup), event_log::reset_event_log)
             .add_systems(OnEnter(GameState::GameSetup), loot_text::reset_loot_text)
             .add_systems(Update, toggle_console.run_if(in_state(GameState::InGame)))
+            // The goals panel (G).
+            .init_resource::<goals_panel::GoalsPanel>()
+            .add_systems(
+                Update,
+                goals_panel::toggle_goals_panel.run_if(in_state(GameState::InGame)),
+            )
+            .add_systems(OnEnter(GameState::MainMenu), goals_panel::close_goals_panel)
             .add_systems(OnExit(GameState::InGame), close_console)
             // Tips at the start of a match.
             .init_resource::<Tips>()
@@ -234,6 +242,7 @@ impl Plugin for UiPlugin {
                     ui_leader_medallion,
                     ui_empires_panel,
                     limits::ui_limits_panel,
+                    goals_panel::ui_goals_panel.after(limits::ui_limits_panel),
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
                     city_labels::ui_city_labels,

@@ -130,7 +130,7 @@ fn a(noun: &str) -> String {
 
 /// A unit type in a checklist, one and many: by its first tier's name, as
 /// the data has them all alike from era to era.
-fn unit_nouns(unit: UnitType) -> (&'static str, &'static str) {
+pub(crate) fn unit_nouns(unit: UnitType) -> (&'static str, &'static str) {
     match unit {
         UnitType::Citizen => ("citizen", "citizens"),
         UnitType::Infantry => ("foot soldier", "foot soldiers"),

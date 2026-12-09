@@ -199,6 +199,47 @@ fn age_news(
     news
 }
 
+/// Goals reached between two looks (each player's goals reached, by id):
+/// a notice for each of `me`'s with its reward, and one for each race a
+/// rival has won. A goal's name, whether it is a race and what it pays come
+/// from `goal`; empires are named by `name`.
+fn goal_news(
+    before: &BTreeMap<PlayerId, Vec<String>>,
+    now: &BTreeMap<PlayerId, Vec<String>>,
+    me: PlayerId,
+    goal: impl Fn(&str) -> Option<(String, bool, String)>,
+    name: impl Fn(PlayerId) -> String,
+) -> Vec<(String, Tone)> {
+    let mut news = Vec::new();
+    for (player, reached) in now {
+        let was = before.get(player);
+        for id in reached {
+            if was.is_some_and(|was| was.contains(id)) {
+                continue;
+            }
+            let Some((goal, race, reward)) = goal(id) else {
+                continue;
+            };
+            if *player == me {
+                let first = if race { " first" } else { "" };
+                news.push((
+                    format!("Goal reached{first}: {goal}! You receive {reward}."),
+                    Tone::Good,
+                ));
+            } else if race {
+                news.push((
+                    format!(
+                        "{} has won the race for {goal}.",
+                        capitalised(&name(*player))
+                    ),
+                    Tone::Plain,
+                ));
+            }
+        }
+    }
+    news
+}
+
 /// Good news, bad news, or neither: the notice's colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
@@ -340,6 +381,8 @@ pub struct BattleNews {
     statuses: BTreeMap<PlayerId, PlayerStatus>,
     /// Every player's age, as last seen.
     ages: BTreeMap<PlayerId, String>,
+    /// Every player's goals reached, as last seen.
+    goals: BTreeMap<PlayerId, Vec<String>>,
     /// Seconds until another "under attack" notice may show.
     alarm_in: f32,
     /// The attack the player is being told of, while its notice is up.
@@ -551,6 +594,26 @@ pub fn watch_the_war(
         }
     }
     news.ages = ages;
+
+    // Goals reached: the player's own, and races won by rivals.
+    let goals: BTreeMap<PlayerId, Vec<String>> = snapshot
+        .players
+        .iter()
+        .map(|p| (p.id, p.goals.clone()))
+        .collect();
+    if !first {
+        if let Some(info) = session.info.as_ref() {
+            let goal = |id: &str| {
+                let def = info.goal(id)?;
+                Some((def.name.clone(), def.race, def.reward.describe()))
+            };
+            for (text, tone) in goal_news(&news.goals, &goals, me, goal, |p| roster.empire_name(p))
+            {
+                news.tell(text, tone.colour());
+            }
+        }
+    }
+    news.goals = goals;
 
     // Players knocked out, and the end of the match.
     let statuses: BTreeMap<PlayerId, PlayerStatus> =
@@ -814,6 +877,43 @@ mod tests {
         list.iter().copied().collect()
     }
 
+    #[test]
+    fn goals_reached_are_told_once_and_a_rivals_only_if_a_race() {
+        let goal = |id: &str| match id {
+            "settlers" => Some(("Settlers".to_owned(), false, "150 food".to_owned())),
+            "three_cities" => Some(("Three Cities".to_owned(), true, "200 gold".to_owned())),
+            _ => None,
+        };
+        let name = |_| "the Franks".to_owned();
+        let reached = |list: &[(PlayerId, &[&str])]| -> BTreeMap<PlayerId, Vec<String>> {
+            list.iter()
+                .map(|(p, ids)| (*p, ids.iter().map(|id| id.to_string()).collect()))
+                .collect()
+        };
+        let before = reached(&[(ME, &[]), (RIVAL, &[])]);
+        let now = reached(&[(ME, &["settlers"]), (RIVAL, &["settlers", "three_cities"])]);
+        let news = goal_news(&before, &now, ME, goal, name);
+        assert_eq!(
+            news,
+            vec![
+                (
+                    "Goal reached: Settlers! You receive 150 food.".to_owned(),
+                    Tone::Good
+                ),
+                (
+                    "The Franks has won the race for Three Cities.".to_owned(),
+                    Tone::Plain
+                ),
+            ]
+        );
+        assert!(goal_news(&now, &now, ME, goal, name).is_empty());
+        let mine = reached(&[(ME, &["three_cities"])]);
+        assert_eq!(
+            goal_news(&BTreeMap::new(), &mine, ME, goal, name)[0].0,
+            "Goal reached first: Three Cities! You receive 200 gold."
+        );
+    }
+
     /// The screens that come up over a match's snapshots, one after another.
     fn endings(match_: &[&[(PlayerId, PlayerStatus)]]) -> Vec<Option<Ending>> {
         let mut was = BTreeMap::new();
@@ -911,6 +1011,7 @@ mod tests {
                 ruler: None,
                 rares: Vec::new(),
                 looted: shared::ResourceBundle::ZERO,
+                goals: Vec::new(),
             })
             .collect();
         snapshot

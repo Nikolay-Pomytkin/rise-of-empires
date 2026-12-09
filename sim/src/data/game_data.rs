@@ -15,6 +15,8 @@ const UNITS_ROE: &str = include_str!("../../../assets/data/units.roe");
 const TECHS_ROE: &str = include_str!("../../../assets/data/techs.roe");
 /// Building stats, embedded at compile time.
 const BUILDINGS_ROE: &str = include_str!("../../../assets/data/buildings.roe");
+/// Goals, embedded at compile time.
+const GOALS_ROE: &str = include_str!("../../../assets/data/goals.roe");
 
 /// Resource holding all game data loaded from `.roe` files
 #[derive(Resource, Debug, Clone)]
@@ -26,6 +28,8 @@ pub struct GameData {
     pub empires: EmpireData,
     /// The rare resources, with what holding each gives.
     pub rares: crate::data::RareDefs,
+    /// The goals of a match played with them, in the data's order.
+    pub goals: Vec<shared::GoalDef>,
 }
 
 impl Default for GameData {
@@ -148,13 +152,22 @@ impl GameData {
         rares
             .validate(&tech_tree)
             .map_err(|err| format!("rares: {err}"))?;
+        let goals: Vec<shared::GoalDef> =
+            ron::from_str(GOALS_ROE).map_err(|err| format!("goals: {err}"))?;
+        shared::validate_goals(&goals).map_err(|err| format!("goals: {err}"))?;
         Ok(Self {
             tech_tree,
             unit_defs,
             building_defs,
             empires: crate::data::load_empire_data(),
             rares,
+            goals,
         })
+    }
+
+    /// The goal with id `id`.
+    pub fn goal(&self, id: &str) -> Option<&shared::GoalDef> {
+        self.goals.iter().find(|goal| goal.id == id)
     }
 
     /// The buildings researching `tech` unlocks, in the data file's order.

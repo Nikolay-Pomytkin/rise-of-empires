@@ -133,6 +133,7 @@ fn blurb(file: &str) -> &'static str {
     match file {
         "economy.html" => "Citizens, workplaces, borders, cities, storage and roads",
         "rares.html" => "Sites over the map, the merchants who hold them and what each gives",
+        "goals.html" => "What to work toward in a match, and what reaching it pays",
         "combat.html" => "Damage, counters, siege and capturing cities",
         "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
         "maps.html" => "Islands, East–West, North–South, climates and starts",
@@ -1061,11 +1062,12 @@ fn controls(data: &Data) -> Page {
         ("Idle buttons", "Under the minimap: click for the nearest idle unit, double-click for all of them"),
         ("<kbd>Ctrl</kbd> + <kbd>1</kbd>…<kbd>0</kbd>", "Make the selection that number's control group (<kbd>⌘</kbd> on a Mac works too). With <kbd>Shift</kbd> as well, add the selection to the group"),
         ("<kbd>1</kbd>…<kbd>0</kbd>", "Select that control group; press it twice quickly to go there. With <kbd>Shift</kbd>, add the group to the selection. Each group also has a tab beside the clock"),
+        ("<kbd>G</kbd>", "The goals panel: every goal, what it pays and how far along you are (or click the flag in the top right corner)"),
         ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
         ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),
         ("<kbd>~</kbd>", "Developer console, single-player only. <code>give gold 500</code>, <code>give all 1000</code>, <code>age 6</code> (or <code>age industrial</code>: that age, with all Library research up to it), <code>fog off</code> and <code>fog on</code> (the whole map shown, or the fog of war back), <code>help</code>"),
     ]));
-    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents and victory condition, or load a saved match.</p>\n");
+    body.push_str("<p>Quick Battle on the main menu starts straight away with a random empire. Play Game lets you choose empire, leader, colour, map, opponents, victory condition, and whether there are wonder requirements and goals, or load a saved match.</p>\n");
     body.push_str("<p id=\"saving\">A single-player match is saved from the pause menu, under a name, and carried on from there or from Play Game exactly where it was. Quick Save, on the same menu, saves at once into one save of its own, the Quick Save, and the game writes a single-player match there by itself every 5 minutes of play (Autosave in Settings switches that off) for as long as the match is still being played, so there is a save from shortly before a crash or a lost battle. There is only the one, so a new match's autosave replaces the last match's: a match to keep is saved under a name. The downloaded game keeps saves as files; the browser keeps them for the site, so a match saved in one is not in the other. The tutorial and multiplayer matches can't be saved.</p>\n");
     Page {
         body,
