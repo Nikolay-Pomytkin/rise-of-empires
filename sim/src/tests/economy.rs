@@ -504,6 +504,149 @@ fn libraries_research_techs_and_ages() {
     assert_eq!(me.storage.food, storage_before.food + 100);
 }
 
+fn research_of(id: &str) -> QueueKind {
+    QueueKind::Research(id.to_owned())
+}
+
+#[test]
+fn two_libraries_research_two_things_at_once() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, first) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    let (_, second) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    let ticks = runtime
+        .tech_tree()
+        .get_tech("military_1")
+        .unwrap()
+        .research_time_ticks;
+
+    // Three things ordered at the first library: each goes to the shorter
+    // queue of the two, the one it was ordered at on a tie.
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        research_at(tick + 1, 0, first, "military_1"),
+        research_at(tick + 1, 1, first, "science_1"),
+        research_at(tick + 1, 2, first, "commerce_1"),
+        // Nothing is researched twice, wherever it was queued.
+        research_at(tick + 1, 3, second, "military_1"),
+    ]);
+    step(&mut runtime, 2);
+    assert_eq!(
+        queued_research(&runtime, first),
+        vec![research_of("military_1"), research_of("commerce_1")]
+    );
+    assert_eq!(
+        queued_research(&runtime, second),
+        vec![research_of("science_1")]
+    );
+
+    // Both are under way together, and done in the time one takes.
+    step(&mut runtime, ticks / 2);
+    for library in [first, second] {
+        let entity = snapshot(&runtime)
+            .entities
+            .iter()
+            .find(|e| e.id == library)
+            .unwrap();
+        let item = &entity.production_queue.as_ref().unwrap().items[0];
+        assert!(item.ticks_remaining < item.total_ticks, "{library:?} idles");
+    }
+    step(&mut runtime, ticks / 2 + 2);
+    assert_eq!(
+        me(&runtime).researched_techs,
+        vec!["military_1".to_owned(), "science_1".to_owned()]
+    );
+    assert_eq!(
+        queued_research(&runtime, first),
+        vec![research_of("commerce_1")]
+    );
+    assert!(queued_research(&runtime, second).is_empty());
+}
+
+#[test]
+fn an_idle_library_takes_research_waiting_in_another() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, first) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![
+        research_at(tick + 1, 0, first, "military_1"),
+        research_at(tick + 1, 1, first, "science_1"),
+        research_at(tick + 1, 2, first, "commerce_1"),
+    ]);
+    step(&mut runtime, 20);
+    // One library: one thing at a time, the rest wait their turn.
+    assert_eq!(
+        queued_research(&runtime, first),
+        vec![
+            research_of("military_1"),
+            research_of("science_1"),
+            research_of("commerce_1")
+        ]
+    );
+
+    // A library still going up takes nothing.
+    let site = find_site(&runtime, &layout, BuildingType::Library, |_, _| true);
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![command(
+        tick + 1,
+        3,
+        build(&layout.citizens, BuildingType::Library, site),
+    )]);
+    step(&mut runtime, 20);
+    let foundation = building_at(&runtime, site).expect("a foundation");
+    assert!(foundation.construction.is_some());
+    assert_eq!(queued_research(&runtime, first).len(), 3);
+
+    // A finished one takes the first thing waiting, at once, and works on
+    // it; what was under way stays where it is.
+    let (_, second) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Library);
+    step(&mut runtime, 1);
+    assert_eq!(
+        queued_research(&runtime, first),
+        vec![research_of("military_1"), research_of("commerce_1")]
+    );
+    assert_eq!(
+        queued_research(&runtime, second),
+        vec![research_of("science_1")]
+    );
+    step(&mut runtime, 5);
+    let entity = snapshot(&runtime)
+        .entities
+        .iter()
+        .find(|e| e.id == second)
+        .unwrap();
+    let item = &entity.production_queue.as_ref().unwrap().items[0];
+    assert!(item.ticks_remaining < item.total_ticks);
+}
+
+#[test]
+fn units_stay_in_the_queue_of_the_building_that_trains_them() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, first) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Barracks);
+    let (_, second) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Barracks);
+    let train = |tick, sequence| {
+        command(
+            tick,
+            sequence,
+            GameCommand::QueueUnit {
+                building: first,
+                unit_type: UnitType::Infantry,
+            },
+        )
+    };
+    let tick = runtime.current_tick();
+    runtime.enqueue_commands(vec![train(tick + 1, 0), train(tick + 1, 1)]);
+    step(&mut runtime, 5);
+    // Only research is shared: a soldier is trained where he was ordered.
+    assert_eq!(
+        queued_research(&runtime, first),
+        vec![
+            QueueKind::Unit(UnitType::Infantry),
+            QueueKind::Unit(UnitType::Infantry)
+        ]
+    );
+    assert!(queued_research(&runtime, second).is_empty());
+}
+
 fn player_state(runtime: &SimRuntime) -> shared::PlayerSnapshot {
     snapshot(runtime)
         .players
@@ -1859,6 +2002,7 @@ fn research_at(tick: u64, sequence: u64, building: EntityId, id: &str) -> Stampe
     )
 }
 
+/// What is in a building's queue, first to last.
 fn queued_research(runtime: &SimRuntime, building: EntityId) -> Vec<QueueKind> {
     snapshot(runtime)
         .entities
