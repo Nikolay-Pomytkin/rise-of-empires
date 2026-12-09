@@ -282,3 +282,87 @@ fn a_leaders_soldiers_march_faster() {
         "{augustus} against {plain}"
     );
 }
+
+/// Player 1's modifiers a tick into a match they lead `empire` in under
+/// `leader`, and the match.
+fn leading(empire: &str, leader: &str) -> (SimRuntime, Modifiers) {
+    let setup = SkirmishSetup {
+        ai_opponents: 1,
+        rulers: vec![Some(ruler(empire, leader))],
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, _) = SimRuntime::start_match(20, 7, &setup);
+    step(&mut runtime, 1);
+    let mods = modifiers(&mut runtime, ME);
+    (runtime, mods)
+}
+
+#[test]
+fn the_french_koreans_and_spanish_bring_what_their_files_say() {
+    let (_, plain) = leading("romans", "julius_caesar");
+
+    // The French: richer fields and armoured horse; Louis XIV taxes his
+    // lands from the start and stores more, Napoleon drills and shoots.
+    let (_, louis) = leading("french", "louis_xiv");
+    assert_eq!(louis.gather_rate_bonus.get(&ResourceType::Food), Some(&10));
+    assert_eq!(louis.armor_bonus.get(&UnitType::Cavalry), Some(&1));
+    assert_eq!(louis.tax_percent, 50);
+    assert_eq!(louis.storage_bonus, plain.storage_bonus + 100);
+    let (_, napoleon) = leading("french", "napoleon");
+    assert_eq!(napoleon.tax_percent, 0);
+    assert_eq!(
+        napoleon.production_speed_bonus,
+        plain.production_speed_bonus + 10
+    );
+    assert_eq!(
+        napoleon.attack_percent.get(&UnitType::Catapult),
+        Some(&15),
+        "every tier of the siege factory's first engine"
+    );
+
+    // The Koreans: learning, and land that wears invaders down.
+    let (_, sejong) = leading("koreans", "sejong");
+    assert_eq!(
+        sejong.gather_rate_bonus.get(&ResourceType::Knowledge),
+        Some(&10)
+    );
+    assert_eq!(sejong.attrition_bonus, plain.attrition_bonus + 1);
+    assert_eq!(sejong.research_discount, plain.research_discount + 5);
+    let (_, yi) = leading("koreans", "yi_sun_sin");
+    assert_eq!(yi.attack_percent.get(&UnitType::Warship), Some(&15));
+    assert_eq!(yi.armor_bonus.get(&UnitType::Warship), Some(&1));
+
+    // The Spanish: gold, and a second city before any research. Isabella's
+    // faith is a level of religion; her scouts and transports hurry.
+    let (_, isabella) = leading("spanish", "isabella");
+    assert_eq!(
+        isabella.gather_rate_bonus.get(&ResourceType::Gold),
+        Some(&10)
+    );
+    assert_eq!(isabella.city_limit(), plain.city_limit() + 1);
+    assert_eq!(isabella.city_border_bonus, 1);
+    assert_eq!(isabella.city_range_bonus, 1);
+    assert_eq!(isabella.city_hp_bonus, 25);
+    assert_eq!(isabella.speed_percent.get(&UnitType::Scout), Some(&20));
+    assert_eq!(isabella.speed_percent.get(&UnitType::Transport), Some(&20));
+    let (_, philip) = leading("spanish", "philip_ii");
+    assert_eq!(philip.city_limit(), plain.city_limit() + 1);
+    assert_eq!(philip.tribute.gold, 10);
+    assert_eq!(philip.armor_bonus.get(&UnitType::Infantry), Some(&1));
+}
+
+#[test]
+fn philips_treasure_comes_in_every_minute() {
+    // Two Spanish matches a minute in, alike but for the leader: nothing
+    // else brings either any gold yet.
+    let gold_after_a_minute = |leader: &str| {
+        let (mut runtime, _) = leading("spanish", leader);
+        step(&mut runtime, 20 * 61);
+        runtime.capture_snapshot();
+        runtime.get_snapshot().unwrap().players[0].resources.gold
+    };
+    assert_eq!(
+        gold_after_a_minute("philip_ii"),
+        gold_after_a_minute("isabella") + 10
+    );
+}

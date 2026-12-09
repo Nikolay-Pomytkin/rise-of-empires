@@ -1486,7 +1486,7 @@ fn empires_index(data: &Data) -> Page {
         body,
         ..Page::new(
             "Empires",
-            "The six empires of Rise of Empires and their leaders.",
+            "The empires of Rise of Empires and their leaders.",
         )
     }
 }

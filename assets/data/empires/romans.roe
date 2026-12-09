@@ -48,7 +48,7 @@
             id: LeaderId("augustus"),
             name: "Augustus",
             title: "The Builder",
-            description: "First Emperor of Rome, known for transforming Rome from brick to marble. Buildings are stronger and cheaper.",
+            description: "First emperor of Rome, who found it a city of brick and left it one of marble. His builders work fast and his frontiers reach far.",
             effects: [
                 BuildSpeedBonus(percent: 10),
                 BorderBonus(tiles: 1),

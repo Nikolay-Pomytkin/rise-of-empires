@@ -112,7 +112,10 @@ impl Effect {
                 format!("+{percent}% to every {} boost", resource.word())
             }
             Effect::PopulationCapBonus { amount } => format!("+{amount} population"),
-            Effect::CityLimitBonus { amount } => format!("{amount} more cities allowed"),
+            Effect::CityLimitBonus { amount } => {
+                let cities = if *amount == 1 { "city" } else { "cities" };
+                format!("{amount} more {cities} allowed")
+            }
             Effect::BorderBonus { tiles } => {
                 let plural = if *tiles == 1 { "" } else { "s" };
                 format!("Borders reach {tiles} tile{plural} further")
@@ -133,8 +136,10 @@ impl Effect {
                 range,
                 hp_percent,
             } => format!(
-                "Temples push borders {border} more tiles, the town centers they arm shoot \
-                 {range} more tiles, and town centers have +{hp_percent}% hit points"
+                "Temples push borders {border} more {}, the town centers they arm shoot \
+                 {range} more {}, and town centers have +{hp_percent}% hit points",
+                tiles(*border),
+                tiles(*range)
             ),
             Effect::Taxation { percent } => format!(
                 "Taxes rise by {percent}%: at 100%, a gold a minute for every {TAX_TILES} land \
@@ -161,6 +166,15 @@ impl Effect {
             | Effect::UnlockUnit { .. }
             | Effect::UnlockBuilding { .. } => return None,
         })
+    }
+}
+
+/// "tile" for one, "tiles" for any other number.
+fn tiles(count: u32) -> &'static str {
+    if count == 1 {
+        "tile"
+    } else {
+        "tiles"
     }
 }
 

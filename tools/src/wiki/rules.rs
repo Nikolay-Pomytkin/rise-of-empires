@@ -139,7 +139,7 @@ fn blurb(file: &str) -> &'static str {
         "units.html" => "Every unit's cost and stats, and who beats whom",
         "buildings.html" => "Every building, what it does and where it goes, and the wonders",
         "technologies.html" => "The eight ages, every research line and the unit upgrades",
-        "empires.html" => "Six empires, their leaders and their cities",
+        "empires.html" => "Every empire, its leaders and its cities",
         "opponents.html" => "Computer opponents and multiplayer",
         "controls.html" => "Mouse, hotkeys and the interface",
         _ => "",

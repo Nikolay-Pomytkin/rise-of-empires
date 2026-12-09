@@ -1,0 +1,62 @@
+// Korean Kingdom - Scholars, mountain fortresses and turtle ships
+(
+    id: EmpireId("koreans"),
+    name: "Korean Kingdom",
+    description: "A kingdom of scholars between great powers. Its learning led the region; its mountains wore invaders down.",
+    theme: "Science, Defence",
+    effects: [
+        GatherRateBonus(resource: Knowledge, percent: 10),
+        AttritionBonus(per_second: 1),
+    ],
+    starting_resources: (stone: 100),
+    culture: Asian,
+    // Its first city takes one of the capitals; later ones, other cities.
+    capitals: [
+        "Hanseong",
+        "Gaegyeong",
+        "Gyeongju",
+        "Pyongyang",
+    ],
+    cities: [
+        "Busan",
+        "Jeonju",
+        "Suwon",
+        "Daegu",
+        "Gongju",
+        "Hamhung",
+        "Uiju",
+        "Naju",
+        "Jinju",
+        "Andong",
+        "Gangneung",
+        "Wonju",
+        "Cheongju",
+        "Sangju",
+        "Haeju",
+        "Ulsan",
+    ],
+    // Sejong first: a computer opponent leads its empire's first leader, and
+    // his bonuses count on a map with no sea.
+    leaders: [
+        (
+            id: LeaderId("sejong"),
+            name: "Sejong",
+            title: "The Great",
+            description: "The scholar king. He gave Korea its alphabet, gathered the learned at his court and had farming manuals written for every province.",
+            effects: [
+                ResearchDiscount(percent: 5),
+                GatherRateBonus(resource: Food, percent: 10),
+            ],
+        ),
+        (
+            id: LeaderId("yi_sun_sin"),
+            name: "Yi Sun-sin",
+            title: "The Admiral",
+            description: "Never lost a battle at sea. His armoured turtle ships broke fleets many times the size of his own.",
+            effects: [
+                AttackBonus(unit: Warship, percent: 15),
+                ArmorBonus(unit: Warship, amount: 1),
+            ],
+        ),
+    ],
+)

@@ -1182,5 +1182,11 @@
         "citizen_ancient": "sprites/portraits/citizen_ancient_{layer}.png",
         "citizen_asian_ancient": "sprites/portraits/citizen_asian_ancient_{layer}.png",
         "citizen_mediterranean_ancient": "sprites/portraits/citizen_mediterranean_ancient_{layer}.png",
+        "leader_isabella": "sprites/portraits/leader_isabella.png",
+        "leader_louis_xiv": "sprites/portraits/leader_louis_xiv.png",
+        "leader_napoleon": "sprites/portraits/leader_napoleon.png",
+        "leader_philip_ii": "sprites/portraits/leader_philip_ii.png",
+        "leader_sejong": "sprites/portraits/leader_sejong.png",
+        "leader_yi_sun_sin": "sprites/portraits/leader_yi_sun_sin.png",
     },
 )
