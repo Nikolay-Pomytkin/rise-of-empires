@@ -16,7 +16,7 @@
 use bevy::ecs::message::Message;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use shared::{AiDifficulty, EntityId, MapKind, PlayerId, SkirmishSetup};
+use shared::{AiDifficulty, EntityId, MapKind, PlayerId, PlayerStatus, SkirmishSetup};
 
 use crate::game_state::{GameSetupData, GameState};
 use crate::session::{MatchRoster, SimSession};
@@ -438,10 +438,74 @@ pub mod store {
     }
 }
 
+/// The one save the pause menu's Quick Save button and the autosave both
+/// write: each replaces what was last kept there.
+pub const QUICK_SAVE: &str = "Quick Save";
+/// Minutes of a match between one writing of the quick save and the
+/// autosave's next.
+pub const AUTOSAVE_MINUTES: u64 = 5;
+
+/// Who asked for a save, which is who hears how it went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveFrom {
+    /// The Save Game screen, under a name the player gave.
+    Screen,
+    /// The pause menu's Quick Save button.
+    Quick,
+    /// The match itself, every `AUTOSAVE_MINUTES`.
+    Auto,
+}
+
 /// Save the match being played under this name.
 #[derive(Message, Clone)]
 pub struct SaveGameEvent {
     pub name: String,
+    pub from: SaveFrom,
+}
+
+impl SaveGameEvent {
+    /// Under a name from the Save Game screen.
+    pub fn named(name: String) -> Self {
+        Self {
+            name,
+            from: SaveFrom::Screen,
+        }
+    }
+
+    /// Into the quick save, for the Quick Save button or the autosave.
+    pub fn quick(from: SaveFrom) -> Self {
+        Self {
+            name: QUICK_SAVE.to_owned(),
+            from,
+        }
+    }
+}
+
+/// When the quick save was last written in the match being played, by the
+/// match's own clock: the autosave writes it again `AUTOSAVE_MINUTES` on.
+#[derive(Resource, Default, Debug)]
+pub struct Autosave {
+    since_tick: u64,
+}
+
+impl Autosave {
+    /// The match begins, is carried on, or was just saved, at `tick`.
+    pub fn begin(&mut self, tick: u64) {
+        self.since_tick = tick;
+    }
+
+    /// Whether it is time again, at `tick` of a match run at `tick_rate`.
+    fn due(&self, tick: u64, tick_rate: u32) -> bool {
+        let every = AUTOSAVE_MINUTES * 60 * u64::from(tick_rate.max(1));
+        tick >= self.since_tick.saturating_add(every)
+    }
+}
+
+/// Whether a match is one the autosave keeps: one the client runs, other
+/// than the tutorial, that the player is still playing. Once they have won
+/// or lost, the quick save stays as it was before that, to go back to.
+fn autosaved(remote: bool, tutorial: bool, status: Option<PlayerStatus>) -> bool {
+    !remote && !tutorial && status == Some(PlayerStatus::Playing)
 }
 
 /// Carry on the save kept under this key.
@@ -454,7 +518,10 @@ pub struct LoadGameEvent {
 /// with every save written or deleted, so a list knows to read again.
 #[derive(Resource, Default)]
 pub struct SaveReport {
+    /// How the Save Game screen's last save went, with its name.
     pub saved: Option<Result<String, String>>,
+    /// How the Quick Save button's went, for the pause menu.
+    pub quick: Option<Result<(), String>>,
     pub load_failed: Option<LoadError>,
     pub changed: u32,
     /// A save was picked and its match is on the way in.
@@ -474,8 +541,17 @@ impl Plugin for SaveLoadPlugin {
         app.add_message::<SaveGameEvent>()
             .add_message::<LoadGameEvent>()
             .init_resource::<SaveReport>()
+            .init_resource::<Autosave>()
             .insert_non_send_resource(PendingLoad::default())
-            .add_systems(Update, (save_match, load_match))
+            .add_systems(
+                Update,
+                (
+                    autosave.run_if(in_state(GameState::InGame)),
+                    save_match,
+                    load_match,
+                )
+                    .chain(),
+            )
             // A save picked during a match is entered by way of the main
             // menu, which clears the match being left.
             .add_systems(OnEnter(GameState::MainMenu), enter_loaded_match)
@@ -529,6 +605,34 @@ fn save_of(
     Ok((header, SaveBody { view, sim }))
 }
 
+/// Ask for the quick save to be written again once the match has gone on
+/// `AUTOSAVE_MINUTES` since it last was.
+fn autosave(
+    settings: Res<crate::settings::Settings>,
+    setup: Res<GameSetupData>,
+    session: NonSend<SimSession>,
+    mut clock: ResMut<Autosave>,
+    mut saves: MessageWriter<SaveGameEvent>,
+) {
+    let tick = session.tick();
+    let status = session
+        .current
+        .as_ref()
+        .and_then(|snapshot| snapshot.players.iter().find(|p| p.id == session.player))
+        .map(|player| player.status);
+    if !settings.autosave
+        || !session.started
+        || !autosaved(session.remote, setup.tutorial, status)
+        || !clock.due(tick, session.tick_rate)
+    {
+        return;
+    }
+    // From now, however it goes: a save that fails is tried again in its
+    // time, not every frame.
+    clock.begin(tick);
+    saves.write(SaveGameEvent::quick(SaveFrom::Auto));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save_match(
     mut events: MessageReader<SaveGameEvent>,
@@ -540,6 +644,8 @@ fn save_match(
     groups: Res<crate::control_groups::ControlGroups>,
     selection: Res<crate::input::SelectionState>,
     mut report: ResMut<SaveReport>,
+    mut clock: ResMut<Autosave>,
+    mut log: ResMut<crate::ui::EventLog>,
 ) {
     for event in events.read() {
         let camera = camera.single().ok().map(|(transform, state)| SavedCamera {
@@ -562,7 +668,20 @@ fn save_match(
             Ok(()) => info!("Saved the match as '{name}'"),
             Err(err) => warn!("The match could not be saved: {err}"),
         }
-        report.saved = Some(written.map(|()| name));
+        // The quick save is as new as it gets: the autosave counts from
+        // here.
+        if written.is_ok() && key_of(&name) == key_of(QUICK_SAVE) {
+            clock.begin(session.tick());
+        }
+        match event.from {
+            SaveFrom::Screen => report.saved = Some(written.map(|()| name)),
+            SaveFrom::Quick => report.quick = Some(written),
+            // Nobody asked, so it is said quietly, in the event log.
+            SaveFrom::Auto => match written {
+                Ok(()) => log.note("Match autosaved", false),
+                Err(err) => log.note(format!("The match could not be autosaved: {err}"), true),
+            },
+        }
         report.changed = report.changed.wrapping_add(1);
     }
 }
@@ -865,6 +984,42 @@ mod tests {
         assert_eq!(key_of("Über Köln 2"), "über-köln-2");
         assert_eq!(key_of("../../etc/passwd"), "etc-passwd");
         assert_eq!(key_of("  ?!  "), "save");
+        // The quick save is a save like any other, under a name of its own.
+        assert_eq!(key_of(QUICK_SAVE), "quick-save");
+    }
+
+    #[test]
+    fn the_autosave_comes_round_every_few_minutes_of_the_match() {
+        let every = AUTOSAVE_MINUTES * 60 * 20;
+        let mut clock = Autosave::default();
+        assert!(!clock.due(0, 20));
+        assert!(!clock.due(every - 1, 20));
+        assert!(clock.due(every, 20));
+        // From whenever the quick save was last written, by anyone.
+        clock.begin(every + 40);
+        assert!(!clock.due(2 * every, 20));
+        assert!(clock.due(2 * every + 40, 20));
+        // A match carried on from a save counts from where it was saved.
+        clock.begin(90_000);
+        assert!(!clock.due(90_000 + every - 1, 20));
+        assert!(clock.due(90_000 + every, 20));
+        // By the match's clock, whatever its tick rate.
+        assert!(Autosave::default().due(AUTOSAVE_MINUTES * 60, 1));
+    }
+
+    #[test]
+    fn only_a_match_still_being_played_here_is_autosaved() {
+        let playing = Some(PlayerStatus::Playing);
+        assert!(autosaved(false, false, playing));
+        // Not a match on a server, nor the tutorial.
+        assert!(!autosaved(true, false, playing));
+        assert!(!autosaved(false, true, playing));
+        // Nor one the player has lost or won: the quick save stays as it
+        // was before that.
+        assert!(!autosaved(false, false, Some(PlayerStatus::Defeated)));
+        assert!(!autosaved(false, false, Some(PlayerStatus::Won)));
+        // Nor before there is anything to see of it.
+        assert!(!autosaved(false, false, None));
     }
 
     #[test]
@@ -890,7 +1045,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn saves_are_kept_listed_newest_first_and_deleted() {
+    fn saves_are_kept_listed_and_deleted_and_the_quick_save_writes_itself() {
         let dir = std::env::temp_dir().join(format!("rise-saves-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         // The only test that touches the saves folder.
@@ -928,6 +1083,82 @@ mod tests {
         store::delete(&listed[0].key);
         assert_eq!(store::list().len(), 1);
         assert!(store::read("older").is_none());
+
+        // The quick save, written by the match itself and by the button: a
+        // match at one tick a second, so five minutes are soon played.
+        let mut session = SimSession::default();
+        session.start_skirmish(1, 31, &SkirmishSetup::against_ai(1, AiDifficulty::Easy));
+        let mut app = App::new();
+        app.add_message::<SaveGameEvent>()
+            .init_resource::<crate::settings::Settings>()
+            .init_resource::<GameSetupData>()
+            .init_resource::<MatchRoster>()
+            .init_resource::<crate::cities::CityNames>()
+            .init_resource::<crate::control_groups::ControlGroups>()
+            .init_resource::<crate::input::SelectionState>()
+            .init_resource::<SaveReport>()
+            .init_resource::<Autosave>()
+            .init_resource::<crate::ui::EventLog>()
+            .insert_non_send_resource(session)
+            .add_systems(Update, (autosave, save_match).chain());
+        let play = |app: &mut App, ticks: u64| {
+            let mut session = app.world_mut().non_send_resource_mut::<SimSession>();
+            let until = session.tick() + ticks;
+            while session.tick() < until {
+                session.advance(1.0, 1);
+            }
+        };
+        let quick_saves = || -> Vec<u64> {
+            store::list()
+                .into_iter()
+                .filter(|save| save.key == key_of(QUICK_SAVE))
+                .map(|save| save.header.played_seconds)
+                .collect()
+        };
+        let minutes = AUTOSAVE_MINUTES * 60;
+
+        // Not before its time.
+        play(&mut app, minutes - 1);
+        app.update();
+        assert!(quick_saves().is_empty());
+        // Then once, said quietly.
+        play(&mut app, 1);
+        app.update();
+        app.update();
+        assert_eq!(quick_saves(), [minutes]);
+        assert_eq!(app.world().resource::<SaveReport>().changed, 1);
+        assert_eq!(
+            app.world().resource::<crate::ui::EventLog>().newest(),
+            Some(("Match autosaved", false))
+        );
+        // Nobody's screen is told of it.
+        assert!(app.world().resource::<SaveReport>().saved.is_none());
+        assert!(app.world().resource::<SaveReport>().quick.is_none());
+
+        // The button writes the same save, and the autosave counts on from
+        // there.
+        play(&mut app, 100);
+        app.world_mut()
+            .write_message(SaveGameEvent::quick(SaveFrom::Quick));
+        app.update();
+        assert_eq!(quick_saves(), [minutes + 100]);
+        assert_eq!(app.world().resource::<SaveReport>().quick, Some(Ok(())));
+        play(&mut app, minutes - 1);
+        app.update();
+        assert_eq!(quick_saves(), [minutes + 100]);
+        play(&mut app, 1);
+        app.update();
+        assert_eq!(quick_saves(), [2 * minutes + 100]);
+        // It carries on like any other save.
+        assert!(load(&store::read(&key_of(QUICK_SAVE)).expect("there")).is_ok());
+
+        // Switched off, the match is left alone.
+        app.world_mut()
+            .resource_mut::<crate::settings::Settings>()
+            .autosave = false;
+        play(&mut app, minutes);
+        app.update();
+        assert_eq!(quick_saves(), [2 * minutes + 100]);
 
         std::env::remove_var("RISE_SAVES_DIR");
         let _ = std::fs::remove_dir_all(&dir);

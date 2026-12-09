@@ -253,7 +253,7 @@ Units behind a building, tree or mountain show through as an outline in their em
 
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each part of the bottom bar (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
-**Save Game** on the pause menu (Esc) saves a single-player match under a name. **Load Game**, there or under Play Game on the main menu, lists the saved matches (who you lead, your age, how long the match has run, the map and the opponents, and when it was saved) and carries one on exactly where it was: every unit and building and what it was doing, the opponents' plans, the map you had explored, the camera and your control groups. Saving under a name that is taken replaces that save, after asking; a save can be deleted from either list. On desktop saves are files in `rise-rts/saves/` in the user's local data folder; in the browser they are kept by the browser for the site (`localStorage`), so a match saved in one is not in the other. A newer version of the game carries an older save on when it still can, and says so when it can't. The tutorial and multiplayer matches can't be saved.
+**Save Game** on the pause menu (Esc) saves a single-player match under a name. **Quick Save**, above it, saves at once with no name to give, into one save of its own, the Quick Save, over whatever was last kept there. The game writes a single-player match into that same save by itself every 5 minutes of play (Autosave in Settings switches this off) for as long as the match is still being played, so after a crash, a closed tab or a lost battle there is a save from shortly before. **Load Game**, there or under Play Game on the main menu, lists the saved matches (who you lead, your age, how long the match has run, the map and the opponents, and when it was saved) and carries one on exactly where it was: every unit and building and what it was doing, the opponents' plans, the map you had explored, the camera and your control groups. Saving under a name that is taken replaces that save, after asking; a save can be deleted from either list. On desktop saves are files in `rise-rts/saves/` in the user's local data folder; in the browser they are kept by the browser for the site (`localStorage`), so a match saved in one is not in the other. A newer version of the game carries an older save on when it still can, and says so when it can't. The tutorial and multiplayer matches can't be saved.
 
 ### Headless simulation
 
@@ -334,7 +334,7 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 ## Limits
 
 - The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
-- There is no autosave: a match is kept only when it is saved from the pause menu
+- There is one Quick Save, whatever match it is of: a new match's first autosave replaces the last match's. A match to keep is saved under a name
 - Pathfinding is direct steering
 - Arrows always hit, and buildings don't shoot
 - Computer opponents don't repair or train galleys; they build a dockyard only to reach rivals over the sea or to fish for gold

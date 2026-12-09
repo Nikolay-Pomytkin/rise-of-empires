@@ -8,14 +8,28 @@ use bevy_egui::{egui, EguiContexts};
 
 use super::theme::{self, palette};
 use crate::game_state::GameState;
+use crate::save_load::{SaveFrom, SaveGameEvent, SaveReport, AUTOSAVE_MINUTES};
 
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(240.0, 42.0);
 const PLAQUE_WIDTH: f32 = 400.0;
+/// How long the line saying a quick save was made stays, in seconds.
+const NOTE_SECONDS: f32 = 4.0;
+
+/// What the Quick Save button does, for its tooltip.
+fn quick_save_hint(autosave: bool) -> String {
+    let mut hint = "Save at once, over the last quick save.".to_owned();
+    if autosave {
+        hint.push_str(&format!(
+            "\nThe match is also saved there every {AUTOSAVE_MINUTES} minutes."
+        ));
+    }
+    hint
+}
 
 /// State for the pause menu UI
 #[derive(Resource, Default)]
 pub struct PauseMenuState {
-    /// A line under the Save Game button (the match was saved), and whether
+    /// A line under the two save buttons (the match was saved), and whether
     /// it is good news.
     pub save_message: Option<(String, bool)>,
     /// How long the line stays, in seconds.
@@ -32,6 +46,9 @@ pub fn ui_pause_menu(
     mut exit: MessageWriter<AppExit>,
     mut menu_state: ResMut<PauseMenuState>,
     mut saves: ResMut<super::SavesMenu>,
+    mut save_events: MessageWriter<SaveGameEvent>,
+    mut report: ResMut<SaveReport>,
+    settings: Res<crate::settings::Settings>,
     time: Res<Time>,
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
     setup: Res<crate::game_state::GameSetupData>,
@@ -43,6 +60,14 @@ pub fn ui_pause_menu(
     // The tutorial is led by the hand from its first step: a save of it
     // would be a match with nobody leading.
     let tutorial = setup.tutorial && !remote;
+    // How the Quick Save button's save went.
+    if let Some(went) = report.quick.take() {
+        menu_state.save_message = Some(match went {
+            Ok(()) => ("Quick saved".to_owned(), true),
+            Err(why) => (format!("The match could not be saved: {why}."), false),
+        });
+        menu_state.message_timer = NOTE_SECONDS;
+    }
     // Update message timer
     if menu_state.save_message.is_some() {
         menu_state.message_timer -= time.delta_secs();
@@ -80,6 +105,18 @@ pub fn ui_pause_menu(
                     }
 
                     if !remote {
+                        // At once, with no name to give: into the one save
+                        // the autosave writes too.
+                        let quick = theme::atlas_button(ui, "Quick Save", BUTTON_SIZE, !tutorial);
+                        if tutorial {
+                            quick.on_hover_text("The tutorial can't be saved");
+                        } else {
+                            let quick = quick.on_hover_text(quick_save_hint(settings.autosave));
+                            if quick.clicked() {
+                                menu_state.save_message = None;
+                                save_events.write(SaveGameEvent::quick(SaveFrom::Quick));
+                            }
+                        }
                         let save = theme::atlas_button(ui, "Save Game", BUTTON_SIZE, !tutorial);
                         if tutorial {
                             save.on_hover_text("The tutorial can't be saved");

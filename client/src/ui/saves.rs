@@ -352,7 +352,7 @@ pub fn ui_saves_menu(
 
     if let Some(name) = save_as {
         menu.problem = None;
-        save_events.write(SaveGameEvent { name });
+        save_events.write(SaveGameEvent::named(name));
     }
     if let Some(key) = load {
         report.load_failed = None;

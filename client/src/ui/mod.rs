@@ -46,6 +46,7 @@ pub use console::*;
 pub use debug_overlay::*;
 pub use empire_select::*;
 pub use empires_panel::*;
+pub use event_log::EventLog;
 pub use hud_bar::*;
 pub use leader_medallion::*;
 pub use leader_select::*;
