@@ -234,7 +234,8 @@ pub fn offer_tips(
     mut tips: ResMut<Tips>,
 ) {
     if session.started && !tips.offered {
-        if setup.tutorial && !session.remote {
+        // Nor in a saved match carried on, which the player knows already.
+        if (setup.tutorial || session.loaded) && !session.remote {
             tips.offered = true;
         } else {
             tips.offer(&settings);

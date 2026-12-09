@@ -253,6 +253,8 @@ Units behind a building, tree or mountain show through as an outline in their em
 
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each part of the bottom bar (commands, minimap, selection), the debug readout and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 
+**Save Game** on the pause menu (Esc) saves a single-player match under a name. **Quick Save**, above it, saves at once with no name to give, into one save of its own, the Quick Save, over whatever was last kept there. The game writes a single-player match into that same save by itself every 5 minutes of play (Autosave in Settings switches this off) for as long as the match is still being played, so after a crash, a closed tab or a lost battle there is a save from shortly before. **Load Game**, there or under Play Game on the main menu, lists the saved matches (who you lead, your age, how long the match has run, the map and the opponents, and when it was saved) and carries one on exactly where it was: every unit and building and what it was doing, the opponents' plans, the map you had explored, the camera and your control groups. Saving under a name that is taken replaces that save, after asking; a save can be deleted from either list. On desktop saves are files in `rise-rts/saves/` in the user's local data folder; in the browser they are kept by the browser for the site (`localStorage`), so a match saved in one is not in the other. A newer version of the game carries an older save on when it still can, and says so when it can't. The tutorial and multiplayer matches can't be saved.
+
 ### Headless simulation
 
 ```bash
@@ -321,6 +323,10 @@ Opponents at one level do not play alike. Each has a temperament, drawn from the
 
 Edit `assets/data/techs.roe`. Each technology names the building it is researched at (`researched_at`, a library by default) and may belong to a `line`, a ladder of levels each needing the one before. Effects are summed per player by `Modifiers::compute` (`sim/src/data/game_data.rs`), from their research and the wonders they hold (a wonder's `effects` in `buildings.roe` are the same `shared::Effect`s); the client works them out the same way from the snapshot (`MatchInfo::modifiers`) for its prices and tooltips.
 
+### Saved matches
+
+A save holds the whole match (`sim/src/save.rs`), so it is carried on at once and exactly. A component a unit or building carries from tick to tick goes in the `saved_entity!` list there, and state kept in a resource in `SavedMatch`; a test plays a match and fails on a component that is neither saved nor made again. `AGENTS.md` has the rest ("Saved matches").
+
 ### Empires
 
 An empire's file in `assets/data/empires/` gives its `effects` and `starting_resources`, and each leader's `effects`: the same `shared::Effect`s as technologies and wonders, but only ones that last the whole match (`standing_effect` in `sim/src/data/empire_data.rs` refuses the rest). Every player's empire and leader (`shared::Ruler`) is in the match setup for the humans (`SkirmishSetup::rulers`), dealt by `sim::rulers_of` for the computers, kept on the player and in their snapshot, and counted in `Modifiers::compute`.
@@ -328,7 +334,7 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 ## Limits
 
 - The unique units and buildings in the empire files (Samurai, Dojo, ...) are not in the game yet
-- Save writes a snapshot file. Loading that file does not restore `SimRuntime`
+- There is one Quick Save, whatever match it is of: a new match's first autosave replaces the last match's. A match to keep is saved under a name
 - Pathfinding is direct steering
 - Arrows always hit, and buildings don't shoot
 - Computer opponents don't repair or train galleys; they build a dockyard only to reach rivals over the sea or to fish for gold

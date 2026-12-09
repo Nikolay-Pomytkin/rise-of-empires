@@ -166,6 +166,16 @@ impl GameSetupData {
         }
     }
 
+    /// A match set up elsewhere is being entered (a saved one carried on):
+    /// the player leads `ruler` in it, which the HUD and the roster read
+    /// from here. What was last chosen for a new match (map, opponents,
+    /// colour) stays as it was.
+    pub fn lead(&mut self, ruler: Option<&shared::Ruler>) {
+        self.tutorial = false;
+        self.player_setup =
+            ruler.map(|ruler| PlayerSetup::new(ruler.empire.clone(), ruler.leader.clone()));
+    }
+
     /// Clear the empire and leader for a new setup, and roll the next
     /// match's seed. The opponent settings stay as the player last left
     /// them.
@@ -446,10 +456,12 @@ fn handle_pause_input(
 fn handle_unpause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     settings_menu: Res<crate::settings::SettingsMenu>,
+    saves_menu: Res<crate::ui::SavesMenu>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
-    // With settings open, Esc closes them instead (see `ui_settings_menu`).
-    if keyboard.just_pressed(KeyCode::Escape) && !settings_menu.open {
+    // With settings or the list of saves open, Esc closes them instead (see
+    // `ui_settings_menu`, `ui_saves_menu`).
+    if keyboard.just_pressed(KeyCode::Escape) && !settings_menu.open && !saves_menu.is_open() {
         next_state.set(GameState::InGame);
     }
 }

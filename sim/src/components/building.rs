@@ -8,7 +8,7 @@ use shared::{
 use crate::data::UnitDef;
 
 /// Marker component for building entities
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Building {
     pub building_type: BuildingType,
     /// Side of the square footprint, in tiles.
@@ -26,7 +26,7 @@ impl Building {
 
 /// A building whose foundation is laid but which citizens haven't finished.
 /// While present the building does nothing (no training, research or work).
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct UnderConstruction {
     /// Work done, in hundredths of a builder-tick (so speed bonuses can add
     /// fractions of a tick without floats).
@@ -50,7 +50,7 @@ impl UnderConstruction {
 }
 
 /// A building citizens work in to produce a resource.
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Workplace {
     pub resource: ResourceType,
     pub slots: u32,
@@ -84,27 +84,27 @@ impl Workplace {
 }
 
 /// Marker for TownCenter buildings
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TownCenter;
 
 /// A building that arms its city's town center while it stands finished (a
 /// temple: `arms_city` in buildings.roe). The town center then shoots
 /// (`tower_volleys` in `combat.rs`).
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ArmsCity;
 
 /// Marker for Barracks buildings
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Barracks;
 
 /// Marker for wonders: one of a kind in the world. Once finished one can't
 /// be attacked, and every other foundation of it is lost (`wonder_system`).
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Wonder;
 
 /// A building that sends out a unit of its owner's every so often (the
 /// Terracotta Army), while finished and settled and while they have room.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Levy {
     pub unit: UnitType,
     /// Ticks between units.
@@ -114,11 +114,11 @@ pub struct Levy {
 }
 
 /// Marker for buildings that research technologies and ages
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Researcher;
 
 /// Production queue for buildings that train units or research
-#[derive(Component, Clone, Debug, Default)]
+#[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ProductionQueue {
     pub items: Vec<ProductionItem>,
     /// Maximum queue size
@@ -171,7 +171,7 @@ impl ProductionQueue {
 }
 
 /// An item in a production queue: a unit to train or a tech/age to research.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ProductionItem {
     pub kind: QueueKind,
     pub cost: ResourceBundle,
@@ -230,7 +230,7 @@ impl ProductionItem {
 }
 
 /// Spawn point for units produced by this building
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SpawnPoint {
     /// Offset from building center where units spawn
     pub offset_x: f32,

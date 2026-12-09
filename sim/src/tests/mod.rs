@@ -15,6 +15,7 @@ mod oil;
 mod rares;
 mod roads;
 mod runtime_flow;
+mod save;
 mod scout;
 mod stances;
 mod temple;

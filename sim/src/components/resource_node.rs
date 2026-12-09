@@ -6,7 +6,7 @@ use shared::ResourceType;
 /// A resource on the map: a tree, or a stone deposit. Nodes never run out;
 /// they decide where lumber camps and mines may be built, and workers there
 /// gather beside them.
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ResourceNode {
     pub resource_type: ResourceType,
 }

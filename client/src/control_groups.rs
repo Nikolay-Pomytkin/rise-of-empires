@@ -92,6 +92,20 @@ pub struct ControlGroups {
 }
 
 impl ControlGroups {
+    /// Every group, by number: what a save keeps.
+    pub fn all(&self) -> &[Vec<EntityId>] {
+        &self.groups
+    }
+
+    /// The groups a save kept (the gone drop out the first time one is
+    /// called up, as ever).
+    pub fn resume(&mut self, groups: &[Vec<EntityId>]) {
+        *self = Self::default();
+        for (slot, ids) in groups.iter().take(SLOTS).enumerate() {
+            self.groups[slot] = ids.clone();
+        }
+    }
+
     /// Make group `slot` exactly `ids` (none empties it).
     pub fn set(&mut self, slot: usize, ids: Vec<EntityId>) {
         self.groups[slot] = ids;

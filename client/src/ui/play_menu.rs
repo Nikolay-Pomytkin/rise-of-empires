@@ -10,7 +10,11 @@ use crate::game_state::GameState;
 
 const WIDTH: f32 = 320.0;
 
-pub fn ui_play_menu(mut contexts: EguiContexts, mut next_state: ResMut<NextState<GameState>>) {
+pub fn ui_play_menu(
+    mut contexts: EguiContexts,
+    mut next_state: ResMut<NextState<GameState>>,
+    mut saves: ResMut<super::SavesMenu>,
+) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
@@ -47,11 +51,13 @@ pub fn ui_play_menu(mut contexts: EguiContexts, mut next_state: ResMut<NextState
                         );
                         ui.add_space(22.0);
 
-                        // TODO: load game screen.
-                        theme::atlas_button(ui, "Load Game", egui::vec2(WIDTH, 50.0), false)
-                            .on_hover_text("Coming soon");
+                        if theme::atlas_button(ui, "Load Game", egui::vec2(WIDTH, 50.0), true)
+                            .clicked()
+                        {
+                            saves.open_to_load();
+                        }
                         ui.add_space(6.0);
-                        caption(ui, "Continue from a previous save");
+                        caption(ui, "Carry on a saved match");
                     });
                 });
                 theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);

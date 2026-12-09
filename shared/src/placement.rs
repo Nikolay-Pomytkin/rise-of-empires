@@ -218,7 +218,7 @@ const WAY_ROUND: f32 = 5.0;
 
 /// A node a building claimed (see [`claim_nodes`]), and where its worker
 /// stands to work it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NodeClaim {
     pub node: EntityId,
     pub x: f32,

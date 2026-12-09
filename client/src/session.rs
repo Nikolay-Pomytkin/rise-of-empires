@@ -561,6 +561,10 @@ pub struct SimSession {
     /// The seed the current match was started from: its map and its
     /// opponents' temperaments follow from it.
     pub seed: u64,
+    /// The match was carried on from a save (`crate::save_load`), not
+    /// begun: nothing introduces it, and the fog starts from what the
+    /// player had explored.
+    pub loaded: bool,
 }
 
 impl Default for SimSession {
@@ -579,6 +583,7 @@ impl Default for SimSession {
             player: PlayerId::PLAYER_1,
             started: false,
             seed: 0,
+            loaded: false,
         }
     }
 }
@@ -599,6 +604,37 @@ impl SimSession {
             tick_rate,
             started: true,
             seed,
+            ..Self::default()
+        };
+        if let Some(snap) = snap {
+            self.show(snap, true);
+        }
+    }
+
+    /// Carry on the match a save held, its sim already restored.
+    pub fn start_saved(&mut self, loaded: crate::save_load::Loaded) {
+        let crate::save_load::Loaded {
+            mut runtime,
+            tick_rate,
+            seed,
+            setup,
+            next_sequence,
+            ..
+        } = loaded;
+        runtime.capture_snapshot();
+        let snap = runtime.get_snapshot().cloned();
+        let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
+        let info = MatchInfo::new(seed, &setup, placed);
+        *self = Self {
+            runtime: Some(runtime),
+            info: Some(info),
+            tick_rate: tick_rate.max(1),
+            started: true,
+            seed,
+            loaded: true,
+            // After every order the save holds, so none of the player's new
+            // ones is taken for an older one.
+            next_sequence,
             ..Self::default()
         };
         if let Some(snap) = snap {
@@ -710,7 +746,7 @@ impl SimSession {
     /// between the last two, like any other: below 20 frames a second every
     /// frame is one of those, and jumping to the newest tick on each made
     /// everything move in jerks.
-    fn advance(&mut self, seconds: f32, most: u32) {
+    pub(crate) fn advance(&mut self, seconds: f32, most: u32) {
         let step = 1.0 / self.tick_rate as f32;
         // A long stall is not made up: the match runs at most five ticks
         // behind the clock.
@@ -947,18 +983,56 @@ impl Plugin for SessionPlugin {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn begin_match(
     mut session: NonSendMut<SimSession>,
+    mut pending: NonSendMut<crate::save_load::PendingLoad>,
     setup: Res<GameSetupData>,
     empires: Option<Res<EmpireData>>,
     mut roster: ResMut<MatchRoster>,
     mut selection: ResMut<crate::input::SelectionState>,
+    mut cities: ResMut<crate::cities::CityNames>,
+    mut groups: ResMut<crate::control_groups::ControlGroups>,
+    mut camera: ResMut<crate::camera::CameraHome>,
+    mut autosave: ResMut<crate::save_load::Autosave>,
 ) {
     // Resuming from pause, or a multiplayer match `crate::net` has set up.
     if session.started {
         return;
     }
     selection.active_player = PlayerId::PLAYER_1;
+    // Ids start over with every match: whatever was selected in the last
+    // one is nothing here.
+    selection.clear();
+    let no_empires = EmpireData::default();
+    let empires = empires.as_deref().unwrap_or(&no_empires);
+
+    // A saved match carried on (`crate::save_load`, which has set the setup
+    // to the save's): its sim is already restored.
+    if let Some(loaded) = pending.0.take() {
+        let (skirmish, seed, tick) = (loaded.setup.clone(), loaded.seed, loaded.tick);
+        let view = loaded.view.clone();
+        crate::render::set_player_colors(crate::render::match_colors(view.color));
+        session.start_saved(loaded);
+        *roster = MatchRoster::build(
+            setup.player_setup.as_ref(),
+            &computer_players(&skirmish),
+            empires,
+        );
+        // What no snapshot gives back: the cities' names, the control
+        // groups, the selection and where the player was looking.
+        cities.resume(seed, &roster, empires, &view.cities);
+        groups.resume(&view.groups);
+        selection.select(view.selected.clone());
+        camera.resume = view.camera;
+        // The save it came from is as new as that: the autosave counts
+        // from here.
+        autosave.begin(tick);
+        info!("Carrying on a saved match from tick {tick} (seed {seed})");
+        return;
+    }
+    autosave.begin(0);
+
     let skirmish = setup.skirmish_setup();
     crate::render::set_player_colors(crate::render::match_colors(setup.color));
     // Every match has a seed of its own, rolled during setup: the one the
@@ -967,12 +1041,7 @@ pub fn begin_match(
     session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
 
     let opponents = computer_players(&skirmish);
-    let no_empires = EmpireData::default();
-    *roster = MatchRoster::build(
-        setup.player_setup.as_ref(),
-        &opponents,
-        empires.as_deref().unwrap_or(&no_empires),
-    );
+    *roster = MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires);
     info!(
         "Skirmish ready at {} Hz (seed {}) against {} {} computer opponent(s)",
         DEFAULT_TICK_RATE,

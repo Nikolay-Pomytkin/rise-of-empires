@@ -19,7 +19,7 @@ use crate::systems::AiPlayers;
 /// - `step`
 /// - `get_snapshot`
 pub struct SimRuntime {
-    app: App,
+    pub(crate) app: App,
     latest_snapshot: Option<WorldSnapshot>,
 }
 
@@ -149,6 +149,9 @@ impl SimRuntime {
         runtime
             .app
             .insert_resource(crate::world::Requirements(setup.requirements));
+        runtime
+            .app
+            .insert_resource(crate::world::Setup(setup.clone()));
         (runtime, bases)
     }
 
@@ -186,7 +189,7 @@ impl SimRuntime {
     /// before the first tick: as wide as each player's empire and leader
     /// make them, so the modifiers are worked out first, as at the start of
     /// every tick.
-    fn compute_borders(&mut self) {
+    pub(crate) fn compute_borders(&mut self) {
         let world = self.app.world_mut();
         if let Err(err) = world.run_system_cached(crate::systems::modifiers_system) {
             bevy_log::error!("could not work out the starting modifiers: {err}");
@@ -368,6 +371,18 @@ impl SimRuntime {
     /// never change, so no snapshot carries them: read them once per match.
     pub fn rares(&self) -> &[shared::MapRare] {
         self.app.world().resource::<crate::world::MapRares>().all()
+    }
+
+    /// Whether `player` has ever seen tile (x, z), as the sim keeps it
+    /// (`systems::Exploration`). The client's fog is its own, built from
+    /// snapshots; it asks this only to start from when a saved match is
+    /// carried on.
+    pub fn has_seen(&self, player: PlayerId, x: i32, z: i32) -> bool {
+        self.app
+            .world()
+            .resource::<crate::systems::Exploration>()
+            .of(player)
+            .is_some_and(|seen| seen.has((x, z)))
     }
 
     /// Read the latest generated snapshot.

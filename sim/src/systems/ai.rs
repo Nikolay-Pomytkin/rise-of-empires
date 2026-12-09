@@ -288,6 +288,18 @@ struct Mind {
     rest_until: u64,
 }
 
+/// Where one computer opponent's mind is, as a saved match keeps it: the
+/// sequence number of its next command, the tick of its next decision, its
+/// generator's state and the end of its current pause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedOpponent {
+    pub player: u8,
+    pub next_sequence: u64,
+    pub next_think: u64,
+    pub dice: u64,
+    pub rest_until: u64,
+}
+
 /// The computer-controlled players in this match.
 #[derive(Resource, Default)]
 pub struct AiPlayers {
@@ -347,6 +359,39 @@ impl AiPlayers {
         self.controllers
             .iter()
             .map(|(id, controller)| (PlayerId(*id), controller.difficulty))
+    }
+
+    /// Where each opponent's mind is, for a saved match: all a controller
+    /// keeps that the seed, the player and the difficulty don't give again.
+    pub(crate) fn saved(&self) -> Vec<SavedOpponent> {
+        self.controllers
+            .iter()
+            .map(|(&player, c)| SavedOpponent {
+                player,
+                next_sequence: c.next_sequence,
+                next_think: c.next_think,
+                dice: c.mind.dice.0,
+                rest_until: c.mind.rest_until,
+            })
+            .collect()
+    }
+
+    /// Put each opponent's mind back where [`Self::saved`] found it. False
+    /// if the opponents saved are not the ones playing here.
+    pub(crate) fn restore(&mut self, saved: &[SavedOpponent]) -> bool {
+        if saved.len() != self.controllers.len() {
+            return false;
+        }
+        for opponent in saved {
+            let Some(controller) = self.controllers.get_mut(&opponent.player) else {
+                return false;
+            };
+            controller.next_sequence = opponent.next_sequence;
+            controller.next_think = opponent.next_think;
+            controller.mind.dice = Dice(opponent.dice);
+            controller.mind.rest_until = opponent.rest_until;
+        }
+        true
     }
 
     /// Everything about each opponent that decides its future, for the

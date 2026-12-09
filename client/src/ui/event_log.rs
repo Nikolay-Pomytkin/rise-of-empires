@@ -35,6 +35,8 @@ pub enum Happening {
     Gain,
     Research,
     Loss,
+    /// Something the game did by itself, said in passing (an autosave).
+    Note,
 }
 
 impl Happening {
@@ -45,6 +47,7 @@ impl Happening {
             Happening::Gain => palette::BONUS,
             Happening::Research => Color32::from_rgb(160, 196, 236),
             Happening::Loss => palette::DANGER,
+            Happening::Note => palette::PARCHMENT_DIM,
         }
     }
 }
@@ -243,6 +246,30 @@ pub struct EventLog {
     /// Seconds the match has run while the log watched it: a local match
     /// paused doesn't count, so its lines wait with it.
     clock: f64,
+}
+
+impl EventLog {
+    /// Add a line that no snapshot tells of: something the game did by
+    /// itself, or (`bad`) could not do.
+    pub fn note(&mut self, text: impl Into<String>, bad: bool) {
+        let kind = if bad {
+            Happening::Loss
+        } else {
+            Happening::Note
+        };
+        let at = self.clock;
+        self.lines.push_back((text.into(), kind, at));
+        while self.lines.len() > LINES {
+            self.lines.pop_front();
+        }
+    }
+
+    /// The newest line and whether it is bad news.
+    #[cfg(test)]
+    pub fn newest(&self) -> Option<(&str, bool)> {
+        let (text, kind, _) = self.lines.back()?;
+        Some((text, *kind == Happening::Loss))
+    }
 }
 
 /// Clear the log out of a match.
