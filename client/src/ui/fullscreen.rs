@@ -1,9 +1,13 @@
 //! Full screen in the browser. The page asks for it on the player's first
 //! click or key press (`client/index.html`: a browser allows it only in
 //! answer to one), and this draws a faint button in the top right corner
-//! that leaves it, whatever screen is up. During a match the limits panel
-//! is in that corner: it keeps its end clear ([`corner_room`]) and the
-//! button is drawn over it. The desktop game has no such button.
+//! that leaves it, whatever screen is up. Esc is the game's key, so the
+//! page keeps it from leaving full screen where the browser lets it (a
+//! keyboard lock, in `client/index.html`): there this button is the way
+//! out, with Esc held down or pressed twice, which its tooltip says
+//! ([`esc_kept`]). During a match the limits panel is in that corner: it
+//! keeps its end clear ([`corner_room`]) and the button is drawn over it.
+//! The desktop game has no such button.
 
 use bevy_egui::{egui, EguiContexts};
 
@@ -21,6 +25,23 @@ fn is_fullscreen() -> bool {
         web_sys::window()
             .and_then(|window| window.document())
             .is_some_and(|document| document.fullscreen_element().is_some())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+/// Whether the page is keeping Esc for the game, so that one press no
+/// longer leaves full screen: `client/index.html` marks itself while its
+/// keyboard lock holds.
+fn esc_kept() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.document_element())
+            .is_some_and(|page| page.has_attribute("data-esc-kept"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -77,7 +98,12 @@ pub fn ui_leave_fullscreen(mut contexts: EguiContexts) {
                 painter.line_segment([corner, c + egui::vec2(sx * far, sy * near)], stroke);
                 painter.line_segment([corner, c + egui::vec2(sx * near, sy * far)], stroke);
             }
-            if response.on_hover_text("Leave full screen").clicked() {
+            let about = if esc_kept() {
+                "Leave full screen\nEsc pressed twice, or held down, leaves it too"
+            } else {
+                "Leave full screen"
+            };
+            if response.on_hover_text(about).clicked() {
                 leave_fullscreen();
             }
         });
