@@ -2578,17 +2578,23 @@ impl<'a> Turn<'a> {
         let Some((cost, _)) = tree.research_price(id, self.modifiers().research_discount()) else {
             return false;
         };
-        let Some(building) = self
+        // Research goes to whichever of them has the shortest queue (the
+        // sim's `research`), so all of them count: one piece of research at
+        // a time among them, and room in any will do.
+        let places: Vec<&BuildingView> = self
             .own_buildings()
-            .find(|b| b.building_type == place && !b.under_construction && !b.assimilating)
-        else {
+            .filter(|b| b.building_type == place && !b.under_construction && !b.assimilating)
+            .collect();
+        let Some(building) = places.first() else {
             return false;
         };
-        let busy = building
-            .queue
-            .iter()
-            .any(|(kind, _)| matches!(kind, QueueKind::Research(_)));
-        if busy || building.queue_full || !self.budget.subtract(&cost) {
+        let busy = places.iter().any(|b| {
+            b.queue
+                .iter()
+                .any(|(kind, _)| matches!(kind, QueueKind::Research(_)))
+        });
+        let full = places.iter().all(|b| b.queue_full);
+        if busy || full || !self.budget.subtract(&cost) {
             return false;
         }
         self.commands.push(GameCommand::ResearchTech {

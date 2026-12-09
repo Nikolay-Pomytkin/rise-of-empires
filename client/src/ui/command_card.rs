@@ -875,7 +875,7 @@ pub fn ui_command_card(
                         ui.vertical(|ui| {
                             ui.set_width(upgrades_width);
                             heading(ui, "Upgrades", upgrades_width);
-                            let queue_full = queue_length(&snapshot, *building) >= QUEUE_SIZE;
+                            let queue_full = research_full(&snapshot, me, *here);
                             let rows = research_rows(
                                 &session,
                                 &snapshot,
@@ -921,7 +921,7 @@ pub fn ui_command_card(
                     "Upgrades"
                 };
                 heading(ui, title, width);
-                let queue_full = queue_length(&snapshot, *building) >= QUEUE_SIZE;
+                let queue_full = research_full(&snapshot, me, *building_type);
                 let rows = research_rows(
                     &session,
                     &snapshot,
@@ -1913,9 +1913,10 @@ fn roman(n: usize) -> String {
 
 /// Everything researched at `building_type`, as a table: the ages (at a
 /// library), then each line, then any techs outside a line. Every level is
-/// there: done, under way, ready, short of resources, or locked (with what
-/// it needs), at the player's discounted price. Nothing more can start while
-/// the building's queue is full.
+/// there: done, under way, queued behind something else, ready, short of
+/// resources, or locked (with what it needs), at the player's discounted
+/// price. Nothing more can be ordered while every queue it could go to is
+/// full (`queue_full`).
 fn research_rows(
     session: &SimSession,
     snapshot: &WorldSnapshot,
@@ -1929,9 +1930,9 @@ fn research_rows(
     };
     let tree = info.tech_tree();
     let tick_rate = session.tick_rate;
-    // Research queued anywhere, and how far along it is if it is first in
-    // its building's queue.
-    let mut queued: HashMap<String, f32> = HashMap::new();
+    // Research queued anywhere, and how far along it is if it is under way:
+    // first in its building's queue. The rest waits its turn.
+    let mut queued: HashMap<String, Option<f32>> = HashMap::new();
     for queue in snapshot
         .entities
         .iter()
@@ -1940,11 +1941,8 @@ fn research_rows(
     {
         for (i, item) in queue.items.iter().enumerate() {
             if let QueueKind::Research(id) = &item.kind {
-                let done = if i == 0 {
-                    1.0 - item.ticks_remaining as f32 / item.total_ticks.max(1) as f32
-                } else {
-                    0.0
-                };
+                let done = (i == 0)
+                    .then(|| 1.0 - item.ticks_remaining as f32 / item.total_ticks.max(1) as f32);
                 queued.insert(id.clone(), done);
             }
         }
@@ -1971,14 +1969,21 @@ fn research_rows(
                 ..Default::default()
             }
         } else if let Some(&progress) = queued.get(id) {
+            let (subtitle, tooltip) = match progress {
+                Some(_) => ("In progress", about.to_owned()),
+                None => (
+                    "Queued",
+                    format!("{about}\nQueued: it starts when what is ahead of it is done."),
+                ),
+            };
             Tile {
                 title: title.to_owned(),
-                subtitle: "In progress".to_owned(),
-                tooltip: about.to_owned(),
+                subtitle: subtitle.to_owned(),
+                tooltip,
                 price: cost,
                 time,
                 selected: true,
-                progress: Some(progress),
+                progress,
                 ..Default::default()
             }
         } else {
@@ -2114,14 +2119,18 @@ const TRAIN_SHARE: f32 = 0.5;
 /// Between the units and their upgrades.
 const SIDE_GAP: f32 = 8.0;
 
-/// How many orders wait in a building's queue.
-fn queue_length(snapshot: &WorldSnapshot, building: EntityId) -> usize {
-    snapshot
+/// Whether `player` has no room for more research at their buildings of
+/// this kind: research goes to whichever of them, finished and settled,
+/// has the shortest queue (the sim's `research`), so only when every one
+/// is full.
+fn research_full(snapshot: &WorldSnapshot, player: PlayerId, kind: BuildingType) -> bool {
+    !snapshot
         .entities
         .iter()
-        .find(|e| e.id == building)
-        .and_then(|e| e.production_queue.as_ref())
-        .map_or(0, |queue| queue.items.len())
+        .filter(|e| e.owner == Some(player) && e.entity_type == EntityType::Building(kind))
+        .filter(|e| e.construction.is_none() && e.assimilating.is_none())
+        .filter_map(|e| e.production_queue.as_ref())
+        .any(|queue| queue.items.len() < QUEUE_SIZE)
 }
 
 /// Width of the research table's row labels.
@@ -2960,6 +2969,63 @@ mod tests {
             .for_type(BuildingType::GreatPyramid)
             .unwrap();
         assert_eq!(crew_time(pyramid, 20), "4 minutes with 10 builders");
+    }
+
+    #[test]
+    fn research_has_room_while_any_of_the_players_buildings_of_the_kind_does() {
+        use super::{research_full, QUEUE_SIZE};
+        use shared::{
+            EntityId, EntitySnapshot, EntityType, PlayerId, ProductionQueueState, QueueItem,
+            QueueKind, WorldSnapshot,
+        };
+        const ME: PlayerId = PlayerId::PLAYER_1;
+        // A finished library of player 1's with so much queued.
+        let library = |id: u64, queued: usize| -> EntitySnapshot {
+            let mut entity = shared::MapNode {
+                id: EntityId(id),
+                resource: shared::ResourceType::Wood,
+                position: [0.0; 3],
+            }
+            .entity();
+            entity.entity_type = EntityType::Building(BuildingType::Library);
+            entity.owner = Some(ME);
+            entity.production_queue = Some(ProductionQueueState {
+                rally: None,
+                items: (0..queued)
+                    .map(|i| QueueItem {
+                        kind: QueueKind::Research(format!("tech_{id}_{i}")),
+                        ticks_remaining: 100,
+                        total_ticks: 100,
+                    })
+                    .collect(),
+            });
+            entity
+        };
+        let full = |entities: Vec<EntitySnapshot>| {
+            let mut snapshot = WorldSnapshot::new(1);
+            snapshot.entities = entities;
+            research_full(&snapshot, ME, BuildingType::Library)
+        };
+        assert!(full(vec![library(1, QUEUE_SIZE)]));
+        assert!(!full(vec![library(1, QUEUE_SIZE - 1)]));
+        // A second library with room takes what the first can't.
+        assert!(!full(vec![library(1, QUEUE_SIZE), library(2, 0)]));
+        assert!(full(vec![library(1, QUEUE_SIZE), library(2, QUEUE_SIZE)]));
+
+        // Not one still going up, one just captured, a rival's, or a
+        // building of another kind.
+        let mut foundation = library(2, 0);
+        foundation.construction = Some(0.5);
+        assert!(full(vec![library(1, QUEUE_SIZE), foundation]));
+        let mut captured = library(2, 0);
+        captured.assimilating = Some(100);
+        assert!(full(vec![library(1, QUEUE_SIZE), captured]));
+        let mut rivals = library(2, 0);
+        rivals.owner = Some(PlayerId(2));
+        assert!(full(vec![library(1, QUEUE_SIZE), rivals]));
+        let mut temple = library(2, 0);
+        temple.entity_type = EntityType::Building(BuildingType::Temple);
+        assert!(full(vec![library(1, QUEUE_SIZE), temple]));
     }
 
     #[test]

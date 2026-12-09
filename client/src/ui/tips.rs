@@ -40,7 +40,8 @@ pub const TIPS: &[Tip] = &[
         title: "Ages",
         text: "Research at a library, then advance to the next age for a higher population \
                cap, more storage and new research. Each advance needs some of the last age's \
-               library research done first.",
+               library research done first. A second library researches a second thing at \
+               the same time.",
     },
     Tip {
         title: "Storage",

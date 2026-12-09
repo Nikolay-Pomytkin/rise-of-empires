@@ -148,10 +148,12 @@ impl bevy_app::Plugin for SimPlugin {
                         systems::market_system,
                     )
                         .chain(),
-                    // Training and research, then every unit at its
-                    // owner's tier and every town center at its owner's
-                    // religion.
+                    // Research waiting in one building goes to an idle
+                    // one of its kind; then training and research, then
+                    // every unit at its owner's tier and every town center
+                    // at its owner's religion.
                     (
+                        systems::research_sharing_system,
                         systems::production_system,
                         systems::promotion_system,
                         systems::town_hit_points_system,

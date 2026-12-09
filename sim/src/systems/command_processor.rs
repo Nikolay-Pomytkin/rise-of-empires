@@ -1633,9 +1633,13 @@ fn reach_age(
     state.add_resources(&refund);
 }
 
-/// Queue a technology, or the next age, at the finished building it is
-/// researched at (ages and the library lines at a library, a granary's
-/// upgrades at a granary), at the player's discounted price.
+/// Queue a technology, or the next age, at the player's discounted price.
+/// `building_id` names a finished building of the kind it is researched at
+/// (ages and the library lines at a library, a granary's upgrades at a
+/// granary), but research is the player's, not that building's: it goes to
+/// whichever of their buildings of the kind has the shortest queue (the one
+/// named on a tie, then the lowest id), so two libraries research two
+/// things at once. `research_sharing_system` hands on what still waits.
 fn research(
     sim_world: &mut SimWorld,
     game_data: &GameData,
@@ -1676,23 +1680,44 @@ fn research(
     };
     let item = ProductionItem::research(id, cost, ticks);
 
+    // The player's finished, settled buildings that research it, each with
+    // how much waits there and whether it has room for more.
+    let mut named = false;
+    let mut seat: Option<(usize, bool, EntityId)> = None;
     for (entity, owner, building, _, queue, site, researcher, _, (_, assimilating)) in
-        buildings.iter_mut()
+        buildings.iter()
     {
-        if entity.id != building_id || assimilating {
+        let Some(queue) = queue else {
             continue;
-        }
-        let Some(mut queue) = queue else {
-            return;
         };
         if owner.player_id != player
             || site.is_some()
             || researcher.is_none()
             || building.building_type != place
-            || !queue.can_queue()
+            || assimilating
         {
-            return;
+            continue;
         }
+        let here = entity.id == building_id;
+        named |= here;
+        if queue.can_queue() {
+            let key = (queue.items.len(), !here, entity.id);
+            if seat.is_none_or(|best| key < best) {
+                seat = Some(key);
+            }
+        }
+    }
+    // The order must name one of them, and one of them must have room.
+    let (true, Some((.., seat))) = (named, seat) else {
+        return;
+    };
+    for (entity, _, _, _, queue, ..) in buildings.iter_mut() {
+        if entity.id != seat {
+            continue;
+        }
+        let Some(mut queue) = queue else {
+            return;
+        };
         let paid = sim_world
             .get_player_mut(player)
             .is_some_and(|state| state.spend(&item.cost));
