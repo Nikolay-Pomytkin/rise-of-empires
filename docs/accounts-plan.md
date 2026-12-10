@@ -170,7 +170,19 @@ The privacy policy is written from what the server keeps:
 
 It needs from the owner: who is named as responsible, a contact address, a minimum age, and a read by someone who knows the law where they live. Claude's draft is a draft, not legal advice.
 
-A one-time notice in the game, the first time it starts after this release, says that match history now exists, where the switch is and where the policy is.
+### The one-time notice
+
+Shown once on the main menu, the first time the game starts after this release and on a new copy's first run (there, before the offer of the tutorial). It is a notice, not a request for consent: the player reads it and presses OK, and nothing waits on it. Whether more than a notice is needed is a question for the policy's review. Draft wording:
+
+> **Match history**
+>
+> This game keeps a history of the matches you play. Open History on the main menu to see yours.
+>
+> It is kept on the game's server under a random key stored on this device. Multiplayer matches are recorded by the server, with the name you played under. Single-player matches are sent by the game, and Settings → Match history switches that off.
+>
+> You don't need to sign in. Signing in by email only lets your history follow you to another computer. You can delete your account and its history at any time from Account.
+>
+> [Privacy policy] [Settings] [OK]
 
 ## The server's side
 
