@@ -235,8 +235,8 @@ pub fn on_border(map: &GameMap, territory: &Territory, player: PlayerId, x: i32,
         (-1..=1).any(|dx| {
             let (nx, nz) = (x + dx, z + dz);
             (dx, dz) != (0, 0)
-                && nx.abs() <= half
-                && nz.abs() <= half
+                && nx.unsigned_abs() <= half.unsigned_abs()
+                && nz.unsigned_abs() <= half.unsigned_abs()
                 && map.terrain(nx, nz) == Terrain::Land
                 && territory.owner(nx, nz) != Some(player)
         })
@@ -268,6 +268,12 @@ pub fn snap_to_border(
         return None;
     }
     let (cx, cz) = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
+    // Nowhere near the map: no border to find, and nothing added to a
+    // coordinate a client may have set to anything at all.
+    let limit = map.half().unsigned_abs() + SNAP_REACH.unsigned_abs();
+    if cx.unsigned_abs() > limit || cz.unsigned_abs() > limit {
+        return None;
+    }
     let mut best: Option<(i32, (i32, i32))> = None;
     for dz in -SNAP_REACH..=SNAP_REACH {
         for dx in -SNAP_REACH..=SNAP_REACH {
@@ -314,7 +320,7 @@ pub fn wall_plan(
     let half = map.half();
     let cost = |tile: (i32, i32)| {
         let (x, z) = tile;
-        if x.abs() > half || z.abs() > half {
+        if x.unsigned_abs() > half.unsigned_abs() || z.unsigned_abs() > half.unsigned_abs() {
             return None;
         }
         if border(tile) {
@@ -663,6 +669,37 @@ mod tests {
         assert!(!on_border(&map, &territory, me, 0, 0));
         // Someone else's border is not.
         assert!(!on_border(&map, &territory, PlayerId(2), 12, 0));
+    }
+
+    /// Ends a client set to anything at all: off the map, and so nowhere.
+    #[test]
+    fn an_end_far_off_the_map_finds_no_border() {
+        let (map, territory) = world();
+        let me = PlayerId(1);
+        for far in [i32::MIN, i32::MIN + 1, i32::MAX - 1, i32::MAX] {
+            assert_eq!(map.terrain(far, 0), Terrain::Water, "{far}");
+            assert_eq!(map.terrain(0, far), Terrain::Water, "{far}");
+            assert_eq!(map.land_regions().at(far as f32, 0.0), None, "{far}");
+            assert!(!on_border(&map, &territory, me, far, 0), "{far}");
+            assert!(!on_border(&map, &territory, me, 0, far), "{far}");
+            assert_eq!(snap_to_border(&map, &territory, me, far as f32, 0.0), None);
+            assert_eq!(snap_to_border(&map, &territory, me, 0.0, far as f32), None);
+            assert!(wall_plan(
+                &map,
+                &territory,
+                me,
+                (far, 0),
+                (12, 0),
+                &TileGround::default(),
+                |_, _| false,
+            )
+            .is_none());
+        }
+        // Just off the map's edge is still looked at.
+        assert_eq!(
+            snap_to_border(&map, &territory, me, 14.0, 0.0),
+            Some((12, 0))
+        );
     }
 
     #[test]

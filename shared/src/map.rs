@@ -340,7 +340,9 @@ impl GameMap {
 
     /// Terrain of the tile at integer grid coordinates. Off the map is water.
     pub fn terrain(&self, x: i32, z: i32) -> Terrain {
-        if x.abs() > self.half || z.abs() > self.half {
+        // `unsigned_abs`, as `i32::MIN.abs()` is still negative and would pass.
+        let half = self.half.unsigned_abs();
+        if x.unsigned_abs() > half || z.unsigned_abs() > half {
             return Terrain::Water;
         }
         let col = (x + self.half) as usize;
@@ -529,7 +531,8 @@ impl LandRegions {
             return None;
         }
         let (tx, tz) = ((x + 0.5).floor() as i32, (z + 0.5).floor() as i32);
-        if tx.abs() > self.half || tz.abs() > self.half {
+        let half = self.half.unsigned_abs();
+        if tx.unsigned_abs() > half || tz.unsigned_abs() > half {
             return None;
         }
         let i = (tz + self.half) as usize * self.side + (tx + self.half) as usize;

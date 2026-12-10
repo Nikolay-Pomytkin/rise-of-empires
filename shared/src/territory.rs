@@ -154,7 +154,9 @@ impl Territory {
 
     /// Who owns tile (x, z), if anyone.
     pub fn owner(&self, x: i32, z: i32) -> Option<PlayerId> {
-        if x.abs() > self.half || z.abs() > self.half || self.owners.is_empty() {
+        // `unsigned_abs`, as `i32::MIN.abs()` is still negative and would pass.
+        let half = self.half.unsigned_abs();
+        if x.unsigned_abs() > half || z.unsigned_abs() > half || self.owners.is_empty() {
             return None;
         }
         let i = (z + self.half) as usize * self.side + (x + self.half) as usize;
@@ -412,5 +414,17 @@ mod tests {
         let territory = Territory::compute(10, &[]);
         assert_eq!(territory.owner(0, 0), None);
         assert_eq!(Territory::default().owner(0, 0), None);
+    }
+
+    /// A client may put any number in an order: `i32::MIN` has no positive
+    /// counterpart, and must be off the map like the rest.
+    #[test]
+    fn no_tile_number_is_too_far_to_ask_about() {
+        let territory = Territory::compute(40, &[claim(1, P1, 0.0, 0.0)]);
+        for far in [i32::MIN, i32::MIN + 1, -41, 41, i32::MAX] {
+            assert_eq!(territory.owner(far, 0), None, "{far}");
+            assert_eq!(territory.owner(0, far), None, "{far}");
+            assert_eq!(territory.owner(far, far), None, "{far}");
+        }
     }
 }
