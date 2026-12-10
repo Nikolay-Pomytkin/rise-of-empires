@@ -831,7 +831,7 @@ pub fn ui_match_end(
     session: NonSend<SimSession>,
     roster: Res<crate::session::MatchRoster>,
     record: Res<crate::history::MatchRecord>,
-    mut history: ResMut<super::HistoryScreen>,
+    mut history: ResMut<super::ProfileScreen>,
     settings: Res<crate::settings::Settings>,
 ) {
     let Some(ending) = news.ending else {

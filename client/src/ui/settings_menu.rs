@@ -146,8 +146,8 @@ pub fn ui_settings_menu(
                         });
                         note(
                             ui,
-                            "Keep your single-player matches in your History, with \
-                             multiplayer ones. Only you see it.",
+                            "Keep your single-player matches in the match history on your \
+                             profile, with multiplayer ones. Only you see it.",
                         );
 
                         // What only the downloaded game has: a window of its own,

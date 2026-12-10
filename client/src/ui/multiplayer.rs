@@ -136,7 +136,9 @@ pub fn ui_multiplayer(
                                     && account.suggest_sign_in()
                                 {
                                     ui.add_space(10.0);
-                                    invite_to_sign_in(ui, &mut account, &mut panel);
+                                    if invite_to_sign_in(ui, !panel.is_open()) {
+                                        panel.open_to_sign_in(&mut account);
+                                    }
                                 }
                             }
                         }

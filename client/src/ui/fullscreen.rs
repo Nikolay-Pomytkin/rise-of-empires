@@ -5,8 +5,9 @@
 //! page keeps it from leaving full screen where the browser lets it (a
 //! keyboard lock, in `client/index.html`): there this button is the way
 //! out, with Esc held down or pressed twice, which its tooltip says
-//! ([`esc_kept`]); the account panel also leaves by one press of Esc while
-//! it waits for an emailed code, which the player must leave to read.
+//! ([`esc_kept`]); a sign-in (on the Profile page or in the account panel)
+//! also leaves by one press of Esc while it waits for an emailed code, which
+//! the player must leave to read.
 //! During a match the limits panel is in that corner: it
 //! keeps its end clear ([`corner_room`]) and the button is drawn over it.
 //! The desktop game has no such button.
@@ -52,8 +53,8 @@ fn esc_kept() -> bool {
 }
 
 /// Leave full screen, if the page is shown so: the button here, and Esc
-/// where the game has no use of its own for it (the account panel, while
-/// it waits for an emailed code).
+/// where the game has no use of its own for it (a sign-in, while it waits
+/// for an emailed code).
 pub(super) fn leave_fullscreen() {
     #[cfg(target_arch = "wasm32")]
     if let Some(document) = web_sys::window().and_then(|window| window.document()) {

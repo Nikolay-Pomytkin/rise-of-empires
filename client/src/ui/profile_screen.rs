@@ -1,8 +1,15 @@
-//! The History screen (`GameState::History`): the matches the player's
-//! account holds, as the game's server keeps them (`docs/accounts-plan.md`).
-//! At the top the summary, multiplayer and single-player apart; under it
-//! the list, newest first, every match or one kind, a page at a time; and a
-//! match opened from it: its results table and graphs (`graphs.rs`).
+//! The Profile page (`GameState::Profile`): the player's account and the
+//! matches it holds, as the game's server keeps them
+//! (`docs/accounts-plan.md`). It opens from the account's button in the
+//! corner of the main menu ([`account_chip`]), and from a match's Results.
+//!
+//! The account is on the left (`account_panel::in_place`: who the player
+//! is, signing in, and what can be done with the account) and the match
+//! history on the right: the summary, multiplayer and single-player apart,
+//! and under it the list, newest first, every match or one kind, a page at
+//! a time. A window too narrow for both ([`side_by_side`]) shows one at a
+//! time, by a tab. A match opened from the list takes the whole page: its
+//! results table and graphs (`graphs.rs`).
 //!
 //! Everything on it comes from the server through the account's key, and
 //! nothing else in the game waits on it.
@@ -16,13 +23,29 @@ use protocol::history::{
 };
 use protocol::replay::{Replay, ReplayError};
 
-use super::account_panel::{account_label, invite_to_sign_in, AccountPanel, SIGN_IN_WHY};
+use super::account_panel::{self, account_label, invite_to_sign_in, AccountPanel};
 use super::graphs::{self, Line};
 use super::theme::{self, palette};
 use crate::account::{Account, Standing};
 use crate::game_state::GameState;
 use crate::http::{Method, Pending, UNREACHABLE};
 
+/// The most the page is wide.
+const WIDEST: f32 = 1180.0;
+/// The plaque's margin at each side.
+const MARGIN: f32 = 24.0;
+/// How wide the account is, beside the history.
+const ACCOUNT_COLUMN: f32 = 280.0;
+/// Between the two, with a rule down its middle.
+const COLUMN_GAP: f32 = 28.0;
+/// The narrowest the history may be beside the account: with less room the
+/// page shows one of the two at a time.
+const NARROWEST_HISTORY: f32 = 560.0;
+/// The widest the account is drawn with the page to itself: as wide as it
+/// is as a panel.
+const ACCOUNT_ALONE: f32 = 470.0;
+/// Room kept under the page's parts for its row of buttons.
+const FOOTER: f32 = 50.0;
 /// Seconds between asking again for a match the server may not have yet:
 /// the one just played, whose report may still be on its way.
 const RETRY_SECONDS: f32 = 2.0;
@@ -142,9 +165,23 @@ fn read_replay(bytes: &[u8]) -> Result<Replay, String> {
     }
 }
 
-/// The History screen.
+/// Which of the page's two parts shows, in a window too narrow for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Tab {
+    #[default]
+    Matches,
+    Account,
+}
+
+/// Whether a page `inner` wide inside its margins shows the account beside
+/// the match history.
+fn side_by_side(inner: f32) -> bool {
+    inner >= ACCOUNT_COLUMN + COLUMN_GAP + NARROWEST_HISTORY
+}
+
+/// The Profile page.
 #[derive(Resource, Default)]
-pub struct HistoryScreen {
+pub struct ProfileScreen {
     /// One kind of match, or every match.
     filter: Option<Kind>,
     /// How many of the newest entries the page shown skips.
@@ -158,9 +195,10 @@ pub struct HistoryScreen {
     after_match: Option<MatchId>,
     /// The ages' names, by their place from 1.
     ages: Vec<String>,
+    tab: Tab,
 }
 
-impl HistoryScreen {
+impl ProfileScreen {
     /// Leave the match for this one's entry (the end-of-match screen).
     pub fn open_after_match(&mut self, id: MatchId) {
         self.after_match = Some(id);
@@ -179,18 +217,23 @@ impl HistoryScreen {
 
 /// Whether the main menu shows: not for the moment a match left for its
 /// Results passes through it.
-pub fn not_heading_to_history(screen: Res<HistoryScreen>) -> bool {
+pub fn not_heading_to_profile(screen: Res<ProfileScreen>) -> bool {
     screen.after_match.is_none()
 }
 
-/// The main menu, entered from a match's Results: on to the History.
-pub fn go_on_to_history(screen: Res<HistoryScreen>, mut next_state: ResMut<NextState<GameState>>) {
+/// The main menu, entered from a match's Results: on to the match, on the
+/// Profile page.
+pub fn go_on_to_profile(screen: Res<ProfileScreen>, mut next_state: ResMut<NextState<GameState>>) {
     if screen.after_match.is_some() {
-        next_state.set(GameState::History);
+        next_state.set(GameState::Profile);
     }
 }
 
-pub fn open_history_screen(mut screen: ResMut<HistoryScreen>, account: Res<Account>) {
+pub fn open_profile_screen(
+    mut screen: ResMut<ProfileScreen>,
+    mut account: ResMut<Account>,
+    mut panel: ResMut<AccountPanel>,
+) {
     let after_match = screen.after_match.take();
     let mut ages: Vec<(u32, String)> = sim::GameData::embedded()
         .tech_tree
@@ -199,27 +242,29 @@ pub fn open_history_screen(mut screen: ResMut<HistoryScreen>, account: Res<Accou
         .map(|age| (age.order, age.name))
         .collect();
     ages.sort();
-    *screen = HistoryScreen {
+    *screen = ProfileScreen {
         ages: ages.into_iter().map(|(_, name)| name).collect(),
         opened: after_match.map(|id| Opened::new(id, RETRIES)),
-        ..HistoryScreen::default()
+        ..ProfileScreen::default()
     };
+    // The account at rest, asked about afresh.
+    panel.show_in_place(&mut account);
     screen.ask_list(&account);
 }
 
-/// Let what the screen asked go: nothing waits on it once it is shut.
-pub fn close_history_screen(mut screen: ResMut<HistoryScreen>) {
+/// Let what the page asked go: nothing waits on it once it is shut.
+pub fn close_profile_screen(mut screen: ResMut<ProfileScreen>) {
     let after_match = screen.after_match.take();
-    *screen = HistoryScreen {
+    *screen = ProfileScreen {
         after_match,
-        ..HistoryScreen::default()
+        ..ProfileScreen::default()
     };
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn ui_history_screen(
+pub fn ui_profile_screen(
     mut contexts: EguiContexts,
-    mut screen: ResMut<HistoryScreen>,
+    mut screen: ResMut<ProfileScreen>,
     mut account: ResMut<Account>,
     mut panel: ResMut<AccountPanel>,
     mut next_state: ResMut<NextState<GameState>>,
@@ -229,10 +274,11 @@ pub fn ui_history_screen(
     mut replays: ResMut<crate::replay::PendingReplay>,
 ) {
     let screen = &mut *screen;
+    account_panel::tend(&mut panel, &mut account);
     screen.list.hear();
-    // Signed in or out from the Account panel: another history.
+    // Signed in or out, or the account deleted: another history.
     let now_for = (*account.key(), account.email().map(str::to_owned));
-    if screen.asked_for.as_ref() != Some(&now_for) && !panel.is_open() {
+    if screen.asked_for.as_ref() != Some(&now_for) {
         screen.offset = 0;
         screen.opened = None;
         screen.ask_list(&account);
@@ -276,10 +322,12 @@ pub fn ui_history_screen(
             }
         }
     }
-    if keyboard.just_pressed(KeyCode::Escape) && !panel.is_open() {
+    // Esc: out of the match opened, else a step back with the account
+    // (which keeps Esc while a code is on its way), else the main menu.
+    if keyboard.just_pressed(KeyCode::Escape) {
         if screen.opened.is_some() {
             screen.opened = None;
-        } else {
+        } else if !account_panel::esc_in_place(&mut panel) {
             next_state.set(GameState::MainMenu);
         }
     }
@@ -288,40 +336,35 @@ pub fn ui_history_screen(
         return;
     };
     theme::paint_atlas_backdrop(ctx);
-    account_chip(ctx, &mut account, &mut panel);
     let ages = screen.ages.clone();
     let names = Names {
         empires: empires.as_deref(),
         ages: &ages,
     };
     let screen_rect = ctx.screen_rect();
-    let width = (screen_rect.width() - 60.0).clamp(320.0, 1000.0);
+    let width = (screen_rect.width() - 60.0).clamp(320.0, WIDEST);
     let height = (screen_rect.height() - 60.0).max(300.0);
+    let inner = width - 2.0 * MARGIN;
     let mut back = Back::Stay;
     {
-        let shown: &HistoryScreen = screen;
-        egui::Area::new(egui::Id::new("history_screen"))
+        let shown: &ProfileScreen = screen;
+        egui::Area::new(egui::Id::new("profile_screen"))
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 let plaque = theme::plaque_frame()
-                    .inner_margin(egui::Margin::symmetric(24, 18))
+                    .inner_margin(egui::Margin::symmetric(MARGIN as i8, 18))
                     .show(ui, |ui| {
-                        ui.set_width(width - 48.0);
+                        ui.set_width(inner);
                         ui.set_max_height(height - 36.0);
                         ui.spacing_mut().item_spacing.y = 8.0;
                         ui.vertical_centered(|ui| {
-                            theme::paint_heading(ui, "History", &subtitle(&account));
+                            theme::paint_heading(ui, "Profile", &who(&account));
                         });
-                        // A guest's list is kept on this copy alone: they
-                        // are asked to sign in, over it.
-                        if shown.opened.is_none() && account.suggest_sign_in() {
-                            invite_to_sign_in(ui, &mut account, &mut panel);
-                        }
                         ui.add_space(4.0);
                         back = if shown.opened.is_some() {
                             entry_view(ui, shown, &names)
                         } else {
-                            list_view(ui, shown, &account, &names)
+                            parts(ui, shown, &mut panel, &mut account, &names)
                         };
                     });
                 theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
@@ -347,11 +390,20 @@ pub fn ui_history_screen(
             screen.offset = 0;
             screen.ask_list(&account);
         }
-        Back::Retry => screen.ask_list(&account),
+        Back::Retry => {
+            // The server may be back: ask about the account as well.
+            account.refresh();
+            screen.ask_list(&account);
+        }
+        Back::Tab(tab) => screen.tab = tab,
+        Back::SignIn => {
+            screen.tab = Tab::Account;
+            panel.sign_in();
+        }
     }
 }
 
-/// What the player did on the screen.
+/// What the player did on the page.
 enum Back {
     Stay,
     ToList,
@@ -362,7 +414,15 @@ enum Back {
     Retry,
     /// Fetch the opened match's replay, to watch it.
     Watch,
+    /// The other of the page's two parts, in a narrow window.
+    Tab(Tab),
+    /// On to the account, where the address to sign in with is typed.
+    SignIn,
 }
+
+/// Where the list is in its pages: how many entries it skips, how many it
+/// shows, and whether there are older ones.
+type Paging = Option<(usize, usize, bool)>;
 
 /// What names empires, leaders and ages.
 struct Names<'a> {
@@ -409,17 +469,31 @@ impl Names<'_> {
     }
 }
 
-fn subtitle(account: &Account) -> String {
-    match account.email() {
-        Some(email) => format!("Every match you played, kept to {email}"),
-        None => "Every match played on this copy of the game".to_owned(),
+/// Whose profile it is, under the page's title.
+fn who(account: &Account) -> String {
+    match (account.email(), &account.standing) {
+        (Some(email), _) => email.to_owned(),
+        (None, Standing::Known(_)) => "Playing as a guest".to_owned(),
+        (None, Standing::Unknown) => "Asking the server…".to_owned(),
+        (None, Standing::Off | Standing::Unreachable) => "Offline".to_owned(),
     }
 }
 
-/// The account in the top right corner: opens the Account panel.
-pub fn account_chip(ctx: &egui::Context, account: &mut Account, panel: &mut AccountPanel) {
+/// Which matches the history holds, beside its title.
+fn kept_to(account: &Account) -> &'static str {
+    match account.email() {
+        Some(_) => "Every match you have played",
+        None => "Every match played on this copy of the game",
+    }
+}
+
+/// The button in the top right corner of the main menu that opens the
+/// Profile page: it reads the address signed in, or "Profile". Whether it
+/// was clicked.
+pub fn account_chip(ctx: &egui::Context, account: &Account) -> bool {
     // Clear of the button that leaves the browser's full screen.
     let right = 18.0 + super::fullscreen::corner_room();
+    let mut clicked = false;
     egui::Area::new(egui::Id::new("account_chip"))
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-right, 16.0))
         .show(ctx, |ui| {
@@ -434,19 +508,18 @@ pub fn account_chip(ctx: &egui::Context, account: &mut Account, panel: &mut Acco
                     .x;
             let size = egui::vec2((text_width + 40.0).clamp(110.0, 400.0), height);
             let about = if account.suggest_sign_in() {
-                SIGN_IN_WHY.to_owned()
+                "Your match history, and signing in to keep it on every computer and browser"
+                    .to_owned()
             } else if label == full {
-                "Your account: sign in, download or delete your data".to_owned()
+                "Your match history and your account".to_owned()
             } else {
-                format!("{full}: your account")
+                format!("{full}: your match history and your account")
             };
-            if theme::atlas_button(ui, &label, size, !panel.is_open())
+            clicked = theme::atlas_button(ui, &label, size, true)
                 .on_hover_text(about)
-                .clicked()
-            {
-                panel.open(account);
-            }
+                .clicked();
         });
+    clicked
 }
 
 /// The longest the corner's chip writes an address out.
@@ -461,8 +534,141 @@ fn chip_words(label: &str) -> String {
     format!("{kept}…")
 }
 
-fn list_view(ui: &mut egui::Ui, screen: &HistoryScreen, account: &Account, names: &Names) -> Back {
+/// The page at rest: the account and the match history, side by side
+/// where there is room for both, else one at a time by its tab, and the
+/// row of buttons under them.
+fn parts(
+    ui: &mut egui::Ui,
+    screen: &ProfileScreen,
+    panel: &mut AccountPanel,
+    account: &mut Account,
+    names: &Names,
+) -> Back {
     let mut back = Back::Stay;
+    let mut paging = None;
+    let width = ui.available_width();
+    if side_by_side(width) {
+        let height = (ui.available_height() - FOOTER).max(ROW_HEIGHT * 3.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            column(ui, egui::vec2(ACCOUNT_COLUMN, height), |ui| {
+                account_part(ui, panel, account, true);
+            });
+            // A rule between the two.
+            let (gap, _) =
+                ui.allocate_exact_size(egui::vec2(COLUMN_GAP, height), egui::Sense::hover());
+            ui.painter().vline(
+                gap.center().x,
+                gap.y_range(),
+                egui::Stroke::new(1.0_f32, theme::with_alpha(palette::GOLD_DIM, 120)),
+            );
+            let history = width - ACCOUNT_COLUMN - COLUMN_GAP;
+            column(ui, egui::vec2(history, height), |ui| {
+                (back, paging) = history_part(ui, screen, account, names, true);
+            });
+        });
+        return footer(ui, back, paging);
+    }
+
+    // One at a time, named by its tab.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for (word, tab) in [("Match history", Tab::Matches), ("Account", Tab::Account)] {
+            let lit = screen.tab == tab;
+            let text = egui::RichText::new(word).size(15.0).color(if lit {
+                palette::GOLD_BRIGHT
+            } else {
+                palette::PARCHMENT_DIM
+            });
+            if ui.selectable_label(lit, text).clicked() && !lit {
+                back = Back::Tab(tab);
+            }
+        }
+    });
+    theme::paint_divider(ui, width);
+    let height = (ui.available_height() - FOOTER).max(ROW_HEIGHT * 3.0);
+    match screen.tab {
+        Tab::Matches => column(ui, egui::vec2(width, height), |ui| {
+            // A guest's list is kept on this copy alone: they are asked to
+            // sign in, over it.
+            if account.suggest_sign_in() && invite_to_sign_in(ui, true) {
+                back = Back::SignIn;
+            }
+            let (did, pages) = history_part(ui, screen, account, names, false);
+            if !matches!(did, Back::Stay) {
+                back = did;
+            }
+            paging = pages;
+        }),
+        Tab::Account => {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // No wider than it is as a panel, in the middle.
+                let alone = width.min(ACCOUNT_ALONE);
+                ui.add_space((width - alone) / 2.0);
+                column(ui, egui::vec2(alone, height), |ui| {
+                    account_part(ui, panel, account, false);
+                });
+            })
+            .inner
+        }
+    }
+    footer(ui, back, paging)
+}
+
+/// A part of the page, of exactly `size`, laid out from its top.
+fn column(ui: &mut egui::Ui, size: egui::Vec2, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_min_size(size);
+        ui.set_max_width(size.x);
+        add(ui);
+    });
+}
+
+/// A part's title, and a note beside it.
+fn title(ui: &mut egui::Ui, words: &str, note: &str) {
+    ui.horizontal(|ui| {
+        let galley = theme::display_galley(ui, words, 17.0, 1.5, palette::GOLD);
+        let (rect, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+        ui.painter().galley(rect.min, galley, palette::GOLD);
+        if !note.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(note)
+                    .size(12.5)
+                    .color(palette::PARCHMENT_DIM),
+            );
+        }
+    });
+}
+
+/// The account's part: who the player is and what they can do with their
+/// account, each step of it in place (`account_panel::in_place`).
+fn account_part(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account, titled: bool) {
+    if titled {
+        title(ui, "Account", "");
+    }
+    // A short window scrolls it.
+    egui::ScrollArea::vertical()
+        .id_salt("profile_account")
+        .max_height(ui.available_height())
+        .auto_shrink([false, true])
+        .show(ui, |ui| account_panel::in_place(ui, panel, account));
+}
+
+/// The match history's part: the totals, the filter and the list. What the
+/// player did in it, and where the list is in its pages.
+fn history_part(
+    ui: &mut egui::Ui,
+    screen: &ProfileScreen,
+    account: &Account,
+    names: &Names,
+    titled: bool,
+) -> (Back, Paging) {
+    let mut back = Back::Stay;
+    if titled {
+        title(ui, "Match history", kept_to(account));
+    }
     // Nothing to show at all: the server is out of reach or keeps none.
     let failed = match (&screen.list, &account.standing) {
         (_, Standing::Off) => Some("The game's server isn't keeping match histories right now."),
@@ -478,8 +684,7 @@ fn list_view(ui: &mut egui::Ui, screen: &HistoryScreen, account: &Account, names
                 back = Back::Retry;
             }
         });
-        ui.add_space(30.0);
-        return bottom_row(ui, back, None, false);
+        return (back, None);
     }
 
     let page = match &screen.list {
@@ -524,17 +729,14 @@ fn list_view(ui: &mut egui::Ui, screen: &HistoryScreen, account: &Account, names
     });
     theme::paint_divider(ui, ui.available_width());
 
-    let rows_height = (ui.available_height() - 60.0).max(ROW_HEIGHT * 2.0);
     match &screen.list {
         Fetch::Idle | Fetch::Asking(_) => {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| say(ui, "Asking the server…", palette::PARCHMENT_DIM));
-            ui.add_space(rows_height - 40.0);
         }
         Fetch::Failed { why, .. } => {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| say(ui, why, palette::DANGER));
-            ui.add_space(rows_height - 40.0);
         }
         Fetch::Got(page) if page.entries.is_empty() => {
             ui.add_space(20.0);
@@ -551,12 +753,12 @@ fn list_view(ui: &mut egui::Ui, screen: &HistoryScreen, account: &Account, names
                     palette::PARCHMENT_DIM,
                 );
             });
-            ui.add_space(rows_height - 40.0);
         }
         Fetch::Got(page) => {
             let now = crate::save_load::now_seconds();
             egui::ScrollArea::vertical()
-                .max_height(rows_height)
+                .id_salt("profile_matches")
+                .max_height(ui.available_height().max(ROW_HEIGHT * 2.0))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -570,24 +772,17 @@ fn list_view(ui: &mut egui::Ui, screen: &HistoryScreen, account: &Account, names
     }
     let more = page.is_some_and(|page| page.more);
     let paging = page.map(|page| (screen.offset, page.entries.len(), more));
-    bottom_row(ui, back, paging, true)
+    (back, paging)
 }
 
-/// The buttons under the list: newer and older pages, and the way back.
-fn bottom_row(
-    ui: &mut egui::Ui,
-    mut back: Back,
-    paging: Option<(usize, usize, bool)>,
-    list: bool,
-) -> Back {
+/// The buttons under the page: the way back, and the list's newer and
+/// older pages.
+fn footer(ui: &mut egui::Ui, mut back: Back, paging: Paging) -> Back {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         if theme::atlas_button(ui, "Main Menu", BUTTON, true).clicked() {
             back = Back::ToMenu;
-        }
-        if !list {
-            return;
         }
         let Some((offset, shown, more)) = paging else {
             return;
@@ -613,7 +808,6 @@ fn totals(ui: &mut egui::Ui, title: &str, totals: &Totals, names: &Names) {
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(title).size(15.0).color(palette::GOLD));
             let mut line = format!(
                 "{} · {} · {} played",
                 count(totals.matches, "match", "matches"),
@@ -623,11 +817,16 @@ fn totals(ui: &mut egui::Ui, title: &str, totals: &Totals, names: &Names) {
             if let Some(empire) = totals.empire.as_ref().filter(|empire| !empire.is_empty()) {
                 line.push_str(&format!(" · most often {}", names.empire(empire)));
             }
-            ui.label(
-                egui::RichText::new(line)
-                    .size(13.5)
-                    .color(palette::PARCHMENT),
-            );
+            // A column's own layout justifies its text, which spreads the
+            // words of a line that wraps.
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.label(egui::RichText::new(title).size(15.0).color(palette::GOLD));
+                ui.label(
+                    egui::RichText::new(line)
+                        .size(13.5)
+                        .color(palette::PARCHMENT),
+                );
+            });
         });
 }
 
@@ -661,13 +860,15 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, now: u64, names: &Names) -> egui:
         palette::PARCHMENT_DIM,
     );
     let middle = left + 120.0;
-    painter.text(
-        egui::pos2(middle, top),
-        egui::Align2::LEFT_TOP,
+    let setting = painter.layout_no_wrap(
         setting(entry),
         egui::FontId::proportional(14.5),
         palette::PARCHMENT,
     );
+    // Who was led starts halfway along, or, in a narrow list, clear of the
+    // setting.
+    let right = (rect.left() + rect.width() * 0.52).max(middle + setting.size().x + 18.0);
+    painter.galley(egui::pos2(middle, top), setting, palette::PARCHMENT);
     let kind = match entry.kind {
         Kind::Multiplayer => "Multiplayer",
         Kind::Single => "Single-player",
@@ -679,7 +880,6 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, now: u64, names: &Names) -> egui:
         egui::FontId::proportional(12.0),
         palette::PARCHMENT_DIM,
     );
-    let right = rect.left() + rect.width() * 0.52;
     painter.text(
         egui::pos2(right, top),
         egui::Align2::LEFT_TOP,
@@ -703,22 +903,36 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, now: u64, names: &Names) -> egui:
     } else {
         format!("against {}", rivals.join(", "))
     };
-    let galley = painter.layout(
-        rivals,
+    // On one line: a long list of rivals is cut short, and told in full
+    // under the pointer.
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        rivals.clone(),
         egui::FontId::proportional(12.0),
         palette::PARCHMENT_DIM,
-        rect.right() - right - 12.0,
     );
+    job.wrap = egui::text::TextWrapping {
+        max_width: (rect.right() - right - 12.0).max(40.0),
+        max_rows: 1,
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    let galley = painter.layout_job(job);
+    let cut = galley.elided;
     painter.galley(
-        egui::pos2(right, bottom - galley.size().y.min(15.0)),
+        egui::pos2(right, bottom - galley.size().y),
         galley,
         palette::PARCHMENT_DIM,
     );
-    response.on_hover_cursor(egui::CursorIcon::Default)
+    let response = response.on_hover_cursor(egui::CursorIcon::Default);
+    if cut {
+        response.on_hover_text(rivals)
+    } else {
+        response
+    }
 }
 
 /// The match opened: its results and graphs.
-fn entry_view(ui: &mut egui::Ui, screen: &HistoryScreen, names: &Names) -> Back {
+fn entry_view(ui: &mut egui::Ui, screen: &ProfileScreen, names: &Names) -> Back {
     let mut back = Back::Stay;
     let Some(opened) = &screen.opened else {
         return Back::ToList;
@@ -1076,6 +1290,42 @@ fn civil(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_page_shows_one_part_at_a_time() {
+        // The widest page has room for the account beside the history, and
+        // so has an ordinary window's.
+        assert!(side_by_side(WIDEST - 2.0 * MARGIN));
+        assert!(side_by_side(1220.0 - 2.0 * MARGIN));
+        // A narrow one has not: the history would be too narrow to read.
+        assert!(!side_by_side(800.0 - 2.0 * MARGIN));
+        assert!(!side_by_side(320.0 - 2.0 * MARGIN));
+        // Where they are side by side the history keeps its least width.
+        let least = ACCOUNT_COLUMN + COLUMN_GAP + NARROWEST_HISTORY;
+        assert!(side_by_side(least));
+        assert!(!side_by_side(least - 1.0));
+    }
+
+    #[test]
+    fn the_page_says_whose_profile_it_is() {
+        let mut account = Account::load_or_make();
+        assert_eq!(who(&account), "Asking the server…");
+        account.told(protocol::history::AccountInfo::default());
+        assert_eq!(who(&account), "Playing as a guest");
+        assert_eq!(
+            kept_to(&account),
+            "Every match played on this copy of the game"
+        );
+        account.told(protocol::history::AccountInfo {
+            email: Some("ada@example.com".to_owned()),
+            signin: true,
+            ..Default::default()
+        });
+        assert_eq!(who(&account), "ada@example.com");
+        assert_eq!(kept_to(&account), "Every match you have played");
+        account.standing = Standing::Unreachable;
+        assert_eq!(who(&account), "Offline");
+    }
 
     #[test]
     fn the_chip_cuts_a_long_address_short() {
