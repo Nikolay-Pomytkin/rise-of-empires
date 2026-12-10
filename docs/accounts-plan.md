@@ -170,7 +170,7 @@ The privacy policy is written from what the server keeps:
 
 It needs from the owner: who is named as responsible, a contact address, a minimum age, and a read by someone who knows the law where they live. Claude's draft is a draft, not legal advice.
 
-A one-time notice in the game, the first time it starts after this release, says that match history now exists, where the switch is and where the policy is.
+The game shows no notice about any of this when it starts (the owner's decision; the first build of this had one, since taken out). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
 
 ## The server's side
 
@@ -273,7 +273,7 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 | `client/src/http.rs` | Requests with answers, on both platforms: `ureq` on a thread on desktop (as `update.rs` does), the browser's `fetch` in WASM. |
 | `client/src/history.rs` | Watching a single-player match and reporting it; the unsent reports. |
 | `client/src/replay.rs` | Driving a session from a replay; `SimSession` gets a third way to run beside its own sim and a server's. |
-| `client/src/ui/` | The Account panel and sign-in, the History screen, an entry's table and graphs, the replay bar, Resign on the pause menu, Results on the end-of-match screen, the one-time notice, the "Match history" switch. |
+| `client/src/ui/` | The Account panel and sign-in, the History screen, an entry's table and graphs, the replay bar, Resign on the pause menu, Results on the end-of-match screen, the "Match history" switch. |
 | `client/src/net.rs` | The hello's key, for the official server only. |
 | `site/` | `/signin/`, `/privacy/`, `/terms/`, the footer. |
 | Docs | README and AGENTS.md in both repositories, the wiki's victory page (Resign), the landing page's footer text. |
@@ -326,7 +326,6 @@ Each is the plan's choice where no question was asked. Any can change.
 - A single-player match where the console changed something is marked and left out of the totals.
 - Timeline samples every 30 seconds; replay hashes every 10.
 - Single-player replays are not kept.
-- The one-time notice in the game.
 - "Download my data".
 - No bans, no reporting of players, no name filter: with guest accounts free to make, a ban holds nobody.
 - The stats page shows counts from the account tables and never a name or an address.
