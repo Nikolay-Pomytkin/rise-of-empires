@@ -237,9 +237,6 @@ pub struct Settings {
     /// match history (`history.rs`). Multiplayer matches the server records
     /// itself.
     pub match_history: bool,
-    /// Whether the main menu has said that the game keeps a match history:
-    /// it does once (`ui::history_notice`).
-    pub history_notice_seen: bool,
 }
 
 impl Default for Settings {
@@ -269,7 +266,6 @@ impl Default for Settings {
             share_usage: true,
             install_id: None,
             match_history: true,
-            history_notice_seen: false,
         }
     }
 }
@@ -320,7 +316,6 @@ impl Settings {
             share_usage: self.share_usage,
             install_id: self.install_id.clone(),
             match_history: self.match_history,
-            history_notice_seen: self.history_notice_seen,
             ..Self::default()
         }
     }
@@ -500,7 +495,6 @@ mod tests {
             share_usage: false,
             install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
             match_history: false,
-            history_notice_seen: true,
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
@@ -592,15 +586,17 @@ mod tests {
     #[test]
     fn match_history_stays_as_the_player_set_it() {
         // On unless switched off; a settings file from before it was there
-        // has it on, and the notice that says so still to come.
+        // has it on.
         let new = Settings::parse("()").unwrap();
         assert!(new.match_history);
-        assert!(!new.history_notice_seen);
-        // Switched off, the defaults button does not switch it on again,
-        // nor bring the notice back.
-        let off = Settings::parse("(match_history: false, history_notice_seen: true)").unwrap();
+        // Switched off, the defaults button does not switch it on again.
+        let off = Settings::parse("(match_history: false)").unwrap();
         assert!(!off.defaults().match_history);
-        assert!(off.defaults().history_notice_seen);
+        // A file written while the main menu still had a notice of the
+        // history names a setting that is gone. It is read all the same,
+        // and the rest of it kept.
+        let old = Settings::parse("(match_history: false, history_notice_seen: true)").unwrap();
+        assert!(!old.match_history);
     }
 
     #[test]
