@@ -359,3 +359,89 @@ fn scouts_told_to_explore_over_and_over_get_only_so_much_looking() {
         assert_ne!(place(&mut runtime, scout), from, "{scout:?} never set off");
     }
 }
+
+#[test]
+fn soldiers_at_a_wall_they_cannot_pass_do_not_keep_the_players_other_units_waiting() {
+    // Nobody sends these searches: soldiers standing by an enemy behind a
+    // wall keep making for it by themselves, and each search goes the whole
+    // way. All of it is their own player's searching. A unit that player
+    // then orders somewhere it can walk to is planned for at once.
+    use super::combat::{no_mans_land, two_player_match};
+    const SOLDIERS: i32 = 32;
+    const HALF: i32 = 10;
+    let (mut runtime, bases) = two_player_match(shared::VictoryCondition::default());
+    let centre = no_mans_land(&runtime, &bases[0], 15.0);
+    let centre = (centre.0.round(), centre.1.round());
+    let wall = runtime
+        .building_def(shared::BuildingType::Wall)
+        .expect("walls")
+        .clone();
+    // A ring of the rival's wall with one of their soldiers inside,
+    let half = HALF as f32;
+    for step in -HALF..=HALF {
+        let step = step as f32;
+        for at in [
+            (centre.0 + step, centre.1 - half),
+            (centre.0 + step, centre.1 + half),
+            (centre.0 - half, centre.1 + step),
+            (centre.0 + half, centre.1 + step),
+        ] {
+            super::spawn_finished(&mut runtime, &wall, RIVAL, at);
+        }
+    }
+    spawn_unit_at(
+        &mut runtime,
+        UnitType::Infantry,
+        RIVAL,
+        (centre.0 + half - 3.0, centre.1),
+    );
+    // mine standing just outside it,
+    let army: Vec<EntityId> = (0..SOLDIERS)
+        .map(|index| {
+            let at = (
+                centre.0 + half + 3.0 + (index % 2) as f32,
+                centre.1 + (index / 2 - SOLDIERS / 4) as f32,
+            );
+            spawn_unit_at(&mut runtime, UnitType::Infantry, ME, at)
+        })
+        .collect();
+    // and one more of mine, trained after them, some way off.
+    let far = runtime
+        .map()
+        .nearest_land(centre.0 + half + 22.0, centre.1, 8)
+        .expect("land");
+    let runner = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, far);
+
+    let mut searched = 0u64;
+    for _ in 0..100 {
+        let before = behind(&mut runtime, ME);
+        runtime.step();
+        let after = behind(&mut runtime, ME);
+        searched += u64::from(after.saturating_sub(before.saturating_sub(WORK_PER_TICK)));
+    }
+    // The soldiers do search, a good deal, and get the half that is theirs.
+    assert!(
+        searched > 20 * MAX_EXPANSIONS as u64,
+        "{searched} cells searched: the soldiers are not making for the enemy"
+    );
+    assert!(fell_short(&mut runtime, &army) > 0);
+    assert!(behind(&mut runtime, ME) < WORK_AT_ONCE);
+
+    send(&mut runtime, ME, &[runner], (far.0 + 6.0, far.1));
+    let mut waited = 0;
+    let mut set_off = None;
+    for tick in 1..=200 {
+        runtime.step();
+        if !waiting(&mut runtime, &[runner]).is_empty() {
+            waited += 1;
+        }
+        if set_off.is_none() && place(&mut runtime, runner) != far {
+            set_off = Some(tick);
+        }
+    }
+    assert_eq!(waited, 0, "the runner waited {waited} ticks");
+    assert!(
+        set_off.is_some_and(|tick| tick <= 3),
+        "the runner set off after {set_off:?} ticks"
+    );
+}
