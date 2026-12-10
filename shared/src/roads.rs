@@ -286,7 +286,8 @@ impl Grid {
     }
 
     fn index(self, x: i32, z: i32) -> Option<usize> {
-        if x.abs() > self.half || z.abs() > self.half {
+        let half = self.half.unsigned_abs();
+        if x.unsigned_abs() > half || z.unsigned_abs() > half {
             return None;
         }
         Some((z + self.half) as usize * self.side + (x + self.half) as usize)

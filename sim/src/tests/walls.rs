@@ -104,6 +104,34 @@ fn a_wall_follows_the_border_with_gates_and_is_built_piece_by_piece() {
     assert!(built >= 4, "{built}");
 }
 
+/// The ends of a wall order are whatever the client sent. One far off the
+/// map lays nothing, and the match goes on.
+#[test]
+fn a_wall_order_with_an_end_far_off_the_map_lays_nothing() {
+    let (mut runtime, citizens) = walled_town();
+    let (from, _) = quarter_round(&runtime);
+    for far in [i32::MIN, i32::MIN + 1, i32::MAX] {
+        for (from, to) in [
+            ([far, 0], from),
+            (from, [far, 0]),
+            ([0, far], from),
+            ([far, far], [far, far]),
+        ] {
+            order(
+                &mut runtime,
+                ME,
+                GameCommand::BuildWall {
+                    builders: citizens.clone(),
+                    from,
+                    to,
+                },
+            );
+            step(&mut runtime, 1);
+            assert!(pieces(&runtime, ME).is_empty(), "{from:?} {to:?}");
+        }
+    }
+}
+
 #[test]
 fn walls_are_laid_only_by_the_wall_order_and_not_too_soon() {
     let (mut runtime, layout) = rich_runtime(12345);
