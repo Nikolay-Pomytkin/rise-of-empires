@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main, master]
 
+# A job's token may read the repository and no more, unless the job says
+# otherwise (deploy-site does). The actions below are named by commit, with
+# the version it was beside it: a tag can be moved to other code, a commit
+# cannot. Dependabot proposes the next ones (.github/dependabot.yml).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Any compiler warning in our own crates fails CI (dependencies are not
@@ -19,10 +26,10 @@ jobs:
   fmt-test-native:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
           components: rustfmt
@@ -39,7 +46,7 @@ jobs:
             pkg-config
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -68,16 +75,16 @@ jobs:
   build-wasm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
           targets: wasm32-unknown-unknown
 
       - name: Install trunk
-        uses: jetli/trunk-action@v0.5.0
+        uses: jetli/trunk-action@69821d4eec12c308c4b811e459e37556cf920057 # v0.5.0
         with:
           # Pinned: for `latest` the action asks GitHub's API without
           # credentials, and when the runner is rate-limited it quietly
@@ -85,7 +92,7 @@ jobs:
           version: v0.22.2
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -139,7 +146,7 @@ jobs:
           echo "sim wasm exports: $exports"
 
       - name: Upload WASM artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: wasm-build
           path: client/dist/
@@ -156,7 +163,7 @@ jobs:
       deployments: write
     steps:
       # For wrangler.toml, and the commit Cloudflare shows beside the deploy.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Runs finish in any order. An older commit must not replace a newer
       # one, so only the tip of main deploys.
@@ -172,14 +179,14 @@ jobs:
 
       - name: Download the built website
         if: steps.tip.outputs.deploy == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: wasm-build
           path: client/dist
 
       - name: Deploy to Cloudflare Pages
         if: steps.tip.outputs.deploy == 'true'
-        uses: cloudflare/wrangler-action@v4
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

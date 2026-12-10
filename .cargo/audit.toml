@@ -1,0 +1,15 @@
+# What `cargo audit` (the Audit workflow) passes over, and why. Each of
+# these has no fix this workspace can take: the crate comes in through
+# Bevy or winit at a version they choose. Take a line out when the crate
+# has moved on, and the audit says whether it still applies.
+[advisories]
+ignore = [
+    # quick-xml 0.37, through wayland-scanner: a proc macro that reads the
+    # Wayland protocol files shipped inside its own crates while the game
+    # is compiled. It reads nothing at run time and nothing anyone sends.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+    # ruzstd 0.8, through bevy_image: unpacks zstd-compressed textures. The
+    # game loads only the textures it ships with.
+    "RUSTSEC-2026-0344",
+]

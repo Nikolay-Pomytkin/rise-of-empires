@@ -1,0 +1,12 @@
+# The workflows name each action by commit (see ci.yml). Dependabot looks
+# once a month for newer versions and proposes them in one pull request,
+# with the new commit and the version beside it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

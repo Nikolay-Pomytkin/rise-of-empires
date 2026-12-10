@@ -45,8 +45,13 @@ concurrency:
   group: release-${{ github.ref_type == 'tag' && github.ref || github.run_id }}
   cancel-in-progress: false
 
+# A job's token may read the repository and no more. Only `publish`, which
+# makes the release, may write, and it builds nothing: the jobs that run the
+# build (and with it every dependency's build script) cannot touch a release
+# or a tag. The actions below are named by commit, with the version it was
+# beside it: a tag can be moved to other code, a commit cannot.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -61,7 +66,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Decide what to do
         id: plan
@@ -79,10 +84,10 @@ jobs:
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
 
@@ -100,7 +105,7 @@ jobs:
       # CI's cache (ci.yml, fmt-test-native), which every push to main fills.
       # Read and not written, so CI's own runs keep what they saved.
       - name: Restore CI's cargo cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
@@ -118,15 +123,15 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
@@ -147,7 +152,7 @@ jobs:
           Copy-Item client/assets -Destination "$dir/assets" -Recurse
           Compress-Archive -Path $dir -DestinationPath dist/RiseOfEmpires-windows-x64.zip
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows
           path: dist/RiseOfEmpires-windows-x64.zip
@@ -164,16 +169,16 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
@@ -193,7 +198,7 @@ jobs:
       - name: Package
         run: bash scripts/package-macos.sh target/client-universal "${{ needs.plan.outputs.version }}" dist/RiseOfEmpires-macos-universal.zip
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos
           path: dist/RiseOfEmpires-macos-universal.zip
@@ -241,15 +246,15 @@ jobs:
             libwayland-dev \
             libx11-dev
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1" # pinned: see the RUSTFLAGS note in ci.yml
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry
@@ -264,7 +269,7 @@ jobs:
       - name: Package
         run: bash scripts/package-linux.sh target/native-release/client dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-${{ matrix.arch }}
           path: dist/RiseOfEmpires-linux-${{ matrix.arch }}.tar.gz
@@ -279,14 +284,33 @@ jobs:
       group: release-${{ needs.plan.outputs.tag }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    permissions:
+      # The release and its tag.
+      contents: write
+      # A signed record of where each package came from (below).
+      id-token: write
+      attestations: write
     steps:
       # For scripts/release.sh.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
+
+      # A record, signed for this workflow by GitHub and kept by it, that
+      # each package was built by this run from this commit. Anyone can check
+      # a download against it:
+      #   gh attestation verify RiseOfEmpires-linux-x64.tar.gz \
+      #     --repo Nikolay-Pomytkin/rise-of-empires
+      # which fails for a file that is not, byte for byte, one built here.
+      - name: Attest where the packages came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/*.tar.gz
 
       # Makes the release, and its tag on the commit these packages were
       # built from; or, if the release is there already, attaches them.

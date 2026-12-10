@@ -1,0 +1,37 @@
+name: Audit
+
+# Checks the crates in Cargo.lock against the RustSec advisory database
+# (https://rustsec.org): known vulnerabilities in what the game is built
+# from. Advisories appear without anything here changing, so this runs every
+# week as well as when the lock file changes; a run by hand (Actions → Audit
+# → Run workflow) checks now.
+#
+# It fails on a vulnerability, and only lists crates that are unmaintained,
+# unsound or yanked. What it passes over, and why, is in .cargo/audit.toml.
+# It is apart from CI so that an advisory published overnight does not stop
+# an unrelated change from merging.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  push:
+    branches: [main]
+    paths: ['Cargo.lock', '.cargo/audit.toml', '.github/workflows/audit.yml']
+  pull_request:
+    paths: ['Cargo.lock', '.cargo/audit.toml', '.github/workflows/audit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+
+      - name: Check Cargo.lock for known vulnerabilities
+        run: cargo audit
