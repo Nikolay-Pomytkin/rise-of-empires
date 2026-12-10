@@ -19,4 +19,12 @@ rm -rf client/dist
 cp -R site/. client/dist/
 cargo run --quiet -p tools --bin wiki -- client/dist/wiki
 
+# The pages around the game run only the site's own script files: the
+# headers they are sent with (site/_headers) stop a script written into a
+# page, so one that crept in would silently not run.
+if grep -rnE '<script[^>]*>' client/dist --include='*.html' --exclude-dir=play | grep -v ' src='; then
+  echo "A page outside /play/ has a script written into it; put it in a file (see site/_headers)." >&2
+  exit 1
+fi
+
 echo "Site built: client/dist (landing at /, game at /play/, wiki at /wiki/)"
