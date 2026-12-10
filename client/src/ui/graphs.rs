@@ -142,9 +142,15 @@ pub fn chart(
     // Minutes along the bottom.
     for quarter in 0..=4u32 {
         let at = (span as u32) * quarter / 4;
+        // The last one ends at the chart's edge, which would cut it.
+        let (shift, align) = if quarter == 4 {
+            (8.0, egui::Align2::RIGHT_TOP)
+        } else {
+            (0.0, egui::Align2::CENTER_TOP)
+        };
         painter.text(
-            pos2(x(at), plot.bottom() + 3.0),
-            egui::Align2::CENTER_TOP,
+            pos2(x(at) + shift, plot.bottom() + 3.0),
+            align,
             clock(at),
             egui::FontId::proportional(10.0),
             palette::PARCHMENT_DIM,

@@ -5,7 +5,7 @@ Nothing here is built yet. This is the plan, written on 9 December 2026 from the
 ## What players get
 
 - **An account without asking for one.** Every copy of the game has a guest account from its first run. Nothing to fill in.
-- **A History screen.** Every multiplayer match and every single-player match they played: when, which map, how long, who was in it, who won. Each entry opens to a results table, graphs of how the match went, and, for a multiplayer match, a replay to watch.
+- **A match history**, on their Profile page. Every multiplayer match and every single-player match they played: when, which map, how long, who was in it, who won. Each entry opens to a results table, graphs of how the match went, and, for a multiplayer match, a replay to watch.
 - **Sign-in by email, if they want it.** An emailed code (and a link) ties the account to an address, so the same history follows them to another computer or browser. No passwords.
 - **A Resign button**, so there is a clean way out of a match.
 - **Control.** A switch for single-player history, a way to delete the account from inside the game, and a privacy policy that says what is kept.
@@ -37,7 +37,7 @@ These are the owner's answers. The plan follows them.
 | Replay view | The whole map, with a switch to see it as any one player did. |
 | Graphs | Population, army size, land held, income. |
 | A deleted player in others' history | Shown as "Former player". |
-| Top of the History screen | A short summary: matches, wins, time played, most-played empire, for multiplayer and single-player separately. |
+| Top of the match history | A short summary: matches, wins, time played, most-played empire, for multiplayer and single-player separately. |
 
 ## How it works
 
@@ -53,16 +53,16 @@ The key goes to the official server only (`net::DEFAULT_SERVER_URL`), over TLS, 
 
 ### Signing in by email
 
-1. In the game's Account panel the player types an address. The game sends it to the server with its device key.
+1. Under Account on the game's Profile page (or in the account panel the Multiplayer screen opens) the player types an address. The game sends it to the server with its device key.
 2. The server makes a 6-digit code, good for ten minutes and five tries, keeps its hash, and sends the email through the email service. It answers the same whether or not the address has an account: signing in and signing up are one thing.
 3. The email has the code and a link to `https://rise-of-empires.com/signin/` with the code after the `#`, which browsers never send to a server.
 4. **The code** is typed into the game. This is the way for the downloaded game.
-5. **The link** opens a small page on the website. If that browser is the one that asked (the browser game and the page share `localStorage`: the game leaves a note of the address there with its key), the page finishes the sign-in and says to go back to the game, which notices. The game keeps the note for as long as the code works, whatever the player does meanwhile: with the Account panel shut, or gone back from the code, the link still signs in. While the panel waits for a code, Esc doesn't go back from it, and in the browser's full screen it leaves full screen, since that is what a player on the way to their email presses it for. Anywhere else the page only shows the code, large, to type in. A link never signs in a device other than the one it is opened on: that is the form of emailed link that cannot be used to trick someone into approving a stranger's sign-in.
+5. **The link** opens a small page on the website. If that browser is the one that asked (the browser game and the page share `localStorage`: the game leaves a note of the address there with its key), the page finishes the sign-in and says to go back to the game, which notices. The game keeps the note for as long as the code works, whatever the player does meanwhile: with the Profile page left, the panel shut or the code gone back from, the link still signs in. While a code is waited for, Esc doesn't go back from it, and in the browser's full screen it leaves full screen, since that is what a player on the way to their email presses it for. Anywhere else the page only shows the code, large, to type in. A link never signs in a device other than the one it is opened on: that is the form of emailed link that cannot be used to trick someone into approving a stranger's sign-in.
 6. On success: if the address is new, the guest account becomes that address's account. If the address already has an account, the guest's matches move into it and the guest account is removed.
 
 Limits on asking for a code: one a minute and five an hour for a device, five an hour for an address, ten an hour for a sender's address, and 90 a day in all: some 2,800 a month, under the 3,000 a month Cloudflare's paid plan includes (below). Past the daily cap the game says sign-in is busy and to try tomorrow, and the stats page shows it.
 
-Also in the Account panel: Sign out, Sign out everywhere, Change address (a code to the new address and one to the current one, so a key alone never moves an account), Download my data, Delete account.
+Also under Account: Sign out, Sign out everywhere, Change address (a code to the new address and one to the current one, so a key alone never moves an account), Download my data, Delete account.
 
 ### What the server records of a multiplayer match
 
@@ -111,15 +111,17 @@ A new order, `GameCommand::Resign`, in single-player and multiplayer, from the p
 - The resigned player goes on watching, as a conquered one does today.
 - Computer opponents never resign.
 
-### The History screen
+### The Profile page
 
-A History button on the main menu, and a small account chip in a corner (Guest, or the address) that opens the Account panel.
+A button in the top right corner of the main menu (the address signed in, or "Profile") opens the player's profile, a page of its own: the account on the left (who the player is, signing in, and everything else done with an account, each step in place) and the match history on the right. A window too narrow for both shows one at a time, by a tab, and there a guest is asked to sign in over the list. The main menu has no History button: the first build had one, and the account in a panel over the screen; only the Multiplayer screen, which a player in a lobby can't leave for another page, still opens the account as a panel.
+
+The match history:
 
 - **Top:** the summary, multiplayer and single-player side by side: matches, wins, time played, most-played empire.
 - **List:** newest first, with a filter (all, multiplayer, single-player). A row has the date, map, how the match was won, its length, the outcome, the player's empire and leader, and who else was in it.
 - **An entry opened:** the results table (each player's name, empire, leader, outcome, age reached, population, land, wonders, goals reached, loot), the graphs while they are kept, and Watch replay where there is one.
-- The end-of-match screen gets a Results button that opens the entry.
-- When the server cannot be reached the screen says so; nothing else in the game waits on it.
+- The end-of-match screen gets a Results button that opens the entry, on the Profile page.
+- When the server cannot be reached the page says so; nothing else in the game waits on it.
 
 ### Graphs
 
@@ -170,7 +172,7 @@ The privacy policy is written from what the server keeps:
 
 It needs from the owner: who is named as responsible, a contact address, a minimum age, and a read by someone who knows the law where they live. Claude's draft is a draft, not legal advice.
 
-The game shows no notice about any of this when it starts (the owner's decision; the first build of this had one, since taken out). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
+The game shows no notice about any of this when it starts (the owner's decision; the first build of this had one, since taken out). A player learns of it from the Profile page, the "Match history" switch, the links under Account and the policy itself. Whether that is enough where players live is a question for the policy's review.
 
 ## The server's side
 
@@ -275,7 +277,7 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 | `client/src/http.rs` | Requests with answers, on both platforms: `ureq` on a thread on desktop (as `update.rs` does), the browser's `fetch` in WASM. |
 | `client/src/history.rs` | Watching a single-player match and reporting it; the unsent reports. |
 | `client/src/replay.rs` | Driving a session from a replay; `SimSession` gets a third way to run beside its own sim and a server's. |
-| `client/src/ui/` | The Account panel and sign-in, the History screen, an entry's table and graphs, the replay bar, Resign on the pause menu, Results on the end-of-match screen, the "Match history" switch. |
+| `client/src/ui/` | The Profile page (the account and sign-in, the match history), the account panel over the Multiplayer screen, an entry's table and graphs, the replay bar, Resign on the pause menu, Results on the end-of-match screen, the "Match history" switch. |
 | `client/src/net.rs` | The hello's key, for the official server only. |
 | `site/` | `/signin/`, `/privacy/`, `/terms/`, the footer. |
 | Docs | README and AGENTS.md in both repositories, the wiki's victory page (Resign), the landing page's footer text. |
@@ -290,7 +292,7 @@ One release, but built and checked in this order, each step standing on the last
 2. **Sim and protocol.** Resign, `land_share`, protocol 30, the shared figures and timeline, the replay and history types. `cargo test --workspace`, fixtures regenerated.
 3. **Server: accounts and recording.** Tables, device keys in the hub, the recorder and writer, the history endpoints. End-to-end tests against Postgres as today, including a match recorded by bots and replayed through a sim with every hash compared.
 4. **Server: sign-in.** Codes, Resend (tests use a stand-in for it), merging, sign-out, deletion, export, the removals.
-5. **Game: account and history.** The key, the hello, the History screen and entries, single-player reporting, the switch, Resign.
+5. **Game: account and history.** The key, the hello, the match history (a History screen then, the Profile page now) and entries, single-player reporting, the switch, Resign.
 6. **Game: graphs and replays.**
 7. **Website and words.** The three pages, the policy drafts, README, AGENTS.md, wiki.
 8. **The whole thing together**, natively and in a browser against a local server and database: a guest plays a multiplayer match and finds it in History; signs in; a second copy signs in with the same address and the histories merge; a replay plays to its end with every hash matching; an account is deleted and its opponent sees "Former player"; the database is stopped mid-match and the match goes on. The browser build stays under 25 MiB.
@@ -340,12 +342,12 @@ Each is the plan's choice where no question was asked. Any can change.
 - **Replays end with updates**, as explained above. This is the plan's weakest promise and the notice in the viewer must be plain about it.
 - **Replay size and replay speed** were measured in step 1: about 6 KB a player-hour, replayed natively at over a hundred times real time. A replay past 4 MB is not kept; no real match comes near it.
 - **One release is a long branch.** The game's `main` moves under it, so it is merged in often. The protocol bump means the browser game, the server and the desktop release must go out close together.
-- **A guest's history is only as safe as the key.** Clearing a browser's data, or losing the file, loses the way in; the entries sit unreachable until the year is up. The Account panel says so and offers sign-in as the cure.
+- **A guest's history is only as safe as the key.** Clearing a browser's data, or losing the file, loses the way in; the entries sit unreachable until the year is up. The Profile page says so, under Account, and offers sign-in as the cure.
 - **A stolen key reads a history.** It cannot delete a signed-in account or change its address without the email.
 - **Sign-in email can land in spam**, and the free plan's 100 a day is a hard ceiling until the paid plan.
 - **Single-player entries are the player's own word.** Nobody else sees them, and they must never feed a rating.
 - **The database now holds addresses.** A leak exposes every signed-in player's address, by the decision to keep them as they are.
-- **While the database is away**, matches go on; sign-in and History say they are unavailable; finished matches wait in memory and are lost if the server restarts first.
+- **While the database is away**, matches go on; sign-in and the match history say they are unavailable; finished matches wait in memory and are lost if the server restarts first.
 - **The same account twice in one match** (two tabs of one browser) records two seats for one account; History shows the match once.
 - **A self-hosted server** records nothing to accounts, since the key is never sent to it.
 

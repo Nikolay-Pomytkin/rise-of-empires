@@ -56,13 +56,13 @@ pub fn ui_pause_menu(
     mut settings_menu: ResMut<crate::settings::SettingsMenu>,
     setup: Res<crate::game_state::GameSetupData>,
     mut session: bevy::ecs::system::NonSendMut<crate::session::SimSession>,
-    mut history: ResMut<super::HistoryScreen>,
+    mut history: ResMut<super::ProfileScreen>,
 ) {
     // A match on a server goes on behind this menu, and is the server's to
     // keep: there is nothing here to save or to load over it.
     let remote = session.remote;
     // A replay is watched: nothing to save, load or resign, and it is left
-    // for its match's entry in the History.
+    // for its match's entry in the match history, on the Profile page.
     let replay = session.watching.as_ref().map(|playback| playback.entry);
     // The tutorial is led by the hand from its first step: a save of it
     // would be a match with nobody leading.
@@ -197,7 +197,7 @@ pub fn ui_pause_menu(
 
                     if let Some(entry) = replay {
                         if theme::atlas_button(ui, "Leave Replay", BUTTON_SIZE, true)
-                            .on_hover_text("Back to the match in your History")
+                            .on_hover_text("Back to the match in your match history")
                             .clicked()
                         {
                             // By way of the main menu, which tears it down.

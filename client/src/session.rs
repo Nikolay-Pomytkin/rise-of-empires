@@ -1102,7 +1102,7 @@ pub fn begin_match(
     let no_empires = EmpireData::default();
     let empires = empires.as_deref().unwrap_or(&no_empires);
 
-    // A replay from the History screen: a match played before, watched.
+    // A replay from the Profile page: a match played before, watched.
     if let Some(watch) = replays.0.take() {
         record.begin(&session, None, false, console.changes);
         pins.clear();

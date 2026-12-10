@@ -17,7 +17,6 @@ mod goals_panel;
 mod graphs;
 mod group_tabs;
 mod hints;
-mod history_screen;
 mod hud_bar;
 mod idle_buttons;
 mod leader_medallion;
@@ -31,6 +30,7 @@ mod minimap;
 mod multiplayer;
 mod pause_menu;
 mod play_menu;
+mod profile_screen;
 mod replay_bar;
 mod resources;
 mod saves;
@@ -54,7 +54,6 @@ pub use debug_overlay::*;
 pub use empire_select::*;
 pub use empires_panel::*;
 pub use event_log::EventLog;
-pub use history_screen::HistoryScreen;
 pub use hud_bar::*;
 pub use leader_medallion::*;
 pub use leader_select::*;
@@ -64,6 +63,7 @@ pub use minimap::*;
 pub use multiplayer::*;
 pub use pause_menu::*;
 pub use play_menu::*;
+pub use profile_screen::ProfileScreen;
 pub use resources::*;
 pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
@@ -212,27 +212,24 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 ui_multiplayer.run_if(in_state(GameState::Multiplayer)),
             )
-            // The match history, and the account it is kept to.
-            .init_resource::<HistoryScreen>()
+            // The Profile page: the account and its match history. The
+            // account's steps are also a panel over the Multiplayer screen.
+            .init_resource::<ProfileScreen>()
             .init_resource::<AccountPanel>()
             .add_systems(
                 OnEnter(GameState::MainMenu),
-                history_screen::go_on_to_history,
+                profile_screen::go_on_to_profile,
             )
             .add_systems(
-                OnEnter(GameState::History),
-                history_screen::open_history_screen,
+                OnEnter(GameState::Profile),
+                profile_screen::open_profile_screen,
             )
             .add_systems(
-                OnExit(GameState::History),
+                OnExit(GameState::Profile),
                 (
-                    history_screen::close_history_screen,
+                    profile_screen::close_profile_screen,
                     account_panel::close_account_panel,
                 ),
-            )
-            .add_systems(
-                OnExit(GameState::MainMenu),
-                account_panel::close_account_panel,
             )
             .add_systems(
                 OnExit(GameState::Multiplayer),
@@ -240,7 +237,7 @@ impl Plugin for UiPlugin {
             )
             .add_systems(
                 EguiPrimaryContextPass,
-                history_screen::ui_history_screen.run_if(in_state(GameState::History)),
+                profile_screen::ui_profile_screen.run_if(in_state(GameState::Profile)),
             )
             // A replay's controls, while one is watched (behind the pause
             // menu too, like the command card they stand in for).
@@ -252,14 +249,8 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 account_panel::ui_account_panel
-                    .after(ui_main_menu)
-                    .after(history_screen::ui_history_screen)
                     .after(ui_multiplayer)
-                    .run_if(
-                        in_state(GameState::MainMenu)
-                            .or(in_state(GameState::History))
-                            .or(in_state(GameState::Multiplayer)),
-                    ),
+                    .run_if(in_state(GameState::Multiplayer)),
             )
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)
@@ -272,7 +263,7 @@ impl Plugin for UiPlugin {
                     in_state(GameState::MainMenu)
                         .and(settings_closed)
                         .and(crate::save_load::not_loading)
-                        .and(history_screen::not_heading_to_history),
+                        .and(profile_screen::not_heading_to_profile),
                 ),
             )
             // Play menu (choose new game or load)

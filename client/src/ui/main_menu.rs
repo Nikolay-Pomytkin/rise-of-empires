@@ -25,10 +25,7 @@ pub fn ui_main_menu(
     mut settings: ResMut<crate::settings::Settings>,
     update: Res<crate::update::UpdateNotice>,
     keyboard: Res<ButtonInput<KeyCode>>,
-    (mut account, mut account_panel): (
-        ResMut<crate::account::Account>,
-        ResMut<super::AccountPanel>,
-    ),
+    account: Res<crate::account::Account>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -96,12 +93,6 @@ pub fn ui_main_menu(
                     if theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, true).clicked() {
                         next_state.set(GameState::Multiplayer);
                     }
-                    if theme::atlas_button(ui, "History", BUTTON_SIZE, true)
-                        .on_hover_text("The matches you have played, and how they went")
-                        .clicked()
-                    {
-                        next_state.set(GameState::History);
-                    }
                     if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
                         settings_menu.open = true;
                     }
@@ -126,8 +117,11 @@ pub fn ui_main_menu(
             });
         });
 
-    // The account the history is kept to, in the corner.
-    super::history_screen::account_chip(ctx, &mut account, &mut account_panel);
+    // The player's profile, by the button in the corner: their match
+    // history and their account.
+    if super::profile_screen::account_chip(ctx, &account) {
+        next_state.set(GameState::Profile);
+    }
 
     // The first time the game starts, offer the tutorial.
     if !settings.tutorial_offered {
