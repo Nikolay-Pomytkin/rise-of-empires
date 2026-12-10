@@ -76,8 +76,8 @@ fn water_depths(biome: Biome) -> (Color, Color) {
         Biome::Temperate => (Color::srgb(0.62, 0.9, 0.86), Color::srgb(0.2, 0.36, 0.58)),
         // Colder and darker.
         Biome::Winter => (Color::srgb(0.6, 0.77, 0.84), Color::srgb(0.13, 0.22, 0.38)),
-        // Turquoise.
-        Biome::Desert => (Color::srgb(0.5, 0.96, 0.88), Color::srgb(0.07, 0.47, 0.6)),
+        // Turquoise, but soft enough to sit beside pale sand.
+        Biome::Desert => (Color::srgb(0.47, 0.84, 0.79), Color::srgb(0.08, 0.41, 0.53)),
     }
 }
 
@@ -464,6 +464,7 @@ pub fn spawn_terrain_chunks(
     assets: TerrainAssets,
     art: Option<&ArtAssets>,
     map: &GameMap,
+    scenery: bool,
 ) -> usize {
     let TerrainAssets {
         meshes,
@@ -486,10 +487,15 @@ pub fn spawn_terrain_chunks(
                             (art.terrain.image(source), tint)
                         }
                     };
+                    let on = if scenery { 1.0 } else { 0.0 };
                     let material = match layer {
-                        TerrainLayer::Water => LookMaterial::Water(
-                            water_materials.add(super::WaterMaterial { ripples: texture }),
-                        ),
+                        TerrainLayer::Water => {
+                            LookMaterial::Water(water_materials.add(super::WaterMaterial {
+                                ripples: texture,
+                                params: Vec4::new(art.terrain.tiles, map.half() as f32, on, 0.0),
+                                coast: coast_image.clone(),
+                            }))
+                        }
                         TerrainLayer::Sand | TerrainLayer::Grass => {
                             let (from, to) = if layer == TerrainLayer::Sand {
                                 SAND_SHOWS
@@ -506,6 +512,16 @@ pub fn spawn_terrain_chunks(
                                 ground: texture,
                                 coast: coast_image.clone(),
                                 wander,
+                                look: Vec4::new(
+                                    on,
+                                    if layer == TerrainLayer::Sand {
+                                        1.0
+                                    } else {
+                                        0.0
+                                    },
+                                    0.0,
+                                    0.0,
+                                ),
                             }))
                         }
                     };
@@ -673,7 +689,7 @@ pub fn spawn_terrain_chunks(
 
 /// Large, soft variation in brightness and hue across the land, so the
 /// texture's repeat every few tiles doesn't read as a grid when zoomed out.
-fn ground_tint(grid: Vec2) -> [f32; 3] {
+pub(super) fn ground_tint(grid: Vec2) -> [f32; 3] {
     let broad = value_noise(grid.x / 29.0, grid.y / 29.0, 11);
     let mid = value_noise(grid.x / 11.0, grid.y / 11.0, 12);
     let dry = value_noise(grid.x / 37.0, grid.y / 37.0, 13);
@@ -701,7 +717,7 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn lattice(x: i32, z: i32, seed: u32) -> f32 {
+pub(super) fn lattice(x: i32, z: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343)
         ^ (z as u32).wrapping_mul(0xd816_3841)
         ^ seed.wrapping_mul(0xcb1a_b31f);

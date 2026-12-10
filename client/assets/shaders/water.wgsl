@@ -2,6 +2,12 @@
 // different scales, so the ripples seem to roll and change; glints where
 // both copies crest together; then the terrain's per-vertex colour (the
 // biome's depth tint, and its fade at the coast).
+//
+// With the scenery setting on, surf: lines of foam roll in toward the shore
+// through the last stretch of water before it (read from the coast field,
+// the land/water layout blurred over a few tiles), broken up by the ripples
+// and by noise so they come and go along the coast, and a thin froth stays
+// where the water meets the sand.
 #import bevy_sprite::{
     mesh2d_vertex_output::VertexOutput,
     mesh2d_view_bindings::{globals, view},
@@ -13,6 +19,40 @@
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var ripples: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var ripples_sampler: sampler;
+// (texture repeat in tiles, the map's half side in tiles, 1 with the scenery
+// setting on else 0, unused)
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> params: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var coast: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var coast_sampler: sampler;
+
+// The coast field's value where the surf begins out at sea, and at the
+// waterline (sand starts to show at 0.44 and covers the water by 0.56).
+const SURF_FROM: f32 = 0.22;
+const SHORE: f32 = 0.5;
+// Lines of surf across the band, and how fast they come in.
+const SURF_LINES: f32 = 3.0;
+const SURF_SPEED: f32 = 0.35;
+const FOAM: vec3<f32> = vec3(0.94, 0.97, 0.96);
+
+// A hash of a lattice point, in [0, 1].
+fn hash(p: vec2<i32>) -> f32 {
+    var h = (u32(p.x) * 0x8da6b343u) ^ (u32(p.y) * 0xd8163841u);
+    h = h ^ (h >> 13u);
+    h = h * 0x5bd1e995u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0xffffu) / 65535.0;
+}
+
+// Smooth value noise in [0, 1], one lattice cell per unit.
+fn value_noise(p: vec2<f32>) -> f32 {
+    let cell = floor(p);
+    let f = p - cell;
+    let t = f * f * (3.0 - 2.0 * f);
+    let c = vec2<i32>(cell);
+    let top = mix(hash(c), hash(c + vec2(1, 0)), t.x);
+    let bottom = mix(hash(c + vec2(0, 1)), hash(c + vec2(1, 1)), t.x);
+    return mix(top, bottom, t.y);
+}
 
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
@@ -26,6 +66,25 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
     color = color * mesh.color;
 #endif
+
+    // The terrain's uv is grid position over the texture's repeat.
+    let grid = mesh.uv * params.x;
+    let side = 2.0 * params.y + 1.0;
+    let land = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side).r;
+    // 0 out at sea where the surf begins, 1 at the waterline.
+    let near = clamp((land - SURF_FROM) / (SHORE - SURF_FROM), 0.0, 1.0);
+    // Lines of surf: crests that move toward the shore. Noise shifts them
+    // along the coast so they don't run as rings round an island.
+    let wobble = value_noise(grid / 4.0 + vec2(11.0, 3.0));
+    let phase = fract(near * SURF_LINES - t * SURF_SPEED + wobble * 1.7);
+    let line = smoothstep(0.82, 0.93, phase) * (1.0 - smoothstep(0.93, 1.0, phase));
+    // Strongest close in, and broken into lengths that come and go.
+    let lengths = smoothstep(0.35, 0.7, value_noise(grid / 2.5 + vec2(t * 0.05, 5.0)));
+    let rolling = line * near * near * lengths * smoothstep(0.35, 0.75, (a.r + b.r) * 0.5);
+    // Froth at the waterline itself, which never quite goes.
+    let froth = smoothstep(0.38, 0.46, land) * (0.55 + 0.45 * b.r);
+    let foam = clamp(max(rolling * 0.8, froth * 0.75), 0.0, 1.0) * params.z;
+    color = vec4(mix(color.rgb, FOAM, foam), color.a);
 #ifdef TONEMAP_IN_SHADER
     color = tonemapping::tone_mapping(color, view.color_grading);
 #endif

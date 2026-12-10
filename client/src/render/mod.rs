@@ -8,6 +8,7 @@ mod art;
 mod auto_scale;
 mod borders;
 mod building;
+mod doodads;
 mod formation;
 mod grid;
 mod health_bar;
@@ -16,6 +17,7 @@ mod move_marker;
 mod rally;
 mod resolution;
 mod roads;
+mod scenery;
 mod terrain;
 pub mod walls;
 mod water;
@@ -24,6 +26,7 @@ pub use art::*;
 pub use auto_scale::*;
 pub use borders::*;
 pub use building::*;
+pub use doodads::*;
 pub use formation::*;
 pub use grid::*;
 pub use health_bar::*;
@@ -32,6 +35,7 @@ pub use move_marker::*;
 pub use rally::*;
 pub use resolution::*;
 pub use roads::*;
+pub use scenery::*;
 pub use terrain::*;
 pub use water::*;
 
@@ -43,6 +47,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(SceneryPlugin);
         app.add_plugins((WaterPlugin, RoadMaterialPlugin, LineMaterialPlugin))
             .init_resource::<DrawnBorders>()
             .init_resource::<HealthBarArt>()
