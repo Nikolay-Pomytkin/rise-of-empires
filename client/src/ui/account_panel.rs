@@ -1,6 +1,6 @@
 //! The Account panel: guest or signed in, signing in by email, and what a
 //! player can do with their account (`docs/accounts-plan.md`). Over the
-//! main menu or the History screen.
+//! main menu, the History screen or the Multiplayer screen.
 //!
 //! Signing in is a code sent to the address typed, typed back here; the
 //! browser game also finishes it when the email's link is opened in the
@@ -87,6 +87,13 @@ impl AccountPanel {
         account.refresh();
     }
 
+    /// Open it where an address is typed to sign in with: from a suggestion
+    /// to sign in, which has said why already.
+    pub fn open_to_sign_in(&mut self, account: &mut Account) {
+        self.open(account);
+        self.go(Step::SignInAddress);
+    }
+
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -145,16 +152,39 @@ pub fn open_site_page(ctx: &egui::Context, page: &str) {
     ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
-/// How the account is named in a corner: "Guest" or the address.
+/// How the account is named in a corner: the address, or for a guest
+/// "Sign in" while the server can sign them in ("Guest" while it can't).
 pub fn account_label(account: &Account) -> String {
     match &account.standing {
         Standing::Known(AccountInfo {
             email: Some(email), ..
         }) => email.clone(),
+        Standing::Known(_) if account.suggest_sign_in() => "Sign in".to_owned(),
         Standing::Known(_) => "Guest".to_owned(),
         Standing::Unknown => "Account".to_owned(),
         Standing::Off | Standing::Unreachable => "Offline".to_owned(),
     }
+}
+
+/// Why a guest should sign in, as the suggestions to do so say it.
+pub const SIGN_IN_WHY: &str = "You're playing as a guest. Sign in to keep your match \
+                               history on every computer and browser.";
+
+/// A guest is told why to sign in, with the button that does: on the
+/// Multiplayer screen and the History screen, while
+/// `Account::suggest_sign_in`.
+pub fn invite_to_sign_in(ui: &mut egui::Ui, account: &mut Account, panel: &mut AccountPanel) {
+    ui.vertical_centered(|ui| {
+        ui.label(
+            egui::RichText::new(SIGN_IN_WHY)
+                .size(13.0)
+                .color(palette::PARCHMENT_DIM),
+        );
+        ui.add_space(2.0);
+        if theme::atlas_button(ui, "Sign in", egui::vec2(130.0, 32.0), !panel.is_open()).clicked() {
+            panel.open_to_sign_in(account);
+        }
+    });
 }
 
 /// Take in what the server said to the panel's last request.
@@ -399,7 +429,7 @@ fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> b
                 ui,
                 &[
                     ("Sign in", code.is_some() && !busy, true),
-                    ("Send a new code", !busy, false),
+                    ("Send again", !busy, false),
                     ("Back", true, false),
                 ],
             );
@@ -416,7 +446,7 @@ fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> b
                     let pending = account.request(Method::Post, SIGNIN_FINISH_PATH, Some(json));
                     panel.ask(Asked::SignIn, pending);
                 }
-                Some("Send a new code") => {
+                Some("Send again") => {
                     let json = serde_json::json!({ "email": panel.email }).to_string();
                     let pending = account.request(Method::Post, SIGNIN_START_PATH, Some(json));
                     panel.ask(Asked::SignInCode, pending);
@@ -770,8 +800,15 @@ mod tests {
         assert_eq!(account_label(&account), "Account");
         account.told(AccountInfo::default());
         assert_eq!(account_label(&account), "Guest");
+        // A guest the server can sign in is asked to.
+        account.told(AccountInfo {
+            signin: true,
+            ..AccountInfo::default()
+        });
+        assert_eq!(account_label(&account), "Sign in");
         account.told(AccountInfo {
             email: Some("ada@example.com".to_owned()),
+            signin: true,
             ..AccountInfo::default()
         });
         assert_eq!(account_label(&account), "ada@example.com");

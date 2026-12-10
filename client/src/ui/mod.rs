@@ -235,6 +235,10 @@ impl Plugin for UiPlugin {
                 account_panel::close_account_panel,
             )
             .add_systems(
+                OnExit(GameState::Multiplayer),
+                account_panel::close_account_panel,
+            )
+            .add_systems(
                 EguiPrimaryContextPass,
                 history_screen::ui_history_screen.run_if(in_state(GameState::History)),
             )
@@ -250,7 +254,12 @@ impl Plugin for UiPlugin {
                 account_panel::ui_account_panel
                     .after(ui_main_menu)
                     .after(history_screen::ui_history_screen)
-                    .run_if(in_state(GameState::MainMenu).or(in_state(GameState::History))),
+                    .after(ui_multiplayer)
+                    .run_if(
+                        in_state(GameState::MainMenu)
+                            .or(in_state(GameState::History))
+                            .or(in_state(GameState::Multiplayer)),
+                    ),
             )
             // Menu fonts (installed once; active from the next egui pass)
             .add_systems(EguiPrimaryContextPass, theme::install_menu_fonts)

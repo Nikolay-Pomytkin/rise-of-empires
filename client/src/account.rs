@@ -116,6 +116,12 @@ impl Account {
         matches!(&self.standing, Standing::Known(info) if info.signin)
     }
 
+    /// Whether to suggest signing in: to a guest, while the server can send
+    /// the codes.
+    pub fn suggest_sign_in(&self) -> bool {
+        matches!(&self.standing, Standing::Known(info) if info.email.is_none() && info.signin)
+    }
+
     /// A request to the game's server for this account.
     pub fn request(&self, method: Method, path: &str, json: Option<String>) -> Pending {
         match api_url(path) {
@@ -398,6 +404,27 @@ mod tests {
         let (one, two) = (new_key(), new_key());
         assert_ne!(one.0, two.0);
         assert_ne!(one.0, [0; 32]);
+    }
+
+    #[test]
+    fn only_a_guest_is_asked_to_sign_in_and_only_when_it_can() {
+        let mut account = Account::load_or_make();
+        assert!(!account.suggest_sign_in(), "nothing known yet");
+        account.told(AccountInfo {
+            signin: true,
+            ..AccountInfo::default()
+        });
+        assert!(account.suggest_sign_in());
+        account.told(AccountInfo::default());
+        assert!(!account.suggest_sign_in(), "the server can't send codes");
+        account.told(AccountInfo {
+            email: Some("ada@example.com".to_owned()),
+            signin: true,
+            ..AccountInfo::default()
+        });
+        assert!(!account.suggest_sign_in(), "signed in already");
+        account.standing = Standing::Unreachable;
+        assert!(!account.suggest_sign_in());
     }
 
     #[test]
