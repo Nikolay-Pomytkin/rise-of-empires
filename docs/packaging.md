@@ -47,6 +47,8 @@ The site is the Cloudflare Pages project `rise-of-empires`. Production and previ
 - Two repository secrets: `CLOUDFLARE_API_TOKEN` (a token with the permission Account → Cloudflare Pages → Edit) and `CLOUDFLARE_ACCOUNT_ID`.
 - In the dashboard, **Settings → Build → Branch control**: automatic production branch deployments turned off. Left on, Cloudflare also builds every push to `main` itself, slowly, and deploys it a second time.
 
+`site/_headers` is copied to the root of what is deployed, and Cloudflare Pages sends the headers in it: every page refuses to be shown in another site's frame, and the pages around the game (landing, sign-in, privacy, terms, wiki) run only the site's own script files and talk only to this site, GitHub and the game's server. A page there with a script written into it would silently not run, so `build-site.sh` fails on one. The game's own page (`/play/`) has no such policy yet. A site built for another server (`RISE_SERVER_URL`) needs that server's address in `site/_headers` and `site/signin/signin.js` too.
+
 Only the newest commit on `main` is deployed. A run that finds `main` has moved on skips its deploy and leaves it to the newer commit's run.
 
 **Previews** of other branches are built by Cloudflare's git integration (Branch control: preview branch set to all non-production branches). `client/dist` is not committed, so the dashboard must run a build. In **Settings → Builds → Build configuration**:
