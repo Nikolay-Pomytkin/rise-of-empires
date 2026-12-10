@@ -4,7 +4,10 @@
 //!
 //! Signing in is a code sent to the address typed, typed back here; the
 //! browser game also finishes it when the email's link is opened in the
-//! same browser (`account::Account::await_link`). Changing the address
+//! same browser (`account::Account::await_link`), whether or not the panel
+//! is still open. While the panel waits for a code Esc doesn't go back
+//! (`esc_at`): the player is on their way to their email, so in the browser
+//! it leaves full screen. Changing the address
 //! takes a code sent to the new one and one sent to the current one, and
 //! deleting a signed-in account a code sent to it, so a copy's key alone
 //! can do neither.
@@ -45,6 +48,37 @@ enum Step {
     Delete,
     /// The code to delete a signed-in account is on its way.
     DeleteCode,
+}
+
+impl Step {
+    /// Whether a code sent by email is typed in here.
+    fn takes_a_code(self) -> bool {
+        matches!(
+            self,
+            Step::SignInCode | Step::ChangeCodes | Step::DeleteCode
+        )
+    }
+}
+
+/// What Esc does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Esc {
+    /// Shut the panel.
+    Close,
+    /// Back to the overview.
+    Back,
+    /// Stay: a code is on its way, and the player who presses Esc now is
+    /// leaving full screen for their email, not giving the code up. Only
+    /// the step's own Back or Cancel leaves it.
+    Stay,
+}
+
+fn esc_at(step: Step) -> Esc {
+    match step {
+        Step::Overview => Esc::Close,
+        step if step.takes_a_code() => Esc::Stay,
+        _ => Esc::Back,
+    }
 }
 
 /// What the panel has asked the server.
@@ -121,10 +155,7 @@ impl AccountPanel {
 }
 
 /// Shut it on leaving the screens it opens over.
-pub fn close_account_panel(mut panel: ResMut<AccountPanel>, mut account: ResMut<Account>) {
-    if panel.open {
-        account.stop_awaiting_link();
-    }
+pub fn close_account_panel(mut panel: ResMut<AccountPanel>) {
     *panel = AccountPanel::default();
 }
 
@@ -311,13 +342,22 @@ pub fn ui_account_panel(
         panel.news = Some(format!("Signed in as {email}."));
     }
     if keyboard.just_pressed(KeyCode::Escape) {
-        if panel.step == Step::Overview {
-            account.stop_awaiting_link();
-            *panel = AccountPanel::default();
-        } else {
-            panel.go(Step::Overview);
+        match esc_at(panel.step) {
+            Esc::Close => {
+                *panel = AccountPanel::default();
+                return;
+            }
+            Esc::Back => {
+                panel.go(Step::Overview);
+                return;
+            }
+            Esc::Stay => {
+                super::fullscreen::leave_fullscreen();
+                // Esc takes the keyboard from the line being typed in; a
+                // step with one line gets it back.
+                panel.focus = panel.step != Step::ChangeCodes;
+            }
         }
-        return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -367,7 +407,6 @@ pub fn ui_account_panel(
             theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
         });
     if close {
-        account.stop_awaiting_link();
         *panel = AccountPanel::default();
     }
 }
@@ -422,6 +461,9 @@ fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> b
             if cfg!(target_arch = "wasm32") {
                 words.push_str(" Or open the link in the email, in this browser.");
             }
+            if super::fullscreen::is_fullscreen() {
+                words.push_str(" Esc leaves full screen.");
+            }
             text(ui, &words);
             let typed = field(ui, &mut panel.code, "123 456", 7, &mut panel.focus);
             let code = clean_code(&panel.code);
@@ -451,10 +493,9 @@ fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> b
                     let pending = account.request(Method::Post, SIGNIN_START_PATH, Some(json));
                     panel.ask(Asked::SignInCode, pending);
                 }
-                Some(_) => {
-                    account.stop_awaiting_link();
-                    panel.go(Step::Overview);
-                }
+                // Back: the note of the sign-in stays, so the email's link
+                // still signs in while its code works.
+                Some(_) => panel.go(Step::Overview),
                 None => {}
             }
         }
@@ -791,6 +832,23 @@ mod tests {
             assert_eq!(privacy, "../privacy/");
         } else {
             assert_eq!(privacy, "https://rise-of-empires.com/privacy/");
+        }
+    }
+
+    #[test]
+    fn esc_never_gives_up_a_code_on_its_way() {
+        assert_eq!(esc_at(Step::Overview), Esc::Close);
+        for step in [
+            Step::SignInAddress,
+            Step::ChangeAddress,
+            Step::SignOut { everywhere: false },
+            Step::SignOut { everywhere: true },
+            Step::Delete,
+        ] {
+            assert_eq!(esc_at(step), Esc::Back, "{step:?}");
+        }
+        for step in [Step::SignInCode, Step::ChangeCodes, Step::DeleteCode] {
+            assert_eq!(esc_at(step), Esc::Stay, "{step:?}");
         }
     }
 

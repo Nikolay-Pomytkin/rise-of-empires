@@ -24,15 +24,59 @@ use crate::net::DEFAULT_SERVER_URL;
 /// Where the browser keeps the key. The website's sign-in page reads it.
 #[cfg(target_arch = "wasm32")]
 pub const KEY_STORAGE: &str = "rise-rts.account";
-/// The browser game's note of a sign-in it waits on: the address and the
-/// server, for the website's page to finish from the emailed link
-/// (`site/signin/`), which takes the note away once it has.
+/// The browser game's note of a sign-in it has asked a code for: the
+/// address, the server and when, for the website's page to finish from the
+/// emailed link (`site/signin/`), which takes the note away once it has.
+/// It is kept for as long as the code works, whatever the Account panel
+/// does meanwhile (shut, or gone back from the code), so the link signs in
+/// whenever it is opened in time.
 #[cfg(target_arch = "wasm32")]
 pub const SIGNIN_NOTE: &str = "rise-rts.signin";
 /// Seconds between looks at whether the website's page has finished a
 /// sign-in.
 #[cfg(target_arch = "wasm32")]
 const NOTE_LOOK_SECONDS: f32 = 1.5;
+/// How long a note of a sign-in is kept: as long as the code the server
+/// sent works (its `CODE_MINUTES`). The website's page goes by the same
+/// ten minutes.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+const NOTE_KEPT_SECONDS: u64 = 600;
+
+/// What the browser's storage holds of a sign-in asked for.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Note {
+    /// Nothing: none was asked for, or the website's page finished it and
+    /// took the note away.
+    Gone,
+    /// A note whose code still works.
+    Fresh,
+    /// A note whose code works no longer, or that can't be read.
+    Stale,
+}
+
+/// Read a note of a sign-in, as the storage holds it, `now` (seconds since
+/// 1970).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn read_note(text: Option<&str>, now: u64) -> Note {
+    let Some(text) = text else {
+        return Note::Gone;
+    };
+    let at = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|note| note.get("at")?.as_u64());
+    match at {
+        Some(at) if now.saturating_sub(at) < NOTE_KEPT_SECONDS => Note::Fresh,
+        _ => Note::Stale,
+    }
+}
+
+/// The note in this browser's storage, now.
+#[cfg(target_arch = "wasm32")]
+fn note_now() -> Note {
+    let text = local_storage().and_then(|storage| storage.get_item(SIGNIN_NOTE).ok().flatten());
+    read_note(text.as_deref(), crate::save_load::now_seconds())
+}
 
 /// The game's server over HTTP, from its WebSocket's address:
 /// `wss://host/ws` is `https://host`.
@@ -73,8 +117,9 @@ pub struct Account {
     /// What the server said when last asked.
     pub standing: Standing,
     asking: Option<Pending>,
-    /// The browser game waits on the website's page to finish a sign-in
-    /// from the emailed link; seconds until it looks again.
+    /// The browser game has asked for a code, which the website's page may
+    /// hand in from the emailed link; seconds until it looks again whether
+    /// the page has.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     waiting_on_link: Option<f32>,
 }
@@ -90,13 +135,23 @@ impl Account {
         Self::with_key(key)
     }
 
+    #[allow(unused_mut)]
     fn with_key(key: DeviceKey) -> Self {
-        Self {
+        let mut account = Self {
             key,
             standing: Standing::Unknown,
             asking: None,
             waiting_on_link: None,
+        };
+        // A code asked for before the page was loaded again may still be
+        // handed in by the emailed link.
+        #[cfg(target_arch = "wasm32")]
+        match note_now() {
+            Note::Fresh => account.waiting_on_link = Some(NOTE_LOOK_SECONDS),
+            Note::Stale => forget_signin_note(),
+            Note::Gone => {}
         }
+        account
     }
 
     pub fn key(&self) -> &DeviceKey {
@@ -161,7 +216,9 @@ impl Account {
 
     /// The browser game has asked for a code to `email`: leave a note for
     /// the website's page, which finishes the sign-in from the emailed link
-    /// in this browser, and watch for it to go.
+    /// in this browser, and watch for it to go. The note stays until the
+    /// sign-in is finished, another code is asked for or the code is too
+    /// old to work: shutting the Account panel doesn't take it away.
     pub fn await_link(&mut self, email: &str) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -182,7 +239,8 @@ impl Account {
         let _ = email;
     }
 
-    /// The sign-in is over, one way or another: nothing to watch for.
+    /// The code was typed in and taken: the sign-in is finished, with
+    /// nothing left for the emailed link to do.
     pub fn stop_awaiting_link(&mut self) {
         self.waiting_on_link = None;
         forget_signin_note();
@@ -351,7 +409,9 @@ fn hear_the_server(mut account: ResMut<Account>) {
 }
 
 /// The browser game: once the website's page has taken the note of a
-/// sign-in away, it has finished it, so ask the server.
+/// sign-in away, it has finished it, so ask the server. A note whose code
+/// works no longer is thrown away. This goes on whether or not the Account
+/// panel is open.
 #[allow(unused_mut, unused_variables)]
 fn watch_for_the_link(time: Res<Time>, mut account: ResMut<Account>) {
     #[cfg(target_arch = "wasm32")]
@@ -364,14 +424,16 @@ fn watch_for_the_link(time: Res<Time>, mut account: ResMut<Account>) {
             account.waiting_on_link = Some(wait);
             return;
         }
-        let noted = local_storage()
-            .and_then(|storage| storage.get_item(SIGNIN_NOTE).ok().flatten())
-            .is_some();
-        if noted {
-            account.waiting_on_link = Some(NOTE_LOOK_SECONDS);
-        } else {
-            account.waiting_on_link = None;
-            account.refresh();
+        match note_now() {
+            Note::Fresh => account.waiting_on_link = Some(NOTE_LOOK_SECONDS),
+            Note::Gone => {
+                account.waiting_on_link = None;
+                account.refresh();
+            }
+            Note::Stale => {
+                account.waiting_on_link = None;
+                forget_signin_note();
+            }
         }
     }
 }
@@ -397,6 +459,29 @@ mod tests {
         assert_eq!(api_base("https://example.com/ws"), None);
         assert_eq!(api_base("wss://"), None);
         assert_eq!(api_base("wss://host/other/ws"), None);
+    }
+
+    #[test]
+    fn a_note_of_a_sign_in_is_good_for_as_long_as_its_code() {
+        let note = r#"{"email":"ada@example.com","server":"https://example.com","at":1000}"#;
+        assert_eq!(read_note(None, 1_000), Note::Gone);
+        assert_eq!(read_note(Some(note), 1_000), Note::Fresh);
+        assert_eq!(
+            read_note(Some(note), 1_000 + NOTE_KEPT_SECONDS - 1),
+            Note::Fresh
+        );
+        assert_eq!(
+            read_note(Some(note), 1_000 + NOTE_KEPT_SECONDS),
+            Note::Stale
+        );
+        // A clock set back since: still good, until its ten minutes pass.
+        assert_eq!(read_note(Some(note), 900), Note::Fresh);
+        // One that can't be read, or says nothing of when, is thrown away.
+        assert_eq!(read_note(Some("not a note"), 1_000), Note::Stale);
+        assert_eq!(
+            read_note(Some(r#"{"email":"ada@example.com"}"#), 1_000),
+            Note::Stale
+        );
     }
 
     #[test]
