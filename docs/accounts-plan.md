@@ -170,7 +170,7 @@ The privacy policy is written from what the server keeps:
 
 It needs from the owner: who is named as responsible, a contact address, a minimum age, and a read by someone who knows the law where they live. Claude's draft is a draft, not legal advice.
 
-The game shows no notice about any of this when it starts (the owner's decision; one shipped in 0.7.0 and was taken out). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
+The game shows no notice about any of this when it starts (the owner's decision; the first build of this had one, since taken out). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
 
 ## The server's side
 

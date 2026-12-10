@@ -430,13 +430,7 @@ pub fn offer(ctx: &egui::Context, keyboard: &ButtonInput<KeyCode>) -> Option<boo
 
 /// A plaque in the middle of the screen over a shade that takes the
 /// pointer, with a main button and a second one. Returns which was clicked.
-/// (The main menu's notice of the match history is one too.)
-pub(super) fn plaque(
-    ctx: &egui::Context,
-    title: &str,
-    text: &str,
-    buttons: (&str, &str),
-) -> (bool, bool) {
+fn plaque(ctx: &egui::Context, title: &str, text: &str, buttons: (&str, &str)) -> (bool, bool) {
     let screen = ctx.screen_rect();
     egui::Area::new(egui::Id::new("tutorial_scrim"))
         .order(egui::Order::Foreground)
