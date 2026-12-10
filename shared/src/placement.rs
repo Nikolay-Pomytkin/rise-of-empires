@@ -647,7 +647,7 @@ pub fn check_site(
     let (cx, cz) = grid_position(x, z);
     let mut on_water = false;
     for (tx, tz) in footprint_tiles(def.footprint, cx, cz) {
-        if tx.abs() > half || tz.abs() > half {
+        if tx.unsigned_abs() > half.unsigned_abs() || tz.unsigned_abs() > half.unsigned_abs() {
             return Err(SiteProblem::OffMap);
         }
         on_water |= map.terrain(tx, tz) == Terrain::Water;
