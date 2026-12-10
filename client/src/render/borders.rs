@@ -118,8 +118,8 @@ pub fn update_borders(
     let material = materials.add(LineMaterial::default());
     for (player, segments) in border_segments(territory) {
         let color = border_color(player);
-        // A soft wide glow under a crisp line.
-        for (width, alpha, z) in [(10.0, 0.18, 0.0), (3.0, 0.85, 0.01)] {
+        // A soft wide glow under a fine line.
+        for (width, alpha, z) in [(8.0, 0.14, 0.0), (2.0, 0.8, 0.01)] {
             commands.spawn((
                 BorderLine,
                 Mesh2d(meshes.add(ribbon(&segments, width, color.with_alpha(alpha)))),

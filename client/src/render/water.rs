@@ -1,8 +1,13 @@
 //! The terrain's shader materials. Moving water (`assets/shaders/water.wgsl`):
 //! two copies of the ripple texture drift across each other, so the sea
 //! rolls and glints; the terrain's vertex colours still give it its depth
-//! and biome tint. And land layers cut smoothly at the coast
-//! (`assets/shaders/land.wgsl`).
+//! and biome tint; and lines of surf roll in toward the shore. And land
+//! layers cut smoothly at the coast (`assets/shaders/land.wgsl`), the sand
+//! darker where the waves wet it.
+//!
+//! With the scenery setting off ([`super::Scenery`]) the shaders skip the
+//! surf, the wet sand and the second ground sample that hides a texture's
+//! repeat: each material carries the setting in a uniform.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
@@ -40,6 +45,10 @@ pub struct LandMaterial {
     /// unused). Zero reach keeps it still.
     #[uniform(5)]
     pub wander: Vec4,
+    /// (1 with the scenery setting on, else 0; how much the waves wet this
+    /// layer: 1 for sand, 0 for grass; unused; unused).
+    #[uniform(6)]
+    pub look: Vec4,
 }
 
 impl Material2d for LandMaterial {
@@ -58,6 +67,15 @@ pub struct WaterMaterial {
     #[texture(0)]
     #[sampler(1)]
     pub ripples: Handle<Image>,
+    /// (texture repeat in tiles, map half side in tiles, 1 with the scenery
+    /// setting on else 0, unused).
+    #[uniform(2)]
+    pub params: Vec4,
+    /// The coast field, as for [`LandMaterial::coast`]: the surf runs
+    /// along it.
+    #[texture(3)]
+    #[sampler(4)]
+    pub coast: Handle<Image>,
 }
 
 impl Material2d for WaterMaterial {

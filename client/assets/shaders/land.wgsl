@@ -5,9 +5,16 @@
 // over a few tiles, so the cut-off it draws is a smooth curve, not the
 // tiles' staircase. The grass's edge wanders with smooth noise, so the strip
 // of sand along a shore swells and narrows like a real beach.
+//
+// With the scenery setting on, two more things:
+// - The texture is sampled a second time, turned and scaled, and the two
+//   samples trade places in patches a few tiles across, so its repeat every
+//   dozen tiles (and its ripples all running one way) stops showing.
+// - Sand is darker in a band just above the waterline, which swells and
+//   ebbs as the waves wash in.
 #import bevy_sprite::{
     mesh2d_vertex_output::VertexOutput,
-    mesh2d_view_bindings::view,
+    mesh2d_view_bindings::{globals, view},
 }
 
 #ifdef TONEMAP_IN_SHADER
@@ -24,6 +31,18 @@
 // (how far the cut-off wanders either way, in coast-field units; the size
 // of its broad wander, in tiles; how far its fine raggedness reaches; unused)
 @group(#{MATERIAL_BIND_GROUP}) @binding(5) var<uniform> wander: vec4<f32>;
+// (1 with the scenery setting on, else 0; how much the waves wet this layer:
+// 1 for sand, 0 for grass; unused; unused)
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var<uniform> look: vec4<f32>;
+
+// The second sample's scale, and how big the patches are in which it shows,
+// in tiles. It is also turned by about 37 degrees ([`turn`]).
+const SECOND_SCALE: f32 = 0.77;
+const PATCH_TILES: f32 = 7.0;
+// How much darker wet sand is, and where the wet band ends inland (in
+// coast-field units; the waterline is near 0.5).
+const WET_DARKEN: f32 = 0.28;
+const WET_REACH: f32 = 0.6;
 
 // A hash of a lattice point, in [0, 1].
 fn hash(p: vec2<i32>) -> f32 {
@@ -45,16 +64,34 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(top, bottom, t.y);
 }
 
+// `p` turned by about 37 degrees.
+fn turn(p: vec2<f32>) -> vec2<f32> {
+    return vec2(0.799 * p.x - 0.602 * p.y, 0.602 * p.x + 0.799 * p.y);
+}
+
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
-    var color = textureSample(ground, ground_sampler, mesh.uv);
+    // The terrain's uv is grid position over the texture's repeat.
+    let grid = mesh.uv * params.x;
+    // Both samples are taken whatever the setting, so they stay in uniform
+    // control flow; with it off the second is simply not used.
+    let first = textureSample(ground, ground_sampler, mesh.uv);
+    let second = textureSample(ground, ground_sampler, turn(mesh.uv) * SECOND_SCALE + vec2(0.31, 0.17));
+    let patches = value_noise(grid / PATCH_TILES + vec2(29.0, 7.0));
+    // Mostly one sample or the other: an even mix of the two would look
+    // washed out.
+    let pick = smoothstep(0.4, 0.6, patches) * look.x;
+    var color = mix(first, second, pick);
 #ifdef VERTEX_COLORS
     color = color * mesh.color;
 #endif
-    // The terrain's uv is grid position over the texture's repeat.
-    let grid = mesh.uv * params.x;
     let side = 2.0 * params.y + 1.0;
     let land = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side).r;
+    // Wet sand: the band above the waterline reaches a little further when
+    // a wave washes in, at times that differ along the shore.
+    let wash = 0.012 * sin(globals.time * 0.9 + value_noise(grid / 3.0) * 6.283);
+    let wet = (1.0 - smoothstep(0.5, WET_REACH + wash, land)) * look.x * look.y;
+    color = vec4(color.rgb * (1.0 - WET_DARKEN * wet), color.a);
     let broad = 0.7 * value_noise(grid / wander.y) + 0.3 * value_noise(grid / (wander.y * 0.37) + vec2(17.0, 5.0));
     let fine = value_noise(grid / 0.55 + vec2(3.0, 41.0));
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z;

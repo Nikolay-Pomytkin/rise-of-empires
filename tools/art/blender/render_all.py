@@ -8,7 +8,8 @@ and unit animation frames under <out_dir>/<sheet>/, HUD portraits under
 <out_dir>/portrait/, and <out_dir>/meta.json. Pass `portraits` as a name to
 render only the portraits, `leaders` for only the leader portraits, `units`
 for the animated units other than citizens, or
-`portrait:<name>` for one portrait (e.g. `portrait:granary_asian`). Then run
+`portrait:<name>` for one portrait (e.g. `portrait:granary_asian`), or
+`doodads` for the small ground details (under <out_dir>/doodads/). Then run
 tools/art/post.py to filter, tint, and pack them into client/assets.
 """
 
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import army  # noqa: E402
 import caravan  # noqa: E402
+import doodads  # noqa: E402
 import siege  # noqa: E402
 import fields  # noqa: E402
 import flora  # noqa: E402
@@ -732,6 +734,29 @@ def render_citizen(out, meta, culture="european"):
     render_sheet(out, meta, key, lambda: models.Citizen(culture), CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
 
 
+def render_doodads(out, meta):
+    """Render every biome's ground details (doodads.py) to
+    `out/doodads/<biome>_<name>.png`, each with its shadow pass and no
+    mask: they have no team colour and no pads. They are rendered straight
+    at their own density (`doodads.DENSITY`), all in one frame size."""
+    folder = os.path.join(out, "doodads")
+    os.makedirs(folder, exist_ok=True)
+    biomes = {}
+    for biome, items in doodads.DOODADS.items():
+        biomes[biome] = []
+        for name, builder, across, top in items:
+            scene = kit.reset_scene()
+            dims = doodads.build(builder, across, top)
+            print(f"[art] doodad {biome}_{name}: " + " x ".join(f"{v:.2f}" for v in dims) + " tiles", flush=True)
+            ground = kit.shadow_ground()
+            anchor, size = kit.frame_bounds(scene, *doodads.BOUNDS, SUPERSAMPLE, doodads.DENSITY)
+            stem = os.path.join(folder, f"{biome}_{name}")
+            kit.render_to(stem + ".png")
+            kit.render_shadow_to(stem + "_shadow.png", ground)
+            biomes[biome].append({"name": name, "anchor": anchor, "size": size})
+    meta["doodads"] = {"density": doodads.DENSITY, "biomes": biomes}
+
+
 def render_portraits(out, meta, names=None):
     folder = os.path.join(out, "portrait")
     os.makedirs(folder, exist_ok=True)
@@ -791,6 +816,10 @@ def main():
             started = time.time()
             render_sheet(out, meta, key, make_rig, anims, bounds, scale)
             print(f"[art] {key}: {time.time() - started:.1f}s", flush=True)
+    if not only or "doodads" in only:
+        started = time.time()
+        render_doodads(out, meta)
+        print(f"[art] doodads: {time.time() - started:.1f}s", flush=True)
     # `portrait:<name>` renders one portrait; `leaders` all leader portraits.
     wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
     unknown = wanted - PORTRAITS.keys()

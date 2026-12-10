@@ -7,6 +7,9 @@
 /// Z-layer constants for consistent ordering.
 pub mod layers {
     pub const GROUND: f32 = 0.0;
+    /// Small details lying on the ground (`render::doodads`): over the
+    /// terrain, under roads, fields and everything else.
+    pub const DOODADS: f32 = 0.1;
     /// Roads lie on the terrain, under fields and everything else.
     pub const ROADS: f32 = 0.25;
     /// Farm fields lie flat on the ground: above the terrain, under borders,

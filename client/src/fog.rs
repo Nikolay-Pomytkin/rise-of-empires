@@ -13,6 +13,10 @@
 //! inside its border. A tile remembers how far it was ever seen rather than
 //! just whether it was, so what has been explored keeps the same soft edge.
 //!
+//! It is drawn with its own shader ([`FogMaterial`], `assets/shaders/fog.wgsl`):
+//! land never seen is dark parchment with a ragged edge, and explored land
+//! out of sight is dimmed.
+//!
 //! The fog is presentation, like the rest of the client: every client runs the
 //! whole deterministic sim, so the fog only decides what this player is shown.
 //! It never feeds back into the sim. It updates once per sim tick, from the
@@ -23,8 +27,9 @@ use bevy::ecs::system::NonSend;
 use bevy::image::ImageSampler;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::sprite_render::AlphaMode2d;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use shared::{EntityType, PlayerId, WorldSnapshot};
 
 use crate::game_state::GameState;
@@ -80,13 +85,14 @@ pub struct FogPlugin;
 
 impl Plugin for FogPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            update_fog
-                .after(crate::session::drive_sim)
-                .before(crate::presentation::sync_presentation)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
-        );
+        app.add_plugins(Material2dPlugin::<FogMaterial>::default())
+            .add_systems(
+                Update,
+                update_fog
+                    .after(crate::session::drive_sim)
+                    .before(crate::presentation::sync_presentation)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            );
     }
 }
 
@@ -102,6 +108,28 @@ pub enum Knowledge {
 /// Marker for the fog overlay mesh.
 #[derive(Component)]
 pub struct FogLayer;
+
+/// What the fog overlay is drawn with (`assets/shaders/fog.wgsl`).
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct FogMaterial {
+    /// (tiles along a side of the fog texture, unused, unused, unused).
+    #[uniform(0)]
+    pub params: Vec4,
+    /// [`FogOfWar::image`].
+    #[texture(1)]
+    #[sampler(2)]
+    pub fog: Handle<Image>,
+}
+
+impl Material2d for FogMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/fog.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+}
 
 #[derive(Resource)]
 pub struct FogOfWar {
@@ -119,7 +147,7 @@ pub struct FogOfWar {
     image: Handle<Image>,
     /// The overlay's material. Touched whenever the image changes: a 2D
     /// material keeps its texture binding until the material itself changes.
-    material: Handle<ColorMaterial>,
+    material: Handle<FogMaterial>,
     /// Debug: show everything.
     pub reveal_all: bool,
     /// The local player holds the Cosmodrome: they see the whole map, and
@@ -133,7 +161,7 @@ pub struct FogOfWar {
 }
 
 impl FogOfWar {
-    pub(crate) fn new(half: i32, image: Handle<Image>, material: Handle<ColorMaterial>) -> Self {
+    pub(crate) fn new(half: i32, image: Handle<Image>, material: Handle<FogMaterial>) -> Self {
         let side = (half * 2 + 1) as usize;
         Self {
             half,
@@ -373,7 +401,7 @@ fn union(
 pub fn spawn_fog(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<ColorMaterial>,
+    materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
     half: i32,
 ) {
@@ -411,10 +439,9 @@ pub fn spawn_fog(
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
-    let material = materials.add(ColorMaterial {
-        texture: Some(image.clone()),
-        alpha_mode: AlphaMode2d::Blend,
-        ..default()
+    let material = materials.add(FogMaterial {
+        params: Vec4::new(side as f32, 0.0, 0.0, 0.0),
+        fog: image.clone(),
     });
     commands.spawn((
         FogLayer,
@@ -459,7 +486,7 @@ fn update_fog(
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     mut images: ResMut<Assets<Image>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
 ) {
     let Some(mut fog) = fog else {
         return;
