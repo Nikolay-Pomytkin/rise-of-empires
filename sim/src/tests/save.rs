@@ -356,7 +356,10 @@ fn every_kind_of_value_survives_the_file() {
             workplace: Some(workplace),
             citizen: Some(Citizen),
             repath: Some(Repath),
-            path_due: Some(PathDue),
+            path_due: Some(PathDue {
+                since: index as u64,
+            }),
+            unreached: Some(Unreached),
             new_task: index % 2 == 0,
             new_target: index % 3 == 0,
             ..crate::SavedEntity::default()

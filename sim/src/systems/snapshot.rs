@@ -39,7 +39,8 @@ type HiddenState<'a> = (
         Option<&'a Explorer>,
         Option<&'a Trader>,
         Option<&'a Merchant>,
-        Has<PathDue>,
+        Option<&'a PathDue>,
+        Has<Unreached>,
     ),
 );
 
@@ -109,7 +110,7 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        (explorer, trader, merchant, path_due),
+        (explorer, trader, merchant, path_due, unreached),
     ) in rows
     {
         h.option(merchant, |h, merchant| {
@@ -223,7 +224,8 @@ fn hidden_state_digest(
             });
         });
         h.bool(repath.is_some());
-        h.bool(path_due);
+        h.option(path_due, |h, due| h.u64(due.since));
+        h.bool(unreached);
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {

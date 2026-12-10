@@ -143,6 +143,7 @@ saved_entity! {
     path: Path,
     repath: Repath,
     path_due: PathDue,
+    unreached: Unreached,
     selected: Selected,
     task: CitizenTask,
     idle: IdleTicks,
