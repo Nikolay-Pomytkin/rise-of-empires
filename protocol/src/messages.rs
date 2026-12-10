@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use shared::{GameCommand, PlayerId, SkirmishSetup, WorldSnapshot};
 
+use crate::history::{DeviceKey, MatchId};
 use crate::{
     LobbyCode, LobbyInfo, LobbySettings, LobbySummary, SeatChoice, SeatInfo, SessionToken,
     SnapshotDelta,
@@ -19,6 +20,10 @@ pub enum ClientMessage {
         /// The token from an earlier [`ServerMessage::Welcome`], to take
         /// back the seat a dropped connection left.
         resume: Option<SessionToken>,
+        /// This copy of the game's key ([`crate::history`]): the server
+        /// records the player's matches to the account it belongs to. Sent
+        /// only to the game's own server, never to one a player typed in.
+        device: Option<DeviceKey>,
     },
     /// Ask for the public lobbies. Answered with [`ServerMessage::LobbyList`].
     ListLobbies,
@@ -91,6 +96,9 @@ pub enum ServerMessage {
         /// The human players. Computer opponents are the players after them,
         /// up to `setup.player_count()`.
         roster: Vec<SeatInfo>,
+        /// The match's id in the players' histories
+        /// ([`crate::history::entry_path`]).
+        match_id: MatchId,
     },
     /// The whole world. Sent when a client enters a match.
     Keyframe(WorldSnapshot),
@@ -163,6 +171,13 @@ mod tests {
             protocol_version: crate::PROTOCOL_VERSION,
             name: "Ada".to_string(),
             resume: Some(SessionToken(u128::MAX - 7)),
+            device: Some(DeviceKey([9; 32])),
+        });
+        roundtrip_client(ClientMessage::Hello {
+            protocol_version: crate::PROTOCOL_VERSION,
+            name: "Ben".to_string(),
+            resume: None,
+            device: None,
         });
         roundtrip_client(ClientMessage::ListLobbies);
         roundtrip_client(ClientMessage::CreateLobby {
@@ -264,6 +279,7 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::Delete {
             entities: vec![EntityId(2), EntityId(u64::MAX)],
         }));
+        roundtrip_client(ClientMessage::Command(GameCommand::Resign));
         roundtrip_client(ClientMessage::Chat {
             text: "gg, wp — ça va? 你好".to_string(),
         });
@@ -277,9 +293,13 @@ mod tests {
             protocol_version: crate::PROTOCOL_VERSION,
             name: "Ada".to_string(),
             resume: Some(token),
+            device: Some(DeviceKey([3; 32])),
         };
         match decode(&encode(&hello)).expect("decodes") {
-            ClientMessage::Hello { resume, .. } => assert_eq!(resume, Some(token)),
+            ClientMessage::Hello { resume, device, .. } => {
+                assert_eq!(resume, Some(token));
+                assert_eq!(device, Some(DeviceKey([3; 32])));
+            }
             other => panic!("{other:?}"),
         }
         let welcome = ServerMessage::Welcome {
@@ -331,6 +351,7 @@ mod tests {
                 setup: SkirmishSetup::against_ai(3, AiDifficulty::Hard),
                 you: PlayerId(2),
                 roster: vec![seat],
+                match_id: MatchId::from_random(u128::MAX / 3),
             },
             ServerMessage::Keyframe(WorldSnapshot::new(7)),
             ServerMessage::MatchEnded {

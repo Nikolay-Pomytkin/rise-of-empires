@@ -25,6 +25,10 @@ pub fn ui_main_menu(
     mut settings: ResMut<crate::settings::Settings>,
     update: Res<crate::update::UpdateNotice>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    (mut account, mut account_panel): (
+        ResMut<crate::account::Account>,
+        ResMut<super::AccountPanel>,
+    ),
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -92,6 +96,12 @@ pub fn ui_main_menu(
                     if theme::atlas_button(ui, "Multiplayer", BUTTON_SIZE, true).clicked() {
                         next_state.set(GameState::Multiplayer);
                     }
+                    if theme::atlas_button(ui, "History", BUTTON_SIZE, true)
+                        .on_hover_text("The matches you have played, and how they went")
+                        .clicked()
+                    {
+                        next_state.set(GameState::History);
+                    }
                     if theme::atlas_button(ui, "Settings", BUTTON_SIZE, true).clicked() {
                         settings_menu.open = true;
                     }
@@ -116,12 +126,33 @@ pub fn ui_main_menu(
             });
         });
 
-    // The first time the game starts, offer the tutorial.
+    // The account the history is kept to, in the corner.
+    super::history_screen::account_chip(ctx, &mut account, &mut account_panel);
+
+    // The first time the game starts, offer the tutorial; then, once, say
+    // that it keeps a history of the matches played.
     if !settings.tutorial_offered {
         match super::tutorial::offer(ctx, &keyboard) {
             Some(true) => start_tutorial(&mut setup, &mut settings, &mut next_state),
             Some(false) => settings.tutorial_offered = true,
             None => {}
+        }
+    } else if !settings.history_notice_seen && !account_panel.is_open() {
+        let (seen, policy) = super::tutorial::plaque(
+            ctx,
+            "Your match history",
+            "The game now keeps a History of your matches, on the main menu: \
+             multiplayer matches on the game's server, and the single-player \
+             matches you play. Only you see it. Single-player history can be \
+             switched off in Settings, under Privacy; the privacy policy says \
+             what is kept and for how long.",
+            ("Got it", "Privacy policy"),
+        );
+        if policy {
+            super::account_panel::open_site_page(ctx, "privacy");
+        }
+        if seen || policy || keyboard.just_pressed(KeyCode::Escape) {
+            settings.history_notice_seen = true;
         }
     }
 

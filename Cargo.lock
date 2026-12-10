@@ -1605,6 +1605,7 @@ dependencies = [
  "console_error_panic_hook",
  "dirs",
  "ewebsock",
+ "getrandom 0.3.4",
  "js-sys",
  "libc",
  "miniz_oxide",
@@ -1612,6 +1613,7 @@ dependencies = [
  "ron 0.8.1",
  "rustls",
  "serde",
+ "serde_json",
  "shared",
  "sim",
  "ureq",
@@ -3751,6 +3753,7 @@ checksum = "3eb8486b569e12e2c32ad3e204dbaba5e4b5b216e9367044f25f1dba42341773"
 name = "protocol"
 version = "0.7.0"
 dependencies = [
+ "miniz_oxide",
  "postcard",
  "serde",
  "serde_json",

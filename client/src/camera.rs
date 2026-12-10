@@ -33,6 +33,9 @@ impl Plugin for CameraPlugin {
             .add_systems(
                 Update,
                 (
+                    // Asked for during a match too: a replay seen through
+                    // another player's eyes (`CameraHome::go_home_again`).
+                    go_home,
                     camera_pan,
                     camera_zoom,
                     camera_edge_pan,
@@ -268,8 +271,17 @@ pub struct CameraHome {
     pub resume: Option<crate::save_load::SavedCamera>,
 }
 
+impl CameraHome {
+    /// Centre the camera on the local player's start again (a replay seen
+    /// through another player's eyes).
+    pub fn go_home_again(&mut self) {
+        self.pending = true;
+    }
+}
+
 /// Centre the camera on the player's start when a new match begins (not when
-/// resuming from pause, which also enters `InGame`).
+/// resuming from pause, which also enters `InGame`), or when a replay is
+/// seen through another player's eyes.
 fn go_home(
     mut home: ResMut<CameraHome>,
     settings: Res<CameraSettings>,

@@ -71,6 +71,9 @@ pub struct Seen {
     /// players (a captured city) was taken, not built, trained or
     /// destroyed.
     others: HashSet<EntityId>,
+    /// They resigned: everything of theirs left the map, and none of it
+    /// was destroyed or lost.
+    resigned: bool,
 }
 
 impl Seen {
@@ -103,6 +106,7 @@ impl Seen {
             seen.stock = me.resources;
             seen.rares = me.rares.clone();
             seen.looted = me.looted;
+            seen.resigned = me.resigned;
         }
         seen
     }
@@ -123,6 +127,15 @@ pub struct Names<'a> {
 
 /// What happened between `before` and `now`, in the order it is logged.
 pub fn happenings(before: &Seen, now: &Seen, names: &Names) -> Vec<(String, Happening)> {
+    // A resignation takes everything off the map at once: one line for it,
+    // not a loss for every unit and building.
+    if now.resigned {
+        return if before.resigned {
+            Vec::new()
+        } else {
+            vec![("You resigned the match".to_owned(), Happening::Note)]
+        };
+    }
     let mut out = Vec::new();
     let mut ids: Vec<&EntityId> = now.buildings.keys().collect();
     ids.sort();
@@ -249,6 +262,12 @@ pub struct EventLog {
 }
 
 impl EventLog {
+    /// Compare the next snapshot with nothing: a replay jumped, and what
+    /// changed meanwhile is no news. The lines shown stay.
+    pub fn start_over(&mut self) {
+        self.seen = None;
+    }
+
     /// Add a line that no snapshot tells of: something the game did by
     /// itself, or (`bad`) could not do.
     pub fn note(&mut self, text: impl Into<String>, bad: bool) {
@@ -446,6 +465,7 @@ mod tests {
             rares: Vec::new(),
             looted: ResourceBundle::default(),
             others: Default::default(),
+            resigned: false,
         }
     }
 
@@ -495,6 +515,24 @@ mod tests {
         piece.owner = Some(PlayerId::PLAYER_1);
         snapshot.entities.push(piece);
         assert!(Seen::of(&snapshot, PlayerId::PLAYER_1).buildings.is_empty());
+    }
+
+    #[test]
+    fn a_resignation_is_one_line_and_no_losses() {
+        let names = names_for_tests();
+        let before = seen(
+            &[(10, UnitType::Citizen), (11, UnitType::Infantry)],
+            &[(1, BuildingType::TownCenter, true)],
+        );
+        let mut now = seen(&[], &[]);
+        now.resigned = true;
+        let lines: Vec<String> = happenings(&before, &now, &names)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(lines, ["You resigned the match"]);
+        // Said once.
+        assert!(happenings(&now, &now, &names).is_empty());
     }
 
     #[test]

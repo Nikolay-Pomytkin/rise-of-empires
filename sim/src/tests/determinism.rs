@@ -192,6 +192,7 @@ fn test_snapshot_hash_consistency() {
             rares: Vec::new(),
             looted: shared::ResourceBundle::ZERO,
             goals: Vec::new(),
+            resigned: false,
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -232,6 +233,7 @@ fn test_snapshot_hash_different() {
             rares: Vec::new(),
             looted: shared::ResourceBundle::ZERO,
             goals: Vec::new(),
+            resigned: false,
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -375,6 +377,7 @@ fn full_snapshot() -> WorldSnapshot {
             rares: Vec::new(),
             looted: shared::ResourceBundle::ZERO,
             goals: Vec::new(),
+            resigned: false,
         }],
         sim_digest: 0,
         market: MarketPrices::default(),
@@ -385,7 +388,7 @@ fn full_snapshot() -> WorldSnapshot {
 #[test]
 fn hash_covers_every_snapshot_field() {
     type Edit = fn(&mut WorldSnapshot);
-    let edits: [(&str, Edit); 35] = [
+    let edits: [(&str, Edit); 36] = [
         ("tick", |s| s.tick += 1),
         ("entity type", |s| {
             s.entities[0].entity_type = EntityType::Unit(UnitType::Infantry)
@@ -470,6 +473,7 @@ fn hash_covers_every_snapshot_field() {
         ("defeated", |s| s.players[0].status = PlayerStatus::Defeated),
         ("capital", |s| s.players[0].capital = Some(EntityId(2))),
         ("land share", |s| s.players[0].land_share = 1),
+        ("resigned", |s| s.players[0].resigned = true),
         ("trade roads", |s| {
             s.players[0].trade_roads = vec![(EntityId(2), EntityId(9))]
         }),

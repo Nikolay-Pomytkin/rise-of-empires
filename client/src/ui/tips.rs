@@ -236,7 +236,8 @@ pub fn offer_tips(
 ) {
     if session.started && !tips.offered {
         // Nor in a saved match carried on, which the player knows already.
-        if (setup.tutorial || session.loaded) && !session.remote {
+        // Nor over a replay, which is watched rather than played.
+        if (setup.tutorial || session.loaded || session.watching()) && !session.remote {
             tips.offered = true;
         } else {
             tips.offer(&settings);

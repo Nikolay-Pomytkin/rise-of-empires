@@ -268,8 +268,9 @@ pub struct PlayerSnapshot {
     /// The town center the player started with.
     #[serde(default)]
     pub capital: Option<EntityId>,
-    /// Their share of the map's land, in thousandths. Kept only in a
-    /// territory match; zero otherwise.
+    /// Their share of the map's land, in thousandths, as of the last whole
+    /// second. A territory match is won by it; in every match the history's
+    /// figures read it.
     #[serde(default)]
     pub land_share: u32,
     /// The trade roads the player's caravans have opened: pairs of trade
@@ -294,6 +295,10 @@ pub struct PlayerSnapshot {
     /// order reached.
     #[serde(default)]
     pub goals: Vec<String>,
+    /// They gave the match up ([`crate::GameCommand::Resign`]): their
+    /// status is `Defeated`, by their own hand.
+    #[serde(default)]
+    pub resigned: bool,
 }
 
 impl PlayerSnapshot {
@@ -505,6 +510,7 @@ impl WorldSnapshot {
             for goal in &player.goals {
                 h.str(goal);
             }
+            h.u8(u8::from(player.resigned));
         }
 
         h.u64(self.sim_digest);

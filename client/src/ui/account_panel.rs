@@ -1,0 +1,781 @@
+//! The Account panel: guest or signed in, signing in by email, and what a
+//! player can do with their account (`docs/accounts-plan.md`). Over the
+//! main menu or the History screen.
+//!
+//! Signing in is a code sent to the address typed, typed back here; the
+//! browser game also finishes it when the email's link is opened in the
+//! same browser (`account::Account::await_link`). Changing the address
+//! takes a code sent to the new one and one sent to the current one, and
+//! deleting a signed-in account a code sent to it, so a copy's key alone
+//! can do neither.
+
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use protocol::history::{
+    clean_code, clean_email, AccountInfo, ACCOUNT_PATH, DELETE_START_PATH, EMAIL_FINISH_PATH,
+    EMAIL_START_PATH, EXPORT_PATH, MAX_EMAIL_CHARS, SIGNIN_FINISH_PATH, SIGNIN_START_PATH,
+    SIGNOUT_PATH,
+};
+
+use super::theme::{self, palette};
+use crate::account::{Account, Standing};
+use crate::http::{Method, Pending, UNREACHABLE};
+
+const WIDTH: f32 = 470.0;
+const BUTTON: egui::Vec2 = egui::vec2(220.0, 36.0);
+const SMALL_BUTTON: egui::Vec2 = egui::vec2(150.0, 34.0);
+const FIELD_HEIGHT: f32 = 32.0;
+
+/// Where the panel is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Step {
+    #[default]
+    Overview,
+    /// Typing the address to sign in with.
+    SignInAddress,
+    /// The code is on its way: typing it.
+    SignInCode,
+    /// Typing the new address.
+    ChangeAddress,
+    /// Two codes on their way: typing both.
+    ChangeCodes,
+    /// Asked: sign out of this copy, or every copy.
+    SignOut { everywhere: bool },
+    /// Asked: delete the account. A signed-in one is sent a code first.
+    Delete,
+    /// The code to delete a signed-in account is on its way.
+    DeleteCode,
+}
+
+/// What the panel has asked the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    SignInCode,
+    SignIn,
+    ChangeCodes,
+    Change,
+    SignOut,
+    DeleteCode,
+    Delete,
+    Export,
+}
+
+/// The Account panel, while it is open.
+#[derive(Resource, Default)]
+pub struct AccountPanel {
+    open: bool,
+    step: Step,
+    /// The address typed: to sign in with, or the new one.
+    email: String,
+    code: String,
+    /// The code sent to the current address, to change it.
+    current_code: String,
+    asking: Option<(Asked, Pending)>,
+    /// What went wrong, in the server's words.
+    problem: Option<String>,
+    /// Good news, under the buttons.
+    news: Option<String>,
+    focus: bool,
+}
+
+impl AccountPanel {
+    pub fn open(&mut self, account: &mut Account) {
+        *self = Self {
+            open: true,
+            ..Self::default()
+        };
+        account.refresh();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    fn go(&mut self, step: Step) {
+        self.step = step;
+        self.problem = None;
+        self.news = None;
+        self.focus = true;
+        if matches!(step, Step::SignInAddress | Step::ChangeAddress) {
+            self.code.clear();
+            self.current_code.clear();
+        }
+    }
+
+    fn ask(&mut self, asked: Asked, pending: Pending) {
+        self.problem = None;
+        self.news = None;
+        self.asking = Some((asked, pending));
+    }
+
+    fn busy(&self) -> bool {
+        self.asking.is_some()
+    }
+}
+
+/// Shut it on leaving the screens it opens over.
+pub fn close_account_panel(mut panel: ResMut<AccountPanel>, mut account: ResMut<Account>) {
+    if panel.open {
+        account.stop_awaiting_link();
+    }
+    *panel = AccountPanel::default();
+}
+
+/// A website page: the privacy policy, the terms. The browser game is at
+/// `/play/` on the same site.
+pub fn site_page(page: &str) -> String {
+    if cfg!(target_arch = "wasm32") {
+        format!("../{page}/")
+    } else {
+        format!("https://rise-of-empires.com/{page}/")
+    }
+}
+
+/// Open a website page in a new tab, or the player's browser.
+pub fn open_site_page(ctx: &egui::Context, page: &str) {
+    let url = site_page(page);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ctx;
+        if let Some(window) = web_sys::window() {
+            let _ = window.open_with_url_and_target(&url, "_blank");
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx.open_url(egui::OpenUrl::new_tab(url));
+}
+
+/// How the account is named in a corner: "Guest" or the address.
+pub fn account_label(account: &Account) -> String {
+    match &account.standing {
+        Standing::Known(AccountInfo {
+            email: Some(email), ..
+        }) => email.clone(),
+        Standing::Known(_) => "Guest".to_owned(),
+        Standing::Unknown => "Account".to_owned(),
+        Standing::Off | Standing::Unreachable => "Offline".to_owned(),
+    }
+}
+
+/// Take in what the server said to the panel's last request.
+fn hear(panel: &mut AccountPanel, account: &mut Account) {
+    let Some((asked, outcome)) = panel
+        .asking
+        .as_ref()
+        .and_then(|(asked, pending)| Some((*asked, pending.take()?)))
+    else {
+        return;
+    };
+    panel.asking = None;
+    let answer = match outcome {
+        Ok(answer) => answer,
+        Err(why) => {
+            panel.problem = Some(why);
+            return;
+        }
+    };
+    if !answer.ok() {
+        panel.problem = Some(answer.refusal().message);
+        return;
+    }
+    match asked {
+        Asked::SignInCode => {
+            account.await_link(&panel.email);
+            panel.go(Step::SignInCode);
+        }
+        Asked::SignIn | Asked::Change => {
+            if let Some(info) = answer.json::<AccountInfo>() {
+                let email = info.email.clone().unwrap_or_default();
+                account.told(info);
+                account.stop_awaiting_link();
+                panel.go(Step::Overview);
+                panel.news = Some(match asked {
+                    Asked::SignIn => format!("Signed in as {email}."),
+                    _ => format!("Your address is now {email}."),
+                });
+            } else {
+                account.refresh();
+                panel.go(Step::Overview);
+            }
+        }
+        Asked::ChangeCodes => panel.go(Step::ChangeCodes),
+        Asked::DeleteCode => panel.go(Step::DeleteCode),
+        Asked::SignOut => {
+            account.start_over();
+            panel.go(Step::Overview);
+            panel.news = Some("Signed out. This copy starts over as a new guest.".to_owned());
+        }
+        Asked::Delete => {
+            account.start_over();
+            panel.go(Step::Overview);
+            panel.news = Some(
+                "Your account and its history are deleted. This copy is a new guest.".to_owned(),
+            );
+        }
+        Asked::Export => {
+            panel.news = Some(match save_export(&answer.body) {
+                Ok(said) => said,
+                Err(why) => {
+                    panel.problem = Some(why);
+                    return;
+                }
+            });
+        }
+    }
+}
+
+/// Give the player the file "Download my data" fetched.
+fn save_export(body: &[u8]) -> Result<String, String> {
+    const NAME: &str = "rise-of-empires-account.json";
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .ok_or("There is no folder to save it in.")?;
+        let path = dir.join(NAME);
+        std::fs::write(&path, body).map_err(|err| format!("It could not be saved: {err}."))?;
+        Ok(format!("Saved as {}.", path.display()))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let fail = |_| "Your browser would not save it.".to_owned();
+        let bytes = js_sys::Uint8Array::from(body);
+        let parts = js_sys::Array::of1(&bytes);
+        let options = web_sys::BlobPropertyBag::new();
+        options.set_type("application/json");
+        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+            .map_err(fail)?;
+        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(fail)?;
+        let document = web_sys::window()
+            .and_then(|window| window.document())
+            .ok_or("Your browser would not save it.")?;
+        let link = document
+            .create_element("a")
+            .map_err(fail)?
+            .dyn_into::<web_sys::HtmlAnchorElement>()
+            .map_err(|_| "Your browser would not save it.".to_owned())?;
+        link.set_href(&url);
+        link.set_download(NAME);
+        link.click();
+        let _ = web_sys::Url::revoke_object_url(&url);
+        Ok(format!("Downloaded as {NAME}."))
+    }
+}
+
+pub fn ui_account_panel(
+    mut contexts: EguiContexts,
+    mut panel: ResMut<AccountPanel>,
+    mut account: ResMut<Account>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+) {
+    if !panel.open {
+        return;
+    }
+    hear(&mut panel, &mut account);
+    // The browser game, waiting on the code: the website's page may have
+    // finished the sign-in from the email's link.
+    if panel.step == Step::SignInCode && account.email().is_some() && !panel.busy() {
+        let email = account.email().unwrap_or_default().to_owned();
+        panel.go(Step::Overview);
+        panel.news = Some(format!("Signed in as {email}."));
+    }
+    if keyboard.just_pressed(KeyCode::Escape) {
+        if panel.step == Step::Overview {
+            account.stop_awaiting_link();
+            *panel = AccountPanel::default();
+        } else {
+            panel.go(Step::Overview);
+        }
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    // A shade over the screen that takes the pointer, so nothing under the
+    // panel takes a click; the panel kept above it.
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("account_panel_shade"))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+            ui.painter()
+                .rect_filled(rect, 0.0, theme::with_alpha(palette::INK_DEEP, 200));
+        });
+    ctx.move_to_top(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("account_panel"),
+    ));
+    let mut close = false;
+    egui::Area::new(egui::Id::new("account_panel"))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let plaque = theme::plaque_frame().show(ui, |ui| {
+                ui.set_width(WIDTH);
+                ui.spacing_mut().item_spacing.y = 9.0;
+                let subtitle = match account.email() {
+                    Some(email) => format!("Signed in as {email}"),
+                    None => "Guest".to_owned(),
+                };
+                ui.vertical_centered(|ui| theme::paint_heading(ui, "Account", &subtitle));
+                ui.add_space(4.0);
+                close = body(ui, &mut panel, &mut account);
+                if let Some(problem) = &panel.problem {
+                    ui.vertical_centered(|ui| say(ui, problem, palette::DANGER));
+                }
+                if let Some(news) = &panel.news {
+                    ui.vertical_centered(|ui| say(ui, news, palette::BONUS));
+                }
+                if panel.busy() {
+                    ui.vertical_centered(|ui| {
+                        say(ui, "Asking the server…", palette::PARCHMENT_DIM)
+                    });
+                }
+            });
+            theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
+        });
+    if close {
+        account.stop_awaiting_link();
+        *panel = AccountPanel::default();
+    }
+}
+
+/// The panel's middle, by step. Returns whether to close it.
+fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> bool {
+    let busy = panel.busy();
+    match panel.step {
+        Step::Overview => return overview(ui, panel, account),
+        Step::SignInAddress => {
+            text(
+                ui,
+                "Type your email address. We'll send you a code to sign in with: there \
+                 is no password. If the address has no account yet, this makes one, \
+                 with this copy's history in it.",
+            );
+            let typed = field(
+                ui,
+                &mut panel.email,
+                "you@example.com",
+                MAX_EMAIL_CHARS,
+                &mut panel.focus,
+            );
+            let address = clean_email(&panel.email);
+            let go = buttons(
+                ui,
+                &[
+                    ("Send code", address.is_some() && !busy, true),
+                    ("Back", true, false),
+                ],
+            );
+            match go.or(typed
+                .filter(|_| address.is_some() && !busy)
+                .map(|()| "Send code"))
+            {
+                Some("Send code") => {
+                    let email = address.unwrap_or_default();
+                    panel.email = email.clone();
+                    let json = serde_json::json!({ "email": email }).to_string();
+                    let pending = account.request(Method::Post, SIGNIN_START_PATH, Some(json));
+                    panel.ask(Asked::SignInCode, pending);
+                }
+                Some(_) => panel.go(Step::Overview),
+                None => {}
+            }
+        }
+        Step::SignInCode => {
+            let mut words = format!(
+                "We sent a code to {}. Type it here; it works for ten minutes.",
+                panel.email
+            );
+            if cfg!(target_arch = "wasm32") {
+                words.push_str(" Or open the link in the email, in this browser.");
+            }
+            text(ui, &words);
+            let typed = field(ui, &mut panel.code, "123 456", 7, &mut panel.focus);
+            let code = clean_code(&panel.code);
+            let go = buttons(
+                ui,
+                &[
+                    ("Sign in", code.is_some() && !busy, true),
+                    ("Send a new code", !busy, false),
+                    ("Back", true, false),
+                ],
+            );
+            match go.or(typed
+                .filter(|_| code.is_some() && !busy)
+                .map(|()| "Sign in"))
+            {
+                Some("Sign in") => {
+                    let json = serde_json::json!({
+                        "email": panel.email,
+                        "code": code.unwrap_or_default(),
+                    })
+                    .to_string();
+                    let pending = account.request(Method::Post, SIGNIN_FINISH_PATH, Some(json));
+                    panel.ask(Asked::SignIn, pending);
+                }
+                Some("Send a new code") => {
+                    let json = serde_json::json!({ "email": panel.email }).to_string();
+                    let pending = account.request(Method::Post, SIGNIN_START_PATH, Some(json));
+                    panel.ask(Asked::SignInCode, pending);
+                }
+                Some(_) => {
+                    account.stop_awaiting_link();
+                    panel.go(Step::Overview);
+                }
+                None => {}
+            }
+        }
+        Step::ChangeAddress => {
+            text(
+                ui,
+                "Type the new address. We'll send a code to it, and another to your \
+                 current address, to be sure the change is yours.",
+            );
+            let typed = field(
+                ui,
+                &mut panel.email,
+                "you@example.com",
+                MAX_EMAIL_CHARS,
+                &mut panel.focus,
+            );
+            let address = clean_email(&panel.email);
+            let go = buttons(
+                ui,
+                &[
+                    ("Send codes", address.is_some() && !busy, true),
+                    ("Back", true, false),
+                ],
+            );
+            match go.or(typed
+                .filter(|_| address.is_some() && !busy)
+                .map(|()| "Send codes"))
+            {
+                Some("Send codes") => {
+                    let email = address.unwrap_or_default();
+                    panel.email = email.clone();
+                    let json = serde_json::json!({ "email": email }).to_string();
+                    let pending = account.request(Method::Post, EMAIL_START_PATH, Some(json));
+                    panel.ask(Asked::ChangeCodes, pending);
+                }
+                Some(_) => panel.go(Step::Overview),
+                None => {}
+            }
+        }
+        Step::ChangeCodes => {
+            let current = account.email().unwrap_or("your current address").to_owned();
+            text(
+                ui,
+                &format!(
+                    "We sent a code to {} and another to {current}. Type both.",
+                    panel.email
+                ),
+            );
+            label(ui, &format!("The code sent to {}", panel.email));
+            let mut focus = panel.focus;
+            field(ui, &mut panel.code, "123 456", 7, &mut focus);
+            label(ui, &format!("The code sent to {current}"));
+            let mut no_focus = false;
+            let typed = field(ui, &mut panel.current_code, "123 456", 7, &mut no_focus);
+            panel.focus = focus;
+            let codes = clean_code(&panel.code).zip(clean_code(&panel.current_code));
+            let go = buttons(
+                ui,
+                &[
+                    ("Change address", codes.is_some() && !busy, true),
+                    ("Back", true, false),
+                ],
+            );
+            match go.or(typed
+                .filter(|_| codes.is_some() && !busy)
+                .map(|()| "Change address"))
+            {
+                Some("Change address") => {
+                    let (code, current_code) = codes.unwrap_or_default();
+                    let json = serde_json::json!({
+                        "email": panel.email,
+                        "code": code,
+                        "current_code": current_code,
+                    })
+                    .to_string();
+                    let pending = account.request(Method::Post, EMAIL_FINISH_PATH, Some(json));
+                    panel.ask(Asked::Change, pending);
+                }
+                Some(_) => panel.go(Step::Overview),
+                None => {}
+            }
+        }
+        Step::SignOut { everywhere } => {
+            text(
+                ui,
+                if everywhere {
+                    "Sign out every copy of the game signed in to this address, this one \
+                     too? Each starts over as a new guest. Your history stays with your \
+                     address: sign in again to see it."
+                } else {
+                    "Sign out? This copy starts over as a new guest. Your history stays \
+                     with your address: sign in again to see it."
+                },
+            );
+            let word = if everywhere {
+                "Sign out everywhere"
+            } else {
+                "Sign out"
+            };
+            match buttons(ui, &[(word, !busy, true), ("Cancel", true, false)]) {
+                Some("Cancel") => panel.go(Step::Overview),
+                Some(_) => {
+                    let json = serde_json::json!({ "everywhere": everywhere }).to_string();
+                    let pending = account.request(Method::Post, SIGNOUT_PATH, Some(json));
+                    panel.ask(Asked::SignOut, pending);
+                }
+                None => {}
+            }
+        }
+        Step::Delete => {
+            let signed_in = account.email().is_some();
+            text(
+                ui,
+                if signed_in {
+                    "Delete your account and your match history? This can't be undone. \
+                     In other players' histories your name becomes \u{201c}Former \
+                     player\u{201d}. We'll send a code to your address to confirm."
+                } else {
+                    "Delete this copy's account and its match history? This can't be \
+                     undone. In other players' histories your name becomes \u{201c}Former \
+                     player\u{201d}."
+                },
+            );
+            let word = if signed_in {
+                "Send code"
+            } else {
+                "Delete account"
+            };
+            match buttons(ui, &[(word, !busy, true), ("Cancel", true, false)]) {
+                Some("Cancel") => panel.go(Step::Overview),
+                Some(_) if signed_in => {
+                    let pending = account.request(Method::Post, DELETE_START_PATH, None);
+                    panel.ask(Asked::DeleteCode, pending);
+                }
+                Some(_) => {
+                    let pending = account.request(Method::Delete, ACCOUNT_PATH, None);
+                    panel.ask(Asked::Delete, pending);
+                }
+                None => {}
+            }
+        }
+        Step::DeleteCode => {
+            let email = account.email().unwrap_or("your address").to_owned();
+            text(
+                ui,
+                &format!("We sent a code to {email}. Type it to delete your account for good."),
+            );
+            let typed = field(ui, &mut panel.code, "123 456", 7, &mut panel.focus);
+            let code = clean_code(&panel.code);
+            let go = buttons(
+                ui,
+                &[
+                    ("Delete account", code.is_some() && !busy, true),
+                    ("Cancel", true, false),
+                ],
+            );
+            match go.or(typed
+                .filter(|_| code.is_some() && !busy)
+                .map(|()| "Delete account"))
+            {
+                Some("Delete account") => {
+                    let json = serde_json::json!({ "code": code.unwrap_or_default() }).to_string();
+                    let pending = account.request(Method::Delete, ACCOUNT_PATH, Some(json));
+                    panel.ask(Asked::Delete, pending);
+                }
+                Some(_) => panel.go(Step::Overview),
+                None => {}
+            }
+        }
+    }
+    false
+}
+
+/// The panel at rest: what the account is, and what can be done with it.
+fn overview(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> bool {
+    let busy = panel.busy();
+    let known = matches!(account.standing, Standing::Known(_));
+    match (&account.standing, account.email()) {
+        (Standing::Unknown, _) => text(ui, "Asking the server about your account…"),
+        (Standing::Unreachable, _) => text(
+            ui,
+            "The game's server can't be reached right now, so your account can't be \
+             shown. Your single-player matches are kept, and sent when it can be.",
+        ),
+        (Standing::Off, _) => text(ui, "The game's server is keeping no accounts right now."),
+        (Standing::Known(_), Some(email)) => text(
+            ui,
+            &format!(
+                "Signed in as {email}. Your match history follows this address to any \
+                 copy of the game you sign in on."
+            ),
+        ),
+        (Standing::Known(_), None) => text(
+            ui,
+            "This copy of the game has an account of its own, kept by a key on this \
+             computer (or in this browser): your match history is kept to it. Sign in \
+             with your email to keep the history should this copy be lost, and to see \
+             it on another computer or browser.",
+        ),
+    }
+    ui.add_space(4.0);
+    let mut close = false;
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        if account.email().is_some() {
+            if theme::atlas_button(ui, "Change address", BUTTON, known && !busy).clicked() {
+                panel.email.clear();
+                panel.go(Step::ChangeAddress);
+            }
+            if theme::atlas_button(ui, "Sign out", BUTTON, known && !busy).clicked() {
+                panel.go(Step::SignOut { everywhere: false });
+            }
+            if theme::atlas_button(ui, "Sign out everywhere", BUTTON, known && !busy).clicked() {
+                panel.go(Step::SignOut { everywhere: true });
+            }
+        } else {
+            let can = account.can_sign_in() && !busy;
+            let button = theme::atlas_button_primary(ui, "Sign in with email", BUTTON, can);
+            if !account.can_sign_in() && known {
+                button.on_hover_text("Signing in isn't available right now.");
+            } else if button.clicked() {
+                panel.email.clear();
+                panel.go(Step::SignInAddress);
+            }
+        }
+        if theme::atlas_button(ui, "Download my data", BUTTON, known && !busy)
+            .on_hover_text("Everything the server keeps about your account, as a file.")
+            .clicked()
+        {
+            let pending = account.request(Method::Get, EXPORT_PATH, None);
+            panel.ask(Asked::Export, pending);
+        }
+        if theme::atlas_button(ui, "Delete account", BUTTON, known && !busy).clicked() {
+            panel.go(Step::Delete);
+        }
+        if !known && !busy && theme::atlas_button(ui, "Try again", BUTTON, true).clicked() {
+            account.refresh();
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let width = SMALL_BUTTON.x * 2.0 + 12.0;
+            ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+            ui.spacing_mut().item_spacing.x = 12.0;
+            if theme::atlas_button(ui, "Privacy", SMALL_BUTTON, true).clicked() {
+                open_site_page(ui.ctx(), "privacy");
+            }
+            if theme::atlas_button(ui, "Terms", SMALL_BUTTON, true).clicked() {
+                open_site_page(ui.ctx(), "terms");
+            }
+        });
+        if theme::atlas_button(ui, "Close", BUTTON, true).clicked() {
+            close = true;
+        }
+    });
+    if account.standing == Standing::Unreachable && panel.problem.is_none() {
+        panel.problem = Some(UNREACHABLE.to_owned());
+    }
+    close
+}
+
+fn say(ui: &mut egui::Ui, words: &str, color: egui::Color32) {
+    ui.label(egui::RichText::new(words).size(13.5).color(color));
+}
+
+fn text(ui: &mut egui::Ui, words: &str) {
+    ui.label(
+        egui::RichText::new(words)
+            .size(14.5)
+            .color(palette::PARCHMENT),
+    );
+}
+
+fn label(ui: &mut egui::Ui, words: &str) {
+    ui.label(
+        egui::RichText::new(words)
+            .size(13.0)
+            .color(palette::PARCHMENT_DIM),
+    );
+}
+
+/// A line to type in; `Some` when Enter was pressed in it.
+fn field(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    most: usize,
+    focus: &mut bool,
+) -> Option<()> {
+    let edit = ui.add_sized(
+        egui::vec2(ui.available_width(), FIELD_HEIGHT),
+        egui::TextEdit::singleline(value)
+            .char_limit(most)
+            .hint_text(hint)
+            .font(egui::FontId::proportional(16.0)),
+    );
+    if std::mem::take(focus) {
+        edit.request_focus();
+    }
+    (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))).then_some(())
+}
+
+/// Buttons in a row, centred: (label, enabled, primary). The one clicked.
+fn buttons<'a>(ui: &mut egui::Ui, row: &[(&'a str, bool, bool)]) -> Option<&'a str> {
+    let mut clicked = None;
+    let gap = 10.0;
+    let count = row.len() as f32;
+    let size = egui::vec2(((WIDTH - gap * (count - 1.0)) / count).min(170.0), 36.0);
+    let width = count * size.x + (count - 1.0) * gap;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+        for &(word, enabled, primary) in row {
+            let button = if primary {
+                theme::atlas_button_primary(ui, word, size, enabled)
+            } else {
+                theme::atlas_button(ui, word, size, enabled)
+            };
+            if button.clicked() {
+                clicked = Some(word);
+            }
+        }
+    });
+    clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_policy_pages_are_the_websites() {
+        let privacy = site_page("privacy");
+        if cfg!(target_arch = "wasm32") {
+            assert_eq!(privacy, "../privacy/");
+        } else {
+            assert_eq!(privacy, "https://rise-of-empires.com/privacy/");
+        }
+    }
+
+    #[test]
+    fn a_corner_names_the_account_by_its_address_or_as_a_guest() {
+        let mut account = Account::load_or_make();
+        assert_eq!(account_label(&account), "Account");
+        account.told(AccountInfo::default());
+        assert_eq!(account_label(&account), "Guest");
+        account.told(AccountInfo {
+            email: Some("ada@example.com".to_owned()),
+            ..AccountInfo::default()
+        });
+        assert_eq!(account_label(&account), "ada@example.com");
+        account.standing = Standing::Unreachable;
+        assert_eq!(account_label(&account), "Offline");
+    }
+}

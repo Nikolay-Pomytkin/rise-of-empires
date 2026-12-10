@@ -21,6 +21,9 @@ pub enum GameState {
     GameSetup,
     InGame,
     Paused,
+    /// The player's match history, from the game's server
+    /// (`ui::history_screen`).
+    History,
 }
 
 /// Sub-states for game setup flow
@@ -432,7 +435,7 @@ fn on_exit_setup() {
     info!("Exiting game setup...");
 }
 
-fn handle_pause_input(
+pub(crate) fn handle_pause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     placement: Res<crate::input::BuildingPlacementState>,
     input: Res<crate::input::InputState>,
@@ -440,6 +443,7 @@ fn handle_pause_input(
     chat: Res<crate::ui::ChatBox>,
     tips: Res<crate::ui::Tips>,
     news: Res<crate::ui::BattleNews>,
+    session: NonSend<crate::session::SimSession>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
     // While placing a building, Esc cancels placement instead of pausing;
@@ -447,7 +451,8 @@ fn handle_pause_input(
     // armed for an attack-move or a patrol, it disarms; in a right-button drag, it
     // calls that off; with the console or the chat
     // open, it closes that, and the tips and the tutorial's plaques too.
-    // Over the end of the match it does nothing.
+    // Over the end of the match it does nothing; a replay has no such
+    // screen (its controls tell the end), so there it pauses.
     if keyboard.just_pressed(KeyCode::Escape)
         && placement.placing.is_none()
         && placement.category.is_none()
@@ -456,7 +461,7 @@ fn handle_pause_input(
         && !console.open
         && !chat.open
         && !tips.holds()
-        && !news.ending_shown()
+        && (!news.ending_shown() || session.watching())
     {
         next_state.set(GameState::Paused);
     }
@@ -466,11 +471,20 @@ fn handle_unpause_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     settings_menu: Res<crate::settings::SettingsMenu>,
     saves_menu: Res<crate::ui::SavesMenu>,
+    mut pause_menu: ResMut<crate::ui::PauseMenuState>,
     mut next_state: ResMut<NextState<GameState>>,
 ) {
+    if !keyboard.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    // Asked whether to resign: Esc is "no".
+    if pause_menu.resigning {
+        pause_menu.resigning = false;
+        return;
+    }
     // With settings or the list of saves open, Esc closes them instead (see
     // `ui_settings_menu`, `ui_saves_menu`).
-    if keyboard.just_pressed(KeyCode::Escape) && !settings_menu.open && !saves_menu.is_open() {
+    if !settings_menu.open && !saves_menu.is_open() {
         next_state.set(GameState::InGame);
     }
 }

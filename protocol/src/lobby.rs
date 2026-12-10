@@ -101,6 +101,39 @@ pub struct SeatInfo {
     pub connected: bool,
 }
 
+/// Colours a player may wear: the client's palette (`render::TEAM_RGB`).
+pub const COLOURS: u8 = 8;
+
+/// The colour each player of a match wears, by player index: the humans'
+/// own choices, then what is left of the palette for the computer
+/// opponents. Each client works it out for itself, and the server for the
+/// match's history, so all of them agree.
+pub fn match_colours(humans: &[SeatInfo]) -> [u8; 8] {
+    let palette = COLOURS;
+    let mut colours: Vec<u8> = Vec::with_capacity(8);
+    for index in 0..8u8 {
+        let chosen = humans
+            .iter()
+            .find(|seat| seat.player.0 == index + 1)
+            .map(|seat| seat.choice.colour % palette)
+            .filter(|colour| !colours.contains(colour));
+        let free = || {
+            (0..palette).find(|colour| {
+                !colours.contains(colour)
+                    && humans
+                        .iter()
+                        .all(|seat| seat.choice.colour % palette != *colour)
+            })
+        };
+        let any = || (0..palette).find(|colour| !colours.contains(colour));
+        let colour = chosen.or_else(free).or_else(any).unwrap_or(index % palette);
+        colours.push(colour);
+    }
+    let mut out = [0; 8];
+    out.copy_from_slice(&colours);
+    out
+}
+
 /// A lobby as its members see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LobbyInfo {
@@ -140,6 +173,37 @@ mod tests {
         assert_eq!(LobbyCode::parse("ABC2"), None);
         assert_eq!(LobbyCode::parse("ABC2O"), None);
         assert_eq!(LobbyCode::parse("ABC2!"), None);
+    }
+
+    fn seat(player: u8, colour: u8) -> SeatInfo {
+        SeatInfo {
+            player: PlayerId(player),
+            name: format!("Player {player}"),
+            choice: SeatChoice {
+                colour,
+                ..SeatChoice::default()
+            },
+            connected: true,
+        }
+    }
+
+    #[test]
+    fn everyone_wears_a_colour_of_their_own() {
+        // Two humans chose red and blue; the six after them are computers.
+        let colours = match_colours(&[seat(1, 1), seat(2, 0)]);
+        assert_eq!(&colours[..2], &[1, 0]);
+        let mut all = colours.to_vec();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 8, "{colours:?}");
+
+        // A server that let two humans share a colour still gets eight.
+        let colours = match_colours(&[seat(1, 3), seat(2, 3)]);
+        assert_eq!(colours[0], 3);
+        let mut all = colours.to_vec();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 8, "{colours:?}");
     }
 
     #[test]

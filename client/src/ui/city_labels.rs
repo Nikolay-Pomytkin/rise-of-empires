@@ -71,6 +71,8 @@ pub fn ui_city_labels(
             .order(egui::Order::Background)
             .pivot(Align2::CENTER_TOP)
             .fixed_pos(pos2(at.x, at.y + BELOW_CORNER))
+            // Off the screen with its town, not pushed in at the edge.
+            .constrain(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(palette::HUD)
