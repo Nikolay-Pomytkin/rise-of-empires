@@ -951,6 +951,38 @@
         },
         tiles: 12,
     ),
+    doodads: {
+        "temperate": (path: "sprites/doodads/doodads_temperate.png", size: (256, 92), density: 2.0, items: [
+            (rect: (172, 52, 41, 30), anchor: (19.52, 11.76)), // pebbles
+            (rect: (129, 2, 58, 38), anchor: (25.52, 15.76)), // mossy_stone
+            (rect: (67, 2, 58, 40), anchor: (21.52, 10.76)), // grass_tuft
+            (rect: (191, 2, 44, 37), anchor: (17.52, 7.76)), // tall_grass
+            (rect: (2, 2, 61, 46), anchor: (25.52, 12.76)), // wildflowers
+            (rect: (2, 52, 55, 36), anchor: (31.52, 16.76)), // twigs
+            (rect: (120, 52, 48, 30), anchor: (24.52, 14.76)), // fern
+            (rect: (61, 52, 55, 35), anchor: (26.52, 14.76)), // mushrooms
+        ]),
+        "winter": (path: "sprites/doodads/doodads_winter.png", size: (256, 88), density: 2.0, items: [
+            (rect: (44, 53, 47, 29), anchor: (22.52, 13.76)), // snowy_stones
+            (rect: (52, 2, 45, 36), anchor: (22.52, 12.76)), // frozen_grass
+            (rect: (95, 53, 47, 29), anchor: (27.52, 14.76)), // twigs
+            (rect: (2, 53, 38, 31), anchor: (19.52, 14.76)), // drift
+            (rect: (154, 2, 50, 31), anchor: (24.52, 14.76)), // icy_pebbles
+            (rect: (2, 2, 46, 47), anchor: (20.52, 10.76)), // dead_bush
+            (rect: (208, 2, 44, 31), anchor: (20.52, 15.76)), // branch
+            (rect: (101, 2, 49, 33), anchor: (23.52, 13.76)), // snowy_rock
+        ]),
+        "desert": (path: "sprites/doodads/doodads_desert.png", size: (256, 84), density: 2.0, items: [
+            (rect: (126, 46, 48, 28), anchor: (24.52, 14.76)), // pebbles
+            (rect: (175, 2, 51, 36), anchor: (28.52, 18.76)), // slab
+            (rect: (116, 2, 55, 38), anchor: (22.52, 10.76)), // scrub
+            (rect: (57, 2, 55, 39), anchor: (25.52, 9.76)), // dry_grass
+            (rect: (2, 46, 59, 34), anchor: (28.52, 16.76)), // cracked_mud
+            (rect: (65, 46, 57, 28), anchor: (27.52, 12.76)), // bones
+            (rect: (178, 46, 52, 25), anchor: (17.52, 9.76)), // succulent
+            (rect: (2, 2, 51, 40), anchor: (21.52, 15.76)), // worn_rock
+        ]),
+    },
     portraits: {
         "archer": "sprites/portraits/archer_{layer}.png",
         "barracks": "sprites/portraits/barracks_{layer}.png",

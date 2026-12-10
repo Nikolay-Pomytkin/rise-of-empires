@@ -116,6 +116,10 @@ pub fn ui_settings_menu(
                                 }
                             }
                         });
+                        // Ground details, surf, colour grade (`render::Scenery`).
+                        row(ui, "Ground details and effects", |ui| {
+                            on_off(ui, &mut edited.scenery)
+                        });
                         row(ui, "Tips at match start", |ui| {
                             on_off(ui, &mut edited.show_tips)
                         });
