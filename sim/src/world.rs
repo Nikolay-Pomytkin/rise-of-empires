@@ -188,7 +188,7 @@ pub struct PlayerState {
     /// one (an empty seat) take no part in winning and losing.
     pub capital: Option<EntityId>,
     pub status: shared::PlayerStatus,
-    /// Share of the map's land, in thousandths: kept in a territory match.
+    /// Share of the map's land, in thousandths, as of the last whole second.
     pub land_share: u32,
     /// Pairs of trade posts (the lower id first) a caravan of theirs has
     /// walked between: a road is laid between each (`trade_system`).
@@ -207,6 +207,10 @@ pub struct PlayerState {
     /// reached.
     #[serde(default)]
     pub goals: Vec<String>,
+    /// They gave the match up (`GameCommand::Resign`): defeated by their
+    /// own hand, not conquered.
+    #[serde(default)]
+    pub resigned: bool,
 }
 
 impl PlayerState {
@@ -241,6 +245,7 @@ impl PlayerState {
             rares: Vec::new(),
             looted: ResourceBundle::ZERO,
             goals: Vec::new(),
+            resigned: false,
         }
     }
 

@@ -21,14 +21,18 @@
 //! or a leader added, removed or renamed is a change of version.
 //!
 //! [`telemetry`] is apart from all of that: the usage reports a game sends
-//! the server as JSON, which the version does not cover.
+//! the server as JSON, which the version does not cover. So is [`history`]:
+//! accounts and the match history, JSON over HTTP. [`replay`] is the form
+//! a multiplayer match's replay is stored in, which carries its version.
 //!
 //! This crate has no Bevy and no I/O. It builds for the browser.
 
 pub mod chat;
 pub mod delta;
+pub mod history;
 pub mod lobby;
 pub mod messages;
+pub mod replay;
 pub mod telemetry;
 
 pub use chat::*;
@@ -40,7 +44,11 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 29;
+pub const PROTOCOL_VERSION: u16 = 30;
+
+/// The game's version this crate was built from: the server's record of a
+/// match says which build played it.
+pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Largest frame a client may send, in bytes. Lobby messages and commands
 /// are far smaller; a server drops a connection that exceeds it.

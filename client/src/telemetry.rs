@@ -385,7 +385,10 @@ fn report(
         }
     };
 
-    let in_match = matches!(state.get(), GameState::InGame | GameState::Paused) && session.started;
+    // A replay watched is no match played.
+    let in_match = matches!(state.get(), GameState::InGame | GameState::Paused)
+        && session.started
+        && !session.watching();
     let scene = match (in_match, session.info.as_ref(), session.current.as_ref()) {
         (true, Some(info), Some(snapshot)) => {
             let age = snapshot

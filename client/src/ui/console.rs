@@ -36,6 +36,10 @@ pub struct DevConsole {
     history: Vec<String>,
     /// The entry of `history` being recalled, if any.
     recalled: Option<usize>,
+    /// How many commands have changed a match so far, this run: a match
+    /// whose count moves is marked in the player's history
+    /// (`crate::history`).
+    pub changes: u32,
 }
 
 struct Line {
@@ -208,6 +212,7 @@ fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut F
             // An amount of 0 is nothing to send.
             if resources != ResourceBundle::ZERO {
                 session.enqueue(GameCommand::GrantResources { resources });
+                console.changes += 1;
             }
             console.print(
                 format!("Gave you {}.", describe(&resources)),
@@ -233,6 +238,7 @@ fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut F
                     session.enqueue(GameCommand::ReachAge {
                         age: AgeId::new(&age.id),
                     });
+                    console.changes += 1;
                     console.print(
                         format!(
                             "Took you to the {}, with its Library research and the ages' before it.",
@@ -244,7 +250,12 @@ fn submit(console: &mut DevConsole, session: &mut SimSession, fog: Option<&mut F
             }
         }
         Ok(ConsoleCommand::Fog(wanted)) => match fog {
-            Some(fog) => console.print(set_fog(fog, wanted), palette::BONUS),
+            Some(fog) => {
+                let said = set_fog(fog, wanted);
+                // Seeing through the fog changes no sim, but the match.
+                console.changes += 1;
+                console.print(said, palette::BONUS);
+            }
             None => console.print("There is no map to show yet.", palette::DANGER),
         },
         Ok(ConsoleCommand::Help) => {
@@ -282,7 +293,8 @@ pub fn toggle_console(
         console.open,
         keyboard.just_pressed(KeyCode::Backquote),
         keyboard.just_pressed(KeyCode::Escape),
-        session.remote,
+        // Nor over a replay, which takes no orders.
+        session.remote || session.watching(),
     );
     if open != console.open {
         console.open = open;

@@ -22,6 +22,9 @@ ron = { workspace = true }
 # gives a page only a few megabytes to keep.
 miniz_oxide = "0.8"
 base64 = "0.22"
+# The account and the match history speak JSON with the server
+# (`protocol::history`).
+serde_json = "1"
 bevy_egui = { workspace = true }
 # Derive macros emit `::bevy_ecs` / `::bevy_state` paths, and the water
 # material's `Asset`, `TypePath` and `AsBindGroup` emit `::bevy_asset`,
@@ -44,7 +47,11 @@ wasm-bindgen = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # One small request at startup: is a newer version out? (src/update.rs)
+# And the account's and the match history's requests (src/http.rs).
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+# The account's key: random bytes from the system (src/account.rs). The
+# browser has its own (`crypto.getRandomValues`).
+getrandom = "0.3"
 
 # Desktop on Unix: raising the open-file limit at startup (see main.rs).
 [target.'cfg(unix)'.dependencies]

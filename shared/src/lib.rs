@@ -16,6 +16,7 @@ pub mod buildings;
 pub mod commands;
 pub mod effects;
 pub mod empires;
+pub mod figures;
 pub mod formation;
 pub mod goals;
 pub mod hash;

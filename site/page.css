@@ -1,0 +1,76 @@
+/* The website's pages of prose: the privacy policy, the terms and the
+   sign-in link's page. Builds on style.css: same tokens, header and footer. */
+
+/* The sign-in page shows and hides its parts with `hidden`, which a rule
+   giving them a display of their own would otherwise outweigh. */
+[hidden] {
+    display: none !important;
+}
+
+.page {
+    max-width: 46rem;
+    margin: 0 auto;
+    padding: 2.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+.page h1 {
+    font-size: clamp(1.6rem, 4vw, 2.2rem);
+    margin-bottom: 0.4rem;
+}
+
+.page h2 {
+    font-size: 1.15rem;
+    margin: 2.2rem 0 0.6rem;
+}
+
+.page .updated {
+    color: var(--parchment-dim);
+    font-size: 0.9rem;
+    margin: 0 0 1.6rem;
+}
+
+.page ul {
+    padding-left: 1.3rem;
+}
+
+.page li {
+    margin: 0.3rem 0;
+}
+
+/* Something the game's owner fills in before the page goes live. */
+.page mark.todo {
+    background: #6b2a1a;
+    color: var(--gold-bright);
+    padding: 0 0.3em;
+}
+
+/* The sign-in link's page. */
+.signin {
+    text-align: center;
+}
+
+.signin .code {
+    display: inline-block;
+    margin: 1.2rem 0;
+    padding: 0.6rem 1.4rem;
+    font-family: var(--display);
+    font-size: clamp(2.4rem, 9vw, 3.6rem);
+    letter-spacing: 0.25em;
+    color: var(--gold-bright);
+    border: 1px solid var(--gold);
+    background: var(--plaque);
+    user-select: all;
+}
+
+.signin .status {
+    color: var(--parchment-dim);
+}
+
+.signin .status.error {
+    color: #e8907a;
+}
+
+.signin .actions {
+    margin-top: 1.6rem;
+    justify-content: center;
+}

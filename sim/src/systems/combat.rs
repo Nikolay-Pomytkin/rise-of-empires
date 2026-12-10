@@ -1120,8 +1120,21 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
         }
     }
 
-    // A territory match: the first to hold enough land wins.
-    if condition == VictoryCondition::Territory && now % rate == 0 {
+    // Players who gave up this tick leave the map.
+    let resigning: Vec<PlayerId> = world
+        .resource::<SimWorld>()
+        .players
+        .values()
+        .filter(|state| state.resigned && state.playing())
+        .map(|state| state.id)
+        .collect();
+    for player in resigning {
+        resign(world, player);
+    }
+
+    // Land shares, every whole second, in every match: a territory match is
+    // won by them, and the history's figures read them in any.
+    if now % rate == 0 {
         let shares = land_shares(world, &mut land);
         let mut leader: Option<(u32, PlayerId)> = None;
         {
@@ -1129,7 +1142,8 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
             for state in sim_world.players.values_mut() {
                 state.land_share = shares.get(usize::from(state.id.0)).copied().unwrap_or(0);
                 let contending = state.capital.is_some() && state.status == PlayerStatus::Playing;
-                if contending
+                if condition == VictoryCondition::Territory
+                    && contending
                     && state.land_share >= TERRITORY_WIN_PERMILLE
                     && leader.is_none_or(|(share, _)| state.land_share > share)
                 {
@@ -1137,6 +1151,7 @@ pub fn victory_system(world: &mut World, mut land: Local<Option<(u64, u32)>>) {
                 }
             }
         }
+        // A territory match: the first to hold enough land wins.
         if let Some((_, winner)) = leader {
             win_outright(world, winner);
         }
@@ -1304,6 +1319,113 @@ fn defeat(world: &mut World, player: PlayerId, conqueror: PlayerId) {
     }
     if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
         state.population = 0;
+        state.ordered.clear();
+    }
+}
+
+/// `player` gives the match up (`GameCommand::Resign`): out of it as if
+/// conquered, but with no conqueror, so nobody inherits their empire.
+/// Everything of theirs is removed and their land is free again, except a
+/// finished wonder, which the game never loses: it goes to the rival whose
+/// finished town center is nearest (the lower id on a tie), and settles in
+/// under them as a captured one does. With no rival town center left it is
+/// removed with the rest.
+pub(crate) fn resign(world: &mut World, player: PlayerId) {
+    if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
+        if !state.playing() {
+            return;
+        }
+        state.status = PlayerStatus::Defeated;
+        state.resigned = true;
+    }
+
+    // Every rival's finished town center, to find each wonder's heir.
+    let mut towns = world.query_filtered::<
+        (&SimEntity, &SimPosition, &Owner),
+        (With<TownCenter>, Without<UnderConstruction>),
+    >();
+    let mut rival_towns: Vec<(EntityId, f32, f32, PlayerId)> = towns
+        .iter(world)
+        .filter(|(.., owner)| owner.player_id != player)
+        .map(|(sim, position, owner)| (sim.id, position.x, position.z, owner.player_id))
+        .collect();
+    rival_towns.sort_by_key(|(id, ..)| *id);
+    let still_playing = |world: &World, rival: PlayerId| {
+        world
+            .resource::<SimWorld>()
+            .get_player(rival)
+            .is_some_and(|state| state.playing())
+    };
+    rival_towns.retain(|(.., owner)| still_playing(world, *owner));
+
+    let ticks = ASSIMILATION_SECONDS * world.resource::<TickScheduler>().tick_rate.max(1);
+    let mut wonders = world.query_filtered::<
+        (Entity, &SimEntity, &SimPosition, &Owner, &Building),
+        (With<Wonder>, Without<UnderConstruction>),
+    >();
+    let mut finished: Vec<(EntityId, Entity, f32, f32, BuildingType)> = wonders
+        .iter(world)
+        .filter(|(.., owner, _)| owner.player_id == player)
+        .map(|(entity, sim, position, _, building)| {
+            (
+                sim.id,
+                entity,
+                position.x,
+                position.z,
+                building.building_type,
+            )
+        })
+        .collect();
+    finished.sort_by_key(|(id, ..)| *id);
+    for (_, entity, x, z, kind) in finished {
+        // Distances in squared tiles; the town's id breaks a tie, so the
+        // order towns are visited in never decides.
+        let heir = rival_towns
+            .iter()
+            .min_by(|a, b| {
+                let far = |town: &(EntityId, f32, f32, PlayerId)| {
+                    (town.1 - x) * (town.1 - x) + (town.2 - z) * (town.2 - z)
+                };
+                far(a).total_cmp(&far(b)).then(a.0.cmp(&b.0))
+            })
+            .map(|town| town.3);
+        let Some(heir) = heir else {
+            continue;
+        };
+        let mut e = world.entity_mut(entity);
+        if let Some(mut owner) = e.get_mut::<Owner>() {
+            owner.player_id = heir;
+        }
+        e.remove::<LastHit>();
+        e.insert(Assimilating {
+            ticks_left: ticks,
+            from: player,
+        });
+        let population = world
+            .resource::<GameData>()
+            .building_defs
+            .for_type(kind)
+            .map_or(0, |def| def.population);
+        if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(heir) {
+            state.population_cap += population;
+        }
+    }
+
+    let mut theirs =
+        world.query_filtered::<(Entity, &SimEntity, &Owner), Or<(With<Unit>, With<Building>)>>();
+    let mut remains: Vec<(EntityId, Entity)> = theirs
+        .iter(world)
+        .filter(|(.., owner)| owner.player_id == player)
+        .map(|(entity, sim, _)| (sim.id, entity))
+        .collect();
+    remains.sort_by_key(|(id, _)| *id);
+    for (id, entity) in remains {
+        world.despawn(entity);
+        world.resource_mut::<SimWorld>().unregister_entity(id);
+    }
+    if let Some(state) = world.resource_mut::<SimWorld>().get_player_mut(player) {
+        state.population = 0;
+        state.population_cap = 0;
         state.ordered.clear();
     }
 }

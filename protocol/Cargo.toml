@@ -10,6 +10,8 @@ description = "Multiplayer wire protocol for Rise RTS: lobby and match messages,
 shared = { workspace = true }
 serde = { workspace = true }
 postcard = { workspace = true }
+# Stored replays are deflated (`replay.rs`).
+miniz_oxide = "0.8"
 
 [dev-dependencies]
 sim = { workspace = true }
