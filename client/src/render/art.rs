@@ -64,6 +64,64 @@ struct CitizenDef {
     animations: HashMap<String, AnimDef>,
 }
 
+/// One climate's ground details (`render::doodads`): small things lying on
+/// the ground, packed into one image.
+#[derive(Deserialize, Clone)]
+pub struct DoodadDef {
+    path: String,
+    /// The image's size in texture pixels.
+    size: (u32, u32),
+    /// Texture pixels per world pixel.
+    density: f32,
+    items: Vec<DoodadItemDef>,
+}
+
+#[derive(Deserialize, Clone)]
+struct DoodadItemDef {
+    /// (x, y, width, height) in texture pixels, from the image's top left.
+    rect: (u32, u32, u32, u32),
+    /// Where the item meets the ground, in texture pixels from the left and
+    /// from the bottom of its rect.
+    anchor: (f32, f32),
+}
+
+/// One climate's ground details, loaded.
+pub struct DoodadArt {
+    pub image: Handle<Image>,
+    pub items: Vec<DoodadItem>,
+}
+
+/// One ground detail in its image.
+pub struct DoodadItem {
+    /// Its texture coordinates in the image: (left, top) and (right,
+    /// bottom), from 0 to 1.
+    pub uv: [Vec2; 2],
+    /// Its size in world pixels.
+    pub size: Vec2,
+    /// Where it meets the ground, in world pixels from its bottom left.
+    pub anchor: Vec2,
+}
+
+impl DoodadArt {
+    fn new(def: &DoodadDef, image: Handle<Image>) -> Self {
+        let texels = Vec2::new(def.size.0 as f32, def.size.1 as f32);
+        let items = def
+            .items
+            .iter()
+            .map(|item| {
+                let (x, y, w, h) = item.rect;
+                let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
+                DoodadItem {
+                    uv: [Vec2::new(x, y) / texels, Vec2::new(x + w, y + h) / texels],
+                    size: Vec2::new(w, h) / def.density,
+                    anchor: Vec2::new(item.anchor.0, item.anchor.1) / def.density,
+                }
+            })
+            .collect();
+        Self { image, items }
+    }
+}
+
 #[derive(Deserialize)]
 struct TerrainDef {
     /// One seamless square texture per terrain layer (`grass`, `sand`,
@@ -86,6 +144,9 @@ struct Manifest {
     #[serde(default)]
     units: HashMap<String, CitizenDef>,
     terrain: TerrainDef,
+    /// Ground details per climate, by `Biome::key` (`render::doodads`).
+    #[serde(default)]
+    doodads: HashMap<String, DoodadDef>,
     /// HUD portrait per subject; `{layer}` in a path means a base image and
     /// a team layer.
     #[serde(default)]
@@ -292,6 +353,8 @@ pub struct TerrainArt {
     images: HashMap<String, Handle<Image>>,
     /// Each texture repeats every `tiles` tiles along both grid axes.
     pub tiles: f32,
+    /// Ground details of the climates loaded, where the manifest has them.
+    pub doodads: HashMap<Biome, DoodadArt>,
 }
 
 impl TerrainArt {
@@ -417,6 +480,7 @@ struct Catalog {
 #[derive(Default)]
 struct BiomeDefs {
     terrain: Vec<(String, String)>,
+    doodads: Option<DoodadDef>,
     sprites: Vec<(String, SpriteDef)>,
 }
 
@@ -485,6 +549,11 @@ impl Catalog {
                         .terrain
                         .push((name, path.clone()));
                 }
+            }
+        }
+        for biome in Biome::ALL {
+            if let Some(def) = manifest.doodads.get(biome.key()) {
+                catalog.biomes.entry(biome).or_default().doodads = Some(def.clone());
             }
         }
         catalog.units = manifest.units;
@@ -930,6 +999,7 @@ impl ArtAssets {
                 for (name, _) in &defs.terrain {
                     self.terrain.images.remove(name);
                 }
+                self.terrain.doodads.remove(&biome);
             }
             self.pending.remove(&Group::Biome(biome));
         }
@@ -950,6 +1020,13 @@ impl ArtAssets {
                 let image = load_terrain(asset_server, path);
                 images.push(image.id().untyped());
                 self.terrain.images.insert(name.clone(), image);
+            }
+            if let Some(def) = &defs.doodads {
+                let image: Handle<Image> = asset_server.load(def.path.clone());
+                images.push(image.id().untyped());
+                self.terrain
+                    .doodads
+                    .insert(biome, DoodadArt::new(def, image));
             }
             self.pending.insert(Group::Biome(biome), images);
         }
@@ -1555,6 +1632,19 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
             return Err(format!("missing terrain layer {}", layer.key()));
         }
     }
+    for (biome, def) in &manifest.doodads {
+        if !Biome::ALL.iter().any(|b| b.key() == biome) {
+            return Err(format!("ground details for unknown climate {biome}"));
+        }
+        let (w, h) = def.size;
+        let outside = |item: &DoodadItemDef| {
+            let (x, y, iw, ih) = item.rect;
+            iw == 0 || ih == 0 || x + iw > w || y + ih > h
+        };
+        if def.density <= 0.0 || def.items.is_empty() || def.items.iter().any(outside) {
+            return Err(format!("unusable ground details for {biome}"));
+        }
+    }
     Ok(())
 }
 
@@ -1618,6 +1708,7 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         terrain: TerrainArt {
             images: HashMap::new(),
             tiles,
+            doodads: HashMap::new(),
         },
         portraits,
         catalog,
@@ -2324,6 +2415,7 @@ mod tests {
             }
         }
         paths.extend(manifest.terrain.layers.values().cloned());
+        paths.extend(manifest.doodads.values().map(|def| def.path.clone()));
         for path in manifest.portraits.values() {
             paths.extend(all(layer_paths(path, false)));
         }
@@ -2977,6 +3069,22 @@ mod tests {
         let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         manifest.citizen.animations.get_mut("walk").unwrap().frame = (0, 40);
         assert!(validate(&manifest).is_err());
+
+        // A ground detail must lie inside its image.
+        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        manifest.doodads.insert(
+            "desert".into(),
+            DoodadDef {
+                path: "sprites/doodads/doodads_desert.png".into(),
+                size: (64, 64),
+                density: 2.0,
+                items: vec![DoodadItemDef {
+                    rect: (40, 0, 32, 16),
+                    anchor: (16.0, 4.0),
+                }],
+            },
+        );
+        assert!(validate(&manifest).is_err());
     }
 
     #[test]
@@ -3017,6 +3125,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             tiles: 12.0,
+            doodads: HashMap::new(),
         };
         assert_eq!(
             art.biome_image(TerrainLayer::Grass, Biome::Winter),
@@ -3031,10 +3140,29 @@ mod tests {
     }
 
     #[test]
+    fn ground_details_are_cut_from_their_image_in_world_pixels() {
+        let def = DoodadDef {
+            path: "sprites/doodads/doodads_temperate.png".into(),
+            size: (200, 100),
+            density: 2.0,
+            items: vec![DoodadItemDef {
+                rect: (50, 20, 40, 30),
+                anchor: (20.0, 6.0),
+            }],
+        };
+        let art = DoodadArt::new(&def, Handle::default());
+        let item = &art.items[0];
+        assert_eq!(item.uv, [Vec2::new(0.25, 0.2), Vec2::new(0.45, 0.5)]);
+        assert_eq!(item.size, Vec2::new(20.0, 15.0));
+        assert_eq!(item.anchor, Vec2::new(10.0, 3.0));
+    }
+
+    #[test]
     fn terrain_uv_repeats_every_tiles() {
         let art = TerrainArt {
             images: HashMap::new(),
             tiles: 12.0,
+            doodads: HashMap::new(),
         };
         assert_eq!(art.uv(Vec2::ZERO), Vec2::ZERO);
         assert_eq!(art.uv(Vec2::new(12.0, -6.0)), Vec2::new(1.0, -0.5));

@@ -6,8 +6,9 @@ Usage (from the repo root, after render_all.py):
     python3 tools/art/post.py target/art/raw --only oil_well oil_seep portrait:oil_well
 
 With `--only`, just the named sprites (and the rest of their frame group),
-units (`units.<key>`, or a unit's sheet key) and portraits (`portrait:<name>`)
-are processed, and their entries in art.roe are replaced or added; the rest
+units (`units.<key>`, or a unit's sheet key), portraits (`portrait:<name>`)
+and the ground details' atlases (`doodads`) are processed, and their entries
+in art.roe are replaced or added; the rest
 of the manifest and every other image stay as they are. A full run rebuilds
 everything, and takes a long while and much memory.
 
@@ -742,6 +743,8 @@ def main():
             sys.exit(f"no raw portraits for {sorted(missing)}")
         portraits = portrait_images(raw, {"subjects": subjects}, ss)
         update_manifest(manifest_sprites, units, portraits, citizens)
+        if "doodads" in only:
+            update_doodads(doodad_atlases(raw, meta))
         return
 
     manifest_sprites.append(selection_ring(density))
@@ -759,9 +762,10 @@ def main():
         if name not in citizen_looks:
             units[name] = citizen_sheets(raw, name, meta[name], ss, density, *unit_cfg(name))
     terrain = terrain_textures()
+    doodads = doodad_atlases(raw, meta)
     portraits = portrait_images(raw, meta["portraits"], ss)
 
-    write_manifest(density, manifest_sprites, citizen, variants, units, terrain, portraits)
+    write_manifest(density, manifest_sprites, citizen, variants, units, terrain, doodads, portraits)
 
 
 def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shadow_r=CITIZEN_SHADOW, ground=CITIZEN_GROUND, fps=None):
@@ -1297,6 +1301,136 @@ def terrain_textures():
     return {"tiles": TERRAIN_TILES}
 
 
+# -----------------------------------------------------------------------------
+# Ground details (blender/doodads.py)
+# -----------------------------------------------------------------------------
+
+# Small, low things the game scatters over the land and draws flat on the
+# ground: one atlas per biome, in manifest order.
+DOODAD_BIOMES = ("temperate", "winter", "desert")
+# Their cast shadows are fainter than a building's (at most this much of
+# SHADOW_STRENGTH) and softened a little, as small things' shadows are on
+# uneven ground.
+DOODAD_SHADOW = 0.75
+DOODAD_SHADOW_BLUR = 2  # render pixels
+# Transparent pixels round each item inside its rect, and bled colour round
+# each rect, so linear filtering never reaches a neighbour.
+DOODAD_MARGIN = 2
+DOODAD_GUTTER = 2
+DOODAD_MAX_ATLAS = 1024
+
+
+def blur(img, radius):
+    """A soft box blur (two passes) of a premultiplied image."""
+    out = img
+    for _ in range(2):
+        acc = np.zeros_like(out)
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                acc += shift(out, dy, dx)
+        out = acc / (2 * radius + 1) ** 2
+    return out
+
+
+def pack_shelves(sizes, gap):
+    """Places for rects of `sizes` [(w, h)], `gap` apart, in rows on the
+    narrowest power-of-two width no less than the height they need.
+    Returns (positions [(x, y)] in the input order, (width, height))."""
+    order = sorted(range(len(sizes)), key=lambda i: (-sizes[i][1], -sizes[i][0], i))
+    width = 64
+    while True:
+        places, x, y, row = {}, gap, gap, 0
+        for i in order:
+            w, h = sizes[i]
+            if x + w + gap > width:
+                x, y, row = gap, y + row + gap, 0
+            places[i] = (x, y)
+            x += w + gap
+            row = max(row, h)
+        height = y + row + gap
+        height += -height % 4
+        if height <= width or width >= DOODAD_MAX_ATLAS:
+            break
+        width *= 2
+    if width > DOODAD_MAX_ATLAS or height > DOODAD_MAX_ATLAS or any(sizes[i][0] + 2 * gap > width for i in order):
+        sys.exit(f"doodads don't fit in {DOODAD_MAX_ATLAS} px")
+    return [places[i] for i in range(len(sizes))], (width, height)
+
+
+def doodad_atlases(raw, meta):
+    """Each biome's ground details, finished like the land sprites (the
+    render over its cast shadow) and packed into one atlas per biome:
+    `sprites/doodads/doodads_<biome>.png`. Returns {biome: (path, size,
+    density, [(name, rect, anchor)])}, rects in atlas pixels from the top
+    left, anchors from the left and bottom of the rect."""
+    if "doodads" not in meta:
+        sys.exit("no doodads in the raw folder: render them with `-- <raw> doodads`")
+    ss = meta["_config"]["supersample"]
+    info = meta["doodads"]
+    density = float(info["density"])
+    out = {}
+    for biome in DOODAD_BIOMES:
+        tiles = []
+        for item in info["biomes"][biome]:
+            stem = os.path.join("doodads", f"{biome}_{item['name']}")
+            color = load(os.path.join(raw, stem + ".png"))
+            cast = cast_shadow(raw, stem, color[..., 3])
+            img = color
+            if cast is not None:
+                img = over(color, blur(cast, DOODAD_SHADOW_BLUR) * DOODAD_SHADOW)
+            img = downsample(img, ss)
+            # Nothing fainter than the crop's threshold: the margin stays clear.
+            img[img[..., 3] < 0.01] = 0.0
+            box, anchor = crop([img], item["anchor"], margin=DOODAD_MARGIN)
+            tile = img[box[1] : box[3], box[0] : box[2]]
+            g = DOODAD_GUTTER
+            # Bleed each item on its own, into its gutter too.
+            tiles.append((item["name"], finalize(np.pad(tile, ((g, g), (g, g), (0, 0)))), anchor))
+        places, (width, height) = pack_shelves([(t.shape[1], t.shape[0]) for _, t, _ in tiles], 0)
+        atlas = np.zeros((height, width, 4))
+        items = []
+        for (name, tile, anchor), (x, y) in zip(tiles, places):
+            h, w = tile.shape[:2]
+            atlas[y : y + h, x : x + w] = tile
+            g = DOODAD_GUTTER
+            items.append((name, (x + g, y + g, w - 2 * g, h - 2 * g), anchor))
+        path = f"sprites/doodads/doodads_{biome}.png"
+        write_png(atlas, os.path.join(ASSETS, path))
+        out[biome] = (path, (width, height), density, items)
+        print(f"[post] doodads {biome}: {len(items)} items, {width}x{height}")
+    return out
+
+
+def doodad_lines(doodads):
+    """The `doodads` section of art.roe."""
+    lines = ["    doodads: {"]
+    for biome, (path, size, density, items) in doodads.items():
+        lines.append(f"        {ron_str(biome)}: (path: {ron_str(path)}, size: ({size[0]}, {size[1]}), density: {density:.1f}, items: [")
+        for name, rect, anchor in items:
+            lines.append(f"            (rect: ({rect[0]}, {rect[1]}, {rect[2]}, {rect[3]}), anchor: ({anchor[0]:.2f}, {anchor[1]:.2f})), // {name}")
+        lines.append("        ]),")
+    lines.append("    },")
+    return lines
+
+
+def update_doodads(doodads):
+    """Replace the `doodads` section of the art.roe already written, or add
+    it after `terrain`, and leave the rest alone."""
+    path = os.path.join(ASSETS, "data", "art.roe")
+    with open(path) as f:
+        lines = f.read().split("\n")
+    if "    doodads: {" in lines:
+        start = lines.index("    doodads: {")
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == "    },") + 1
+    else:
+        terrain = lines.index("    terrain: (")
+        start = end = next(i for i in range(terrain + 1, len(lines)) if lines[i] == "    ),") + 1
+    lines[start:end] = doodad_lines(doodads)
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+    print(f"[post] updated {os.path.relpath(path, REPO)}: doodads")
+
+
 # Painted sky behind portraits: cool blue overhead to a warm haze at the horizon.
 PORTRAIT_SKY_TOP = np.array([0.42, 0.55, 0.7])
 PORTRAIT_SKY_HORIZON = np.array([0.86, 0.8, 0.66])
@@ -1420,7 +1554,7 @@ def update_manifest(sprites, units, portraits, citizens=None):
     )
 
 
-def write_manifest(density, sprites, citizen, variants, units, terrain, portraits):
+def write_manifest(density, sprites, citizen, variants, units, terrain, doodads, portraits):
     lines = [
         "// Generated by tools/art/post.py. Do not edit by hand.",
         "// Sizes and anchors are in texture pixels; divide by `density` for world pixels",
@@ -1460,6 +1594,7 @@ def write_manifest(density, sprites, citizen, variants, units, terrain, portrait
         "        },",
         f"        tiles: {terrain['tiles']},",
         "    ),",
+        *doodad_lines(doodads),
         "    portraits: {",
         *[f"        {ron_str(name)}: {ron_str(path)}," for name, path in portraits.items()],
         "    },",

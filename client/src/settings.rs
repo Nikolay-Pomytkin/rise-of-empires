@@ -225,6 +225,11 @@ pub struct Settings {
     pub auto_scale: Option<f32>,
     /// The most frames a second a match is drawn at.
     pub frame_limit: FrameLimit,
+    /// Small details scattered over the ground, the ground textures' second
+    /// sample that hides their repeat, surf along the coasts, and the
+    /// map's colour grade and darkened corners (`render::Scenery`). Off
+    /// draws the map plainer and a little faster.
+    pub scenery: bool,
     /// Write a single-player match into the quick save every few minutes
     /// (`save_load::autosave`).
     pub autosave: bool,
@@ -263,6 +268,7 @@ impl Default for Settings {
             render_scale: RenderScale::default(),
             auto_scale: None,
             frame_limit: FrameLimit::Sixty,
+            scenery: true,
             autosave: true,
             share_usage: true,
             install_id: None,
@@ -492,6 +498,7 @@ mod tests {
             render_scale: RenderScale::Balanced,
             auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
+            scenery: false,
             autosave: false,
             share_usage: false,
             install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
@@ -525,6 +532,8 @@ mod tests {
         assert_eq!(settings.auto_scale, None);
         assert_eq!(settings.frame_limit, FrameLimit::Sixty);
         assert_eq!(settings.frame_limit.fps(), Some(60));
+        // Or before the ground details: they are on.
+        assert!(settings.scenery);
         // One written by hand comes back as it was written.
         let unlimited = Settings::parse("(frame_limit: Display, map_resolution: Fast)").unwrap();
         assert_eq!(unlimited.frame_limit, FrameLimit::Display);

@@ -24,8 +24,9 @@ use crate::overlays::{
     Silhouette, TeamLayer,
 };
 use crate::render::{
-    layers, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim, HealthBar,
-    HealthBarArt, HealthFill, PlacementGhost, TerrainAssets, TerrainChunk, SQUARE_RING_LINE,
+    layers, spawn_doodads, spawn_terrain_chunks, team_rgb, update_fill, ArtAssets, CitizenAnim,
+    DoodadAssets, HealthBar, HealthBarArt, HealthFill, PlacementGhost, TerrainAssets, TerrainChunk,
+    SQUARE_RING_LINE,
 };
 use crate::session::SimSession;
 
@@ -342,7 +343,9 @@ fn spawn_terrain(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut water_materials: ResMut<Assets<crate::render::WaterMaterial>>,
     mut land_materials: ResMut<Assets<crate::render::LandMaterial>>,
+    mut fog_materials: ResMut<Assets<crate::fog::FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    settings: Res<crate::settings::Settings>,
 ) {
     if !existing.is_empty() {
         return;
@@ -365,7 +368,7 @@ fn spawn_terrain(
     spawn_fog(
         &mut commands,
         &mut meshes,
-        &mut materials,
+        &mut fog_materials,
         &mut images,
         map.half(),
     );
@@ -380,9 +383,37 @@ fn spawn_terrain(
         },
         art.as_deref(),
         map,
+        settings.scenery,
     );
+    // Ground details keep clear of what never moves: trees, peaks, seeps
+    // and rare sites.
+    let clear: Vec<(Vec2, f32)> = info
+        .nodes()
+        .iter()
+        .map(|node| {
+            let at = Vec2::new(node.position[0], node.position[2]);
+            (at, crate::render::node_clearance(node.resource))
+        })
+        .chain(info.rares().iter().map(|site| {
+            let (x, z) = site.at();
+            (Vec2::new(x, z), crate::render::RARE_CLEARANCE)
+        }))
+        .collect();
+    let doodads = art.as_deref().map_or(0, |art| {
+        spawn_doodads(
+            &mut commands,
+            DoodadAssets {
+                meshes: &mut meshes,
+                materials: &mut materials,
+            },
+            &art.terrain,
+            map,
+            &clear,
+            settings.scenery,
+        )
+    });
     info!(
-        "Terrain built: {} tiles across in {chunks} chunk meshes",
+        "Terrain built: {} tiles across in {chunks} chunk meshes, {doodads} ground details",
         map.half() * 2 + 1
     );
 }
