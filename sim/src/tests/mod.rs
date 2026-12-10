@@ -13,6 +13,7 @@ mod idle;
 mod market;
 mod naval;
 mod oil;
+mod paths;
 mod rares;
 mod roads;
 mod runtime_flow;

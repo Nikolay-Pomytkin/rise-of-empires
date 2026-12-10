@@ -109,6 +109,7 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(systems::TerritoryMap::default())
             .insert_resource(systems::Roads::default())
             .insert_resource(systems::Obstacles::default())
+            .insert_resource(systems::PathWork::default())
             .insert_resource(systems::Exploration::default())
             .insert_resource(save::Noticed::default())
             .add_message::<SnapshotEvent>()

@@ -22,10 +22,10 @@ use bevy_ecs::component::Tick;
 use bevy_ecs::prelude::*;
 use bevy_ecs::world::{EntityRef, EntityWorldMut};
 use serde::{Deserialize, Serialize};
-use shared::{EntityId, MarketPrices, SkirmishSetup, StampedCommand, StateHasher};
+use shared::{EntityId, MarketPrices, PlayerId, SkirmishSetup, StampedCommand, StateHasher};
 
 use crate::components::*;
-use crate::systems::{AiPlayers, Exploration, SavedOpponent, SavedSeen};
+use crate::systems::{AiPlayers, Exploration, PathWork, SavedOpponent, SavedSeen};
 use crate::world::{MapNodes, MapRares, PlayerState, Setup};
 use crate::{CommandBuffer, EntityIdGenerator, SimRng, SimRuntime, SimWorld, TickConfig};
 use crate::{TickScheduler, WorldMap};
@@ -142,6 +142,7 @@ saved_entity! {
     move_target: MoveTarget,
     path: Path,
     repath: Repath,
+    path_due: PathDue,
     selected: Selected,
     task: CitizenTask,
     idle: IdleTicks,
@@ -191,6 +192,10 @@ pub struct SavedMatch {
     pub dropped_late: u64,
     pub seen: SavedSeen,
     pub opponents: Vec<SavedOpponent>,
+    /// How much path searching each player's units are behind by
+    /// ([`PathWork`]). A match saved before there was such a thing has none.
+    #[serde(default)]
+    pub path_work: Vec<(PlayerId, u32)>,
     /// Every unit and building, in id order.
     pub entities: Vec<SavedEntity>,
 }
@@ -268,6 +273,7 @@ impl SimRuntime {
             dropped_late,
             seen: world.resource::<Exploration>().saved(),
             opponents: world.resource::<AiPlayers>().saved(),
+            path_work: world.resource::<PathWork>().saved(),
             entities,
         })
     }
@@ -367,6 +373,7 @@ impl SimRuntime {
         if !world.resource_mut::<AiPlayers>().restore(&saved.opponents) {
             return Err(damaged("other opponents than the match has"));
         }
+        *world.resource_mut::<PathWork>() = PathWork::restored(&saved.path_work);
 
         // Borders, roads and modifiers as they now stand, and a snapshot to
         // show.

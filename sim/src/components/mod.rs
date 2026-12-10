@@ -132,6 +132,12 @@ pub struct Path {
 #[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Repath;
 
+/// Waits for `pathfinding_system` to plan its path: its player's units have
+/// had all the searching a player gets for now (`pathfinding::PathWork`).
+/// The unit stands where it is until its turn comes.
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct PathDue;
+
 /// Selection state - which players have this entity selected
 #[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Selected {
