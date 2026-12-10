@@ -91,7 +91,7 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 ### Controls
 
 - **WASD / arrows**: pan
-- **Mouse near a screen edge**: pan (faster the closer to the edge)
+- **Mouse near a screen edge**: pan (faster the closer to the edge). The bottom bar covers the screen's bottom edge, so to pan down rest the mouse on the strip of map just above the bar: it starts after a moment, so the mouse can cross that strip on its way to the bar without moving the map. The bar itself pans nothing down
 - **The bottom bar**: commands at the left, the minimap beside them, and the selection filling the rest. A tab on its top edge has the pause button and the match clock. The building you are placing, and why a spot is refused, show under the leader's plaque at the top centre; the plaque also shows your empire and age.
 - **Control groups**: Ctrl and a number key (⌘ on a Mac works too) makes what you have selected of your own that number's group; the number alone selects the group again, and pressed twice quickly also brings the camera to it. Shift and the number adds the group to the selection; Ctrl, Shift and the number adds the selection to the group. Each group with anyone in it has a tab beside the clock, with its number and how many it holds, lit while it is selected: click it to select the group, twice to go there. Units in a castle or aboard a ship stay in their group and are selected again once they are out; the dead drop out. Groups last for the match.
 - **Minimap**: click or drag to move the camera, right click to move the selection. While a notice says you are under attack, a red ring pulses on it where the fighting is

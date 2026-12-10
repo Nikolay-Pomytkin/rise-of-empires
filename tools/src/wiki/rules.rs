@@ -1019,7 +1019,7 @@ fn controls(data: &Data) -> Page {
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
-        ("Screen edge", "Pan"),
+        ("Screen edge", "Pan. To pan down, rest the pointer on the strip of map just above the bottom bar: it starts after a moment, so the pointer can cross that strip on its way to the bar. The bar itself, and the bottom of the screen under it, pan nothing down"),
         ("Minimap", "Click or drag to move the camera; right click to move the selection. A red ring pulses on it where you are under attack"),
     ]));
 

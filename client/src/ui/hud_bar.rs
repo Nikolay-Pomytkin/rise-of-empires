@@ -157,8 +157,9 @@ pub(super) fn paint_divider(painter: &Painter, x: f32, bar: Rect) {
 /// Show a side section of the bar at `section`, with `add_contents` laid out
 /// in a sunken well inside it. The section is one area covering all of it,
 /// so all of it is UI to egui: clicks on its empty parts never reach the
-/// map, and the camera's edge pan treats it as UI. (Painted on the
-/// background layer it would not be: egui counts that layer as the map's.)
+/// map, and the camera's edge pan treats it as UI, which pans nothing down.
+/// (Painted on the background layer it would not be: egui counts that layer
+/// as the map's.)
 pub(super) fn show_panel(
     ctx: &egui::Context,
     id: &str,
