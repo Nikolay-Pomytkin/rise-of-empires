@@ -170,19 +170,7 @@ The privacy policy is written from what the server keeps:
 
 It needs from the owner: who is named as responsible, a contact address, a minimum age, and a read by someone who knows the law where they live. Claude's draft is a draft, not legal advice.
 
-### The one-time notice
-
-Shown once on the main menu, the first time the game starts after this release and on a new copy's first run (there, before the offer of the tutorial). It is a notice, not a request for consent: the player reads it and presses OK, and nothing waits on it. Whether more than a notice is needed is a question for the policy's review. Draft wording:
-
-> **Match history**
->
-> This game keeps a history of the matches you play. Open History on the main menu to see yours.
->
-> It is kept on the game's server under a random key stored on this device. Multiplayer matches are recorded by the server, with the name you played under. Single-player matches are sent by the game, and Settings → Match history switches that off.
->
-> You don't need to sign in. Signing in by email only lets your history follow you to another computer. You can delete your account and its history at any time from Account.
->
-> [Privacy policy] [Settings] [OK]
+The game shows no notice about any of this when it starts (the owner's decision). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
 
 ## The server's side
 
@@ -285,7 +273,7 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 | `client/src/http.rs` | Requests with answers, on both platforms: `ureq` on a thread on desktop (as `update.rs` does), the browser's `fetch` in WASM. |
 | `client/src/history.rs` | Watching a single-player match and reporting it; the unsent reports. |
 | `client/src/replay.rs` | Driving a session from a replay; `SimSession` gets a third way to run beside its own sim and a server's. |
-| `client/src/ui/` | The Account panel and sign-in, the History screen, an entry's table and graphs, the replay bar, Resign on the pause menu, Results on the end-of-match screen, the one-time notice, the "Match history" switch. |
+| `client/src/ui/` | The Account panel and sign-in, the History screen, an entry's table and graphs, the replay bar, Resign on the pause menu, Results on the end-of-match screen, the "Match history" switch. |
 | `client/src/net.rs` | The hello's key, for the official server only. |
 | `site/` | `/signin/`, `/privacy/`, `/terms/`, the footer. |
 | Docs | README and AGENTS.md in both repositories, the wiki's victory page (Resign), the landing page's footer text. |
@@ -338,7 +326,6 @@ Each is the plan's choice where no question was asked. Any can change.
 - A single-player match where the console changed something is marked and left out of the totals.
 - Timeline samples every 30 seconds; replay hashes every 10.
 - Single-player replays are not kept.
-- The one-time notice in the game.
 - "Download my data".
 - No bans, no reporting of players, no name filter: with guest accounts free to make, a ban holds nobody.
 - The stats page shows counts from the account tables and never a name or an address.
