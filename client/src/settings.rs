@@ -176,7 +176,8 @@ impl FrameLimit {
 #[derive(Resource, Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Pan when the cursor touches the screen edge.
+    /// Pan when the cursor is near the screen's left, right or top edge, or
+    /// rests just above the bottom bar.
     pub edge_pan: bool,
     /// Camera pan speed, as a multiple of the default.
     pub pan_speed: f32,

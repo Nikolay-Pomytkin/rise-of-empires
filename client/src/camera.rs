@@ -57,12 +57,20 @@ pub struct CameraSettings {
     pub min_zoom: f32,
     /// Maximum zoom (furthest - smaller scale)
     pub max_zoom: f32,
-    /// Width of the screen-edge band that pans the camera, in pixels.
-    /// Panning is slow at the band's inner edge and full speed at the screen edge.
+    /// Width of the band along the left, right and top of the screen that
+    /// pans the camera, in pixels. Panning is slow at the band's inner edge
+    /// and full speed at the screen edge.
     pub edge_pan_margin: f32,
     /// Band used while the cursor is over a HUD panel, so panels near the
     /// screen edge stay clickable.
     pub edge_pan_margin_over_ui: f32,
+    /// Height of the band that pans the camera down, in pixels. It lies
+    /// along the top of the bottom bar, over the last of the map to be seen,
+    /// since the bar covers the screen's own bottom edge.
+    pub edge_pan_bottom_band: f32,
+    /// How long the cursor must stay in the bottom band before it pans, in
+    /// seconds: the cursor crosses that band every time it goes to the bar.
+    pub edge_pan_bottom_delay: f32,
     /// Enable edge panning
     pub edge_pan_enabled: bool,
 }
@@ -76,6 +84,8 @@ impl Default for CameraSettings {
             max_zoom: 3.0, // Zoomed out
             edge_pan_margin: 72.0,
             edge_pan_margin_over_ui: 6.0,
+            edge_pan_bottom_band: 48.0,
+            edge_pan_bottom_delay: 0.25,
             edge_pan_enabled: true,
         }
     }
@@ -193,15 +203,19 @@ pub fn camera_zoom(
     }
 }
 
-/// Handle edge-of-screen panning
+/// Handle edge-of-screen panning: the left, right and top of the screen, and
+/// the strip of map just above the bottom bar.
 fn camera_edge_pan(
     windows: Query<&Window>,
     settings: Res<CameraSettings>,
+    game_settings: Option<Res<crate::settings::Settings>>,
     time: Res<Time>,
     mut contexts: EguiContexts,
+    mut rest: Local<BottomRest>,
     mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
 ) {
     if !settings.edge_pan_enabled {
+        *rest = BottomRest::default();
         return;
     }
 
@@ -209,7 +223,9 @@ fn camera_edge_pan(
         return;
     };
 
+    // A cursor that has left the window is in no band.
     let Some(cursor_pos) = window.cursor_position() else {
+        *rest = BottomRest::default();
         return;
     };
 
@@ -225,12 +241,23 @@ fn camera_edge_pan(
     } else {
         settings.edge_pan_margin
     };
+    // The bottom band is map: a panel there (the clock's tab, the minimap's
+    // housing) pans nothing down, and neither does the bar itself.
+    let bottom_band = if over_ui {
+        0.0
+    } else {
+        settings.edge_pan_bottom_band
+    };
+    // The bar's top, in the window's pixels: the interface is drawn at
+    // `ui_scale` times its size in points.
+    let bar = game_settings
+        .as_deref()
+        .map_or(196.0, |s| crate::ui::hud_height(s) * s.ui_scale);
+    let window_size = Vec2::new(window.width(), window.height());
 
-    let pan = edge_pan_vector(
-        cursor_pos,
-        Vec2::new(window.width(), window.height()),
-        margin,
-    );
+    let down = bottom_pan(cursor_pos.y, window_size.y - bar, bottom_band);
+    let down = rest.settle(down, time.delta_secs(), settings.edge_pan_bottom_delay);
+    let pan = edge_pan_vector(cursor_pos, window_size, margin, down);
     if pan != Vec2::ZERO {
         let adjusted_speed = settings.pan_speed * state.zoom;
         transform.translation.x += pan.x * adjusted_speed * time.delta_secs();
@@ -238,23 +265,65 @@ fn camera_edge_pan(
     }
 }
 
-/// Pan direction and strength (length 0..=1) for a cursor in the edge band.
-///
-/// Strength ramps from 30% at the band's inner edge to 100% at the screen
-/// edge, so a wide band does not lurch the moment the cursor enters it.
-fn edge_pan_vector(cursor: Vec2, window: Vec2, margin: f32) -> Vec2 {
-    if margin <= 0.0 {
-        return Vec2::ZERO;
+/// How far into the bottom band a cursor at height `y` is: 0 above the band
+/// and at its upper edge, 1 just above `floor`, the top of the bottom bar,
+/// and 0 again from there down, where the cursor is on the bar.
+fn bottom_pan(y: f32, floor: f32, band: f32) -> f32 {
+    if band <= 0.0 || y >= floor {
+        return 0.0;
     }
-    // Depth into the band: 0 at the inner edge, 1 at the screen edge.
-    let depth = |distance: f32| ((margin - distance) / margin).clamp(0.0, 1.0);
+    ((band - (floor - y)) / band).clamp(0.0, 1.0)
+}
+
+/// How long the cursor has stayed in the bottom band. The band lies between
+/// the map and the bar, so the cursor crosses it on its way to every button
+/// there: it pans only once the cursor has rested in it.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct BottomRest(f32);
+
+impl BottomRest {
+    /// `down` (from [`bottom_pan`]) once the cursor has been in the band for
+    /// `delay` seconds running, and 0 until then. A frame out of the band
+    /// starts the wait over.
+    fn settle(&mut self, down: f32, dt: f32, delay: f32) -> f32 {
+        if down <= 0.0 {
+            self.0 = 0.0;
+            return 0.0;
+        }
+        let rested = self.0 >= delay;
+        self.0 += dt;
+        if rested {
+            down
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Pan direction and strength (length 0..=1) for a cursor in an edge band.
+///
+/// The left, right and top bands lie along the window's edges, `margin`
+/// wide. `down` is how far the cursor is into the bottom band (0..=1), which
+/// lies elsewhere ([`bottom_pan`]) and waits ([`BottomRest`]); the window's
+/// own bottom edge pans nothing.
+///
+/// Strength ramps from 30% at a band's inner edge to 100% at its outer one,
+/// so a wide band does not lurch the moment the cursor enters it.
+fn edge_pan_vector(cursor: Vec2, window: Vec2, margin: f32, down: f32) -> Vec2 {
+    // Depth into a band: 0 at the inner edge, 1 at the screen edge.
+    let depth = |distance: f32| {
+        if margin <= 0.0 {
+            0.0
+        } else {
+            ((margin - distance) / margin).clamp(0.0, 1.0)
+        }
+    };
     let left = depth(cursor.x);
     let right = depth(window.x - cursor.x);
     let top = depth(cursor.y);
-    let bottom = depth(window.y - cursor.y);
 
     // Screen Y grows downwards; world Y grows upwards.
-    let raw = Vec2::new(right - left, top - bottom);
+    let raw = Vec2::new(right - left, top - down.clamp(0.0, 1.0));
     let strength = raw.x.abs().max(raw.y.abs());
     if strength <= 0.0 {
         return Vec2::ZERO;
@@ -388,23 +457,25 @@ mod tests {
     use super::*;
 
     const WINDOW: Vec2 = Vec2::new(1000.0, 800.0);
+    /// The top of the bottom bar in these tests.
+    const FLOOR: f32 = 616.0;
 
     #[test]
     fn edge_pan_is_zero_away_from_edges() {
         assert_eq!(
-            edge_pan_vector(Vec2::new(500.0, 400.0), WINDOW, 72.0),
+            edge_pan_vector(Vec2::new(500.0, 400.0), WINDOW, 72.0, 0.0),
             Vec2::ZERO
         );
         assert_eq!(
-            edge_pan_vector(Vec2::new(73.0, 400.0), WINDOW, 72.0),
+            edge_pan_vector(Vec2::new(73.0, 400.0), WINDOW, 72.0, 0.0),
             Vec2::ZERO
         );
     }
 
     #[test]
     fn edge_pan_ramps_towards_the_edge() {
-        let inner = edge_pan_vector(Vec2::new(70.0, 400.0), WINDOW, 72.0);
-        let outer = edge_pan_vector(Vec2::new(0.0, 400.0), WINDOW, 72.0);
+        let inner = edge_pan_vector(Vec2::new(70.0, 400.0), WINDOW, 72.0, 0.0);
+        let outer = edge_pan_vector(Vec2::new(0.0, 400.0), WINDOW, 72.0, 0.0);
         assert!(inner.x < 0.0 && outer.x < 0.0);
         assert!(outer.length() > inner.length());
         assert!((outer.length() - 1.0).abs() < 1e-5);
@@ -414,9 +485,74 @@ mod tests {
     #[test]
     fn edge_pan_directions_match_the_world() {
         // Top of the screen pans up the map (world +Y); right pans +X.
-        let top_right = edge_pan_vector(Vec2::new(999.0, 1.0), WINDOW, 72.0);
+        let top_right = edge_pan_vector(Vec2::new(999.0, 1.0), WINDOW, 72.0, 0.0);
         assert!(top_right.x > 0.0 && top_right.y > 0.0);
-        let bottom = edge_pan_vector(Vec2::new(500.0, 799.0), WINDOW, 72.0);
+        let down = bottom_pan(FLOOR - 1.0, FLOOR, 48.0);
+        let bottom = edge_pan_vector(Vec2::new(500.0, FLOOR - 1.0), WINDOW, 72.0, down);
         assert!(bottom.y < 0.0 && bottom.x == 0.0);
+    }
+
+    #[test]
+    fn the_bottom_of_the_screen_pans_nothing() {
+        // On the bar, down to the window's last pixel, with the narrow band
+        // a cursor over a panel gets and with the wide one.
+        for y in [FLOOR, FLOOR + 90.0, 794.0, 799.5] {
+            assert_eq!(bottom_pan(y, FLOOR, 48.0), 0.0, "{y}");
+            for margin in [6.0, 72.0] {
+                let pan = edge_pan_vector(Vec2::new(500.0, y), WINDOW, margin, 0.0);
+                assert_eq!(pan, Vec2::ZERO, "{y} {margin}");
+            }
+        }
+        // The sides still pan beside the bar.
+        let left = edge_pan_vector(Vec2::new(2.0, 700.0), WINDOW, 6.0, 0.0);
+        assert!(left.x < 0.0 && left.y == 0.0);
+    }
+
+    #[test]
+    fn the_band_above_the_bar_pans_down() {
+        // Nothing above the band or at its upper edge.
+        assert_eq!(bottom_pan(400.0, FLOOR, 48.0), 0.0);
+        assert_eq!(bottom_pan(FLOOR - 48.0, FLOOR, 48.0), 0.0);
+        // More the nearer the bar, and all of it right above the bar.
+        let high = bottom_pan(FLOOR - 40.0, FLOOR, 48.0);
+        let low = bottom_pan(FLOOR - 4.0, FLOOR, 48.0);
+        assert!(0.0 < high && high < low && low < 1.0, "{high} {low}");
+        assert!(bottom_pan(FLOOR - 0.01, FLOOR, 48.0) > 0.99);
+        // No band over a panel, and none on a window with no room for one.
+        assert_eq!(bottom_pan(FLOOR - 4.0, FLOOR, 0.0), 0.0);
+        assert_eq!(bottom_pan(10.0, -40.0, 48.0), 0.0);
+        // With the left band, it pans down and left.
+        let corner = edge_pan_vector(Vec2::new(3.0, FLOOR - 4.0), WINDOW, 72.0, low);
+        assert!(corner.x < 0.0 && corner.y < 0.0);
+        assert!(corner.length() <= 1.0 + 1e-5);
+    }
+
+    #[test]
+    fn the_bottom_band_waits_for_the_cursor_to_rest() {
+        const DELAY: f32 = 0.25;
+        const FRAME: f32 = 1.0 / 60.0;
+        // A cursor on its way to the bar is in the band for a few frames.
+        let mut rest = BottomRest::default();
+        for _ in 0..8 {
+            assert_eq!(rest.settle(0.6, FRAME, DELAY), 0.0);
+        }
+        // On the bar it is out of the band, and the wait starts over.
+        assert_eq!(rest.settle(0.0, FRAME, DELAY), 0.0);
+        assert_eq!(rest, BottomRest::default());
+        // One that stays pans once the delay has passed, and goes on.
+        let mut waited = 0.0;
+        while rest.settle(0.6, FRAME, DELAY) == 0.0 {
+            waited += FRAME;
+            assert!(waited < 1.0);
+        }
+        assert!((DELAY..DELAY + 2.0 * FRAME).contains(&waited), "{waited}");
+        assert_eq!(rest.settle(0.9, FRAME, DELAY), 0.9);
+        // Leaving the band for a frame means waiting again.
+        assert_eq!(rest.settle(0.0, FRAME, DELAY), 0.0);
+        assert_eq!(rest.settle(0.9, FRAME, DELAY), 0.0);
+        // One long frame is not a rest: the delay is time seen in the band.
+        let mut rest = BottomRest::default();
+        assert_eq!(rest.settle(0.6, 2.0, DELAY), 0.0);
+        assert_eq!(rest.settle(0.6, FRAME, DELAY), 0.6);
     }
 }
