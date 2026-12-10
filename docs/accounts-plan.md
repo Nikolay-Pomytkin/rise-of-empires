@@ -57,7 +57,7 @@ The key goes to the official server only (`net::DEFAULT_SERVER_URL`), over TLS, 
 2. The server makes a 6-digit code, good for ten minutes and five tries, keeps its hash, and sends the email through Resend. It answers the same whether or not the address has an account: signing in and signing up are one thing.
 3. The email has the code and a link to `https://rise-of-empires.com/signin/` with the code after the `#`, which browsers never send to a server.
 4. **The code** is typed into the game. This is the way for the downloaded game.
-5. **The link** opens a small page on the website. If that browser is the one that asked (the browser game and the page share `localStorage`), the page finishes the sign-in and offers the way back to the game, which notices. Anywhere else it only shows the code, large, to type in. A link never signs in a device other than the one it is opened on: that is the form of emailed link that cannot be used to trick someone into approving a stranger's sign-in.
+5. **The link** opens a small page on the website. If that browser is the one that asked (the browser game and the page share `localStorage`: the game leaves a note of the address there with its key), the page finishes the sign-in and says to go back to the game, which notices. The game keeps the note for as long as the code works, whatever the player does meanwhile: with the Account panel shut, or gone back from the code, the link still signs in. While the panel waits for a code, Esc doesn't go back from it, and in the browser's full screen it leaves full screen, since that is what a player on the way to their email presses it for. Anywhere else the page only shows the code, large, to type in. A link never signs in a device other than the one it is opened on: that is the form of emailed link that cannot be used to trick someone into approving a stranger's sign-in.
 6. On success: if the address is new, the guest account becomes that address's account. If the address already has an account, the guest's matches move into it and the guest account is removed.
 
 Limits on asking for a code: one a minute and five an hour for a device, five an hour for an address, ten an hour for a sender's address, and 90 a day in all, under Resend's free plan (below). Past the daily cap the game says sign-in is busy and to try tomorrow, and the stats page shows it.
@@ -259,7 +259,7 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 |---|---|
 | `DATABASE_URL` | Already set. Without it, accounts and history are off and the server runs as before. |
 | `RESEND_API_KEY` | Sending sign-in emails. Without it sign-in is off; guests and history still work. |
-| `SIGNIN_FROM` | The sender, for example `Rise of Empires <signin@mail.rise-of-empires.com>`. |
+| `SIGNIN_FROM` | The sender, for example `Rise of Empires <signin@rise-of-empires.com>`. Its domain must be one verified at Resend, exactly: the root `rise-of-empires.com` is the one set up, so an address at a subdomain of it is refused (a 403, with the reason in the server's log). |
 | `SIGNIN_LINK` | The link's page; defaults to `https://rise-of-empires.com/signin/`. |
 
 ## The game's side
@@ -304,7 +304,7 @@ One release, but built and checked in this order, each step standing on the last
 
 ## What the owner needs to do
 
-- **Resend.** Open an account, add a sending subdomain (Resend recommends a subdomain over the root; `mail.rise-of-empires.com`, say) and its DNS records at Cloudflare: its guide lists an MX and an SPF record on `send.<subdomain>` and a DKIM record on `resend._domainkey.<subdomain>` set to DNS only, and a "Sign in to Cloudflare" button that adds them itself. Then an API key into Railway as `RESEND_API_KEY`.
+- **Resend.** Open an account, add a sending domain and its DNS records at Cloudflare: its guide lists an MX and an SPF record on `send.<domain>` and a DKIM record on `resend._domainkey.<domain>` set to DNS only, and a "Sign in to Cloudflare" button that adds them itself. Then an API key into Railway as `RESEND_API_KEY`, and `SIGNIN_FROM` at that same domain. (Done with the root, `rise-of-empires.com`. Resend recommends a subdomain over the root; one added later is a domain of its own to verify, and `SIGNIN_FROM` would then name it.)
 - **A contact address** for the policy, one that reaches a mailbox that is read.
 - **The policy's particulars:** who is named as responsible, the minimum age, and a review.
 - **Railway.** Database backups matter more once it holds addresses and history. And check how long Railway lets a service run after asking it to stop on a redeploy (unverified here): the recorder wants a few seconds.

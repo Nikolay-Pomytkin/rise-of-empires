@@ -29,7 +29,7 @@
         <div id="code" class="code" hidden></div>
         <p id="hint" class="status">The code works for ten minutes, on the copy of the game that asked for it.</p>
         <div id="actions" class="actions" hidden>
-            <a class="button primary" href="../play/">Back to the game</a>
+            <a class="button" href="../play/">Open the game here</a>
         </div>
         <noscript><p class="status">Your browser runs no scripts here, so the code is in the email: type it into the game.</p></noscript>
     </main>
@@ -71,9 +71,13 @@
     // that asked for the code (the browser game left a note of it here, and
     // its own key: the game at /play/ and this page share their storage),
     // the page finishes the sign-in itself, for this browser's game only.
-    // Anywhere else it shows the code to type in: a link never signs in a
-    // copy of the game other than the one it is opened beside.
+    // The game keeps the note for as long as the code works (ten minutes),
+    // whatever else the player does in it meanwhile, and notices when this
+    // page takes the note away. Anywhere else the page shows the code to
+    // type in: a link never signs in a copy of the game other than the one
+    // it is opened beside.
     (function () {
+        var CODE_SECONDS = 600;
         var status = document.getElementById('status');
         var codeBox = document.getElementById('code');
         var hint = document.getElementById('hint');
@@ -95,8 +99,14 @@
         var pending = null;
         try { pending = JSON.parse(read('rise-rts.signin') || 'null'); } catch (e) { pending = null; }
         var asked = pending && typeof pending.email === 'string' && typeof pending.server === 'string'
-            && /^https?:\/\/[^\s"]+$/.test(pending.server);
+            && /^https?:\/\/[^\s"]+$/.test(pending.server)
+            && typeof pending.at === 'number' && Date.now() / 1000 - pending.at < CODE_SECONDS;
         if (!key || !/^[0-9a-f]{64}$/.test(key) || !asked) {
+            // Not the browser the code was asked for in (the downloaded
+            // game, another browser), or the code is too old to work.
+            hint.textContent = 'This browser is not where the code was asked for, so the link '
+                + 'cannot sign you in by itself. The code works for ten minutes, on the copy '
+                + 'of the game that asked for it.';
             return;
         }
 
@@ -112,18 +122,25 @@
                 try { window.localStorage.removeItem('rise-rts.signin'); } catch (e) { /* kept */ }
                 status.textContent = 'Signed in as ' + pending.email + '. Your match history now follows this address.';
                 codeBox.hidden = true;
+                hint.textContent = 'The game has signed in too: close this tab and go back to it.';
+                hint.hidden = false;
                 actions.hidden = false;
                 return;
             }
+            // The server would refuse the code typed into the game too.
             return response.json().then(function (answer) {
-                throw new Error(answer && answer.message ? answer.message : 'The server refused the code.');
+                return answer && answer.message ? answer.message : 'The server refused the code.';
             }, function () {
-                throw new Error('The server refused the code.');
+                return 'The server refused the code.';
+            }).then(function (why) {
+                status.textContent = why;
+                status.classList.add('error');
+                codeBox.hidden = true;
             });
-        }).catch(function (error) {
-            status.textContent = (error && error.message ? error.message : 'Could not reach the server.')
-                + ' You can still type the code into the game:';
+        }, function () {
+            status.textContent = 'Could not reach the server. You can still type the code into the game:';
             status.classList.add('error');
+            hint.hidden = false;
         });
     })();
     </script>
