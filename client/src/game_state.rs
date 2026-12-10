@@ -21,9 +21,9 @@ pub enum GameState {
     GameSetup,
     InGame,
     Paused,
-    /// The player's match history, from the game's server
-    /// (`ui::history_screen`).
-    History,
+    /// The player's profile: their account and their match history, from
+    /// the game's server (`ui::profile_screen`).
+    Profile,
 }
 
 /// Sub-states for game setup flow

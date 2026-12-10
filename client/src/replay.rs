@@ -43,7 +43,7 @@ pub struct Watch {
     pub entry: MatchId,
 }
 
-/// The replay chosen on the History screen, until the match takes it.
+/// The replay chosen on the Profile page, until the match takes it.
 #[derive(Resource, Default)]
 pub struct PendingReplay(pub Option<Watch>);
 

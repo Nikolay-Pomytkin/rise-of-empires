@@ -27,9 +27,10 @@ pub const KEY_STORAGE: &str = "rise-rts.account";
 /// The browser game's note of a sign-in it has asked a code for: the
 /// address, the server and when, for the website's page to finish from the
 /// emailed link (`site/signin/`), which takes the note away once it has.
-/// It is kept for as long as the code works, whatever the Account panel
-/// does meanwhile (shut, or gone back from the code), so the link signs in
-/// whenever it is opened in time.
+/// It is kept for as long as the code works, whatever the player does in
+/// the game meanwhile (leaves the Profile page, shuts the account panel or
+/// goes back from the code), so the link signs in whenever it is opened in
+/// time.
 #[cfg(target_arch = "wasm32")]
 pub const SIGNIN_NOTE: &str = "rise-rts.signin";
 /// Seconds between looks at whether the website's page has finished a
@@ -218,7 +219,8 @@ impl Account {
     /// the website's page, which finishes the sign-in from the emailed link
     /// in this browser, and watch for it to go. The note stays until the
     /// sign-in is finished, another code is asked for or the code is too
-    /// old to work: shutting the Account panel doesn't take it away.
+    /// old to work: leaving the Profile page or shutting the account panel
+    /// doesn't take it away.
     pub fn await_link(&mut self, email: &str) {
         #[cfg(target_arch = "wasm32")]
         {

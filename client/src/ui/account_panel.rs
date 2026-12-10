@@ -1,6 +1,9 @@
-//! The Account panel: guest or signed in, signing in by email, and what a
-//! player can do with their account (`docs/accounts-plan.md`). Over the
-//! main menu, the History screen or the Multiplayer screen.
+//! The account: guest or signed in, signing in by email, and what a player
+//! can do with their account (`docs/accounts-plan.md`). The Profile page
+//! shows it in place, beside the match history ([`in_place`]); the
+//! Multiplayer screen, which a player in a lobby can't leave for another
+//! page, opens it over itself as a panel ([`ui_account_panel`]). Both go
+//! through the same steps, kept in [`AccountPanel`].
 //!
 //! Signing in is a code sent to the address typed, typed back here; the
 //! browser game also finishes it when the email's link is opened in the
@@ -28,6 +31,9 @@ const WIDTH: f32 = 470.0;
 const BUTTON: egui::Vec2 = egui::vec2(220.0, 36.0);
 const SMALL_BUTTON: egui::Vec2 = egui::vec2(150.0, 34.0);
 const FIELD_HEIGHT: f32 = 32.0;
+/// Between the links to the website's pages, and the most the two take.
+const LINKS_GAP: f32 = 12.0;
+const LINKS_WIDTH: f32 = SMALL_BUTTON.x * 2.0 + LINKS_GAP;
 
 /// Where the panel is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,7 +100,10 @@ enum Asked {
     Export,
 }
 
-/// The Account panel, while it is open.
+/// Where the player is with their account: at rest, or at a step of
+/// signing in, changing the address, signing out or deleting it. `open`
+/// while it is shown as a panel over the screen; the Profile page shows the
+/// same in place and never opens it.
 #[derive(Resource, Default)]
 pub struct AccountPanel {
     open: bool,
@@ -113,18 +122,26 @@ pub struct AccountPanel {
 }
 
 impl AccountPanel {
-    pub fn open(&mut self, account: &mut Account) {
+    /// Open it over the screen, where an address is typed to sign in with:
+    /// from a suggestion to sign in, which has said why already.
+    pub fn open_to_sign_in(&mut self, account: &mut Account) {
         *self = Self {
             open: true,
             ..Self::default()
         };
         account.refresh();
+        self.go(Step::SignInAddress);
     }
 
-    /// Open it where an address is typed to sign in with: from a suggestion
-    /// to sign in, which has said why already.
-    pub fn open_to_sign_in(&mut self, account: &mut Account) {
-        self.open(account);
+    /// Start at rest for a page that shows the account in place.
+    pub fn show_in_place(&mut self, account: &mut Account) {
+        *self = Self::default();
+        account.refresh();
+    }
+
+    /// On to typing the address to sign in with.
+    pub fn sign_in(&mut self) {
+        self.email.clear();
         self.go(Step::SignInAddress);
     }
 
@@ -183,18 +200,13 @@ pub fn open_site_page(ctx: &egui::Context, page: &str) {
     ctx.open_url(egui::OpenUrl::new_tab(url));
 }
 
-/// How the account is named in a corner: the address, or for a guest
-/// "Sign in" while the server can sign them in ("Guest" while it can't).
+/// What the corner's button to the Profile page says: the address of an
+/// account signed in, else "Profile", which is where a guest's matches are
+/// too.
 pub fn account_label(account: &Account) -> String {
-    match &account.standing {
-        Standing::Known(AccountInfo {
-            email: Some(email), ..
-        }) => email.clone(),
-        Standing::Known(_) if account.suggest_sign_in() => "Sign in".to_owned(),
-        Standing::Known(_) => "Guest".to_owned(),
-        Standing::Unknown => "Account".to_owned(),
-        Standing::Off | Standing::Unreachable => "Offline".to_owned(),
-    }
+    account
+        .email()
+        .map_or_else(|| "Profile".to_owned(), str::to_owned)
 }
 
 /// Why a guest should sign in, as the suggestions to do so say it.
@@ -202,9 +214,11 @@ pub const SIGN_IN_WHY: &str = "You're playing as a guest. Sign in to keep your m
                                history on every computer and browser.";
 
 /// A guest is told why to sign in, with the button that does: on the
-/// Multiplayer screen and the History screen, while
-/// `Account::suggest_sign_in`.
-pub fn invite_to_sign_in(ui: &mut egui::Ui, account: &mut Account, panel: &mut AccountPanel) {
+/// Multiplayer screen, and on the Profile page where the account isn't
+/// beside the history, while `Account::suggest_sign_in`. Whether the
+/// button was clicked.
+pub fn invite_to_sign_in(ui: &mut egui::Ui, enabled: bool) -> bool {
+    let mut clicked = false;
     ui.vertical_centered(|ui| {
         ui.label(
             egui::RichText::new(SIGN_IN_WHY)
@@ -212,10 +226,69 @@ pub fn invite_to_sign_in(ui: &mut egui::Ui, account: &mut Account, panel: &mut A
                 .color(palette::PARCHMENT_DIM),
         );
         ui.add_space(2.0);
-        if theme::atlas_button(ui, "Sign in", egui::vec2(130.0, 32.0), !panel.is_open()).clicked() {
-            panel.open_to_sign_in(account);
-        }
+        clicked = theme::atlas_button(ui, "Sign in", egui::vec2(130.0, 32.0), enabled).clicked();
     });
+    clicked
+}
+
+/// Each frame the account is shown: take in what the server said, and a
+/// sign-in the email's link finished.
+pub fn tend(panel: &mut AccountPanel, account: &mut Account) {
+    hear(panel, account);
+    // The browser game, waiting on the code: the website's page may have
+    // finished the sign-in from the email's link.
+    if panel.step == Step::SignInCode && account.email().is_some() && !panel.busy() {
+        let email = account.email().unwrap_or_default().to_owned();
+        panel.go(Step::Overview);
+        panel.news = Some(format!("Signed in as {email}."));
+    }
+}
+
+/// Esc, where the account is shown in place: whether a step took it (back
+/// to the account at rest, or, while a code is on its way, out of full
+/// screen), so that the page it is on does nothing with it.
+pub fn esc_in_place(panel: &mut AccountPanel) -> bool {
+    match esc_at(panel.step) {
+        Esc::Close => false,
+        Esc::Back => {
+            panel.go(Step::Overview);
+            true
+        }
+        Esc::Stay => {
+            stay_for_the_code(panel);
+            true
+        }
+    }
+}
+
+/// Esc while a code is on its way: the player is leaving full screen for
+/// their email.
+fn stay_for_the_code(panel: &mut AccountPanel) {
+    super::fullscreen::leave_fullscreen();
+    // Esc takes the keyboard from the line being typed in; a step with one
+    // line gets it back.
+    panel.focus = panel.step != Step::ChangeCodes;
+}
+
+/// The account on a page, as wide as `ui`: what it is, what can be done
+/// with it, and each step of doing it, in place.
+pub fn in_place(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) {
+    ui.spacing_mut().item_spacing.y = 9.0;
+    body(ui, panel, account, false);
+    notes(ui, panel);
+}
+
+/// How the last thing asked went, under the buttons.
+fn notes(ui: &mut egui::Ui, panel: &AccountPanel) {
+    if let Some(problem) = &panel.problem {
+        ui.vertical_centered(|ui| say(ui, problem, palette::DANGER));
+    }
+    if let Some(news) = &panel.news {
+        ui.vertical_centered(|ui| say(ui, news, palette::BONUS));
+    }
+    if panel.busy() {
+        ui.vertical_centered(|ui| say(ui, "Asking the server…", palette::PARCHMENT_DIM));
+    }
 }
 
 /// Take in what the server said to the panel's last request.
@@ -333,14 +406,7 @@ pub fn ui_account_panel(
     if !panel.open {
         return;
     }
-    hear(&mut panel, &mut account);
-    // The browser game, waiting on the code: the website's page may have
-    // finished the sign-in from the email's link.
-    if panel.step == Step::SignInCode && account.email().is_some() && !panel.busy() {
-        let email = account.email().unwrap_or_default().to_owned();
-        panel.go(Step::Overview);
-        panel.news = Some(format!("Signed in as {email}."));
-    }
+    tend(&mut panel, &mut account);
     if keyboard.just_pressed(KeyCode::Escape) {
         match esc_at(panel.step) {
             Esc::Close => {
@@ -351,12 +417,7 @@ pub fn ui_account_panel(
                 panel.go(Step::Overview);
                 return;
             }
-            Esc::Stay => {
-                super::fullscreen::leave_fullscreen();
-                // Esc takes the keyboard from the line being typed in; a
-                // step with one line gets it back.
-                panel.focus = panel.step != Step::ChangeCodes;
-            }
+            Esc::Stay => stay_for_the_code(&mut panel),
         }
     }
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -391,18 +452,8 @@ pub fn ui_account_panel(
                 };
                 ui.vertical_centered(|ui| theme::paint_heading(ui, "Account", &subtitle));
                 ui.add_space(4.0);
-                close = body(ui, &mut panel, &mut account);
-                if let Some(problem) = &panel.problem {
-                    ui.vertical_centered(|ui| say(ui, problem, palette::DANGER));
-                }
-                if let Some(news) = &panel.news {
-                    ui.vertical_centered(|ui| say(ui, news, palette::BONUS));
-                }
-                if panel.busy() {
-                    ui.vertical_centered(|ui| {
-                        say(ui, "Asking the server…", palette::PARCHMENT_DIM)
-                    });
-                }
+                close = body(ui, &mut panel, &mut account, true);
+                notes(ui, &panel);
             });
             theme::paint_plaque_ornaments(ui.painter(), plaque.response.rect);
         });
@@ -411,11 +462,12 @@ pub fn ui_account_panel(
     }
 }
 
-/// The panel's middle, by step. Returns whether to close it.
-fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> bool {
+/// The account's middle, by step: `over` the screen as a panel, or in place
+/// on a page. Returns whether to close the panel.
+fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account, over: bool) -> bool {
     let busy = panel.busy();
     match panel.step {
-        Step::Overview => return overview(ui, panel, account),
+        Step::Overview => return overview(ui, panel, account, over),
         Step::SignInAddress => {
             text(
                 ui,
@@ -669,8 +721,14 @@ fn body(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> b
     false
 }
 
-/// The panel at rest: what the account is, and what can be done with it.
-fn overview(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) -> bool {
+/// The account at rest: what it is, and what can be done with it. A panel
+/// `over` the screen has a button to close it.
+fn overview(
+    ui: &mut egui::Ui,
+    panel: &mut AccountPanel,
+    account: &mut Account,
+    over: bool,
+) -> bool {
     let busy = panel.busy();
     let known = matches!(account.standing, Standing::Known(_));
     match (&account.standing, account.email()) {
@@ -698,22 +756,29 @@ fn overview(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) 
     }
     ui.add_space(4.0);
     let mut close = false;
+    // In place the buttons are as wide as the row of links under them, so
+    // the column has one edge.
+    let wide = if over {
+        BUTTON
+    } else {
+        egui::vec2(ui.available_width().min(LINKS_WIDTH), BUTTON.y)
+    };
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         if account.email().is_some() {
-            if theme::atlas_button(ui, "Change address", BUTTON, known && !busy).clicked() {
+            if theme::atlas_button(ui, "Change address", wide, known && !busy).clicked() {
                 panel.email.clear();
                 panel.go(Step::ChangeAddress);
             }
-            if theme::atlas_button(ui, "Sign out", BUTTON, known && !busy).clicked() {
+            if theme::atlas_button(ui, "Sign out", wide, known && !busy).clicked() {
                 panel.go(Step::SignOut { everywhere: false });
             }
-            if theme::atlas_button(ui, "Sign out everywhere", BUTTON, known && !busy).clicked() {
+            if theme::atlas_button(ui, "Sign out everywhere", wide, known && !busy).clicked() {
                 panel.go(Step::SignOut { everywhere: true });
             }
         } else {
             let can = account.can_sign_in() && !busy;
-            let button = theme::atlas_button_primary(ui, "Sign in with email", BUTTON, can);
+            let button = theme::atlas_button_primary(ui, "Sign in with email", wide, can);
             if !account.can_sign_in() && known {
                 button.on_hover_text("Signing in isn't available right now.");
             } else if button.clicked() {
@@ -721,32 +786,38 @@ fn overview(ui: &mut egui::Ui, panel: &mut AccountPanel, account: &mut Account) 
                 panel.go(Step::SignInAddress);
             }
         }
-        if theme::atlas_button(ui, "Download my data", BUTTON, known && !busy)
+        if theme::atlas_button(ui, "Download my data", wide, known && !busy)
             .on_hover_text("Everything the server keeps about your account, as a file.")
             .clicked()
         {
             let pending = account.request(Method::Get, EXPORT_PATH, None);
             panel.ask(Asked::Export, pending);
         }
-        if theme::atlas_button(ui, "Delete account", BUTTON, known && !busy).clicked() {
+        if theme::atlas_button(ui, "Delete account", wide, known && !busy).clicked() {
             panel.go(Step::Delete);
         }
-        if !known && !busy && theme::atlas_button(ui, "Try again", BUTTON, true).clicked() {
+        if !known && !busy && theme::atlas_button(ui, "Try again", wide, true).clicked() {
             account.refresh();
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let width = SMALL_BUTTON.x * 2.0 + 12.0;
+            // Side by side, in a narrow column too.
+            let gap = LINKS_GAP;
+            let small = egui::vec2(
+                ((ui.available_width() - gap) / 2.0).min(SMALL_BUTTON.x),
+                SMALL_BUTTON.y,
+            );
+            let width = small.x * 2.0 + gap;
             ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-            ui.spacing_mut().item_spacing.x = 12.0;
-            if theme::atlas_button(ui, "Privacy", SMALL_BUTTON, true).clicked() {
+            ui.spacing_mut().item_spacing.x = gap;
+            if theme::atlas_button(ui, "Privacy", small, true).clicked() {
                 open_site_page(ui.ctx(), "privacy");
             }
-            if theme::atlas_button(ui, "Terms", SMALL_BUTTON, true).clicked() {
+            if theme::atlas_button(ui, "Terms", small, true).clicked() {
                 open_site_page(ui.ctx(), "terms");
             }
         });
-        if theme::atlas_button(ui, "Close", BUTTON, true).clicked() {
+        if over && theme::atlas_button(ui, "Close", wide, true).clicked() {
             close = true;
         }
     });
@@ -797,12 +868,34 @@ fn field(
     (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))).then_some(())
 }
 
+/// The narrowest a button in a row of them is: a row with less room for
+/// each (in the Profile page's column) is stacked instead.
+const NARROWEST_IN_A_ROW: f32 = 118.0;
+
 /// Buttons in a row, centred: (label, enabled, primary). The one clicked.
 fn buttons<'a>(ui: &mut egui::Ui, row: &[(&'a str, bool, bool)]) -> Option<&'a str> {
     let mut clicked = None;
     let gap = 10.0;
     let count = row.len() as f32;
-    let size = egui::vec2(((WIDTH - gap * (count - 1.0)) / count).min(170.0), 36.0);
+    let room = ui.available_width();
+    let size = egui::vec2(((room - gap * (count - 1.0)) / count).min(170.0), 36.0);
+    if size.x < NARROWEST_IN_A_ROW {
+        let size = egui::vec2(room.min(LINKS_WIDTH), 36.0);
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for &(word, enabled, primary) in row {
+                let button = if primary {
+                    theme::atlas_button_primary(ui, word, size, enabled)
+                } else {
+                    theme::atlas_button(ui, word, size, enabled)
+                };
+                if button.clicked() {
+                    clicked = Some(word);
+                }
+            }
+        });
+        return clicked;
+    }
     let width = count * size.x + (count - 1.0) * gap;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
@@ -853,17 +946,15 @@ mod tests {
     }
 
     #[test]
-    fn a_corner_names_the_account_by_its_address_or_as_a_guest() {
+    fn the_corner_names_the_profile_by_the_address_signed_in() {
         let mut account = Account::load_or_make();
-        assert_eq!(account_label(&account), "Account");
-        account.told(AccountInfo::default());
-        assert_eq!(account_label(&account), "Guest");
-        // A guest the server can sign in is asked to.
+        assert_eq!(account_label(&account), "Profile");
+        // A guest's matches are on the page too, so it is named for them.
         account.told(AccountInfo {
             signin: true,
             ..AccountInfo::default()
         });
-        assert_eq!(account_label(&account), "Sign in");
+        assert_eq!(account_label(&account), "Profile");
         account.told(AccountInfo {
             email: Some("ada@example.com".to_owned()),
             signin: true,
@@ -871,6 +962,6 @@ mod tests {
         });
         assert_eq!(account_label(&account), "ada@example.com");
         account.standing = Standing::Unreachable;
-        assert_eq!(account_label(&account), "Offline");
+        assert_eq!(account_label(&account), "Profile");
     }
 }
