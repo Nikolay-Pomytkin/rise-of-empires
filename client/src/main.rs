@@ -10,6 +10,7 @@ use bevy::asset::AssetMetaCheck;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
+mod account;
 mod arrows;
 mod camera;
 mod cities;
@@ -18,6 +19,8 @@ mod crops;
 mod cursor;
 mod fog;
 mod game_state;
+mod history;
+mod http;
 mod input;
 mod iso;
 mod net;
@@ -26,6 +29,7 @@ mod pacing;
 mod presentation;
 mod rare_sites;
 mod render;
+mod replay;
 mod save_load;
 mod session;
 mod settings;
@@ -120,6 +124,12 @@ fn main() {
             update::UpdatePlugin,
             telemetry::TelemetryPlugin,
             control_groups::ControlGroupsPlugin,
+        ))
+        // The account on the game's server, and the matches it keeps.
+        .add_plugins((
+            account::AccountPlugin,
+            history::HistoryPlugin,
+            replay::ReplayPlugin,
         ))
         .add_systems(Startup, load_game_data)
         .run();

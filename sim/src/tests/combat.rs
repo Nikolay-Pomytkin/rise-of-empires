@@ -583,17 +583,87 @@ fn a_city_settling_doesnt_put_out_a_player_who_can_still_take_one_back() {
 }
 
 #[test]
-fn a_territory_match_keeps_land_shares() {
-    let (mut runtime, _) = two_player_match(VictoryCondition::Territory);
-    step(&mut runtime, 21);
-    for player in &snapshot(&runtime).players {
-        assert!(player.land_share > 0, "player {}", player.id.0);
-        assert!(player.land_share < TERRITORY_WIN_PERMILLE);
+fn every_match_keeps_land_shares() {
+    // A territory match is won by them; the history's figures read them in
+    // any match.
+    for victory in VictoryCondition::ALL {
+        let (mut runtime, _) = two_player_match(victory);
+        step(&mut runtime, 21);
+        for player in &snapshot(&runtime).players {
+            assert!(player.land_share > 0, "{victory:?}: player {}", player.id.0);
+            assert!(player.land_share < TERRITORY_WIN_PERMILLE);
+        }
     }
-    // Other matches don't keep them.
-    let (mut runtime, _) = two_player_match(VictoryCondition::Capital);
+}
+
+fn player_of(runtime: &SimRuntime, player: PlayerId) -> PlayerSnapshot {
+    snapshot(runtime)
+        .players
+        .iter()
+        .find(|p| p.id == player)
+        .cloned()
+        .expect("a player")
+}
+
+#[test]
+fn a_player_who_resigns_leaves_the_map_and_the_last_one_standing_wins() {
+    let (mut runtime, bases) = two_player_match(VictoryCondition::Conquest);
     step(&mut runtime, 21);
-    assert!(snapshot(&runtime).players.iter().all(|p| p.land_share == 0));
+    let (sx, sz) = bases[0].start;
+    assert_eq!(runtime.territory().owner_at(sx, sz), Some(ME));
+    let rivals_before = snapshot(&runtime)
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(RIVAL))
+        .count();
+
+    order(&mut runtime, ME, GameCommand::Resign);
+    // Out at once, by their own hand, and the rival is the last one left.
+    let resigned = player_of(&runtime, ME);
+    assert_eq!(resigned.status, PlayerStatus::Defeated);
+    assert!(resigned.resigned);
+    assert_eq!(resigned.population, 0);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
+    assert!(!player_of(&runtime, RIVAL).resigned);
+    // Nothing of theirs is left, and nobody inherited it.
+    let world = snapshot(&runtime);
+    assert!(world.entities.iter().all(|e| e.owner != Some(ME)));
+    let rivals_after = world
+        .entities
+        .iter()
+        .filter(|e| e.owner == Some(RIVAL))
+        .count();
+    assert_eq!(rivals_after, rivals_before);
+    // Their land is free again.
+    step(&mut runtime, 2);
+    assert_eq!(runtime.territory().owner_at(sx, sz), None);
+
+    // Their orders count no more: a second resignation changes nothing.
+    order(&mut runtime, ME, GameCommand::Resign);
+    assert_eq!(player_of(&runtime, ME).status, PlayerStatus::Defeated);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Won);
+}
+
+#[test]
+fn with_three_in_the_match_one_resigning_ends_nothing() {
+    let setup = SkirmishSetup {
+        extra_humans: 2,
+        victory: VictoryCondition::Conquest,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, _) = SimRuntime::start_match(20, 4243, &setup);
+    runtime.capture_snapshot();
+    step(&mut runtime, 5);
+    order(&mut runtime, RIVAL, GameCommand::Resign);
+    assert_eq!(status(&runtime, RIVAL), PlayerStatus::Defeated);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Playing);
+    assert_eq!(status(&runtime, PlayerId(3)), PlayerStatus::Playing);
+    // A resignation is an order like any other: it replays exactly.
+    step(&mut runtime, 40);
+    assert!(snapshot(&runtime)
+        .entities
+        .iter()
+        .all(|e| e.owner != Some(RIVAL)));
 }
 
 #[test]

@@ -827,6 +827,7 @@ fn victory() -> Page {
     }
     body.push_str("</tbody></table></div>\n");
     body.push_str("<p>A player who is out loses their remaining cities to whoever took the last one, and everything else of theirs is removed.</p>\n");
+    body.push_str("<h2 id=\"resign\">Resigning</h2>\n<p><b>Resign</b> on the pause menu gives the match up, after asking. You are out as if conquered, but with no conqueror nobody inherits your empire: your units and buildings are removed and your land is free again. A finished <a href=\"wonders.html\">wonder</a> is the one exception, since the world never loses one: it goes to the rival whose town center is nearest. You can watch the rest of the match, and in your history it counts as a defeat. Computer opponents never resign.</p>\n");
 
     body.push_str("<h2 id=\"score\">Score</h2>\n<p>Shown in the empires panel. Hover a row for the breakdown.</p>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<tbody>\n");
     for (what, points) in [

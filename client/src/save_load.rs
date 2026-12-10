@@ -100,6 +100,10 @@ pub struct SavedView {
     /// What was pinned to the tracker (`ui::Pins`).
     #[serde(default)]
     pub pins: Vec<crate::ui::Pin>,
+    /// The match's entry in the player's history (`crate::history`): its
+    /// id, and how it has gone so far.
+    #[serde(default)]
+    pub history: crate::history::SavedRecord,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -574,6 +578,9 @@ fn save_of(
     if session.remote {
         return Err("a match on a server is the server's to keep".to_owned());
     }
+    if session.watching() {
+        return Err("a replay can't be saved".to_owned());
+    }
     if setup.tutorial {
         // It is led by the hand from its first step (`ui::tutorial`); a
         // save of it would be a match with nobody leading.
@@ -625,7 +632,7 @@ fn autosave(
         .map(|player| player.status);
     if !settings.autosave
         || !session.started
-        || !autosaved(session.remote, setup.tutorial, status)
+        || !autosaved(session.remote || session.watching(), setup.tutorial, status)
         || !clock.due(tick, session.tick_rate)
     {
         return;
@@ -650,6 +657,7 @@ fn save_match(
     mut report: ResMut<SaveReport>,
     mut clock: ResMut<Autosave>,
     mut log: ResMut<crate::ui::EventLog>,
+    record: Res<crate::history::MatchRecord>,
 ) {
     for event in events.read() {
         let camera = camera.single().ok().map(|(transform, state)| SavedCamera {
@@ -664,6 +672,7 @@ fn save_match(
             groups: groups.all().to_vec(),
             selected: selection.selected.clone(),
             pins: pins.all().to_vec(),
+            history: record.saved(),
         };
         let name = clean_name(&event.name);
         let written = save_of(&name, &mut session, &setup, &roster, view)
@@ -794,6 +803,13 @@ mod tests {
                 crate::ui::Pin::Building(shared::BuildingType::HagiaSophia),
                 crate::ui::Pin::Goal("settlers".to_owned()),
             ],
+            history: crate::history::SavedRecord {
+                id: Some(protocol::history::MatchId(0x1234_5678)),
+                console: true,
+                timeline: Some(shared::figures::Timeline::default()),
+                defeated_at: vec![(2, 640)],
+                done: false,
+            },
         };
         let body = SaveBody {
             view: view.clone(),
@@ -875,6 +891,7 @@ mod tests {
             groups: groups.all().to_vec(),
             selected: vec![town_centers[0].0],
             pins: vec![crate::ui::Pin::Goal("three_cities".to_owned())],
+            history: crate::history::SavedRecord::default(),
         };
         let (header, body) = save_of(
             "Before the war",
@@ -1115,6 +1132,7 @@ mod tests {
             .init_resource::<crate::control_groups::ControlGroups>()
             .init_resource::<crate::input::SelectionState>()
             .init_resource::<crate::ui::Pins>()
+            .init_resource::<crate::history::MatchRecord>()
             .init_resource::<SaveReport>()
             .init_resource::<Autosave>()
             .init_resource::<crate::ui::EventLog>()

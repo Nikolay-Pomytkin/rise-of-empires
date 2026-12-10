@@ -387,7 +387,7 @@ fn spawn_terrain(
     );
 }
 
-fn teardown_match(
+pub(crate) fn teardown_match(
     mut commands: Commands,
     mut session: NonSendMut<SimSession>,
     (mut map, mut nodes): (ResMut<VisualMap>, ResMut<NodeVisuals>),

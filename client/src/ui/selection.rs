@@ -43,8 +43,13 @@ pub fn ui_selection_panel(
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<super::Tips>,
 ) {
-    // The player's own units among them, which they may delete.
-    let doomed = crate::input::own_units_selected(&session, &selection);
+    // The player's own units among them, which they may delete (none in a
+    // replay, which takes no orders).
+    let doomed = if session.watching() {
+        Vec::new()
+    } else {
+        crate::input::own_units_selected(&session, &selection)
+    };
     let selected: Vec<EntitySnapshot> = session
         .current
         .as_ref()
@@ -147,9 +152,10 @@ pub fn ui_selection_panel(
     let well = super::bar_layout(ctx.screen_rect(), &settings).selection;
 
     let mut delete = false;
+    let watching = session.watching();
     super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
         match selected.as_slice() {
-            [] => empty_state(ui, width),
+            [] => empty_state(ui, width, watching),
             [one] => single(
                 ui,
                 one,
@@ -229,14 +235,24 @@ fn title(ui: &mut egui::Ui, text: &str, width: f32, color: Color32) {
     );
 }
 
-fn empty_state(ui: &mut egui::Ui, width: f32) {
+/// What to do with nothing selected; a replay takes no orders, so there
+/// only looking.
+fn empty_state(ui: &mut egui::Ui, width: f32, watching: bool) {
     title(ui, "Nothing Selected", width, palette::PARCHMENT_DIM);
     ui.add_space(4.0);
-    for hint in [
-        "Click a unit or building to select it",
-        "Drag to box select · Shift adds to the selection",
-        "Right click to move, build, work or attack",
-    ] {
+    let hints: &[&str] = if watching {
+        &[
+            "Click a unit or building to look at it",
+            "Drag to box select · Shift adds to the selection",
+        ]
+    } else {
+        &[
+            "Click a unit or building to select it",
+            "Drag to box select · Shift adds to the selection",
+            "Right click to move, build, work or attack",
+        ]
+    };
+    for &hint in hints {
         ui.label(
             egui::RichText::new(hint)
                 .size(11.5)

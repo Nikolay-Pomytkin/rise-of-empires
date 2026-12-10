@@ -1,0 +1,246 @@
+//! A multiplayer match's replay, as the server stores it and a game plays
+//! it back.
+//!
+//! A replay is the match's seed and setup, every order the humans gave as
+//! the server stamped it, and the state hash every
+//! [`HASH_EVERY_SECONDS`]. Computer opponents' moves are not stored: they
+//! act through orders the sim makes itself, so they come out the same
+//! again. A game plays one by starting a sim from the seed and setup and
+//! feeding it the orders on their ticks, checking each hash as it goes.
+//!
+//! The orders mean the same only under the same rules, so a replay plays
+//! only on a build of the same protocol version, and only as long as the
+//! sim is the one that recorded it: the hashes say when it is not.
+//!
+//! Stored as [`MAGIC`], the [`crate::PROTOCOL_VERSION`] it was recorded at
+//! (two bytes, little-endian), and the replay itself, encoded as the wire
+//! protocol encodes and deflated.
+
+use serde::{Deserialize, Serialize};
+use shared::{GameCommand, PlayerId, SkirmishSetup, StampedCommand};
+
+/// The first bytes of a stored replay.
+pub const MAGIC: &[u8; 4] = b"RRPL";
+
+/// Seconds of match time between two hashes a replay keeps.
+pub const HASH_EVERY_SECONDS: u32 = 10;
+
+/// The largest replay a server keeps, stored. A long match between eight
+/// people is a megabyte or so; one past this is kept without its replay.
+pub const MAX_REPLAY_BYTES: usize = 4 * 1024 * 1024;
+
+/// The most a stored replay may grow to as it is read: a replay that claims
+/// more is refused rather than filling memory.
+const MAX_INFLATED_BYTES: usize = 64 * 1024 * 1024;
+
+/// One order, as the server stamped it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Order {
+    pub tick: u64,
+    pub player: PlayerId,
+    /// The server's count of orders: within a tick, the sim takes orders in
+    /// (player, sequence) order.
+    pub sequence: u64,
+    pub command: GameCommand,
+}
+
+impl Order {
+    pub fn stamped(&self) -> StampedCommand {
+        StampedCommand::new(self.tick, self.player, self.sequence, self.command.clone())
+    }
+}
+
+/// The state hash at a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub tick: u64,
+    pub hash: u64,
+}
+
+/// A match to play back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Replay {
+    /// The game's version the server was built from.
+    pub game_version: String,
+    pub seed: u64,
+    pub tick_rate: u32,
+    pub setup: SkirmishSetup,
+    /// In the order they ran.
+    pub orders: Vec<Order>,
+    /// The first is the world before the first tick, which says whether
+    /// the world a game generates is the one that was played.
+    pub hashes: Vec<Checkpoint>,
+    /// The last tick recorded.
+    pub end_tick: u64,
+}
+
+/// Why a stored replay can't be played.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplayError {
+    /// Recorded by a game speaking another protocol version.
+    OtherVersion(u16),
+    /// Not a replay, or a damaged one.
+    Malformed(String),
+}
+
+impl std::fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReplayError::OtherVersion(version) => write!(
+                f,
+                "recorded by another version of the game (protocol {version}, this one {})",
+                crate::PROTOCOL_VERSION
+            ),
+            ReplayError::Malformed(why) => write!(f, "not a replay this game can read: {why}"),
+        }
+    }
+}
+
+impl Replay {
+    /// The replay as it is stored.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let body = crate::encode(self);
+        let mut bytes = Vec::with_capacity(body.len() / 2 + 6);
+        bytes.extend_from_slice(MAGIC);
+        bytes.extend_from_slice(&crate::PROTOCOL_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(&body, 6));
+        bytes
+    }
+
+    /// The protocol version a stored replay was recorded at, read without
+    /// reading the rest.
+    pub fn version_of(bytes: &[u8]) -> Option<u16> {
+        if bytes.len() < 6 || &bytes[..4] != MAGIC {
+            return None;
+        }
+        Some(u16::from_le_bytes([bytes[4], bytes[5]]))
+    }
+
+    /// Read a stored replay.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReplayError> {
+        let version = Self::version_of(bytes)
+            .ok_or_else(|| ReplayError::Malformed("no replay header".to_owned()))?;
+        if version != crate::PROTOCOL_VERSION {
+            return Err(ReplayError::OtherVersion(version));
+        }
+        let body =
+            miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes[6..], MAX_INFLATED_BYTES)
+                .map_err(|err| ReplayError::Malformed(format!("{err:?}")))?;
+        crate::decode(&body).map_err(|err| ReplayError::Malformed(err.to_string()))
+    }
+
+    /// The orders stamped for `tick`.
+    pub fn orders_at(&self, tick: u64) -> &[Order] {
+        let start = self.orders.partition_point(|order| order.tick < tick);
+        let end = self.orders.partition_point(|order| order.tick <= tick);
+        &self.orders[start..end]
+    }
+
+    /// The hash recorded at `tick`, if one was.
+    pub fn hash_at(&self, tick: u64) -> Option<u64> {
+        self.hashes
+            .binary_search_by_key(&tick, |checkpoint| checkpoint.tick)
+            .ok()
+            .map(|at| self.hashes[at].hash)
+    }
+
+    /// Whether it can be played back at all: its orders and hashes are in
+    /// tick order and none is past its end.
+    pub fn is_sound(&self) -> bool {
+        self.tick_rate > 0
+            && self.orders.windows(2).all(|w| w[0].tick <= w[1].tick)
+            && self.hashes.windows(2).all(|w| w[0].tick < w[1].tick)
+            && self.orders.last().is_none_or(|o| o.tick <= self.end_tick)
+            && self.hashes.last().is_none_or(|c| c.tick <= self.end_tick)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::{EntityId, MapKind};
+
+    fn replay() -> Replay {
+        Replay {
+            game_version: "0.8.0".to_owned(),
+            seed: 42,
+            tick_rate: 20,
+            setup: SkirmishSetup {
+                map: MapKind::Islands,
+                extra_humans: 1,
+                ..SkirmishSetup::default()
+            },
+            orders: (0..500)
+                .map(|n| Order {
+                    tick: 10 + n * 3,
+                    player: PlayerId(1 + (n % 2) as u8),
+                    sequence: n,
+                    command: GameCommand::Move {
+                        entities: vec![EntityId(4 + n % 7)],
+                        target_x: n as f32,
+                        target_z: -(n as f32),
+                        facing: None,
+                    },
+                })
+                .chain([Order {
+                    tick: 2000,
+                    player: PlayerId(2),
+                    sequence: 500,
+                    command: GameCommand::Resign,
+                }])
+                .collect(),
+            hashes: vec![
+                Checkpoint { tick: 0, hash: 7 },
+                Checkpoint {
+                    tick: 200,
+                    hash: u64::MAX,
+                },
+            ],
+            end_tick: 2000,
+        }
+    }
+
+    #[test]
+    fn a_replay_survives_being_stored() {
+        let replay = replay();
+        assert!(replay.is_sound());
+        let bytes = replay.to_bytes();
+        assert_eq!(Replay::version_of(&bytes), Some(crate::PROTOCOL_VERSION));
+        assert!(bytes.len() < crate::encode(&replay).len(), "it is deflated");
+        let back = Replay::from_bytes(&bytes).expect("reads back");
+        assert_eq!(format!("{back:?}"), format!("{replay:?}"));
+    }
+
+    #[test]
+    fn a_replay_finds_its_orders_and_hashes_by_tick() {
+        let replay = replay();
+        assert_eq!(replay.orders_at(10).len(), 1);
+        assert_eq!(replay.orders_at(11).len(), 0);
+        assert!(matches!(
+            replay.orders_at(2000)[0].command,
+            GameCommand::Resign
+        ));
+        assert_eq!(replay.hash_at(200), Some(u64::MAX));
+        assert_eq!(replay.hash_at(201), None);
+    }
+
+    #[test]
+    fn another_versions_replay_or_none_at_all_is_refused_plainly() {
+        let mut bytes = replay().to_bytes();
+        bytes[4] = bytes[4].wrapping_add(1);
+        assert!(matches!(
+            Replay::from_bytes(&bytes),
+            Err(ReplayError::OtherVersion(_))
+        ));
+        assert!(matches!(
+            Replay::from_bytes(b"hello"),
+            Err(ReplayError::Malformed(_))
+        ));
+        let mut damaged = replay().to_bytes();
+        damaged.truncate(damaged.len() / 2);
+        assert!(matches!(
+            Replay::from_bytes(&damaged),
+            Err(ReplayError::Malformed(_))
+        ));
+    }
+}

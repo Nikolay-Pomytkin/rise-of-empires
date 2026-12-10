@@ -620,6 +620,7 @@ pub fn generate_snapshot(
             rares: player.rares.clone(),
             looted: player.looted,
             goals: player.goals.clone(),
+            resigned: player.resigned,
         };
         snapshot.players.push(player_snapshot);
     }

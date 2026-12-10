@@ -167,7 +167,8 @@ pub fn watch_for_hints(
     let Some(snapshot) = session.current.as_ref() else {
         return;
     };
-    if !session.started || hints.tick == Some(snapshot.tick) {
+    // A replay is watched, not played: nothing in it is the player's to do.
+    if !session.started || session.watching() || hints.tick == Some(snapshot.tick) {
         return;
     }
     hints.tick = Some(snapshot.tick);
@@ -327,6 +328,7 @@ mod tests {
             rares: Vec::new(),
             looted: shared::ResourceBundle::ZERO,
             goals: Vec::new(),
+            resigned: false,
         };
         // Nothing stored where nothing can be.
         assert!(!storage_full(&player));

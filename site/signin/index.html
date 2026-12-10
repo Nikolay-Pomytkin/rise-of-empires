@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in · Rise of Empires</title>
+    <meta name="robots" content="noindex">
+    <link rel="icon" href="../play/assets/favicon.ico">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../page.css">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="../" aria-label="Rise of Empires, home">
+            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <span>Rise <small>of</small> Empires</span>
+        </a>
+        <nav aria-label="Sections">
+            <a href="../wiki/">Wiki</a>
+            <a class="nav-play" href="../play/">Play</a>
+        </nav>
+    </header>
+
+    <main class="page signin">
+        <h1>Sign in</h1>
+        <div class="divider" aria-hidden="true"><span></span></div>
+        <!-- Filled in below. Without JavaScript the code is still shown. -->
+        <p id="status" class="status">Type this code into the game:</p>
+        <div id="code" class="code" hidden></div>
+        <p id="hint" class="status">The code works for ten minutes, on the copy of the game that asked for it.</p>
+        <div id="actions" class="actions" hidden>
+            <a class="button primary" href="../play/">Back to the game</a>
+        </div>
+        <noscript><p class="status">Your browser runs no scripts here, so the code is in the email: type it into the game.</p></noscript>
+    </main>
+
+    <footer>
+        <p><a href="../privacy/">Privacy</a> &middot; <a href="../terms/">Terms</a> &middot; <a href="../">Rise of Empires</a></p>
+    </footer>
+
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <g id="rose-minor">
+                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
+                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
+            </g>
+            <g id="rose-major">
+                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
+                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
+            </g>
+            <symbol id="rose" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
+                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
+                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
+                <use href="#rose-minor" transform="rotate(45 60 60)"/>
+                <use href="#rose-minor" transform="rotate(135 60 60)"/>
+                <use href="#rose-minor" transform="rotate(225 60 60)"/>
+                <use href="#rose-minor" transform="rotate(315 60 60)"/>
+                <use href="#rose-major"/>
+                <use href="#rose-major" transform="rotate(90 60 60)"/>
+                <use href="#rose-major" transform="rotate(180 60 60)"/>
+                <use href="#rose-major" transform="rotate(270 60 60)"/>
+                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
+            </symbol>
+        </defs>
+    </svg>
+
+    <script>
+    // The link in a sign-in email is this page with the code after the `#`,
+    // which a browser never sends to any server. If this browser is the one
+    // that asked for the code (the browser game left a note of it here, and
+    // its own key: the game at /play/ and this page share their storage),
+    // the page finishes the sign-in itself, for this browser's game only.
+    // Anywhere else it shows the code to type in: a link never signs in a
+    // copy of the game other than the one it is opened beside.
+    (function () {
+        var status = document.getElementById('status');
+        var codeBox = document.getElementById('code');
+        var hint = document.getElementById('hint');
+        var actions = document.getElementById('actions');
+        var code = (location.hash.slice(1).match(/^\d{6}$/) || [])[0];
+        if (!code) {
+            status.textContent = 'This link has no sign-in code in it. Ask the game for a new one.';
+            status.classList.add('error');
+            hint.hidden = true;
+            return;
+        }
+        codeBox.textContent = code;
+        codeBox.hidden = false;
+
+        function read(name) {
+            try { return window.localStorage.getItem(name); } catch (e) { return null; }
+        }
+        var key = read('rise-rts.account');
+        var pending = null;
+        try { pending = JSON.parse(read('rise-rts.signin') || 'null'); } catch (e) { pending = null; }
+        var asked = pending && typeof pending.email === 'string' && typeof pending.server === 'string'
+            && /^https?:\/\/[^\s"]+$/.test(pending.server);
+        if (!key || !/^[0-9a-f]{64}$/.test(key) || !asked) {
+            return;
+        }
+
+        status.textContent = 'Signing in ' + pending.email + '…';
+        hint.hidden = true;
+        fetch(pending.server.replace(/\/+$/, '') + '/account/signin/finish', {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: pending.email, code: code })
+        }).then(function (response) {
+            if (response.ok) {
+                // The game notices the note is gone and asks the server.
+                try { window.localStorage.removeItem('rise-rts.signin'); } catch (e) { /* kept */ }
+                status.textContent = 'Signed in as ' + pending.email + '. Your match history now follows this address.';
+                codeBox.hidden = true;
+                actions.hidden = false;
+                return;
+            }
+            return response.json().then(function (answer) {
+                throw new Error(answer && answer.message ? answer.message : 'The server refused the code.');
+            }, function () {
+                throw new Error('The server refused the code.');
+            });
+        }).catch(function (error) {
+            status.textContent = (error && error.message ? error.message : 'Could not reach the server.')
+                + ' You can still type the code into the game:';
+            status.classList.add('error');
+        });
+    })();
+    </script>
+</body>
+</html>

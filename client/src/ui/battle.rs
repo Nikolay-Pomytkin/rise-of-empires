@@ -403,6 +403,15 @@ impl BattleNews {
         self.ending.is_some() && !self.dismissed
     }
 
+    /// News with the end-of-match screen up, for tests elsewhere.
+    #[cfg(test)]
+    pub(crate) fn at_the_end() -> Self {
+        Self {
+            ending: Some(Ending::Defeat),
+            ..Self::default()
+        }
+    }
+
     /// Where the player is under attack, for as long as the notice saying
     /// so is up: the places in grid (x, z), the seconds they have been
     /// shown (which wait while the game is paused, like the notice), and
@@ -765,10 +774,12 @@ pub fn ui_assimilating_labels(
 
 /// What the end-of-match screen says: its title, the line under it, and
 /// the button that closes it. `by_wonders` is who won the match by their
-/// wonders, if that is how it was won, and `winner` names a player's empire.
+/// wonders, if that is how it was won, `resigned` whether the player gave
+/// the match up, and `winner` names a player's empire.
 fn ending_words(
     ending: Ending,
     by_wonders: Option<PlayerId>,
+    resigned: bool,
     winner: impl Fn(PlayerId) -> String,
 ) -> (&'static str, String, &'static str) {
     let their_wonders = |player: PlayerId| {
@@ -789,6 +800,11 @@ fn ending_words(
             "Keep Playing",
         ),
         // Out of the match, there is nothing left to play with.
+        (Ending::Defeat, _) if resigned => (
+            "Defeat",
+            "You resigned the match.".to_owned(),
+            "Keep Watching",
+        ),
         (Ending::Defeat, Some(player)) => ("Defeat", their_wonders(player), "Keep Watching"),
         (Ending::Defeat, None) => (
             "Defeat",
@@ -814,17 +830,27 @@ pub fn ui_match_end(
     mut next_state: ResMut<NextState<GameState>>,
     session: NonSend<SimSession>,
     roster: Res<crate::session::MatchRoster>,
+    record: Res<crate::history::MatchRecord>,
+    mut history: ResMut<super::HistoryScreen>,
+    settings: Res<crate::settings::Settings>,
 ) {
     let Some(ending) = news.ending else {
         return;
     };
-    if news.dismissed {
+    // A replay's end is told by its controls.
+    if news.dismissed || session.watching() {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let (title, line, stay) = ending_words(ending, news.won_by_wonders, |player| {
+    let resigned = session.current.as_ref().is_some_and(|snapshot| {
+        snapshot
+            .players
+            .iter()
+            .any(|player| player.id == session.player && player.resigned)
+    });
+    let (title, line, stay) = ending_words(ending, news.won_by_wonders, resigned, |player| {
         roster.empire_name(player)
     });
     theme::paint_modal_scrim(ctx);
@@ -858,6 +884,19 @@ pub fn ui_match_end(
                     if theme::atlas_button(ui, leave, BUTTON_SIZE, true).clicked() {
                         news.dismissed = true;
                         next_state.set(GameState::MainMenu);
+                    }
+                    // The match in the player's history: leave it for its
+                    // entry, by way of the main menu, which tears it down.
+                    let kept = session.remote || settings.match_history;
+                    if let Some(id) = record.entry.filter(|_| kept) {
+                        if theme::atlas_button(ui, "Results", BUTTON_SIZE, true)
+                            .on_hover_text("Leave the match for its results and graphs")
+                            .clicked()
+                        {
+                            news.dismissed = true;
+                            history.open_after_match(id);
+                            next_state.set(GameState::MainMenu);
+                        }
                     }
                 });
             });
@@ -1012,6 +1051,7 @@ mod tests {
                 rares: Vec::new(),
                 looted: shared::ResourceBundle::ZERO,
                 goals: Vec::new(),
+                resigned: false,
             })
             .collect();
         snapshot
@@ -1060,7 +1100,7 @@ mod tests {
             _ => format!("Player {}", player.0),
         };
         assert_eq!(
-            ending_words(Ending::Finished { winner: THIRD }, None, name),
+            ending_words(Ending::Finished { winner: THIRD }, None, false, name),
             (
                 "Game Finished",
                 "The Russian Empire has won the match.".to_owned(),
@@ -1068,8 +1108,22 @@ mod tests {
             )
         );
         // A defeated player has nothing left to play with.
-        assert_eq!(ending_words(Ending::Defeat, None, name).2, "Keep Watching");
-        assert_eq!(ending_words(Ending::Victory, None, name).2, "Keep Playing");
+        assert_eq!(
+            ending_words(Ending::Defeat, None, false, name).2,
+            "Keep Watching"
+        );
+        assert_eq!(
+            ending_words(Ending::Defeat, Some(THIRD), true, name),
+            (
+                "Defeat",
+                "You resigned the match.".to_owned(),
+                "Keep Watching"
+            )
+        );
+        assert_eq!(
+            ending_words(Ending::Victory, None, false, name).2,
+            "Keep Playing"
+        );
     }
 
     #[test]
@@ -1082,15 +1136,15 @@ mod tests {
             format!("The Russian Empire holds {WONDERS_TO_WIN} wonders and has won the match.");
         // Nobody attacked the loser: the screen says what beat them.
         assert_eq!(
-            ending_words(Ending::Defeat, Some(THIRD), name),
+            ending_words(Ending::Defeat, Some(THIRD), false, name),
             ("Defeat", theirs.clone(), "Keep Watching")
         );
         assert_eq!(
-            ending_words(Ending::Finished { winner: THIRD }, Some(THIRD), name),
+            ending_words(Ending::Finished { winner: THIRD }, Some(THIRD), false, name),
             ("Game Finished", theirs, "Keep Watching")
         );
         assert_eq!(
-            ending_words(Ending::Victory, Some(ME), name),
+            ending_words(Ending::Victory, Some(ME), false, name),
             (
                 "Victory",
                 format!("Your {WONDERS_TO_WIN} wonders have won you the match."),

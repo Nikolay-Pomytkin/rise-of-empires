@@ -185,6 +185,17 @@ impl FogOfWar {
         }
     }
 
+    /// Forget everything explored and in sight: the fog is drawn again from
+    /// what the sim says the local player has seen (a replay seen through
+    /// another player's eyes, or jumped ahead).
+    pub fn forget(&mut self) {
+        self.explored.fill(0.0);
+        self.sight.fill(0.0);
+        self.stamped = None;
+        self.last_tick = None;
+        self.explored_claims.clear();
+    }
+
     /// While the Cosmodrome holds, every tile is explored, so that once it
     /// is lost the map stays explored, as the sim's exploration keeps it,
     /// and live sight is the player's own again. Returns true if anything
@@ -474,7 +485,7 @@ fn update_fog(
     // A saved match carried on: the map the player had explored is still
     // explored. Asked of the sim once, when the fog is new; after that the
     // fog goes by the snapshots, as in any match.
-    let remembered = fog.last_tick.is_none() && session.loaded;
+    let remembered = fog.last_tick.is_none() && (session.loaded || session.watching());
     if remembered {
         if let Some(runtime) = session.runtime.as_ref() {
             let player = selection.active_player;

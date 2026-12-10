@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy · Rise of Empires</title>
+    <meta name="description" content="What Rise of Empires keeps about you, why, for how long, and how to see or delete it.">
+    <link rel="icon" href="../play/assets/favicon.ico">
+    <link rel="stylesheet" href="../style.css">
+    <link rel="stylesheet" href="../page.css">
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="../" aria-label="Rise of Empires, home">
+            <svg class="brand-rose" viewBox="0 0 120 120" aria-hidden="true"><use href="#rose"/></svg>
+            <span>Rise <small>of</small> Empires</span>
+        </a>
+        <nav aria-label="Sections">
+            <a href="../wiki/">Wiki</a>
+            <a href="../terms/">Terms</a>
+            <a class="nav-play" href="../play/">Play</a>
+        </nav>
+    </header>
+
+    <main class="page">
+        <h1>Privacy</h1>
+        <p class="updated">Last changed <mark class="todo">[date it goes live]</mark>.</p>
+
+        <p>Rise of Empires keeps a history of the matches you play, so you can look back on them and watch your multiplayer matches again. This page says what is kept, why, who else handles it, for how long, and how to see it, take it with you or delete it. It is written to be read.</p>
+        <p>Rise of Empires is run by <mark class="todo">[who is responsible]</mark>. Questions, and requests the game can't answer by itself, go to <mark class="todo">[contact address]</mark>.</p>
+
+        <h2>Your account</h2>
+        <p>Every copy of the game has an account from the first time it starts. There is nothing to fill in. The copy makes a long random key and keeps it (in a file beside the game's settings, or in your browser's storage for the browser game). It sends the key only to the game's own server, over an encrypted connection; never to a server whose address you typed in yourself.</p>
+        <p>The server keeps only a scrambled form of the key (its SHA-256 hash), which says which account the copy belongs to, with when it was made and last used and which kind of system it runs on (the browser, Windows, macOS or Linux). An account appears on the server only once there is something to keep in it: a match, or a sign-in.</p>
+        <p>Anyone with the key can read the history it leads to. If you lose the key (by clearing your browser's data, say), the way to that history is lost too, unless you have signed in. Signing in is how a history follows you to another computer or browser.</p>
+
+        <h2>Signing in by email</h2>
+        <p>Signing in is up to you. If you do, the server keeps your email address as you typed it, in lower case, and when you proved it was yours. It is used to send you sign-in codes and nothing else: no newsletters, nothing sold, nothing shared beyond what is said below. There are no passwords.</p>
+        <p>A sign-in code is kept only as a hash, and works only until it is used or ten minutes have passed. The row that held it, with the address it went to, is deleted a day after the code was asked for: until then it counts toward the limits on how many codes can be asked for, even once its account is deleted.</p>
+
+        <h2>Your matches</h2>
+        <p>For each match you play the server keeps:</p>
+        <ul>
+            <li>when it was played and how long it lasted, its settings (the map, how it is won, the opponents' difficulty, whether wonders have requirements and whether there are goals), the version of the game, and how it ended;</li>
+            <li>for each player in it: the name they used then, as they typed it, the empire, leader and colour they played, whether they won, were defeated, resigned or left, and figures from the end of the match (the age they reached, their population, land, wonders, goals and loot);</li>
+            <li>for 90 days, how the match went every thirty seconds (population, army, land and income, for the graphs), and, for a multiplayer match, every order each player gave, which is what a replay is.</li>
+        </ul>
+        <p>A multiplayer match on the game's own server is recorded by the server itself, for every player who had an account there. A single-player match is reported by the game when it ends, unless you switch <em>Match history</em> off in the game's settings; the tutorial is never reported. Nobody else sees your single-player matches.</p>
+        <p>Who sees a multiplayer match: each player who was in it sees it in their own history, with the names the others used then. A match's replay can be fetched only by the players who were in it. Nothing is public, and nothing is on the website.</p>
+        <p>Never kept: chat, passwords, your network address (it is used only, in the server's memory, to stop too many requests coming from one place), or anything about you that the game is not told by you.</p>
+
+        <h2>Usage reports are separate</h2>
+        <p>The game also sends usage reports that name nobody (described in the game's <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires#usage-reports">README</a>, and switched off in its settings). They carry no account, no key and no match, and the account tables carry nothing from them. Both are kept in the same database, and they are kept apart and never joined; we do not claim that someone with the whole database could not line some of them up by their times and settings.</p>
+
+        <h2>Who else handles it</h2>
+        <ul>
+            <li><strong>Railway</strong> runs the game's server and its database.</li>
+            <li><strong>Cloudflare</strong> serves the website and the browser game, and passes on the connections to the server.</li>
+            <li><strong>Resend</strong> sends the sign-in emails, and keeps its own record of each email it sent (to whom, when, and whether it arrived) for 30 days. Its processing is mainly in the United States.</li>
+        </ul>
+        <p>Each handles the data only to provide that service. Nothing is sold, and nothing is used for advertising.</p>
+
+        <h2>How long things are kept</h2>
+        <ul>
+            <li>Your history and its figures: until you delete them.</li>
+            <li>A match's graphs and its replay: 90 days.</li>
+            <li>An account that was never signed in and has not been used for a year: deleted, with its history.</li>
+            <li>Sign-in codes: a day (each works for ten minutes).</li>
+        </ul>
+        <p>A replay plays only on the version of the game it was recorded with, so after an update an old replay may no longer play; its entry and graphs stay.</p>
+
+        <h2>Seeing, taking and deleting it</h2>
+        <ul>
+            <li><strong>See it</strong>: the game's History screen shows every match kept for you.</li>
+            <li><strong>Take it</strong>: <em>Download my data</em> in the game's Account panel gives everything the server holds about your account, as a file.</li>
+            <li><strong>Delete it</strong>: <em>Delete account</em> in the Account panel. An account that never signed in is deleted at once; a signed-in one first asks for a code sent to its address. The account, its keys and its address go (but for the last day's sign-in codes, which go when their day is up). In other players' histories your rows stay, with your name blanked as "Former player" and nothing linking them to you. Matches that then belong to nobody (all your single-player matches, for one) are deleted entirely.</li>
+            <li><strong>Stop single-player history</strong>: switch <em>Match history</em> off in the game's settings.</li>
+            <li><strong>Sign out</strong>: the game throws its key away and starts a new, empty account; <em>Sign out everywhere</em> does that for every copy signed in to your address.</li>
+        </ul>
+        <p>If you can't do something from the game, write to <mark class="todo">[contact address]</mark>.</p>
+
+        <h2>Children</h2>
+        <p>Signing in is for people <mark class="todo">[minimum age]</mark> and older. Anyone can play without signing in.</p>
+
+        <h2>Changes</h2>
+        <p>If this page changes in a way that matters, the game will say so when it next starts.</p>
+    </main>
+
+    <footer>
+        <p><a href="../privacy/">Privacy</a> &middot; <a href="../terms/">Terms</a> &middot; <a href="../">Rise of Empires</a></p>
+    </footer>
+
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <g id="rose-minor">
+                <polygon points="60,60 54.7,54.7 60,28.6" fill="#f2d492"/>
+                <polygon points="60,60 60,28.6 65.3,54.7" fill="#84683a"/>
+            </g>
+            <g id="rose-major">
+                <polygon points="60,60 53.2,53.2 60,12.1" fill="#f2d492"/>
+                <polygon points="60,60 60,12.1 66.8,53.2" fill="#84683a"/>
+            </g>
+            <symbol id="rose" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="57" fill="rgba(7,13,20,0.8)" stroke="#d4b068" stroke-width="1.5"/>
+                <circle cx="60" cy="60" r="49" fill="none" stroke="#84683a" stroke-width="1"/>
+                <circle cx="60" cy="60" r="53" fill="none" stroke="#84683a" stroke-width="5" stroke-dasharray="1 4.2"/>
+                <use href="#rose-minor" transform="rotate(45 60 60)"/>
+                <use href="#rose-minor" transform="rotate(135 60 60)"/>
+                <use href="#rose-minor" transform="rotate(225 60 60)"/>
+                <use href="#rose-minor" transform="rotate(315 60 60)"/>
+                <use href="#rose-major"/>
+                <use href="#rose-major" transform="rotate(90 60 60)"/>
+                <use href="#rose-major" transform="rotate(180 60 60)"/>
+                <use href="#rose-major" transform="rotate(270 60 60)"/>
+                <circle cx="60" cy="60" r="4" fill="#070d14" stroke="#d4b068"/>
+            </symbol>
+        </defs>
+    </svg>
+</body>
+</html>

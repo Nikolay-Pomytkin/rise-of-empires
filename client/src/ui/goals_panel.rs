@@ -271,6 +271,7 @@ mod tests {
                 rares: Vec::new(),
                 looted: shared::ResourceBundle::ZERO,
                 goals: goals.iter().map(|g| g.to_string()).collect(),
+                resigned: false,
             })
             .collect();
         snapshot

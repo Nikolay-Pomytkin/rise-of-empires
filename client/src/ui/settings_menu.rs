@@ -139,6 +139,16 @@ pub fn ui_settings_menu(
                             "What kind of match you start and how it goes, to help \
                              improve the game. No name and nothing you type.",
                         );
+                        // What goes into the player's own history
+                        // (`history.rs`).
+                        row(ui, "Match history", |ui| {
+                            on_off(ui, &mut edited.match_history)
+                        });
+                        note(
+                            ui,
+                            "Keep your single-player matches in your History, with \
+                             multiplayer ones. Only you see it.",
+                        );
 
                         // What only the downloaded game has: a window of its own,
                         // and versions to fall behind (the browser's is the newest).

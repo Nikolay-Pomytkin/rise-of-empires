@@ -421,6 +421,53 @@ fn a_captured_second_foundation_of_the_same_wonder_is_razed() {
 }
 
 #[test]
+fn a_finished_wonder_of_one_who_resigns_goes_to_the_nearest_rival_town() {
+    let setup = SkirmishSetup {
+        extra_humans: 2,
+        victory: VictoryCondition::Conquest,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(20, 4244, &setup);
+    runtime.capture_snapshot();
+    step(&mut runtime, 2);
+    // Player 1's finished wonder stands nearer player 3's town center than
+    // player 2's; their foundation of another is nearer nobody's.
+    let third = PlayerId(3);
+    let (tx, tz) = at_of(&runtime, bases[2].town_center);
+    let near = runtime.map().nearest_land(tx + 9.0, tz, 8).expect("land");
+    let wonder = spawn_wonder(&mut runtime, GARDENS, ME, near, true);
+    let (mx, mz) = bases[0].start;
+    let away = runtime.map().nearest_land(mx + 9.0, mz, 8).expect("land");
+    let foundation = spawn_wonder(&mut runtime, COLOSSUS, ME, away, false);
+    let cap_before = snapshot(&runtime)
+        .players
+        .iter()
+        .find(|p| p.id == third)
+        .unwrap()
+        .population_cap;
+
+    order(&mut runtime, ME, GameCommand::Resign);
+    assert_eq!(status(&runtime, ME), PlayerStatus::Defeated);
+    let kept = entity(&runtime, wonder).expect("a finished wonder is never lost");
+    assert_eq!(kept.owner, Some(third));
+    assert!(kept.assimilating.is_some(), "it settles in under its heir");
+    assert!(entity(&runtime, foundation).is_none());
+    let cap_after = snapshot(&runtime)
+        .players
+        .iter()
+        .find(|p| p.id == third)
+        .unwrap()
+        .population_cap;
+    let gardens = runtime.building_def(GARDENS).unwrap().population;
+    assert_eq!(cap_after, cap_before + gardens);
+}
+
+fn at_of(runtime: &SimRuntime, id: EntityId) -> (f32, f32) {
+    let [x, _, z] = entity(runtime, id).expect("still there").position;
+    (x, z)
+}
+
+#[test]
 fn a_finished_wonder_outside_any_city_goes_to_the_conqueror() {
     let (mut runtime, bases) = two_player_match(VictoryCondition::Capital);
     let spot = no_mans_land(&runtime, &bases[0], 0.0);

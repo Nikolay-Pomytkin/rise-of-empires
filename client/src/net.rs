@@ -20,7 +20,6 @@ use shared::{PlayerId, PlayerSetup, SkirmishSetup};
 
 use crate::game_state::{GameSetupData, GameState};
 use crate::input::SelectionState;
-use crate::render::TEAM_RGB;
 use crate::session::{computer_players, MatchRoster, SimSession};
 
 /// The server a new player is offered: the hosted one in a release build,
@@ -101,6 +100,9 @@ pub struct NetClient {
     /// already says why.
     refused: bool,
     list_timer: f32,
+    /// The hello carried this copy's key: the server records our matches
+    /// to its account (the game's own server only).
+    keyed: bool,
 }
 
 impl Default for NetClient {
@@ -119,8 +121,15 @@ impl Default for NetClient {
             retry: None,
             refused: false,
             list_timer: 0.0,
+            keyed: false,
         }
     }
+}
+
+/// Whether `url` is the game's own server: the only one this copy's key is
+/// ever sent to (`account.rs`).
+pub fn is_official(url: &str) -> bool {
+    url.trim().trim_end_matches('/') == DEFAULT_SERVER_URL.trim_end_matches('/')
 }
 
 impl NetClient {
@@ -257,6 +266,7 @@ struct MatchParams<'w> {
     setup: ResMut<'w, GameSetupData>,
     selection: ResMut<'w, SelectionState>,
     empires: Option<Res<'w, sim::EmpireData>>,
+    record: ResMut<'w, crate::history::MatchRecord>,
 }
 
 impl MatchParams<'_> {
@@ -288,7 +298,7 @@ impl MatchParams<'_> {
         }
         self.session.start_remote(tick_rate, seed, setup, you);
         self.selection.active_player = you;
-        crate::render::set_player_colors(seat_colours(humans));
+        crate::render::set_player_colors(protocol::match_colours(humans));
 
         let no_empires = sim::EmpireData::default();
         *self.roster = MatchRoster::multiplayer(
@@ -319,34 +329,6 @@ impl MatchParams<'_> {
     }
 }
 
-/// The colour each player wears, by player index: the humans' own choices,
-/// then what is left of the palette for the computer opponents.
-fn seat_colours(humans: &[SeatInfo]) -> [u8; 8] {
-    let palette = TEAM_RGB.len() as u8;
-    let mut colours: Vec<u8> = Vec::with_capacity(8);
-    for index in 0..8u8 {
-        let chosen = humans
-            .iter()
-            .find(|seat| seat.player.0 == index + 1)
-            .map(|seat| seat.choice.colour % palette)
-            .filter(|colour| !colours.contains(colour));
-        let free = || {
-            (0..palette).find(|colour| {
-                !colours.contains(colour)
-                    && humans
-                        .iter()
-                        .all(|seat| seat.choice.colour % palette != *colour)
-            })
-        };
-        let any = || (0..palette).find(|colour| !colours.contains(colour));
-        let colour = chosen.or_else(free).or_else(any).unwrap_or(index % palette);
-        colours.push(colour);
-    }
-    let mut out = [0; 8];
-    out.copy_from_slice(&colours);
-    out
-}
-
 /// What the player is told when the server speaks another version of the
 /// protocol. The multiplayer screen offers the download under it.
 pub const OUTDATED: &str = "This version of the game cannot play on that server. Update the game.";
@@ -364,7 +346,12 @@ fn refusal(code: ErrorCode, message: String) -> String {
 
 /// Read what the server sent, send what the session has queued, and keep
 /// the connection alive. Runs every frame, whatever the screen.
-fn pump(time: Res<Time>, mut net: NonSendMut<NetClient>, mut game: MatchParams) {
+fn pump(
+    time: Res<Time>,
+    mut net: NonSendMut<NetClient>,
+    mut game: MatchParams,
+    account: Res<crate::account::Account>,
+) {
     let net = &mut *net;
 
     if net.socket.is_none() {
@@ -387,11 +374,16 @@ fn pump(time: Res<Time>, mut net: NonSendMut<NetClient>, mut game: MatchParams) 
     for event in events {
         match event {
             WsEvent::Opened => {
+                // The key goes to the game's own server only: matches on
+                // one a player typed in are not kept to the account.
+                net.keyed = is_official(&net.url);
+                let device = net.keyed.then(|| *account.key());
                 if let Some((sender, _)) = net.socket.as_mut() {
                     sender.send(WsMessage::Binary(protocol::encode(&ClientMessage::Hello {
                         protocol_version: PROTOCOL_VERSION,
                         name: net.name.clone(),
                         resume: net.token,
+                        device,
                     })));
                 }
             }
@@ -470,9 +462,12 @@ fn receive(net: &mut NetClient, game: &mut MatchParams, message: ServerMessage, 
             setup,
             you,
             roster,
+            match_id,
         } => {
             net.you = you;
             game.start(seed, tick_rate, &setup, you, &roster);
+            // Its entry in the history, for the end-of-match screen.
+            game.record.multiplayer(match_id, net.keyed);
         }
         ServerMessage::Keyframe(snapshot) => game.session.keyframe(snapshot),
         ServerMessage::Update(delta) => {
@@ -522,7 +517,13 @@ impl Plugin for NetPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::TEAM_RGB;
     use protocol::SeatChoice;
+
+    #[test]
+    fn the_palette_is_the_one_the_protocol_hands_out() {
+        assert_eq!(TEAM_RGB.len(), usize::from(protocol::COLOURS));
+    }
 
     fn seat(player: u8, colour: u8) -> SeatInfo {
         SeatInfo {
@@ -536,25 +537,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn everyone_wears_a_colour_of_their_own() {
-        // Two humans chose red and blue; the six after them are computers.
-        let colours = seat_colours(&[seat(1, 1), seat(2, 0)]);
-        assert_eq!(&colours[..2], &[1, 0]);
-        let mut all = colours.to_vec();
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), 8, "{colours:?}");
-
-        // A server that let two humans share a colour still gets eight.
-        let colours = seat_colours(&[seat(1, 3), seat(2, 3)]);
-        assert_eq!(colours[0], 3);
-        let mut all = colours.to_vec();
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), 8, "{colours:?}");
-    }
-
     /// The game with nothing but what the connection touches: no window,
     /// no rendering.
     fn headless() -> App {
@@ -566,6 +548,8 @@ mod tests {
             .init_resource::<SelectionState>()
             .insert_resource(sim::load_empire_data())
             .insert_non_send_resource(SimSession::default())
+            .init_resource::<crate::history::MatchRecord>()
+            .insert_resource(crate::account::Account::load_or_make())
             .add_plugins(NetPlugin);
         // Enter the main menu, as the game does on its first frame.
         app.update();

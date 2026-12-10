@@ -732,7 +732,7 @@ mod tests {
             [20.0, 30.0, 60.0]
         );
         let mut auto = AutoScale::new(None);
-        assert_eq!(play(&mut auto, machine, 55.0), []);
+        assert_eq!(play(&mut auto, machine, 55.0), [0.0_f32; 0]);
         // All it ever tries is more.
         let tries = play(&mut auto, machine, 600.0);
         assert!(!tries.is_empty());
@@ -754,11 +754,11 @@ mod tests {
         assert_eq!([1.5, 2.0].map(|cap| machine.fps(cap)), [30.0, 28.0]);
         assert!(28.0 >= SLOW * WANTED_FPS && 28.0 < KEPT * WANTED_FPS);
         let mut auto = AutoScale::new(None);
-        assert_eq!(play(&mut auto, machine, 55.0), []);
+        assert_eq!(play(&mut auto, machine, 55.0), [0.0_f32; 0]);
         assert_eq!(play(&mut auto, machine, 30.0), [2.0, 1.5]);
         // Had it started with every pixel, it would have kept them.
         let mut auto = AutoScale::new(Some(2.0));
-        assert_eq!(play(&mut auto, machine, 600.0), []);
+        assert_eq!(play(&mut auto, machine, 600.0), [0.0_f32; 0]);
     }
 
     #[test]
@@ -780,7 +780,7 @@ mod tests {
     fn a_strong_machine_earns_every_pixel_and_keeps_them() {
         let mut auto = AutoScale::new(None);
         // Nothing in the first minute: the frames are on time.
-        assert_eq!(play(&mut auto, STRONG, 55.0), []);
+        assert_eq!(play(&mut auto, STRONG, 55.0), [0.0_f32; 0]);
         assert_eq!(play(&mut auto, STRONG, 600.0), [2.0]);
         assert_eq!(auto.settled(), Some(2.0));
         // On a denser display, a step at a time.
@@ -801,7 +801,7 @@ mod tests {
             ..STRONG
         };
         let mut auto = AutoScale::new(None);
-        assert_eq!(play(&mut auto, ordinary, 600.0), []);
+        assert_eq!(play(&mut auto, ordinary, 600.0), [0.0_f32; 0]);
         assert_eq!(auto.settled(), None);
     }
 
@@ -838,7 +838,7 @@ mod tests {
         };
         assert_eq!(heavier.fps(1.5), 12.0);
         // Not within the two minutes since fewer pixels last failed.
-        assert_eq!(play(&mut auto, heavier, 60.0), []);
+        assert_eq!(play(&mut auto, heavier, 60.0), [0.0_f32; 0]);
         // After them, once: and the next wait is twice as long again.
         assert_eq!(play(&mut auto, heavier, 100.0), [1.25, 1.0, 1.5]);
         assert_eq!(auto.try_fewer_after, TRY_FEWER_AFTER * 4.0);
