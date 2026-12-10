@@ -21,7 +21,7 @@ These are the owner's answers. The plan follows them.
 | Who has an account | Everyone: a guest account per copy of the game, made silently. Signing in only carries it to other devices. |
 | Ways to sign in | Email only. No passwords, no Discord, no Google. |
 | What the email carries | Both a code to type and a link. |
-| Email service | Resend. |
+| Email service | Cloudflare Email Service, since December 2026. (Resend at first; the server still sends through it where only its key is set.) |
 | How addresses are kept | As they are (not hashed, not encrypted). |
 | Names | Free text as today: not unique, changed whenever. History shows the name used in each match. |
 | Which matches | Multiplayer (recorded by the server) and single-player (reported by the game, marked as such). |
@@ -54,13 +54,13 @@ The key goes to the official server only (`net::DEFAULT_SERVER_URL`), over TLS, 
 ### Signing in by email
 
 1. In the game's Account panel the player types an address. The game sends it to the server with its device key.
-2. The server makes a 6-digit code, good for ten minutes and five tries, keeps its hash, and sends the email through Resend. It answers the same whether or not the address has an account: signing in and signing up are one thing.
+2. The server makes a 6-digit code, good for ten minutes and five tries, keeps its hash, and sends the email through the email service. It answers the same whether or not the address has an account: signing in and signing up are one thing.
 3. The email has the code and a link to `https://rise-of-empires.com/signin/` with the code after the `#`, which browsers never send to a server.
 4. **The code** is typed into the game. This is the way for the downloaded game.
 5. **The link** opens a small page on the website. If that browser is the one that asked (the browser game and the page share `localStorage`: the game leaves a note of the address there with its key), the page finishes the sign-in and says to go back to the game, which notices. The game keeps the note for as long as the code works, whatever the player does meanwhile: with the Account panel shut, or gone back from the code, the link still signs in. While the panel waits for a code, Esc doesn't go back from it, and in the browser's full screen it leaves full screen, since that is what a player on the way to their email presses it for. Anywhere else the page only shows the code, large, to type in. A link never signs in a device other than the one it is opened on: that is the form of emailed link that cannot be used to trick someone into approving a stranger's sign-in.
 6. On success: if the address is new, the guest account becomes that address's account. If the address already has an account, the guest's matches move into it and the guest account is removed.
 
-Limits on asking for a code: one a minute and five an hour for a device, five an hour for an address, ten an hour for a sender's address, and 90 a day in all, under Resend's free plan (below). Past the daily cap the game says sign-in is busy and to try tomorrow, and the stats page shows it.
+Limits on asking for a code: one a minute and five an hour for a device, five an hour for an address, ten an hour for a sender's address, and 90 a day in all: some 2,800 a month, under the 3,000 a month Cloudflare's paid plan includes (below). Past the daily cap the game says sign-in is busy and to try tomorrow, and the stats page shows it.
 
 Also in the Account panel: Sign out, Sign out everywhere, Change address (a code to the new address and one to the current one, so a key alone never moves an account), Download my data, Delete account.
 
@@ -164,7 +164,7 @@ The privacy policy is written from what the server keeps:
 - for a signed-in account, the email address;
 - for each match: when, its settings, and each player's name as typed, empire, leader, outcome and figures; for 90 days its timeline and, for multiplayer, its orders;
 - no passwords, no chat, no network addresses;
-- who else handles it: Railway (the server and database), Cloudflare (the website and the proxy in front of the server), Resend (sends the sign-in email and keeps its own log of it);
+- who else handles it: Railway (the server and database), Cloudflare (the website, the proxy in front of the server, and the sign-in email, of which it keeps its own log);
 - how to see it, delete it, and switch single-player history off;
 - that usage reports are separate and carry no account.
 
@@ -247,7 +247,7 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 - `hub.rs`: a session and its seat carry the hash of the key the client's hello gave. A seat given up tells the match so (`MatchInput::Left`, apart from a dropped connection's `Detach`).
 - `match_runner.rs`: the recorder described above, handed a channel in `MatchParams`.
 - A new store module beside `events.rs` for accounts and history, with the writer task; `tend` gains the removals and the sweep of orphaned matches at start.
-- A sender for Resend: one HTTPS call (`POST https://api.resend.com/emails`, the API key as a bearer, an `Idempotency-Key` so a retry never mails twice).
+- A sender for the email service: one HTTPS call an email, the key or token as a bearer, and never a second try. Cloudflare Email Service's API (`POST https://api.cloudflare.com/client/v4/accounts/<account id>/email/sending/send`, the sender's name and address apart) where the account's id and a token are both set; Resend's, the first (`POST https://api.resend.com/emails`, with an `Idempotency-Key`), where only its key is. Never one after the other.
 - Shutdown waits a few seconds for the writer to finish, so a redeploy records its interrupted matches.
 - `/healthz` says whether accounts are kept and whether email is on. `/stats` gains counts only: accounts, signed-in accounts, matches recorded a day by kind, replays held and their size, sign-in emails sent today. Never a name or an address.
 - New dependencies: a SHA-256, an HTTPS client, UUIDs for sqlx.
@@ -258,8 +258,10 @@ All JSON, all with the device key as `Authorization: Bearer`, all behind the all
 | Variable | For |
 |---|---|
 | `DATABASE_URL` | Already set. Without it, accounts and history are off and the server runs as before. |
-| `RESEND_API_KEY` | Sending sign-in emails. Without it sign-in is off; guests and history still work. |
-| `SIGNIN_FROM` | The sender, for example `Rise of Empires <signin@rise-of-empires.com>`. Its domain must be one verified at Resend, exactly: the root `rise-of-empires.com` is the one set up, so an address at a subdomain of it is refused (a 403, with the reason in the server's log). |
+| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account the sign-in emails are sent through. |
+| `CLOUDFLARE_API_TOKEN` | A token of that account with the Email Sending Write permission. Cloudflare sends only with both; with no sender set sign-in is off, and guests and history still work. |
+| `SIGNIN_FROM` | The sender, for example `Rise of Empires <signin@rise-of-empires.com>`. Its domain must be the very one onboarded to Email Sending at Cloudflare: a subdomain is a domain of its own there, and an address at one that isn't set up is refused (a 403, with the reason in the server's log). |
+| `RESEND_API_KEY` | Resend's key, from before the move. While it is set, taking one of Cloudflare's two away gives the sending back to Resend; removed once Cloudflare has carried real sign-ins. |
 | `SIGNIN_LINK` | The link's page; defaults to `https://rise-of-empires.com/signin/`. |
 
 ## The game's side
@@ -295,7 +297,7 @@ One release, but built and checked in this order, each step standing on the last
 
 ## Releasing it
 
-1. The owner sets up Resend, the DNS records and the Railway variables (below). Nothing uses them until the server is deployed.
+1. The owner sets up the email service, the DNS records and the Railway variables (below). Nothing uses them until the server is deployed.
 2. The owner has read the policy pages.
 3. The game's pull request merges; CI deploys the website. From this moment the browser game speaks protocol 30 and the live server still speaks 29, so browser multiplayer is refused until step 4. History calls fail quietly meanwhile.
 4. The server: `cargo update -p sim -p shared -p protocol`, tests, and a push to `main` once `/healthz` shows no matches being played. Railway redeploys.
@@ -304,13 +306,16 @@ One release, but built and checked in this order, each step standing on the last
 
 ## What the owner needs to do
 
-- **Resend.** Open an account, add a sending domain and its DNS records at Cloudflare: its guide lists an MX and an SPF record on `send.<domain>` and a DKIM record on `resend._domainkey.<domain>` set to DNS only, and a "Sign in to Cloudflare" button that adds them itself. Then an API key into Railway as `RESEND_API_KEY`, and `SIGNIN_FROM` at that same domain. (Done with the root, `rise-of-empires.com`. Resend recommends a subdomain over the root; one added later is a domain of its own to verify, and `SIGNIN_FROM` would then name it.)
+- **Cloudflare Email Service** (the move, December 2026). Onboard the sending domain to Email Sending (done; Cloudflare adds an MX and an SPF record on `cf-bounce.<domain>`, a DKIM record on `cf-bounce._domainkey.<domain>` and, where there is none, a DMARC record). Sending to anyone but the account's own verified addresses takes the Workers Paid plan. Make an API token for the account with the Email Sending Write permission, and set it in Railway as `CLOUDFLARE_API_TOKEN` beside `CLOUDFLARE_ACCOUNT_ID`, with `SIGNIN_FROM` at the onboarded domain. Switch the domain's Email preview setting off, so Cloudflare does not keep the emails themselves. `/healthz` then says `"email_by":"cloudflare"`. Once real sign-ins have gone through, remove `RESEND_API_KEY`, and Resend's DNS records and account with it.
+- **Resend** (how it began). An account, a sending domain and its DNS records at Cloudflare (an MX and an SPF record on `send.<domain>` and a DKIM record on `resend._domainkey.<domain>`), an API key in Railway as `RESEND_API_KEY`, and `SIGNIN_FROM` at that same domain: the root, `rise-of-empires.com`.
 - **A contact address** for the policy, one that reaches a mailbox that is read.
 - **The policy's particulars:** who is named as responsible, the minimum age, and a review.
 - **Railway.** Database backups matter more once it holds addresses and history. And check how long Railway lets a service run after asking it to stop on a redeploy (unverified here): the recorder wants a few seconds.
 - **Approve the server push** at release, as always.
 
 Facts as read on 9 December 2026: Railway allows outbound SMTP only on its Pro plan and above and recommends an email service's HTTPS API on every plan, naming Resend. Resend's free plan sends 3,000 emails a month and 100 a day from up to 3 domains and keeps its logs 30 days; the next plan is $20 a month for 50,000. Resend offers a data processing addendum and says its primary processing is in the United States.
+
+Facts as read on 10 December 2026, from Cloudflare's documentation of Email Service (Email Sending, in public beta since April 2026): one email is sent by a POST to its REST API with a token that has the Email Sending Write permission, and the API has no idempotency key. On the Workers Free plan an account sends only to its own verified addresses; the Workers Paid plan sends to anyone and includes 3,000 emails a month, then $0.35 a thousand. A new account's daily quota is "conservative" and has no number given; past it the API answers 429. Cloudflare keeps a log of each email (from, to, subject, status, times) for 31 days, and, while the domain's Email preview setting is on (it is for a new sending domain), the email's body and headers for about seven days. An address that bounced for good or complained goes on a suppression list, which the dashboard can edit. Where the processing happens is not stated.
 
 ## Defaults chosen without asking
 
