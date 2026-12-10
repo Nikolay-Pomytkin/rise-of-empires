@@ -62,7 +62,7 @@ The key goes to the official server only (`net::DEFAULT_SERVER_URL`), over TLS, 
 
 Limits on asking for a code: one a minute and five an hour for a device, five an hour for an address, ten an hour for a sender's address, and 90 a day in all, under Resend's free plan (below). Past the daily cap the game says sign-in is busy and to try tomorrow, and the stats page shows it.
 
-Also in the Account panel: Sign out, Sign out everywhere, Change address (a code to the new one), Download my data, Delete account.
+Also in the Account panel: Sign out, Sign out everywhere, Change address (a code to the new address and one to the current one, so a key alone never moves an account), Download my data, Delete account.
 
 ### What the server records of a multiplayer match
 
@@ -131,7 +131,7 @@ One sim change is needed: `PlayerSnapshot::land_share` is filled in only in a te
 
 A replay is the match's seed and settings, every human order with its tick, and the state hashes. Computer opponents' moves are not stored: they act through commands the sim makes itself, so they come out the same again.
 
-Watching one runs a sim on the player's machine (`SimRuntime::start_match` with the recorded seed and setup), feeds it the orders, and takes none from the viewer. A bar gives pause, speeds from half to eight times, restart, and jump ahead (by simulating fast; jumping back restarts first). The view opens with the whole map revealed, and a switch shows the match as any one player saw it, with their fog (from `SimRuntime::has_seen`) and their resource bar. Only the players who were in a match can fetch its replay.
+Watching one runs a sim on the player's machine (`SimRuntime::start_match` with the recorded seed and setup), feeds it the orders, and takes none from the viewer. Controls in the bottom bar, where the command card would be, give pause, speeds from half to eight times, restart, and jump ahead (by simulating fast; jumping back restarts first). The view opens with the whole map revealed, and a switch shows the match as any one player saw it, with their fog (from `SimRuntime::has_seen`) and their resource bar. Only the players who were in a match can fetch its replay.
 
 **The limit to know about.** A replay is the orders, not a film: it plays right only under the same rules. An update that changes the rules, the data, the map generation or the wire encoding ends the replays recorded before it. The viewer checks the world it generates and then each recorded hash, and stops with a plain notice at the first difference instead of showing a match that never happened. The entry, its figures and its graphs stay. Since the browser game is always the newest build and releases are frequent, many replays will stop playing well before their 90 days. Keeping old replays playable (old sims, or full snapshots) is out of this plan.
 
@@ -141,7 +141,7 @@ It also means the server and the game must be built from the same sim: after a g
 
 - History entries and figures: kept for good.
 - Replays and timelines: 90 days.
-- Sign-in codes: until used or expired.
+- Sign-in codes: a day from being asked for (each works for ten minutes). Until then they count toward the limits, even once their account is deleted.
 - A guest account not used for a year: removed with its history.
 - **Delete account**, in the game: at once for a guest; a signed-in player confirms with a fresh emailed code. The account, its devices and its address go. Its rows in other players' matches stay with the name blanked ("Former player") and no link to anyone. Matches left with no account at all (every single-player match, for one) go entirely, replays and timelines with them.
 - **Download my data** gives everything the server holds about the account, as JSON.
@@ -170,7 +170,7 @@ The privacy policy is written from what the server keeps:
 
 It needs from the owner: who is named as responsible, a contact address, a minimum age, and a read by someone who knows the law where they live. Claude's draft is a draft, not legal advice.
 
-The game shows no notice about any of this when it starts (the owner's decision). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
+The game shows no notice about any of this when it starts (the owner's decision; one shipped in 0.7.0 and was taken out). A player learns of it from the History button, the "Match history" switch, the sign-in panel's links and the policy itself. Whether that is enough where players live is a question for the policy's review.
 
 ## The server's side
 
@@ -284,7 +284,7 @@ Usage reports gain no new kind: a resignation is a match lost.
 
 One release, but built and checked in this order, each step standing on the last. The game's work stays on one branch until the end, since every push to `main` deploys the browser game.
 
-1. **Measure first.** Record a long match between bots on a local server and see how big its orders are once deflated, and how fast a sim replays. The replay size cap and the jump-ahead control depend on both, and neither is measured yet.
+1. **Measure first.** Record a long match between bots on a local server and see how big its orders are once deflated, and how fast a sim replays. The replay size cap and the jump-ahead control depend on both. *Measured (December 2026):* a 45-minute match of seven hard computer opponents, their 4,677 orders counted as if people had given them, came to 14.8 orders a player-minute, 80,126 bytes encoded and 31,751 deflated: about 6 KB a player-hour, so eight people playing for four hours would make some 200 KB. A native release build replayed its 54,000 ticks in 23.7 seconds, 2,281 ticks a second, 114 times as fast as it was played. Hence a cap of 4 MB a replay (`protocol::replay::MAX_REPLAY_BYTES`), which no real match comes near, and a jump ahead that runs the sim for 24 ms of each frame (`JUMP_SLICE_MS`) and shows where it has got to, since a browser runs the sim slower than that.
 2. **Sim and protocol.** Resign, `land_share`, protocol 30, the shared figures and timeline, the replay and history types. `cargo test --workspace`, fixtures regenerated.
 3. **Server: accounts and recording.** Tables, device keys in the hub, the recorder and writer, the history endpoints. End-to-end tests against Postgres as today, including a match recorded by bots and replayed through a sim with every hash compared.
 4. **Server: sign-in.** Codes, Resend (tests use a stand-in for it), merging, sign-out, deletion, export, the removals.
@@ -333,7 +333,7 @@ Each is the plan's choice where no question was asked. Any can change.
 ## Limits and risks
 
 - **Replays end with updates**, as explained above. This is the plan's weakest promise and the notice in the viewer must be plain about it.
-- **Replay size and replay speed are not measured.** Step 1 settles both. If long matches run large, the plan caps a replay's size and keeps no replay past it.
+- **Replay size and replay speed** were measured in step 1: about 6 KB a player-hour, replayed natively at over a hundred times real time. A replay past 4 MB is not kept; no real match comes near it.
 - **One release is a long branch.** The game's `main` moves under it, so it is merged in often. The protocol bump means the browser game, the server and the desktop release must go out close together.
 - **A guest's history is only as safe as the key.** Clearing a browser's data, or losing the file, loses the way in; the entries sit unreachable until the year is up. The Account panel says so and offers sign-in as the cure.
 - **A stolen key reads a history.** It cannot delete a signed-in account or change its address without the email.

@@ -1379,6 +1379,15 @@ pub fn process_commands(
                 );
             }
 
+            // Only marked here: `victory_system` takes the empire off the
+            // map later this tick (`combat::resign`), as it puts out the
+            // conquered.
+            GameCommand::Resign => {
+                if let Some(state) = sim_world.get_player_mut(player) {
+                    state.resigned = true;
+                }
+            }
+
             GameCommand::CancelProduction {
                 building,
                 queue_index,

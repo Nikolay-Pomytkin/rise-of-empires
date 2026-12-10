@@ -392,6 +392,13 @@ pub enum GameCommand {
         from: [i32; 2],
         to: [i32; 2],
     },
+
+    /// Give up the match. The player is defeated as if conquered, but with
+    /// no conqueror nobody inherits their empire: everything of theirs is
+    /// removed and their land is free again, except a finished wonder,
+    /// which goes to the rival whose town center is nearest. They go on
+    /// watching. Computer opponents never resign.
+    Resign,
 }
 
 /// How far a soldier goes after an enemy it takes on by itself: one that

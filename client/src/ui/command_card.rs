@@ -441,6 +441,10 @@ pub fn ui_command_card(
     (tips, tutorial): (Res<super::Tips>, Res<super::tutorial::Tutorial>),
     mut pins: ResMut<super::Pins>,
 ) {
+    // A replay takes no orders: its bar is where the card would be.
+    if session.watching() {
+        return;
+    }
     // The building the tutorial's step wants laid, and its page.
     let focus = tutorial.focus();
     let wanted = focus.and_then(|focus| focus.building());

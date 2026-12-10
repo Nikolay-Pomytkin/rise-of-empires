@@ -614,6 +614,10 @@ pub struct SimSession {
     /// begun: nothing introduces it, and the fog starts from what the
     /// player had explored.
     pub loaded: bool,
+    /// A replay being watched (`crate::replay`): the sim plays a recorded
+    /// match again, takes no orders, and the match is neither saved nor
+    /// reported.
+    pub watching: Option<crate::replay::Playback>,
 }
 
 impl Default for SimSession {
@@ -633,6 +637,7 @@ impl Default for SimSession {
             started: false,
             seed: 0,
             loaded: false,
+            watching: None,
         }
     }
 }
@@ -742,7 +747,7 @@ impl SimSession {
 
     /// Make `snapshot` the current one. `jump` shows it at once; otherwise
     /// the picture moves to it from the one before.
-    fn show(&mut self, snapshot: WorldSnapshot, jump: bool) {
+    pub(crate) fn show(&mut self, snapshot: WorldSnapshot, jump: bool) {
         if let Some(info) = self.info.as_mut() {
             info.observe(&snapshot);
         }
@@ -763,6 +768,10 @@ impl SimSession {
     /// Order `command` for the local player: stamped for the next tick of
     /// the local sim, or queued for the server, which stamps it itself.
     pub fn enqueue(&mut self, command: GameCommand) {
+        // A replay plays the orders it recorded, and no others.
+        if self.watching() {
+            return;
+        }
         if self.remote {
             if self.started {
                 self.outgoing.push(command);
@@ -1066,7 +1075,7 @@ impl Plugin for SessionPlugin {
 pub fn begin_match(
     mut session: NonSendMut<SimSession>,
     mut pending: NonSendMut<crate::save_load::PendingLoad>,
-    setup: Res<GameSetupData>,
+    mut setup: ResMut<GameSetupData>,
     empires: Option<Res<EmpireData>>,
     mut roster: ResMut<MatchRoster>,
     mut selection: ResMut<crate::input::SelectionState>,
@@ -1075,6 +1084,12 @@ pub fn begin_match(
     mut camera: ResMut<crate::camera::CameraHome>,
     mut autosave: ResMut<crate::save_load::Autosave>,
     mut pins: ResMut<crate::ui::Pins>,
+    (mut record, settings, console, mut replays): (
+        ResMut<crate::history::MatchRecord>,
+        Res<crate::settings::Settings>,
+        Res<crate::ui::DevConsole>,
+        ResMut<crate::replay::PendingReplay>,
+    ),
 ) {
     // Resuming from pause, or a multiplayer match `crate::net` has set up.
     if session.started {
@@ -1087,6 +1102,18 @@ pub fn begin_match(
     let no_empires = EmpireData::default();
     let empires = empires.as_deref().unwrap_or(&no_empires);
 
+    // A replay from the History screen: a match played before, watched.
+    if let Some(watch) = replays.0.take() {
+        record.begin(&session, None, false, console.changes);
+        pins.clear();
+        crate::replay::begin(watch, &mut session, &mut roster, &mut setup, empires);
+        selection.active_player = session.player;
+        return;
+    }
+
+    // Whether the player's history gets this match (`crate::history`).
+    let reported = settings.match_history && !setup.tutorial;
+
     // A saved match carried on (`crate::save_load`, which has set the setup
     // to the save's): its sim is already restored.
     if let Some(loaded) = pending.0.take() {
@@ -1094,6 +1121,8 @@ pub fn begin_match(
         let view = loaded.view.clone();
         crate::render::set_player_colors(crate::render::match_colors(view.color));
         session.start_saved(loaded);
+        // Its entry in the history carries on too.
+        record.begin(&session, Some(&view.history), reported, console.changes);
         // Who leads what is the save's to say: the sim has each player's
         // empire as it was dealt when the match began.
         let led: Vec<(PlayerId, Option<shared::Ruler>)> = session
@@ -1130,6 +1159,7 @@ pub fn begin_match(
     // settings screen showed the map for.
     let seed = setup.match_seed();
     session.start_skirmish(DEFAULT_TICK_RATE, seed, &skirmish);
+    record.begin(&session, None, reported, console.changes);
 
     let opponents = computer_players(&skirmish);
     *roster = MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires);
@@ -1176,6 +1206,13 @@ pub fn drive_sim(
     if session.remote {
         session.accumulator += time.delta_secs();
         session.alpha = (session.accumulator / step).clamp(0.0, 1.0);
+        return;
+    }
+    // A replay, at its own speed.
+    if session.watching() {
+        if !waiting {
+            session.advance_replay(time.delta_secs());
+        }
         return;
     }
     // Waiting for the art or the tips, only that first tick.
