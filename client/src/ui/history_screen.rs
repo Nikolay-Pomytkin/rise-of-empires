@@ -16,7 +16,7 @@ use protocol::history::{
 };
 use protocol::replay::{Replay, ReplayError};
 
-use super::account_panel::{account_label, AccountPanel};
+use super::account_panel::{account_label, invite_to_sign_in, AccountPanel, SIGN_IN_WHY};
 use super::graphs::{self, Line};
 use super::theme::{self, palette};
 use crate::account::{Account, Standing};
@@ -312,6 +312,11 @@ pub fn ui_history_screen(
                         ui.vertical_centered(|ui| {
                             theme::paint_heading(ui, "History", &subtitle(&account));
                         });
+                        // A guest's list is kept on this copy alone: they
+                        // are asked to sign in, over it.
+                        if shown.opened.is_none() && account.suggest_sign_in() {
+                            invite_to_sign_in(ui, &mut account, &mut panel);
+                        }
                         ui.add_space(4.0);
                         back = if shown.opened.is_some() {
                             entry_view(ui, shown, &names)
@@ -428,7 +433,9 @@ pub fn account_chip(ctx: &egui::Context, account: &mut Account, panel: &mut Acco
                     .size()
                     .x;
             let size = egui::vec2((text_width + 40.0).clamp(110.0, 400.0), height);
-            let about = if label == full {
+            let about = if account.suggest_sign_in() {
+                SIGN_IN_WHY.to_owned()
+            } else if label == full {
                 "Your account: sign in, download or delete your data".to_owned()
             } else {
                 format!("{full}: your account")
