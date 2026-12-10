@@ -3,6 +3,10 @@
 //! Three steps on one screen, following the connection (`crate::net`):
 //! connect to a server, find or host a lobby, then wait in it until the host
 //! starts the match.
+//!
+//! The server is the game's own (`net::DEFAULT_SERVER_URL`), whose address
+//! the player never needs to see; "Play on another server" shows the field
+//! for one of their own.
 
 use bevy::ecs::system::{NonSend, NonSendMut};
 use bevy::prelude::*;
@@ -13,9 +17,11 @@ use protocol::{
 use shared::{AiDifficulty, MapKind, VictoryCondition, MAX_PLAYERS};
 use sim::EmpireData;
 
+use super::account_panel::{invite_to_sign_in, AccountPanel};
 use super::theme::{self, palette};
+use crate::account::Account;
 use crate::game_state::GameState;
-use crate::net::{NetClient, Status, DEFAULT_SERVER_URL};
+use crate::net::{is_official, NetClient, Status, DEFAULT_SERVER_URL};
 use crate::render::{TEAM_NAMES, TEAM_RGB};
 use crate::settings::Settings;
 
@@ -30,7 +36,11 @@ const GAP: f32 = 8.0;
 #[derive(Resource, Default)]
 pub struct MultiplayerScreen {
     name: String,
+    /// The address of a server of the player's own.
     server: String,
+    /// Whether they play on one ("Play on another server"), and so are
+    /// shown its address. The game's own needs none.
+    other_server: bool,
     code: String,
     lobby_name: String,
     public: bool,
@@ -40,15 +50,37 @@ pub struct MultiplayerScreen {
 
 /// Fill the form from what the player used last time.
 pub fn open_multiplayer_screen(mut screen: ResMut<MultiplayerScreen>, settings: Res<Settings>) {
+    fill_from(&mut screen, &settings);
+}
+
+fn fill_from(screen: &mut MultiplayerScreen, settings: &Settings) {
     if screen.name.is_empty() {
         screen.name = settings.player_name.clone();
     }
+    // Only another server is remembered, and then shown again.
     if screen.server.is_empty() {
-        screen.server = if settings.server_url.is_empty() {
-            DEFAULT_SERVER_URL.to_owned()
-        } else {
-            settings.server_url.clone()
-        };
+        screen.server = settings.server_url.clone();
+        screen.other_server = !screen.server.is_empty();
+    }
+}
+
+/// The address to connect to: the game's own server, unless the player
+/// has chosen another.
+fn server_address(screen: &MultiplayerScreen) -> &str {
+    if screen.other_server {
+        screen.server.trim()
+    } else {
+        DEFAULT_SERVER_URL
+    }
+}
+
+/// What is kept of the address for next time: nothing for the game's own,
+/// so a later build can move it.
+fn remembered(address: &str) -> String {
+    if is_official(address) {
+        String::new()
+    } else {
+        address.trim().to_owned()
     }
 }
 
@@ -59,6 +91,7 @@ pub fn ui_multiplayer(
     mut screen: ResMut<MultiplayerScreen>,
     mut settings: ResMut<Settings>,
     empires: Option<Res<EmpireData>>,
+    (mut account, mut panel): (ResMut<Account>, ResMut<AccountPanel>),
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
@@ -78,7 +111,7 @@ pub fn ui_multiplayer(
                     }
                     (Some(lobby), _) => (lobby.name.as_str(), "Waiting for the host to begin"),
                     (None, Status::Online) => ("Multiplayer", "Join a lobby or host your own"),
-                    (None, _) => ("Multiplayer", "Play with others on a shared server"),
+                    (None, _) => ("Multiplayer", "Play with others online"),
                 };
                 theme::paint_heading(ui, title, subtitle);
                 ui.add_space(20.0);
@@ -93,7 +126,19 @@ pub fn ui_multiplayer(
                                 lobby_view(ui, &mut net, lobby, empires, &mut screen.chat)
                             }
                             (None, Status::Online) => browser(ui, &mut net, &mut screen),
-                            (None, _) => connect_form(ui, &mut net, &mut screen, &mut settings),
+                            (None, _) => {
+                                connect_form(ui, &mut net, &mut screen, &mut settings);
+                                // A guest on the game's own server, whose
+                                // matches go to their history, is asked to
+                                // sign in.
+                                if !screen.other_server
+                                    && settings.match_history
+                                    && account.suggest_sign_in()
+                                {
+                                    ui.add_space(10.0);
+                                    invite_to_sign_in(ui, &mut account, &mut panel);
+                                }
+                            }
                         }
                     });
                     if let Some(notice) = net.notice.as_deref() {
@@ -135,7 +180,8 @@ pub fn ui_multiplayer(
         });
 }
 
-/// Step one: who you are and which server to play on.
+/// Step one: who you are, and, for a server of the player's own, its
+/// address.
 fn connect_form(
     ui: &mut egui::Ui,
     net: &mut NetClient,
@@ -144,32 +190,71 @@ fn connect_form(
 ) {
     let connecting = net.status == Status::Connecting;
     field(ui, "Your name", &mut screen.name, MAX_NAME_CHARS, "Ada");
-    field(ui, "Server", &mut screen.server, 200, DEFAULT_SERVER_URL);
+    if screen.other_server {
+        field(
+            ui,
+            "Server",
+            &mut screen.server,
+            200,
+            "wss://example.org/ws",
+        );
+    }
     ui.add_space(6.0);
     ui.vertical_centered(|ui| {
+        let address = server_address(screen).to_owned();
         let ready = !connecting
             && !screen.name.trim().is_empty()
-            && (screen.server.starts_with("ws://") || screen.server.starts_with("wss://"));
+            && (address.starts_with("ws://") || address.starts_with("wss://"));
         let label = if connecting {
             "Connecting..."
         } else {
             "Connect"
         };
-        if theme::atlas_button_primary(ui, label, WIDE_BUTTON, ready).clicked() {
-            // Remembered for next time; the default server is not pinned, so
-            // a later build can move it.
+        let about = if screen.other_server {
+            format!("Connects to {address}")
+        } else {
+            format!("Connects to the game's own server ({address})")
+        };
+        if theme::atlas_button_primary(ui, label, WIDE_BUTTON, ready)
+            .on_hover_text(about)
+            .clicked()
+        {
             settings.player_name = screen.name.trim().to_owned();
-            settings.server_url = if screen.server.trim() == DEFAULT_SERVER_URL {
-                String::new()
-            } else {
-                screen.server.trim().to_owned()
-            };
-            net.connect(&screen.server, &screen.name);
+            settings.server_url = remembered(&address);
+            net.connect(&address, &screen.name);
         }
-        if !connecting && !screen.server.is_empty() && !ready && !screen.name.trim().is_empty() {
+        if screen.other_server
+            && !connecting
+            && !screen.server.trim().is_empty()
+            && !ready
+            && !screen.name.trim().is_empty()
+        {
             caption(ui, "A server address starts with ws:// or wss://");
         }
+        ui.add_space(2.0);
+        let switch = if screen.other_server {
+            "Play on the game's own server"
+        } else {
+            "Play on another server"
+        };
+        if quiet_link(ui, switch, !connecting).clicked() {
+            screen.other_server = !screen.other_server;
+        }
     });
+}
+
+/// A small line of text to click, for a choice few need.
+fn quiet_link(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    let words = egui::RichText::new(text)
+        .size(13.0)
+        .underline()
+        .color(palette::PARCHMENT_DIM);
+    let response = ui.add_enabled(enabled, egui::Button::new(words).frame(false));
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// Step two: join by code, host, or pick from the public lobbies.
@@ -672,6 +757,38 @@ fn text_chip(ui: &mut egui::Ui, text: &str, selected: bool, enabled: bool) -> eg
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_plays_on_its_own_server_unless_told_another() {
+        let mut screen = MultiplayerScreen::default();
+        fill_from(&mut screen, &Settings::default());
+        assert!(!screen.other_server, "no address to show");
+        assert_eq!(server_address(&screen), DEFAULT_SERVER_URL);
+
+        // One of the player's own is remembered, and shown again.
+        let settings = Settings {
+            server_url: "wss://play.example/ws".to_owned(),
+            ..Settings::default()
+        };
+        let mut screen = MultiplayerScreen::default();
+        fill_from(&mut screen, &settings);
+        assert!(screen.other_server);
+        assert_eq!(server_address(&screen), "wss://play.example/ws");
+
+        // Switched back, the address typed is not what is used.
+        screen.other_server = false;
+        assert_eq!(server_address(&screen), DEFAULT_SERVER_URL);
+    }
+
+    #[test]
+    fn only_another_server_is_remembered() {
+        assert_eq!(remembered(DEFAULT_SERVER_URL), "");
+        assert_eq!(remembered(&format!(" {DEFAULT_SERVER_URL}/ ")), "");
+        assert_eq!(
+            remembered(" wss://play.example/ws "),
+            "wss://play.example/ws"
+        );
+    }
 
     #[test]
     fn a_lobby_is_summed_up_in_a_few_words() {
