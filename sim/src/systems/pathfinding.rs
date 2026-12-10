@@ -335,6 +335,11 @@ pub fn obstacle_system(
 /// the whole way, cannot hold up the citizens and the orders the player
 /// gives meanwhile.
 ///
+/// An exploring scout's next stretch is a search over the map as well
+/// (`scouting::explore_system`), and comes out of the same: it is planned
+/// only while the player is under [`WORK_FOR_UNREACHED`], and the scout
+/// waits where it is otherwise.
+///
 /// It decides which tick a unit sets off, so it is part of the match's
 /// state: saved, and in the state hash.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -353,7 +358,7 @@ impl PathWork {
 
     /// Whether `player`'s units may have another path planned now: for a
     /// unit whose last search fell short (`unreached`) or for any other.
-    fn has_room(&self, player: PlayerId, unreached: bool) -> bool {
+    pub(crate) fn has_room(&self, player: PlayerId, unreached: bool) -> bool {
         let most = if unreached {
             WORK_FOR_UNREACHED
         } else {
@@ -364,7 +369,7 @@ impl PathWork {
 
     /// A path was planned for one of `player`'s units, and its searches
     /// expanded `cells`. Returns what that cost.
-    fn spend(&mut self, player: PlayerId, cells: usize) -> u32 {
+    pub(crate) fn spend(&mut self, player: PlayerId, cells: usize) -> u32 {
         let cost = WORK_TO_PLAN.saturating_add(u32::try_from(cells).unwrap_or(u32::MAX));
         let behind = self.behind.entry(player).or_default();
         *behind = behind.saturating_add(cost);

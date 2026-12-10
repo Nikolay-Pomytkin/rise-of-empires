@@ -284,3 +284,78 @@ fn an_army_sent_where_it_can_walk_is_planned_at_once() {
     assert_eq!(fell_short(&mut runtime, &army), 0);
     assert!(behind(&mut runtime, ME) < WORK_AT_ONCE / 4);
 }
+
+#[test]
+fn scouts_told_to_explore_over_and_over_get_only_so_much_looking() {
+    // Looking for somewhere to explore is a search over the map too. Forty
+    // scouts told to stop and explore again on every tick each look afresh
+    // on every tick, unless looking comes out of what the player gets.
+    const SCOUTS: usize = 40;
+    const TICKS: u32 = 100;
+    let setup = SkirmishSetup {
+        map: MapKind::Islands,
+        extra_humans: 1,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 31, &setup);
+    let (x, z) = bases[0].start;
+    let scouts: Vec<EntityId> = (0..SCOUTS)
+        .map(|index| {
+            let (dx, dz) = ((index % 10) as f32, (index / 10) as f32);
+            let at = runtime
+                .map()
+                .nearest_land(x + 4.0 + dx, z + 4.0 + dz, 8)
+                .expect("land by the town center");
+            spawn_unit_at(&mut runtime, UnitType::Scout, ME, at)
+        })
+        .collect();
+    let began: Vec<(f32, f32)> = scouts
+        .iter()
+        .map(|&scout| place(&mut runtime, scout))
+        .collect();
+    // One look reaches every tile of the map at most, twice over when the
+    // first finds nowhere that is the scout's own.
+    let side = 2 * runtime.map().half() as u32 + 1;
+    let one_look = 2 * side * side + WORK_TO_PLAN;
+
+    let mut all = 0;
+    for _ in 0..TICKS {
+        let before = behind(&mut runtime, ME);
+        let tick = runtime.current_tick() + 1;
+        runtime.enqueue_commands(vec![
+            StampedCommand::new(
+                tick,
+                ME,
+                0,
+                GameCommand::Stop {
+                    entities: scouts.clone(),
+                },
+            ),
+            StampedCommand::new(
+                tick,
+                ME,
+                1,
+                GameCommand::Explore {
+                    scouts: scouts.clone(),
+                },
+            ),
+        ]);
+        runtime.step();
+        let after = behind(&mut runtime, ME);
+        assert!(after <= WORK_AT_ONCE + one_look, "{after} cells behind");
+        all += after.saturating_sub(before.saturating_sub(WORK_PER_TICK));
+    }
+    assert!(all > 0, "looking is counted");
+    assert!(
+        all <= WORK_AT_ONCE + TICKS * WORK_PER_TICK + one_look,
+        "{all} cells searched in {TICKS} ticks"
+    );
+
+    // Left alone, every scout is planned for in turn and sets off.
+    for _ in 0..400 {
+        runtime.step();
+    }
+    for (&scout, &from) in scouts.iter().zip(&began) {
+        assert_ne!(place(&mut runtime, scout), from, "{scout:?} never set off");
+    }
+}
