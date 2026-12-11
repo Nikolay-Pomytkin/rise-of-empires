@@ -1,8 +1,8 @@
 //! Walls: laid along a player's border with gates in them, built a piece
 //! after another, and shut to everyone but their owner.
 
-use super::combat::{order, RIVAL};
-use super::economy::{rich_runtime, step, ME};
+use super::combat::{entity, hp, order, until, RIVAL};
+use super::economy::{me, rich_runtime, spawn_citizen, step, ME};
 use crate::systems::{cell_centre, cell_free, cell_of, Cell, Obstacles, Walker};
 use crate::*;
 use shared::*;
@@ -487,4 +487,269 @@ fn a_city_walled_all_round_lets_no_rival_in_through_woods_or_mountains() {
             picture(&runtime, crossing, &way)
         );
     }
+}
+
+/// A finished gate of player 1's at `at`, laid directly.
+fn finished_gate(runtime: &mut SimRuntime, at: (f32, f32)) -> EntityId {
+    let def = runtime.building_def(BuildingType::Gate).unwrap().clone();
+    super::spawn_finished(runtime, &def, ME, at)
+}
+
+/// The fittings a snapshot shows on `id`.
+fn fittings(runtime: &SimRuntime, id: EntityId) -> Vec<GateUpgrade> {
+    entity(runtime, id).expect("standing").gate_upgrades.clone()
+}
+
+/// Fit `upgrade` to `gate` for `player`.
+fn fit(runtime: &mut SimRuntime, player: PlayerId, gate: EntityId, upgrade: GateUpgrade) {
+    order(runtime, player, GameCommand::UpgradeGate { gate, upgrade });
+}
+
+#[test]
+fn a_gate_fitted_with_arrow_slits_shoots_at_enemies_in_reach() {
+    let (mut runtime, _citizens) = walled_town();
+    let (sx, sz) = runtime.map().starts()[0];
+    let at = (sx + 6.0, sz + 6.0);
+    let gate = finished_gate(&mut runtime, at);
+    step(&mut runtime, 1);
+    let fitting = runtime
+        .building_def(BuildingType::Gate)
+        .unwrap()
+        .gate_upgrade(GateUpgrade::Arrows)
+        .unwrap()
+        .clone();
+    assert!(fittings(&runtime, gate).is_empty());
+
+    // An enemy citizen in reach: an unfitted gate does not shoot at it
+    // (three seconds on player 1's land may cost it a point or three to
+    // attrition, but no arrow).
+    let near = spawn_citizen(&mut runtime, RIVAL, (at.0 - 4.0, at.1));
+    step(&mut runtime, 60);
+    assert!(entity(&runtime, gate).unwrap().combat.is_none());
+    assert!((22..=25).contains(&hp(&runtime, near).unwrap()));
+
+    // Fitted, for its price: it shoots at once, an arrow of attack 6.
+    let (wood, stone) = (me(&runtime).resources.wood, me(&runtime).resources.stone);
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 1);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+    assert_eq!(me(&runtime).resources.wood, wood - fitting.cost.wood);
+    assert_eq!(me(&runtime).resources.stone, stone - fitting.cost.stone);
+    until(&mut runtime, 5, |r| {
+        entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(near)
+    });
+    let combat = entity(&runtime, gate).unwrap().combat.unwrap();
+    assert!(combat.in_range);
+    assert_eq!(combat.strikes, fitting.attack.arrows);
+    // Its hit points less one arrow's blow (and perhaps a point or three
+    // of attrition while it stood there unfired-upon).
+    let left = hp(&runtime, near).unwrap();
+    assert!((16..=19).contains(&left), "{left}");
+
+    // It shoots until the citizen falls, then has nothing in reach: one
+    // beyond its range is left alone.
+    until(&mut runtime, 20 * 30, |r| entity(r, near).is_none());
+    let far_at = (at.0 - fitting.attack.range - 4.0, at.1);
+    assert!(
+        runtime.map().is_land(far_at.0, far_at.1),
+        "water at {far_at:?}"
+    );
+    let far = spawn_citizen(&mut runtime, RIVAL, far_at);
+    step(&mut runtime, 60);
+    assert!(entity(&runtime, gate).unwrap().combat.is_none());
+    // A volley would have taken 6 more than attrition's three seconds.
+    assert!((22..=25).contains(&hp(&runtime, far).unwrap()));
+}
+
+#[test]
+fn only_a_finished_gate_of_yours_can_be_fitted_once() {
+    let (mut runtime, _citizens) = walled_town();
+    let (sx, sz) = runtime.map().starts()[0];
+    let gate = finished_gate(&mut runtime, (sx + 6.0, sz + 6.0));
+    let wall_def = runtime.building_def(BuildingType::Wall).unwrap().clone();
+    let wall = super::spawn_finished(&mut runtime, &wall_def, ME, (sx + 9.0, sz + 6.0));
+    let site_def = runtime.building_def(BuildingType::Gate).unwrap().clone();
+    let site = super::spawn_site(&mut runtime, &site_def, ME, (sx + 12.0, sz + 6.0));
+    step(&mut runtime, 1);
+
+    // Not a rival's order, not on a wall piece, and not while it is still
+    // going up: nothing fitted, nothing paid.
+    fit(&mut runtime, RIVAL, gate, GateUpgrade::Arrows);
+    fit(&mut runtime, ME, wall, GateUpgrade::Arrows);
+    fit(&mut runtime, ME, site, GateUpgrade::Arrows);
+    step(&mut runtime, 2);
+    assert!(fittings(&runtime, gate).is_empty());
+    assert!(fittings(&runtime, wall).is_empty());
+    assert!(fittings(&runtime, site).is_empty());
+
+    // Not without the price.
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .resources = ResourceBundle::ZERO;
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 1);
+    assert!(fittings(&runtime, gate).is_empty());
+
+    // Fitted once, a second order changes nothing and pays nothing again.
+    let fitting = runtime
+        .building_def(BuildingType::Gate)
+        .unwrap()
+        .gate_upgrade(GateUpgrade::Arrows)
+        .unwrap()
+        .clone();
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .resources = ResourceBundle::new(0, 100, 100);
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 1);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+    let paid = me(&runtime).resources;
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 1);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+    assert_eq!(me(&runtime).resources, paid);
+    assert_eq!(paid.wood, 100 - fitting.cost.wood);
+    assert_eq!(paid.stone, 100 - fitting.cost.stone);
+}
+
+#[test]
+fn a_fitted_gate_is_saved_and_carried_on() {
+    // A match started the way saves need one (see tests/save.rs), a gate
+    // fitted in it, saved and restored: the fitting is still there and
+    // the restored match runs on tick for tick with the saved one.
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ai_opponents: 0,
+        difficulty: AiDifficulty::Easy,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, _bases) = SimRuntime::start_match(20, 7, &setup);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::new(5000, 5000, 5000);
+    let (sx, sz) = runtime.map().starts()[0];
+    let gate = finished_gate(&mut runtime, (sx + 6.0, sz + 6.0));
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 2);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+
+    let saved = runtime.save().expect("a started match");
+    let mut restored = SimRuntime::restore(&saved).expect("carried on");
+    assert_eq!(fittings(&restored, gate), vec![GateUpgrade::Arrows]);
+    step(&mut runtime, 3);
+    step(&mut restored, 3);
+    assert_eq!(
+        restored.get_snapshot().unwrap().compute_hash(),
+        runtime.get_snapshot().unwrap().compute_hash()
+    );
+}
+
+#[test]
+fn a_gate_from_a_save_made_before_gates_could_be_fitted_can_be_fitted() {
+    // The save as the release before gate fittings wrote it: the gate in
+    // it has neither `Tower` nor `GateUpgrades`. Restored, the fitting
+    // the card offers must work (the components are given back on
+    // restore), and the fitted gate shoots.
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ai_opponents: 0,
+        difficulty: AiDifficulty::Easy,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, _bases) = SimRuntime::start_match(20, 7, &setup);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::new(5000, 5000, 5000);
+    let (sx, sz) = runtime.map().starts()[0];
+    let at = (sx + 6.0, sz + 6.0);
+    let gate = finished_gate(&mut runtime, at);
+    let enemy = spawn_citizen(&mut runtime, RIVAL, (at.0 - 4.0, at.1));
+    step(&mut runtime, 2);
+    assert!(fittings(&runtime, gate).is_empty());
+
+    let mut saved = runtime.save().expect("a started match");
+    for entity in saved.entities.iter_mut().filter(|e| e.id == gate.0) {
+        entity.tower = None;
+        entity.gate_upgrades = None;
+    }
+    let mut restored = SimRuntime::restore(&saved).expect("carried on");
+    assert!(fittings(&restored, gate).is_empty());
+    assert!(entity(&restored, gate).unwrap().combat.is_none());
+
+    let (wood, stone) = (me(&restored).resources.wood, me(&restored).resources.stone);
+    fit(&mut restored, ME, gate, GateUpgrade::Arrows);
+    step(&mut restored, 1);
+    assert_eq!(fittings(&restored, gate), vec![GateUpgrade::Arrows]);
+    assert_eq!(me(&restored).resources.wood, wood - 10);
+    assert_eq!(me(&restored).resources.stone, stone - 30);
+    until(&mut restored, 5, |r| {
+        entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(enemy)
+    });
+}
+
+#[test]
+fn an_assimilating_gate_cannot_be_fitted() {
+    let (mut runtime, _citizens) = walled_town();
+    let (sx, sz) = runtime.map().starts()[0];
+    let gate = finished_gate(&mut runtime, (sx + 6.0, sz + 6.0));
+    // As a gate looks the moment its city has been taken from under it.
+    let bevy = runtime
+        .sim_world_mut()
+        .get_bevy_entity(gate)
+        .expect("the gate");
+    runtime
+        .world_mut()
+        .entity_mut(bevy)
+        .insert(crate::components::Assimilating {
+            ticks_left: 20 * 60,
+            from: RIVAL,
+        });
+    step(&mut runtime, 1);
+    let before = me(&runtime).resources;
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 2);
+    assert!(fittings(&runtime, gate).is_empty());
+    assert_eq!(me(&runtime).resources, before);
+}
+
+#[test]
+fn a_fitted_gate_keeps_its_fitting_when_its_city_is_taken() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::ReachAge {
+            age: AgeId::new("classical_age"),
+        },
+    );
+    step(&mut runtime, 2);
+    let (sx, sz) = layout.start;
+    let at = (sx + 6.0, sz + 6.0);
+    let gate = finished_gate(&mut runtime, at);
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 2);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+
+    // The capital falls: the gate changes hands with its city, fitting and
+    // all, and once settled shoots at its old owner's people.
+    super::combat::take_the_capital(&mut runtime, std::slice::from_ref(&layout));
+    step(&mut runtime, 1);
+    let taken = entity(&runtime, gate).expect("still standing");
+    assert_eq!(taken.owner, Some(RIVAL));
+    assert_eq!(taken.gate_upgrades, vec![GateUpgrade::Arrows]);
+    until(&mut runtime, 20 * 70, |r| {
+        entity(r, gate).is_some_and(|e| e.assimilating.is_none())
+    });
+    let enemy = spawn_citizen(&mut runtime, ME, (at.0 - 4.0, at.1));
+    until(&mut runtime, 20 * 10, |r| {
+        entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(enemy)
+    });
 }

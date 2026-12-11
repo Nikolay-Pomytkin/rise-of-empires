@@ -696,7 +696,8 @@ fn combat(data: &Data) -> Page {
 
     body.push_str("<h2 id=\"walls\">Walls</h2>\n");
     let wall = data.building(BuildingType::Wall);
-    body.push_str(&list(&[
+    let gate = data.building(BuildingType::Gate);
+    let mut lines = vec![
         format!(
             "From the {age}, walls go along your own border. Choose {name} in the build menu, click your border where it starts and again where it ends: it follows the border between, a piece a tile, {cost} a piece, at most {most} pieces at a time. Only borders on land: a coast needs no wall.",
             age = wall
@@ -721,7 +722,21 @@ fn combat(data: &Data) -> Page {
             "A piece has {} hit points and {} armour, a gate the same. Soldiers who find no one to fight attack the wall in their way; siege engines and infantry bring it down fastest. A wall changes hands with its city.",
             wall.hp, wall.armor
         ),
-    ]));
+    ];
+    for fitting in &gate.gate_upgrades {
+        let attack = fitting.attack;
+        lines.push(format!(
+            "Select a finished gate to fit {} to it, for {} once: every {} it looses {} arrow{} of attack {}, {} tiles from its walls. The fitting stays with the gate if its city is taken.",
+            fitting.kind.label(),
+            cost(&fitting.cost),
+            seconds(attack.cooldown_ticks),
+            attack.arrows,
+            if attack.arrows == 1 { "" } else { "s" },
+            attack.attack,
+            tiles(attack.range)
+        ));
+    }
+    body.push_str(&list(&lines));
 
     body.push_str("<h2 id=\"temples\">Temples</h2>\n");
     let temple = data.building(BuildingType::Temple);

@@ -22,8 +22,8 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingCategory, BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand,
-    PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, Stance, TechId, UnitType,
-    WorldSnapshot,
+    GateUpgrade, PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, Stance, TechId,
+    UnitType, WorldSnapshot,
 };
 
 use super::cost;
@@ -156,6 +156,12 @@ enum Card {
         building: EntityId,
         inside: u32,
         capacity: u32,
+        notes: Vec<String>,
+    },
+    /// A gate: the special fittings it can still be given, a tile for
+    /// each, and what it does.
+    Gate {
+        building: EntityId,
         notes: Vec<String>,
     },
     /// Transports: who is aboard, a tile to put them ashore where the
@@ -1060,6 +1066,66 @@ pub fn ui_command_card(
                     });
                 });
             }
+            Card::Gate { building, notes } => {
+                heading(ui, "Gate", width);
+                // A tile for each fitting the gate's definition offers,
+                // from the gate's own snapshot entry: fitted ones shown
+                // done, the rest at their price.
+                let gate = snapshot.entities.iter().find(|e| e.id == *building);
+                let def = gate.and_then(|e| match e.entity_type {
+                    EntityType::Building(kind) => session.info.as_ref()?.building_def(kind),
+                    _ => None,
+                });
+                let mut tiles: Vec<Tile> = Vec::new();
+                let mut kinds: Vec<GateUpgrade> = Vec::new();
+                if let (Some(def), Some(gate)) = (def, gate) {
+                    for fitting in &def.gate_upgrades {
+                        kinds.push(fitting.kind);
+                        let fitted = gate.gate_upgrades.contains(&fitting.kind);
+                        let what = gate_shooting(fitting, session.tick_rate);
+                        let short = if fitted {
+                            ResourceBundle::ZERO
+                        } else {
+                            cost::shortfall(&fitting.cost, &player.resources)
+                        };
+                        tiles.push(Tile {
+                            title: fitting.kind.label().to_owned(),
+                            subtitle: if fitted {
+                                "Fitted".to_owned()
+                            } else {
+                                String::new()
+                            },
+                            tooltip: if fitted {
+                                format!("Already fitted with {}: {what}.", fitting.kind.label())
+                            } else {
+                                format!("Fit {}: {what}.", fitting.kind.label())
+                            },
+                            price: (!fitted).then_some(fitting.cost.clone()),
+                            short,
+                            enabled: !fitted && short == ResourceBundle::ZERO,
+                            done: fitted,
+                            ..Default::default()
+                        });
+                    }
+                }
+                ui.horizontal_top(|ui| {
+                    if let Some(index) = icon_grid(ui, tiles.iter(), ICON_MAX) {
+                        if tiles[index].enabled {
+                            order = Some(GameCommand::UpgradeGate {
+                                gate: *building,
+                                upgrade: kinds[index],
+                            });
+                        }
+                    }
+                    ui.add_space(SIDE_GAP);
+                    ui.vertical(|ui| {
+                        ui.set_width(width - ICON_MAX - SIDE_GAP);
+                        for line in notes {
+                            note_line(ui, line);
+                        }
+                    });
+                });
+            }
             Card::Army {
                 units,
                 armed,
@@ -1317,6 +1383,9 @@ fn choose_card(
     if let Some(garrison) = &def.garrison {
         return garrison_card(snapshot, one, def, garrison, session.tick_rate);
     }
+    if building == BuildingType::Gate && !def.gate_upgrades.is_empty() {
+        return gate_card(one, def, session.tick_rate);
+    }
     if !def.trains.is_empty() {
         let note = match (def.work, one.workplace.as_ref()) {
             // Units that work inside (scholars at a university).
@@ -1548,6 +1617,41 @@ fn garrison_card(
     }
 }
 
+/// What a fitted gate does, as the tile's tooltip and the card's notes
+/// both say it: "it shoots 1 arrow every 2.5 seconds at enemies within 6
+/// tiles of its walls".
+fn gate_shooting(fitting: &shared::GateUpgradeDef, tick_rate: u32) -> String {
+    let attack = fitting.attack;
+    let arrows = if attack.arrows == 1 {
+        "1 arrow".to_owned()
+    } else {
+        format!("{} arrows", attack.arrows)
+    };
+    format!(
+        "it shoots {arrows} every {} at enemies within {:.0} tiles of its walls",
+        seconds_label(attack.cooldown_ticks, tick_rate),
+        attack.range
+    )
+}
+
+/// A gate's card: what it does, and what each fitting it has does.
+fn gate_card(one: &EntitySnapshot, def: &BuildingDef, tick_rate: u32) -> Card {
+    let mut notes = vec![def.description.clone()];
+    for fitting in &def.gate_upgrades {
+        if one.gate_upgrades.contains(&fitting.kind) {
+            notes.push(format!(
+                "Fitted with {}: {}.",
+                fitting.kind.label(),
+                gate_shooting(fitting, tick_rate)
+            ));
+        }
+    }
+    Card::Gate {
+        building: one.id,
+        notes,
+    }
+}
+
 /// What a finished wonder's card says about attacking it.
 const WONDER_UNTOUCHABLE: &str =
     "A wonder can't be attacked: it changes hands only with the city it stands in.";
@@ -1588,10 +1692,16 @@ fn with_unlocks(description: &str, unlocks: &[&BuildingDef]) -> String {
     }
 }
 
-/// "Research: 40 seconds"
+/// "Research: 40 seconds"; a half second is shown ("2.5 seconds"), and
+/// whole seconds stay whole.
 fn seconds_label(ticks: u32, tick_rate: u32) -> String {
-    let seconds = ticks as f32 / tick_rate.max(1) as f32;
-    format!("{seconds:.0} seconds")
+    let rate = tick_rate.max(1);
+    let tenths = (ticks * 10 + rate / 2) / rate;
+    if tenths.is_multiple_of(10) {
+        format!("{} seconds", tenths / 10)
+    } else {
+        format!("{}.{} seconds", tenths / 10, tenths % 10)
+    }
 }
 
 fn resource_word(resource: shared::ResourceType) -> &'static str {
@@ -3155,6 +3265,61 @@ mod tests {
         assert_eq!(loaded_ships(&snapshot, &ships), vec![ships[1]]);
         snapshot.entities.pop();
         assert_eq!(loaded_ships(&snapshot, &ships), vec![]);
+    }
+
+    #[test]
+    fn seconds_label_shows_a_half_second_and_whole_seconds_whole() {
+        assert_eq!(seconds_label(40, 20), "2 seconds");
+        assert_eq!(seconds_label(50, 20), "2.5 seconds");
+        assert_eq!(seconds_label(800, 20), "40 seconds");
+        assert_eq!(seconds_label(350, 20), "17.5 seconds");
+    }
+
+    #[test]
+    fn a_gates_card_names_the_fittings_it_has() {
+        let data = sim::GameData::embedded();
+        let def = data
+            .building_defs
+            .for_type(BuildingType::Gate)
+            .expect("the gate's definition");
+        let mut gate = shared::MapNode {
+            id: EntityId::new(7),
+            resource: ResourceType::Wood,
+            position: [0.0; 3],
+        }
+        .entity();
+        gate.entity_type = EntityType::Building(BuildingType::Gate);
+        match gate_card(&gate, def, 20) {
+            Card::Gate { building, notes } => {
+                assert_eq!(building, EntityId::new(7));
+                assert!(
+                    !notes.iter().any(|note| note.contains("Fitted with")),
+                    "{notes:?}"
+                );
+            }
+            _ => panic!("a gate's card"),
+        }
+        gate.gate_upgrades = vec![GateUpgrade::Arrows];
+        match gate_card(&gate, def, 20) {
+            Card::Gate { notes, .. } => {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|note| note.contains("Fitted with Arrow slits")),
+                    "{notes:?}"
+                );
+                assert!(
+                    notes.iter().any(|note| note.contains("within 6 tiles")),
+                    "{notes:?}"
+                );
+                // The half second is shown, not rounded away.
+                assert!(
+                    notes.iter().any(|note| note.contains("every 2.5 seconds")),
+                    "{notes:?}"
+                );
+            }
+            _ => panic!("a gate's card"),
+        }
     }
 
     #[test]

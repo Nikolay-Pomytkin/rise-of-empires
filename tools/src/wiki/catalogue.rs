@@ -640,9 +640,26 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
         BuildingType::Wall => vec![
             "Laid along your own border by two clicks, a piece a tile, with gates in it: see <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
         ],
-        BuildingType::Gate => vec![
-            "Laid with a wall, never by itself: where a road crosses it, and every so often where there is open land on both sides. Your units walk through; to anyone else it is as shut as the wall. See <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
-        ],
+        BuildingType::Gate => {
+            let gate = data.building(BuildingType::Gate);
+            let mut notes = vec![
+                "Laid with a wall, never by itself: where a road crosses it, and every so often where there is open land on both sides. Your units walk through; to anyone else it is as shut as the wall. See <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
+            ];
+            for fitting in &gate.gate_upgrades {
+                let attack = fitting.attack;
+                notes.push(format!(
+                    "Select a finished gate to fit {} to it, for {} once: every {} it looses {} arrow{} of attack {}, {} tiles from its walls.",
+                    fitting.kind.label(),
+                    cost(&fitting.cost),
+                    seconds(attack.cooldown_ticks),
+                    attack.arrows,
+                    if attack.arrows == 1 { "" } else { "s" },
+                    attack.attack,
+                    tiles(attack.range)
+                ));
+            }
+            notes
+        }
         BuildingType::Library => {
             vec!["Advances you to the next age. Research here counts for your whole empire.".to_owned()]
         }

@@ -12,8 +12,9 @@
 //!   rows across it (a land unit whose owner has a dockyard) but strikes only
 //!   standing on land, comes ashore to fight, and takes on nothing out on
 //!   the water that it can't hit from where it stands ashore. Then every finished building that shoots
-//!   (a castle, [`Tower`]) looses a volley at the nearest enemy unit in
-//!   reach, an arrow more for each soldier garrisoned inside it.
+//!   (a castle or a fitted gate, [`Tower`]) looses a volley at the nearest
+//!   enemy unit in reach, an arrow more for each soldier garrisoned inside
+//!   it.
 //! - [`capture_system`]: a finished town center brought to nothing changes
 //!   hands, with every building of its old owner on its land, and
 //!   assimilates for [`ASSIMILATION_SECONDS`]. Anything else at nothing is
@@ -302,6 +303,7 @@ type Towers<'w, 's> = Query<
         &'static SimPosition,
         &'static Building,
         &'static mut Tower,
+        Option<&'static GateUpgrades>,
     ),
     (Without<UnderConstruction>, Without<Assimilating>),
 >;
@@ -775,7 +777,8 @@ fn from_walls(at: (f32, f32), half: f32, mark: &Mark) -> f32 {
 /// is up: its arrows, plus one per soldier garrisoned in it, each a blow
 /// from the building's attack and its owner's attack research, less the
 /// target's armour. The building counts as the striker, so the target turns
-/// on it.
+/// on it. A gate shoots only once fitted (`gate_upgrades` in
+/// `buildings.roe`), with the first fitting it has.
 fn tower_volleys(
     game_data: &GameData,
     armed: &BTreeMap<EntityId, BuildingAttack>,
@@ -799,14 +802,20 @@ fn tower_volleys(
         *inside.entry(within.0).or_default() += 1;
     }
     for (id, entity) in order {
-        let Ok((_, _, owner, pos, building, mut tower)) = towers.get_mut(entity) else {
+        let Ok((_, _, owner, pos, building, mut tower, fitted)) = towers.get_mut(entity) else {
             continue;
         };
-        let Some(attack) = game_data
-            .building_defs
-            .for_type(building.building_type)
+        let def = game_data.building_defs.for_type(building.building_type);
+        let Some(attack) = def
             .and_then(|def| def.attack)
             .or_else(|| armed.get(&id).copied())
+            .or_else(|| {
+                let fitted = fitted?;
+                def?.gate_upgrades
+                    .iter()
+                    .find(|upgrade| fitted.has(upgrade.kind))
+                    .map(|upgrade| upgrade.attack)
+            })
         else {
             continue;
         };

@@ -103,6 +103,11 @@ pub struct BuildingDef {
     /// plays with them (see [`crate::requirements`]).
     #[serde(default)]
     pub requires: Vec<Requirement>,
+    /// Special fittings a gate can be given once finished
+    /// (`GameCommand::UpgradeGate`), each at its own price: only gates have
+    /// any.
+    #[serde(default)]
+    pub gate_upgrades: Vec<GateUpgradeDef>,
 }
 
 /// A building that shoots: volleys of arrows at the nearest enemy unit in
@@ -131,6 +136,40 @@ impl BuildingAttack {
             .saturating_add(self.per_soldier.saturating_mul(soldiers))
             .min(self.max_arrows)
     }
+}
+
+/// A special fitting a gate can be given once it stands
+/// (`GameCommand::UpgradeGate`): what it is, in `buildings.roe` and in a
+/// snapshot's [`crate::EntitySnapshot::gate_upgrades`]. Appended, so the
+/// hash keeps every earlier variant's number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GateUpgrade {
+    /// Arrow slits and a fighting top: the gate shoots arrows at enemy
+    /// units in reach of its walls, as a castle does less strongly.
+    Arrows,
+}
+
+impl GateUpgrade {
+    /// Every gate upgrade.
+    pub const ALL: [GateUpgrade; 1] = [GateUpgrade::Arrows];
+
+    /// What it is called on a gate's card.
+    pub fn label(self) -> &'static str {
+        match self {
+            GateUpgrade::Arrows => "Arrow slits",
+        }
+    }
+}
+
+/// One gate upgrade as `buildings.roe` prices and numbers it: what it
+/// costs to fit, once, and what it does once fitted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateUpgradeDef {
+    pub kind: GateUpgrade,
+    /// Paid once, when the fitting is ordered.
+    pub cost: ResourceBundle,
+    /// What the fitted gate does with it (arrow slits shoot).
+    pub attack: BuildingAttack,
 }
 
 /// Units a building can hold inside: they go in out of sight, and come out
@@ -230,6 +269,12 @@ impl BuildingDef {
     /// and not citizens.
     pub fn work_inside(&self) -> Option<WorkDef> {
         self.work.filter(|work| work.workers != UnitType::Citizen)
+    }
+
+    /// The fitting `kind`, as its definition prices it, if a building can
+    /// be given it (only gates can).
+    pub fn gate_upgrade(&self, kind: GateUpgrade) -> Option<&GateUpgradeDef> {
+        self.gate_upgrades.iter().find(|def| def.kind == kind)
     }
 
     /// Whether some unit it trains comes out onto the map, so a rally point

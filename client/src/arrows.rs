@@ -244,12 +244,20 @@ pub fn loose_arrows(
                 None,
             ),
             EntityType::Building(kind) => match info.building_def(kind) {
-                // A town center shoots while a temple arms it.
-                Some(def) if def.attack.is_some() || kind == BuildingType::TownCenter => (
-                    Missile::of_building(info.era_of(shooter.owner)),
-                    WALL_HEIGHT,
-                    Some(def.footprint as f32 / 2.0),
-                ),
+                // A town center shoots while a temple arms it; a gate once
+                // fitted with arrow slits (its snapshot `combat` then says
+                // so, and an unfitted gate never has any).
+                Some(def)
+                    if def.attack.is_some()
+                        || kind == BuildingType::TownCenter
+                        || kind == BuildingType::Gate =>
+                {
+                    (
+                        Missile::of_building(info.era_of(shooter.owner)),
+                        WALL_HEIGHT,
+                        Some(def.footprint as f32 / 2.0),
+                    )
+                }
                 _ => continue,
             },
             _ => continue,

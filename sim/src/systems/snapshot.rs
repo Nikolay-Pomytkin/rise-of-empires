@@ -45,8 +45,9 @@ type HiddenState<'a> = (
 );
 
 /// Fighting state that the snapshot carries only in part, the countdowns
-/// of wonders that send out soldiers, castles' aim and cooldown, and
-/// soldiers on their way into a garrison.
+/// of wonders that send out soldiers, castles' aim and cooldown, the
+/// special fittings a gate has been given, and soldiers on their way into
+/// a garrison.
 type FightState<'a> = (
     &'a SimEntity,
     Option<&'a Combatant>,
@@ -59,6 +60,7 @@ type FightState<'a> = (
         Option<&'a Facing>,
         Option<&'a Boarding>,
         Option<&'a Unloading>,
+        Option<&'a GateUpgrades>,
     ),
 );
 
@@ -246,7 +248,7 @@ fn hidden_state_digest(
     let mut fighting: Vec<_> = fights
         .iter()
         .filter(
-            |(_, c, hit, a, levy, (tower, garrisoning, facing, boarding, unloading))| {
+            |(_, c, hit, a, levy, (tower, garrisoning, facing, boarding, unloading, fitted))| {
                 c.is_some()
                     || hit.is_some()
                     || a.is_some()
@@ -256,6 +258,7 @@ fn hidden_state_digest(
                     || facing.is_some()
                     || boarding.is_some()
                     || unloading.is_some()
+                    || fitted.is_some()
             },
         )
         .collect();
@@ -267,7 +270,7 @@ fn hidden_state_digest(
         last_hit,
         assimilating,
         levy,
-        (tower, garrisoning, facing, boarding, unloading),
+        (tower, garrisoning, facing, boarding, unloading, fitted),
     ) in fighting
     {
         h.u64(sim_entity.id.0);
@@ -337,6 +340,15 @@ fn hidden_state_digest(
             h.u8(0xB1);
             h.f32(unloading.land.0);
             h.f32(unloading.land.1);
+        }
+        // Which special fittings a gate has been given (tagged too, so a
+        // row with none hashes as it did before gates could be fitted).
+        if let Some(fitted) = fitted {
+            h.u8(0xB2);
+            h.len(fitted.0.len());
+            for kind in &fitted.0 {
+                h.u8(*kind as u8);
+            }
         }
     }
 
@@ -444,6 +456,7 @@ pub fn generate_snapshot(
                 Option<&Facing>,
                 Option<&Vocation>,
                 Option<&Merchant>,
+                Option<&GateUpgrades>,
             ),
         ),
         Without<ResourceNode>,
@@ -496,7 +509,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant),
+        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant, fitted),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -605,6 +618,7 @@ pub fn generate_snapshot(
                     deployed: m.deployed,
                 })
             }),
+            gate_upgrades: fitted.map_or_else(Vec::new, |fitted| fitted.0.clone()),
         };
 
         snapshot.entities.push(entity_snapshot);

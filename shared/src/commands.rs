@@ -4,7 +4,7 @@
 //! Each command is stamped with a tick number and player ID for
 //! deterministic replay and lockstep networking.
 
-use crate::{AgeId, EntityId, PlayerId, ResourceBundle, ResourceType, TechId};
+use crate::{AgeId, EntityId, GateUpgrade, PlayerId, ResourceBundle, ResourceType, TechId};
 use serde::{Deserialize, Serialize};
 
 /// Types of units that can be produced
@@ -399,6 +399,16 @@ pub enum GameCommand {
     /// which goes to the rival whose town center is nearest. They go on
     /// watching. Computer opponents never resign.
     Resign,
+
+    /// Give one of the player's finished, settled gates a special fitting
+    /// (`upgrade`, priced in `buildings.roe`): paid for when ordered, and
+    /// fitted at once. Arrow slits make the gate shoot at enemies in reach
+    /// of its walls. A gate that has the fitting already, another player's
+    /// gate, and anything that isn't a gate ignore it.
+    UpgradeGate {
+        gate: EntityId,
+        upgrade: GateUpgrade,
+    },
 }
 
 /// How far a soldier goes after an enemy it takes on by itself: one that
