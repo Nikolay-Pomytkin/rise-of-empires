@@ -7,10 +7,11 @@ mod imp {
     use bevy::ecs::system::NonSendMut;
     use bevy::prelude::*;
     use bevy::render::view::screenshot::{save_to_disk, Capturing, Screenshot};
-    use shared::walls::{snap_to_border, wall_plan, TileGround};
+    use shared::walls::{snap_to_border, wall_plan, wall_plan_smoothed, TileGround, WallGround};
     use shared::{
-        AgeId, BuildingType, EntityId, EntitySnapshot, EntityType, GateUpgrade, MapKind, PlayerId,
-        PlayerSnapshot, ResourceBundle, WorldSnapshot,
+        AgeId, BuildingType, EntityId, EntitySnapshot, EntityType, GateUpgrade, MapKind, Occupant,
+        OccupantKind, PlayerId, PlayerSnapshot, ResourceBundle, UnitType, WorldSnapshot,
+        BORDER_RADIUS, SITE_SIZE,
     };
 
     /// Fixed seed and open map so capture scenes land on a predictable map.
@@ -63,7 +64,8 @@ mod imp {
                     (
                         dev_capture_tick
                             .after(crate::presentation::sync_presentation)
-                            .after(crate::render::walls::sync_wall_spans),
+                            .after(crate::render::walls::sync_wall_spans)
+                            .after(crate::render::curved_walls::sync_curved_walls),
                         quit_after_screenshot,
                     )
                         .run_if(in_state(GameState::InGame))
@@ -88,9 +90,107 @@ mod imp {
             .unwrap_or("capture");
         let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("png");
         let parent = output.parent().unwrap_or(std::path::Path::new("."));
-        let close = parent.join(format!("{stem}_close.{ext}"));
+        if is_real_empire_scene(scene) {
+            let base = scene_stem(scene);
+            let suffix = scene.strip_prefix(base).unwrap_or("");
+            let stem_base = stem.strip_suffix(suffix).unwrap_or(stem);
+            if base == "empire_wall_stairs_curved_industrial" {
+                return vec![
+                    (1.85, output.to_path_buf()),
+                    (
+                        1.0,
+                        parent.join(format!("{stem_base}_end_on{suffix}.{ext}")),
+                    ),
+                ];
+            }
+            if base == "ring_curved_industrial" {
+                return vec![
+                    (1.85, output.to_path_buf()),
+                    (1.0, parent.join(format!("{stem_base}_left{suffix}.{ext}"))),
+                    (1.0, parent.join(format!("{stem_base}_right{suffix}.{ext}"))),
+                    (1.0, parent.join(format!("{stem_base}_top{suffix}.{ext}"))),
+                ];
+            }
+            if scene.ends_with("_3t") {
+                return vec![
+                    (1.85, output.to_path_buf()),
+                    (
+                        1.0,
+                        parent.join(format!("{stem_base}_face_on{suffix}.{ext}")),
+                    ),
+                ];
+            }
+            if scene.ends_with("_2t") || scene.ends_with("_4t") {
+                return vec![(
+                    1.0,
+                    parent.join(format!("{stem_base}_face_on{suffix}.{ext}")),
+                )];
+            }
+            return vec![
+                (1.85, output.to_path_buf()),
+                (1.0, parent.join(format!("{stem}_face_on.{ext}"))),
+                (1.0, parent.join(format!("{stem}_end_on.{ext}"))),
+                (1.0, parent.join(format!("{stem}_straight_gate.{ext}"))),
+            ];
+        }
+        if scene == "curved_four_towers_industrial" {
+            return vec![(0.55, output.to_path_buf())];
+        }
+        let close = if let Some(base) = stem.strip_suffix("_2t") {
+            parent.join(format!("{base}_close_2t.{ext}"))
+        } else if let Some(base) = stem.strip_suffix("_3t") {
+            parent.join(format!("{base}_close_3t.{ext}"))
+        } else if let Some(base) = stem.strip_suffix("_4t") {
+            parent.join(format!("{base}_close_4t.{ext}"))
+        } else {
+            parent.join(format!("{stem}_close.{ext}"))
+        };
+        if scene.ends_with("_2t") || scene.ends_with("_3t") || scene.ends_with("_4t") {
+            return vec![(capture_zoom_pair(scene).1, close)];
+        }
         let (wide, tight) = capture_zoom_pair(scene);
         vec![(wide, output.to_path_buf()), (tight, close)]
+    }
+
+    /// Strip optional variant suffix (`_a`, `_b`, `_c`, `_2t`, `_3t`, `_4t`) so
+    /// scene builders and flags dispatch on the base scene name.
+    fn scene_stem(name: &str) -> &str {
+        name.strip_suffix("_2t")
+            .or_else(|| name.strip_suffix("_3t"))
+            .or_else(|| name.strip_suffix("_4t"))
+            .or_else(|| name.strip_suffix("_a"))
+            .or_else(|| name.strip_suffix("_b"))
+            .or_else(|| name.strip_suffix("_c"))
+            .unwrap_or(name)
+    }
+
+    pub(crate) fn is_real_empire_scene(name: &str) -> bool {
+        let stem = scene_stem(name);
+        stem.starts_with("empire_wall_") || stem == "ring_curved_industrial"
+    }
+
+    pub(crate) fn empire_scene_smoothed(name: &str) -> bool {
+        let stem = scene_stem(name);
+        stem == "empire_wall_industrial"
+            || stem == "empire_wall_curved_industrial"
+            || stem == "ring_curved_industrial"
+    }
+
+    pub(crate) fn scene_uses_curved_walls(name: &str) -> bool {
+        let stem = scene_stem(name);
+        stem.contains("_curved_") || stem.starts_with("curved_")
+    }
+
+    pub(crate) fn scene_curved_wall_towers(
+        name: &str,
+    ) -> crate::render::curved_walls::CurvedWallTowers {
+        if name.ends_with("_4t") || name == "curved_four_towers_industrial" {
+            crate::render::curved_walls::CurvedWallTowers::Four
+        } else if name.ends_with("_3t") {
+            crate::render::curved_walls::CurvedWallTowers::Mix
+        } else {
+            crate::render::curved_walls::CurvedWallTowers::Two
+        }
     }
 
     /// Game default zoom, then a closer framing of the same scene.
@@ -107,8 +207,12 @@ mod imp {
             (1.0, 0.45)
         } else if scene.starts_with("gates_stepped_late") {
             (1.0, 0.5)
-        } else if scene.contains("border_diag") {
+        } else if scene.contains("border_diag") || scene.starts_with("diag_") {
             (1.05, 0.62)
+        } else if scene.starts_with("ring_") {
+            (1.0, 0.62)
+        } else if scene.starts_with("curved_") {
+            (1.0, 0.55)
         } else {
             (1.0, 0.6)
         }
@@ -165,7 +269,14 @@ mod imp {
         ));
         setup.ai_opponents = 4;
         setup.tutorial = false;
-        setup.map = MapKind::Open;
+        let islands_empire = capture
+            .as_ref()
+            .is_some_and(|cfg| cfg.scene.starts_with("empire_wall_"));
+        setup.map = if islands_empire {
+            MapKind::default()
+        } else {
+            MapKind::Open
+        };
         setup.seed = DEV_CAPTURE_SEED;
         settings.scenery = false;
         next.set(GameState::InGame);
@@ -175,6 +286,9 @@ mod imp {
         capture: Option<Res<DevCapture>>,
         mut fog: Option<ResMut<FogOfWar>>,
         mut screen_diag: ResMut<crate::render::walls::ScreenDiagonalWallSpans>,
+        mut diagonal_style: ResMut<crate::render::walls::DiagonalWallStyle>,
+        mut curved_walls: ResMut<crate::render::curved_walls::CurvedWalls>,
+        mut curved_towers: ResMut<crate::render::curved_walls::CurvedWallTowers>,
         tips: ResMut<crate::ui::Tips>,
     ) {
         let Some(cfg) = capture else {
@@ -184,7 +298,22 @@ mod imp {
         if let Some(fog) = fog.as_mut() {
             fog.reveal_all = true;
         }
-        screen_diag.0 = cfg.scene.starts_with("border_diag") && !cfg.scene.contains("legacy");
+        let stem = scene_stem(&cfg.scene);
+        let curved = scene_uses_curved_walls(&cfg.scene);
+        curved_walls.0 = curved;
+        *curved_towers = scene_curved_wall_towers(&cfg.scene);
+        screen_diag.0 = !curved
+            && ((stem.starts_with("border_diag") && !stem.contains("legacy"))
+                || stem.starts_with("diag_")
+                || stem == "ring_industrial"
+                || stem == "empire_wall_industrial");
+        diagonal_style.0 = if cfg.scene.ends_with("_b") {
+            crate::render::walls::DiagonalWallVariant::Piers
+        } else if cfg.scene.ends_with("_c") {
+            crate::render::walls::DiagonalWallVariant::Posts
+        } else {
+            crate::render::walls::DiagonalWallVariant::Continuous
+        };
     }
 
     pub(crate) fn snapshot_for_scene(name: &str) -> WorldSnapshot {
@@ -220,6 +349,22 @@ mod imp {
             build_gatehouse_ends(&mut next_id, false)
         } else if name.starts_with("border_diag") {
             build_diagonal_border(&mut next_id, PlayerId::PLAYER_1)
+        } else if scene_stem(name) == "diag_ew_industrial" {
+            build_diag_ew_industrial(&mut next_id)
+        } else if scene_stem(name) == "diag_ns_industrial" {
+            build_diag_ns_industrial(&mut next_id)
+        } else if scene_stem(name) == "diag_bend_industrial" {
+            build_diag_bend_industrial(&mut next_id)
+        } else if scene_stem(name) == "diag_turn_industrial" {
+            build_diag_turn_industrial(&mut next_id)
+        } else if scene_stem(name) == "ring_industrial" {
+            build_ring_industrial(&mut next_id)
+        } else if name == "ring_stairs_industrial" {
+            build_ring_stairs_industrial(&mut next_id)
+        } else if scene_stem(name) == "curved_joints_industrial" {
+            build_curved_joints_industrial(&mut next_id)
+        } else if name == "curved_four_towers_industrial" {
+            build_curved_four_towers_industrial(&mut next_id)
         } else if name == "gate_panel_classical" {
             build_gate_panel(0)
         } else if name == "gate_panel_classical_fitted" {
@@ -554,6 +699,335 @@ mod imp {
         wall_centroid(entities)
     }
 
+    fn soldier_piece(eid: EntityId, owner: PlayerId, x: i32, z: i32) -> EntitySnapshot {
+        let mut e = wall_piece(eid, owner, x, z);
+        e.entity_type = EntityType::Unit(UnitType::Infantry);
+        e
+    }
+
+    fn build_diag_ew_industrial(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let mut pos = (0, 0);
+        out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        for _ in 0..3 {
+            pos.0 += 1;
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        let mut diag = Vec::new();
+        for _ in 0..7 {
+            pos = (pos.0 + 1, pos.1 - 1);
+            diag.push(pos);
+        }
+        let gate_tile = diag[3];
+        for &tile in &diag {
+            if tile == gate_tile {
+                let mut gate = wall_piece(next_id(), owner, tile.0, tile.1);
+                gate.entity_type = EntityType::Building(BuildingType::Gate);
+                out.push(gate);
+            } else {
+                out.push(wall_piece(next_id(), owner, tile.0, tile.1));
+            }
+        }
+        for _ in 0..3 {
+            pos.1 -= 1;
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        let (gx, gz) = gate_tile;
+        out.push(soldier_piece(next_id(), owner, gx + 1, gz + 1));
+        out.push(soldier_piece(next_id(), owner, gx - 1, gz - 1));
+        out
+    }
+
+    fn build_diag_ns_industrial(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let mut pos = (0, 0);
+        out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        for _ in 0..3 {
+            pos.0 += 1;
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        let mut diag = Vec::new();
+        for _ in 0..7 {
+            pos = (pos.0 + 1, pos.1 + 1);
+            diag.push(pos);
+        }
+        let gate_tile = diag[3];
+        for &tile in &diag {
+            if tile == gate_tile {
+                let mut gate = wall_piece(next_id(), owner, tile.0, tile.1);
+                gate.entity_type = EntityType::Building(BuildingType::Gate);
+                out.push(gate);
+            } else {
+                out.push(wall_piece(next_id(), owner, tile.0, tile.1));
+            }
+        }
+        for _ in 0..3 {
+            pos.1 += 1;
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        let (gx, gz) = gate_tile;
+        out.push(soldier_piece(next_id(), owner, gx + 1, gz - 1));
+        out.push(soldier_piece(next_id(), owner, gx - 1, gz + 1));
+        out
+    }
+
+    fn build_diag_bend_industrial(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let mut pos = (0, 0);
+        for _ in 0..5 {
+            pos = (pos.0, pos.1 + 1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+            pos = (pos.0 + 1, pos.1 + 1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        pos = (5, 4);
+        for _ in 0..5 {
+            pos = (pos.0 + 1, pos.1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+            pos = (pos.0 + 1, pos.1 - 1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        out
+    }
+
+    fn build_diag_turn_industrial(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let mut pos = (0, 0);
+        out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        for _ in 0..4 {
+            pos = (pos.0 + 1, pos.1 - 1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        for _ in 0..4 {
+            pos = (pos.0 + 1, pos.1 + 1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        for _ in 0..4 {
+            pos = (pos.0 + 1, pos.1 - 1);
+            out.push(wall_piece(next_id(), owner, pos.0, pos.1));
+        }
+        out
+    }
+
+    /// Whole octagonal enclosure centred on clear grass `(0, 0)`: four 5-tile
+    /// straight sides, four 3-tile diagonal sides, one straight gatehouse on
+    /// `z = +6`, one face-on diagonal gatehouse at `(+4, +4)`, and one
+    /// stepped straight gatehouse at `(+4, -4)` on the end-on side.
+    fn build_ring_industrial(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let (cx, cz) = (0, 0);
+        let gates = [(cx, cz + 6), (cx + 4, cz + 4), (cx + 4, cz - 4)];
+        let mut tiles = std::collections::BTreeSet::new();
+        for x in (cx - 2)..=(cx + 2) {
+            tiles.insert((x, cz - 6));
+            tiles.insert((x, cz + 6));
+        }
+        for z in (cz - 2)..=(cz + 2) {
+            tiles.insert((cx - 6, z));
+            tiles.insert((cx + 6, z));
+        }
+        for &(dx, dz) in &[
+            // NE, end-on, right of the picture (+ stepped wings for straight gate at +4, -4)
+            (3, -5),
+            (4, -5),
+            (4, -4),
+            (4, -3),
+            (5, -3),
+            // SE, face-on
+            (5, 3),
+            (4, 4),
+            (3, 5),
+            // SW, end-on, left of the picture
+            (-3, 5),
+            (-4, 4),
+            (-5, 3),
+            // NW, face-on
+            (-5, -3),
+            (-4, -4),
+            (-3, -5),
+        ] {
+            tiles.insert((cx + dx, cz + dz));
+        }
+        tiles
+            .into_iter()
+            .map(|(x, z)| {
+                let mut e = wall_piece(next_id(), owner, x, z);
+                if gates.contains(&(x, z)) {
+                    e.entity_type = EntityType::Building(BuildingType::Gate);
+                }
+                e
+            })
+            .collect()
+    }
+
+    /// Same outline as `build_ring_industrial`, with every diagonal step filled
+    /// by its outer tile and both diagonal-side gates using stepped straight
+    /// gatehouses, for rendering with `ScreenDiagonalWallSpans` off.
+    fn build_ring_stairs_industrial(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let (cx, cz) = (0, 0);
+        let gates = [(cx, cz + 6), (cx + 4, cz + 4), (cx + 4, cz - 4)];
+        let mut tiles = std::collections::BTreeSet::new();
+        for x in (cx - 2)..=(cx + 2) {
+            tiles.insert((x, cz - 6));
+            tiles.insert((x, cz + 6));
+        }
+        for z in (cz - 2)..=(cz + 2) {
+            tiles.insert((cx - 6, z));
+            tiles.insert((cx + 6, z));
+        }
+        for &(dx, dz) in &[
+            // NE: straight AlongZ gate at (+4, -4), outer fillers (+3, -6) and (+6, -3)
+            (3, -6),
+            (3, -5),
+            (4, -5),
+            (4, -4),
+            (4, -3),
+            (5, -3),
+            (6, -3),
+            // SE: straight AlongX gate at (+4, +4) with stepped wings (+5, +4)/(+3, +4),
+            // outer fillers (+6, +3) and (+3, +6)
+            (6, 3),
+            (5, 3),
+            (5, 4),
+            (4, 4),
+            (3, 4),
+            (3, 5),
+            (3, 6),
+            // SW: outer fillers (-3, +6), (-4, +5), (-5, +4), (-6, +3)
+            (-3, 6),
+            (-3, 5),
+            (-4, 5),
+            (-4, 4),
+            (-5, 4),
+            (-5, 3),
+            (-6, 3),
+            // NW: outer fillers (-6, -3), (-5, -4), (-4, -5), (-3, -6)
+            (-6, -3),
+            (-5, -3),
+            (-5, -4),
+            (-4, -4),
+            (-4, -5),
+            (-3, -5),
+            (-3, -6),
+        ] {
+            tiles.insert((cx + dx, cz + dz));
+        }
+        tiles
+            .into_iter()
+            .map(|(x, z)| {
+                let mut e = wall_piece(next_id(), owner, x, z);
+                if gates.contains(&(x, z)) {
+                    e.entity_type = EntityType::Building(BuildingType::Gate);
+                }
+                e
+            })
+            .collect()
+    }
+
+    /// All four industrial one-tile gate tower sprites side by side on grass:
+    /// `gate_small_x`, `gate_small_z`, `gate_small_ew`, `gate_small_ns`.
+    fn build_curved_four_towers_industrial(
+        next_id: &mut impl FnMut() -> EntityId,
+    ) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        // Four short 3-tile stubs spaced along screen X (x + z = 0) so each
+        // gate naturally takes one of the four tower orientations.
+        let runs: &[&[(i32, i32)]] = &[
+            // 1. gate_small_x (wall along X)
+            &[(-6, 5), (-5, 5), (-4, 5)],
+            // 2. gate_small_z (wall along Z)
+            &[(-2, 1), (-2, 2), (-2, 3)],
+            // 3. gate_small_ew (wall along +x, -z across screen)
+            &[(0, 0), (1, -1), (2, -2)],
+            // 4. gate_small_ns (wall along +x, +z up screen)
+            &[(4, -5), (5, -4), (6, -3)],
+        ];
+        for run in runs {
+            for (i, &(x, z)) in run.iter().enumerate() {
+                let mut e = wall_piece(next_id(), owner, x, z);
+                if i == 1 {
+                    e.entity_type = EntityType::Building(BuildingType::Gate);
+                }
+                out.push(e);
+            }
+        }
+        out
+    }
+
+    /// Hand-laid curved wall joint test scene: free ends, straight run with
+    /// gate, L corner, T junction, face-on and end-on diagonal runs with gates,
+    /// a two-along-one-diagonal stretch, and soldiers in front of / behind walls.
+    fn build_curved_joints_industrial(
+        next_id: &mut impl FnMut() -> EntityId,
+    ) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let gates = [(2, 0), (7, 7), (6, -7)];
+        let wall_tiles = [
+            // Strip A: free end -> straight + gate -> L corner -> T junction -> end-on NS diagonal + gate
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (4, 0),
+            (5, 0),
+            (5, 1),
+            (5, 2),
+            (5, 3),
+            (4, 3),
+            (3, 3),
+            (5, 4),
+            (5, 5),
+            (6, 6),
+            (7, 7),
+            (8, 8),
+            (9, 9),
+            // Strip B: face-on EW diagonal + gate -> two along +X then one diagonal (+x, -z) repeated
+            (4, -5),
+            (5, -6),
+            (6, -7),
+            (7, -8),
+            (8, -9),
+            (9, -9),
+            (10, -9),
+            (11, -10),
+            (12, -10),
+            (13, -10),
+            (14, -11),
+            (15, -11),
+            (16, -11),
+        ];
+        for (x, z) in wall_tiles {
+            let mut e = wall_piece(next_id(), owner, x, z);
+            if gates.contains(&(x, z)) {
+                e.entity_type = EntityType::Building(BuildingType::Gate);
+            }
+            out.push(e);
+        }
+        // Soldiers standing just in front of and just behind the walls.
+        for (sx, sz) in [
+            (3.2, -0.75),  // in front of straight wall
+            (3.8, 0.85),   // behind straight brick wall
+            (4.7, -6.5),   // in front of face-on diagonal
+            (7.5, -7.2),   // behind face-on diagonal
+            (10.5, -10.5), // in front of slanted 2-along-1-diag stretch
+            (12.6, -9.2),  // behind slanted stretch
+            (6.0, 6.9),    // beside end-on diagonal
+            (8.0, 7.1),    // opposite side of end-on diagonal
+        ] {
+            let mut s = soldier_piece(next_id(), owner, 0, 0);
+            s.position = [sx, 0.0, sz];
+            out.push(s);
+        }
+        out
+    }
+
     fn wall_piece(eid: EntityId, owner: PlayerId, x: i32, z: i32) -> EntitySnapshot {
         EntitySnapshot {
             id: eid,
@@ -580,8 +1054,231 @@ mod imp {
         }
     }
 
-    fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], close: bool) -> (f32, f32) {
-        if scene.starts_with("gate_panel") || scene.starts_with("gates_row") {
+    /// Plan and append finished wall/gate entities around player 1's real
+    /// starting territory in stretches within `MAX_WALL_TILES`.
+    pub(crate) fn wall_real_empire_snapshot(
+        snapshot: &mut WorldSnapshot,
+        info: &crate::session::MatchInfo,
+        tc: (f32, f32),
+        smoothed: bool,
+    ) {
+        let player = PlayerId::PLAYER_1;
+        if let Some(p) = snapshot.players.iter_mut().find(|p| p.id == player) {
+            p.current_age = AgeId::new("industrial_age");
+            if !p.researched_techs.iter().any(|t| t == "industrial_age") {
+                p.researched_techs.push("industrial_age".to_string());
+            }
+        }
+        let map = info.map();
+        let territory = info.territory();
+        let roads = info.roads();
+        let mut occupants: Vec<Occupant> = snapshot
+            .entities
+            .iter()
+            .filter_map(|e| {
+                let EntityType::Building(b) = e.entity_type else {
+                    return None;
+                };
+                let size = info.building_def(b)?.footprint;
+                Some(Occupant {
+                    x: e.position[0],
+                    z: e.position[2],
+                    size,
+                    kind: OccupantKind::Building(b),
+                    owner: e.owner,
+                    claimed: false,
+                })
+            })
+            .collect();
+        for n in info.nodes() {
+            occupants.push(Occupant {
+                x: n.position[0],
+                z: n.position[2],
+                size: n.resource.footprint(),
+                kind: OccupantKind::Resource(n.resource),
+                owner: None,
+                claimed: false,
+            });
+        }
+        for site in info.rares() {
+            occupants.push(Occupant {
+                x: site.position[0],
+                z: site.position[2],
+                size: SITE_SIZE,
+                kind: OccupantKind::Rare,
+                owner: None,
+                claimed: false,
+            });
+        }
+        let initial_ground = TileGround::new(&occupants);
+        let reach = BORDER_RADIUS as i32 + 6;
+        let (cx, cz) = (tc.0.round() as i32, tc.1.round() as i32);
+        let mut border_tiles = std::collections::BTreeSet::new();
+        for z in (cz - reach)..=(cz + reach) {
+            for x in (cx - reach)..=(cx + reach) {
+                if shared::walls::on_border(map, territory, player, x, z) {
+                    border_tiles.insert((x, z));
+                }
+            }
+        }
+
+        // Group border tiles into 4-connected components (closed ring or coast-to-coast arcs).
+        let mut unvisited = border_tiles;
+        let mut stretches: Vec<((i32, i32), (i32, i32))> = Vec::new();
+        while let Some(&seed) = unvisited.iter().next() {
+            let mut comp = Vec::new();
+            let mut queue = std::collections::VecDeque::from([seed]);
+            unvisited.remove(&seed);
+            while let Some(t) = queue.pop_front() {
+                comp.push(t);
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let n = (t.0 + dx, t.1 + dz);
+                    if unvisited.remove(&n) {
+                        queue.push_back(n);
+                    }
+                }
+            }
+            if comp.len() < 4 {
+                continue;
+            }
+            let angle = |t: (i32, i32)| (t.1 as f32 - tc.1).atan2(t.0 as f32 - tc.0);
+            comp.sort_by(|&a, &b| angle(a).total_cmp(&angle(b)));
+            let m = comp.len();
+            let (gap_idx, max_gap) = (0..m)
+                .map(|i| {
+                    let a = angle(comp[i]);
+                    let b = angle(comp[(i + 1) % m]);
+                    let mut d = b - a;
+                    if d < 0.0 {
+                        d += std::f32::consts::TAU;
+                    }
+                    (i, d)
+                })
+                .max_by(|x, y| x.1.total_cmp(&y.1))
+                .unwrap();
+            let is_open_arc = max_gap > 0.25;
+            let ordered: Vec<(i32, i32)> = if is_open_arc {
+                ((gap_idx + 1)..m)
+                    .chain(0..=gap_idx)
+                    .map(|i| comp[i])
+                    .filter(|&(x, z)| initial_ground.at(x, z) == WallGround::Open)
+                    .collect()
+            } else {
+                comp.into_iter()
+                    .filter(|&(x, z)| initial_ground.at(x, z) == WallGround::Open)
+                    .collect()
+            };
+            if ordered.len() < 2 {
+                continue;
+            }
+            if is_open_arc {
+                let parts = (ordered.len() / 50).max(1);
+                for p in 0..parts {
+                    let a = ordered[p * (ordered.len() - 1) / parts];
+                    let b = ordered[(p + 1) * (ordered.len() - 1) / parts];
+                    if a != b {
+                        stretches.push((a, b));
+                    }
+                }
+            } else {
+                let parts = 4;
+                let anchors: Vec<(i32, i32)> = (0..parts)
+                    .map(|p| ordered[(p * ordered.len() / parts) % ordered.len()])
+                    .collect();
+                for p in 0..parts {
+                    stretches.push((anchors[p], anchors[(p + 1) % parts]));
+                }
+            }
+        }
+
+        let mut next_id = snapshot.entities.iter().map(|e| e.id.0).max().unwrap_or(0) + 1;
+        let mut placed_tiles = std::collections::BTreeSet::new();
+        let mut total_pieces = 0usize;
+        let mut total_gates = 0usize;
+        for &(from, to) in &stretches {
+            let ground = TileGround::new(&occupants);
+            let is_road = |x: i32, z: i32| roads.is_road(x, z);
+            let plan = if smoothed {
+                wall_plan_smoothed(map, territory, player, from, to, &ground, is_road)
+            } else {
+                wall_plan(map, territory, player, from, to, &ground, is_road)
+            };
+            let Some(plan) = plan else {
+                continue;
+            };
+            for piece in plan {
+                if !placed_tiles.insert(piece.tile) {
+                    continue;
+                }
+                let kind = if piece.gate {
+                    total_gates += 1;
+                    BuildingType::Gate
+                } else {
+                    BuildingType::Wall
+                };
+                total_pieces += 1;
+                occupants.push(Occupant {
+                    x: piece.tile.0 as f32,
+                    z: piece.tile.1 as f32,
+                    size: 1,
+                    kind: OccupantKind::Building(kind),
+                    owner: Some(player),
+                    claimed: false,
+                });
+                let mut entity = wall_piece(EntityId(next_id), player, piece.tile.0, piece.tile.1);
+                next_id += 1;
+                entity.entity_type = EntityType::Building(kind);
+                snapshot.entities.push(entity);
+            }
+        }
+        info!(
+            "Empire wall capture (smoothed={smoothed}): tc=({:.1},{:.1}), stretches={}, pieces={}, gates={}",
+            tc.0, tc.1, stretches.len(), total_pieces, total_gates
+        );
+    }
+
+    fn empire_shot_focus(shot_stem: &str, entities: &[EntitySnapshot]) -> (f32, f32) {
+        let tc = entities
+            .iter()
+            .find(|e| {
+                e.owner == Some(PlayerId::PLAYER_1)
+                    && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+            })
+            .map(|e| (e.position[0], e.position[2]))
+            .unwrap_or((0.0, 0.0));
+        let shot_base = shot_stem
+            .strip_suffix("_2t")
+            .or_else(|| shot_stem.strip_suffix("_3t"))
+            .or_else(|| shot_stem.strip_suffix("_4t"))
+            .unwrap_or(shot_stem);
+        if shot_base.ends_with("_face_on") {
+            // Arc nearest the camera (lowest x + z).
+            (tc.0 - 15.5, tc.1 - 15.5)
+        } else if shot_base.ends_with("_end_on") {
+            // Right-hand end-on arc (highest x - z).
+            (tc.0 + 15.5, tc.1 - 15.5)
+        } else if shot_base.ends_with("_straight_gate") {
+            // Stretch between face-on and right end-on arcs (z ≈ tc.1 - 21.5).
+            (tc.0, tc.1 - 21.5)
+        } else if shot_base.ends_with("_left") {
+            // Left-hand end-on arc of the Open ring (lowest x - z).
+            (tc.0 - 15.5, tc.1 + 15.5)
+        } else if shot_base.ends_with("_right") {
+            // Right-hand end-on arc of the Open ring (highest x - z).
+            (tc.0 + 15.5, tc.1 - 15.5)
+        } else if shot_base.ends_with("_top") {
+            // Far face-on arc of the Open ring (highest x + z).
+            (tc.0 + 15.5, tc.1 + 15.5)
+        } else {
+            tc
+        }
+    }
+
+    fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
+        let close = shot_stem.ends_with("_close");
+        if is_real_empire_scene(scene) {
+            empire_shot_focus(shot_stem, entities)
+        } else if scene.starts_with("gate_panel") || scene.starts_with("gates_row") {
             wall_centroid(entities)
         } else if scene.starts_with("gates_stair") {
             border_diag_focus()
@@ -597,6 +1294,8 @@ mod imp {
             (1.0, -1.5)
         } else if scene.starts_with("border_diag") {
             border_diag_focus()
+        } else if scene_stem(scene).starts_with("diag_") {
+            wall_centroid(entities)
         } else {
             wall_centroid(entities)
         }
@@ -636,17 +1335,17 @@ mod imp {
                 if let Projection::Orthographic(ref mut ortho) = *projection {
                     ortho.scale = zoom;
                 }
-                let close = capture.shots[capture.shot_index]
+                let shot_stem = capture.shots[capture.shot_index]
                     .1
                     .file_stem()
                     .and_then(|s| s.to_str())
-                    .is_some_and(|s| s.ends_with("_close"));
+                    .unwrap_or("");
                 let entities = session
                     .current
                     .as_ref()
                     .map(|snapshot| snapshot.entities.as_slice())
                     .unwrap_or(&[]);
-                let (fx, fz) = scene_camera_focus(&capture.scene, entities, close);
+                let (fx, fz) = scene_camera_focus(&capture.scene, entities, shot_stem);
                 let screen = grid_to_screen(fx, fz);
                 transform.translation = Vec3::new(screen.x, screen.y, transform.translation.z);
             }
@@ -726,6 +1425,24 @@ mod imp {
             "gate_panel_medieval",
             "gate_panel_modern",
             "gate_panel_modern_full",
+            "diag_ew_industrial_a",
+            "diag_ew_industrial_b",
+            "diag_ew_industrial_c",
+            "diag_ns_industrial_a",
+            "diag_ns_industrial_b",
+            "diag_ns_industrial_c",
+            "diag_bend_industrial_a",
+            "diag_bend_industrial_b",
+            "diag_bend_industrial_c",
+            "diag_turn_industrial_a",
+            "diag_turn_industrial_b",
+            "diag_turn_industrial_c",
+            "ring_industrial_a",
+            "ring_industrial_b",
+            "ring_industrial_c",
+            "ring_stairs_industrial",
+            "curved_joints_industrial",
+            "curved_four_towers_industrial",
         ];
 
         fn entity_footprint(snapshot: &WorldSnapshot) -> Vec<(u64, &'static str, i32, i32)> {
@@ -887,4 +1604,24 @@ pub const DEV_CAPTURE_SEED: u64 = 9_001_337;
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) fn snapshot_for_scene(name: &str) -> shared::WorldSnapshot {
     imp::snapshot_for_scene(name)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) fn is_real_empire_scene(name: &str) -> bool {
+    imp::is_real_empire_scene(name)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) fn empire_scene_smoothed(name: &str) -> bool {
+    imp::empire_scene_smoothed(name)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) fn wall_real_empire_snapshot(
+    snapshot: &mut shared::WorldSnapshot,
+    info: &crate::session::MatchInfo,
+    tc: (f32, f32),
+    smoothed: bool,
+) {
+    imp::wall_real_empire_snapshot(snapshot, info, tc, smoothed)
 }

@@ -43,11 +43,28 @@ pub fn walled(snapshot: &WorldSnapshot, owner: Option<PlayerId>) -> BTreeSet<(i3
         .collect()
 }
 
+/// How a three-tile gatehouse is turned on the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateRun {
+    AlongX,
+    AlongZ,
+    /// Screen-horizontal diagonal (grid +x, −z).
+    DiagEw,
+    /// Screen-vertical diagonal (grid +x, +z).
+    DiagNs,
+}
+
+impl GateRun {
+    pub fn along_x(self) -> bool {
+        matches!(self, GateRun::AlongX)
+    }
+}
+
 /// A gate drawn as a three-tile gatehouse: run direction and its wing walls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gatehouse {
     pub center: (i32, i32),
-    pub along_x: bool,
+    pub run: GateRun,
     pub wings: [shared::EntityId; 2],
 }
 
@@ -56,6 +73,7 @@ pub struct Gatehouse {
 #[derive(Resource, Clone, Default)]
 pub struct GatehouseLayout {
     tick: Option<u64>,
+    screen_diag: bool,
     pub gatehouses: BTreeMap<shared::EntityId, Gatehouse>,
     pub wing_tiles: BTreeMap<(i32, i32), shared::EntityId>,
 }
@@ -71,8 +89,16 @@ enum FinishedWall {
     Wall(shared::EntityId, PlayerId),
 }
 
-/// Builds gatehouse layout from a snapshot (tile-indexed; one pass over entities).
+/// Builds gatehouse layout from a snapshot (straight cardinal gatehouses only,
+/// matching real games when [`ScreenDiagonalWallSpans`] is off).
+#[cfg(any(test, all(not(target_arch = "wasm32"), debug_assertions)))]
 pub fn build_gatehouse_layout(snapshot: &WorldSnapshot) -> GatehouseLayout {
+    build_gatehouse_layout_with(snapshot, false)
+}
+
+/// Builds gatehouse layout from a snapshot; when `screen_diag` is true, also
+/// forms three-tile diagonal gatehouses on corner-touching runs.
+pub fn build_gatehouse_layout_with(snapshot: &WorldSnapshot, screen_diag: bool) -> GatehouseLayout {
     let mut walls: BTreeMap<(i32, i32), FinishedWall> = BTreeMap::new();
     for entity in &snapshot.entities {
         if entity.construction.is_some() {
@@ -113,8 +139,47 @@ pub fn build_gatehouse_layout(snapshot: &WorldSnapshot) -> GatehouseLayout {
             continue;
         };
         let prefer_x = runs_along_x(center, |x, z| wall_at(owner, x, z));
-        let Some(gh) = try_gatehouse_at(center, owner, prefer_x, &walls, &mut wing_claim)
-            .or_else(|| try_gatehouse_at(center, owner, !prefer_x, &walls, &mut wing_claim))
+        let straight_x = if prefer_x {
+            GateRun::AlongX
+        } else {
+            GateRun::AlongZ
+        };
+        let straight_z = if prefer_x {
+            GateRun::AlongZ
+        } else {
+            GateRun::AlongX
+        };
+        let try_diagonal = screen_diag && !straight_wing_slots_claimed(center, owner, snapshot);
+        let Some(gh) = try_gatehouse_at(center, owner, straight_x, &walls, &mut wing_claim)
+            .or_else(|| try_gatehouse_at(center, owner, straight_z, &walls, &mut wing_claim))
+            .or_else(|| {
+                try_diagonal
+                    .then(|| {
+                        try_diagonal_gatehouse(
+                            center,
+                            owner,
+                            GateRun::DiagEw,
+                            snapshot,
+                            &walls,
+                            &mut wing_claim,
+                        )
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                try_diagonal
+                    .then(|| {
+                        try_diagonal_gatehouse(
+                            center,
+                            owner,
+                            GateRun::DiagNs,
+                            snapshot,
+                            &walls,
+                            &mut wing_claim,
+                        )
+                    })
+                    .flatten()
+            })
         else {
             continue;
         };
@@ -126,32 +191,55 @@ pub fn build_gatehouse_layout(snapshot: &WorldSnapshot) -> GatehouseLayout {
 
     GatehouseLayout {
         tick: Some(snapshot.tick),
+        screen_diag,
         gatehouses,
         wing_tiles,
     }
 }
 
-pub fn sync_gatehouse_layout(session: NonSend<SimSession>, mut layout: ResMut<GatehouseLayout>) {
+pub fn sync_gatehouse_layout(
+    session: NonSend<SimSession>,
+    screen_diag: Res<ScreenDiagonalWallSpans>,
+    curved: Res<super::curved_walls::CurvedWalls>,
+    mut layout: ResMut<GatehouseLayout>,
+) {
     let Some(current) = session.current.as_ref() else {
         *layout = GatehouseLayout::default();
         return;
     };
-    if layout.tick == Some(current.tick) {
+    if curved.0 {
+        if !layout.gatehouses.is_empty()
+            || !layout.wing_tiles.is_empty()
+            || layout.tick != Some(current.tick)
+        {
+            *layout = GatehouseLayout {
+                tick: Some(current.tick),
+                screen_diag: false,
+                gatehouses: BTreeMap::new(),
+                wing_tiles: BTreeMap::new(),
+            };
+        }
         return;
     }
-    *layout = build_gatehouse_layout(current);
+    if layout.tick == Some(current.tick) && layout.screen_diag == screen_diag.0 {
+        return;
+    }
+    *layout = build_gatehouse_layout_with(current, screen_diag.0);
 }
 
 fn try_gatehouse_at(
     center: (i32, i32),
     owner: PlayerId,
-    along_x: bool,
+    run: GateRun,
     walls: &BTreeMap<(i32, i32), FinishedWall>,
     wing_claim: &mut BTreeSet<(i32, i32)>,
 ) -> Option<Gatehouse> {
+    if !matches!(run, GateRun::AlongX | GateRun::AlongZ) {
+        return None;
+    }
     let wings = wing_tiles_for(&Gatehouse {
         center,
-        along_x,
+        run,
         wings: [shared::EntityId(0); 2],
     });
     let Some(FinishedWall::Wall(w0, o0)) = walls.get(&wings[0]) else {
@@ -170,7 +258,50 @@ fn try_gatehouse_at(
     wing_claim.insert(wings[1]);
     Some(Gatehouse {
         center,
-        along_x,
+        run,
+        wings: [*w0, *w1],
+    })
+}
+
+fn try_diagonal_gatehouse(
+    center: (i32, i32),
+    owner: PlayerId,
+    run: GateRun,
+    snapshot: &WorldSnapshot,
+    walls: &BTreeMap<(i32, i32), FinishedWall>,
+    wing_claim: &mut BTreeSet<(i32, i32)>,
+) -> Option<Gatehouse> {
+    if !matches!(run, GateRun::DiagEw | GateRun::DiagNs) {
+        return None;
+    }
+    let wings = wing_tiles_for(&Gatehouse {
+        center,
+        run,
+        wings: [shared::EntityId(0); 2],
+    });
+    let Some(FinishedWall::Wall(w0, o0)) = walls.get(&wings[0]) else {
+        return None;
+    };
+    let Some(FinishedWall::Wall(w1, o1)) = walls.get(&wings[1]) else {
+        return None;
+    };
+    if *o0 != owner || *o1 != owner {
+        return None;
+    }
+    let has_piece = |x: i32, z: i32| wall_piece_at(snapshot, owner, x, z);
+    if !diagonal_step_unbridged(center, wings[0], &has_piece)
+        || !diagonal_step_unbridged(center, wings[1], &has_piece)
+    {
+        return None;
+    }
+    if wing_claim.contains(&wings[0]) || wing_claim.contains(&wings[1]) {
+        return None;
+    }
+    wing_claim.insert(wings[0]);
+    wing_claim.insert(wings[1]);
+    Some(Gatehouse {
+        center,
+        run,
         wings: [*w0, *w1],
     })
 }
@@ -181,15 +312,22 @@ pub fn gate_sprite_name(
     snapshot: &WorldSnapshot,
     layout: &GatehouseLayout,
 ) -> &'static str {
-    let along_x = gate_runs_along_x(entity, snapshot, layout);
-    let gatehouse = layout.gatehouses.contains_key(&entity.id);
     let tier = entity
         .gate_upgrades
         .iter()
         .map(|upgrade| upgrade.tier())
         .max()
         .unwrap_or(1);
-    crate::render::gate_art(along_x, tier, !entity.gate_upgrades.is_empty(), gatehouse)
+    let fitted = !entity.gate_upgrades.is_empty();
+    if let Some(gh) = layout.gatehouses.get(&entity.id) {
+        return match gh.run {
+            GateRun::DiagEw => crate::render::gate_diag_art(true, tier, fitted, true),
+            GateRun::DiagNs => crate::render::gate_diag_art(false, tier, fitted, true),
+            run => crate::render::gate_art(run.along_x(), tier, fitted, true),
+        };
+    }
+    let along_x = gate_runs_along_x(entity, snapshot, layout);
+    crate::render::gate_art(along_x, tier, fitted, false)
 }
 
 /// Which way a gate's art runs: gatehouse layout first, else wing pairs on
@@ -201,7 +339,10 @@ pub fn gate_runs_along_x(
     layout: &GatehouseLayout,
 ) -> bool {
     if let Some(gh) = layout.gatehouses.get(&entity.id) {
-        return gh.along_x;
+        return match gh.run {
+            GateRun::AlongX | GateRun::DiagEw => true,
+            GateRun::AlongZ | GateRun::DiagNs => false,
+        };
     }
     let center = tile_of(entity);
     let Some(owner) = entity.owner else {
@@ -209,13 +350,43 @@ pub fn gate_runs_along_x(
     };
     let wall_here = |x: i32, z: i32| wall_present_at_owner(snapshot, owner, x, z);
     let prefer_x = runs_along_x(center, |x, z| wall_here(x, z));
-    if wing_pair_present(center, true, owner, snapshot) {
+    if wing_pair_present(center, GateRun::AlongX, owner, snapshot) {
         return true;
     }
-    if wing_pair_present(center, false, owner, snapshot) {
+    if wing_pair_present(center, GateRun::AlongZ, owner, snapshot) {
         return false;
     }
     prefer_x
+}
+
+/// True when wall or gate entities already occupy both tiles of a straight run
+/// through `center` (finished or under construction), so a diagonal gatehouse
+/// should not pick unrelated corner posts as wings.
+fn straight_wing_slots_claimed(
+    center: (i32, i32),
+    owner: PlayerId,
+    snapshot: &WorldSnapshot,
+) -> bool {
+    for run in [GateRun::AlongX, GateRun::AlongZ] {
+        let wings = wing_tiles_for(&Gatehouse {
+            center,
+            run,
+            wings: [shared::EntityId(0); 2],
+        });
+        if wings.iter().all(|tile| {
+            snapshot.entities.iter().any(|e| {
+                e.owner == Some(owner)
+                    && tile_of(e) == *tile
+                    && matches!(
+                        e.entity_type,
+                        EntityType::Building(BuildingType::Wall | BuildingType::Gate)
+                    )
+            })
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 fn wall_present_at_owner(snapshot: &WorldSnapshot, owner: PlayerId, x: i32, z: i32) -> bool {
@@ -228,13 +399,13 @@ fn wall_present_at_owner(snapshot: &WorldSnapshot, owner: PlayerId, x: i32, z: i
 
 fn wing_pair_present(
     center: (i32, i32),
-    along_x: bool,
+    run: GateRun,
     owner: PlayerId,
     snapshot: &WorldSnapshot,
 ) -> bool {
     let wings = wing_tiles_for(&Gatehouse {
         center,
-        along_x,
+        run,
         wings: [shared::EntityId(0); 2],
     });
     wings
@@ -244,10 +415,11 @@ fn wing_pair_present(
 
 fn wing_tiles_for(gh: &Gatehouse) -> [(i32, i32); 2] {
     let (x, z) = gh.center;
-    if gh.along_x {
-        [(x - 1, z), (x + 1, z)]
-    } else {
-        [(x, z - 1), (x, z + 1)]
+    match gh.run {
+        GateRun::AlongX => [(x - 1, z), (x + 1, z)],
+        GateRun::AlongZ => [(x, z - 1), (x, z + 1)],
+        GateRun::DiagEw => [(x - 1, z + 1), (x + 1, z - 1)],
+        GateRun::DiagNs => [(x - 1, z - 1), (x + 1, z + 1)],
     }
 }
 
@@ -255,10 +427,23 @@ fn wing_tiles_for(gh: &Gatehouse) -> [(i32, i32); 2] {
 pub fn suppress_gatehouse_span(gh: &Gatehouse, from: (i32, i32), way: SpanWay) -> bool {
     let wings = wing_tiles_for(gh);
     let (cx, cz) = gh.center;
-    if gh.along_x {
-        (from == wings[0] && way == SpanWay::PlusX) || (from == (cx, cz) && way == SpanWay::PlusX)
-    } else {
-        (from == wings[0] && way == SpanWay::PlusZ) || (from == (cx, cz) && way == SpanWay::PlusZ)
+    match gh.run {
+        GateRun::AlongX => {
+            (from == wings[0] && way == SpanWay::PlusX)
+                || (from == (cx, cz) && way == SpanWay::PlusX)
+        }
+        GateRun::AlongZ => {
+            (from == wings[0] && way == SpanWay::PlusZ)
+                || (from == (cx, cz) && way == SpanWay::PlusZ)
+        }
+        GateRun::DiagEw => {
+            (from == wings[0] && way == SpanWay::DiagPlusXMinusZ)
+                || (from == (cx, cz) && way == SpanWay::DiagPlusXMinusZ)
+        }
+        GateRun::DiagNs => {
+            (from == wings[0] && way == SpanWay::DiagPlusXPlusZ)
+                || (from == (cx, cz) && way == SpanWay::DiagPlusXPlusZ)
+        }
     }
 }
 
@@ -272,8 +457,10 @@ pub struct WallSpan;
 pub(crate) enum SpanWay {
     PlusX,
     PlusZ,
+    /// Grid (+x, −z): screen-horizontal diagonal run.
     DiagPlusXMinusZ,
-    DiagMinusXPlusZ,
+    /// Grid (+x, +z): screen-vertical diagonal run.
+    DiagPlusXPlusZ,
 }
 
 /// When false (default), screen-diagonal runs use rotated cardinal spans
@@ -282,14 +469,49 @@ pub(crate) enum SpanWay {
 #[derive(Resource, Default)]
 pub struct ScreenDiagonalWallSpans(pub bool);
 
+/// Face-on (`+x, −z`) diagonal run variant: Continuous hides inner posts,
+/// Piers swaps inner posts to slim piers, Posts keeps full posts everywhere
+/// with the long section drawn behind them. End-on (`+x, +z`) runs always keep
+/// their full posts.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum DiagonalWallVariant {
+    #[default]
+    Continuous,
+    Piers,
+    #[cfg(any(test, all(not(target_arch = "wasm32"), debug_assertions)))]
+    Posts,
+}
+
+#[derive(Resource, Default)]
+pub struct DiagonalWallStyle(pub DiagonalWallVariant);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpanEndCap {
+    Full,
+    Pier,
+    Post,
+}
+
 /// The stretches drawn.
 #[derive(Resource, Default)]
 pub struct WallSpans {
     /// By the lower piece's tile and the way the stretch runs: its sprite,
-    /// and the piece's sprite it hangs from.
-    drawn: HashMap<((i32, i32), SpanWay), (Entity, Entity)>,
+    /// the piece's sprite it hangs from, and how its far end is capped.
+    drawn: HashMap<((i32, i32), SpanWay), (Entity, Entity, SpanEndCap)>,
     /// The snapshot they were drawn for.
     tick: Option<u64>,
+    screen_diag: bool,
+    variant: DiagonalWallVariant,
+}
+
+/// True when two corner-touching tiles `a` and `b` are not already joined
+/// through either of the two shared edge-adjacent tiles.
+pub(crate) fn diagonal_step_unbridged(
+    a: (i32, i32),
+    b: (i32, i32),
+    has_piece: impl Fn(i32, i32) -> bool,
+) -> bool {
+    !has_piece(a.0, b.1) && !has_piece(b.0, a.1)
 }
 
 pub fn spans_with_diagonals(
@@ -305,26 +527,43 @@ pub fn spans_with_diagonals(
         .filter(|e| matches!(e.entity_type, EntityType::Building(b) if b.is_wall()))
         .filter(|e| e.construction.is_none())
     {
-        let id_owner = (entity.id, entity.owner);
-        pieces.insert(tile_of(entity), id_owner);
+        pieces.insert(tile_of(entity), (entity.id, entity.owner));
     }
+    let is_diag_ns_gatehouse_tile = |tile: (i32, i32)| -> bool {
+        layouts.values().any(|gh| {
+            gh.run == GateRun::DiagNs && (gh.center == tile || wing_tiles_for(gh).contains(&tile))
+        })
+    };
     let mut spans = BTreeMap::new();
     for (&(x, z), &(id, owner)) in &pieces {
         let mut ways = vec![(SpanWay::PlusX, (x + 1, z)), (SpanWay::PlusZ, (x, z + 1))];
         if screen_diagonal {
             ways.push((SpanWay::DiagPlusXMinusZ, (x + 1, z - 1)));
-            ways.push((SpanWay::DiagMinusXPlusZ, (x - 1, z + 1)));
+            ways.push((SpanWay::DiagPlusXPlusZ, (x + 1, z + 1)));
         }
+        let has_owner_piece =
+            |tx: i32, tz: i32| pieces.get(&(tx, tz)).is_some_and(|&(_, o)| o == owner);
         for (way, next) in ways {
-            if screen_diagonal && way == SpanWay::DiagMinusXPlusZ {
-                continue;
-            }
-            if pieces
+            if !pieces
                 .get(&next)
                 .is_some_and(|&(next_id, theirs)| theirs == owner && next_id != id)
-                && !layouts
-                    .values()
-                    .any(|gh| suppress_gatehouse_span(gh, (x, z), way))
+            {
+                continue;
+            }
+            if matches!(way, SpanWay::DiagPlusXMinusZ | SpanWay::DiagPlusXPlusZ)
+                && !diagonal_step_unbridged((x, z), next, &has_owner_piece)
+            {
+                continue;
+            }
+            if way == SpanWay::DiagPlusXPlusZ
+                && !is_diag_ns_gatehouse_tile((x, z))
+                && !is_diag_ns_gatehouse_tile(next)
+            {
+                continue;
+            }
+            if !layouts
+                .values()
+                .any(|gh| suppress_gatehouse_span(gh, (x, z), way))
             {
                 spans.insert(((x, z), way), id);
             }
@@ -333,9 +572,117 @@ pub fn spans_with_diagonals(
     spans
 }
 
-/// Whether the post sprite on a wall tile should be hidden (gatehouse wing).
-pub fn hide_wall_post(tile: (i32, i32), layout: &GatehouseLayout) -> bool {
-    layout.is_wing_tile(tile)
+fn wall_piece_at(snapshot: &WorldSnapshot, owner: PlayerId, x: i32, z: i32) -> bool {
+    snapshot.entities.iter().any(|e| {
+        e.owner == Some(owner)
+            && e.construction.is_none()
+            && matches!(e.entity_type, EntityType::Building(b) if b.is_wall())
+            && tile_of(e) == (x, z)
+    })
+}
+
+fn tile_owner(snapshot: &WorldSnapshot, tile: (i32, i32)) -> Option<PlayerId> {
+    snapshot
+        .entities
+        .iter()
+        .find(|e| {
+            tile_of(e) == tile
+                && e.construction.is_none()
+                && matches!(e.entity_type, EntityType::Building(b) if b.is_wall())
+        })
+        .and_then(|e| e.owner)
+}
+
+/// True when `tile` sits strictly inside a face-on screen-diagonal run
+/// (`+x, −z`): both face-on neighbours exist with unbridged corner steps, and
+/// there are no cardinal or end-on diagonal neighbours. End-on (`+x, +z`) runs
+/// always keep their full posts.
+pub fn diagonal_run_inner_tile(snapshot: &WorldSnapshot, tile: (i32, i32)) -> bool {
+    let (x, z) = tile;
+    let Some(owner) = tile_owner(snapshot, tile) else {
+        return false;
+    };
+    let has = |tx: i32, tz: i32| wall_piece_at(snapshot, owner, tx, tz);
+    if has(x + 1, z) || has(x - 1, z) || has(x, z + 1) || has(x, z - 1) {
+        return false;
+    }
+    let ew_a = (x + 1, z - 1);
+    let ew_b = (x - 1, z + 1);
+    let has_ew = has(ew_a.0, ew_a.1)
+        && has(ew_b.0, ew_b.1)
+        && diagonal_step_unbridged(tile, ew_a, &has)
+        && diagonal_step_unbridged(tile, ew_b, &has);
+    let has_ns = has(x + 1, z + 1) || has(x - 1, z - 1);
+    has_ew && !has_ns
+}
+
+/// True when the wall turns off `gh.run`'s diagonal axis at wing `tile`.
+fn diagonal_wing_turns(tile: (i32, i32), gh: &Gatehouse, snapshot: &WorldSnapshot) -> bool {
+    let (x, z) = tile;
+    let Some(owner) = tile_owner(snapshot, tile) else {
+        return false;
+    };
+    let has = |tx: i32, tz: i32| wall_piece_at(snapshot, owner, tx, tz);
+    if has(x + 1, z) || has(x - 1, z) || has(x, z + 1) || has(x, z - 1) {
+        return true;
+    }
+    match gh.run {
+        GateRun::DiagEw => has(x + 1, z + 1) || has(x - 1, z - 1),
+        GateRun::DiagNs => has(x + 1, z - 1) || has(x - 1, z + 1),
+        GateRun::AlongX | GateRun::AlongZ => false,
+    }
+}
+
+pub fn wall_pier_instead_of_post(
+    snapshot: &WorldSnapshot,
+    layout: &GatehouseLayout,
+    tile: (i32, i32),
+    screen_diag: bool,
+    variant: DiagonalWallVariant,
+) -> bool {
+    screen_diag
+        && variant == DiagonalWallVariant::Piers
+        && !layout.is_wing_tile(tile)
+        && diagonal_run_inner_tile(snapshot, tile)
+}
+
+/// Wall post sprite for this tile (`wall_post` or `wall_pier`).
+pub fn wall_post_still_name(
+    entity: &shared::EntitySnapshot,
+    snapshot: &WorldSnapshot,
+    layout: &GatehouseLayout,
+    screen_diag: bool,
+    variant: DiagonalWallVariant,
+) -> &'static str {
+    let tile = tile_of(entity);
+    if wall_pier_instead_of_post(snapshot, layout, tile, screen_diag, variant) {
+        crate::render::wall_pier_art()
+    } else {
+        "wall_post"
+    }
+}
+
+/// Whether the post sprite on a wall tile should be hidden (gatehouse wing
+/// unless the wall turns at a diagonal wing tile, or inner tile of a
+/// continuous diagonal run).
+pub fn hide_wall_post(
+    tile: (i32, i32),
+    layout: &GatehouseLayout,
+    snapshot: &WorldSnapshot,
+    screen_diag: bool,
+    variant: DiagonalWallVariant,
+) -> bool {
+    if let Some(gate_id) = layout.wing_tiles.get(&tile) {
+        if let Some(gh) = layout.gatehouses.get(gate_id) {
+            if matches!(gh.run, GateRun::DiagEw | GateRun::DiagNs) {
+                return !diagonal_wing_turns(tile, gh, snapshot);
+            }
+        }
+        return true;
+    }
+    screen_diag
+        && variant == DiagonalWallVariant::Continuous
+        && diagonal_run_inner_tile(snapshot, tile)
 }
 
 /// Depth nudge for a wall post where a gatehouse wing meets a corner post.
@@ -345,24 +692,33 @@ pub fn gatehouse_post_depth_nudge(tile: (i32, i32), layout: &GatehouseLayout) ->
     const NUDGE: f32 = 0.25;
     for gh in layout.gatehouses.values() {
         let (cx, cz) = gh.center;
-        let corner = if gh.along_x {
-            tile == (cx + 1, cz - 1) || tile == (cx - 1, cz + 1)
-        } else {
-            tile == (cx - 1, cz + 1) || tile == (cx + 1, cz - 1)
-        };
-        if !corner {
-            continue;
+        match gh.run {
+            GateRun::AlongX => {
+                if tile == (cx + 1, cz - 1) {
+                    return NUDGE * crate::render::layers::DEPTH_PER_TILE;
+                }
+                if tile == (cx - 1, cz + 1) {
+                    return -NUDGE * crate::render::layers::DEPTH_PER_TILE;
+                }
+            }
+            GateRun::AlongZ => {
+                if tile == (cx - 1, cz + 1) {
+                    return NUDGE * crate::render::layers::DEPTH_PER_TILE;
+                }
+                if tile == (cx + 1, cz - 1) {
+                    return -NUDGE * crate::render::layers::DEPTH_PER_TILE;
+                }
+            }
+            GateRun::DiagEw => {
+                // Both wing tiles share x + z with the gatehouse; if a corner
+                // post stands on either wing (wall turns there), draw it in
+                // front of the gatehouse wing end.
+                if tile == (cx + 1, cz - 1) || tile == (cx - 1, cz + 1) {
+                    return NUDGE * crate::render::layers::DEPTH_PER_TILE;
+                }
+            }
+            GateRun::DiagNs => {}
         }
-        let forward = if gh.along_x {
-            tile == (cx + 1, cz - 1)
-        } else {
-            tile == (cx - 1, cz + 1)
-        };
-        return if forward {
-            NUDGE * crate::render::layers::DEPTH_PER_TILE
-        } else {
-            -NUDGE * crate::render::layers::DEPTH_PER_TILE
-        };
     }
     0.0
 }
@@ -374,6 +730,37 @@ pub(crate) struct GatehouseWingPost {
     pub(crate) saved_pick: bevy::math::Rect,
 }
 
+/// Height (world px above the NS section's midpoint anchor) where the section
+/// enters a visible full post or slim pier at its far (`+x, +z`) end: clipping
+/// above this keeps the section's coping and railings from painting over the
+/// post's front face and cornice.
+const NS_CLIP_POST_Y: f32 = 47.0;
+const NS_CLIP_PIER_Y: f32 = 53.0;
+
+fn ns_far_end_cap(
+    next: (i32, i32),
+    snapshot: &WorldSnapshot,
+    layout: &GatehouseLayout,
+    screen_diag: bool,
+    variant: DiagonalWallVariant,
+) -> SpanEndCap {
+    // Only wall posts/piers stand taller and wider at the tile centre; a
+    // hidden post (continuous run or straight gatehouse wing) needs no clip.
+    let has_wall = snapshot.entities.iter().any(|e| {
+        e.construction.is_none()
+            && tile_of(e) == next
+            && matches!(e.entity_type, EntityType::Building(BuildingType::Wall))
+    });
+    if !has_wall || hide_wall_post(next, layout, snapshot, screen_diag, variant) {
+        return SpanEndCap::Full;
+    }
+    if wall_pier_instead_of_post(snapshot, layout, next, screen_diag, variant) {
+        SpanEndCap::Pier
+    } else {
+        SpanEndCap::Post
+    }
+}
+
 pub fn sync_wall_spans(
     mut commands: Commands,
     session: NonSend<SimSession>,
@@ -382,29 +769,62 @@ pub fn sync_wall_spans(
     art: Option<Res<ArtAssets>>,
     mut drawn: ResMut<WallSpans>,
     screen_diag: Res<ScreenDiagonalWallSpans>,
+    diagonal_style: Res<DiagonalWallStyle>,
+    curved: Res<super::curved_walls::CurvedWalls>,
     layout: Res<GatehouseLayout>,
 ) {
+    if curved.0 {
+        if !drawn.drawn.is_empty() {
+            for (_, (span, _, _)) in drawn.drawn.drain() {
+                commands.entity(span).try_despawn();
+            }
+            drawn.tick = None;
+        }
+        return;
+    }
     let (Some(current), Some(art)) = (session.current.as_ref(), art.as_deref()) else {
         return;
     };
-    if drawn.tick == Some(current.tick) {
+    if drawn.tick == Some(current.tick)
+        && drawn.screen_diag == screen_diag.0
+        && drawn.variant == diagonal_style.0
+    {
         return;
     }
     drawn.tick = Some(current.tick);
+    drawn.screen_diag = screen_diag.0;
+    drawn.variant = diagonal_style.0;
     let wanted = spans_with_diagonals(current, &layout, screen_diag.0);
-    // Those no longer wanted, or whose piece was drawn again: a piece drawn
-    // again (or gone, fading) took its stretches with it.
-    drawn.drawn.retain(|key, &mut (span, parent)| {
-        if wanted.get(key).and_then(|&id| visuals.root(id)) == Some(parent) {
-            return true;
+    let end_cap_for = |tile: (i32, i32), way: SpanWay| -> SpanEndCap {
+        if way == SpanWay::DiagPlusXPlusZ && screen_diag.0 {
+            ns_far_end_cap(
+                (tile.0 + 1, tile.1 + 1),
+                current,
+                &layout,
+                screen_diag.0,
+                diagonal_style.0,
+            )
+        } else {
+            SpanEndCap::Full
         }
-        // Not wanted any more: taken away, unless its piece is gone (and
-        // fading) or drawn again, which took it with it.
-        if visuals.has_root(parent) {
-            commands.entity(span).despawn();
-        }
-        false
-    });
+    };
+    // Those no longer wanted, whose end cap changed, or whose piece was drawn
+    // again: a piece drawn again (or gone, fading) took its stretches with it.
+    drawn
+        .drawn
+        .retain(|&(tile, way), &mut (span, parent, cap)| {
+            if wanted.get(&(tile, way)).and_then(|&id| visuals.root(id)) == Some(parent)
+                && cap == end_cap_for(tile, way)
+            {
+                return true;
+            }
+            // Not wanted any more: taken away, unless its piece is gone (and
+            // fading) or drawn again, which took it with it.
+            if visuals.has_root(parent) {
+                commands.entity(span).despawn();
+            }
+            false
+        });
     for (&(tile, way), &id) in &wanted {
         if drawn.drawn.contains_key(&(tile, way)) {
             continue;
@@ -418,19 +838,19 @@ pub fn sync_wall_spans(
         // again in a new era takes its stretches with it, and they are hung
         // again here.
         let era = session.info.as_ref().map_or(1, |info| info.era_of(owner));
-        let diagonal = matches!(way, SpanWay::DiagPlusXMinusZ | SpanWay::DiagMinusXPlusZ);
+        let diagonal = matches!(way, SpanWay::DiagPlusXMinusZ | SpanWay::DiagPlusXPlusZ);
         let use_screen_diag = screen_diag.0;
         let sprite_name = if diagonal && use_screen_diag {
             match way {
                 SpanWay::DiagPlusXMinusZ => wall_span_screen_ew_art(),
-                SpanWay::DiagMinusXPlusZ => wall_span_screen_ns_art(),
+                SpanWay::DiagPlusXPlusZ => wall_span_screen_ns_art(),
                 _ => unreachable!(),
             }
         } else {
             match way {
                 SpanWay::PlusX => wall_span_art(true),
                 SpanWay::PlusZ => wall_span_art(false),
-                SpanWay::DiagPlusXMinusZ | SpanWay::DiagMinusXPlusZ => unreachable!(),
+                SpanWay::DiagPlusXMinusZ | SpanWay::DiagPlusXPlusZ => unreachable!(),
             }
         };
         let look = art.cultured_sprite(sprite_name, cultures.of(owner), era);
@@ -442,21 +862,38 @@ pub fn sync_wall_spans(
             SpanWay::PlusX => Vec2::new(1.0, 0.0),
             SpanWay::PlusZ => Vec2::new(0.0, 1.0),
             SpanWay::DiagPlusXMinusZ => Vec2::new(1.0, -1.0),
-            SpanWay::DiagMinusXPlusZ => Vec2::new(-1.0, 1.0),
+            SpanWay::DiagPlusXPlusZ => Vec2::new(1.0, 1.0),
         };
         let middle = here + step * 0.5;
         let offset = grid_to_screen(middle.x, middle.y) - grid_to_screen(here.x, here.y);
-        let depth = crate::presentation::depth(middle) - crate::presentation::depth(here);
-        let size = sprite.size;
-        let screen_step =
-            grid_to_screen(here.x + step.x, here.y + step.y) - grid_to_screen(here.x, here.y);
-        let angle = if diagonal && use_screen_diag {
-            screen_step.y.atan2(screen_step.x)
-        } else {
-            0.0
+        // Parent posts may carry a gatehouse depth nudge; cancel it so spans
+        // sit at their true midpoint depth. EW sections share x + z with posts,
+        // piers and gatehouses along the run, so step them slightly behind
+        // (and order right over left so a section's cast shadow to the right
+        // never paints over its neighbour's brick).
+        let parent_nudge = gatehouse_post_depth_nudge(tile, &layout);
+        let mut depth =
+            crate::presentation::depth(middle) - crate::presentation::depth(here) - parent_nudge;
+        if way == SpanWay::DiagPlusXMinusZ && use_screen_diag {
+            let lr_tie = ((tile.0 - tile.1) as f32 * 1e-7).clamp(
+                -0.04 * layers::DEPTH_PER_TILE,
+                0.04 * layers::DEPTH_PER_TILE,
+            );
+            depth += -0.08 * layers::DEPTH_PER_TILE + lr_tie;
+        }
+        let end_cap = end_cap_for(tile, way);
+        let clipped = match end_cap {
+            SpanEndCap::Full => None,
+            SpanEndCap::Pier => sprite.clip_above(NS_CLIP_PIER_Y),
+            SpanEndCap::Post => sprite.clip_above(NS_CLIP_POST_Y),
+        };
+        let (rect, size, anchor) = match clipped {
+            Some((r, s, a)) => (Some(r), s, a),
+            None => (None, sprite.size, sprite.anchor),
         };
         let root_sprite = Sprite {
             image: sprite.layers.base.clone(),
+            rect,
             custom_size: Some(size),
             ..default()
         };
@@ -464,9 +901,8 @@ pub fn sync_wall_spans(
             .spawn((
                 WallSpan,
                 root_sprite.clone(),
-                sprite.anchor,
-                Transform::from_translation(offset.extend(depth))
-                    .with_rotation(Quat::from_rotation_z(angle)),
+                anchor,
+                Transform::from_translation(offset.extend(depth)),
             ))
             .id();
         if let Some(team) = &sprite.layers.team {
@@ -474,14 +910,14 @@ pub fn sync_wall_spans(
             let layer = commands
                 .spawn((
                     crate::overlays::team_layer_sprite(&root_sprite, team.clone(), tint),
-                    sprite.anchor,
+                    anchor,
                     Transform::from_xyz(0.0, 0.0, 0.00001),
                 ))
                 .id();
             commands.entity(span).add_child(layer);
         }
         commands.entity(parent).add_child(span);
-        drawn.drawn.insert((tile, way), (span, parent));
+        drawn.drawn.insert((tile, way), (span, parent, end_cap));
     }
 }
 
@@ -650,14 +1086,9 @@ pub fn update_wall_ghost(
     for (index, piece) in preview.plan.iter().enumerate() {
         let tile = piece.tile;
         if !piece.gate
-            && ghost_gatehouses.values().any(|gh| {
-                let wings = if gh.along_x {
-                    [(tile.0 - 1, tile.1), (tile.0 + 1, tile.1)]
-                } else {
-                    [(tile.0, tile.1 - 1), (tile.0, tile.1 + 1)]
-                };
-                wings.contains(&tile)
-            })
+            && ghost_gatehouses
+                .values()
+                .any(|gh| wing_tiles_for(gh).contains(&tile))
         {
             continue;
         }
@@ -716,7 +1147,11 @@ fn ghost_gatehouses_from_plan(plan: &[WallPiece]) -> BTreeMap<(i32, i32), Gateho
         let along_x = runs_along_x(center, |x, z| walled((x, z)));
         let gh = Gatehouse {
             center,
-            along_x,
+            run: if along_x {
+                GateRun::AlongX
+            } else {
+                GateRun::AlongZ
+            },
             wings: [shared::EntityId(0); 2],
         };
         let wings = wing_tiles_for(&gh);
@@ -785,6 +1220,246 @@ mod tests {
     }
 
     #[test]
+    fn end_on_full_posts_draw_no_ns_section_while_gatehouse_wing_keeps_it() {
+        let mut posts_only = WorldSnapshot::new(1);
+        posts_only.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Wall, 1, (1, 1)),
+            piece(3, BuildingType::Wall, 1, (2, 2)),
+        ];
+        let layout = build_gatehouse_layout_with(&posts_only, true);
+        let spans = spans_with_diagonals(&posts_only, &layout, true);
+        assert!(spans.is_empty(), "two NS full posts need no NS section");
+
+        let mut with_gate = WorldSnapshot::new(1);
+        with_gate.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Wall, 1, (1, 1)),
+            piece(3, BuildingType::Gate, 1, (2, 2)),
+            piece(4, BuildingType::Wall, 1, (3, 3)),
+            piece(5, BuildingType::Wall, 1, (4, 4)),
+        ];
+        let layout = build_gatehouse_layout_with(&with_gate, true);
+        let spans = spans_with_diagonals(&with_gate, &layout, true);
+        assert_eq!(
+            spans.get(&((0, 0), SpanWay::DiagPlusXPlusZ)),
+            Some(&EntityId(1))
+        );
+        assert_eq!(
+            spans.get(&((3, 3), SpanWay::DiagPlusXPlusZ)),
+            Some(&EntityId(4))
+        );
+
+        // Straight gatehouse wing followed by an end-on step draws no NS plank.
+        let mut straight_to_ns = WorldSnapshot::new(1);
+        straight_to_ns.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, -1)),
+            piece(2, BuildingType::Gate, 1, (0, 0)),
+            piece(3, BuildingType::Wall, 1, (0, 1)),
+            piece(4, BuildingType::Wall, 1, (-1, -2)),
+        ];
+        let layout = build_gatehouse_layout_with(&straight_to_ns, true);
+        let spans = spans_with_diagonals(&straight_to_ns, &layout, true);
+        assert!(
+            !spans.keys().any(|&(_, way)| way == SpanWay::DiagPlusXPlusZ),
+            "straight gatehouse wing followed by end-on step must not draw NS span"
+        );
+    }
+
+    #[test]
+    fn no_diagonal_section_across_an_already_joined_l_corner() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (-1, 0)),
+            piece(2, BuildingType::Wall, 1, (0, 0)),
+            piece(3, BuildingType::Wall, 1, (0, 1)),
+            piece(4, BuildingType::Wall, 1, (1, 1)),
+        ];
+        let layout = build_gatehouse_layout_with(&snapshot, true);
+        let spans = spans_with_diagonals(&snapshot, &layout, true);
+        assert_eq!(
+            spans.into_iter().collect::<Vec<_>>(),
+            vec![
+                (((-1, 0), SpanWay::PlusX), EntityId(1)),
+                (((0, 0), SpanWay::PlusZ), EntityId(2)),
+                (((0, 1), SpanWay::PlusX), EntityId(3)),
+            ]
+        );
+        for tile in [(-1, 0), (0, 0), (0, 1), (1, 1)] {
+            assert!(!diagonal_run_inner_tile(&snapshot, tile));
+        }
+    }
+
+    #[test]
+    fn a_soldier_beside_a_diagonal_wall_sorts_in_front_when_nearer_the_camera() {
+        let wall = Vec2::new(7.0, -4.0);
+        let in_front = Vec2::new(6.0, -5.0);
+        let behind = Vec2::new(8.0, -3.0);
+        let wall_z = crate::presentation::depth(wall);
+        let ew_section_z = wall_z - 0.08 * crate::render::layers::DEPTH_PER_TILE;
+        assert!(crate::presentation::depth(in_front) > wall_z);
+        assert!(wall_z > ew_section_z);
+        assert!(ew_section_z > crate::presentation::depth(behind));
+    }
+
+    #[test]
+    fn a_straight_gatehouse_beats_a_diagonal_one_on_the_same_gate() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Gate, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (2, 0)),
+            piece(4, BuildingType::Wall, 1, (0, 1)),
+            piece(5, BuildingType::Wall, 1, (2, -1)),
+        ];
+        let layout = build_gatehouse_layout_with(&snapshot, true);
+        let gh = layout.gatehouses.get(&EntityId(2)).unwrap();
+        assert!(matches!(gh.run, GateRun::AlongX));
+
+        // Stepped straight gatehouse on an end-on side: straight Z triple beats
+        // diagonal corner neighbours, and no diagonal spans cut across the wings.
+        let mut stepped = WorldSnapshot::new(1);
+        stepped.entities = vec![
+            piece(1, BuildingType::Wall, 1, (3, -5)),
+            piece(2, BuildingType::Wall, 1, (4, -5)),
+            piece(3, BuildingType::Gate, 1, (4, -4)),
+            piece(4, BuildingType::Wall, 1, (4, -3)),
+            piece(5, BuildingType::Wall, 1, (5, -3)),
+        ];
+        let stepped_layout = build_gatehouse_layout_with(&stepped, true);
+        let gh = stepped_layout.gatehouses.get(&EntityId(3)).unwrap();
+        assert!(matches!(gh.run, GateRun::AlongZ));
+        let spans = spans_with_diagonals(&stepped, &stepped_layout, true);
+        assert!(!spans
+            .keys()
+            .any(|(_, way)| matches!(way, SpanWay::DiagPlusXMinusZ | SpanWay::DiagPlusXPlusZ)));
+    }
+
+    #[test]
+    fn diagonal_gatehouses_require_screen_diagonals_enabled() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 1)),
+            piece(2, BuildingType::Gate, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (2, -1)),
+        ];
+        assert!(build_gatehouse_layout(&snapshot).gatehouses.is_empty());
+        let diag = build_gatehouse_layout_with(&snapshot, true);
+        let gh = diag.gatehouses.get(&EntityId(2)).unwrap();
+        assert!(matches!(gh.run, GateRun::DiagEw));
+    }
+
+    #[test]
+    fn a_diagonal_gatehouse_wing_where_the_wall_turns_keeps_its_post() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (-1, 2)),
+            piece(2, BuildingType::Wall, 1, (0, 1)),
+            piece(3, BuildingType::Gate, 1, (1, 0)),
+            piece(4, BuildingType::Wall, 1, (2, -1)),
+            piece(5, BuildingType::Wall, 1, (2, -2)), // turn off EW at right wing (2, -1)
+        ];
+        let layout = build_gatehouse_layout_with(&snapshot, true);
+        assert!(matches!(
+            layout.gatehouses.get(&EntityId(3)).map(|g| g.run),
+            Some(GateRun::DiagEw)
+        ));
+        // Left wing continues straight EW: post hidden in both variants.
+        assert!(hide_wall_post(
+            (0, 1),
+            &layout,
+            &snapshot,
+            true,
+            DiagonalWallVariant::Continuous
+        ));
+        assert!(hide_wall_post(
+            (0, 1),
+            &layout,
+            &snapshot,
+            true,
+            DiagonalWallVariant::Piers
+        ));
+        // Right wing turns to (2, -2): full post shown in both variants.
+        assert!(!hide_wall_post(
+            (2, -1),
+            &layout,
+            &snapshot,
+            true,
+            DiagonalWallVariant::Continuous
+        ));
+        assert!(!hide_wall_post(
+            (2, -1),
+            &layout,
+            &snapshot,
+            true,
+            DiagonalWallVariant::Piers
+        ));
+        assert_eq!(
+            wall_post_still_name(
+                &snapshot.entities[3],
+                &snapshot,
+                &layout,
+                true,
+                DiagonalWallVariant::Piers
+            ),
+            "wall_post"
+        );
+    }
+
+    #[test]
+    fn diagonal_inner_tiles_only_match_face_on_runs_and_posts_variant_keeps_posts() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Wall, 1, (1, -1)),
+            piece(3, BuildingType::Wall, 1, (2, -2)),
+            piece(4, BuildingType::Wall, 1, (3, -1)), // end-on NS inner tile
+            piece(5, BuildingType::Wall, 1, (4, 0)),
+        ];
+        let layout = build_gatehouse_layout_with(&snapshot, true);
+        assert!(!diagonal_run_inner_tile(&snapshot, (0, 0)));
+        assert!(diagonal_run_inner_tile(&snapshot, (1, -1)));
+        assert!(!diagonal_run_inner_tile(&snapshot, (2, -2)));
+        assert!(!diagonal_run_inner_tile(&snapshot, (3, -1)));
+        assert!(!diagonal_run_inner_tile(&snapshot, (4, 0)));
+        assert!(wall_pier_instead_of_post(
+            &snapshot,
+            &layout,
+            (1, -1),
+            true,
+            DiagonalWallVariant::Piers
+        ));
+        assert!(!wall_pier_instead_of_post(
+            &snapshot,
+            &layout,
+            (1, -1),
+            true,
+            DiagonalWallVariant::Posts
+        ));
+        assert!(!hide_wall_post(
+            (1, -1),
+            &layout,
+            &snapshot,
+            true,
+            DiagonalWallVariant::Posts
+        ));
+        assert!(!wall_pier_instead_of_post(
+            &snapshot,
+            &layout,
+            (3, -1),
+            true,
+            DiagonalWallVariant::Piers
+        ));
+        assert!(!hide_wall_post(
+            (3, -1),
+            &layout,
+            &snapshot,
+            true,
+            DiagonalWallVariant::Continuous
+        ));
+    }
+
+    #[test]
     fn a_corner_stair_has_no_diagonal_span_when_screen_diagonals_are_off() {
         let mut snapshot = WorldSnapshot::new(1);
         snapshot.entities = vec![
@@ -816,7 +1491,7 @@ mod tests {
         let layout = build_gatehouse_layout(&snapshot);
         assert_eq!(layout.gatehouses.len(), 1);
         let gh = layout.gatehouses.get(&EntityId(2)).unwrap();
-        assert!(gh.along_x);
+        assert!(gh.run.along_x());
         assert_eq!(gh.wings, [EntityId(1), EntityId(3)]);
     }
 
@@ -832,7 +1507,7 @@ mod tests {
         let layout = build_gatehouse_layout(&snapshot);
         assert_eq!(layout.gatehouses.len(), 1);
         let gh = layout.gatehouses.get(&EntityId(3)).unwrap();
-        assert!(!gh.along_x);
+        assert!(!gh.run.along_x());
         assert_eq!(gh.wings, [EntityId(1), EntityId(2)]);
         assert!(!gate_runs_along_x(
             &snapshot.entities[2],
@@ -925,7 +1600,7 @@ mod tests {
     fn gatehouse_corner_posts_are_nudged_in_front_and_behind() {
         let gh = Gatehouse {
             center: (3, -5),
-            along_x: false,
+            run: GateRun::AlongZ,
             wings: [EntityId(0); 2],
         };
         let layout = GatehouseLayout {
@@ -942,7 +1617,7 @@ mod tests {
     fn gatehouse_along_x_nudges_corner_posts() {
         let gh = Gatehouse {
             center: (0, 2),
-            along_x: true,
+            run: GateRun::AlongX,
             wings: [EntityId(0); 2],
         };
         let layout = GatehouseLayout {

@@ -214,6 +214,32 @@ impl ArtSprite {
             Vec2::new(-self.anchor.0.x * self.size.x, self.top() - size.y),
         ))
     }
+
+    /// The part of the image at or below `max_height` world pixels above its
+    /// ground anchor, in whole texture rows: the texture rect to draw, its
+    /// size in world pixels and the anchor that keeps the ground point fixed.
+    /// `None` when nothing exceeds `max_height`.
+    pub fn clip_above(&self, max_height: f32) -> Option<(Rect, Vec2, Anchor)> {
+        let top = self.top();
+        if max_height >= top {
+            return None;
+        }
+        let per_px = self.texels.y / self.size.y;
+        let cut_rows = ((top - max_height) * per_px)
+            .round()
+            .clamp(0.0, self.texels.y - 1.0);
+        if cut_rows < 1.0 {
+            return None;
+        }
+        let kept_rows = self.texels.y - cut_rows;
+        let new_h = kept_rows / per_px;
+        let bottom = self.size.y * (0.5 + self.anchor.0.y);
+        Some((
+            Rect::new(0.0, cut_rows, self.texels.x, self.texels.y),
+            Vec2::new(self.size.x, new_h),
+            Anchor(Vec2::new(self.anchor.0.x, bottom / new_h - 0.5)),
+        ))
+    }
 }
 
 /// Animations a unit sheet may have. Citizens idle, walk (a jog), work
@@ -651,6 +677,13 @@ fn group_of(
         return Group::Shared;
     }
     if name.starts_with("wall_span_screen_") {
+        return Group::Shared;
+    }
+    if name.starts_with("gate_diag_")
+        || name.starts_with("wall_pier")
+        || name.starts_with("gate_small_ew")
+        || name.starts_with("gate_small_ns")
+    {
         return Group::Shared;
     }
     match biome_of(name, &has, eras) {
@@ -1510,6 +1543,26 @@ pub fn gate_art(along_x: bool, weapon_tier: u8, fitted: bool, gatehouse: bool) -
             (false, false) => "gate_small_z_w4",
         },
     }
+}
+
+/// Diagonal gatehouse along a screen-east wall run (base tier for dev capture).
+pub fn gate_diag_art(
+    screen_ew: bool,
+    weapon_tier: u8,
+    fitted: bool,
+    gatehouse: bool,
+) -> &'static str {
+    let _ = (weapon_tier, fitted, gatehouse);
+    if screen_ew {
+        "gate_diag_ew"
+    } else {
+        "gate_diag_ns"
+    }
+}
+
+/// Slim pier on inner tiles of a diagonal run (variant B).
+pub fn wall_pier_art() -> &'static str {
+    "wall_pier"
 }
 
 /// Curtain between two wall tiles on a screen-east diagonal (grid step +x, −z).
