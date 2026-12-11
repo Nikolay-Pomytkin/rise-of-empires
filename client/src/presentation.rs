@@ -137,37 +137,6 @@ pub(crate) fn wall_wing_pick(wing: bool, current: Rect, saved: &mut Option<Rect>
     }
 }
 
-#[derive(Component)]
-pub(crate) struct GateSpriteName(pub(crate) &'static str);
-
-fn refresh_gate_sprite(
-    commands: &mut Commands,
-    visual: &mut SimVisual,
-    sprite: &mut Sprite,
-    art: Option<&crate::render::ArtAssets>,
-    culture: Culture,
-    era: u8,
-    name: &'static str,
-    root: Entity,
-    drawn: Option<&GateSpriteName>,
-) {
-    if drawn.is_some_and(|d| d.0 == name) {
-        return;
-    }
-    let Some(art) = art else {
-        return;
-    };
-    let Some(look) = art.cultured_sprite(name, culture, era) else {
-        return;
-    };
-    sprite.image = look.layers.base.clone();
-    sprite.custom_size = Some(look.size);
-    visual.pick = look
-        .pick
-        .unwrap_or_else(|| sprite_pick_rect(look.size, look.anchor));
-    commands.entity(root).insert(GateSpriteName(name));
-}
-
 #[derive(Clone, Copy)]
 struct VisualLink {
     root: Entity,
@@ -198,6 +167,22 @@ struct VisualLink {
     /// A merchant drawn as its camp: drawn again when it packs up or sets
     /// up.
     camped: bool,
+    /// Gate still sprite drawn (`gate_small_*` or `gate_*`): drawn again when
+    /// wings finish, its direction flips, or its fitting changes.
+    gate_sprite: Option<&'static str>,
+}
+
+/// Whether a gate should be drawn again because its art name changed.
+pub(crate) fn gate_redraw_needed(
+    drawn: Option<&'static str>,
+    entity: &EntitySnapshot,
+    snapshot: &shared::WorldSnapshot,
+    layout: &crate::render::walls::GatehouseLayout,
+) -> bool {
+    let Some(drawn) = drawn else {
+        return false;
+    };
+    drawn != crate::render::walls::gate_sprite_name(entity, snapshot, layout)
 }
 
 /// Whether `entity` is a merchant camped at a rare site, drawn as its camp.
@@ -560,7 +545,6 @@ pub fn sync_presentation(
         &mut Sprite,
         &mut Visibility,
         Option<(&mut CitizenVisual, &mut Anchor)>,
-        Option<&mut GateSpriteName>,
         Option<&crate::render::walls::GatehouseWingPost>,
     )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
@@ -587,8 +571,6 @@ pub fn sync_presentation(
         time.delta_secs()
     };
     let mut alive = HashSet::new();
-    let gate_layouts = &hud.gate_layout.gatehouses;
-
     for entity in &current.entities {
         alive.insert(entity.id);
         let current_grid = Vec2::new(entity.position[0], entity.position[2]);
@@ -599,7 +581,13 @@ pub fn sync_presentation(
             .unwrap_or(current_grid);
         let shown = previous_grid.lerp(current_grid, alpha);
         let screen = grid_to_screen(shown.x, shown.y);
-        let z = object_depth(entity.entity_type, shown);
+        let mut z = object_depth(entity.entity_type, shown);
+        if matches!(entity.entity_type, EntityType::Building(BuildingType::Wall)) {
+            z += crate::render::walls::gatehouse_post_depth_nudge(
+                crate::render::walls::tile_of(entity),
+                &hud.gate_layout,
+            );
+        }
         // Fog of war: what this player may see of the entity right now. A
         // unit inside a building (a scholar at work) is never drawn.
         let revealed = entity.inside.is_none()
@@ -649,6 +637,7 @@ pub fn sync_presentation(
                         art.loaded_cultures().contains(&cultures.of(entity.owner))
                     }))
                 || new_look(link)
+                || gate_redraw_needed(link.gate_sprite, entity, current, &hud.gate_layout)
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
@@ -696,6 +685,8 @@ pub fn sync_presentation(
                 ),
                 _ => None,
             };
+            let gate_still = matches!(entity.entity_type, EntityType::Building(BuildingType::Gate))
+                .then(|| crate::render::walls::gate_sprite_name(entity, current, &hud.gate_layout));
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
@@ -708,7 +699,7 @@ pub fn sync_presentation(
                 biome,
                 waterside,
                 era,
-                gate_layouts.contains_key(&entity.id),
+                gate_still,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -741,15 +732,8 @@ pub fn sync_presentation(
             continue;
         };
 
-        if let Ok((
-            mut visual,
-            mut transform,
-            mut sprite,
-            mut visibility,
-            citizen,
-            gate_drawn,
-            wing_post,
-        )) = roots.get_mut(link.root)
+        if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen, wing_post)) =
+            roots.get_mut(link.root)
         {
             transform.translation = screen.extend(z);
             visual.revealed = revealed;
@@ -821,34 +805,6 @@ pub fn sync_presentation(
                     let alpha = entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p);
                     sprite.color = Color::srgba(c.red, c.green, c.blue, alpha);
                 }
-            }
-            if entity.entity_type == EntityType::Building(BuildingType::Gate) {
-                let along_x =
-                    crate::render::walls::gate_runs_along_x(entity, current, &hud.gate_layout);
-                let gatehouse = gate_layouts.contains_key(&entity.id);
-                let tier = entity
-                    .gate_upgrades
-                    .iter()
-                    .map(|upgrade| upgrade.tier())
-                    .max()
-                    .unwrap_or(1);
-                let name = crate::render::gate_art(
-                    along_x,
-                    tier,
-                    !entity.gate_upgrades.is_empty(),
-                    gatehouse,
-                );
-                refresh_gate_sprite(
-                    &mut commands,
-                    &mut visual,
-                    &mut sprite,
-                    art.as_deref(),
-                    cultures.of(entity.owner),
-                    era,
-                    name,
-                    link.root,
-                    gate_drawn.as_deref(),
-                );
             }
         }
         if let Some(scaffold) = link.scaffold {
@@ -1294,6 +1250,15 @@ fn direction_index(v: Vec2, directions: usize) -> usize {
     steps.rem_euclid(directions as i32) as usize
 }
 
+/// Opacity for a building sprite at spawn (matches the per-frame construction fade).
+fn building_spawn_alpha(entity: &EntitySnapshot) -> f32 {
+    if matches!(entity.entity_type, EntityType::Building(_)) {
+        entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p)
+    } else {
+        1.0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_visual(
     commands: &mut Commands,
@@ -1307,7 +1272,7 @@ fn spawn_visual(
     biome: shared::Biome,
     waterside: Option<shared::Side>,
     era: u8,
-    gatehouse: bool,
+    gate_still: Option<&'static str>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1344,23 +1309,8 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
             art.dockyard(side, culture, era)
         }
-        (EntityType::Building(BuildingType::Gate), Some(side)) => {
-            let tier = entity
-                .gate_upgrades
-                .iter()
-                .map(|upgrade| upgrade.tier())
-                .max()
-                .unwrap_or(1);
-            art.cultured_sprite(
-                crate::render::gate_art(
-                    side == shared::Side::PlusX,
-                    tier,
-                    !entity.gate_upgrades.is_empty(),
-                    gatehouse,
-                ),
-                culture,
-                era,
-            )
+        (EntityType::Building(BuildingType::Gate), Some(_side)) => {
+            art.cultured_sprite(gate_still?, culture, era)
         }
         _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
@@ -1456,27 +1406,14 @@ fn spawn_visual(
         let top = sprite.top();
         footprint = sprite.footprint;
         let size = sprite.size;
+        let alpha = building_spawn_alpha(entity);
         let root_sprite = Sprite {
             image: sprite.layers.base.clone(),
             custom_size: Some(size),
+            color: Color::srgba(1.0, 1.0, 1.0, alpha),
             ..default()
         };
-        let gate_name = matches!(entity.entity_type, EntityType::Building(BuildingType::Gate))
-            .then(|| {
-                let tier = entity
-                    .gate_upgrades
-                    .iter()
-                    .map(|upgrade| upgrade.tier())
-                    .max()
-                    .unwrap_or(1);
-                crate::render::gate_art(
-                    waterside == Some(shared::Side::PlusX),
-                    tier,
-                    !entity.gate_upgrades.is_empty(),
-                    gatehouse,
-                )
-            });
-        let mut spawned = commands.spawn((
+        let spawned = commands.spawn((
             SimVisual {
                 sim_id: entity.id,
                 kind: entity.entity_type,
@@ -1492,9 +1429,6 @@ fn spawn_visual(
             sprite.anchor,
             Transform::from_translation(position),
         ));
-        if let Some(name) = gate_name {
-            spawned.insert(GateSpriteName(name));
-        }
         let root = spawned.id();
         with_team_layer(
             commands,
@@ -1644,6 +1578,7 @@ fn spawn_visual(
             entity.entity_type,
             EntityType::Unit(_) | EntityType::Building(_)
         ),
+        gate_sprite: gate_still,
     }
 }
 
@@ -1863,6 +1798,52 @@ mod tests {
         assert!(!occludes(EntityType::ResourceNode(ResourceType::Food)));
         assert!(!occludes(EntityType::Unit(UnitType::Citizen)));
     }
+
+    #[test]
+    fn a_gate_is_drawn_again_when_its_sprite_name_changes() {
+        use crate::render::walls::{build_gatehouse_layout, gate_sprite_name};
+        use shared::{EntityId, EntitySnapshot, EntityType, PlayerId};
+
+        fn wall(id: u64, x: i32, z: i32) -> EntitySnapshot {
+            let mut e = shared::MapNode {
+                id: EntityId::new(id),
+                resource: ResourceType::Wood,
+                position: [x as f32, 0.0, z as f32],
+            }
+            .entity();
+            e.entity_type = EntityType::Building(BuildingType::Wall);
+            e.owner = Some(PlayerId::PLAYER_1);
+            e.construction = None;
+            e
+        }
+        let mut gate = wall(2, 1, 0);
+        gate.entity_type = EntityType::Building(BuildingType::Gate);
+        let early: shared::WorldSnapshot = {
+            let mut snapshot = shared::WorldSnapshot::new(1);
+            snapshot.entities = vec![gate.clone()];
+            snapshot
+        };
+        let late: shared::WorldSnapshot = {
+            let mut snapshot = shared::WorldSnapshot::new(2);
+            snapshot.entities = vec![wall(1, 0, 0), gate.clone(), wall(3, 2, 0)];
+            snapshot
+        };
+        let early_layout = build_gatehouse_layout(&early);
+        let late_layout = build_gatehouse_layout(&late);
+        let small = gate_sprite_name(&gate, &early, &early_layout);
+        let gatehouse = gate_sprite_name(&gate, &late, &late_layout);
+        assert_ne!(small, gatehouse);
+        assert!(small.contains("small"));
+        assert!(!gatehouse.contains("small"));
+        assert!(gate_redraw_needed(Some(small), &gate, &late, &late_layout));
+        assert!(!gate_redraw_needed(
+            Some(gatehouse),
+            &gate,
+            &late,
+            &late_layout
+        ));
+    }
+
     use super::*;
 
     /// A world with a match just started in it, and `sync_nodes` to run.

@@ -175,8 +175,26 @@ fn try_gatehouse_at(
     })
 }
 
+/// Still sprite name for a gate in this snapshot (`gate_small_*` or `gate_*`).
+pub fn gate_sprite_name(
+    entity: &shared::EntitySnapshot,
+    snapshot: &WorldSnapshot,
+    layout: &GatehouseLayout,
+) -> &'static str {
+    let along_x = gate_runs_along_x(entity, snapshot, layout);
+    let gatehouse = layout.gatehouses.contains_key(&entity.id);
+    let tier = entity
+        .gate_upgrades
+        .iter()
+        .map(|upgrade| upgrade.tier())
+        .max()
+        .unwrap_or(1);
+    crate::render::gate_art(along_x, tier, !entity.gate_upgrades.is_empty(), gatehouse)
+}
+
 /// Which way a gate's art runs: gatehouse layout first, else wing pairs on
 /// each axis (so T-junctions follow the straight run, not `runs_along_x`).
+/// Wing tiles count for direction even while under construction.
 pub fn gate_runs_along_x(
     entity: &shared::EntitySnapshot,
     snapshot: &WorldSnapshot,
@@ -189,27 +207,26 @@ pub fn gate_runs_along_x(
     let Some(owner) = entity.owner else {
         return runs_along_x(center, |x, z| walled(snapshot, None).contains(&(x, z)));
     };
-    let walled = |x: i32, z: i32| wall_at_owner(snapshot, owner, x, z);
-    let prefer_x = runs_along_x(center, |x, z| walled(x, z));
-    if wing_pair_finished(center, true, owner, snapshot) {
+    let wall_here = |x: i32, z: i32| wall_present_at_owner(snapshot, owner, x, z);
+    let prefer_x = runs_along_x(center, |x, z| wall_here(x, z));
+    if wing_pair_present(center, true, owner, snapshot) {
         return true;
     }
-    if wing_pair_finished(center, false, owner, snapshot) {
+    if wing_pair_present(center, false, owner, snapshot) {
         return false;
     }
     prefer_x
 }
 
-fn wall_at_owner(snapshot: &WorldSnapshot, owner: PlayerId, x: i32, z: i32) -> bool {
+fn wall_present_at_owner(snapshot: &WorldSnapshot, owner: PlayerId, x: i32, z: i32) -> bool {
     snapshot.entities.iter().any(|e| {
         e.owner == Some(owner)
-            && e.construction.is_none()
             && matches!(e.entity_type, EntityType::Building(BuildingType::Wall))
             && tile_of(e) == (x, z)
     })
 }
 
-fn wing_pair_finished(
+fn wing_pair_present(
     center: (i32, i32),
     along_x: bool,
     owner: PlayerId,
@@ -222,7 +239,7 @@ fn wing_pair_finished(
     });
     wings
         .iter()
-        .all(|tile| wall_at_owner(snapshot, owner, tile.0, tile.1))
+        .all(|tile| wall_present_at_owner(snapshot, owner, tile.0, tile.1))
 }
 
 fn wing_tiles_for(gh: &Gatehouse) -> [(i32, i32); 2] {
@@ -319,6 +336,35 @@ pub fn spans_with_diagonals(
 /// Whether the post sprite on a wall tile should be hidden (gatehouse wing).
 pub fn hide_wall_post(tile: (i32, i32), layout: &GatehouseLayout) -> bool {
     layout.is_wing_tile(tile)
+}
+
+/// Depth nudge for a wall post where a gatehouse wing meets a corner post.
+/// Returns a fraction of [`crate::render::layers::DEPTH_PER_TILE`]: positive
+/// draws the post in front of the gatehouse, negative behind it.
+pub fn gatehouse_post_depth_nudge(tile: (i32, i32), layout: &GatehouseLayout) -> f32 {
+    const NUDGE: f32 = 0.25;
+    for gh in layout.gatehouses.values() {
+        let (cx, cz) = gh.center;
+        let corner = if gh.along_x {
+            tile == (cx + 1, cz - 1) || tile == (cx - 1, cz + 1)
+        } else {
+            tile == (cx - 1, cz + 1) || tile == (cx + 1, cz - 1)
+        };
+        if !corner {
+            continue;
+        }
+        let forward = if gh.along_x {
+            tile == (cx + 1, cz - 1)
+        } else {
+            tile == (cx - 1, cz + 1)
+        };
+        return if forward {
+            NUDGE * crate::render::layers::DEPTH_PER_TILE
+        } else {
+            -NUDGE * crate::render::layers::DEPTH_PER_TILE
+        };
+    }
+    0.0
 }
 
 /// Marks a wall post hidden while its outward spans stay visible; keeps the
@@ -855,6 +901,78 @@ mod tests {
             piece(3, BuildingType::Wall, 1, (2, 0)),
         ];
         assert!(build_gatehouse_layout(&snapshot).gatehouses.is_empty());
+    }
+
+    #[test]
+    fn gate_sprite_name_turns_into_a_gatehouse_when_wings_finish() {
+        let gate = piece(2, BuildingType::Gate, 1, (1, 0));
+        let mut early = WorldSnapshot::new(1);
+        early.entities = vec![gate.clone()];
+        let mut late = WorldSnapshot::new(2);
+        late.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            gate.clone(),
+            piece(3, BuildingType::Wall, 1, (2, 0)),
+        ];
+        let early_name = gate_sprite_name(&gate, &early, &build_gatehouse_layout(&early));
+        let late_name = gate_sprite_name(&gate, &late, &build_gatehouse_layout(&late));
+        assert_ne!(early_name, late_name);
+        assert!(early_name.contains("small"));
+        assert!(!late_name.contains("small"));
+    }
+
+    #[test]
+    fn gatehouse_corner_posts_are_nudged_in_front_and_behind() {
+        let gh = Gatehouse {
+            center: (3, -5),
+            along_x: false,
+            wings: [EntityId(0); 2],
+        };
+        let layout = GatehouseLayout {
+            gatehouses: [(EntityId(1), gh)].into_iter().collect(),
+            ..Default::default()
+        };
+        let nudge = crate::render::layers::DEPTH_PER_TILE * 0.25;
+        assert_eq!(gatehouse_post_depth_nudge((2, -4), &layout), nudge);
+        assert_eq!(gatehouse_post_depth_nudge((4, -6), &layout), -nudge);
+        assert_eq!(gatehouse_post_depth_nudge((2, -3), &layout), 0.0);
+    }
+
+    #[test]
+    fn gatehouse_along_x_nudges_corner_posts() {
+        let gh = Gatehouse {
+            center: (0, 2),
+            along_x: true,
+            wings: [EntityId(0); 2],
+        };
+        let layout = GatehouseLayout {
+            gatehouses: [(EntityId(1), gh)].into_iter().collect(),
+            ..Default::default()
+        };
+        let nudge = crate::render::layers::DEPTH_PER_TILE * 0.25;
+        assert_eq!(gatehouse_post_depth_nudge((1, 1), &layout), nudge);
+        assert_eq!(gatehouse_post_depth_nudge((-1, 3), &layout), -nudge);
+    }
+
+    #[test]
+    fn a_gate_with_unfinished_z_walls_runs_along_z() {
+        let gate = piece(2, BuildingType::Gate, 1, (1, 0));
+        let mut wing_near = piece(1, BuildingType::Wall, 1, (1, -1));
+        wing_near.construction = Some(0.4);
+        let mut wing_far = piece(3, BuildingType::Wall, 1, (1, 1));
+        wing_far.construction = Some(0.4);
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![wing_near, gate, wing_far];
+        let layout = GatehouseLayout::default();
+        assert!(!gate_runs_along_x(
+            snapshot
+                .entities
+                .iter()
+                .find(|e| e.id == EntityId(2))
+                .unwrap(),
+            &snapshot,
+            &layout,
+        ));
     }
 
     #[test]
