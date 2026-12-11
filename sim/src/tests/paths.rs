@@ -95,6 +95,13 @@ fn under_way(runtime: &mut SimRuntime, unit: EntityId) -> bool {
     moving.iter(world).any(|sim| sim.id == unit)
 }
 
+/// `player` has had so much searching that their units wait `ticks` ticks
+/// for a path.
+fn spend_for(runtime: &mut SimRuntime, player: PlayerId, ticks: u32) {
+    *runtime.world_mut().resource_mut::<PathWork>() =
+        PathWork::restored(&[(player, WORK_AT_ONCE + ticks * WORK_PER_TICK)]);
+}
+
 /// How far ahead of (x, z) the water is, on the way to `to`, in tiles: up
 /// to `most`.
 fn water_ahead(runtime: &SimRuntime, (x, z): (f32, f32), to: (f32, f32), most: f32) -> Option<f32> {
@@ -225,12 +232,6 @@ fn a_player_who_orders_an_army_out_of_reach_over_and_over_gets_only_so_much_sear
     // higher id than any of them, has its path.
     assert!(waiting(&mut runtime, &[rival]).is_empty());
     assert!(behind(&mut runtime, RIVAL) < MAX_EXPANSIONS as u32);
-
-    // One who waits stands where it is.
-    let last = *army.last().expect("an army");
-    let stood = place(&mut runtime, last);
-    runtime.step();
-    assert_eq!(place(&mut runtime, last), stood);
 
     // The same order every tick, as fast as a client may send them. No tick
     // has more than a tick's worth, and all of them together have what a
@@ -599,4 +600,98 @@ fn soldiers_at_a_wall_they_cannot_pass_do_not_keep_the_players_other_units_waiti
         set_off.is_some_and(|tick| tick <= 3),
         "the runner set off after {set_off:?} ticks"
     );
+}
+
+#[test]
+fn a_unit_that_waits_for_its_path_sets_off_straight_and_goes_round_once_it_has_it() {
+    // A soldier sent to the far side of a wall while its player has no
+    // searching left. It does not stand where it is: it walks up to the
+    // wall, is held there with its order kept, and goes round when its
+    // turn comes.
+    use super::combat::{no_mans_land, two_player_match};
+    let (mut runtime, bases) = two_player_match(shared::VictoryCondition::default());
+    let centre = no_mans_land(&runtime, &bases[0], 15.0);
+    let centre = (centre.0.round(), centre.1.round());
+    let wall = runtime
+        .building_def(shared::BuildingType::Wall)
+        .expect("walls")
+        .clone();
+    for step in -4..=4 {
+        super::spawn_finished(&mut runtime, &wall, ME, (centre.0, centre.1 + step as f32));
+    }
+    let from = (centre.0 - 5.0, centre.1);
+    let to = (centre.0 + 5.0, centre.1);
+    let runner = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, from);
+    runtime.step();
+    spend_for(&mut runtime, ME, 120);
+    send(&mut runtime, ME, &[runner], to);
+    runtime.step();
+    assert_eq!(waiting(&mut runtime, &[runner]), [runner]);
+    for _ in 0..3 {
+        runtime.step();
+    }
+    assert!(place(&mut runtime, runner).0 > from.0, "it has not set off");
+
+    for _ in 0..96 {
+        runtime.step();
+    }
+    // Still waiting, at the wall, on the straight line, with its order.
+    assert_eq!(waiting(&mut runtime, &[runner]), [runner]);
+    assert!(under_way(&mut runtime, runner));
+    let at = place(&mut runtime, runner);
+    assert!(at.0 < centre.0, "it got past the wall, to {at:?}");
+    assert!(
+        centre.0 - at.0 < 2.0,
+        "it stopped short of the wall, at {at:?}"
+    );
+    assert!(
+        (at.1 - centre.1).abs() < 0.6,
+        "it left the straight line: {at:?}"
+    );
+
+    for _ in 0..600 {
+        runtime.step();
+    }
+    assert!(waiting(&mut runtime, &[runner]).is_empty());
+    let at = place(&mut runtime, runner);
+    let short = ((at.0 - to.0).powi(2) + (at.1 - to.1).powi(2)).sqrt();
+    assert!(short < 0.5, "it got to {at:?}");
+}
+
+#[test]
+fn a_unit_that_waits_at_the_water_keeps_its_order_until_its_turn() {
+    // A soldier standing at the shore, sent across the water while its
+    // player has no searching left. The water holds it where it is, and it
+    // is still planned for when its turn comes: only then has it done all
+    // the order can do, and stops.
+    let (mut runtime, army, across) = an_army_and_another_island();
+    let runner = army[0];
+    send(&mut runtime, ME, &[runner], across);
+    let mut ticks = 0;
+    while ticks == 0 || under_way(&mut runtime, runner) {
+        runtime.step();
+        ticks += 1;
+        assert!(ticks < 4_000, "the soldier never stopped");
+    }
+    let shore = place(&mut runtime, runner);
+    assert!(water_ahead(&runtime, shore, across, 6.0).is_some_and(|ahead| ahead <= 1.0));
+
+    spend_for(&mut runtime, ME, 40);
+    send(&mut runtime, ME, &[runner], across);
+    for _ in 0..20 {
+        runtime.step();
+    }
+    assert_eq!(waiting(&mut runtime, &[runner]), [runner]);
+    assert!(under_way(&mut runtime, runner), "it lost its order");
+    let at = place(&mut runtime, runner);
+    assert!(runtime.map().is_land(at.0, at.1));
+
+    for _ in 0..200 {
+        runtime.step();
+    }
+    assert!(waiting(&mut runtime, &[runner]).is_empty());
+    assert!(!under_way(&mut runtime, runner));
+    let at = place(&mut runtime, runner);
+    assert!(runtime.map().is_land(at.0, at.1));
+    assert!(water_ahead(&runtime, at, across, 6.0).is_some_and(|ahead| ahead <= 1.0));
 }

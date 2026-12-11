@@ -326,7 +326,10 @@ pub fn obstacle_system(
 /// only so much. What they are behind by falls by [`WORK_PER_TICK`] a tick,
 /// and while it stands at [`WORK_AT_ONCE`] or more, or they have had
 /// [`WORK_IN_A_TICK`] this tick, their units that need a path wait for one
-/// ([`PathDue`]). Another player's units are planned as ever.
+/// ([`PathDue`]). One that waits heads straight for where it was sent
+/// meanwhile and stands at whatever is in its way (`movement_system`), so
+/// an army sent a long way all sets off together, and each unit turns on to
+/// its own path as it gets it. Another player's units are planned as ever.
 ///
 /// Of a player's units, the one that has waited longest goes first, so none
 /// waits for ever behind others that keep asking. And one whose last search
@@ -427,7 +430,8 @@ type PathQuery<'w, 's> = Query<
 /// path became blocked stops.
 ///
 /// A player's units get only so much searching ([`PathWork`]). Past that, a
-/// unit stands and waits its turn ([`PathDue`]).
+/// unit waits its turn ([`PathDue`]), heading straight for where it was
+/// sent meanwhile.
 #[allow(clippy::too_many_arguments)]
 pub fn pathfinding_system(
     mut commands: Commands,

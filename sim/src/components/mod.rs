@@ -134,7 +134,8 @@ pub struct Repath;
 
 /// Waits for `pathfinding_system` to plan its path: its player's units have
 /// had all the searching a player gets for now (`pathfinding::PathWork`).
-/// The unit stands where it is until its turn comes.
+/// Until its turn comes the unit heads straight for where it was sent, and
+/// stands at whatever is in its way (`movement_system`).
 #[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PathDue {
     /// The tick it began to wait. Of a player's units that wait, the one
