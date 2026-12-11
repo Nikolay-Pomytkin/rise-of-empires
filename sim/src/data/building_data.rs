@@ -138,18 +138,49 @@ impl BuildingDefs {
                     return Err(format!("building '{name}' has an unusable work definition"));
                 }
             }
-            if let Some(attack) = b.attack {
-                let usable = attack.attack > 0
+            let usable = |attack: shared::BuildingAttack| {
+                attack.attack > 0
                     && attack.range.is_finite()
                     && attack.range > 0.0
                     && attack.range <= MAX_BUILDING_RANGE
                     && attack.cooldown_ticks > 0
                     && attack.arrows > 0
                     && attack.max_arrows >= attack.arrows
-                    && attack.max_arrows <= MAX_ARROWS;
-                if !usable {
+                    && attack.max_arrows <= MAX_ARROWS
+            };
+            if let Some(attack) = b.attack {
+                if !usable(attack) {
                     return Err(format!("building '{name}' has an unusable attack"));
                 }
+            }
+            // A gate's fittings: gates only, each once, priced, and what
+            // they do usable.
+            let mut fitted: Vec<shared::GateUpgrade> = Vec::new();
+            for upgrade in &b.gate_upgrades {
+                if b.building_type != BuildingType::Gate {
+                    return Err(format!(
+                        "building '{name}' is no gate, so it can have no gate upgrades"
+                    ));
+                }
+                if upgrade.cost == shared::ResourceBundle::ZERO {
+                    return Err(format!(
+                        "building '{name}' fits {} for nothing",
+                        upgrade.kind.label()
+                    ));
+                }
+                if !usable(upgrade.attack) {
+                    return Err(format!(
+                        "building '{name}' has an unusable {} fitting",
+                        upgrade.kind.label()
+                    ));
+                }
+                if fitted.contains(&upgrade.kind) {
+                    return Err(format!(
+                        "building '{name}' fits {} twice",
+                        upgrade.kind.label()
+                    ));
+                }
+                fitted.push(upgrade.kind);
             }
             if let Some(garrison) = &b.garrison {
                 if garrison.capacity == 0 || garrison.units.is_empty() {
@@ -208,6 +239,40 @@ impl BuildingDefs {
         }
         Ok(())
     }
+
+    /// Every gate fitting's `required_age` exists, and each `requires` is an
+    /// earlier rung on the gate ladder.
+    pub fn validate_gate_upgrade_ladder(
+        &self,
+        age_known: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let Some(gate) = self.for_type(BuildingType::Gate) else {
+            return Ok(());
+        };
+        for (index, upgrade) in gate.gate_upgrades.iter().enumerate() {
+            if let Some(age) = &upgrade.required_age {
+                if !age_known(age) {
+                    return Err(format!(
+                        "building 'Gate' fits {} but needs unknown age '{age}'",
+                        upgrade.kind.label()
+                    ));
+                }
+            }
+            if let Some(req) = upgrade.requires {
+                let before = gate.gate_upgrades[..index]
+                    .iter()
+                    .any(|earlier| earlier.kind == req);
+                if !before {
+                    return Err(format!(
+                        "building 'Gate' fits {} but requires {} which is not an earlier rung",
+                        upgrade.kind.label(),
+                        req.label()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -246,5 +311,45 @@ mod tests {
         assert!(refused(&|b| b.garrison.as_mut().unwrap().capacity = 0));
         assert!(refused(&|b| b.garrison.as_mut().unwrap().units.clear()));
         assert!(refused(&|b| b.border_push = MAX_BORDER_PUSH + 1));
+    }
+
+    #[test]
+    fn a_gates_fittings_are_checked() {
+        let defs = crate::data::GameData::embedded().building_defs;
+        let gate = defs.for_type(BuildingType::Gate).unwrap();
+        assert_eq!(gate.gate_upgrades.len(), 4);
+        assert_eq!(
+            gate.gate_upgrade(shared::GateUpgrade::Arrows).unwrap().kind,
+            shared::GateUpgrade::Arrows
+        );
+        let refused = |kind: BuildingType, change: &dyn Fn(&mut shared::BuildingDef)| {
+            let mut defs = defs.clone();
+            let building = defs
+                .buildings
+                .iter_mut()
+                .find(|b| b.building_type == kind)
+                .unwrap();
+            change(building);
+            defs.validate().is_err()
+        };
+        // The fittings as embedded are usable.
+        assert!(!refused(BuildingType::Gate, &|_| {}));
+        // Only a gate can have any; a fitting is priced, usable, and once.
+        assert!(refused(BuildingType::Castle, &|b| {
+            b.gate_upgrades = gate.gate_upgrades.clone();
+        }));
+        assert!(refused(BuildingType::Gate, &|b| {
+            b.gate_upgrades[0].cost = shared::ResourceBundle::ZERO;
+        }));
+        assert!(refused(BuildingType::Gate, &|b| {
+            b.gate_upgrades[0].attack.cooldown_ticks = 0;
+        }));
+        assert!(refused(BuildingType::Gate, &|b| {
+            b.gate_upgrades[0].attack.range = f32::NAN;
+        }));
+        assert!(refused(BuildingType::Gate, &|b| {
+            let again = b.gate_upgrades[0].clone();
+            b.gate_upgrades.push(again);
+        }));
     }
 }

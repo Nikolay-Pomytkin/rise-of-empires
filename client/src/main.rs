@@ -17,6 +17,7 @@ mod cities;
 mod control_groups;
 mod crops;
 mod cursor;
+mod dev_capture;
 mod fog;
 mod game_state;
 mod history;
@@ -100,7 +101,15 @@ fn main() {
     #[cfg(unix)]
     raise_open_file_limit();
 
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    let dev_capture = dev_capture::DevCapture::parse_args();
+
     let mut app = App::new();
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    if let Some(cfg) = dev_capture.clone() {
+        app.insert_resource(cfg);
+        app.add_plugins(dev_capture::DevCapturePlugin);
+    }
     // Before the default plugins: the asset plugin keeps this source.
     #[cfg(target_arch = "wasm32")]
     web_assets::register(&mut app);

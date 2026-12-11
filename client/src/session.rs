@@ -464,7 +464,7 @@ impl MatchInfo {
     /// Bring the borders up to date with `snapshot`: every finished town
     /// center claims land, as far as its owner's research reaches and its
     /// city's castle pushes it, as in the sim's `territory_system`.
-    fn observe(&mut self, snapshot: &WorldSnapshot) {
+    pub(crate) fn observe(&mut self, snapshot: &WorldSnapshot) {
         // Every player's modifiers, once: their borders, era and tiers.
         let mods: BTreeMap<PlayerId, sim::Modifiers> = snapshot
             .players
@@ -642,9 +642,75 @@ impl Default for SimSession {
     }
 }
 
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn place_dev_capture_on_land(map: &GameMap, snapshot: &mut WorldSnapshot) {
+    if snapshot.entities.is_empty() {
+        return;
+    }
+    let (mut sx, mut sz, mut n) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for entity in &snapshot.entities {
+        sx += f64::from(entity.position[0]);
+        sz += f64::from(entity.position[2]);
+        n += 1.0;
+    }
+    let cx = (sx / n).round() as i32;
+    let cz = (sz / n).round() as i32;
+    if map.is_land(cx as f32, cz as f32) {
+        return;
+    }
+    let half = map.half();
+    for radius in 1..=half {
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dz.abs() != radius {
+                    continue;
+                }
+                let tx = cx + dx;
+                let tz = cz + dz;
+                if !map.on_map(tx as f32, tz as f32) {
+                    continue;
+                }
+                if map.is_land(tx as f32, tz as f32) {
+                    let ox = (tx - cx) as f32;
+                    let oz = (tz - cz) as f32;
+                    for entity in &mut snapshot.entities {
+                        entity.position[0] += ox;
+                        entity.position[2] += oz;
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
 impl SimSession {
     /// Start a match from `setup`. The local player is player 1; computer
     /// opponents take the ids after it and play inside the sim.
+    /// Static wall/gate scene for `--dev-capture`: no sim runtime, one snapshot.
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    pub fn start_dev_capture(
+        &mut self,
+        tick_rate: u32,
+        seed: u64,
+        setup: &SkirmishSetup,
+        mut snapshot: WorldSnapshot,
+    ) {
+        let tick_rate = tick_rate.max(1);
+        let (_runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
+        let info = MatchInfo::new(seed, setup, (Vec::new(), Vec::new()));
+        place_dev_capture_on_land(info.map(), &mut snapshot);
+        *self = Self {
+            runtime: None,
+            info: Some(info),
+            tick_rate,
+            started: true,
+            seed,
+            ..Self::default()
+        };
+        self.show(snapshot, true);
+    }
+
     pub fn start_skirmish(&mut self, tick_rate: u32, seed: u64, setup: &SkirmishSetup) {
         let tick_rate = tick_rate.max(1);
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
@@ -1090,6 +1156,9 @@ pub fn begin_match(
         Res<crate::ui::DevConsole>,
         ResMut<crate::replay::PendingReplay>,
     ),
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))] dev_capture: Option<
+        Res<crate::dev_capture::DevCapture>,
+    >,
 ) {
     // Resuming from pause, or a multiplayer match `crate::net` has set up.
     if session.started {
@@ -1101,6 +1170,25 @@ pub fn begin_match(
     selection.clear();
     let no_empires = EmpireData::default();
     let empires = empires.as_deref().unwrap_or(&no_empires);
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    if let Some(capture) = dev_capture {
+        autosave.begin(0);
+        pins.clear();
+        let skirmish = setup.skirmish_setup();
+        let seed = crate::dev_capture::DEV_CAPTURE_SEED;
+        let colors = crate::render::match_colors(setup.color);
+        crate::render::set_player_colors(colors);
+        let snapshot = crate::dev_capture::snapshot_for_scene(&capture.scene);
+        session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, snapshot);
+        if capture.show_hud {
+            selection.select(vec![crate::dev_capture::PANEL_GATE]);
+        }
+        record.begin(&session, None, false, console.changes);
+        let opponents = computer_players(&skirmish);
+        *roster = MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires);
+        info!("Dev capture scene `{}`", capture.scene);
+        return;
+    }
 
     // A replay from the Profile page: a match played before, watched.
     if let Some(watch) = replays.0.take() {
@@ -1181,7 +1269,12 @@ pub fn drive_sim(
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<crate::ui::Tips>,
     mut session: NonSendMut<SimSession>,
+    dev_capture: Option<Res<crate::dev_capture::DevCapture>>,
 ) {
+    if dev_capture.is_some() {
+        session.accumulator = 0.0;
+        return;
+    }
     if !session.started {
         return;
     }

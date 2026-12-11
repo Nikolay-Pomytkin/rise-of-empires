@@ -830,6 +830,7 @@ mod tests {
             exchange: false,
             arms_city: None,
             requires: Vec::new(),
+            gate_upgrades: Vec::new(),
         }
     }
 

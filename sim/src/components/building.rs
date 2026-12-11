@@ -2,7 +2,8 @@
 
 use bevy_ecs::prelude::*;
 use shared::{
-    BuildingDef, BuildingType, NodeClaim, QueueKind, ResourceBundle, ResourceType, UnitType,
+    BuildingDef, BuildingType, GateUpgrade, NodeClaim, QueueKind, ResourceBundle, ResourceType,
+    UnitType,
 };
 
 use crate::data::UnitDef;
@@ -111,6 +112,29 @@ pub struct Levy {
     pub every: u32,
     /// Ticks until the next; held at 0 while there is no room for it.
     pub ticks_left: u32,
+}
+
+/// Special fittings a gate has been given (`GameCommand::UpgradeGate`), in
+/// the order they were fitted. A gate fitted with arrow slits shoots
+/// (`tower_volleys` in `combat.rs`); one with none is just a gate.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GateUpgrades(pub Vec<GateUpgrade>);
+
+impl GateUpgrades {
+    /// Whether this gate already has `kind` fitted.
+    pub fn has(&self, kind: GateUpgrade) -> bool {
+        self.0.contains(&kind)
+    }
+
+    /// Fit `kind`, returning false (and changing nothing) if it has it
+    /// already.
+    pub fn give(&mut self, kind: GateUpgrade) -> bool {
+        if self.has(kind) {
+            return false;
+        }
+        self.0.push(kind);
+        true
+    }
 }
 
 /// Marker for buildings that research technologies and ages

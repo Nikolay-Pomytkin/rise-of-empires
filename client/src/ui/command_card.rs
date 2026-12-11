@@ -15,6 +15,7 @@
 //! - A building under construction or a workplace: what's going on there.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
@@ -22,8 +23,8 @@ use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
 use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingCategory, BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand,
-    PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, Stance, TechId, UnitType,
-    WorldSnapshot,
+    GateUpgrade, PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, Stance, TechId,
+    UnitType, WorldSnapshot,
 };
 
 use super::cost;
@@ -156,6 +157,12 @@ enum Card {
         building: EntityId,
         inside: u32,
         capacity: u32,
+        notes: Vec<String>,
+    },
+    /// A gate: the special fittings it can still be given, a tile for
+    /// each, and what it does.
+    Gate {
+        building: EntityId,
         notes: Vec<String>,
     },
     /// Transports: who is aboard, a tile to put them ashore where the
@@ -363,6 +370,8 @@ struct Tile {
     /// A building whose requirements can be pinned to the tracker (it
     /// still lacks some): whether they are.
     pin: Option<bool>,
+    /// Multi-line display title and wrapped subtitle (gate fitting cells).
+    wrap: bool,
 }
 
 impl Tile {
@@ -1060,6 +1069,71 @@ pub fn ui_command_card(
                     });
                 });
             }
+            Card::Gate { building, notes } => {
+                heading(ui, "Gate", width);
+                // A tile for each fitting the gate's definition offers,
+                // from the gate's own snapshot entry: fitted ones shown
+                // done, the rest at their price.
+                let gate = snapshot.entities.iter().find(|e| e.id == *building);
+                let def = gate.and_then(|e| match e.entity_type {
+                    EntityType::Building(kind) => session.info.as_ref()?.building_def(kind),
+                    _ => None,
+                });
+                let mut tiles: Vec<Tile> = Vec::new();
+                let mut kinds: Vec<GateUpgrade> = Vec::new();
+                if let (Some(def), Some(gate), Some(info)) = (def, gate, session.info.as_ref()) {
+                    for fitting in &def.gate_upgrades {
+                        kinds.push(fitting.kind);
+                        let fitted = gate.gate_upgrades.contains(&fitting.kind);
+                        let what = gate_shooting(fitting, session.tick_rate);
+                        let lock = (!fitted)
+                            .then(|| {
+                                gate_upgrade_blocker(fitting, &gate.gate_upgrades, &player, info)
+                            })
+                            .flatten();
+                        let short = if fitted {
+                            ResourceBundle::ZERO
+                        } else {
+                            cost::shortfall(&fitting.cost, &player.resources)
+                        };
+                        tiles.push(Tile {
+                            title: fitting.kind.label().to_owned(),
+                            subtitle: if fitted {
+                                "Fitted".to_owned()
+                            } else {
+                                lock.clone().unwrap_or_default()
+                            },
+                            tooltip: if fitted {
+                                format!("Already fitted with {}: {what}.", fitting.kind.label())
+                            } else if let Some(why) = &lock {
+                                format!("{why}. {what}.")
+                            } else {
+                                format!("Fit {}: {what}.", fitting.kind.label())
+                            },
+                            price: (!fitted).then_some(fitting.cost.clone()),
+                            short,
+                            enabled: !fitted && lock.is_none() && short == ResourceBundle::ZERO,
+                            done: fitted,
+                            wrap: true,
+                            ..Default::default()
+                        });
+                    }
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    if let Some(index) = gate_upgrade_grid(ui, tiles.iter(), width) {
+                        if tiles[index].enabled {
+                            order = Some(GameCommand::UpgradeGate {
+                                gate: *building,
+                                upgrade: kinds[index],
+                            });
+                        }
+                    }
+                    for line in gate_panel_under_tiles(notes) {
+                        note_line(ui, line);
+                    }
+                });
+            }
             Card::Army {
                 units,
                 armed,
@@ -1317,6 +1391,9 @@ fn choose_card(
     if let Some(garrison) = &def.garrison {
         return garrison_card(snapshot, one, def, garrison, session.tick_rate);
     }
+    if building == BuildingType::Gate && !def.gate_upgrades.is_empty() {
+        return gate_card(one, def, session.tick_rate);
+    }
     if !def.trains.is_empty() {
         let note = match (def.work, one.workplace.as_ref()) {
             // Units that work inside (scholars at a university).
@@ -1548,6 +1625,87 @@ fn garrison_card(
     }
 }
 
+const GATE_PANEL_INTRO: &str =
+    "Your units pass through; fit stronger weapons here as your empire advances.";
+
+/// Lines under the gate tiles: the fitted note, or a short line when none.
+fn gate_panel_under_tiles(notes: &[String]) -> Vec<&str> {
+    if notes.is_empty() {
+        vec![GATE_PANEL_INTRO]
+    } else {
+        notes.iter().map(String::as_str).collect()
+    }
+}
+
+/// A range in tiles from the data: "6", "6.5".
+pub(crate) fn format_range_tiles(range: f32) -> String {
+    let rounded = (range * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+/// What a fitted gate does, as the tile's tooltip and the card's notes
+/// both say it (lower case; it follows a colon): "fires 1 arrow every
+/// 2.5 seconds within 6 tiles of its walls".
+fn gate_shooting(fitting: &shared::GateUpgradeDef, tick_rate: u32) -> String {
+    let attack = fitting.attack;
+    let volley = fitting.kind.volley_phrase(attack.arrows);
+    format!(
+        "fires {volley} every {} within {} tiles of its walls",
+        seconds_label(attack.cooldown_ticks, tick_rate),
+        format_range_tiles(attack.range)
+    )
+}
+
+/// Why `player` can't fit `fitting` to `gate` yet, besides its price.
+fn gate_upgrade_blocker(
+    fitting: &shared::GateUpgradeDef,
+    fitted: &[GateUpgrade],
+    player: &PlayerSnapshot,
+    info: &crate::session::MatchInfo,
+) -> Option<String> {
+    if let Some(req) = fitting.requires {
+        if !fitted.contains(&req) {
+            return Some(format!("Needs {}", req.label()));
+        }
+    }
+    if let Some(age) = &fitting.required_age {
+        let tree = info.tech_tree();
+        if !tree.age_reached(&player.current_age.0, age) {
+            let name = tree
+                .get_age(age)
+                .map_or(age.as_str(), |age| age.name.as_str());
+            return Some(format!("Needs the {name}"));
+        }
+    }
+    None
+}
+
+/// A gate's card: what it does, and what each fitting it has does.
+fn gate_card(one: &EntitySnapshot, def: &BuildingDef, tick_rate: u32) -> Card {
+    let notes = def
+        .gate_upgrades
+        .iter()
+        .filter(|fitting| one.gate_upgrades.contains(&fitting.kind))
+        .max_by_key(|fitting| fitting.kind.tier())
+        .map(|fitting| {
+            format!(
+                "Fitted with {}: {}.",
+                fitting.kind.label(),
+                gate_shooting(fitting, tick_rate)
+            )
+        })
+        .into_iter()
+        .collect();
+    Card::Gate {
+        building: one.id,
+        notes,
+    }
+}
+
 /// What a finished wonder's card says about attacking it.
 const WONDER_UNTOUCHABLE: &str =
     "A wonder can't be attacked: it changes hands only with the city it stands in.";
@@ -1588,10 +1746,16 @@ fn with_unlocks(description: &str, unlocks: &[&BuildingDef]) -> String {
     }
 }
 
-/// "Research: 40 seconds"
+/// "Research: 40 seconds"; a half second is shown ("2.5 seconds"), and
+/// whole seconds stay whole.
 fn seconds_label(ticks: u32, tick_rate: u32) -> String {
-    let seconds = ticks as f32 / tick_rate.max(1) as f32;
-    format!("{seconds:.0} seconds")
+    let rate = tick_rate.max(1);
+    let tenths = (ticks * 10 + rate / 2) / rate;
+    if tenths.is_multiple_of(10) {
+        format!("{} seconds", tenths / 10)
+    } else {
+        format!("{}.{} seconds", tenths / 10, tenths % 10)
+    }
 }
 
 fn resource_word(resource: shared::ResourceType) -> &'static str {
@@ -2337,6 +2501,25 @@ fn icon_side(ui: &egui::Ui, count: usize, width: f32) -> f32 {
     side
 }
 
+/// Four gate fittings in one row: wide cells so names and lock reasons fit.
+fn gate_upgrade_grid<'a>(
+    ui: &mut egui::Ui,
+    tiles: impl Iterator<Item = &'a Tile>,
+    width: f32,
+) -> Option<usize> {
+    let tiles: Vec<&Tile> = tiles.collect();
+    if tiles.is_empty() {
+        return None;
+    }
+    let columns = tiles.len();
+    let cell_w = (width / columns as f32).floor();
+    let cell_h = 64.0_f32;
+    match cells(ui, &tiles, vec2(cell_w, cell_h), columns) {
+        Some(TileClick::Primary(index)) => Some(index),
+        _ => None,
+    }
+}
+
 /// Square art cells in a grid with no gaps (the build menu, units to
 /// train). Hovering one shows its name, description and cost. Returns the
 /// index of the one clicked.
@@ -2427,6 +2610,157 @@ fn cells(
     clicked
 }
 
+/// Horizontal paint position for a centre-aligned wrapped galley: layout is
+/// anchored at x = 0, so paint at the cell's centre x.
+fn centered_wrap_galley_x(cell_center_x: f32) -> f32 {
+    cell_center_x
+}
+
+fn wrapped_subtitle_galley(
+    painter: &egui::Painter,
+    text: &str,
+    size: f32,
+    color: Color32,
+    max_width: f32,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: FontId::proportional(size),
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = max_width;
+    job.halign = egui::Align::Center;
+    painter.layout_job(job)
+}
+
+struct WrappedGalleyAt {
+    y: f32,
+    galley: Arc<egui::Galley>,
+}
+
+struct WrappedTextCellPlan {
+    center_x: f32,
+    title: WrappedGalleyAt,
+    subtitle: Option<WrappedGalleyAt>,
+    sub_color: Color32,
+    price: Option<cost::Fitted>,
+    price_y: Option<f32>,
+}
+
+#[cfg(test)]
+impl WrappedTextCellPlan {
+    fn painted_horizontal_bounds(&self, at: &WrappedGalleyAt) -> (f32, f32) {
+        let x = centered_wrap_galley_x(self.center_x);
+        (x + at.galley.rect.left(), x + at.galley.rect.right())
+    }
+}
+
+fn plan_wrapped_text_cell(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    tile: &Tile,
+    usable: bool,
+    color: Color32,
+) -> WrappedTextCellPlan {
+    let room = rect.width() - 8.0;
+    let price = tile
+        .price
+        .filter(|_| tile.subtitle.is_empty() && !tile.done)
+        .map(|price| {
+            let colour = if usable {
+                palette::PARCHMENT_DIM
+            } else {
+                palette::PARCHMENT_DIM.gamma_multiply(0.75)
+            };
+            cost::fit(painter, &price, colour, &tile.short, room, 10.5, 7.5)
+        });
+    let two_lines = rect.height() >= 36.0 && (!tile.subtitle.is_empty() || price.is_some());
+    let sub_color = if usable || tile.done {
+        palette::PARCHMENT_DIM
+    } else {
+        palette::DANGER.gamma_multiply(0.8)
+    };
+    let sub_galley = if let (true, Some(_price)) = (two_lines, &price) {
+        None
+    } else if two_lines {
+        let mut sub_size = 9.0;
+        let mut sub_galley =
+            wrapped_subtitle_galley(painter, &tile.subtitle, sub_size, sub_color, room);
+        let max_sub_h = (rect.height() * 0.45).max(14.0);
+        while sub_galley.size().y > max_sub_h && sub_size > 7.0 {
+            sub_size -= 0.5;
+            sub_galley =
+                wrapped_subtitle_galley(painter, &tile.subtitle, sub_size, sub_color, room);
+        }
+        Some(sub_galley)
+    } else {
+        None
+    };
+    let sub_h = sub_galley
+        .as_ref()
+        .map(|g| g.size().y)
+        .unwrap_or_else(|| price.as_ref().map(|p| p.height()).unwrap_or(0.0));
+    let below = price
+        .as_ref()
+        .filter(|_| two_lines)
+        .map_or(0.0, |price| (price.height() - 12.0).max(0.0));
+    let gap = if two_lines { 3.0 } else { 0.0 };
+    let title_max_h = (rect.height() - sub_h - gap - 4.0 - below).max(12.0);
+    let mut size = (rect.height() * 0.46).clamp(8.0, 12.5);
+    let mut title = theme::display_galley_wrap(ui, &tile.title, size, 0.4, color, room);
+    while (title.size().y > title_max_h || title.size().x > room + 0.5) && size > 7.5 {
+        size -= 0.5;
+        title = theme::display_galley_wrap(ui, &tile.title, size, 0.4, color, room);
+    }
+    let title_h = title.size().y;
+    let block_h = title_h + if two_lines { gap + sub_h } else { 0.0 };
+    let block_top = rect.center().y - block_h / 2.0 - below / 2.0;
+    let subtitle = sub_galley.map(|galley| WrappedGalleyAt {
+        y: block_top + title_h + gap,
+        galley,
+    });
+    let price_y = price
+        .as_ref()
+        .filter(|_| two_lines)
+        .map(|_| block_top + title_h + gap + 2.0 - below / 2.0);
+    WrappedTextCellPlan {
+        center_x: rect.center().x,
+        title: WrappedGalleyAt {
+            y: block_top,
+            galley: title,
+        },
+        subtitle,
+        sub_color,
+        price,
+        price_y,
+    }
+}
+
+/// Text cells with [`Tile::wrap`]: display-font title and subtitle, each
+/// wrapped and centred, sized to stay inside `rect`.
+fn paint_wrapped_text_cell(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    tile: &Tile,
+    usable: bool,
+    color: Color32,
+) {
+    let plan = plan_wrapped_text_cell(ui, painter, rect, tile, usable, color);
+    let clip = painter.with_clip_rect(rect.shrink(2.0));
+    let x = centered_wrap_galley_x(plan.center_x);
+    clip.galley(egui::pos2(x, plan.title.y), plan.title.galley, color);
+    if let (Some(price), Some(y)) = (&plan.price, plan.price_y) {
+        price.paint(&clip, egui::pos2(plan.center_x, y));
+    } else if let Some(sub) = plan.subtitle {
+        clip.galley(egui::pos2(x, sub.y), sub.galley, plan.sub_color);
+    }
+}
+
 /// One cell of the card: its art, or its name (with a line under it when
 /// the cell is tall enough). Done cells are marked with a tick, cells under
 /// way fill a strip along the bottom, and cells that can't be used get a
@@ -2499,63 +2833,70 @@ fn paint_cell(ui: &egui::Ui, rect: egui::Rect, tile: &Tile, hovered: bool) {
                     };
                     cost::fit(painter, &price, colour, &tile.short, room, 10.5, 7.5)
                 });
-            let two_lines = rect.height() >= 36.0 && (!tile.subtitle.is_empty() || price.is_some());
-            // As large as the cell's height allows, then smaller until the
-            // name fits its width; past the smallest readable size, cut
-            // short (the tooltip has it in full).
-            let mut size = (rect.height() * 0.46).clamp(10.0, 12.5);
-            let mut galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
-            while galley.size().x > room && size > 8.0 {
-                size -= 0.5;
-                galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
-            }
-            if galley.size().x > room {
-                galley = theme::display_galley_within(ui, &tile.title, size, 0.4, color, room);
-            }
-            // A price on two lines pushes the title up to make room.
-            let below = price
-                .as_ref()
-                .filter(|_| two_lines)
-                .map_or(0.0, |price| (price.height() - 12.0).max(0.0));
-            let title_y = if two_lines {
-                rect.center().y - galley.size().y + 1.0 - below / 2.0
+            if tile.wrap {
+                paint_wrapped_text_cell(ui, painter, rect, tile, usable, color);
             } else {
-                rect.center().y - galley.size().y / 2.0
-            };
-            let x = rect.center().x - galley.size().x.min(rect.width() - 6.0) / 2.0;
-            painter
-                .with_clip_rect(rect.shrink(2.0))
-                .galley(egui::pos2(x, title_y), galley, color);
-            if let (true, Some(price)) = (two_lines, &price) {
-                let top = egui::pos2(rect.center().x, rect.center().y + 2.0 - below / 2.0);
-                price.paint(&painter.with_clip_rect(rect.shrink(2.0)), top);
-            } else if two_lines {
-                let sub_color = if usable || tile.done {
-                    palette::PARCHMENT_DIM
+                let two_lines =
+                    rect.height() >= 36.0 && (!tile.subtitle.is_empty() || price.is_some());
+                // As large as the cell's height allows, then smaller until the
+                // name fits its width; past the smallest readable size, cut
+                // short (the tooltip has it in full).
+                let mut size = (rect.height() * 0.46).clamp(10.0, 12.5);
+                let mut galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
+                while galley.size().x > room && size > 8.0 {
+                    size -= 0.5;
+                    galley = theme::display_galley(ui, &tile.title, size, 0.4, color);
+                }
+                if galley.size().x > room {
+                    galley = theme::display_galley_within(ui, &tile.title, size, 0.4, color, room);
+                }
+                // A price on two lines pushes the title up to make room.
+                let below = price
+                    .as_ref()
+                    .filter(|_| two_lines)
+                    .map_or(0.0, |price| (price.height() - 12.0).max(0.0));
+                let title_y = if two_lines {
+                    rect.center().y - galley.size().y + 1.0 - below / 2.0
                 } else {
-                    palette::DANGER.gamma_multiply(0.8)
+                    rect.center().y - galley.size().y / 2.0
                 };
-                // Shrinks to fit: three resources don't fit at the usual size.
-                let room = rect.width() - 8.0;
-                let mut sub_size = 10.0;
-                let wide = painter
-                    .layout_no_wrap(
-                        tile.subtitle.clone(),
+                let x = rect.center().x - galley.size().x.min(rect.width() - 6.0) / 2.0;
+                painter.with_clip_rect(rect.shrink(2.0)).galley(
+                    egui::pos2(x, title_y),
+                    galley,
+                    color,
+                );
+                if let (true, Some(price)) = (two_lines, &price) {
+                    let top = egui::pos2(rect.center().x, rect.center().y + 2.0 - below / 2.0);
+                    price.paint(&painter.with_clip_rect(rect.shrink(2.0)), top);
+                } else if two_lines {
+                    let sub_color = if usable || tile.done {
+                        palette::PARCHMENT_DIM
+                    } else {
+                        palette::DANGER.gamma_multiply(0.8)
+                    };
+                    // Shrinks to fit: three resources don't fit at the usual size.
+                    let room = rect.width() - 8.0;
+                    let mut sub_size = 10.0;
+                    let wide = painter
+                        .layout_no_wrap(
+                            tile.subtitle.clone(),
+                            FontId::proportional(sub_size),
+                            sub_color,
+                        )
+                        .size()
+                        .x;
+                    if wide > room {
+                        sub_size = (sub_size * room / wide).max(7.0);
+                    }
+                    painter.with_clip_rect(rect.shrink(2.0)).text(
+                        egui::pos2(rect.center().x, rect.center().y + 2.0),
+                        Align2::CENTER_TOP,
+                        &tile.subtitle,
                         FontId::proportional(sub_size),
                         sub_color,
-                    )
-                    .size()
-                    .x;
-                if wide > room {
-                    sub_size = (sub_size * room / wide).max(7.0);
+                    );
                 }
-                painter.with_clip_rect(rect.shrink(2.0)).text(
-                    egui::pos2(rect.center().x, rect.center().y + 2.0),
-                    Align2::CENTER_TOP,
-                    &tile.subtitle,
-                    FontId::proportional(sub_size),
-                    sub_color,
-                );
             }
         }
     }
@@ -3158,6 +3499,117 @@ mod tests {
     }
 
     #[test]
+    fn seconds_label_shows_a_half_second_and_whole_seconds_whole() {
+        assert_eq!(seconds_label(40, 20), "2 seconds");
+        assert_eq!(seconds_label(50, 20), "2.5 seconds");
+        assert_eq!(seconds_label(800, 20), "40 seconds");
+        assert_eq!(seconds_label(350, 20), "17.5 seconds");
+    }
+
+    #[test]
+    fn gate_card_fitted_note_is_shown_under_the_tiles() {
+        let data = sim::GameData::embedded();
+        let def = data
+            .building_defs
+            .for_type(BuildingType::Gate)
+            .expect("gate");
+        let mut gate = shared::MapNode {
+            id: EntityId::new(7),
+            resource: ResourceType::Wood,
+            position: [0.0; 3],
+        }
+        .entity();
+        gate.entity_type = EntityType::Building(BuildingType::Gate);
+        gate.gate_upgrades = vec![GateUpgrade::Arrows];
+        let Card::Gate { notes, .. } = gate_card(&gate, def, 20) else {
+            panic!("gate card");
+        };
+        let under = gate_panel_under_tiles(&notes);
+        assert_eq!(under.len(), 1, "{notes:?}");
+        assert!(under[0].contains("fires 1 arrow"), "{}", under[0]);
+        assert!(
+            !under[0].contains("Shoots"),
+            "old 'shoots' filter would hide this note"
+        );
+    }
+
+    #[test]
+    fn format_range_tiles_shows_halves_and_whole_numbers() {
+        assert_eq!(format_range_tiles(6.0), "6");
+        assert_eq!(format_range_tiles(6.5), "6.5");
+        assert_eq!(format_range_tiles(7.5), "7.5");
+    }
+
+    #[test]
+    fn gate_shooting_uses_a_singular_volley_word_for_one() {
+        let data = sim::GameData::embedded();
+        let arrows = data
+            .building_defs
+            .for_type(BuildingType::Gate)
+            .unwrap()
+            .gate_upgrade(GateUpgrade::Arrows)
+            .unwrap();
+        let text = gate_shooting(arrows, 20);
+        assert!(text.contains("fires 1 arrow"), "{text}");
+        assert!(!text.contains("1 arrows"), "{text}");
+        let crossbows = data
+            .building_defs
+            .for_type(BuildingType::Gate)
+            .unwrap()
+            .gate_upgrade(GateUpgrade::Crossbows)
+            .unwrap();
+        let bolts = gate_shooting(crossbows, 20);
+        assert!(bolts.contains("1 bolt"), "{bolts}");
+    }
+
+    #[test]
+    fn a_gates_card_names_the_fittings_it_has() {
+        let data = sim::GameData::embedded();
+        let def = data
+            .building_defs
+            .for_type(BuildingType::Gate)
+            .expect("the gate's definition");
+        let mut gate = shared::MapNode {
+            id: EntityId::new(7),
+            resource: ResourceType::Wood,
+            position: [0.0; 3],
+        }
+        .entity();
+        gate.entity_type = EntityType::Building(BuildingType::Gate);
+        match gate_card(&gate, def, 20) {
+            Card::Gate { building, notes } => {
+                assert_eq!(building, EntityId::new(7));
+                assert!(
+                    !notes.iter().any(|note| note.contains("Fitted with")),
+                    "{notes:?}"
+                );
+            }
+            _ => panic!("a gate's card"),
+        }
+        gate.gate_upgrades = vec![GateUpgrade::Arrows];
+        match gate_card(&gate, def, 20) {
+            Card::Gate { notes, .. } => {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|note| note.contains("Fitted with Arrow slits")),
+                    "{notes:?}"
+                );
+                assert!(
+                    notes.iter().any(|note| note.contains("within 6 tiles")),
+                    "{notes:?}"
+                );
+                // The half second is shown, not rounded away.
+                assert!(
+                    notes.iter().any(|note| note.contains("every 2.5 seconds")),
+                    "{notes:?}"
+                );
+            }
+            _ => panic!("a gate's card"),
+        }
+    }
+
+    #[test]
     fn the_army_card_lights_the_armed_order_and_the_stance_they_share() {
         // Nothing armed: no order tile is lit, and each says what it does.
         let idle = order_tiles(None);
@@ -3310,5 +3762,139 @@ mod tests {
         assert_eq!(line_label("military"), "Military");
         assert_eq!(line_label("granary"), "Farming");
         assert_eq!(line_label("smelter"), "Quarrying");
+    }
+
+    #[test]
+    fn army_order_tiles_keep_shrink_to_fit_display_title() {
+        for tile in order_tiles(None) {
+            assert!(!tile.wrap, "order tile should not wrap: {}", tile.title);
+        }
+        for stance in Stance::ALL {
+            assert!(!stance_tile(stance, false).wrap);
+        }
+    }
+
+    #[test]
+    fn wrapped_gate_cell_centred_text_stays_inside_the_cell() {
+        use egui::{pos2, vec2, Rect};
+
+        let sample = Tile {
+            title: "Machine-gun nests".to_owned(),
+            subtitle: "Needs the Medieval Age".to_owned(),
+            wrap: true,
+            enabled: false,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        for width in [82.0_f32, 98.0] {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(width, 64.0));
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
+                ..Default::default()
+            };
+            let mut plan = None;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    plan = Some(plan_wrapped_text_cell(
+                        ui,
+                        ui.painter(),
+                        rect,
+                        &sample,
+                        false,
+                        palette::PARCHMENT,
+                    ));
+                });
+            });
+            let plan = plan.expect("layout");
+            let check = |at: &WrappedGalleyAt| {
+                let (left, right) = plan.painted_horizontal_bounds(at);
+                assert!(
+                    left >= rect.left() - 0.5,
+                    "width {width}: left {left} before {}",
+                    rect.left()
+                );
+                assert!(
+                    right <= rect.right() + 0.5,
+                    "width {width}: right {right} past {}",
+                    rect.right()
+                );
+            };
+            check(&plan.title);
+            check(plan.subtitle.as_ref().expect("subtitle"));
+        }
+    }
+
+    #[test]
+    fn gate_upgrade_blocker_checks_prerequisites_and_ages() {
+        use shared::AgeId;
+
+        let data = sim::GameData::embedded();
+        let def = data
+            .building_defs
+            .for_type(BuildingType::Gate)
+            .expect("gate");
+        let crossbows = def.gate_upgrade(GateUpgrade::Crossbows).expect("crossbows");
+        let machine_guns = def
+            .gate_upgrade(GateUpgrade::MachineGuns)
+            .expect("machine guns");
+        let info = crate::session::MatchInfo::new(
+            1,
+            &shared::SkirmishSetup::default(),
+            Default::default(),
+        );
+        let player = |age: &str| PlayerSnapshot {
+            id: PlayerId::PLAYER_1,
+            resources: ResourceBundle::ZERO,
+            population: 0,
+            population_cap: 0,
+            current_age: AgeId::new(age),
+            researched_techs: vec![],
+            storage: ResourceBundle::ZERO,
+            income: ResourceBundle::ZERO,
+            ordered: vec![],
+            status: Default::default(),
+            capital: None,
+            land_share: 0,
+            trade_roads: vec![],
+            ruler: None,
+            rares: Vec::new(),
+            looted: ResourceBundle::ZERO,
+            goals: Vec::new(),
+            resigned: false,
+        };
+
+        assert_eq!(
+            gate_upgrade_blocker(crossbows, &[], &player("classical_age"), &info).as_deref(),
+            Some("Needs Arrow slits")
+        );
+        assert_eq!(
+            gate_upgrade_blocker(
+                crossbows,
+                &[GateUpgrade::Arrows],
+                &player("classical_age"),
+                &info
+            )
+            .as_deref(),
+            Some("Needs the Medieval Age")
+        );
+        assert_eq!(
+            gate_upgrade_blocker(
+                crossbows,
+                &[GateUpgrade::Arrows],
+                &player("medieval_age"),
+                &info
+            ),
+            None
+        );
+        assert_eq!(
+            gate_upgrade_blocker(
+                machine_guns,
+                &[GateUpgrade::Arrows, GateUpgrade::Crossbows],
+                &player("modern_age"),
+                &info
+            )
+            .as_deref(),
+            Some("Needs Gun ports")
+        );
     }
 }

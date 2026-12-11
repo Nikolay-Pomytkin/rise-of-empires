@@ -416,7 +416,7 @@ BuildingDefs(
             building_type: Gate,
             category: Military,
             name: "Gate",
-            description: "A gate in your wall: your units walk through it, and it stays shut to everyone else. As strong as the wall",
+            description: "A gate in your wall: your units walk through it, and it stays shut to everyone else. As strong as the wall. Select a finished gate to fit stronger weapons to it as your empire advances; each fitting is bought once for that gate, and it shoots at enemies near it",
             cost: (stone: 6),
             build_ticks: 80,
             hp: 500,
@@ -424,6 +424,65 @@ BuildingDefs(
             sight: 3.0,
             armor: 3,
             required_age: Some("classical_age"),
+            // Arrow slits: fitted for a price to a finished gate
+            // (GameCommand::UpgradeGate), it shoots like a castle, less
+            // strongly, at enemies within reach of its walls.
+            gate_upgrades: [
+                (
+                    kind: Arrows,
+                    cost: (wood: 10, stone: 30),
+                    attack: (
+                        attack: 6,
+                        range: 6.0,
+                        cooldown_ticks: 50,
+                        arrows: 1,
+                        per_soldier: 0,
+                        max_arrows: 1,
+                    ),
+                ),
+                (
+                    kind: Crossbows,
+                    cost: (wood: 25, stone: 60),
+                    required_age: Some("medieval_age"),
+                    requires: Some(Arrows),
+                    attack: (
+                        attack: 8,
+                        range: 6.5,
+                        cooldown_ticks: 48,
+                        arrows: 1,
+                        per_soldier: 0,
+                        max_arrows: 2,
+                    ),
+                ),
+                (
+                    kind: GunPorts,
+                    cost: (wood: 40, stone: 90, gold: 30),
+                    required_age: Some("enlightenment_age"),
+                    requires: Some(Crossbows),
+                    attack: (
+                        attack: 10,
+                        range: 7.0,
+                        cooldown_ticks: 45,
+                        arrows: 2,
+                        per_soldier: 0,
+                        max_arrows: 2,
+                    ),
+                ),
+                (
+                    kind: MachineGuns,
+                    cost: (stone: 120, gold: 60, oil: 20),
+                    required_age: Some("modern_age"),
+                    requires: Some(GunPorts),
+                    attack: (
+                        attack: 12,
+                        range: 7.5,
+                        cooldown_ticks: 42,
+                        arrows: 2,
+                        per_soldier: 0,
+                        max_arrows: 3,
+                    ),
+                ),
+            ],
         ),
         // Wonders. Classical ones take 2.5 minutes with a full crew of 10,
         // Medieval ones 4; prices fit what a city can store with its

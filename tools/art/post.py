@@ -123,7 +123,36 @@ ASSETS_CFG = {
     "merchant_camp": ("buildings", 5, 0.0, 0.6),
     # Walls and gates (blender/walls.py), one look for every culture: a
     # tile each, composed by the game from these pieces.
-    **{name: ("buildings", 4, 0.0, 0.5) for name in ("wall_post", "wall_span_x", "wall_span_z", "gate_x", "gate_z")},
+    **{
+        name: ("buildings", 4, 0.0, 0.5)
+        for name in (
+            "wall_post",
+            "wall_span_x",
+            "wall_span_z",
+            "gate_x",
+            "gate_z",
+            "gate_x_w1",
+            "gate_z_w1",
+            "gate_x_w2",
+            "gate_z_w2",
+            "gate_x_w3",
+            "gate_z_w3",
+            "gate_x_w4",
+            "gate_z_w4",
+            "gate_small_x",
+            "gate_small_z",
+            "gate_small_x_w1",
+            "gate_small_z_w1",
+            "gate_small_x_w2",
+            "gate_small_z_w2",
+            "gate_small_x_w3",
+            "gate_small_z_w3",
+            "gate_small_x_w4",
+            "gate_small_z_w4",
+            "wall_span_screen_ew",
+            "wall_span_screen_ns",
+        )
+    },
     # Wonders: one look for every culture.
     **{
         name: ("buildings", 6, 0.0, 3.0)

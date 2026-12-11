@@ -1,0 +1,890 @@
+//! Dev-only: capture fixed wall/gate scenes to PNG and exit (native debug).
+//!
+//!   `roe_client --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+mod imp {
+    use bevy::ecs::system::NonSendMut;
+    use bevy::prelude::*;
+    use bevy::render::view::screenshot::{save_to_disk, Capturing, Screenshot};
+    use shared::walls::{snap_to_border, wall_plan, TileGround};
+    use shared::{
+        AgeId, BuildingType, EntityId, EntitySnapshot, EntityType, GateUpgrade, MapKind, PlayerId,
+        PlayerSnapshot, ResourceBundle, WorldSnapshot,
+    };
+
+    /// Fixed seed and open map so capture scenes land on a predictable map.
+    pub const DEV_CAPTURE_SEED: u64 = 9_001_337;
+    /// After art and terrain are up, wait this many frames (~1s) before the shot.
+    const CAPTURE_WAIT_FRAMES: u32 = 60;
+
+    use crate::fog::FogOfWar;
+    use crate::game_state::{GameSetupData, GameState};
+    use crate::iso::grid_to_screen;
+    use crate::render::{ArtAssets, MatchArtLoading};
+    use crate::session::SimSession;
+
+    /// Gate used in `gate_panel_*` captures (selected in the command card).
+    pub const PANEL_GATE: EntityId = EntityId(42);
+
+    #[derive(Resource, Clone)]
+    pub struct DevCapture {
+        pub scene: String,
+        pub shots: Vec<(f32, std::path::PathBuf)>,
+        /// Show the in-game HUD (command card) during capture.
+        pub show_hud: bool,
+        /// Override the window resolution for this capture (defaults to 1280×720).
+        pub window_size: Option<(u32, u32)>,
+        shot_index: usize,
+        awaiting_save: bool,
+        phase: Phase,
+        settle_frames: u32,
+        late_promoted: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Phase {
+        WaitingArt,
+        Settled,
+    }
+
+    fn scene_uses_late_promotion(name: &str) -> bool {
+        name.starts_with("gatehouse_late") || name.starts_with("gates_stepped_late")
+    }
+
+    pub struct DevCapturePlugin;
+
+    impl Plugin for DevCapturePlugin {
+        fn build(&self, app: &mut App) {
+            app.add_systems(Startup, boot_dev_capture)
+                .add_systems(Update, prep_capture.before(crate::session::drive_sim))
+                .add_systems(
+                    Update,
+                    (
+                        dev_capture_tick
+                            .after(crate::presentation::sync_presentation)
+                            .after(crate::render::walls::sync_wall_spans),
+                        quit_after_screenshot,
+                    )
+                        .run_if(in_state(GameState::InGame))
+                        .run_if(resource_exists::<DevCapture>),
+                );
+        }
+    }
+
+    pub fn not_capturing(capture: Option<Res<DevCapture>>) -> bool {
+        capture.is_none()
+    }
+
+    /// Command card and related HUD while capturing a gate panel scene.
+    pub fn hud_allowed(capture: Option<Res<DevCapture>>) -> bool {
+        capture.as_ref().is_none_or(|cfg| cfg.show_hud)
+    }
+
+    fn capture_shots(scene: &str, output: &std::path::Path) -> Vec<(f32, std::path::PathBuf)> {
+        let stem = output
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("capture");
+        let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("png");
+        let parent = output.parent().unwrap_or(std::path::Path::new("."));
+        let close = parent.join(format!("{stem}_close.{ext}"));
+        let (wide, tight) = capture_zoom_pair(scene);
+        vec![(wide, output.to_path_buf()), (tight, close)]
+    }
+
+    /// Game default zoom, then a closer framing of the same scene.
+    fn capture_zoom_pair(scene: &str) -> (f32, f32) {
+        if scene.starts_with("gates_row") {
+            (1.0, 0.52)
+        } else if scene.starts_with("gate_panel") {
+            (1.2, 0.85)
+        } else if scene.starts_with("gates_stair") {
+            (1.05, 0.62)
+        } else if scene == "real_plan" {
+            (1.0, 0.58)
+        } else if scene.starts_with("gatehouse_ends") || scene.starts_with("gatehouse_late") {
+            (1.0, 0.45)
+        } else if scene.starts_with("gates_stepped_late") {
+            (1.0, 0.5)
+        } else if scene.contains("border_diag") {
+            (1.05, 0.62)
+        } else {
+            (1.0, 0.6)
+        }
+    }
+
+    impl DevCapture {
+        pub fn parse_args() -> Option<Self> {
+            let mut args = std::env::args().skip(1);
+            if args.next()? != "--dev-capture" {
+                return None;
+            }
+            let scene = args.next()?;
+            let output: std::path::PathBuf = args.next()?.into();
+            let window_size = args.next().and_then(parse_window_size);
+            Some(Self {
+                scene: scene.clone(),
+                shots: capture_shots(&scene, &output),
+                show_hud: scene.starts_with("gate_panel_"),
+                window_size,
+                shot_index: 0,
+                awaiting_save: false,
+                phase: Phase::WaitingArt,
+                settle_frames: 0,
+                late_promoted: false,
+            })
+        }
+    }
+
+    fn parse_window_size(spec: String) -> Option<(u32, u32)> {
+        let (w, h) = spec.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    }
+
+    fn boot_dev_capture(
+        capture: Option<Res<DevCapture>>,
+        mut setup: ResMut<GameSetupData>,
+        mut settings: ResMut<crate::settings::Settings>,
+        mut next: ResMut<NextState<GameState>>,
+        mut window: Query<&mut Window>,
+    ) {
+        if capture.is_none() {
+            return;
+        }
+        if let (Some(cfg), Ok(mut win)) = (capture.as_ref(), window.single_mut()) {
+            if let Some((w, h)) = cfg.window_size {
+                win.resolution.set(w as f32, h as f32);
+            }
+        }
+        setup.selected_empire = Some(shared::EmpireId("romans".to_string()));
+        setup.selected_leader = Some(shared::LeaderId("julius_caesar".to_string()));
+        setup.player_setup = Some(shared::PlayerSetup::new(
+            shared::EmpireId("romans".to_string()),
+            shared::LeaderId("julius_caesar".to_string()),
+        ));
+        setup.ai_opponents = 4;
+        setup.tutorial = false;
+        setup.map = MapKind::Open;
+        setup.seed = DEV_CAPTURE_SEED;
+        settings.scenery = false;
+        next.set(GameState::InGame);
+    }
+
+    fn prep_capture(
+        capture: Option<Res<DevCapture>>,
+        mut fog: Option<ResMut<FogOfWar>>,
+        mut screen_diag: ResMut<crate::render::walls::ScreenDiagonalWallSpans>,
+        tips: ResMut<crate::ui::Tips>,
+    ) {
+        let Some(cfg) = capture else {
+            return;
+        };
+        crate::ui::suppress_tips_for_capture(tips);
+        if let Some(fog) = fog.as_mut() {
+            fog.reveal_all = true;
+        }
+        screen_diag.0 = cfg.scene.starts_with("border_diag") && !cfg.scene.contains("legacy");
+    }
+
+    pub(crate) fn snapshot_for_scene(name: &str) -> WorldSnapshot {
+        let finished_wings = !scene_uses_late_promotion(name);
+        build_scene(name, finished_wings)
+    }
+
+    fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        let mut snapshot = WorldSnapshot::new(100);
+        snapshot.players = players_for_scene(name);
+        let mut id = 1u64;
+        let mut next_id = || {
+            id += 1;
+            EntityId(id - 1)
+        };
+        snapshot.entities = if name.starts_with("gates_row_x") {
+            build_gates_row(&mut next_id, true, name)
+        } else if name.starts_with("gates_row_z") {
+            build_gates_row(&mut next_id, false, name)
+        } else if name.starts_with("gates_stair") {
+            build_gates_stair(&mut next_id)
+        } else if name.starts_with("real_plan") {
+            build_real_plan(&mut next_id)
+        } else if name.starts_with("gatehouse_late_x") {
+            build_gatehouse_late(true, finished_wings)
+        } else if name.starts_with("gatehouse_late_z") {
+            build_gatehouse_late(false, finished_wings)
+        } else if name.starts_with("gates_stepped_late") {
+            build_gates_stepped(finished_wings)
+        } else if name.starts_with("gatehouse_ends_x") {
+            build_gatehouse_ends(&mut next_id, true)
+        } else if name.starts_with("gatehouse_ends_z") {
+            build_gatehouse_ends(&mut next_id, false)
+        } else if name.starts_with("border_diag") {
+            build_diagonal_border(&mut next_id, PlayerId::PLAYER_1)
+        } else if name == "gate_panel_classical" {
+            build_gate_panel(0)
+        } else if name == "gate_panel_classical_fitted" {
+            build_gate_panel(1)
+        } else if name == "gate_panel_medieval" {
+            build_gate_panel(1)
+        } else if name == "gate_panel_modern" {
+            build_gate_panel(2)
+        } else if name == "gate_panel_modern_full" {
+            build_gate_panel(4)
+        } else {
+            Vec::new()
+        };
+        snapshot.entities.sort_by_key(|entity| entity.id);
+        snapshot
+    }
+
+    fn players_for_scene(name: &str) -> Vec<PlayerSnapshot> {
+        if name.starts_with("gates_row") || name.starts_with("gate_panel") {
+            return vec![rich_player_for_scene(name)];
+        }
+        vec![PlayerSnapshot {
+            id: PlayerId::PLAYER_1,
+            resources: ResourceBundle::ZERO,
+            population: 0,
+            population_cap: 50,
+            current_age: AgeId::new(scene_age_id(name)),
+            researched_techs: vec![scene_age_id(name)],
+            storage: ResourceBundle::ZERO,
+            income: ResourceBundle::ZERO,
+            ordered: vec![],
+            status: shared::PlayerStatus::Playing,
+            capital: None,
+            land_share: 0,
+            trade_roads: vec![],
+            ruler: None,
+            rares: vec![],
+            looted: ResourceBundle::ZERO,
+            goals: vec![],
+            resigned: false,
+        }]
+    }
+
+    fn rich_player_for_scene(name: &str) -> PlayerSnapshot {
+        PlayerSnapshot {
+            id: PlayerId::PLAYER_1,
+            resources: ResourceBundle::new(5000, 5000, 5000)
+                .with_gold(5000)
+                .with_knowledge(5000)
+                .with_oil(5000),
+            storage: ResourceBundle::new(10_000, 10_000, 10_000)
+                .with_gold(10_000)
+                .with_knowledge(10_000)
+                .with_oil(10_000),
+            population: 0,
+            population_cap: 50,
+            current_age: AgeId::new(scene_age_id(name)),
+            researched_techs: vec![scene_age_id(name)],
+            income: ResourceBundle::ZERO,
+            ordered: vec![],
+            status: shared::PlayerStatus::Playing,
+            capital: None,
+            land_share: 0,
+            trade_roads: vec![],
+            ruler: None,
+            rares: vec![],
+            looted: ResourceBundle::ZERO,
+            goals: vec![],
+            resigned: false,
+        }
+    }
+
+    fn scene_age_id(name: &str) -> String {
+        if name.contains("modern") {
+            "modern_age".to_string()
+        } else if name.contains("medieval") {
+            "medieval_age".to_string()
+        } else if name.contains("industrial") {
+            "industrial_age".to_string()
+        } else {
+            "classical_age".to_string()
+        }
+    }
+
+    /// Five gatehouses in a row (0–4 ladder rungs fitted), one owner.
+    fn build_gates_row(
+        next_id: &mut impl FnMut() -> EntityId,
+        along_x: bool,
+        _name: &str,
+    ) -> Vec<EntitySnapshot> {
+        let centers = [-16, -8, 0, 8, 16];
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        for (i, &c) in centers.iter().enumerate() {
+            let (gx, gz) = if along_x { (c, 0) } else { (0, c) };
+            let mut gate = wall_piece(next_id(), owner, gx, gz);
+            gate.entity_type = EntityType::Building(BuildingType::Gate);
+            gate.gate_upgrades = GateUpgrade::ALL.iter().take(i).copied().collect();
+            out.push(gate);
+        }
+        if along_x {
+            for x in -24..=24 {
+                if centers.contains(&x) {
+                    continue;
+                }
+                out.push(wall_piece(next_id(), owner, x, 0));
+            }
+        } else {
+            for z in -24..=24 {
+                if centers.contains(&z) {
+                    continue;
+                }
+                out.push(wall_piece(next_id(), owner, 0, z));
+            }
+        }
+        out
+    }
+
+    /// One gate for a command-card capture (`PANEL_GATE`), with `rungs` fitted.
+    fn build_gate_panel(rungs: usize) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let mut next = 42u64;
+        let mut next_id = || {
+            next += 1;
+            EntityId(next)
+        };
+        let mut gate = wall_piece(PANEL_GATE, owner, 0, 0);
+        gate.entity_type = EntityType::Building(BuildingType::Gate);
+        gate.gate_upgrades = GateUpgrade::ALL.iter().take(rungs).copied().collect();
+        out.push(gate);
+        for x in -4..=4 {
+            if x == 0 {
+                continue;
+            }
+            out.push(wall_piece(next_id(), owner, x, 0));
+        }
+        out
+    }
+
+    fn build_gatehouse_ends(
+        next_id: &mut impl FnMut() -> EntityId,
+        along_x: bool,
+    ) -> Vec<EntitySnapshot> {
+        let _ = next_id;
+        build_gatehouse_late(along_x, true)
+    }
+
+    /// Straight run with one gate; fixed ids. Early: wing walls under construction.
+    fn build_gatehouse_late(along_x: bool, finished_wings: bool) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = Vec::new();
+        let wing = |x: i32, z: i32| (x, z);
+        if along_x {
+            for x in -5_i32..=5 {
+                let id = EntityId(600 + (x + 5) as u64);
+                if x == 0 {
+                    let mut gate = wall_piece(id, owner, x, 0);
+                    gate.entity_type = EntityType::Building(BuildingType::Gate);
+                    out.push(gate);
+                } else {
+                    let mut piece = wall_piece(id, owner, x, 0);
+                    if !finished_wings && (wing(-1, 0) == (x, 0) || wing(1, 0) == (x, 0)) {
+                        piece.construction = Some(0.5);
+                    }
+                    out.push(piece);
+                }
+            }
+        } else {
+            for z in -5_i32..=5 {
+                let id = EntityId(700 + (z + 5) as u64);
+                if z == 0 {
+                    let mut gate = wall_piece(id, owner, 0, z);
+                    gate.entity_type = EntityType::Building(BuildingType::Gate);
+                    out.push(gate);
+                } else {
+                    let mut piece = wall_piece(id, owner, 0, z);
+                    if !finished_wings && (wing(0, -1) == (0, z) || wing(0, 1) == (0, z)) {
+                        piece.construction = Some(0.5);
+                    }
+                    out.push(piece);
+                }
+            }
+        }
+        out
+    }
+
+    /// Nikolay's stepped wall; fixed ids on every tile. Early: wing walls under construction.
+    fn build_gates_stepped(finished_wings: bool) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        #[derive(Clone, Copy)]
+        enum Kind {
+            Wall,
+            Wing,
+            Gate,
+        }
+        const LAYOUT: [(u64, i32, i32, Kind); 18] = [
+            (801, -1, 4, Kind::Wall),
+            (802, 0, 4, Kind::Wall),
+            (810, 0, 2, Kind::Gate),
+            (811, 0, 3, Kind::Wing),
+            (812, 0, 1, Kind::Wing),
+            (820, 0, 0, Kind::Wall),
+            (821, 1, 0, Kind::Wall),
+            (822, 1, -1, Kind::Wall),
+            (823, 1, -2, Kind::Wall),
+            (824, 2, -2, Kind::Wall),
+            (825, 2, -3, Kind::Wall),
+            (826, 2, -4, Kind::Wall),
+            (830, 3, -5, Kind::Gate),
+            (831, 3, -4, Kind::Wing),
+            (832, 3, -6, Kind::Wing),
+            (840, 4, -6, Kind::Wall),
+            (841, 4, -7, Kind::Wall),
+            (842, 5, -7, Kind::Wall),
+        ];
+        LAYOUT
+            .into_iter()
+            .map(|(id, x, z, kind)| {
+                let mut piece = wall_piece(EntityId(id), owner, x, z);
+                match kind {
+                    Kind::Gate => {
+                        piece.entity_type = EntityType::Building(BuildingType::Gate);
+                    }
+                    Kind::Wing if !finished_wings => {
+                        piece.construction = Some(0.5);
+                    }
+                    _ => {}
+                }
+                piece
+            })
+            .collect()
+    }
+
+    fn build_gates_stair(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut out = build_diagonal_border(next_id, owner);
+        out.push(wall_piece(next_id(), owner, 22, 34));
+        let mut corner_gate = wall_piece(next_id(), owner, 23, 34);
+        corner_gate.entity_type = EntityType::Building(BuildingType::Gate);
+        out.push(corner_gate);
+        let mut stair_gate = wall_piece(next_id(), owner, 28, 28);
+        stair_gate.entity_type = EntityType::Building(BuildingType::Gate);
+        out.push(stair_gate);
+        out
+    }
+
+    fn build_real_plan(next_id: &mut impl FnMut() -> EntityId) -> Vec<EntitySnapshot> {
+        let map = shared::GameMap::generate(shared::map::MapKind::Open, 1, 40);
+        let claims = [shared::territory::Claim {
+            radius: 12.0,
+            ..shared::territory::Claim::new(1, PlayerId::PLAYER_1, 0.0, 0.0)
+        }];
+        let territory = shared::Territory::compute(map.half(), &claims);
+        let me = PlayerId::PLAYER_1;
+        let from = snap_to_border(&map, &territory, me, 14.0, 0.0).unwrap();
+        let to = snap_to_border(&map, &territory, me, 0.0, 14.0).unwrap();
+        let plan = wall_plan(
+            &map,
+            &territory,
+            me,
+            from,
+            to,
+            &TileGround::default(),
+            |_, _| false,
+        )
+        .unwrap();
+        plan.into_iter()
+            .map(|piece| {
+                let mut e = wall_piece(next_id(), me, piece.tile.0, piece.tile.1);
+                if piece.gate {
+                    e.entity_type = EntityType::Building(BuildingType::Gate);
+                }
+                e
+            })
+            .collect()
+    }
+
+    fn build_diagonal_border(
+        next_id: &mut impl FnMut() -> EntityId,
+        owner: PlayerId,
+    ) -> Vec<EntitySnapshot> {
+        let mut out = Vec::new();
+        let (mut x, mut z) = (22, 34);
+        out.push(wall_piece(next_id(), owner, x, z));
+        x += 1;
+        out.push(wall_piece(next_id(), owner, x, z));
+        for _ in 0..10 {
+            z -= 1;
+            out.push(wall_piece(next_id(), owner, x, z));
+            x += 1;
+            out.push(wall_piece(next_id(), owner, x, z));
+        }
+        z -= 1;
+        out.push(wall_piece(next_id(), owner, x, z));
+        x += 1;
+        out.push(wall_piece(next_id(), owner, x, z));
+        out
+    }
+
+    fn border_diag_focus() -> (f32, f32) {
+        (27.0, 30.0)
+    }
+
+    fn wall_centroid(entities: &[EntitySnapshot]) -> (f32, f32) {
+        let (mut sx, mut sz, mut n) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for entity in entities {
+            if matches!(
+                entity.entity_type,
+                EntityType::Building(b) if b.is_wall() || b == BuildingType::Gate
+            ) {
+                sx += entity.position[0];
+                sz += entity.position[2];
+                n += 1.0;
+            }
+        }
+        if n > 0.0 {
+            (sx / n, sz / n)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
+    fn real_plan_gatehouse_focus(entities: &[EntitySnapshot]) -> (f32, f32) {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = entities.to_vec();
+        let layout = crate::render::walls::build_gatehouse_layout(&snapshot);
+        if let Some(gh) = layout.gatehouses.values().next() {
+            let (x, z) = gh.center;
+            return (x as f32, z as f32);
+        }
+        wall_centroid(entities)
+    }
+
+    fn wall_piece(eid: EntityId, owner: PlayerId, x: i32, z: i32) -> EntitySnapshot {
+        EntitySnapshot {
+            id: eid,
+            entity_type: EntityType::Building(BuildingType::Wall),
+            position: [x as f32, 0.0, z as f32],
+            owner: Some(owner),
+            health: Some((500, 500)),
+            selected_by: Vec::new(),
+            citizen: None,
+            production_queue: None,
+            construction: None,
+            workplace: None,
+            fishing: None,
+            inside: None,
+            exploring: false,
+            combat: None,
+            assimilating: None,
+            trade: None,
+            facing: None,
+            vocation: None,
+            standing: None,
+            merchant: None,
+            gate_upgrades: Vec::new(),
+        }
+    }
+
+    fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], close: bool) -> (f32, f32) {
+        if scene.starts_with("gate_panel") || scene.starts_with("gates_row") {
+            wall_centroid(entities)
+        } else if scene.starts_with("gates_stair") {
+            border_diag_focus()
+        } else if scene == "real_plan" {
+            if close {
+                real_plan_gatehouse_focus(entities)
+            } else {
+                wall_centroid(entities)
+            }
+        } else if scene.starts_with("gatehouse_ends") || scene.starts_with("gatehouse_late") {
+            wall_centroid(entities)
+        } else if scene.starts_with("gates_stepped_late") {
+            (1.0, -1.5)
+        } else if scene.starts_with("border_diag") {
+            border_diag_focus()
+        } else {
+            wall_centroid(entities)
+        }
+    }
+
+    fn dev_capture_tick(
+        mut capture: ResMut<DevCapture>,
+        mut commands: Commands,
+        mut session: NonSendMut<SimSession>,
+        mut selection: ResMut<crate::input::SelectionState>,
+        art: Option<Res<ArtAssets>>,
+        loading: Res<MatchArtLoading>,
+        terrain: Query<(), With<crate::render::TerrainChunk>>,
+        mut camera: Query<
+            (
+                &mut Transform,
+                &mut Projection,
+                &mut crate::camera::CameraState,
+            ),
+            With<crate::camera::MainCamera>,
+        >,
+    ) {
+        if capture.awaiting_save || capture.shot_index >= capture.shots.len() {
+            return;
+        }
+        if capture.phase == Phase::WaitingArt {
+            if loading.0 || art.is_none() || terrain.is_empty() {
+                return;
+            }
+            if capture.show_hud {
+                selection.active_player = PlayerId::PLAYER_1;
+                selection.select(vec![PANEL_GATE]);
+            }
+            let (zoom, _) = capture.shots[capture.shot_index];
+            if let Ok((mut transform, mut projection, mut state)) = camera.single_mut() {
+                state.zoom = zoom;
+                if let Projection::Orthographic(ref mut ortho) = *projection {
+                    ortho.scale = zoom;
+                }
+                let close = capture.shots[capture.shot_index]
+                    .1
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.ends_with("_close"));
+                let entities = session
+                    .current
+                    .as_ref()
+                    .map(|snapshot| snapshot.entities.as_slice())
+                    .unwrap_or(&[]);
+                let (fx, fz) = scene_camera_focus(&capture.scene, entities, close);
+                let screen = grid_to_screen(fx, fz);
+                transform.translation = Vec3::new(screen.x, screen.y, transform.translation.z);
+            }
+            capture.phase = Phase::Settled;
+            capture.settle_frames = CAPTURE_WAIT_FRAMES;
+            return;
+        }
+        if capture.settle_frames > 0 {
+            if capture.show_hud {
+                selection.active_player = PlayerId::PLAYER_1;
+                selection.select(vec![PANEL_GATE]);
+            }
+            capture.settle_frames -= 1;
+            if capture.settle_frames > 0 {
+                return;
+            }
+            if scene_uses_late_promotion(&capture.scene) && !capture.late_promoted {
+                if let Some(current) = session.current.as_ref() {
+                    let mut late = build_scene(&capture.scene, true);
+                    late.tick = current.tick + 1;
+                    session.show(late, true);
+                }
+                capture.late_promoted = true;
+                capture.settle_frames = CAPTURE_WAIT_FRAMES;
+                return;
+            }
+        }
+        let path = capture.shots[capture.shot_index].1.clone();
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path));
+        capture.awaiting_save = true;
+    }
+
+    fn quit_after_screenshot(
+        mut capture: Option<ResMut<DevCapture>>,
+        saving: Query<Entity, With<Capturing>>,
+        mut exit: MessageWriter<AppExit>,
+    ) {
+        let Some(capture) = capture.as_mut() else {
+            return;
+        };
+        if capture.awaiting_save && saving.is_empty() {
+            capture.awaiting_save = false;
+            capture.shot_index += 1;
+            if capture.shot_index < capture.shots.len() {
+                capture.phase = Phase::WaitingArt;
+                capture.settle_frames = 0;
+                return;
+            }
+        }
+        if capture.shot_index >= capture.shots.len() && !capture.awaiting_save && saving.is_empty()
+        {
+            exit.write(AppExit::Success);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const SCENES: &[&str] = &[
+            "gates_row_x",
+            "gates_row_z",
+            "gates_stair",
+            "real_plan",
+            "gatehouse_ends_x",
+            "gatehouse_ends_z",
+            "gatehouse_late_x_industrial",
+            "gatehouse_late_x_modern",
+            "gatehouse_late_z_industrial",
+            "gatehouse_late_z_modern",
+            "gates_stepped_late_industrial",
+            "gates_stepped_late_modern",
+            "gate_panel_classical",
+            "gate_panel_classical_fitted",
+            "gate_panel_medieval",
+            "gate_panel_modern",
+            "gate_panel_modern_full",
+        ];
+
+        fn entity_footprint(snapshot: &WorldSnapshot) -> Vec<(u64, &'static str, i32, i32)> {
+            let mut rows: Vec<_> = snapshot
+                .entities
+                .iter()
+                .map(|entity| {
+                    let kind = match entity.entity_type {
+                        EntityType::Building(BuildingType::Gate) => "gate",
+                        EntityType::Building(BuildingType::Wall) => "wall",
+                        _ => "other",
+                    };
+                    (
+                        entity.id.0,
+                        kind,
+                        entity.position[0] as i32,
+                        entity.position[2] as i32,
+                    )
+                })
+                .collect();
+            rows.sort_by_key(|row| row.0);
+            rows
+        }
+
+        #[test]
+        fn late_promotion_scenes_keep_entities_and_change_gate_art() {
+            use crate::render::walls::{build_gatehouse_layout, gate_sprite_name};
+            const LATE: &[&str] = &[
+                "gatehouse_late_x_industrial",
+                "gatehouse_late_x_modern",
+                "gatehouse_late_z_industrial",
+                "gatehouse_late_z_modern",
+                "gates_stepped_late_industrial",
+                "gates_stepped_late_modern",
+            ];
+            for scene in LATE {
+                let early = build_scene(scene, false);
+                let late = build_scene(scene, true);
+                assert_eq!(entity_footprint(&early), entity_footprint(&late), "{scene}");
+                assert!(
+                    build_gatehouse_layout(&early).gatehouses.is_empty(),
+                    "{scene} early"
+                );
+                assert!(
+                    !build_gatehouse_layout(&late).gatehouses.is_empty(),
+                    "{scene} late"
+                );
+                for gate in late
+                    .entities
+                    .iter()
+                    .filter(|e| matches!(e.entity_type, EntityType::Building(BuildingType::Gate)))
+                {
+                    let early_gate = early
+                        .entities
+                        .iter()
+                        .find(|e| e.id == gate.id)
+                        .expect("same gate id");
+                    let early_name =
+                        gate_sprite_name(early_gate, &early, &build_gatehouse_layout(&early));
+                    let late_name = gate_sprite_name(gate, &late, &build_gatehouse_layout(&late));
+                    assert_ne!(early_name, late_name, "{scene} {:?}", gate.id);
+                }
+            }
+        }
+
+        #[test]
+        fn wall_scenes_with_era_suffixes_still_build() {
+            for scene in [
+                "gates_stair_medieval",
+                "real_plan_industrial",
+                "gatehouse_late_x_medieval",
+                "gates_stepped_late_medieval",
+            ] {
+                assert!(!build_scene(scene, true).entities.is_empty(), "{scene}");
+            }
+        }
+
+        #[test]
+        fn every_capture_scene_has_entities_sorted_by_id() {
+            for scene in SCENES {
+                let snapshot = build_scene(scene, true);
+                let ids: Vec<_> = snapshot.entities.iter().map(|e| e.id).collect();
+                let mut sorted = ids.clone();
+                sorted.sort_by_key(|id| id.0);
+                assert_eq!(ids, sorted, "scene {scene}");
+            }
+        }
+
+        #[test]
+        fn gate_panel_scenes_include_the_panel_gate() {
+            for scene in [
+                "gate_panel_classical",
+                "gate_panel_classical_fitted",
+                "gate_panel_medieval",
+                "gate_panel_modern",
+                "gate_panel_modern_full",
+            ] {
+                let snapshot = build_scene(scene, true);
+                assert!(
+                    snapshot.entities.iter().any(|e| e.id == PANEL_GATE),
+                    "{scene}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
+#[allow(dead_code)]
+mod imp {
+    use bevy::prelude::*;
+
+    pub struct DevCapturePlugin;
+
+    impl Plugin for DevCapturePlugin {
+        fn build(&self, _app: &mut App) {}
+    }
+
+    pub fn not_capturing(_capture: Option<Res<DevCapture>>) -> bool {
+        true
+    }
+
+    #[derive(Resource, Clone)]
+    pub struct DevCapture;
+
+    impl DevCapture {
+        pub fn parse_args() -> Option<Self> {
+            None
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn snapshot_for_scene(_name: &str) -> shared::WorldSnapshot {
+        shared::WorldSnapshot::new(0)
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub use imp::DevCapturePlugin;
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub use imp::{hud_allowed, not_capturing, DevCapture, DEV_CAPTURE_SEED, PANEL_GATE};
+
+#[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
+pub use imp::{not_capturing, DevCapture};
+
+#[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
+pub fn hud_allowed(_capture: Option<bevy::prelude::Res<DevCapture>>) -> bool {
+    true
+}
+
+#[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
+#[allow(dead_code)]
+pub const PANEL_GATE: shared::EntityId = shared::EntityId(42);
+
+#[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
+#[allow(dead_code)]
+pub const DEV_CAPTURE_SEED: u64 = 9_001_337;
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) fn snapshot_for_scene(name: &str) -> shared::WorldSnapshot {
+    imp::snapshot_for_scene(name)
+}

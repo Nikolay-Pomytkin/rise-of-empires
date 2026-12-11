@@ -130,6 +130,14 @@ impl Missile {
         }
     }
 
+    /// What a fitted gate looses, from the highest ladder rung on that gate.
+    pub fn of_gate_rung(rung: u8) -> Self {
+        match rung {
+            3 | 4 => Missile::Bullet,
+            _ => Missile::Arrow,
+        }
+    }
+
     /// Whether it raises a puff where it lands.
     fn bursts(self) -> bool {
         matches!(self, Missile::Stone(_) | Missile::Shell { .. })
@@ -244,12 +252,29 @@ pub fn loose_arrows(
                 None,
             ),
             EntityType::Building(kind) => match info.building_def(kind) {
-                // A town center shoots while a temple arms it.
-                Some(def) if def.attack.is_some() || kind == BuildingType::TownCenter => (
-                    Missile::of_building(info.era_of(shooter.owner)),
-                    WALL_HEIGHT,
-                    Some(def.footprint as f32 / 2.0),
-                ),
+                // A town center shoots while a temple arms it; a gate once
+                // fitted with arrow slits (its snapshot `combat` then says
+                // so, and an unfitted gate never has any).
+                Some(def)
+                    if def.attack.is_some()
+                        || kind == BuildingType::TownCenter
+                        || kind == BuildingType::Gate =>
+                {
+                    let missile = if kind == BuildingType::Gate && !shooter.gate_upgrades.is_empty()
+                    {
+                        let rung = shooter
+                            .gate_upgrades
+                            .iter()
+                            .map(|upgrade| upgrade.tier())
+                            .max()
+                            .unwrap_or(1);
+                        Missile::of_gate_rung(rung)
+                    } else {
+                        Missile::of_building(info.era_of(shooter.owner))
+                    };
+                    let half = def.footprint as f32 / 2.0;
+                    (missile, WALL_HEIGHT, Some(half))
+                }
                 _ => continue,
             },
             _ => continue,

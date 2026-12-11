@@ -63,6 +63,7 @@ impl GameData {
             BuildingDefs::from_ron(buildings_ron).map_err(|err| format!("buildings: {err}"))?;
         validate_ages(&tech_tree)?;
         validate_upgrades(&tech_tree, &unit_defs, &building_defs)?;
+        building_defs.validate_gate_upgrade_ladder(|age| tech_tree.get_age(age).is_some())?;
         for def in &building_defs.buildings {
             if let Some(age) = &def.required_age {
                 if tech_tree.get_age(age).is_none() {

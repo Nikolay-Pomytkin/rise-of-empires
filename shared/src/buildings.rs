@@ -103,6 +103,11 @@ pub struct BuildingDef {
     /// plays with them (see [`crate::requirements`]).
     #[serde(default)]
     pub requires: Vec<Requirement>,
+    /// Special fittings a gate can be given once finished
+    /// (`GameCommand::UpgradeGate`), each at its own price: only gates have
+    /// any.
+    #[serde(default)]
+    pub gate_upgrades: Vec<GateUpgradeDef>,
 }
 
 /// A building that shoots: volleys of arrows at the nearest enemy unit in
@@ -131,6 +136,84 @@ impl BuildingAttack {
             .saturating_add(self.per_soldier.saturating_mul(soldiers))
             .min(self.max_arrows)
     }
+}
+
+/// A special fitting a gate can be given once it stands
+/// (`GameCommand::UpgradeGate`): what it is, in `buildings.roe` and in a
+/// snapshot's [`crate::EntitySnapshot::gate_upgrades`]. Appended, so the
+/// hash keeps every earlier variant's number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum GateUpgrade {
+    /// Arrow slits and a fighting top: the gate shoots arrows at enemy
+    /// units in reach of its walls, as a castle does less strongly.
+    Arrows,
+    /// Crossbow posts on the fighting top.
+    Crossbows,
+    /// Gun ports through the gatehouse walls.
+    GunPorts,
+    /// Machine-gun nests in armoured positions.
+    MachineGuns,
+}
+
+impl GateUpgrade {
+    /// Every gate upgrade, in ladder order.
+    pub const ALL: [GateUpgrade; 4] = [
+        GateUpgrade::Arrows,
+        GateUpgrade::Crossbows,
+        GateUpgrade::GunPorts,
+        GateUpgrade::MachineGuns,
+    ];
+
+    /// Ladder rung (1–4) for art and combat.
+    pub fn tier(self) -> u8 {
+        match self {
+            GateUpgrade::Arrows => 1,
+            GateUpgrade::Crossbows => 2,
+            GateUpgrade::GunPorts => 3,
+            GateUpgrade::MachineGuns => 4,
+        }
+    }
+
+    /// What it is called on a gate's card.
+    pub fn label(self) -> &'static str {
+        match self {
+            GateUpgrade::Arrows => "Arrow slits",
+            GateUpgrade::Crossbows => "Crossbow posts",
+            GateUpgrade::GunPorts => "Gun ports",
+            GateUpgrade::MachineGuns => "Machine-gun nests",
+        }
+    }
+
+    /// What its volley is called on the card, agreeing with `count`.
+    pub fn volley_phrase(self, count: u32) -> String {
+        let (one, many) = match self {
+            GateUpgrade::Arrows => ("arrow", "arrows"),
+            GateUpgrade::Crossbows => ("bolt", "bolts"),
+            GateUpgrade::GunPorts | GateUpgrade::MachineGuns => ("shot", "shots"),
+        };
+        if count == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{count} {many}")
+        }
+    }
+}
+
+/// One gate upgrade as `buildings.roe` prices and numbers it: what it
+/// costs to fit, once, and what it does once fitted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateUpgradeDef {
+    pub kind: GateUpgrade,
+    /// Paid once, when the fitting is ordered.
+    pub cost: ResourceBundle,
+    /// What the fitted gate does with it (arrow slits shoot).
+    pub attack: BuildingAttack,
+    /// The empire must have reached this age (`techs.roe`).
+    #[serde(default)]
+    pub required_age: Option<String>,
+    /// The previous rung that must already be fitted.
+    #[serde(default)]
+    pub requires: Option<GateUpgrade>,
 }
 
 /// Units a building can hold inside: they go in out of sight, and come out
@@ -230,6 +313,21 @@ impl BuildingDef {
     /// and not citizens.
     pub fn work_inside(&self) -> Option<WorkDef> {
         self.work.filter(|work| work.workers != UnitType::Citizen)
+    }
+
+    /// The fitting `kind`, as its definition prices it, if a building can
+    /// be given it (only gates can).
+    pub fn gate_upgrade(&self, kind: GateUpgrade) -> Option<&GateUpgradeDef> {
+        self.gate_upgrades.iter().find(|def| def.kind == kind)
+    }
+
+    /// The attack of the highest ladder rung fitted on `gate`.
+    pub fn highest_gate_attack(&self, fitted: &[GateUpgrade]) -> Option<BuildingAttack> {
+        self.gate_upgrades
+            .iter()
+            .filter(|def| fitted.contains(&def.kind))
+            .max_by_key(|def| def.kind.tier())
+            .map(|def| def.attack)
     }
 
     /// Whether some unit it trains comes out onto the map, so a rally point

@@ -129,7 +129,9 @@ pub const TIPS: &[Tip] = &[
         title: "Walls",
         text: "From the Classical Age you can wall your border: pick Wall in the military \
                buildings, click your border where it starts and where it ends. Gates go in by \
-               themselves at roads and along it, open to you and shut to everyone else.",
+               themselves at roads and along it, open to you and shut to everyone else. Select \
+               a finished gate to fit it with arrow slits, and it will shoot at enemies \
+               coming near.",
     },
     Tip {
         title: "Castles",
@@ -249,6 +251,14 @@ pub fn offer_tips(
 pub fn reset_tips(mut tips: ResMut<Tips>) {
     tips.open = false;
     tips.offered = false;
+    tips.tutorial_holds = false;
+}
+
+/// Dev capture: no tips plaque over the map.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub fn suppress_for_capture(mut tips: ResMut<Tips>) {
+    tips.open = false;
+    tips.offered = true;
     tips.tutorial_holds = false;
 }
 

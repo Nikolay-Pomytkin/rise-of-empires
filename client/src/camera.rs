@@ -41,7 +41,7 @@ impl Plugin for CameraPlugin {
                     camera_edge_pan,
                     clamp_camera_to_bounds,
                 )
-                    .run_if(in_state(GameState::InGame)),
+                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
             );
     }
 }

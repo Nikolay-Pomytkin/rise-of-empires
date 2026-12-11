@@ -261,6 +261,34 @@ pub fn display_galley_within(
     ui.painter().layout_job(job)
 }
 
+/// [`display_galley`] wrapped to `max_width` (no ellipsis).
+pub fn display_galley_wrap(
+    ui: &egui::Ui,
+    text: &str,
+    size: f32,
+    spacing: f32,
+    color: Color32,
+    max_width: f32,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0,
+        egui::TextFormat {
+            font_id: display_font(ui.ctx(), size),
+            color,
+            extra_letter_spacing: spacing,
+            ..Default::default()
+        },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width,
+        ..Default::default()
+    };
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
 pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
