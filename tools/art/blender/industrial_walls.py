@@ -31,6 +31,7 @@ from kit import MeshBuilder, cylinder, masonry, paint, quoins, sphere, tint
 from walls import (
     FACADE,
     GATE_HALF,
+    GATEHOUSE_RUN_HALF,
     LEAF,
     PASSAGE,
     POST_HALF,
@@ -44,6 +45,7 @@ from walls import (
     TUCK,
     _passage_vault,
     _Run,
+    _RunDiag,
     _shadow_cut,
 )
 
@@ -209,7 +211,7 @@ def _loophole(m, face, u, z=0.62):
     face.box(u, z + 0.14, 0.1, 0.035, 0.018, m["coping"])
 
 
-def span(axis="x", at=(0.0, 0.0), seed=0, cut=True):
+def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
     """A length of brick curtain wall from the centre of one wall tile to the
     next along `axis`, anchored at the midpoint, between SPAN_FROM and
     SPAN_TO like the plain span (see walls.span): a rusticated stone plinth,
@@ -217,7 +219,7 @@ def span(axis="x", at=(0.0, 0.0), seed=0, cut=True):
     spear-topped cast-iron railings along its ridge, stopping clear of the
     posts. `cut` leaves its shadow out of the ground the next piece hides."""
     m = _mats()
-    run = _Run(axis, at)
+    run = run or _Run(axis, at)
     if cut:
         _shadow_cut(run)
     a, b, t = SPAN_FROM, SPAN_TO, SPAN_FACE
@@ -339,7 +341,7 @@ def _iron_gate(m, run, s, v):
         cylinder(0.009, 0.05, (hx, hy, z), iron, verts=6)
 
 
-def gate(axis="x", at=(0.0, 0.0), seed=0):
+def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
     """A brick gatehouse in a run of wall along `axis`, on the plain
     gatehouse's plan (see walls.gate): a passage straight through it,
     crossing the run, under a round arch dressed in pale stone, its
@@ -441,6 +443,60 @@ def gate(axis="x", at=(0.0, 0.0), seed=0):
     x, y, z = pface.pt(0.0, deck + 0.065, 0.0)
     cylinder(0.046, 0.008, (x, y, z), m["gold"], verts=16, rot=rot)
     _banner(m, front, top - 0.06, w=0.15, h=0.3)
+    if wings:
+        rh = GATEHOUSE_RUN_HALF
+        for s in (-1, 1):
+            a, b = sorted((s * POST_HALF, s * rh))
+            _core(m, run, (a, b), (-d, d), GATE_TOP, 0.62)
+            for k, (side, plane, ua, ub) in enumerate(
+                (
+                    ("-v", -d, a, b),
+                    ("+v", d, a, b),
+                    ("-u" if s < 0 else "+u", b, -d, d),
+                )
+            ):
+                face = run.face(side, plane)
+                _plinth(m, face, ua, ub, seed=seed * 5 + 20 + s * 3 + k)
+                _brick(m, face, ua, ub, PLINTH, GATE_TOP, seed=seed * 5 + 21 + s * 3 + k)
+            run.box((a - 0.012, b + 0.012), (-d - 0.012, d + 0.012), (top - 0.03, top), dressing)
+            run.box((a - 0.026, b + 0.026), (-d - 0.026, d + 0.026), (top, top + 0.045), m["coping"])
+            run.box((a + 0.02, b - 0.02), (-d + 0.02, d - 0.02), (deck, deck + 0.01), m["lead"], bevel=False)
+    deck = GATE_TOP + 0.02
+    if wings:
+        if tier >= 1:
+            run.box((-ti + 0.02, ti - 0.02), (-f - 0.22, -f - 0.02), (deck, deck + 0.12), m["wood"], bevel=False)
+            run.box((-ti + 0.04, ti - 0.04), (-f - 0.2, -f - 0.04), (deck + 0.12, deck + 0.26), m["cast_iron"], bevel=False)
+            for u in (-0.55, 0.0, 0.55):
+                front.box(u, deck + 0.2, 0.2, 0.1, 0.04, m["cast_iron"], out=-0.03, bevel=False)
+                front.box(u, deck + 0.1, 0.16, 0.05, 0.03, dressing, out=-0.02, bevel=False)
+        if tier >= 2:
+            run.box((-ti + 0.03, ti - 0.03), (-f - 0.06, -d + 0.06), (deck + 0.1, deck + 0.32), m["cast_iron"], bevel=False)
+            for u in (-0.5, 0.0, 0.5):
+                front.box(u, deck + 0.3, 0.1, 0.12, 0.035, m["cast_iron"], out=-0.02, bevel=False)
+        if tier >= 3:
+            run.box((-0.48, 0.48), (-f + 0.02, -d + 0.02), (deck + 0.32, deck + 0.48), m["cast_iron"], bevel=False)
+            front.box(0.0, deck + 0.4, 0.2, 0.14, 0.05, m["cast_iron"], out=-0.02, bevel=False)
+            cylinder(0.045, 0.24, run.p(0.0, -f - 0.1, deck + 0.42), m["cast_iron"], verts=12)
+        if tier >= 4:
+            run.box((-0.72, 0.72), (-f - 0.1, -d + 0.04), (deck + 0.32, deck + 0.58), tint(m["cast_iron"], 0.88), bevel=False)
+            for s in (-1, 1):
+                front.box(s * 0.62, deck + 0.46, 0.16, 0.2, 0.06, m["cast_iron"], out=-0.02, bevel=False)
+                cylinder(0.04, 0.32, run.p(s * 0.62, -f - 0.12, deck + 0.5), m["cast_iron"], verts=10)
+    else:
+        g = GATE_HALF
+        if tier >= 1:
+            run.box((-g + 0.02, g - 0.02), (-f - 0.12, -f - 0.02), (deck, deck + 0.12), m["wood"], bevel=False)
+            run.box((-g + 0.04, g - 0.04), (-f - 0.1, -f - 0.04), (deck + 0.12, deck + 0.22), m["cast_iron"], bevel=False)
+        if tier >= 2:
+            run.box((-g + 0.03, g - 0.03), (-f - 0.06, -d + 0.06), (deck + 0.1, deck + 0.28), m["cast_iron"], bevel=False)
+            front.box(0.0, deck + 0.24, 0.1, 0.1, 0.035, m["cast_iron"], out=-0.02, bevel=False)
+        if tier >= 3:
+            run.box((-0.28, 0.28), (-f + 0.02, -d + 0.02), (deck + 0.28, deck + 0.42), m["cast_iron"], bevel=False)
+            cylinder(0.035, 0.18, run.p(0.0, -f - 0.08, deck + 0.36), m["cast_iron"], verts=10)
+        if tier >= 4:
+            run.box((-g + 0.04, g - 0.04), (-f - 0.08, -d + 0.04), (deck + 0.28, deck + 0.48), tint(m["cast_iron"], 0.88), bevel=False)
+            for s in (-1, 1):
+                front.box(s * 0.2, deck + 0.38, 0.12, 0.16, 0.05, m["cast_iron"], out=-0.02, bevel=False)
 
 
 # Sprites and portraits ---------------------------------------------------------
@@ -466,6 +522,86 @@ def gate_z():
     gate("z")
 
 
+def gate_x_w1():
+    gate("x", tier=1)
+
+
+def gate_z_w1():
+    gate("z", tier=1)
+
+
+def gate_x_w2():
+    gate("x", tier=2)
+
+
+def gate_z_w2():
+    gate("z", tier=2)
+
+
+def gate_x_w3():
+    gate("x", tier=3)
+
+
+def gate_z_w3():
+    gate("z", tier=3)
+
+
+def gate_x_w4():
+    gate("x", tier=4)
+
+
+def gate_z_w4():
+    gate("z", tier=4)
+
+
+def gate_small_x():
+    gate("x", wings=False)
+
+
+def gate_small_z():
+    gate("z", wings=False)
+
+
+def gate_small_x_w1():
+    gate("x", tier=1, wings=False)
+
+
+def gate_small_z_w1():
+    gate("z", tier=1, wings=False)
+
+
+def gate_small_x_w2():
+    gate("x", tier=2, wings=False)
+
+
+def gate_small_z_w2():
+    gate("z", tier=2, wings=False)
+
+
+def gate_small_x_w3():
+    gate("x", tier=3, wings=False)
+
+
+def gate_small_z_w3():
+    gate("z", tier=3, wings=False)
+
+
+def gate_small_x_w4():
+    gate("x", tier=4, wings=False)
+
+
+def gate_small_z_w4():
+    gate("z", tier=4, wings=False)
+
+
+def wall_span_screen_ew():
+    span("x", seed=4, run=_RunDiag("ew"))
+
+
+def wall_span_screen_ns():
+    span("x", seed=5, run=_RunDiag("ns"))
+
+
 def wall_portrait():
     """A short straight run: three piers and the two spans between them."""
     for k, x in enumerate((-1.0, 0.0, 1.0)):
@@ -487,7 +623,27 @@ LOOKS = {
     "wall_post": wall_post,
     "wall_span_x": wall_span_x,
     "wall_span_z": wall_span_z,
+    "wall_span_screen_ew": wall_span_screen_ew,
+    "wall_span_screen_ns": wall_span_screen_ns,
     "gate_x": gate_x,
     "gate_z": gate_z,
+    "gate_x_w1": gate_x_w1,
+    "gate_z_w1": gate_z_w1,
+    "gate_x_w2": gate_x_w2,
+    "gate_z_w2": gate_z_w2,
+    "gate_x_w3": gate_x_w3,
+    "gate_z_w3": gate_z_w3,
+    "gate_x_w4": gate_x_w4,
+    "gate_z_w4": gate_z_w4,
+    "gate_small_x": gate_small_x,
+    "gate_small_z": gate_small_z,
+    "gate_small_x_w1": gate_small_x_w1,
+    "gate_small_z_w1": gate_small_z_w1,
+    "gate_small_x_w2": gate_small_x_w2,
+    "gate_small_z_w2": gate_small_z_w2,
+    "gate_small_x_w3": gate_small_x_w3,
+    "gate_small_z_w3": gate_small_z_w3,
+    "gate_small_x_w4": gate_small_x_w4,
+    "gate_small_z_w4": gate_small_z_w4,
 }
 PORTRAIT_LOOKS = {"wall": wall_portrait, "gate": gate_portrait}

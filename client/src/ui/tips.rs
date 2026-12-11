@@ -254,6 +254,14 @@ pub fn reset_tips(mut tips: ResMut<Tips>) {
     tips.tutorial_holds = false;
 }
 
+/// Dev capture: no tips plaque over the map.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub fn suppress_for_capture(mut tips: ResMut<Tips>) {
+    tips.open = false;
+    tips.offered = true;
+    tips.tutorial_holds = false;
+}
+
 const WIDTH: f32 = 340.0;
 const TEXT_SIZE: f32 = 13.0;
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(84.0, 26.0);

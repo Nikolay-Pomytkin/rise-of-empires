@@ -117,6 +117,57 @@ const WALK_CYCLE_SPEED: f32 = 2.0;
 #[derive(Component)]
 pub(crate) struct SelectionRing;
 
+fn unpickable_rect() -> Rect {
+    Rect::from_corners(Vec2::new(1.0, 1.0), Vec2::ZERO)
+}
+
+/// Wing posts are not clickable; when the layout stops treating a tile as a
+/// wing, its saved pick rect is put back (unit-tested).
+#[cfg(test)]
+pub(crate) fn wall_wing_pick(wing: bool, current: Rect, saved: &mut Option<Rect>) -> Rect {
+    if wing {
+        if saved.is_none() && current != unpickable_rect() {
+            *saved = Some(current);
+        }
+        unpickable_rect()
+    } else if let Some(restored) = saved.take() {
+        restored
+    } else {
+        current
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct GateSpriteName(pub(crate) &'static str);
+
+fn refresh_gate_sprite(
+    commands: &mut Commands,
+    visual: &mut SimVisual,
+    sprite: &mut Sprite,
+    art: Option<&crate::render::ArtAssets>,
+    culture: Culture,
+    era: u8,
+    name: &'static str,
+    root: Entity,
+    drawn: Option<&GateSpriteName>,
+) {
+    if drawn.is_some_and(|d| d.0 == name) {
+        return;
+    }
+    let Some(art) = art else {
+        return;
+    };
+    let Some(look) = art.cultured_sprite(name, culture, era) else {
+        return;
+    };
+    sprite.image = look.layers.base.clone();
+    sprite.custom_size = Some(look.size);
+    visual.pick = look
+        .pick
+        .unwrap_or_else(|| sprite_pick_rect(look.size, look.anchor));
+    commands.entity(root).insert(GateSpriteName(name));
+}
+
 #[derive(Clone, Copy)]
 struct VisualLink {
     root: Entity,
@@ -481,6 +532,14 @@ pub struct HealthBars<'w, 's> {
     fills: Query<'w, 's, (&'static mut Transform, &'static mut Sprite), FillFilter>,
 }
 
+/// Keeps [`sync_presentation`] within Bevy's system parameter limit.
+#[derive(SystemParam)]
+pub(crate) struct PresentationHud<'w> {
+    settings: Res<'w, crate::settings::Settings>,
+    input: Res<'w, crate::input::InputState>,
+    gate_layout: Res<'w, crate::render::walls::GatehouseLayout>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sync_presentation(
     mut commands: Commands,
@@ -491,10 +550,9 @@ pub fn sync_presentation(
     art: Option<Res<ArtAssets>>,
     fog: Option<Res<FogOfWar>>,
     cultures: Res<PlayerCultures>,
-    settings: Res<crate::settings::Settings>,
-    input: Res<crate::input::InputState>,
     // Each farm's season.
     farm_stages: Res<FarmStages>,
+    hud: PresentationHud,
     mut map: ResMut<VisualMap>,
     mut roots: Query<(
         &mut SimVisual,
@@ -502,6 +560,8 @@ pub fn sync_presentation(
         &mut Sprite,
         &mut Visibility,
         Option<(&mut CitizenVisual, &mut Anchor)>,
+        Option<&mut GateSpriteName>,
+        Option<&crate::render::walls::GatehouseWingPost>,
     )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
     mut health_bars: HealthBars,
@@ -527,6 +587,7 @@ pub fn sync_presentation(
         time.delta_secs()
     };
     let mut alive = HashSet::new();
+    let gate_layouts = &hud.gate_layout.gatehouses;
 
     for entity in &current.entities {
         alive.insert(entity.id);
@@ -626,17 +687,13 @@ pub fn sync_presentation(
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
                     shared::coast_side(info.map(), tiles, current_grid.x, current_grid.y)
                 }
-                (EntityType::Building(BuildingType::Gate), ..) => {
-                    let tile = crate::render::walls::tile_of(entity);
-                    let walled = crate::render::walls::walled(current, entity.owner);
-                    Some(
-                        if shared::walls::runs_along_x(tile, |x, z| walled.contains(&(x, z))) {
-                            shared::Side::PlusX
-                        } else {
-                            shared::Side::PlusZ
-                        },
-                    )
-                }
+                (EntityType::Building(BuildingType::Gate), ..) => Some(
+                    if crate::render::walls::gate_runs_along_x(entity, current, &hud.gate_layout) {
+                        shared::Side::PlusX
+                    } else {
+                        shared::Side::PlusZ
+                    },
+                ),
                 _ => None,
             };
             let link = spawn_visual(
@@ -651,6 +708,7 @@ pub fn sync_presentation(
                 biome,
                 waterside,
                 era,
+                gate_layouts.contains_key(&entity.id),
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -683,8 +741,15 @@ pub fn sync_presentation(
             continue;
         };
 
-        if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen)) =
-            roots.get_mut(link.root)
+        if let Ok((
+            mut visual,
+            mut transform,
+            mut sprite,
+            mut visibility,
+            citizen,
+            gate_drawn,
+            wing_post,
+        )) = roots.get_mut(link.root)
         {
             transform.translation = screen.extend(z);
             visual.revealed = revealed;
@@ -728,6 +793,63 @@ pub fn sync_presentation(
                     sprite.color = Color::srgba(color.red, color.green, color.blue, alpha);
                 }
             }
+            if entity.entity_type == EntityType::Building(BuildingType::Wall) {
+                let wing = crate::render::walls::hide_wall_post(
+                    crate::render::walls::tile_of(entity),
+                    &hud.gate_layout,
+                );
+                visibility.set_if_neq(shown_if(revealed));
+                if wing {
+                    if wing_post.is_none() {
+                        commands.entity(link.root).insert(
+                            crate::render::walls::GatehouseWingPost {
+                                saved_pick: visual.pick,
+                            },
+                        );
+                    }
+                    visual.pick = unpickable_rect();
+                } else if let Some(mark) = wing_post {
+                    visual.pick = mark.saved_pick;
+                    commands
+                        .entity(link.root)
+                        .remove::<crate::render::walls::GatehouseWingPost>();
+                }
+                let c = sprite.color.to_srgba();
+                if wing && c.alpha > 0.004 {
+                    sprite.color = Color::srgba(c.red, c.green, c.blue, 0.0);
+                } else if !wing && revealed && c.alpha < 0.996 {
+                    let alpha = entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p);
+                    sprite.color = Color::srgba(c.red, c.green, c.blue, alpha);
+                }
+            }
+            if entity.entity_type == EntityType::Building(BuildingType::Gate) {
+                let along_x =
+                    crate::render::walls::gate_runs_along_x(entity, current, &hud.gate_layout);
+                let gatehouse = gate_layouts.contains_key(&entity.id);
+                let tier = entity
+                    .gate_upgrades
+                    .iter()
+                    .map(|upgrade| upgrade.tier())
+                    .max()
+                    .unwrap_or(1);
+                let name = crate::render::gate_art(
+                    along_x,
+                    tier,
+                    !entity.gate_upgrades.is_empty(),
+                    gatehouse,
+                );
+                refresh_gate_sprite(
+                    &mut commands,
+                    &mut visual,
+                    &mut sprite,
+                    art.as_deref(),
+                    cultures.of(entity.owner),
+                    era,
+                    name,
+                    link.root,
+                    gate_drawn.as_deref(),
+                );
+            }
         }
         if let Some(scaffold) = link.scaffold {
             if let Ok((mut transform, mut visibility)) = scaffolds.get_mut(scaffold) {
@@ -747,9 +869,9 @@ pub fn sync_presentation(
             if let Ok((bar_info, mut transform, mut visibility)) = health_bars.bars.get_mut(bar) {
                 let ratio = health_ratio(entity);
                 let selected = selection.selected.contains(&entity.id);
-                let hovered = input.hovered == Some(entity.id);
+                let hovered = hud.input.hovered == Some(entity.id);
                 visibility.set_if_neq(shown_if(
-                    revealed && settings.health_bars.shows(ratio, selected, hovered),
+                    revealed && hud.settings.health_bars.shows(ratio, selected, hovered),
                 ));
                 transform.translation =
                     Vec3::new(screen.x, screen.y + link.bar_height, layers::OVERLAY);
@@ -1185,6 +1307,7 @@ fn spawn_visual(
     biome: shared::Biome,
     waterside: Option<shared::Side>,
     era: u8,
+    gatehouse: bool,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1221,11 +1344,24 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
             art.dockyard(side, culture, era)
         }
-        (EntityType::Building(BuildingType::Gate), Some(side)) => art.cultured_sprite(
-            crate::render::gate_art(side == shared::Side::PlusX),
-            culture,
-            era,
-        ),
+        (EntityType::Building(BuildingType::Gate), Some(side)) => {
+            let tier = entity
+                .gate_upgrades
+                .iter()
+                .map(|upgrade| upgrade.tier())
+                .max()
+                .unwrap_or(1);
+            art.cultured_sprite(
+                crate::render::gate_art(
+                    side == shared::Side::PlusX,
+                    tier,
+                    !entity.gate_upgrades.is_empty(),
+                    gatehouse,
+                ),
+                culture,
+                era,
+            )
+        }
         _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
         _ if farm => art
@@ -1319,29 +1455,47 @@ fn spawn_visual(
     } else if let Some(sprite) = static_art {
         let top = sprite.top();
         footprint = sprite.footprint;
+        let size = sprite.size;
         let root_sprite = Sprite {
             image: sprite.layers.base.clone(),
-            custom_size: Some(sprite.size),
+            custom_size: Some(size),
             ..default()
         };
-        let root = commands
-            .spawn((
-                SimVisual {
-                    sim_id: entity.id,
-                    kind: entity.entity_type,
-                    revealed: true,
-                    // The subject itself, not its shadow, when the art says
-                    // where that is.
-                    pick: sprite
-                        .pick
-                        .unwrap_or_else(|| sprite_pick_rect(sprite.size, sprite.anchor)),
-                    occludes: occludes(entity.entity_type),
-                },
-                root_sprite.clone(),
-                sprite.anchor,
-                Transform::from_translation(position),
-            ))
-            .id();
+        let gate_name = matches!(entity.entity_type, EntityType::Building(BuildingType::Gate))
+            .then(|| {
+                let tier = entity
+                    .gate_upgrades
+                    .iter()
+                    .map(|upgrade| upgrade.tier())
+                    .max()
+                    .unwrap_or(1);
+                crate::render::gate_art(
+                    waterside == Some(shared::Side::PlusX),
+                    tier,
+                    !entity.gate_upgrades.is_empty(),
+                    gatehouse,
+                )
+            });
+        let mut spawned = commands.spawn((
+            SimVisual {
+                sim_id: entity.id,
+                kind: entity.entity_type,
+                revealed: true,
+                // The subject itself, not its shadow, when the art says
+                // where that is.
+                pick: sprite
+                    .pick
+                    .unwrap_or_else(|| sprite_pick_rect(sprite.size, sprite.anchor)),
+                occludes: occludes(entity.entity_type),
+            },
+            root_sprite.clone(),
+            sprite.anchor,
+            Transform::from_translation(position),
+        ));
+        if let Some(name) = gate_name {
+            spawned.insert(GateSpriteName(name));
+        }
+        let root = spawned.id();
         with_team_layer(
             commands,
             root,
@@ -1899,6 +2053,16 @@ mod tests {
         assert_eq!(direction_index(Vec2::new(-1.0, 0.0), 8), 4);
         assert_eq!(direction_index(Vec2::new(0.0, -1.0), 8), 6);
         assert_eq!(direction_index(Vec2::new(1.0, -1.0), 8), 7);
+    }
+
+    #[test]
+    fn wing_pick_is_restored_when_the_piece_stops_being_a_wing() {
+        let normal = Rect::new(-10.0, 0.0, 10.0, 40.0);
+        let mut saved = None;
+        assert_eq!(wall_wing_pick(true, normal, &mut saved), unpickable_rect());
+        assert_eq!(saved, Some(normal));
+        assert_eq!(wall_wing_pick(false, unpickable_rect(), &mut saved), normal);
+        assert!(saved.is_none());
     }
 
     #[test]

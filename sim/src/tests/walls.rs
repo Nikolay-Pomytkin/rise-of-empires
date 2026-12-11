@@ -753,3 +753,87 @@ fn a_fitted_gate_keeps_its_fitting_when_its_city_is_taken() {
         entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(enemy)
     });
 }
+
+#[test]
+fn a_gate_fitting_needs_the_age_and_the_previous_rung() {
+    let (mut runtime, _citizens) = walled_town();
+    let (sx, sz) = runtime.map().starts()[0];
+    let gate = finished_gate(&mut runtime, (sx + 6.0, sz + 6.0));
+    step(&mut runtime, 1);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .resources = ResourceBundle::new(500, 500, 500).with_gold(500);
+    let crossbows = runtime
+        .building_def(BuildingType::Gate)
+        .unwrap()
+        .gate_upgrade(GateUpgrade::Crossbows)
+        .unwrap()
+        .clone();
+
+    // Classical, with no arrow slits: crossbow posts are refused.
+    fit(&mut runtime, ME, gate, GateUpgrade::Crossbows);
+    step(&mut runtime, 1);
+    assert!(fittings(&runtime, gate).is_empty());
+
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    step(&mut runtime, 1);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+
+    fit(&mut runtime, ME, gate, GateUpgrade::Crossbows);
+    step(&mut runtime, 1);
+    assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+
+    // Medieval: crossbow posts are bought once when arrow slits are fitted.
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .current_age = AgeId::new("medieval_age");
+    let (wood, stone) = (me(&runtime).resources.wood, me(&runtime).resources.stone);
+    fit(&mut runtime, ME, gate, GateUpgrade::Crossbows);
+    step(&mut runtime, 1);
+    assert_eq!(
+        fittings(&runtime, gate),
+        vec![GateUpgrade::Arrows, GateUpgrade::Crossbows]
+    );
+    assert_eq!(me(&runtime).resources.wood, wood - crossbows.cost.wood);
+    assert_eq!(me(&runtime).resources.stone, stone - crossbows.cost.stone);
+}
+
+#[test]
+fn a_gate_with_two_fittings_shoots_with_the_higher_rungs_numbers() {
+    let (mut runtime, _citizens) = walled_town();
+    let (sx, sz) = runtime.map().starts()[0];
+    let at = (sx + 6.0, sz + 6.0);
+    let gate = finished_gate(&mut runtime, at);
+    step(&mut runtime, 1);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .resources = ResourceBundle::new(500, 500, 500);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .current_age = AgeId::new("medieval_age");
+    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    fit(&mut runtime, ME, gate, GateUpgrade::Crossbows);
+    step(&mut runtime, 1);
+    let crossbows = runtime
+        .building_def(BuildingType::Gate)
+        .unwrap()
+        .gate_upgrade(GateUpgrade::Crossbows)
+        .unwrap()
+        .attack;
+    let near = spawn_citizen(&mut runtime, RIVAL, (at.0 - 4.0, at.1));
+    until(&mut runtime, 20 * 5, |r| {
+        entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(near)
+    });
+    let combat = entity(&runtime, gate).unwrap().combat.unwrap();
+    assert_eq!(combat.strikes, crossbows.arrows);
+    let left = hp(&runtime, near).unwrap();
+    assert!((14..=17).contains(&left), "{left}");
+}

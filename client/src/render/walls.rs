@@ -9,10 +9,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::walls::{snap_to_border, wall_plan, TileGround, WallPiece};
+use shared::walls::{runs_along_x, snap_to_border, wall_plan, TileGround, WallPiece};
 use shared::{BuildingType, EntityType, PlayerId, WorldSnapshot};
 
-use super::{gate_art, layers, wall_span_art, ArtAssets};
+use super::{
+    gate_art, layers, wall_span_art, wall_span_screen_ew_art, wall_span_screen_ns_art, ArtAssets,
+};
 use crate::game_state::PlayerCultures;
 use crate::input::{BuildingPlacementState, InputState, SelectionState};
 use crate::iso::grid_to_screen;
@@ -37,8 +39,210 @@ pub fn walled(snapshot: &WorldSnapshot, owner: Option<PlayerId>) -> BTreeSet<(i3
         .iter()
         .filter(|e| e.owner == owner)
         .filter(|e| matches!(e.entity_type, EntityType::Building(b) if b.is_wall()))
-        .map(tile_of)
+        .map(|e| tile_of(e))
         .collect()
+}
+
+/// A gate drawn as a three-tile gatehouse: run direction and its wing walls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gatehouse {
+    pub center: (i32, i32),
+    pub along_x: bool,
+    pub wings: [shared::EntityId; 2],
+}
+
+/// Gatehouse layout for the current snapshot tick (filled by
+/// [`sync_gatehouse_layout`], read by presentation and wall spans).
+#[derive(Resource, Clone, Default)]
+pub struct GatehouseLayout {
+    tick: Option<u64>,
+    pub gatehouses: BTreeMap<shared::EntityId, Gatehouse>,
+    pub wing_tiles: BTreeMap<(i32, i32), shared::EntityId>,
+}
+
+impl GatehouseLayout {
+    pub fn is_wing_tile(&self, tile: (i32, i32)) -> bool {
+        self.wing_tiles.contains_key(&tile)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FinishedWall {
+    Wall(shared::EntityId, PlayerId),
+}
+
+/// Builds gatehouse layout from a snapshot (tile-indexed; one pass over entities).
+pub fn build_gatehouse_layout(snapshot: &WorldSnapshot) -> GatehouseLayout {
+    let mut walls: BTreeMap<(i32, i32), FinishedWall> = BTreeMap::new();
+    for entity in &snapshot.entities {
+        if entity.construction.is_some() {
+            continue;
+        }
+        let Some(owner) = entity.owner else {
+            continue;
+        };
+        if !matches!(entity.entity_type, EntityType::Building(BuildingType::Wall)) {
+            continue;
+        }
+        walls.insert(tile_of(entity), FinishedWall::Wall(entity.id, owner));
+    }
+
+    let mut gates: Vec<&shared::EntitySnapshot> = snapshot
+        .entities
+        .iter()
+        .filter(|e| {
+            matches!(e.entity_type, EntityType::Building(BuildingType::Gate))
+                && e.construction.is_none()
+        })
+        .collect();
+    gates.sort_by_key(|e| e.id);
+
+    let wall_at = |owner: PlayerId, x: i32, z: i32| -> bool {
+        walls
+            .get(&(x, z))
+            .is_some_and(|w| matches!(w, FinishedWall::Wall(_, o) if *o == owner))
+    };
+
+    let mut wing_claim: BTreeSet<(i32, i32)> = BTreeSet::new();
+    let mut gatehouses = BTreeMap::new();
+    let mut wing_tiles = BTreeMap::new();
+
+    for gate in gates {
+        let center = tile_of(gate);
+        let Some(owner) = gate.owner else {
+            continue;
+        };
+        let prefer_x = runs_along_x(center, |x, z| wall_at(owner, x, z));
+        let Some(gh) = try_gatehouse_at(center, owner, prefer_x, &walls, &mut wing_claim)
+            .or_else(|| try_gatehouse_at(center, owner, !prefer_x, &walls, &mut wing_claim))
+        else {
+            continue;
+        };
+        let wings = wing_tiles_for(&gh);
+        gatehouses.insert(gate.id, gh);
+        wing_tiles.insert(wings[0], gate.id);
+        wing_tiles.insert(wings[1], gate.id);
+    }
+
+    GatehouseLayout {
+        tick: Some(snapshot.tick),
+        gatehouses,
+        wing_tiles,
+    }
+}
+
+pub fn sync_gatehouse_layout(session: NonSend<SimSession>, mut layout: ResMut<GatehouseLayout>) {
+    let Some(current) = session.current.as_ref() else {
+        *layout = GatehouseLayout::default();
+        return;
+    };
+    if layout.tick == Some(current.tick) {
+        return;
+    }
+    *layout = build_gatehouse_layout(current);
+}
+
+fn try_gatehouse_at(
+    center: (i32, i32),
+    owner: PlayerId,
+    along_x: bool,
+    walls: &BTreeMap<(i32, i32), FinishedWall>,
+    wing_claim: &mut BTreeSet<(i32, i32)>,
+) -> Option<Gatehouse> {
+    let wings = wing_tiles_for(&Gatehouse {
+        center,
+        along_x,
+        wings: [shared::EntityId(0); 2],
+    });
+    let Some(FinishedWall::Wall(w0, o0)) = walls.get(&wings[0]) else {
+        return None;
+    };
+    let Some(FinishedWall::Wall(w1, o1)) = walls.get(&wings[1]) else {
+        return None;
+    };
+    if *o0 != owner || *o1 != owner {
+        return None;
+    }
+    if wing_claim.contains(&wings[0]) || wing_claim.contains(&wings[1]) {
+        return None;
+    }
+    wing_claim.insert(wings[0]);
+    wing_claim.insert(wings[1]);
+    Some(Gatehouse {
+        center,
+        along_x,
+        wings: [*w0, *w1],
+    })
+}
+
+/// Which way a gate's art runs: gatehouse layout first, else wing pairs on
+/// each axis (so T-junctions follow the straight run, not `runs_along_x`).
+pub fn gate_runs_along_x(
+    entity: &shared::EntitySnapshot,
+    snapshot: &WorldSnapshot,
+    layout: &GatehouseLayout,
+) -> bool {
+    if let Some(gh) = layout.gatehouses.get(&entity.id) {
+        return gh.along_x;
+    }
+    let center = tile_of(entity);
+    let Some(owner) = entity.owner else {
+        return runs_along_x(center, |x, z| walled(snapshot, None).contains(&(x, z)));
+    };
+    let walled = |x: i32, z: i32| wall_at_owner(snapshot, owner, x, z);
+    let prefer_x = runs_along_x(center, |x, z| walled(x, z));
+    if wing_pair_finished(center, true, owner, snapshot) {
+        return true;
+    }
+    if wing_pair_finished(center, false, owner, snapshot) {
+        return false;
+    }
+    prefer_x
+}
+
+fn wall_at_owner(snapshot: &WorldSnapshot, owner: PlayerId, x: i32, z: i32) -> bool {
+    snapshot.entities.iter().any(|e| {
+        e.owner == Some(owner)
+            && e.construction.is_none()
+            && matches!(e.entity_type, EntityType::Building(BuildingType::Wall))
+            && tile_of(e) == (x, z)
+    })
+}
+
+fn wing_pair_finished(
+    center: (i32, i32),
+    along_x: bool,
+    owner: PlayerId,
+    snapshot: &WorldSnapshot,
+) -> bool {
+    let wings = wing_tiles_for(&Gatehouse {
+        center,
+        along_x,
+        wings: [shared::EntityId(0); 2],
+    });
+    wings
+        .iter()
+        .all(|tile| wall_at_owner(snapshot, owner, tile.0, tile.1))
+}
+
+fn wing_tiles_for(gh: &Gatehouse) -> [(i32, i32); 2] {
+    let (x, z) = gh.center;
+    if gh.along_x {
+        [(x - 1, z), (x + 1, z)]
+    } else {
+        [(x, z - 1), (x, z + 1)]
+    }
+}
+
+/// Whether a span between two wall pieces should be hidden for a gatehouse.
+pub fn suppress_gatehouse_span(gh: &Gatehouse, from: (i32, i32), way: SpanWay) -> bool {
+    let wings = wing_tiles_for(gh);
+    let (cx, cz) = gh.center;
+    if gh.along_x {
+        (from == wings[0] && way == SpanWay::PlusX) || (from == (cx, cz) && way == SpanWay::PlusX)
+    } else {
+        (from == wings[0] && way == SpanWay::PlusZ) || (from == (cx, cz) && way == SpanWay::PlusZ)
+    }
 }
 
 /// A stretch of wall between two pieces: a child of the piece nearer the
@@ -46,40 +250,82 @@ pub fn walled(snapshot: &WorldSnapshot, owner: Option<PlayerId>) -> BTreeSet<(i3
 #[derive(Component)]
 pub struct WallSpan;
 
+/// Which way a stretch of wall runs from its anchor tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum SpanWay {
+    PlusX,
+    PlusZ,
+    DiagPlusXMinusZ,
+    DiagMinusXPlusZ,
+}
+
+/// When false (default), screen-diagonal runs use rotated cardinal spans
+/// (stair-step). When true, baked `wall_span_screen_*` sprites are drawn
+/// without extra rotation (dev capture / experiments only).
+#[derive(Resource, Default)]
+pub struct ScreenDiagonalWallSpans(pub bool);
+
 /// The stretches drawn.
 #[derive(Resource, Default)]
 pub struct WallSpans {
-    /// By the lower piece's tile and whether the stretch runs along x: its
-    /// sprite, and the piece's sprite it hangs from.
-    drawn: HashMap<((i32, i32), bool), (Entity, Entity)>,
+    /// By the lower piece's tile and the way the stretch runs: its sprite,
+    /// and the piece's sprite it hangs from.
+    drawn: HashMap<((i32, i32), SpanWay), (Entity, Entity)>,
     /// The snapshot they were drawn for.
     tick: Option<u64>,
 }
 
-/// Where the stretches from each finished piece go: to the piece beside it
-/// along +x and along +z, where that is a finished piece of the same
-/// owner's. By the lower piece's tile and the way it runs, with that
-/// piece's id.
-pub fn spans(snapshot: &WorldSnapshot) -> BTreeMap<((i32, i32), bool), shared::EntityId> {
-    let pieces: BTreeMap<(i32, i32), (shared::EntityId, Option<PlayerId>)> = snapshot
+pub fn spans_with_diagonals(
+    snapshot: &WorldSnapshot,
+    layout: &GatehouseLayout,
+    screen_diagonal: bool,
+) -> BTreeMap<((i32, i32), SpanWay), shared::EntityId> {
+    let layouts = &layout.gatehouses;
+    let mut pieces: BTreeMap<(i32, i32), (shared::EntityId, Option<PlayerId>)> = BTreeMap::new();
+    for entity in snapshot
         .entities
         .iter()
         .filter(|e| matches!(e.entity_type, EntityType::Building(b) if b.is_wall()))
         .filter(|e| e.construction.is_none())
-        .map(|e| (tile_of(e), (e.id, e.owner)))
-        .collect();
+    {
+        let id_owner = (entity.id, entity.owner);
+        pieces.insert(tile_of(entity), id_owner);
+    }
     let mut spans = BTreeMap::new();
     for (&(x, z), &(id, owner)) in &pieces {
-        for (along_x, next) in [(true, (x + 1, z)), (false, (x, z + 1))] {
+        let mut ways = vec![(SpanWay::PlusX, (x + 1, z)), (SpanWay::PlusZ, (x, z + 1))];
+        if screen_diagonal {
+            ways.push((SpanWay::DiagPlusXMinusZ, (x + 1, z - 1)));
+            ways.push((SpanWay::DiagMinusXPlusZ, (x - 1, z + 1)));
+        }
+        for (way, next) in ways {
+            if screen_diagonal && way == SpanWay::DiagMinusXPlusZ {
+                continue;
+            }
             if pieces
                 .get(&next)
-                .is_some_and(|&(_, theirs)| theirs == owner)
+                .is_some_and(|&(next_id, theirs)| theirs == owner && next_id != id)
+                && !layouts
+                    .values()
+                    .any(|gh| suppress_gatehouse_span(gh, (x, z), way))
             {
-                spans.insert(((x, z), along_x), id);
+                spans.insert(((x, z), way), id);
             }
         }
     }
     spans
+}
+
+/// Whether the post sprite on a wall tile should be hidden (gatehouse wing).
+pub fn hide_wall_post(tile: (i32, i32), layout: &GatehouseLayout) -> bool {
+    layout.is_wing_tile(tile)
+}
+
+/// Marks a wall post hidden while its outward spans stay visible; keeps the
+/// pick rect to restore when the layout no longer treats this tile as a wing.
+#[derive(Component)]
+pub(crate) struct GatehouseWingPost {
+    pub(crate) saved_pick: bevy::math::Rect,
 }
 
 pub fn sync_wall_spans(
@@ -89,6 +335,8 @@ pub fn sync_wall_spans(
     cultures: Res<PlayerCultures>,
     art: Option<Res<ArtAssets>>,
     mut drawn: ResMut<WallSpans>,
+    screen_diag: Res<ScreenDiagonalWallSpans>,
+    layout: Res<GatehouseLayout>,
 ) {
     let (Some(current), Some(art)) = (session.current.as_ref(), art.as_deref()) else {
         return;
@@ -97,7 +345,7 @@ pub fn sync_wall_spans(
         return;
     }
     drawn.tick = Some(current.tick);
-    let wanted = spans(current);
+    let wanted = spans_with_diagonals(current, &layout, screen_diag.0);
     // Those no longer wanted, or whose piece was drawn again: a piece drawn
     // again (or gone, fading) took its stretches with it.
     drawn.drawn.retain(|key, &mut (span, parent)| {
@@ -111,8 +359,8 @@ pub fn sync_wall_spans(
         }
         false
     });
-    for (&(tile, along_x), &id) in &wanted {
-        if drawn.drawn.contains_key(&(tile, along_x)) {
+    for (&(tile, way), &id) in &wanted {
+        if drawn.drawn.contains_key(&(tile, way)) {
             continue;
         }
         let owner = current
@@ -124,22 +372,46 @@ pub fn sync_wall_spans(
         // again in a new era takes its stretches with it, and they are hung
         // again here.
         let era = session.info.as_ref().map_or(1, |info| info.era_of(owner));
-        let look = art.cultured_sprite(wall_span_art(along_x), cultures.of(owner), era);
+        let diagonal = matches!(way, SpanWay::DiagPlusXMinusZ | SpanWay::DiagMinusXPlusZ);
+        let use_screen_diag = screen_diag.0;
+        let sprite_name = if diagonal && use_screen_diag {
+            match way {
+                SpanWay::DiagPlusXMinusZ => wall_span_screen_ew_art(),
+                SpanWay::DiagMinusXPlusZ => wall_span_screen_ns_art(),
+                _ => unreachable!(),
+            }
+        } else {
+            match way {
+                SpanWay::PlusX => wall_span_art(true),
+                SpanWay::PlusZ => wall_span_art(false),
+                SpanWay::DiagPlusXMinusZ | SpanWay::DiagMinusXPlusZ => unreachable!(),
+            }
+        };
+        let look = art.cultured_sprite(sprite_name, cultures.of(owner), era);
         let (Some(parent), Some(sprite)) = (visuals.root(id), look) else {
             continue;
         };
         let here = Vec2::new(tile.0 as f32, tile.1 as f32);
-        let middle = here
-            + if along_x {
-                Vec2::new(0.5, 0.0)
-            } else {
-                Vec2::new(0.0, 0.5)
-            };
+        let step = match way {
+            SpanWay::PlusX => Vec2::new(1.0, 0.0),
+            SpanWay::PlusZ => Vec2::new(0.0, 1.0),
+            SpanWay::DiagPlusXMinusZ => Vec2::new(1.0, -1.0),
+            SpanWay::DiagMinusXPlusZ => Vec2::new(-1.0, 1.0),
+        };
+        let middle = here + step * 0.5;
         let offset = grid_to_screen(middle.x, middle.y) - grid_to_screen(here.x, here.y);
         let depth = crate::presentation::depth(middle) - crate::presentation::depth(here);
+        let size = sprite.size;
+        let screen_step =
+            grid_to_screen(here.x + step.x, here.y + step.y) - grid_to_screen(here.x, here.y);
+        let angle = if diagonal && use_screen_diag {
+            screen_step.y.atan2(screen_step.x)
+        } else {
+            0.0
+        };
         let root_sprite = Sprite {
             image: sprite.layers.base.clone(),
-            custom_size: Some(sprite.size),
+            custom_size: Some(size),
             ..default()
         };
         let span = commands
@@ -147,7 +419,8 @@ pub fn sync_wall_spans(
                 WallSpan,
                 root_sprite.clone(),
                 sprite.anchor,
-                Transform::from_translation(offset.extend(depth)),
+                Transform::from_translation(offset.extend(depth))
+                    .with_rotation(Quat::from_rotation_z(angle)),
             ))
             .id();
         if let Some(team) = &sprite.layers.team {
@@ -162,7 +435,7 @@ pub fn sync_wall_spans(
             commands.entity(span).add_child(layer);
         }
         commands.entity(parent).add_child(span);
-        drawn.drawn.insert((tile, along_x), (span, parent));
+        drawn.drawn.insert((tile, way), (span, parent));
     }
 }
 
@@ -323,20 +596,34 @@ pub fn update_wall_ghost(
         commands.entity(sprite).despawn();
     }
     let walled: BTreeSet<(i32, i32)> = preview.plan.iter().map(|p| p.tile).collect();
+    let ghost_gatehouses = ghost_gatehouses_from_plan(&preview.plan);
     // Shown in the player's own culture and era, as they will be laid.
     let player = Some(selection.active_player);
     let culture = cultures.of(player);
     let era = session.info.as_ref().map_or(1, |info| info.era_of(player));
     for (index, piece) in preview.plan.iter().enumerate() {
+        let tile = piece.tile;
+        if !piece.gate
+            && ghost_gatehouses.values().any(|gh| {
+                let wings = if gh.along_x {
+                    [(tile.0 - 1, tile.1), (tile.0 + 1, tile.1)]
+                } else {
+                    [(tile.0, tile.1 - 1), (tile.0, tile.1 + 1)]
+                };
+                wings.contains(&tile)
+            })
+        {
+            continue;
+        }
         let tint = if index < preview.affordable {
             GHOST_OK
         } else {
             GHOST_SHORT
         };
         let name = if piece.gate {
-            gate_art(shared::walls::runs_along_x(piece.tile, |x, z| {
-                walled.contains(&(x, z))
-            }))
+            let along_x = runs_along_x(piece.tile, |x, z| walled.contains(&(x, z)));
+            let gatehouse = ghost_gatehouses.contains_key(&piece.tile);
+            gate_art(along_x, 1, false, gatehouse)
         } else {
             "wall_post"
         };
@@ -375,11 +662,31 @@ pub fn update_wall_ghost(
     ghosts.shown = preview;
 }
 
+fn ghost_gatehouses_from_plan(plan: &[WallPiece]) -> BTreeMap<(i32, i32), Gatehouse> {
+    let walled = |tile: (i32, i32)| plan.iter().any(|p| p.tile == tile && !p.gate);
+    let mut out = BTreeMap::new();
+    for piece in plan.iter().filter(|p| p.gate) {
+        let center = piece.tile;
+        let along_x = runs_along_x(center, |x, z| walled((x, z)));
+        let gh = Gatehouse {
+            center,
+            along_x,
+            wings: [shared::EntityId(0); 2],
+        };
+        let wings = wing_tiles_for(&gh);
+        if walled(wings[0]) && walled(wings[1]) {
+            out.insert(center, gh);
+        }
+    }
+    out
+}
+
 /// Forget the walls drawn and placed, when a match ends.
 pub fn teardown_walls(
     mut commands: Commands,
     mut spans: ResMut<WallSpans>,
     mut ghosts: ResMut<WallGhosts>,
+    mut gate_layout: ResMut<GatehouseLayout>,
     sprites: Query<Entity, With<WallGhost>>,
 ) {
     for sprite in &sprites {
@@ -387,6 +694,7 @@ pub fn teardown_walls(
     }
     *spans = WallSpans::default();
     *ghosts = WallGhosts::default();
+    *gate_layout = GatehouseLayout::default();
 }
 
 #[cfg(test)]
@@ -413,21 +721,162 @@ mod tests {
             piece(1, BuildingType::Wall, 1, (0, 0)),
             piece(2, BuildingType::Gate, 1, (1, 0)),
             piece(3, BuildingType::Wall, 1, (1, 1)),
-            // Another player's, beside it: no stretch to it.
             piece(4, BuildingType::Wall, 2, (2, 0)),
-            // Diagonal to the first: no stretch.
             piece(5, BuildingType::Wall, 1, (-1, -1)),
         ];
         let mut unfinished = piece(6, BuildingType::Wall, 1, (0, 1));
         unfinished.construction = Some(0.5);
         snapshot.entities.push(unfinished);
-        let spans = spans(&snapshot);
+        let layout = build_gatehouse_layout(&snapshot);
+        let spans = spans_with_diagonals(&snapshot, &layout, false);
         assert_eq!(
             spans.into_iter().collect::<Vec<_>>(),
             vec![
-                (((0, 0), true), EntityId(1)),
-                (((1, 0), false), EntityId(2)),
+                (((0, 0), SpanWay::PlusX), EntityId(1)),
+                (((1, 0), SpanWay::PlusZ), EntityId(2)),
             ]
         );
+    }
+
+    #[test]
+    fn a_corner_stair_has_no_diagonal_span_when_screen_diagonals_are_off() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Wall, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (1, -1)),
+            piece(4, BuildingType::Wall, 1, (2, -1)),
+        ];
+        let layout = build_gatehouse_layout(&snapshot);
+        let spans = spans_with_diagonals(&snapshot, &layout, false);
+        assert_eq!(
+            spans.into_iter().collect::<Vec<_>>(),
+            vec![
+                (((0, 0), SpanWay::PlusX), EntityId(1)),
+                (((1, -1), SpanWay::PlusX), EntityId(3)),
+                (((1, -1), SpanWay::PlusZ), EntityId(3)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_straight_run_gives_a_gatehouse() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Gate, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (2, 0)),
+        ];
+        let layout = build_gatehouse_layout(&snapshot);
+        assert_eq!(layout.gatehouses.len(), 1);
+        let gh = layout.gatehouses.get(&EntityId(2)).unwrap();
+        assert!(gh.along_x);
+        assert_eq!(gh.wings, [EntityId(1), EntityId(3)]);
+    }
+
+    #[test]
+    fn a_t_junction_gatehouse_runs_along_z() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, -1)),
+            piece(2, BuildingType::Wall, 1, (0, 1)),
+            piece(3, BuildingType::Gate, 1, (0, 0)),
+            piece(4, BuildingType::Wall, 1, (1, 0)),
+        ];
+        let layout = build_gatehouse_layout(&snapshot);
+        assert_eq!(layout.gatehouses.len(), 1);
+        let gh = layout.gatehouses.get(&EntityId(3)).unwrap();
+        assert!(!gh.along_x);
+        assert_eq!(gh.wings, [EntityId(1), EntityId(2)]);
+        assert!(!gate_runs_along_x(
+            &snapshot.entities[2],
+            &snapshot,
+            &layout
+        ));
+    }
+
+    #[test]
+    fn a_corner_and_stair_give_no_gatehouse() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 1, (0, 0)),
+            piece(2, BuildingType::Wall, 1, (1, 0)),
+            piece(3, BuildingType::Gate, 1, (1, -1)),
+            piece(4, BuildingType::Wall, 1, (2, -1)),
+        ];
+        assert!(build_gatehouse_layout(&snapshot).gatehouses.is_empty());
+    }
+
+    #[test]
+    fn a_wing_under_construction_gives_no_gatehouse() {
+        let mut snapshot = WorldSnapshot::new(1);
+        let mut wing = piece(1, BuildingType::Wall, 1, (0, 0));
+        wing.construction = Some(0.5);
+        snapshot.entities = vec![
+            wing,
+            piece(2, BuildingType::Gate, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (2, 0)),
+        ];
+        assert!(build_gatehouse_layout(&snapshot).gatehouses.is_empty());
+    }
+
+    #[test]
+    fn another_owners_wing_gives_no_gatehouse() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Wall, 2, (0, 0)),
+            piece(2, BuildingType::Gate, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (2, 0)),
+        ];
+        assert!(build_gatehouse_layout(&snapshot).gatehouses.is_empty());
+    }
+
+    #[test]
+    fn two_gates_sharing_a_wing_only_the_lower_id_gets_a_gatehouse() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(10, BuildingType::Wall, 1, (-1, 0)),
+            piece(20, BuildingType::Gate, 1, (0, 0)),
+            piece(25, BuildingType::Wall, 1, (1, 0)),
+            piece(30, BuildingType::Gate, 1, (2, 0)),
+            piece(40, BuildingType::Wall, 1, (3, 0)),
+        ];
+        let layout = build_gatehouse_layout(&snapshot);
+        assert_eq!(layout.gatehouses.len(), 1);
+        assert!(layout.gatehouses.contains_key(&EntityId(20)));
+    }
+
+    #[test]
+    fn a_gate_beside_a_gate_gives_no_gatehouse() {
+        let mut snapshot = WorldSnapshot::new(1);
+        snapshot.entities = vec![
+            piece(1, BuildingType::Gate, 1, (0, 0)),
+            piece(2, BuildingType::Gate, 1, (1, 0)),
+            piece(3, BuildingType::Wall, 1, (2, 0)),
+        ];
+        assert!(build_gatehouse_layout(&snapshot).gatehouses.is_empty());
+    }
+
+    #[test]
+    fn a_large_border_gives_one_gatehouse_per_straight_gate() {
+        let mut snapshot = WorldSnapshot::new(1);
+        let mut entities = Vec::with_capacity(4_000);
+        for id in 1..3_340u64 {
+            entities.push(piece(id, BuildingType::Wall, 3, (id as i32, 100)));
+        }
+        for x in 0..310i32 {
+            entities.push(piece(4_000 + x as u64, BuildingType::Wall, 1, (x, 0)));
+        }
+        for x in 0..290i32 {
+            entities.push(piece(4_400 + x as u64, BuildingType::Wall, 1, (x, 1)));
+        }
+        for i in 0..60i32 {
+            let x = 10 + i * 5;
+            entities.push(piece(4_800 + i as u64, BuildingType::Gate, 1, (x, 0)));
+        }
+        snapshot.entities = entities;
+        let layout = build_gatehouse_layout(&snapshot);
+        assert_eq!(layout.gatehouses.len(), 60);
+        assert_eq!(layout.wing_tiles.len(), 120);
     }
 }

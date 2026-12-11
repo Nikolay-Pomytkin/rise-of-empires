@@ -69,6 +69,9 @@ pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
 pub use settings_menu::*;
 pub use tips::Tips;
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) use tips::suppress_for_capture as suppress_tips_for_capture;
 pub use tracker::{Pin, Pins};
 pub use tutorial::Tutorial;
 pub use unit_icons::UnitIcons;
@@ -109,7 +112,8 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GameState::MainMenu), reset_battle_news)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_match_end.run_if(in_state(GameState::InGame)),
+                ui_match_end
+                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
             )
             .init_resource::<DevConsole>()
             // How fast a match is drawn, for the debug readout.
@@ -159,13 +163,18 @@ impl Plugin for UiPlugin {
             .add_systems(OnExit(GameState::InGame), close_console)
             // Tips at the start of a match.
             .init_resource::<Tips>()
-            .add_systems(Update, tips::offer_tips.run_if(in_state(GameState::InGame)))
+            .add_systems(
+                Update,
+                tips::offer_tips
+                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+            )
             .add_systems(OnEnter(GameState::MainMenu), tips::reset_tips)
             .add_systems(OnEnter(GameState::Multiplayer), tips::reset_tips)
             .add_systems(OnEnter(GameState::GameSetup), tips::reset_tips)
             .add_systems(
                 EguiPrimaryContextPass,
-                tips::ui_tips.run_if(in_state(GameState::InGame)),
+                tips::ui_tips
+                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
             )
             // The tutorial, in its own match.
             .init_resource::<Tutorial>()
@@ -191,7 +200,7 @@ impl Plugin for UiPlugin {
                 hints::watch_for_hints
                     .after(crate::session::drive_sim)
                     .after(watch_the_war)
-                    .run_if(in_state(GameState::InGame)),
+                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
             )
             .add_systems(OnEnter(GameState::MainMenu), hints::reset_hints)
             .add_systems(OnEnter(GameState::Multiplayer), hints::reset_hints)
@@ -201,7 +210,7 @@ impl Plugin for UiPlugin {
                 hints::ui_hints
                     .after(tracker::ui_tracker)
                     .after(goals_panel::ui_goals_panel)
-                    .run_if(in_state(GameState::InGame)),
+                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
             )
             .init_resource::<ChatBox>()
             .add_systems(OnExit(GameState::InGame), close_chat)
@@ -327,7 +336,11 @@ impl Plugin for UiPlugin {
                     ui_assimilating_labels,
                     ui_debug_overlay.run_if(debug_enabled),
                 )
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(
+                        in_state(GameState::InGame)
+                            .or(in_state(GameState::Paused))
+                            .and(crate::dev_capture::hud_allowed),
+                    ),
             )
             // Leaving full screen in the browser, over every screen.
             .add_systems(EguiPrimaryContextPass, fullscreen::ui_leave_fullscreen)

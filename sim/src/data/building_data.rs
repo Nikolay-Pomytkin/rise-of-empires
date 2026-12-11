@@ -239,6 +239,40 @@ impl BuildingDefs {
         }
         Ok(())
     }
+
+    /// Every gate fitting's `required_age` exists, and each `requires` is an
+    /// earlier rung on the gate ladder.
+    pub fn validate_gate_upgrade_ladder(
+        &self,
+        age_known: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let Some(gate) = self.for_type(BuildingType::Gate) else {
+            return Ok(());
+        };
+        for (index, upgrade) in gate.gate_upgrades.iter().enumerate() {
+            if let Some(age) = &upgrade.required_age {
+                if !age_known(age) {
+                    return Err(format!(
+                        "building 'Gate' fits {} but needs unknown age '{age}'",
+                        upgrade.kind.label()
+                    ));
+                }
+            }
+            if let Some(req) = upgrade.requires {
+                let before = gate.gate_upgrades[..index]
+                    .iter()
+                    .any(|earlier| earlier.kind == req);
+                if !before {
+                    return Err(format!(
+                        "building 'Gate' fits {} but requires {} which is not an earlier rung",
+                        upgrade.kind.label(),
+                        req.label()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -283,7 +317,7 @@ mod tests {
     fn a_gates_fittings_are_checked() {
         let defs = crate::data::GameData::embedded().building_defs;
         let gate = defs.for_type(BuildingType::Gate).unwrap();
-        assert_eq!(gate.gate_upgrades.len(), 1);
+        assert_eq!(gate.gate_upgrades.len(), 4);
         assert_eq!(
             gate.gate_upgrade(shared::GateUpgrade::Arrows).unwrap().kind,
             shared::GateUpgrade::Arrows

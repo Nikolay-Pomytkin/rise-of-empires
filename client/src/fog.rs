@@ -257,6 +257,9 @@ impl FogOfWar {
     /// (resources) once explored; other players' only while in sight.
     /// Snapshots give resources the neutral player as their owner.
     pub fn shows(&self, viewer: PlayerId, owner: Option<PlayerId>, x: f32, z: f32) -> bool {
+        if self.revealed() {
+            return true;
+        }
         match owner {
             Some(owner) if owner == viewer => true,
             None => self.at(x, z) != Knowledge::Unexplored,

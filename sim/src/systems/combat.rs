@@ -805,22 +805,19 @@ fn tower_volleys(
         let Ok((_, _, owner, pos, building, mut tower, fitted)) = towers.get_mut(entity) else {
             continue;
         };
+        let me = owner.player_id;
         let def = game_data.building_defs.for_type(building.building_type);
         let Some(attack) = def
             .and_then(|def| def.attack)
             .or_else(|| armed.get(&id).copied())
             .or_else(|| {
                 let fitted = fitted?;
-                def?.gate_upgrades
-                    .iter()
-                    .find(|upgrade| fitted.has(upgrade.kind))
-                    .map(|upgrade| upgrade.attack)
+                def?.highest_gate_attack(&fitted.0)
             })
         else {
             continue;
         };
         tower.cooldown = tower.cooldown.saturating_sub(1);
-        let me = owner.player_id;
         let at = (pos.x, pos.z);
         let half = building.footprint as f32 / 2.0;
         let in_reach = |mark: &Mark| {

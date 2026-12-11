@@ -647,13 +647,19 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             ];
             for fitting in &gate.gate_upgrades {
                 let attack = fitting.attack;
+                let volley = fitting.kind.volley_phrase(attack.arrows);
+                let age = fitting
+                    .required_age
+                    .as_ref()
+                    .and_then(|id| data.game.tech_tree.get_age(id))
+                    .map(|age| format!(", from the {}", age.name))
+                    .unwrap_or_default();
                 notes.push(format!(
-                    "Select a finished gate to fit {} to it, for {} once: every {} it looses {} arrow{} of attack {}, {} tiles from its walls.",
+                    "Select a finished gate to fit {} to it, for {} once{age}: every {} it looses {} of attack {}, {} tiles from its walls.",
                     fitting.kind.label(),
                     cost(&fitting.cost),
                     seconds(attack.cooldown_ticks),
-                    attack.arrows,
-                    if attack.arrows == 1 { "" } else { "s" },
+                    volley,
                     attack.attack,
                     tiles(attack.range)
                 ));

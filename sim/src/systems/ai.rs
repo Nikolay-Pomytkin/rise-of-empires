@@ -1849,10 +1849,11 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// Arrow slits in a finished gate of its wall: the finished, settled
-    /// gate nearest its capital that hasn't got them, when it can pay now
-    /// and come by the price. Only on a fortifying profile, and never
-    /// `Saving`: a fitting it can't pay for holds nothing back.
+    /// The next gate fitting its wall still needs: the finished, settled
+    /// gate nearest its capital that lacks the next ladder rung, when its age
+    /// allows that rung and it can pay now and come by the price. Only on a
+    /// fortifying profile, and never `Saving`: a fitting it can't pay for
+    /// holds nothing back.
     fn fortify_gates(&mut self) -> Progress {
         if !self.profile.fortifies {
             return Progress::OutOfReach;
@@ -1860,17 +1861,22 @@ impl<'a> Turn<'a> {
         let Some(def) = self.def(BuildingType::Gate) else {
             return Progress::OutOfReach;
         };
-        let Some(fitting) = def.gate_upgrade(GateUpgrade::Arrows) else {
-            return Progress::OutOfReach;
-        };
-        if !self.age_allows(def)
-            || !self.budget.can_afford(&fitting.cost)
-            || !self.can_come_by(&fitting.cost)
-        {
+        if !self.age_allows(def) {
             return Progress::OutOfReach;
         }
         let Some(capital) = self.towns().next() else {
             return Progress::OutOfReach;
+        };
+        let tree = &self.rules.data.tech_tree;
+        let next_rung = |fitted: &[GateUpgrade]| -> Option<&shared::GateUpgradeDef> {
+            def.gate_upgrades.iter().find(|upgrade| {
+                !fitted.contains(&upgrade.kind)
+                    && upgrade
+                        .required_age
+                        .as_ref()
+                        .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
+                    && upgrade.requires.is_none_or(|req| fitted.contains(&req))
+            })
         };
         let gate = self
             .own_buildings()
@@ -1878,7 +1884,7 @@ impl<'a> Turn<'a> {
                 b.building_type == BuildingType::Gate
                     && !b.under_construction
                     && !b.assimilating
-                    && !b.gate_upgrades.contains(&GateUpgrade::Arrows)
+                    && next_rung(&b.gate_upgrades).is_some()
             })
             .min_by(|a, b| {
                 let da = shared::distance(a.x, a.z, capital.x, capital.z);
@@ -1888,10 +1894,16 @@ impl<'a> Turn<'a> {
         let Some(gate) = gate else {
             return Progress::OutOfReach;
         };
+        let Some(fitting) = next_rung(&gate.gate_upgrades) else {
+            return Progress::OutOfReach;
+        };
+        if !self.budget.can_afford(&fitting.cost) || !self.can_come_by(&fitting.cost) {
+            return Progress::OutOfReach;
+        }
         self.budget.subtract(&fitting.cost);
         self.commands.push(GameCommand::UpgradeGate {
             gate: gate.id,
-            upgrade: GateUpgrade::Arrows,
+            upgrade: fitting.kind,
         });
         Progress::Ordered
     }
@@ -5610,6 +5622,61 @@ mod tests {
             .push(GateUpgrade::Arrows);
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert!(!has_fitting(&commands, gate), "{commands:?}");
+    }
+
+    #[test]
+    fn a_fortifying_opponent_fits_the_next_rung_when_its_age_allows() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.building(BuildingType::University, (6.0, 6.0), false);
+        table.building(BuildingType::Temple, (6.0, -6.0), true);
+        for _ in 0..SCHOLARS {
+            table.unit(UnitType::Scholar, None);
+        }
+        table.state.population_cap = table.state.population;
+        in_age(&mut table, "medieval_age");
+        table.state.researched_techs.extend(
+            [
+                "infantry_2",
+                "archer_2",
+                "scout_2",
+                "cavalry_2",
+                "mounted_archer_2",
+                "masonry",
+                "tools",
+            ]
+            .map(String::from),
+        );
+        table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+        table.building(BuildingType::Castle, (6.0, -6.0), false);
+        let gate = table.building(BuildingType::Gate, (18.0, 18.0), false);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == gate)
+            .unwrap()
+            .gate_upgrades
+            .push(GateUpgrade::Arrows);
+        let profile = AiProfile {
+            expands: false,
+            fortifies: true,
+            last_age: 3,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(
+            commands.iter().any(|command| {
+                matches!(
+                    command,
+                    GameCommand::UpgradeGate {
+                        gate: fitted,
+                        upgrade: GateUpgrade::Crossbows,
+                    } if *fitted == gate
+                )
+            }),
+            "{commands:?}"
+        );
     }
 
     #[test]

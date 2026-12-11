@@ -786,6 +786,19 @@ pub fn process_commands(
                 if fitted.has(upgrade) {
                     continue;
                 }
+                let Some(state) = sim_world.get_player(player) else {
+                    continue;
+                };
+                if let Some(age) = &fitting.required_age {
+                    if !game_data.tech_tree.age_reached(&state.current_age.0, age) {
+                        continue;
+                    }
+                }
+                if let Some(req) = fitting.requires {
+                    if !fitted.has(req) {
+                        continue;
+                    }
+                }
                 let paid = sim_world
                     .get_player_mut(player)
                     .is_some_and(|state| state.spend(&fitting.cost));

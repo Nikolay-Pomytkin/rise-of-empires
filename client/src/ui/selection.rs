@@ -555,7 +555,10 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
                 Some(range) => Some(
                     stats
                         .into_iter()
-                        .chain([format!("Shoots · Range {range:.0}")])
+                        .chain([format!(
+                            "Shoots · Range {}",
+                            super::command_card::format_range_tiles(range)
+                        )])
                         .collect::<Vec<_>>()
                         .join(" · "),
                 ),
@@ -609,10 +612,8 @@ fn gate_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
         .info
         .as_ref()?
         .building_def(shared::BuildingType::Gate)?;
-    def.gate_upgrades
-        .iter()
-        .find(|fitting| entity.gate_upgrades.contains(&fitting.kind))
-        .map(|fitting| fitting.attack.range)
+    def.highest_gate_attack(&entity.gate_upgrades)
+        .map(|attack| attack.range)
 }
 
 /// "Armour 4 · Garrison 3 / 10": a building's armour, and for one that
