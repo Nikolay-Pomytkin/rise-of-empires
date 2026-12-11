@@ -59,7 +59,9 @@ impl Plugin for RenderPlugin {
             .init_resource::<DrawnRoads>()
             .init_resource::<MatchArtLoading>()
             .init_resource::<walls::WallSpans>()
+            .init_resource::<walls::ScreenDiagonalWallSpans>()
             .init_resource::<walls::WallGhosts>()
+            .init_resource::<walls::GatehouseLayout>()
             // Out of a match, nothing is waited for, and its units and
             // wonders are let go (a culture's art stays loaded, for a next
             // match that has it).
@@ -79,6 +81,13 @@ impl Plugin for RenderPlugin {
             )
             // After the sim steps and before sprites spawn (a unit's sheets
             // must exist as it appears) and before the placement ghost.
+            .add_systems(
+                Update,
+                walls::sync_gatehouse_layout
+                    .after(crate::session::drive_sim)
+                    .before(crate::presentation::sync_presentation)
+                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+            )
             .add_systems(
                 Update,
                 load_needed_art

@@ -268,6 +268,7 @@ mod tests {
             vocation: None,
             standing: None,
             merchant: None,
+            gate_upgrades: Vec::new(),
         }
     }
 

@@ -46,6 +46,8 @@ from kit import MeshBuilder, Wall, box, cylinder, holdout, lumpy, masonry, paint
 from models import _arch, _wall_banner
 
 POST_HALF = 0.275  # a post is 0.55 tiles across, and a gate as long along its run
+# A 3-tile gatehouse spans this far along its run from its anchor at the centre tile.
+GATEHOUSE_RUN_HALF = 1.5 - POST_HALF
 TUCK = 0.025  # how far a span reaches into the piece at its -x (-z) end
 SPAN_HALF = 0.2  # a span is 0.4 tiles thick
 WALK = 0.96  # the span's wall-walk; its merlons stand to 1.13
@@ -67,8 +69,11 @@ TOWER_BODY = 1.42  # where the towers' caps start; their merlons stand to 1.64
 POST_BOUNDS = ((-0.33, -0.33, 0.0), (0.33, 0.4, 1.7))
 SPAN_X_BOUNDS = ((SPAN_FROM - 0.01, -0.27, 0.0), (SPAN_TO + 0.01, 0.27, 1.16))
 SPAN_Z_BOUNDS = ((-0.27, SPAN_FROM - 0.01, 0.0), (0.27, SPAN_TO + 0.01, 1.16))
-GATE_X_BOUNDS = ((-0.37, -0.52, 0.0), (0.37, 0.36, 1.7))
-GATE_Z_BOUNDS = ((-0.52, -0.37, 0.0), (0.36, 0.37, 1.7))
+GATE_X_BOUNDS = ((-1.42, -0.52, 0.0), (1.42, 0.36, 1.7))
+GATE_Z_BOUNDS = ((-0.52, -1.42, 0.0), (0.36, 1.42, 1.7))
+GATE_SMALL_X_BOUNDS = ((-0.37, -0.52, 0.0), (0.37, 0.36, 1.7))
+GATE_SMALL_Z_BOUNDS = ((-0.52, -0.37, 0.0), (0.36, 0.37, 1.7))
+SPAN_DIAG_BOUNDS = ((-0.42, -0.32, 0.0), (0.42, 0.32, 1.16))
 
 
 def _mats():
@@ -96,6 +101,56 @@ class _Face(Wall):
 
     def pt(self, u, z, out=0.0):
         return super().pt(u + self.shift, z, out)
+
+
+class _RunDiag:
+    """Like `_Run("x")`, but `u` follows a screen diagonal on the ground.
+
+    `ew` is grid (+x, −z); `ns` is grid (+x, +z). Boxes are turned so the
+    span's broad face still faces the game camera, like a cardinal span."""
+
+    INV = 0.7071067811865476
+
+    def __init__(self, kind="ew", at=(0.0, 0.0)):
+        self.kind = kind
+        self.x0, self.y0 = at
+        self.swap = False
+        self.rot = math.radians(-45 if kind == "ew" else 45)
+
+    def p(self, u, v, z=0.0):
+        if self.kind == "ew":
+            x = self.x0 + (u + v) * self.INV
+            y = self.y0 + (-u + v) * self.INV
+        else:
+            x = self.x0 + (-u + v) * self.INV
+            y = self.y0 + (u + v) * self.INV
+        return (x, y, z)
+
+    def size(self, su, sv, sz):
+        return (su, sv, sz)
+
+    def dirs(self, du, dv):
+        return (du, dv)
+
+    def box(self, u, v, z, mat, bevel=True):
+        return box(
+            (u[1] - u[0], v[1] - v[0], z[1] - z[0]),
+            self.p((u[0] + u[1]) / 2, (v[0] + v[1]) / 2, (z[0] + z[1]) / 2),
+            mat,
+            rot=(0.0, 0.0, self.rot),
+            bevel=bevel,
+        )
+
+    def mbox(self, mb, u, v, z, mat):
+        mb.box(
+            self.p((u[0] + u[1]) / 2, (v[0] + v[1]) / 2, (z[0] + z[1]) / 2),
+            (u[1] - u[0], v[1] - v[0], z[1] - z[0]),
+            mat,
+        )
+
+    def face(self, side, plane):
+        base = _Run("x")
+        return base.face(side, plane)
 
 
 class _Run:
@@ -244,7 +299,7 @@ def _shadow_cut(run):
     return obj
 
 
-def span(axis="x", at=(0.0, 0.0), seed=0, cut=True):
+def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
     """A length of curtain wall from the centre of one wall tile to the next
     along `axis`, anchored at the midpoint: coursed grey stone on a darker
     footing, an arrow slit through it, and a flagged wall-walk between two
@@ -254,7 +309,7 @@ def span(axis="x", at=(0.0, 0.0), seed=0, cut=True):
     out of the ground the next piece hides (`_shadow_cut`); a scene with
     that piece in it, like a portrait, doesn't need it."""
     m = _mats()
-    run = _Run(axis, at)
+    run = run or _Run(axis, at)
     if cut:
         _shadow_cut(run)
     rng = random.Random(seed + 3)
@@ -360,7 +415,71 @@ def _cap(m, run, u, v, z, h=0.12, size=0.12):
     return deck
 
 
-def gate(axis="x", at=(0.0, 0.0), seed=0):
+def _gate_tier_ornaments_small(m, run, tier, ti, to, tf, f, d, dressed, stone):
+    """Fitted tiers on a one-tile small gate: stay on the tower footprint."""
+    wood = m["door"]
+    iron = m["iron"]
+    g = GATE_HALF
+    if tier < 1:
+        return
+    deck = GATE_BODY + 0.06
+    # Tier 1: hoarding on the facade only, within the arch towers.
+    run.box((-g + 0.02, g - 0.02), (-f - 0.14, -f - 0.02), (deck, deck + 0.1), tint(wood, 0.95), bevel=False)
+    run.box((-0.12, 0.12), (-f - 0.17, -f - 0.05), (deck + 0.1, deck + 0.28), tint(wood, 1.0), bevel=False)
+    if tier >= 2:
+        run.box((-g + 0.03, g - 0.03), (-f - 0.06, -d + 0.06), (deck + 0.32, deck + 0.48), tint(stone, 0.58), bevel=False)
+        face = run.face("-v", -f)
+        face.box(0.0, deck + 0.42, 0.05, 0.12, 0.03, dressed, out=-0.01, bevel=False)
+    if tier >= 3:
+        plat = deck + 0.46
+        run.box((-0.32, 0.32), (-f + 0.02, -d + 0.02), (plat, plat + 0.08), dressed, bevel=False)
+        run.box((-0.08, 0.08), (-f - 0.08, -f - 0.02), (plat, plat + 0.12), iron, bevel=False)
+        cylinder(0.024, 0.08, run.p(0.0, -f - 0.04, plat + 0.06), iron, verts=10)
+    if tier >= 4:
+        run.box((-g + 0.04, g - 0.04), (-f - 0.06, -d + 0.04), (deck + 0.32, deck + 0.48), tint(stone, 0.52), bevel=False)
+        for s in (-1, 1):
+            u = s * 0.17
+            run.box((u - 0.05, u + 0.05), (-f - 0.08, -f - 0.02), (deck + 0.38, deck + 0.54), iron, bevel=False)
+
+
+def _gate_tier_ornaments(m, run, tier, ti, to, tf, f, d, dressed, stone):
+    """Weapon-tier fittings: each tier is a different silhouette at map zoom."""
+    wood = m["door"]
+    iron = m["iron"]
+    if tier < 1:
+        return
+    deck = GATE_BODY + 0.06
+    # Tier 1: timber hoarding only, braced to the facade.
+    run.box((-ti + 0.02, ti - 0.02), (-f - 0.16, -f - 0.02), (deck, deck + 0.1), tint(wood, 0.95), bevel=False)
+    for u in (-0.7, 0.0, 0.7):
+        run.box((u - 0.035, u + 0.035), (-f - 0.19, -f - 0.06), (deck + 0.1, deck + 0.32), tint(wood, 1.0), bevel=False)
+    run.box((-ti, ti), (-f - 0.21, -f - 0.05), (deck + 0.28, deck + 0.34), tint(wood, 1.08), bevel=False)
+    if tier >= 2:
+        # Tier 2: stone machicolations over the gate (no extra timber above).
+        run.box((-ti + 0.03, ti - 0.03), (-f - 0.08, -d + 0.06), (deck + 0.34, deck + 0.52), tint(stone, 0.58), bevel=False)
+        for u in (-0.55, 0.0, 0.55):
+            run.box((u - 0.06, u + 0.06), (-f - 0.11, -f - 0.01), (deck + 0.5, deck + 0.64), dressed, bevel=False)
+        for s in (-1, 1):
+            face = run.face("-v", -tf if s < 0 else -f)
+            face.box(s * (ti + to) / 2, 1.02, 0.06, 0.34, 0.03, m["window"], out=-0.01, bevel=False)
+    if tier >= 3:
+        # Tier 3: ballista on the main roof, braced from the tower caps.
+        plat = deck + 0.52
+        run.box((-0.42, 0.42), (-f + 0.02, -d + 0.02), (plat, plat + 0.1), dressed, bevel=False)
+        for s in (-1, 1):
+            run.box((s * 0.22, s * 0.42), (-tf + 0.02, -f + 0.02), (deck + 0.34, plat + 0.06), dressed, bevel=False)
+        run.box((-0.1, 0.1), (-f - 0.1, -f - 0.02), (plat, plat + 0.14), iron, bevel=False)
+        cylinder(0.032, 0.16, run.p(0.0, -f - 0.08, plat + 0.08), iron, verts=10)
+    if tier >= 4:
+        # Tier 4: twin cannon housings flanking the arch.
+        run.box((-0.78, 0.78), (-f - 0.12, -d + 0.04), (deck + 0.34, deck + 0.62), tint(stone, 0.52), bevel=False)
+        for s in (-1, 1):
+            run.box(tuple(sorted((s * 0.38, s * 0.72))), (-f - 0.14, -f - 0.01), (0.88, 1.14), iron, bevel=False)
+            run.box(tuple(sorted((s * 0.42, s * 0.68))), (-f - 0.2, -f - 0.08), (0.72, 0.9), tint(stone, 0.55), bevel=False)
+            cylinder(0.052, 0.46, run.p(s * 0.55, -f - 0.12, 1.0), iron, verts=12)
+
+
+def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
     """A gatehouse in a run of wall along `axis`: a block of coursed stone
     with an arched passage straight through it, crossing the run, its
     heavy plank doors standing open against the passage walls and an iron
@@ -459,6 +578,26 @@ def gate(axis="x", at=(0.0, 0.0), seed=0):
     run.box((-ti + 0.03, ti - 0.03), (-f + 0.033, -d), (GATE_BODY + 0.05, GATE_BODY + 0.064), m["wall_flags"], bevel=False)
     for s in (-1, 1):
         _cap(m, run, tuple(sorted((s * ti, s * to))), (-tf, -d), TOWER_BODY, h=0.12, size=0.065)
+    if wings:
+        # Curtain wings to the ends of the 3-tile span (where spans meet at POST_HALF).
+        rh = GATEHOUSE_RUN_HALF
+        for s in (-1, 1):
+            a, b = sorted((s * POST_HALF, s * rh))
+            run.box((a, b), (-d, d), (0.0, GATE_BODY * 0.95), core, bevel=False)
+            masonry(run.face("-v", -d), a, b, 0.08, GATE_BODY, stone, block=(0.14, 0.085), proud=0.008, seed=seed * 9 + s, shade=0.1)
+            masonry(run.face("+v", d), a, b, 0.08, GATE_BODY, stone, block=(0.14, 0.085), proud=0.008, seed=seed * 9 + 10 + s, shade=0.1)
+            if axis == "x":
+                end_plane = a if s < 0 else b
+                end_side = "-u" if s < 0 else "+u"
+            else:
+                end_plane = b if s < 0 else a
+                end_side = "+u" if s < 0 else "-u"
+            masonry(run.face(end_side, end_plane), -d, d, 0.08, GATE_BODY, stone, block=(0.14, 0.085), proud=0.006, seed=seed * 9 + 12 + s, shade=0.1)
+            _cap(m, run, (a, b), (-d, d), GATE_BODY * 0.95, h=0.1, size=0.07)
+    if wings:
+        _gate_tier_ornaments(m, run, tier, ti, to, tf, f, d, dressed, stone)
+    else:
+        _gate_tier_ornaments_small(m, run, tier, ti, to, tf, f, d, dressed, stone)
     _moss(m, run, -ti, -p, -f - 0.02, rng, count=1)
     _moss(m, run, p, ti, -f - 0.02, rng, count=1)
     _moss(m, run, -to, -ti, -tf - 0.02, rng, count=2)
@@ -487,6 +626,88 @@ def gate_z():
     gate("z")
 
 
+def gate_x_w1():
+    gate("x", tier=1)
+
+
+def gate_z_w1():
+    gate("z", tier=1)
+
+
+def gate_x_w2():
+    gate("x", tier=2)
+
+
+def gate_z_w2():
+    gate("z", tier=2)
+
+
+def gate_x_w3():
+    gate("x", tier=3)
+
+
+def gate_z_w3():
+    gate("z", tier=3)
+
+
+def gate_x_w4():
+    gate("x", tier=4)
+
+
+def gate_z_w4():
+    gate("z", tier=4)
+
+
+def gate_small_x():
+    gate("x", wings=False)
+
+
+def gate_small_z():
+    gate("z", wings=False)
+
+
+def gate_small_x_w1():
+    gate("x", tier=1, wings=False)
+
+
+def gate_small_z_w1():
+    gate("z", tier=1, wings=False)
+
+
+def gate_small_x_w2():
+    gate("x", tier=2, wings=False)
+
+
+def gate_small_z_w2():
+    gate("z", tier=2, wings=False)
+
+
+def gate_small_x_w3():
+    gate("x", tier=3, wings=False)
+
+
+def gate_small_z_w3():
+    gate("z", tier=3, wings=False)
+
+
+def gate_small_x_w4():
+    gate("x", tier=4, wings=False)
+
+
+def gate_small_z_w4():
+    gate("z", tier=4, wings=False)
+
+
+def wall_span_screen_ew():
+    """Curtain along grid (+x, −z); broad face toward the camera."""
+    span("x", seed=4, run=_RunDiag("ew"))
+
+
+def wall_span_screen_ns():
+    """Curtain along grid (+x, +z)."""
+    span("x", seed=5, run=_RunDiag("ns"))
+
+
 def wall_portrait():
     """A short straight run: three posts and the two spans between them."""
     for k, x in enumerate((-1.0, 0.0, 1.0)):
@@ -509,8 +730,28 @@ SPRITES = {
     "wall_post": (wall_post, POST_BOUNDS),
     "wall_span_x": (wall_span_x, SPAN_X_BOUNDS),
     "wall_span_z": (wall_span_z, SPAN_Z_BOUNDS),
+    "wall_span_screen_ew": (wall_span_screen_ew, SPAN_DIAG_BOUNDS),
+    "wall_span_screen_ns": (wall_span_screen_ns, SPAN_DIAG_BOUNDS),
     "gate_x": (gate_x, GATE_X_BOUNDS),
     "gate_z": (gate_z, GATE_Z_BOUNDS),
+    "gate_x_w1": (gate_x_w1, GATE_X_BOUNDS),
+    "gate_z_w1": (gate_z_w1, GATE_Z_BOUNDS),
+    "gate_x_w2": (gate_x_w2, GATE_X_BOUNDS),
+    "gate_z_w2": (gate_z_w2, GATE_Z_BOUNDS),
+    "gate_x_w3": (gate_x_w3, GATE_X_BOUNDS),
+    "gate_z_w3": (gate_z_w3, GATE_Z_BOUNDS),
+    "gate_x_w4": (gate_x_w4, GATE_X_BOUNDS),
+    "gate_z_w4": (gate_z_w4, GATE_Z_BOUNDS),
+    "gate_small_x": (gate_small_x, GATE_SMALL_X_BOUNDS),
+    "gate_small_z": (gate_small_z, GATE_SMALL_Z_BOUNDS),
+    "gate_small_x_w1": (gate_small_x_w1, GATE_SMALL_X_BOUNDS),
+    "gate_small_z_w1": (gate_small_z_w1, GATE_SMALL_Z_BOUNDS),
+    "gate_small_x_w2": (gate_small_x_w2, GATE_SMALL_X_BOUNDS),
+    "gate_small_z_w2": (gate_small_z_w2, GATE_SMALL_Z_BOUNDS),
+    "gate_small_x_w3": (gate_small_x_w3, GATE_SMALL_X_BOUNDS),
+    "gate_small_z_w3": (gate_small_z_w3, GATE_SMALL_Z_BOUNDS),
+    "gate_small_x_w4": (gate_small_x_w4, GATE_SMALL_X_BOUNDS),
+    "gate_small_z_w4": (gate_small_z_w4, GATE_SMALL_Z_BOUNDS),
 }
 # name -> (builder, look-at target, framed size, camera elevation), for
 # render_all.PORTRAITS.

@@ -7,8 +7,8 @@
 //! - State synchronization in netcode
 
 use crate::{
-    AgeId, BuildingType, EntityId, PlayerId, RallyPoint, ResourceBundle, ResourceType, Stance,
-    StateHasher, UnitType,
+    AgeId, BuildingType, EntityId, GateUpgrade, PlayerId, RallyPoint, ResourceBundle, ResourceType,
+    Stance, StateHasher, UnitType,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +59,7 @@ impl MapNode {
             vocation: None,
             standing: None,
             merchant: None,
+            gate_upgrades: Vec::new(),
         }
     }
 
@@ -241,6 +242,11 @@ pub struct EntitySnapshot {
     /// A merchant's camp at a rare resource site (`GameCommand::Exploit`).
     #[serde(default)]
     pub merchant: Option<crate::rares::MerchantState>,
+    /// Special fittings this building has been given (a gate's):
+    /// [`GateUpgrade`]s, in the order they were fitted. Empty for anything
+    /// else.
+    #[serde(default)]
+    pub gate_upgrades: Vec<GateUpgrade>,
 }
 
 /// Snapshot of a player's state
@@ -462,6 +468,10 @@ impl WorldSnapshot {
                 h.u64(merchant.site.0);
                 h.bool(merchant.deployed);
             });
+            h.len(entity.gate_upgrades.len());
+            for upgrade in &entity.gate_upgrades {
+                h.u8(*upgrade as u8);
+            }
         }
 
         h.len(self.players.len());

@@ -22,7 +22,9 @@ use bevy_ecs::component::Tick;
 use bevy_ecs::prelude::*;
 use bevy_ecs::world::{EntityRef, EntityWorldMut};
 use serde::{Deserialize, Serialize};
-use shared::{EntityId, MarketPrices, PlayerId, SkirmishSetup, StampedCommand, StateHasher};
+use shared::{
+    BuildingType, EntityId, MarketPrices, PlayerId, SkirmishSetup, StampedCommand, StateHasher,
+};
 
 use crate::components::*;
 use crate::systems::{AiPlayers, Exploration, PathWork, SavedOpponent, SavedSeen};
@@ -138,6 +140,7 @@ saved_entity! {
     last_hit: LastHit,
     assimilating: Assimilating,
     tower: Tower,
+    gate_upgrades: GateUpgrades,
     velocity: Velocity,
     move_target: MoveTarget,
     path: Path,
@@ -320,6 +323,21 @@ impl SimRuntime {
             let (new_task, new_target) = (saved_entity.new_task, saved_entity.new_target);
             let mut entity = world.spawn(SimEntity::new(id));
             saved_entity.clone().insert_into(&mut entity);
+            // A gate from a save made before gates could be fitted has
+            // neither component that fitting needs: give it both, empty,
+            // as `spawn_building` does now, so it can be fitted (and
+            // shoots) from here on. A gate saved since has its own.
+            if entity
+                .get::<Building>()
+                .is_some_and(|building| building.building_type == BuildingType::Gate)
+            {
+                if entity.get::<Tower>().is_none() {
+                    entity.insert(Tower::default());
+                }
+                if entity.get::<GateUpgrades>().is_none() {
+                    entity.insert(GateUpgrades::default());
+                }
+            }
             if !new_task {
                 if let Some(mut task) = entity.get_mut::<CitizenTask>() {
                     task.set_last_changed(long_ago);

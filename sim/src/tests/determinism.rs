@@ -173,6 +173,7 @@ fn test_snapshot_hash_consistency() {
             vocation: None,
             standing: None,
             merchant: None,
+            gate_upgrades: Vec::new(),
         }],
         players: vec![PlayerSnapshot {
             id: PlayerId::PLAYER_1,
@@ -322,6 +323,7 @@ fn full_snapshot() -> WorldSnapshot {
                 vocation: None,
                 standing: None,
                 merchant: None,
+                gate_upgrades: Vec::new(),
             },
             EntitySnapshot {
                 id: EntityId::new(2),
@@ -357,6 +359,7 @@ fn full_snapshot() -> WorldSnapshot {
                 vocation: None,
                 standing: None,
                 merchant: None,
+                gate_upgrades: Vec::new(),
             },
         ],
         players: vec![PlayerSnapshot {

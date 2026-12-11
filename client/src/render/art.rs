@@ -645,6 +645,14 @@ fn group_of(
     if era_of_name(name, eras).is_some() {
         return Group::Shared;
     }
+    // Fitted gate tiers and screen-diagonal spans load with the match, like
+    // era wall looks (not at startup with the plain gate and posts).
+    if name.starts_with("gate_") && name.contains("_w") {
+        return Group::Shared;
+    }
+    if name.starts_with("wall_span_screen_") {
+        return Group::Shared;
+    }
     match biome_of(name, &has, eras) {
         Some(biome) => Group::Biome(biome),
         None => Group::Always,
@@ -1457,12 +1465,61 @@ pub fn building_art(building: BuildingType) -> &'static str {
 }
 
 /// Sprite name for a gate in a wall that runs along x (`true`) or z.
-pub fn gate_art(along_x: bool) -> &'static str {
-    if along_x {
-        "gate_x"
+/// Bare gates use the plain sprite; fitted gates use `w{tier}` (weapon tier).
+/// Single-tile gates use `gate_small_*`; a gatehouse (three-tile look) uses
+/// `gate_*`.
+pub fn gate_art(along_x: bool, weapon_tier: u8, fitted: bool, gatehouse: bool) -> &'static str {
+    let base = if gatehouse {
+        if along_x {
+            "gate_x"
+        } else {
+            "gate_z"
+        }
+    } else if along_x {
+        "gate_small_x"
     } else {
-        "gate_z"
+        "gate_small_z"
+    };
+    if !fitted {
+        return base;
     }
+    let tier = weapon_tier.clamp(1, 4);
+    match tier {
+        1 => match (gatehouse, along_x) {
+            (true, true) => "gate_x_w1",
+            (true, false) => "gate_z_w1",
+            (false, true) => "gate_small_x_w1",
+            (false, false) => "gate_small_z_w1",
+        },
+        2 => match (gatehouse, along_x) {
+            (true, true) => "gate_x_w2",
+            (true, false) => "gate_z_w2",
+            (false, true) => "gate_small_x_w2",
+            (false, false) => "gate_small_z_w2",
+        },
+        3 => match (gatehouse, along_x) {
+            (true, true) => "gate_x_w3",
+            (true, false) => "gate_z_w3",
+            (false, true) => "gate_small_x_w3",
+            (false, false) => "gate_small_z_w3",
+        },
+        _ => match (gatehouse, along_x) {
+            (true, true) => "gate_x_w4",
+            (true, false) => "gate_z_w4",
+            (false, true) => "gate_small_x_w4",
+            (false, false) => "gate_small_z_w4",
+        },
+    }
+}
+
+/// Curtain between two wall tiles on a screen-east diagonal (grid step +x, −z).
+pub fn wall_span_screen_ew_art() -> &'static str {
+    "wall_span_screen_ew"
+}
+
+/// Curtain on a screen-north diagonal (grid step +x, +z).
+pub fn wall_span_screen_ns_art() -> &'static str {
+    "wall_span_screen_ns"
 }
 
 /// Sprite name for the stretch of wall between two pieces side by side
@@ -2232,8 +2289,29 @@ mod tests {
             _ => building_art(building),
         };
         for along_x in [true, false] {
-            for name in [gate_art(along_x), wall_span_art(along_x)] {
+            for name in [
+                gate_art(along_x, 1, false, true),
+                gate_art(along_x, 4, true, true),
+                gate_art(along_x, 1, false, false),
+                wall_span_art(along_x),
+                wall_span_screen_ew_art(),
+                wall_span_screen_ns_art(),
+            ] {
                 assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
+            }
+            for tier in 1..=4u8 {
+                assert!(
+                    manifest
+                        .sprites
+                        .contains_key(gate_art(along_x, tier, true, true)),
+                    "missing gatehouse tier {tier}"
+                );
+                assert!(
+                    manifest
+                        .sprites
+                        .contains_key(gate_art(along_x, tier, true, false)),
+                    "missing small gate tier {tier}"
+                );
             }
         }
         // A merchant camped at a rare, and every rare's site and portrait.
@@ -2554,17 +2632,25 @@ mod tests {
         let names: HashSet<String> = manifest.sprites.keys().cloned().collect();
         let keys = era_keys();
         let catalog = Catalog::new(manifest, &wonder_names(), &keys);
-        let pieces = [
-            gate_art(true),
-            gate_art(false),
+        let always = [
+            gate_art(true, 1, false, true),
+            gate_art(false, 1, false, true),
             wall_span_art(true),
             wall_span_art(false),
             building_art(BuildingType::Wall),
             "merchant_camp",
         ];
-        for piece in pieces {
+        for piece in always {
             assert_eq!(catalog.groups.get(piece), Some(&Group::Always), "{piece}");
         }
+        let shared = [
+            gate_art(true, 2, true, true),
+            gate_art(false, 3, true, true),
+        ];
+        for piece in shared {
+            assert_eq!(catalog.groups.get(piece), Some(&Group::Shared), "{piece}");
+        }
+        let pieces: Vec<_> = always.into_iter().chain(shared).collect();
         for key in ["industrial", "modern"] {
             let era = keys
                 .iter()
@@ -2579,7 +2665,7 @@ mod tests {
                 &catalog.own_era_looks,
                 |name| catalog.looks.contains_key(name),
             );
-            for piece in pieces {
+            for piece in &pieces {
                 let look = format!("{piece}_{key}");
                 assert!(names.contains(&look), "{look} missing from the manifest");
                 assert_eq!(catalog.groups.get(&look), Some(&Group::Shared), "{look}");

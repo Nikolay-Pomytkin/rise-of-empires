@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, gold_per_trip, route_tiles, tile_grid_step, AiDifficulty, BuildingDef,
-    BuildingType, EntityId, GameCommand, GameMap, LandRegions, Occupant, OccupantKind, Placement,
-    PlayerId, QueueKind, Requirement, ResourceBundle, ResourceType, StampedCommand, TechId,
-    Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
+    BuildingType, EntityId, GameCommand, GameMap, GateUpgrade, LandRegions, Occupant, OccupantKind,
+    Placement, PlayerId, QueueKind, Requirement, ResourceBundle, ResourceType, StampedCommand,
+    TechId, Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
 };
 
 use crate::{
@@ -579,6 +579,8 @@ struct BuildingView {
     /// Work slots, for workplaces: fewer than the data's for a lumber camp
     /// by a small forest.
     slots: Option<u32>,
+    /// Special fittings it has been given (a gate's).
+    gate_upgrades: Vec<GateUpgrade>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -670,6 +672,7 @@ type AiBuildings<'w, 's> = Query<
         Option<&'static UnderConstruction>,
         Option<&'static Workplace>,
         Has<Assimilating>,
+        Option<&'static GateUpgrades>,
     ),
 >;
 
@@ -797,10 +800,12 @@ fn collect_view(
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
-        .filter_map(|(.., workplace, _)| workplace)
+        .filter_map(|(.., workplace, _, _)| workplace)
         .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
         .collect();
-    for (sim, owner, pos, building, queue, site, workplace, assimilating) in buildings.iter() {
+    for (sim, owner, pos, building, queue, site, workplace, assimilating, fitted) in
+        buildings.iter()
+    {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -810,6 +815,7 @@ fn collect_view(
             footprint: building.footprint,
             under_construction: site.is_some(),
             assimilating,
+            gate_upgrades: fitted.map_or_else(Vec::new, |fitted| fitted.0.clone()),
             queue: queue.map_or_else(Vec::new, |queue| {
                 queue
                     .items
@@ -1843,6 +1849,65 @@ impl<'a> Turn<'a> {
         }
     }
 
+    /// The next gate fitting its wall still needs: the finished, settled
+    /// gate nearest its capital that lacks the next ladder rung, when its age
+    /// allows that rung and it can pay now and come by the price. Only on a
+    /// fortifying profile, and never `Saving`: a fitting it can't pay for
+    /// holds nothing back.
+    fn fortify_gates(&mut self) -> Progress {
+        if !self.profile.fortifies {
+            return Progress::OutOfReach;
+        }
+        let Some(def) = self.def(BuildingType::Gate) else {
+            return Progress::OutOfReach;
+        };
+        if !self.age_allows(def) {
+            return Progress::OutOfReach;
+        }
+        let Some(capital) = self.towns().next() else {
+            return Progress::OutOfReach;
+        };
+        let tree = &self.rules.data.tech_tree;
+        let next_rung = |fitted: &[GateUpgrade]| -> Option<&shared::GateUpgradeDef> {
+            def.gate_upgrades.iter().find(|upgrade| {
+                !fitted.contains(&upgrade.kind)
+                    && upgrade
+                        .required_age
+                        .as_ref()
+                        .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
+                    && upgrade.requires.is_none_or(|req| fitted.contains(&req))
+            })
+        };
+        let gate = self
+            .own_buildings()
+            .filter(|b| {
+                b.building_type == BuildingType::Gate
+                    && !b.under_construction
+                    && !b.assimilating
+                    && next_rung(&b.gate_upgrades).is_some()
+            })
+            .min_by(|a, b| {
+                let da = shared::distance(a.x, a.z, capital.x, capital.z);
+                let db = shared::distance(b.x, b.z, capital.x, capital.z);
+                da.total_cmp(&db).then(a.id.cmp(&b.id))
+            });
+        let Some(gate) = gate else {
+            return Progress::OutOfReach;
+        };
+        let Some(fitting) = next_rung(&gate.gate_upgrades) else {
+            return Progress::OutOfReach;
+        };
+        if !self.budget.can_afford(&fitting.cost) || !self.can_come_by(&fitting.cost) {
+            return Progress::OutOfReach;
+        }
+        self.budget.subtract(&fitting.cost);
+        self.commands.push(GameCommand::UpgradeGate {
+            gate: gate.id,
+            upgrade: fitting.kind,
+        });
+        Progress::Ordered
+    }
+
     /// A temple in its capital, if it has none: once its age allows one and
     /// the price fits its storehouses and is one it can gather, it saves up
     /// for it. Its city's town center then shoots, and its research
@@ -2250,6 +2315,10 @@ impl<'a> Turn<'a> {
             Progress::Ordered => return true,
             Progress::Saving => return false,
             Progress::Underway | Progress::OutOfReach => {}
+        }
+        // Arrow slits in a finished gate, when it can pay now.
+        if self.fortify_gates() == Progress::Ordered {
+            return true;
         }
         if let Some(next) = next {
             if self.research_done_for(next) && self.can_come_by(&next.cost) {
@@ -4321,6 +4390,7 @@ mod tests {
                 queue: Vec::new(),
                 queue_full: false,
                 slots: None,
+                gate_upgrades: Vec::new(),
             });
             id
         }
@@ -5477,6 +5547,136 @@ mod tests {
         table.building(BuildingType::Castle, (12.0, 12.0), false);
         let commands = table.decide_as(&profile, 0, &mut fresh());
         assert!(!laid(&table, &commands).contains(&BuildingType::Castle));
+    }
+
+    #[test]
+    fn a_fortifying_opponent_fits_arrow_slits_to_its_finished_gate() {
+        // As [`in_the_medieval_age_it_raises_a_castle_in_its_capital`], but
+        // in the Classical Age (a castle is out of reach there) with a
+        // finished gate: a fortifying opponent fits it, an easy one never
+        // fortifies, and a fitted gate is left alone.
+        let gate_age = |difficulty: AiDifficulty| {
+            let mut table = advancing(difficulty);
+            table.building(BuildingType::Library, (-6.0, 6.0), false);
+            table.building(BuildingType::University, (6.0, 6.0), false);
+            // Its temple going up (so it lays none, and researches nothing there).
+            table.building(BuildingType::Temple, (6.0, -6.0), true);
+            for _ in 0..SCHOLARS {
+                table.unit(UnitType::Scholar, None);
+            }
+            table.state.population_cap = table.state.population;
+            in_age(&mut table, "classical_age");
+            table.state.researched_techs.extend(
+                [
+                    "infantry_2",
+                    "archer_2",
+                    "scout_2",
+                    "cavalry_2",
+                    "mounted_archer_2",
+                    // The Classical research its advance needs, done, so
+                    // it is not spent on Masonry instead.
+                    "masonry",
+                    "tools",
+                ]
+                .map(String::from),
+            );
+            table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+            let gate = table.building(BuildingType::Gate, (18.0, 18.0), false);
+            // Its last age is this one: the plain advance to the Medieval
+            // Age would otherwise be ordered before its gates.
+            let profile = AiProfile {
+                expands: false,
+                last_age: 2,
+                ..AiProfile::for_difficulty(difficulty)
+            };
+            let commands = table.decide_as(&profile, 0, &mut fresh());
+            (table, gate, profile, commands)
+        };
+        let has_fitting = |commands: &[GameCommand], gate: EntityId| {
+            commands.iter().any(|command| {
+                matches!(
+                    command,
+                    GameCommand::UpgradeGate {
+                        gate: fitted,
+                        upgrade: GateUpgrade::Arrows,
+                    } if *fitted == gate
+                )
+            })
+        };
+        let (_, gate, _, commands) = gate_age(AiDifficulty::Medium);
+        assert!(has_fitting(&commands, gate), "{commands:?}");
+        let (_, gate, _, commands) = gate_age(AiDifficulty::Hard);
+        assert!(has_fitting(&commands, gate), "{commands:?}");
+        let (_, gate, _, commands) = gate_age(AiDifficulty::Easy);
+        assert!(!has_fitting(&commands, gate), "{commands:?}");
+
+        // Already fitted: nothing ordered.
+        let (mut table, gate, profile, _) = gate_age(AiDifficulty::Medium);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == gate)
+            .unwrap()
+            .gate_upgrades
+            .push(GateUpgrade::Arrows);
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(!has_fitting(&commands, gate), "{commands:?}");
+    }
+
+    #[test]
+    fn a_fortifying_opponent_fits_the_next_rung_when_its_age_allows() {
+        let mut table = advancing(AiDifficulty::Medium);
+        table.building(BuildingType::Library, (-6.0, 6.0), false);
+        table.building(BuildingType::University, (6.0, 6.0), false);
+        table.building(BuildingType::Temple, (6.0, -6.0), true);
+        for _ in 0..SCHOLARS {
+            table.unit(UnitType::Scholar, None);
+        }
+        table.state.population_cap = table.state.population;
+        in_age(&mut table, "medieval_age");
+        table.state.researched_techs.extend(
+            [
+                "infantry_2",
+                "archer_2",
+                "scout_2",
+                "cavalry_2",
+                "mounted_archer_2",
+                "masonry",
+                "tools",
+            ]
+            .map(String::from),
+        );
+        table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
+        table.building(BuildingType::Castle, (6.0, -6.0), false);
+        let gate = table.building(BuildingType::Gate, (18.0, 18.0), false);
+        table
+            .view
+            .buildings
+            .iter_mut()
+            .find(|b| b.id == gate)
+            .unwrap()
+            .gate_upgrades
+            .push(GateUpgrade::Arrows);
+        let profile = AiProfile {
+            expands: false,
+            fortifies: true,
+            last_age: 3,
+            ..AiProfile::for_difficulty(AiDifficulty::Medium)
+        };
+        let commands = table.decide_as(&profile, 0, &mut fresh());
+        assert!(
+            commands.iter().any(|command| {
+                matches!(
+                    command,
+                    GameCommand::UpgradeGate {
+                        gate: fitted,
+                        upgrade: GateUpgrade::Crossbows,
+                    } if *fitted == gate
+                )
+            }),
+            "{commands:?}"
+        );
     }
 
     #[test]

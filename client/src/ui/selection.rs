@@ -551,11 +551,14 @@ fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
                     .count() as u32
             });
             let stats = building_stats(def, inside);
-            match armed_range(session, entity) {
+            match armed_range(session, entity).or_else(|| gate_range(session, entity)) {
                 Some(range) => Some(
                     stats
                         .into_iter()
-                        .chain([format!("Shoots · Range {range:.0}")])
+                        .chain([format!(
+                            "Shoots · Range {}",
+                            super::command_card::format_range_tiles(range)
+                        )])
                         .collect::<Vec<_>>()
                         .join(" · "),
                 ),
@@ -593,6 +596,24 @@ fn armed_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
         })?
         .1;
     Some(attack.range + info.modifiers(player, snapshot).city_range_bonus as f32)
+}
+
+/// How far a fitted gate shoots: the first fitting it has whose definition
+/// numbers an attack (arrow slits), as `tower_volleys` in the sim works
+/// it out.
+fn gate_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
+    if entity.entity_type != EntityType::Building(shared::BuildingType::Gate)
+        || entity.construction.is_some()
+        || entity.gate_upgrades.is_empty()
+    {
+        return None;
+    }
+    let def = session
+        .info
+        .as_ref()?
+        .building_def(shared::BuildingType::Gate)?;
+    def.highest_gate_attack(&entity.gate_upgrades)
+        .map(|attack| attack.range)
 }
 
 /// "Armour 4 · Garrison 3 / 10": a building's armour, and for one that
@@ -995,6 +1016,7 @@ mod tests {
             vocation: None,
             standing: None,
             merchant: None,
+            gate_upgrades: Vec::new(),
         }
     }
 
@@ -1155,5 +1177,23 @@ mod tests {
             .for_type(shared::BuildingType::Farm)
             .unwrap();
         assert_eq!(building_stats(farm, Some(3)), None);
+    }
+
+    #[test]
+    fn a_fitted_gates_stats_give_its_range() {
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            crate::session::DEFAULT_SEED,
+            &shared::SkirmishSetup::default(),
+        );
+        let mut gate = entity(EntityType::Building(shared::BuildingType::Gate));
+        assert_eq!(gate_range(&session, &gate), None);
+        gate.gate_upgrades = vec![shared::GateUpgrade::Arrows];
+        assert_eq!(gate_range(&session, &gate), Some(6.0));
+        assert_eq!(
+            stats_line(&session, &gate).as_deref(),
+            Some("Armour 3 · Shoots · Range 6")
+        );
     }
 }
