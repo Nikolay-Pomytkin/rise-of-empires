@@ -302,7 +302,7 @@ pub fn ferry_system(
         ship.load += room;
         commands
             .entity(entity)
-            .remove::<(Boarding, MoveTarget, Path, Repath, PathDue, Facing)>()
+            .remove::<(Boarding, MoveTarget, Path, Repath, Facing)>()
             .insert((
                 Inside(boarding.0),
                 Velocity::zero(),

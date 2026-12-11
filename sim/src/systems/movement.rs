@@ -55,8 +55,6 @@ type MovementQuery<'w, 's> = Query<
         Option<&'static Mobility>,
         &'static Owner,
     ),
-    // One waiting for its path stands until it has it.
-    Without<PathDue>,
 >;
 
 /// Walk units along their [`Path`] (if they have one) and then straight to

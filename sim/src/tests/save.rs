@@ -77,29 +77,29 @@ fn a_match_across_the_sea_is_restored_too() {
 }
 
 #[test]
-fn units_waiting_for_their_paths_carry_over() {
-    // More searching asked for than a player gets at once: saved with some
-    // of the army waiting its turn and the player's searching spent, the
-    // match gives each its path on the same tick as the one saved does.
+fn the_searching_a_player_has_had_carries_over() {
+    // More searching asked for than a player gets at once: saved with the
+    // player's searching spent and some of the army marked as having fallen
+    // short, the match goes on as the one saved does.
     let (mut runtime, army, _, across) = super::paths::an_army_and_a_place_out_of_reach();
     super::paths::send(&mut runtime, PlayerId::PLAYER_1, &army, across);
     runtime.step();
-    let waiting = |saved: &SavedMatch| {
+    let fell_short = |saved: &SavedMatch| {
         saved
             .entities
             .iter()
-            .filter(|unit| unit.path_due.is_some())
+            .filter(|unit| unit.unreached.is_some())
             .count()
     };
     let saved = runtime.save().expect("a match that was set up");
-    assert!(waiting(&saved) > 0, "some of the army waits");
+    assert!(fell_short(&saved) > 0, "some of the army fell short");
+    assert!(fell_short(&saved) < army.len(), "and some went unsearched");
     assert!(!saved.path_work.is_empty(), "and the searching is spent");
     let runtime = carried_on_from(runtime, &[1], 5);
     let runtime = carried_on_from(runtime, &[8], 5);
     let mut runtime = carried_on_from(runtime, &[16], 80);
     let saved = runtime.save().expect("a match that was set up");
-    assert_eq!(waiting(&saved), 0, "every one has had its turn");
-    assert!(saved.path_work.is_empty(), "and the player is caught up");
+    assert!(saved.path_work.is_empty(), "the player is caught up");
 }
 
 #[test]
@@ -356,9 +356,6 @@ fn every_kind_of_value_survives_the_file() {
             workplace: Some(workplace),
             citizen: Some(Citizen),
             repath: Some(Repath),
-            path_due: Some(PathDue {
-                since: index as u64,
-            }),
             unreached: Some(Unreached),
             new_task: index % 2 == 0,
             new_target: index % 3 == 0,

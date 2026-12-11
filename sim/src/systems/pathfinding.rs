@@ -54,17 +54,15 @@ pub const UNIT_RADIUS: f32 = shared::UNIT_RADIUS;
 /// Cells A* may expand before giving up (the unit then walks straight).
 pub(crate) const MAX_EXPANSIONS: usize = 24_000;
 /// How many cells of searching a player's units may be behind by
-/// ([`PathWork`]): sixteen searches that go the whole way. An army sent
-/// across the map plans a few thousand cells a soldier, and in long matches
-/// between hard computer opponents no player came to a quarter of it.
+/// ([`PathWork`]): sixteen searches that go the whole way. Two hundred
+/// soldiers sent from one base to another plan about six hundred cells
+/// each, under a third of it, and in long matches between hard computer
+/// opponents no player came to a quarter of it.
 pub(crate) const WORK_AT_ONCE: u32 = 16 * MAX_EXPANSIONS as u32;
 /// How far behind a player's units may be for one whose last search fell
 /// short of its goal ([`Unreached`]) to be planned: half of
 /// [`WORK_AT_ONCE`], so the other half is always there for the rest.
 pub(crate) const WORK_FOR_UNREACHED: u32 = WORK_AT_ONCE / 2;
-/// How many cells of searching a player's units get in one tick, however
-/// little they are behind: eight searches that go the whole way.
-pub(crate) const WORK_IN_A_TICK: u32 = 8 * MAX_EXPANSIONS as u32;
 /// How many cells of searching a player gets back each tick: one search that
 /// goes the whole way.
 pub(crate) const WORK_PER_TICK: u32 = MAX_EXPANSIONS as u32;
@@ -323,25 +321,24 @@ pub fn obstacle_system(
 /// reach again and again had the sim searching for longer than a tick lasts,
 /// and the match fell behind for everyone in it. So each player's units get
 /// only so much. What they are behind by falls by [`WORK_PER_TICK`] a tick,
-/// and while it stands at [`WORK_AT_ONCE`] or more, or they have had
-/// [`WORK_IN_A_TICK`] this tick, their units that need a path wait for one
-/// ([`PathDue`]). Another player's units are planned as ever.
+/// and while it stands at [`WORK_AT_ONCE`] or more no path is searched for
+/// them: a unit given an order heads straight for where it was sent and
+/// stops at whatever is in its way, and one whose path ran into something
+/// stops where it is. Another player's units are planned as ever.
 ///
-/// Of a player's units, the one that has waited longest goes first, so none
-/// waits for ever behind others that keep asking. And one whose last search
-/// fell short of its goal ([`Unreached`]) goes after the rest and is planned
-/// only while the player is less than [`WORK_FOR_UNREACHED`] behind:
-/// soldiers who keep making for an enemy behind a wall, each search going
-/// the whole way, cannot hold up the citizens and the orders the player
-/// gives meanwhile.
+/// A unit whose last search fell short of its goal ([`Unreached`]) goes
+/// after the rest and is planned only while the player is less than
+/// [`WORK_FOR_UNREACHED`] behind: soldiers who keep making for an enemy
+/// behind a wall, each search going the whole way, cannot use up what the
+/// citizens and the orders the player gives meanwhile are planned with.
 ///
 /// An exploring scout's next stretch is a search over the map as well
 /// (`scouting::explore_system`), and comes out of the same: it is planned
 /// only while the player is under [`WORK_FOR_UNREACHED`], and the scout
-/// waits where it is otherwise.
+/// stays where it is otherwise.
 ///
-/// It decides which tick a unit sets off, so it is part of the match's
-/// state: saved, and in the state hash.
+/// It decides which units get a path and which walk straight, so it is part
+/// of the match's state: saved, and in the state hash.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct PathWork {
     behind: BTreeMap<PlayerId, u32>,
@@ -404,13 +401,11 @@ type PathQuery<'w, 's> = Query<
         Option<&'static mut Facing>,
         // Their own gates let them through.
         Option<&'static Owner>,
-        // Whose turn comes first, and who has waited for one.
+        // Whose turn comes first.
         &'static SimEntity,
-        Option<&'static PathDue>,
         Has<Unreached>,
-        Option<&'static mut Velocity>,
     ),
-    Or<(Changed<MoveTarget>, With<Repath>, With<PathDue>)>,
+    Or<(Changed<MoveTarget>, With<Repath>)>,
 >;
 
 /// Plan a path for every unit whose target changed or whose path is blocked.
@@ -421,8 +416,9 @@ type PathQuery<'w, 's> = Query<
 /// path is found, a new order walks straight (and stops at whatever is in the
 /// way), while a unit whose path became blocked stops.
 ///
-/// A player's units get only so much searching ([`PathWork`]). Past that, a
-/// unit stands and waits its turn ([`PathDue`]).
+/// A player's units get only so much searching ([`PathWork`]). Past that
+/// nothing is searched: a new order walks straight all the same, and a unit
+/// whose path became blocked stops.
 #[allow(clippy::too_many_arguments)]
 pub fn pathfinding_system(
     mut commands: Commands,
@@ -431,9 +427,6 @@ pub fn pathfinding_system(
     roads: Res<Roads>,
     mut units: PathQuery,
     mut work: ResMut<PathWork>,
-    // Told to stop while it waited.
-    stopped: Query<Entity, (With<PathDue>, Without<MoveTarget>)>,
-    tick: Res<crate::TickScheduler>,
     ticks: bevy_ecs::system::SystemChangeTick,
     mut noticed: ResMut<crate::save::Noticed>,
 ) {
@@ -441,21 +434,13 @@ pub fn pathfinding_system(
     // saved match keeps which.
     noticed.targets = Some(ticks.this_run());
     work.ease();
-    for entity in &stopped {
-        commands.entity(entity).remove::<PathDue>();
-    }
-    let now = tick.tick();
     // Whose turn comes when: units whose last search fell short after the
-    // rest, then the longest wait first, then the lowest id. Never the order
-    // the world keeps the units in, which a match carried on from a save
-    // does not share with the one saved.
-    let mut turns: Vec<(bool, u64, EntityId, Entity)> = units
-        .iter()
-        .map(|row| (row.10, row.9.map_or(now, |due| due.since), row.8.id, row.0))
-        .collect();
-    turns.sort_unstable_by_key(|&(unreached, since, id, _)| (unreached, since, id));
-    // What each player's units have had this tick.
-    let mut had: BTreeMap<PlayerId, u32> = BTreeMap::new();
+    // rest, then the lowest id. Never the order the world keeps the units
+    // in, which a match carried on from a save does not share with the one
+    // saved.
+    let mut turns: Vec<(bool, EntityId, Entity)> =
+        units.iter().map(|row| (row.9, row.8.id, row.0)).collect();
+    turns.sort_unstable_by_key(|&(unreached, id, _)| (unreached, id));
     for (.., entity) in turns {
         let Ok((
             entity,
@@ -467,34 +452,26 @@ pub fn pathfinding_system(
             mut facing,
             owner,
             _,
-            due,
             unreached,
-            velocity,
         )) = units.get_mut(entity)
         else {
             continue;
         };
         let player = owner.map(|owner| owner.player_id);
-        let waits = player.is_some_and(|player| {
-            had.get(&player).is_some_and(|&had| had >= WORK_IN_A_TICK)
-                || !work.has_room(player, unreached)
-        });
-        if waits {
-            if due.is_none() {
-                // Its last path was to somewhere else, or ran into
-                // something (and `Repath` stays, for when its turn comes).
+        if player.is_some_and(|player| !work.has_room(player, unreached)) {
+            // Its player has had all the searching they get for now, so
+            // there is none for this. As when a search finds no path: a new
+            // order heads straight for where it was sent, and movement
+            // stops it at whatever is in the way; a unit whose path ran
+            // into something stops where it is.
+            if repath.is_some() {
                 commands
                     .entity(entity)
-                    .remove::<Path>()
-                    .insert(PathDue { since: now });
-                if let Some(mut velocity) = velocity {
-                    *velocity = Velocity::zero();
-                }
+                    .remove::<(MoveTarget, Path, Repath)>();
+            } else {
+                commands.entity(entity).remove::<Path>();
             }
             continue;
-        }
-        if due.is_some() {
-            commands.entity(entity).remove::<PathDue>();
         }
         let own = task.as_ref().and_then(|t| t.building());
         let domain = mobility.map_or(Domain::Land, |m| m.0);
@@ -557,7 +534,7 @@ pub fn pathfinding_system(
             cells += again.1;
         }
         if let Some(player) = player {
-            *had.entry(player).or_default() += work.spend(player, cells);
+            work.spend(player, cells);
         }
         // Whether this search got there decides how soon the unit's next
         // one is planned.

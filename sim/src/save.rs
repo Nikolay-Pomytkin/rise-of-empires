@@ -142,7 +142,6 @@ saved_entity! {
     move_target: MoveTarget,
     path: Path,
     repath: Repath,
-    path_due: PathDue,
     unreached: Unreached,
     selected: Selected,
     task: CitizenTask,

@@ -178,7 +178,7 @@ pub fn garrison_system(
         *count += 1;
         commands
             .entity(entity)
-            .remove::<(Garrisoning, MoveTarget, Path, Repath, PathDue)>()
+            .remove::<(Garrisoning, MoveTarget, Path, Repath)>()
             .insert((
                 Inside(target),
                 Velocity::zero(),

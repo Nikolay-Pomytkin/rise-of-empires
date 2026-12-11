@@ -4,10 +4,9 @@ use bevy_ecs::prelude::*;
 use shared::{EntityId, GameCommand, MapKind, PlayerId, SkirmishSetup, StampedCommand, UnitType};
 
 use super::spawn_unit_at;
-use crate::components::{MoveTarget, PathDue, SimEntity, SimPosition, Unreached};
+use crate::components::{MoveTarget, Path, SimEntity, SimPosition, Unreached};
 use crate::systems::{
-    PathWork, MAX_EXPANSIONS, WORK_AT_ONCE, WORK_FOR_UNREACHED, WORK_IN_A_TICK, WORK_PER_TICK,
-    WORK_TO_PLAN,
+    PathWork, MAX_EXPANSIONS, WORK_AT_ONCE, WORK_FOR_UNREACHED, WORK_PER_TICK, WORK_TO_PLAN,
 };
 use crate::SimRuntime;
 
@@ -90,17 +89,30 @@ fn behind(runtime: &mut SimRuntime, player: PlayerId) -> u32 {
         .map_or(0, |(_, cells)| cells)
 }
 
-/// Which of `units` wait for a path.
-fn waiting(runtime: &mut SimRuntime, units: &[EntityId]) -> Vec<EntityId> {
+/// Which of `units` have a path that was searched for.
+fn planned(runtime: &mut SimRuntime, units: &[EntityId]) -> Vec<EntityId> {
     let world = runtime.world_mut();
-    let mut due = world.query_filtered::<&SimEntity, With<PathDue>>();
-    let mut ids: Vec<EntityId> = due
+    let mut with = world.query_filtered::<&SimEntity, With<Path>>();
+    let mut ids: Vec<EntityId> = with
         .iter(world)
         .map(|unit| unit.id)
         .filter(|id| units.contains(id))
         .collect();
     ids.sort();
     ids
+}
+
+/// Whether `unit` is on its way somewhere.
+fn under_way(runtime: &mut SimRuntime, unit: EntityId) -> bool {
+    let world = runtime.world_mut();
+    let mut moving = world.query_filtered::<&SimEntity, With<MoveTarget>>();
+    moving.iter(world).any(|sim| sim.id == unit)
+}
+
+/// `player` has had so much searching that none is left for a long while.
+fn spend_all(runtime: &mut SimRuntime, player: PlayerId) {
+    *runtime.world_mut().resource_mut::<PathWork>() =
+        PathWork::restored(&[(player, 1000 * WORK_AT_ONCE)]);
 }
 
 fn place(runtime: &mut SimRuntime, unit: EntityId) -> (f32, f32) {
@@ -133,34 +145,27 @@ fn a_player_who_orders_an_army_out_of_reach_over_and_over_gets_only_so_much_sear
     let began: Vec<(f32, f32)> = army.iter().map(|&unit| place(&mut runtime, unit)).collect();
     let home = place(&mut runtime, rival);
 
-    // One order for the whole army is more searching than a player gets in
-    // a tick: the soldiers it runs out for wait, the highest ids last.
+    // One order for the whole army is more searching than a player gets at
+    // once. The lowest ids are searched for; there is none for the rest.
     send(&mut runtime, ME, &army, across);
     send(&mut runtime, RIVAL, &[rival], (home.0 + 3.0, home.1));
     runtime.step();
-    let held = waiting(&mut runtime, &army);
-    assert!(held.len() < ARMY, "none of the army was planned");
-    let planned = ARMY - held.len();
+    let searched = fell_short(&mut runtime, &army);
+    assert!(searched > 0, "none of the army was searched for");
     assert!(
-        planned <= (WORK_IN_A_TICK / MAX_EXPANSIONS as u32) as usize + 1,
-        "{planned} planned in one tick"
+        searched <= (WORK_AT_ONCE / MAX_EXPANSIONS as u32) as usize + 1,
+        "{searched} searched for in one tick"
     );
-    assert_eq!(held, army[planned..], "the last of them wait");
-    assert!(behind(&mut runtime, ME) <= WORK_IN_A_TICK + LAST_SEARCH);
+    assert_eq!(planned(&mut runtime, &army), army[..searched]);
+    assert!(behind(&mut runtime, ME) <= WORK_AT_ONCE + LAST_SEARCH);
     // The other player's soldier, ordered on the same tick and with a
     // higher id than any of them, has its path.
-    assert!(waiting(&mut runtime, &[rival]).is_empty());
+    assert_eq!(planned(&mut runtime, &[rival]), [rival]);
     assert!(behind(&mut runtime, RIVAL) < MAX_EXPANSIONS as u32);
 
-    // One who waits stands where it is.
-    let last = *army.last().expect("an army");
-    let stood = place(&mut runtime, last);
-    runtime.step();
-    assert_eq!(place(&mut runtime, last), stood);
-
-    // The same order every tick, as fast as a client may send them. No tick
-    // has more than a tick's worth, and all of them together have what a
-    // player may be behind by and what the ticks gave back.
+    // The same order every tick, as fast as a client may send them. All of
+    // them together have what a player may be behind by and what the ticks
+    // gave back.
     const TICKS: u32 = 150;
     let mut all = 0;
     for _ in 0..TICKS {
@@ -169,42 +174,132 @@ fn a_player_who_orders_an_army_out_of_reach_over_and_over_gets_only_so_much_sear
         runtime.step();
         let after = behind(&mut runtime, ME);
         assert!(after <= WORK_AT_ONCE + LAST_SEARCH, "{after} cells behind");
-        let searched = after.saturating_sub(before.saturating_sub(WORK_PER_TICK));
-        assert!(
-            searched <= WORK_IN_A_TICK + LAST_SEARCH,
-            "{searched} cells searched in a tick"
-        );
-        all += searched;
+        all += after.saturating_sub(before.saturating_sub(WORK_PER_TICK));
     }
     assert!(
         all <= WORK_AT_ONCE + TICKS * WORK_PER_TICK + LAST_SEARCH,
         "{all} cells searched in {TICKS} ticks"
     );
-    // Every soldier had its turn all the same, the longest wait first: not
-    // the lowest ids over and over.
-    assert_eq!(fell_short(&mut runtime, &army), ARMY);
+    // The soldiers there was no searching for were not left standing: each
+    // headed straight for where it was sent, as far as it could get.
+    let moved = army
+        .iter()
+        .zip(&began)
+        .filter(|&(&unit, &from)| place(&mut runtime, unit) != from)
+        .count();
+    assert!(moved > ARMY * 3 / 4, "{moved} of the army set off");
     // And the other player's soldier is planned as ever.
     send(&mut runtime, RIVAL, &[rival], home);
     runtime.step();
-    assert!(waiting(&mut runtime, &[rival]).is_empty());
+    assert_eq!(planned(&mut runtime, &[rival]), [rival]);
 
-    // Once the orders stop, every soldier has its turn and sets off.
+    // Once the orders stop, the player is caught up before long. (A soldier
+    // that walked into a building on its way is searched for when there is
+    // searching again.)
     for _ in 0..(2 * ARMY + 200) {
         runtime.step();
     }
-    assert!(waiting(&mut runtime, &army).is_empty());
     assert_eq!(behind(&mut runtime, ME), 0);
-    for (&unit, &from) in army.iter().zip(&began) {
-        assert_ne!(place(&mut runtime, unit), from, "{unit:?} never set off");
-    }
 }
 
 #[test]
-fn units_whose_searches_keep_falling_short_do_not_hold_up_the_players_others() {
+fn a_unit_ordered_past_the_limit_walks_straight_until_something_stops_it() {
+    let (mut runtime, army, _, across) = an_army_and_a_place_out_of_reach();
+    let runner = army[0];
+    let from = place(&mut runtime, runner);
+    spend_all(&mut runtime, ME);
+    let spent = behind(&mut runtime, ME);
+
+    send(&mut runtime, ME, &[runner], across);
+    runtime.step();
+    // Nothing was searched for it,
+    assert!(planned(&mut runtime, &[runner]).is_empty());
+    assert_eq!(fell_short(&mut runtime, &[runner]), 0);
+    assert_eq!(behind(&mut runtime, ME), spent - WORK_PER_TICK);
+    // and it is on its way all the same, along the line to where it was
+    // sent.
+    let mut last = from;
+    let mut ticks = 0;
+    while under_way(&mut runtime, runner) {
+        runtime.step();
+        ticks += 1;
+        assert!(ticks < 2_000, "the runner never stopped");
+        let at = place(&mut runtime, runner);
+        let (gone, whole) = (
+            (at.0 - from.0, at.1 - from.1),
+            (across.0 - from.0, across.1 - from.1),
+        );
+        let off = (gone.0 * whole.1 - gone.1 * whole.0).abs() / whole.0.hypot(whole.1);
+        assert!(off < 0.6, "{off} tiles off the straight line at {at:?}");
+        last = at;
+    }
+    // It got a good way, and stopped on its own island at the first thing
+    // in its way, having searched for nothing.
+    let gone = (last.0 - from.0).hypot(last.1 - from.1);
+    assert!(gone > 10.0, "the runner went {gone} tiles");
+    assert!(runtime.map().is_land(last.0, last.1));
+    let short = (across.0 - last.0).hypot(across.1 - last.1);
+    assert!(
+        short > 5.0,
+        "the runner is {short} tiles from across the sea"
+    );
+    assert!(planned(&mut runtime, &[runner]).is_empty());
+    assert_eq!(fell_short(&mut runtime, &[runner]), 0);
+}
+
+#[test]
+fn a_unit_ordered_past_the_limit_stops_at_a_building_in_its_way() {
+    // With searching to spare the soldier walks round the wall. Without, it
+    // walks up to it and stops there.
+    use super::combat::{no_mans_land, two_player_match};
+    let wall_in_the_way = |spent: bool| {
+        let (mut runtime, bases) = two_player_match(shared::VictoryCondition::default());
+        let centre = no_mans_land(&runtime, &bases[0], 15.0);
+        let centre = (centre.0.round(), centre.1.round());
+        let wall = runtime
+            .building_def(shared::BuildingType::Wall)
+            .expect("walls")
+            .clone();
+        for step in -4..=4 {
+            super::spawn_finished(&mut runtime, &wall, ME, (centre.0, centre.1 + step as f32));
+        }
+        let from = (centre.0 - 5.0, centre.1);
+        let to = (centre.0 + 5.0, centre.1);
+        let runner = spawn_unit_at(&mut runtime, UnitType::Infantry, ME, from);
+        runtime.step();
+        if spent {
+            spend_all(&mut runtime, ME);
+        }
+        send(&mut runtime, ME, &[runner], to);
+        for _ in 0..600 {
+            runtime.step();
+        }
+        let at = place(&mut runtime, runner);
+        (at, to, centre, under_way(&mut runtime, runner))
+    };
+
+    let (at, to, _, _) = wall_in_the_way(false);
+    assert!((at.0 - to.0).hypot(at.1 - to.1) < 0.5, "it got to {at:?}");
+
+    let (at, _, centre, under_way) = wall_in_the_way(true);
+    assert!(!under_way, "the soldier is still making for it");
+    assert!(at.0 < centre.0, "it got past the wall, to {at:?}");
+    assert!(
+        centre.0 - at.0 < 2.0,
+        "it stopped short of the wall, at {at:?}"
+    );
+    assert!(
+        (at.1 - centre.1).abs() < 0.6,
+        "it left the straight line: {at:?}"
+    );
+}
+
+#[test]
+fn units_whose_searches_keep_falling_short_do_not_use_up_what_the_players_others_get() {
     // Soldiers who keep making for somewhere out of reach (an enemy behind
     // a wall does it without the player sending a thing) use up all the
-    // searching they are given. An order to another unit is planned at
-    // once, though its id is higher than theirs.
+    // searching they are given. An order to another unit is searched for
+    // all the same, though its id is higher than theirs.
     let (mut runtime, mut army, _, across) = an_army_and_a_place_out_of_reach();
     let runner = army.pop().expect("an army");
     let from = place(&mut runtime, runner);
@@ -212,7 +307,7 @@ fn units_whose_searches_keep_falling_short_do_not_hold_up_the_players_others() {
         send(&mut runtime, ME, &army, across);
         runtime.step();
     }
-    assert!(!waiting(&mut runtime, &army).is_empty(), "the army waits");
+    assert_eq!(fell_short(&mut runtime, &army), army.len());
     assert!(behind(&mut runtime, ME) >= WORK_FOR_UNREACHED - WORK_PER_TICK);
 
     let to = runtime
@@ -225,47 +320,13 @@ fn units_whose_searches_keep_falling_short_do_not_hold_up_the_players_others() {
         order(tick, 1, &[runner], to),
     ]);
     runtime.step();
-    assert!(waiting(&mut runtime, &[runner]).is_empty());
+    assert_eq!(planned(&mut runtime, &[runner]), [runner]);
     for _ in 0..10 {
         send(&mut runtime, ME, &army, across);
         runtime.step();
     }
     assert_ne!(place(&mut runtime, runner), from, "the runner set off");
     assert_eq!(fell_short(&mut runtime, &[runner]), 0);
-}
-
-#[test]
-fn a_unit_told_to_stop_while_it_waits_no_longer_waits() {
-    let (mut runtime, army, _, across) = an_army_and_a_place_out_of_reach();
-    send(&mut runtime, ME, &army, across);
-    runtime.step();
-    let last = *army.last().expect("an army");
-    assert!(waiting(&mut runtime, &army).contains(&last));
-    let stood = place(&mut runtime, last);
-
-    let tick = runtime.current_tick() + 1;
-    runtime.enqueue_commands(vec![StampedCommand::new(
-        tick,
-        ME,
-        0,
-        GameCommand::Stop {
-            entities: vec![last],
-        },
-    )]);
-    for _ in 0..3 {
-        runtime.step();
-    }
-    assert!(!waiting(&mut runtime, &army).contains(&last));
-    // And it has no path to come: with the rest of the army planned, it is
-    // still where it stood, going nowhere.
-    for _ in 0..(2 * ARMY) {
-        runtime.step();
-    }
-    assert!(waiting(&mut runtime, &army).is_empty());
-    assert_eq!(place(&mut runtime, last), stood);
-    let world = runtime.world_mut();
-    let mut moving = world.query_filtered::<&SimEntity, With<MoveTarget>>();
-    assert!(moving.iter(world).all(|unit| unit.id != last));
 }
 
 #[test]
@@ -280,7 +341,7 @@ fn an_army_sent_where_it_can_walk_is_planned_at_once() {
         .expect("land on the same island");
     send(&mut runtime, ME, &army, to);
     runtime.step();
-    assert!(waiting(&mut runtime, &army).is_empty());
+    assert_eq!(planned(&mut runtime, &army), army);
     assert_eq!(fell_short(&mut runtime, &army), 0);
     assert!(behind(&mut runtime, ME) < WORK_AT_ONCE / 4);
 }
@@ -351,7 +412,7 @@ fn scouts_told_to_explore_over_and_over_get_only_so_much_looking() {
         "{all} cells searched in {TICKS} ticks"
     );
 
-    // Left alone, every scout is planned for in turn and sets off.
+    // Left alone, every scout is planned for in time and sets off.
     for _ in 0..400 {
         runtime.step();
     }
@@ -361,11 +422,11 @@ fn scouts_told_to_explore_over_and_over_get_only_so_much_looking() {
 }
 
 #[test]
-fn soldiers_at_a_wall_they_cannot_pass_do_not_keep_the_players_other_units_waiting() {
+fn soldiers_at_a_wall_they_cannot_pass_do_not_use_up_what_the_players_other_units_get() {
     // Nobody sends these searches: soldiers standing by an enemy behind a
     // wall keep making for it by themselves, and each search goes the whole
     // way. All of it is their own player's searching. A unit that player
-    // then orders somewhere it can walk to is planned for at once.
+    // then orders somewhere it can walk to is searched for all the same.
     use super::combat::{no_mans_land, two_player_match};
     const SOLDIERS: i32 = 32;
     const HALF: i32 = 10;
@@ -428,20 +489,10 @@ fn soldiers_at_a_wall_they_cannot_pass_do_not_keep_the_players_other_units_waiti
     assert!(behind(&mut runtime, ME) < WORK_AT_ONCE);
 
     send(&mut runtime, ME, &[runner], (far.0 + 6.0, far.1));
-    let mut waited = 0;
-    let mut set_off = None;
-    for tick in 1..=200 {
+    runtime.step();
+    assert_eq!(planned(&mut runtime, &[runner]), [runner]);
+    for _ in 0..3 {
         runtime.step();
-        if !waiting(&mut runtime, &[runner]).is_empty() {
-            waited += 1;
-        }
-        if set_off.is_none() && place(&mut runtime, runner) != far {
-            set_off = Some(tick);
-        }
     }
-    assert_eq!(waited, 0, "the runner waited {waited} ticks");
-    assert!(
-        set_off.is_some_and(|tick| tick <= 3),
-        "the runner set off after {set_off:?} ticks"
-    );
+    assert_ne!(place(&mut runtime, runner), far, "the runner set off");
 }
