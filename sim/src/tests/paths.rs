@@ -18,11 +18,56 @@ const RIVAL: PlayerId = PlayerId::PLAYER_2;
 /// search goes the whole way.
 const ARMY: usize = 60;
 
-/// Two people on an island each. The first has an army by their town
-/// center and the second one soldier by theirs. Also where the second
-/// started: across the sea, where no soldier of the first can walk.
+/// Two people on an island each. The first has an army by a ring of their
+/// own wall with nothing inside it, and the second one soldier by their
+/// town center. Also the middle of the ring: on the army's own island, and
+/// nowhere a soldier can walk to, so a search for the way goes on until it
+/// has spent all it may.
 pub(super) fn an_army_and_a_place_out_of_reach() -> (SimRuntime, Vec<EntityId>, EntityId, (f32, f32))
 {
+    use super::combat::{no_mans_land, two_player_match};
+    const HALF: i32 = 10;
+    let (mut runtime, bases) = two_player_match(shared::VictoryCondition::default());
+    let centre = no_mans_land(&runtime, &bases[0], 15.0);
+    let centre = (centre.0.round(), centre.1.round());
+    let wall = runtime
+        .building_def(shared::BuildingType::Wall)
+        .expect("walls")
+        .clone();
+    let half = HALF as f32;
+    for step in -HALF..=HALF {
+        let step = step as f32;
+        for at in [
+            (centre.0 + step, centre.1 - half),
+            (centre.0 + step, centre.1 + half),
+            (centre.0 - half, centre.1 + step),
+            (centre.0 + half, centre.1 + step),
+        ] {
+            super::spawn_finished(&mut runtime, &wall, ME, at);
+        }
+    }
+    let army = (0..ARMY)
+        .map(|index| {
+            let at = (
+                centre.0 + half + 3.0 + (index % 4) as f32,
+                centre.1 + (index / 4) as f32 - 7.0,
+            );
+            assert!(runtime.map().is_land(at.0, at.1), "no land at {at:?}");
+            spawn_unit_at(&mut runtime, UnitType::Infantry, ME, at)
+        })
+        .collect();
+    let (x, z) = bases[1].start;
+    let at = runtime
+        .map()
+        .nearest_land(x + 4.0, z + 4.0, 8)
+        .expect("land by the town center");
+    let rival = spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, at);
+    (runtime, army, rival, centre)
+}
+
+/// Two people on an island each. The first has an army by their town
+/// center. Also where the second started: across the sea.
+fn an_army_and_another_island() -> (SimRuntime, Vec<EntityId>, (f32, f32)) {
     let setup = SkirmishSetup {
         map: MapKind::Islands,
         extra_humans: 1,
@@ -30,22 +75,38 @@ pub(super) fn an_army_and_a_place_out_of_reach() -> (SimRuntime, Vec<EntityId>, 
     };
     let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 31, &setup);
     let (mine, theirs) = (bases[0].start, bases[1].start);
-    let near = |runtime: &SimRuntime, (x, z): (f32, f32), index: usize| {
-        let (dx, dz) = ((index % 10) as f32, (index / 10) as f32);
-        runtime
-            .map()
-            .nearest_land(x + 4.0 + dx, z + 4.0 + dz, 8)
-            .expect("land by the town center")
-    };
     let army = (0..ARMY)
         .map(|index| {
-            let at = near(&runtime, mine, index);
+            let (dx, dz) = ((index % 10) as f32, (index / 10) as f32);
+            let at = runtime
+                .map()
+                .nearest_land(mine.0 + 4.0 + dx, mine.1 + 4.0 + dz, 8)
+                .expect("land by the town center");
             spawn_unit_at(&mut runtime, UnitType::Infantry, ME, at)
         })
         .collect();
-    let at = near(&runtime, theirs, 0);
-    let rival = spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, at);
-    (runtime, army, rival, theirs)
+    (runtime, army, theirs)
+}
+
+/// Whether `unit` is on its way somewhere.
+fn under_way(runtime: &mut SimRuntime, unit: EntityId) -> bool {
+    let world = runtime.world_mut();
+    let mut moving = world.query_filtered::<&SimEntity, With<MoveTarget>>();
+    moving.iter(world).any(|sim| sim.id == unit)
+}
+
+/// How far ahead of (x, z) the water is, on the way to `to`, in tiles: up
+/// to `most`.
+fn water_ahead(runtime: &SimRuntime, (x, z): (f32, f32), to: (f32, f32), most: f32) -> Option<f32> {
+    let (dx, dz) = (to.0 - x, to.1 - z);
+    let far = (dx * dx + dz * dz).sqrt();
+    (1..=(most * 4.0) as u32)
+        .map(|step| step as f32 / 4.0)
+        .find(|ahead| {
+            !runtime
+                .map()
+                .is_land(x + dx / far * ahead, z + dz / far * ahead)
+        })
 }
 
 /// `player` orders `units` to `to`, on the next tick.
@@ -101,6 +162,19 @@ fn waiting(runtime: &mut SimRuntime, units: &[EntityId]) -> Vec<EntityId> {
         .collect();
     ids.sort();
     ids
+}
+
+/// How many ticks the one of `units` that has waited longest for its path
+/// has waited.
+fn longest_wait(runtime: &mut SimRuntime, units: &[EntityId]) -> u64 {
+    let now = runtime.current_tick();
+    let world = runtime.world_mut();
+    let mut due = world.query::<(&SimEntity, &PathDue)>();
+    due.iter(world)
+        .filter(|(unit, _)| units.contains(&unit.id))
+        .map(|(_, due)| now.saturating_sub(due.since))
+        .max()
+        .unwrap_or(0)
 }
 
 fn place(runtime: &mut SimRuntime, unit: EntityId) -> (f32, f32) {
@@ -181,8 +255,14 @@ fn a_player_who_orders_an_army_out_of_reach_over_and_over_gets_only_so_much_sear
         "{all} cells searched in {TICKS} ticks"
     );
     // Every soldier had its turn all the same, the longest wait first: not
-    // the lowest ids over and over.
+    // the lowest ids over and over, which would leave the highest waiting
+    // since the orders began.
     assert_eq!(fell_short(&mut runtime, &army), ARMY);
+    let longest = longest_wait(&mut runtime, &army);
+    assert!(
+        longest <= 2 * ARMY as u64,
+        "a soldier has waited {longest} ticks"
+    );
     // And the other player's soldier is planned as ever.
     send(&mut runtime, RIVAL, &[rival], home);
     runtime.step();
@@ -217,7 +297,7 @@ fn units_whose_searches_keep_falling_short_do_not_hold_up_the_players_others() {
 
     let to = runtime
         .map()
-        .nearest_land(from.0 - 6.0, from.1 - 6.0, 8)
+        .nearest_land(from.0 + 6.0, from.1 + 6.0, 8)
         .expect("land on the same island");
     let tick = runtime.current_tick() + 1;
     runtime.enqueue_commands(vec![
@@ -262,7 +342,10 @@ fn a_unit_told_to_stop_while_it_waits_no_longer_waits() {
         runtime.step();
     }
     assert!(waiting(&mut runtime, &army).is_empty());
-    assert_eq!(place(&mut runtime, last), stood);
+    // (The soldiers setting off beside it may nudge it aside.)
+    let at = place(&mut runtime, last);
+    let moved = ((at.0 - stood.0).powi(2) + (at.1 - stood.1).powi(2)).sqrt();
+    assert!(moved < 2.0, "it went {moved} tiles");
     let world = runtime.world_mut();
     let mut moving = world.query_filtered::<&SimEntity, With<MoveTarget>>();
     assert!(moving.iter(world).all(|unit| unit.id != last));
@@ -276,13 +359,85 @@ fn an_army_sent_where_it_can_walk_is_planned_at_once() {
     let from = place(&mut runtime, army[0]);
     let to = runtime
         .map()
-        .nearest_land(from.0 - 14.0, from.1 - 14.0, 8)
+        .nearest_land(from.0 + 14.0, from.1, 8)
         .expect("land on the same island");
     send(&mut runtime, ME, &army, to);
     runtime.step();
     assert!(waiting(&mut runtime, &army).is_empty());
     assert_eq!(fell_short(&mut runtime, &army), 0);
     assert!(behind(&mut runtime, ME) < WORK_AT_ONCE / 4);
+}
+
+#[test]
+fn an_army_ordered_to_another_island_sets_off_at_once_and_stops_at_the_water() {
+    // The map says no walk gets there, so nothing is searched for but the
+    // way to the shore: every soldier is planned on the tick of the order,
+    // for a small part of what the player gets, and none is marked as
+    // having fallen short.
+    let (mut runtime, army, across) = an_army_and_another_island();
+    let began: Vec<(f32, f32)> = army.iter().map(|&unit| place(&mut runtime, unit)).collect();
+    send(&mut runtime, ME, &army, across);
+    runtime.step();
+    assert!(waiting(&mut runtime, &army).is_empty());
+    assert_eq!(fell_short(&mut runtime, &army), 0);
+    let cost = behind(&mut runtime, ME);
+    assert!(cost < WORK_AT_ONCE / 3, "{cost} cells searched");
+
+    // They all go the same way: to the water on the way there, and stop.
+    let mut ticks = 0;
+    while army.iter().any(|&unit| under_way(&mut runtime, unit)) {
+        runtime.step();
+        ticks += 1;
+        assert!(ticks < 4_000, "some of the army never stopped");
+    }
+    assert!(waiting(&mut runtime, &army).is_empty());
+    assert_eq!(fell_short(&mut runtime, &army), 0);
+    for (&unit, &from) in army.iter().zip(&began) {
+        let at = place(&mut runtime, unit);
+        assert!(runtime.map().is_land(at.0, at.1), "{unit:?} is in the sea");
+        assert_ne!(at, from, "{unit:?} never set off");
+        let ahead = water_ahead(&runtime, at, across, 6.0);
+        assert!(
+            ahead.is_some(),
+            "{unit:?} stopped at {at:?}, short of the water"
+        );
+    }
+}
+
+#[test]
+fn a_soldier_ordered_to_another_island_walks_to_the_water_on_the_way_there() {
+    let (mut runtime, army, across) = an_army_and_another_island();
+    let runner = army[0];
+    let from = place(&mut runtime, runner);
+    send(&mut runtime, ME, &[runner], across);
+    runtime.step();
+    let cost = behind(&mut runtime, ME);
+    assert!(cost < MAX_EXPANSIONS as u32 / 2, "{cost} cells searched");
+    let mut ticks = 0;
+    while under_way(&mut runtime, runner) {
+        runtime.step();
+        ticks += 1;
+        assert!(ticks < 4_000, "the soldier never stopped");
+    }
+    // It stands at the water's edge, on the straight line from where it
+    // was to where it was sent.
+    let at = place(&mut runtime, runner);
+    assert!(runtime.map().is_land(at.0, at.1));
+    let ahead = water_ahead(&runtime, at, across, 6.0);
+    assert!(
+        ahead.is_some_and(|ahead| ahead <= 1.0),
+        "{ahead:?} tiles from the water"
+    );
+    let (gone, whole) = (
+        (at.0 - from.0, at.1 - from.1),
+        (across.0 - from.0, across.1 - from.1),
+    );
+    let length = (whole.0 * whole.0 + whole.1 * whole.1).sqrt();
+    let off = (gone.0 * whole.1 - gone.1 * whole.0).abs() / length;
+    assert!(off < 1.0, "{off} tiles off the line, at {at:?}");
+    let along = (gone.0 * whole.0 + gone.1 * whole.1) / length;
+    assert!(along > 5.0, "it went {along} tiles towards the island");
+    assert_eq!(fell_short(&mut runtime, &[runner]), 0);
 }
 
 #[test]

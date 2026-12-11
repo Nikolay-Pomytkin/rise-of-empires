@@ -42,7 +42,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, Domain, EntityId, GameMap, PlayerId, GRID_STEPS};
+use shared::{BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, GRID_STEPS};
 
 use crate::components::*;
 use crate::systems::roads::Roads;
@@ -54,9 +54,10 @@ pub const UNIT_RADIUS: f32 = shared::UNIT_RADIUS;
 /// Cells A* may expand before giving up (the unit then walks straight).
 pub(crate) const MAX_EXPANSIONS: usize = 24_000;
 /// How many cells of searching a player's units may be behind by
-/// ([`PathWork`]): sixteen searches that go the whole way. An army sent
-/// across the map plans a few thousand cells a soldier, and in long matches
-/// between hard computer opponents no player came to a quarter of it.
+/// ([`PathWork`]): sixteen searches that go the whole way. Two hundred
+/// soldiers sent from one base to another plan about six hundred cells
+/// each, a third of it, and in long matches between hard computer opponents
+/// no player came to an eighth of it.
 pub(crate) const WORK_AT_ONCE: u32 = 16 * MAX_EXPANSIONS as u32;
 /// How far behind a player's units may be for one whose last search fell
 /// short of its goal ([`Unreached`]) to be planned: half of
@@ -416,10 +417,14 @@ type PathQuery<'w, 's> = Query<
 /// Plan a path for every unit whose target changed or whose path is blocked.
 ///
 /// A destination inside a building moves to the nearest free cell (and so
-/// does a citizen's goal, if that was the destination). One out of reach
-/// (across the sea) gets a path to the nearest point the unit can reach. If no
-/// path is found, a new order walks straight (and stops at whatever is in the
-/// way), while a unit whose path became blocked stops.
+/// does a citizen's goal, if that was the destination). One a unit on foot
+/// cannot walk to because water lies between (another island, the open sea)
+/// is known from the map, without a search: the unit is planned to the last
+/// of its own land on the line there (`last_of_own_land`) and stops at the
+/// water. One out of reach for another reason (behind a wall) gets a path to
+/// the nearest point the unit can reach. If no path is found, a new order
+/// walks straight (and stops at whatever is in the way), while a unit whose
+/// path became blocked stops.
 ///
 /// A player's units get only so much searching ([`PathWork`]). Past that, a
 /// unit stands and waits its turn ([`PathDue`]).
@@ -436,10 +441,17 @@ pub fn pathfinding_system(
     tick: Res<crate::TickScheduler>,
     ticks: bevy_ecs::system::SystemChangeTick,
     mut noticed: ResMut<crate::save::Noticed>,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<(u64, LandRegions)>>,
 ) {
     // A destination that changes after this waits for the next tick: a
     // saved match keeps which.
     noticed.targets = Some(ticks.this_run());
+    let digest = map.0.terrain_digest();
+    if regions.as_ref().is_none_or(|(d, _)| *d != digest) {
+        *regions = Some((digest, map.0.land_regions()));
+    }
+    let regions = regions.as_ref().map(|(_, regions)| regions);
     work.ease();
     for entity in &stopped {
         commands.entity(entity).remove::<PathDue>();
@@ -539,8 +551,18 @@ pub fn pathfinding_system(
                 None => goal,
             }
         };
+        // Somewhere no walk over land gets to: another island, or out at
+        // sea. A search would go the whole way to learn what the map
+        // already says, so the unit is planned to the last of its own land
+        // on the line to where it was sent. From there it heads on for the
+        // destination, as after any path that ends short of one, and stops
+        // at the water.
+        let aim = regions
+            .filter(|_| domain == Domain::Land)
+            .and_then(|regions| last_of_own_land(&map.0, &obstacles, &walker, regions, start, goal))
+            .unwrap_or(goal);
         let (mut found, mut cells) =
-            find_path_counting(&map.0, &obstacles, &roads, &walker, start, goal);
+            find_path_counting(&map.0, &obstacles, &roads, &walker, start, aim);
         // Nowhere to go, or not all the way: if that is because the unit is
         // shut in where it stands, let it push past what is around it. The
         // destination was settled above by the usual rules, so it never
@@ -548,11 +570,11 @@ pub fn pathfinding_system(
         let reaches = |cells: &Option<Vec<Cell>>| {
             cells
                 .as_ref()
-                .is_some_and(|cells| cells.last() == Some(&goal))
+                .is_some_and(|cells| cells.last() == Some(&aim))
         };
         if !reaches(&found) && hemmed_in(&map.0, &obstacles, &walker, start) {
             walker.escape = Some(start);
-            let again = find_path_counting(&map.0, &obstacles, &roads, &walker, start, goal);
+            let again = find_path_counting(&map.0, &obstacles, &roads, &walker, start, aim);
             found = again.0;
             cells += again.1;
         }
@@ -618,6 +640,53 @@ pub fn pathfinding_system(
             }
         }
     }
+}
+
+/// Where a unit that walks on dry land is planned to when `goal` is not on
+/// the land it stands on (another island, or water): the cell of its own
+/// land that is farthest along the straight line from `start` to `goal`.
+///
+/// `None` when `goal` is on the same stretch of land as `start`, which is
+/// the usual search's to plan, or when there is nowhere to stand at that
+/// last cell or near it. A building can still stand between the unit and
+/// the cell given; the search finds that out as it does for any goal.
+///
+/// The line is stepped in whole cells, so it is the same on every machine.
+fn last_of_own_land(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    regions: &LandRegions,
+    start: Cell,
+    goal: Cell,
+) -> Option<Cell> {
+    let region = |cell: Cell| {
+        let (x, z) = cell_centre(cell);
+        regions.at(x, z)
+    };
+    let own = region(start)?;
+    if region(goal) == Some(own) {
+        return None;
+    }
+    // From the goal back to the start, two looks to a cell of the longer
+    // side, so no cell the line crosses is stepped over.
+    let (dx, dz) = (
+        i64::from(start.0) - i64::from(goal.0),
+        i64::from(start.1) - i64::from(goal.1),
+    );
+    let looks = 2 * dx.abs().max(dz.abs());
+    let along = |from: i32, by: i64, look: i64| {
+        // `by * look / looks`, to the nearest whole cell.
+        let moved = (2 * by * look + looks).div_euclid(2 * looks);
+        i32::try_from(i64::from(from) + moved).unwrap_or(from)
+    };
+    let last = (1..=looks)
+        .map(|look| (along(goal.0, dx, look), along(goal.1, dz, look)))
+        .find(|&cell| region(cell) == Some(own))?;
+    if cell_free(map, obstacles, walker, last) {
+        return Some(last);
+    }
+    nearest_free_cell(map, obstacles, walker, last).filter(|&cell| region(cell) == Some(own))
 }
 
 /// The four straight steps, then the four diagonal ones.
