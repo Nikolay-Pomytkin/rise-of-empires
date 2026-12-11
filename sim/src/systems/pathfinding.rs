@@ -42,7 +42,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
-use shared::{BuildingType, Domain, EntityId, GameMap, PlayerId, GRID_STEPS};
+use shared::{BuildingType, Domain, EntityId, GameMap, LandRegions, PlayerId, GRID_STEPS};
 
 use crate::components::*;
 use crate::systems::roads::Roads;
@@ -52,7 +52,25 @@ use crate::world::WorldMap;
 /// look for standing room by the same rule (`shared::claim_nodes`).
 pub const UNIT_RADIUS: f32 = shared::UNIT_RADIUS;
 /// Cells A* may expand before giving up (the unit then walks straight).
-const MAX_EXPANSIONS: usize = 24_000;
+pub(crate) const MAX_EXPANSIONS: usize = 24_000;
+/// How many cells of searching a player's units may be behind by
+/// ([`PathWork`]): sixteen searches that go the whole way. Two hundred
+/// soldiers sent from one base to another plan about six hundred cells
+/// each, a third of it, and in long matches between hard computer opponents
+/// no player came to an eighth of it.
+pub(crate) const WORK_AT_ONCE: u32 = 16 * MAX_EXPANSIONS as u32;
+/// How far behind a player's units may be for one whose last search fell
+/// short of its goal ([`Unreached`]) to be planned: half of
+/// [`WORK_AT_ONCE`], so the other half is always there for the rest.
+pub(crate) const WORK_FOR_UNREACHED: u32 = WORK_AT_ONCE / 2;
+/// How many cells of searching a player's units get in one tick, however
+/// little they are behind: eight searches that go the whole way.
+pub(crate) const WORK_IN_A_TICK: u32 = 8 * MAX_EXPANSIONS as u32;
+/// How many cells of searching a player gets back each tick: one search that
+/// goes the whole way.
+pub(crate) const WORK_PER_TICK: u32 = MAX_EXPANSIONS as u32;
+/// What planning a path costs before its search expands a cell.
+pub(crate) const WORK_TO_PLAN: u32 = 32;
 /// A walk longer than this, in cost (48 tiles of open ground), is planned
 /// with its estimate raised by [`LONG_WALK_WEIGHT`].
 const LONG_WALK: u32 = 96 * STRAIGHT;
@@ -298,6 +316,81 @@ pub fn obstacle_system(
     obstacles.set(list);
 }
 
+/// How much searching for paths each player's units have had lately, in
+/// cells expanded.
+///
+/// A search that cannot reach its goal expands [`MAX_EXPANSIONS`] cells, and
+/// an order is a few bytes: a player who sent every unit somewhere out of
+/// reach again and again had the sim searching for longer than a tick lasts,
+/// and the match fell behind for everyone in it. So each player's units get
+/// only so much. What they are behind by falls by [`WORK_PER_TICK`] a tick,
+/// and while it stands at [`WORK_AT_ONCE`] or more, or they have had
+/// [`WORK_IN_A_TICK`] this tick, their units that need a path wait for one
+/// ([`PathDue`]). Another player's units are planned as ever.
+///
+/// Of a player's units, the one that has waited longest goes first, so none
+/// waits for ever behind others that keep asking. And one whose last search
+/// fell short of its goal ([`Unreached`]) goes after the rest and is planned
+/// only while the player is less than [`WORK_FOR_UNREACHED`] behind:
+/// soldiers who keep making for an enemy behind a wall, each search going
+/// the whole way, cannot hold up the citizens and the orders the player
+/// gives meanwhile.
+///
+/// An exploring scout's next stretch is a search over the map as well
+/// (`scouting::explore_system`), and comes out of the same: it is planned
+/// only while the player is under [`WORK_FOR_UNREACHED`], and the scout
+/// waits where it is otherwise.
+///
+/// It decides which tick a unit sets off, so it is part of the match's
+/// state: saved, and in the state hash.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PathWork {
+    behind: BTreeMap<PlayerId, u32>,
+}
+
+impl PathWork {
+    /// A tick has passed.
+    fn ease(&mut self) {
+        self.behind.retain(|_, behind| {
+            *behind = behind.saturating_sub(WORK_PER_TICK);
+            *behind > 0
+        });
+    }
+
+    /// Whether `player`'s units may have another path planned now: for a
+    /// unit whose last search fell short (`unreached`) or for any other.
+    pub(crate) fn has_room(&self, player: PlayerId, unreached: bool) -> bool {
+        let most = if unreached {
+            WORK_FOR_UNREACHED
+        } else {
+            WORK_AT_ONCE
+        };
+        self.behind.get(&player).is_none_or(|&b| b < most)
+    }
+
+    /// A path was planned for one of `player`'s units, and its searches
+    /// expanded `cells`. Returns what that cost.
+    pub(crate) fn spend(&mut self, player: PlayerId, cells: usize) -> u32 {
+        let cost = WORK_TO_PLAN.saturating_add(u32::try_from(cells).unwrap_or(u32::MAX));
+        let behind = self.behind.entry(player).or_default();
+        *behind = behind.saturating_add(cost);
+        cost
+    }
+
+    /// What each player's units are behind by, in player order, for a saved
+    /// match and for the state hash.
+    pub fn saved(&self) -> Vec<(PlayerId, u32)> {
+        self.behind.iter().map(|(&p, &b)| (p, b)).collect()
+    }
+
+    /// As [`Self::saved`] gave it.
+    pub fn restored(saved: &[(PlayerId, u32)]) -> Self {
+        Self {
+            behind: saved.iter().copied().filter(|&(_, b)| b > 0).collect(),
+        }
+    }
+}
+
 type PathQuery<'w, 's> = Query<
     'w,
     's,
@@ -312,31 +405,109 @@ type PathQuery<'w, 's> = Query<
         Option<&'static mut Facing>,
         // Their own gates let them through.
         Option<&'static Owner>,
+        // Whose turn comes first, and who has waited for one.
+        &'static SimEntity,
+        Option<&'static PathDue>,
+        Has<Unreached>,
+        Option<&'static mut Velocity>,
     ),
-    Or<(Changed<MoveTarget>, With<Repath>)>,
+    Or<(Changed<MoveTarget>, With<Repath>, With<PathDue>)>,
 >;
 
 /// Plan a path for every unit whose target changed or whose path is blocked.
 ///
 /// A destination inside a building moves to the nearest free cell (and so
-/// does a citizen's goal, if that was the destination). One out of reach
-/// (across the sea) gets a path to the nearest point the unit can reach. If no
-/// path is found, a new order walks straight (and stops at whatever is in the
-/// way), while a unit whose path became blocked stops.
+/// does a citizen's goal, if that was the destination). One a unit on foot
+/// cannot walk to because water lies between (another island, the open sea)
+/// is known from the map, without a search: the unit is planned to the last
+/// of its own land on the line there (`last_of_own_land`) and stops at the
+/// water. One out of reach for another reason (behind a wall) gets a path to
+/// the nearest point the unit can reach. If no path is found, a new order
+/// walks straight (and stops at whatever is in the way), while a unit whose
+/// path became blocked stops.
+///
+/// A player's units get only so much searching ([`PathWork`]). Past that, a
+/// unit stands and waits its turn ([`PathDue`]).
+#[allow(clippy::too_many_arguments)]
 pub fn pathfinding_system(
     mut commands: Commands,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
     roads: Res<Roads>,
     mut units: PathQuery,
+    mut work: ResMut<PathWork>,
+    // Told to stop while it waited.
+    stopped: Query<Entity, (With<PathDue>, Without<MoveTarget>)>,
+    tick: Res<crate::TickScheduler>,
     ticks: bevy_ecs::system::SystemChangeTick,
     mut noticed: ResMut<crate::save::Noticed>,
+    // Derived from the map alone, so not part of the state.
+    mut regions: Local<Option<(u64, LandRegions)>>,
 ) {
     // A destination that changes after this waits for the next tick: a
     // saved match keeps which.
     noticed.targets = Some(ticks.this_run());
-    for (entity, pos, mut target, mut task, repath, mobility, mut facing, owner) in units.iter_mut()
-    {
+    let digest = map.0.terrain_digest();
+    if regions.as_ref().is_none_or(|(d, _)| *d != digest) {
+        *regions = Some((digest, map.0.land_regions()));
+    }
+    let regions = regions.as_ref().map(|(_, regions)| regions);
+    work.ease();
+    for entity in &stopped {
+        commands.entity(entity).remove::<PathDue>();
+    }
+    let now = tick.tick();
+    // Whose turn comes when: units whose last search fell short after the
+    // rest, then the longest wait first, then the lowest id. Never the order
+    // the world keeps the units in, which a match carried on from a save
+    // does not share with the one saved.
+    let mut turns: Vec<(bool, u64, EntityId, Entity)> = units
+        .iter()
+        .map(|row| (row.10, row.9.map_or(now, |due| due.since), row.8.id, row.0))
+        .collect();
+    turns.sort_unstable_by_key(|&(unreached, since, id, _)| (unreached, since, id));
+    // What each player's units have had this tick.
+    let mut had: BTreeMap<PlayerId, u32> = BTreeMap::new();
+    for (.., entity) in turns {
+        let Ok((
+            entity,
+            pos,
+            mut target,
+            mut task,
+            repath,
+            mobility,
+            mut facing,
+            owner,
+            _,
+            due,
+            unreached,
+            velocity,
+        )) = units.get_mut(entity)
+        else {
+            continue;
+        };
+        let player = owner.map(|owner| owner.player_id);
+        let waits = player.is_some_and(|player| {
+            had.get(&player).is_some_and(|&had| had >= WORK_IN_A_TICK)
+                || !work.has_room(player, unreached)
+        });
+        if waits {
+            if due.is_none() {
+                // Its last path was to somewhere else, or ran into
+                // something (and `Repath` stays, for when its turn comes).
+                commands
+                    .entity(entity)
+                    .remove::<Path>()
+                    .insert(PathDue { since: now });
+                if let Some(mut velocity) = velocity {
+                    *velocity = Velocity::zero();
+                }
+            }
+            continue;
+        }
+        if due.is_some() {
+            commands.entity(entity).remove::<PathDue>();
+        }
         let own = task.as_ref().and_then(|t| t.building());
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let mut walker = Walker::new(&obstacles, own, pos.x, pos.z).on(domain);
@@ -380,7 +551,18 @@ pub fn pathfinding_system(
                 None => goal,
             }
         };
-        let mut found = find_path(&map.0, &obstacles, &roads, &walker, start, goal);
+        // Somewhere no walk over land gets to: another island, or out at
+        // sea. A search would go the whole way to learn what the map
+        // already says, so the unit is planned to the last of its own land
+        // on the line to where it was sent. From there it heads on for the
+        // destination, as after any path that ends short of one, and stops
+        // at the water.
+        let aim = regions
+            .filter(|_| domain == Domain::Land)
+            .and_then(|regions| last_of_own_land(&map.0, &obstacles, &walker, regions, start, goal))
+            .unwrap_or(goal);
+        let (mut found, mut cells) =
+            find_path_counting(&map.0, &obstacles, &roads, &walker, start, aim);
         // Nowhere to go, or not all the way: if that is because the unit is
         // shut in where it stands, let it push past what is around it. The
         // destination was settled above by the usual rules, so it never
@@ -388,11 +570,27 @@ pub fn pathfinding_system(
         let reaches = |cells: &Option<Vec<Cell>>| {
             cells
                 .as_ref()
-                .is_some_and(|cells| cells.last() == Some(&goal))
+                .is_some_and(|cells| cells.last() == Some(&aim))
         };
         if !reaches(&found) && hemmed_in(&map.0, &obstacles, &walker, start) {
             walker.escape = Some(start);
-            found = find_path(&map.0, &obstacles, &roads, &walker, start, goal);
+            let again = find_path_counting(&map.0, &obstacles, &roads, &walker, start, aim);
+            found = again.0;
+            cells += again.1;
+        }
+        if let Some(player) = player {
+            *had.entry(player).or_default() += work.spend(player, cells);
+        }
+        // Whether this search got there decides how soon the unit's next
+        // one is planned.
+        match (reaches(&found), unreached) {
+            (false, false) => {
+                commands.entity(entity).insert(Unreached);
+            }
+            (true, true) => {
+                commands.entity(entity).remove::<Unreached>();
+            }
+            _ => {}
         }
         match found {
             Some(cells) => {
@@ -442,6 +640,53 @@ pub fn pathfinding_system(
             }
         }
     }
+}
+
+/// Where a unit that walks on dry land is planned to when `goal` is not on
+/// the land it stands on (another island, or water): the cell of its own
+/// land that is farthest along the straight line from `start` to `goal`.
+///
+/// `None` when `goal` is on the same stretch of land as `start`, which is
+/// the usual search's to plan, or when there is nowhere to stand at that
+/// last cell or near it. A building can still stand between the unit and
+/// the cell given; the search finds that out as it does for any goal.
+///
+/// The line is stepped in whole cells, so it is the same on every machine.
+fn last_of_own_land(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    regions: &LandRegions,
+    start: Cell,
+    goal: Cell,
+) -> Option<Cell> {
+    let region = |cell: Cell| {
+        let (x, z) = cell_centre(cell);
+        regions.at(x, z)
+    };
+    let own = region(start)?;
+    if region(goal) == Some(own) {
+        return None;
+    }
+    // From the goal back to the start, two looks to a cell of the longer
+    // side, so no cell the line crosses is stepped over.
+    let (dx, dz) = (
+        i64::from(start.0) - i64::from(goal.0),
+        i64::from(start.1) - i64::from(goal.1),
+    );
+    let looks = 2 * dx.abs().max(dz.abs());
+    let along = |from: i32, by: i64, look: i64| {
+        // `by * look / looks`, to the nearest whole cell.
+        let moved = (2 * by * look + looks).div_euclid(2 * looks);
+        i32::try_from(i64::from(from) + moved).unwrap_or(from)
+    };
+    let last = (1..=looks)
+        .map(|look| (along(goal.0, dx, look), along(goal.1, dz, look)))
+        .find(|&cell| region(cell) == Some(own))?;
+    if cell_free(map, obstacles, walker, last) {
+        return Some(last);
+    }
+    nearest_free_cell(map, obstacles, walker, last).filter(|&cell| region(cell) == Some(own))
 }
 
 /// The four straight steps, then the four diagonal ones.
@@ -983,10 +1228,22 @@ pub fn find_path(
     start: Cell,
     goal: Cell,
 ) -> Option<Vec<Cell>> {
+    find_path_counting(map, obstacles, roads, walker, start, goal).0
+}
+
+/// [`find_path`], and how many cells the search expanded.
+fn find_path_counting(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    roads: &Roads,
+    walker: &Walker,
+    start: Cell,
+    goal: Cell,
+) -> (Option<Vec<Cell>>, usize) {
     if start == goal {
-        return Some(vec![goal]);
+        return (Some(vec![goal]), 0);
     }
-    SCRATCH.with_borrow_mut(|scratch| search(scratch, map, obstacles, roads, walker, start, goal).0)
+    SCRATCH.with_borrow_mut(|scratch| search(scratch, map, obstacles, roads, walker, start, goal))
 }
 
 /// [`find_path`]'s search, in `scratch`, and how many cells it expanded.
