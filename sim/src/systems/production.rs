@@ -515,7 +515,7 @@ pub(crate) fn become_unit(
             Combatant,
         )>()
         .remove::<(Citizen, CitizenTask, IdleTicks, CombatStats)>()
-        .remove::<(MoveTarget, Path, Repath, Garrisoning, Vocation)>()
+        .remove::<(MoveTarget, Path, Repath, PathDue, Garrisoning, Vocation)>()
         .insert((
             Unit::from_def(def),
             health,

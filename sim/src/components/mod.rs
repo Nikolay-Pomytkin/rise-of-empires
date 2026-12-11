@@ -132,6 +132,22 @@ pub struct Path {
 #[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Repath;
 
+/// Waits for `pathfinding_system` to plan its path: its player's units have
+/// had all the searching a player gets for now (`pathfinding::PathWork`).
+/// The unit stands where it is until its turn comes.
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct PathDue {
+    /// The tick it began to wait. Of a player's units that wait, the one
+    /// that has waited longest goes first.
+    pub since: u64,
+}
+
+/// The last search for this unit's path did not get to its goal (across
+/// the sea, behind a wall). Until one does, its player's other units are
+/// planned before it (`pathfinding::PathWork`).
+#[derive(Component, Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Unreached;
+
 /// Selection state - which players have this entity selected
 #[derive(Component, Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Selected {

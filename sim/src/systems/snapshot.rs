@@ -13,7 +13,7 @@ use crate::{
     components::*,
     data::PlayerModifiers,
     rng::SimRng,
-    systems::{AiPlayers, Exploration, Roads},
+    systems::{AiPlayers, Exploration, PathWork, Roads},
     world::{EntityIdGenerator, MapNodes, MapRares, SimWorld, WorldMap},
     SnapshotEvent, TickScheduler,
 };
@@ -39,6 +39,8 @@ type HiddenState<'a> = (
         Option<&'a Explorer>,
         Option<&'a Trader>,
         Option<&'a Merchant>,
+        Option<&'a PathDue>,
+        Has<Unreached>,
     ),
 );
 
@@ -78,6 +80,7 @@ fn hidden_state_digest(
     ai: &AiPlayers,
     exploration: &Exploration,
     roads: &Roads,
+    path_work: &PathWork,
 ) -> u64 {
     let mut h = StateHasher::new();
     h.u64(map.0.digest());
@@ -107,7 +110,7 @@ fn hidden_state_digest(
         mobility,
         fisher,
         idle,
-        (explorer, trader, merchant),
+        (explorer, trader, merchant, path_due, unreached),
     ) in rows
     {
         h.option(merchant, |h, merchant| {
@@ -221,6 +224,8 @@ fn hidden_state_digest(
             });
         });
         h.bool(repath.is_some());
+        h.option(path_due, |h, due| h.u64(due.since));
+        h.bool(unreached);
         h.option(queue, |h, queue| {
             h.len(queue.max_size);
             for item in &queue.items {
@@ -396,6 +401,15 @@ fn hidden_state_digest(
         }
     }
 
+    // How much path searching each player's units are behind by: a unit
+    // waits for its path while that is too much.
+    let behind = path_work.saved();
+    h.len(behind.len());
+    for (player, cells) in behind {
+        h.u8(player.0);
+        h.u32(cells);
+    }
+
     h.finish()
 }
 
@@ -444,7 +458,7 @@ pub fn generate_snapshot(
     map: Res<WorldMap>,
     ai: Res<AiPlayers>,
     exploration: Res<Exploration>,
-    roads: Res<Roads>,
+    (roads, path_work): (Res<Roads>, Res<PathWork>),
     mut snapshot_events: bevy_ecs::message::MessageWriter<SnapshotEvent>,
 ) {
     let mut snapshot = WorldSnapshot::new(tick.tick());
@@ -642,6 +656,7 @@ pub fn generate_snapshot(
         &ai,
         &exploration,
         &roads,
+        &path_work,
     );
 
     snapshot_events.write(SnapshotEvent { snapshot });

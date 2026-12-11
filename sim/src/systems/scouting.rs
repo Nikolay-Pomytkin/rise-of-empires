@@ -25,7 +25,7 @@ use shared::{Domain, EntityId, GameMap, PlayerId, Territory};
 
 use crate::components::*;
 use crate::data::{GameData, PlayerModifiers};
-use crate::systems::pathfinding::{Obstacles, UNIT_RADIUS};
+use crate::systems::pathfinding::{Obstacles, PathWork, UNIT_RADIUS};
 use crate::systems::TerritoryMap;
 use crate::world::{WorldMap, WORLD_HALF_EXTENT};
 
@@ -735,6 +735,13 @@ type Scouts<'w, 's> = Query<
 /// nearer, gives up standing there and looks for another place. One with
 /// nowhere left to go tries the places it gave up once more, from where it
 /// now is, and then stops exploring.
+///
+/// Looking for somewhere to go is a search over the map, so it comes out of
+/// the searching the scout's player gets ([`PathWork`]): told to stop and
+/// explore again on every tick, a crowd of scouts would otherwise have the
+/// sim searching for most of each one. A scout whose player has had theirs
+/// waits where it is, and is planned for on a later tick.
+#[allow(clippy::too_many_arguments)]
 pub fn explore_system(
     mut commands: Commands,
     map: Res<WorldMap>,
@@ -743,6 +750,7 @@ pub fn explore_system(
     game_data: Res<GameData>,
     mut scouts: Scouts,
     mut scratch: Local<PlanScratch>,
+    mut work: ResMut<PathWork>,
 ) {
     let sight_of = |unit: &Unit| {
         game_data
@@ -797,6 +805,11 @@ pub fn explore_system(
         if !replan {
             continue;
         }
+        // Exploring has the half of the player's searching that is not
+        // kept for units with somewhere to get to.
+        if !work.has_room(owner.player_id, true) {
+            continue;
+        }
 
         let claimed: Vec<((i32, i32), f32)> = going
             .iter()
@@ -806,8 +819,10 @@ pub fn explore_system(
         let solid = solid.get_or_insert_with(|| solid_tiles(&obstacles, map.0.half()));
         let domain = mobility.map_or(Domain::Land, |m| m.0);
         let start = tile_of(pos.x, pos.z);
+        // How many tiles the looking reached, for what it cost.
+        let mut tiles = 0;
         let mut look = |claimed: &[((i32, i32), f32)]| {
-            plan(
+            let found = plan(
                 &mut scratch,
                 &map.0,
                 solid,
@@ -817,11 +832,14 @@ pub fn explore_system(
                 reach,
                 claimed,
                 &explorer.skipped,
-            )
+            );
+            tiles += scratch.reached.len();
+            found
         };
         // Somewhere of its own; failing that, where another is going
         // (there may be more to find beyond it).
         let found = look(&claimed).or_else(|| look(&[]).filter(|_| !claimed.is_empty()));
+        work.spend(owner.player_id, tiles);
         match found {
             Some(plan) => {
                 // It stopped before it had its look, and is no nearer one
