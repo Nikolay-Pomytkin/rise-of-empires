@@ -54,9 +54,9 @@ type MovementQuery<'w, 's> = Query<
         Option<&'static mut Velocity>,
         Option<&'static Mobility>,
         &'static Owner,
+        // One waiting for its path heads straight for its target meanwhile.
+        Has<PathDue>,
     ),
-    // One waiting for its path stands until it has it.
-    Without<PathDue>,
 >;
 
 /// Walk units along their [`Path`] (if they have one) and then straight to
@@ -68,6 +68,11 @@ type MovementQuery<'w, 's> = Query<
 /// ships sail at their own speed. A step into water stops the unit; a step
 /// into a building (one that went up after the path was planned) asks for a
 /// new path instead.
+///
+/// A unit that waits for its path (`PathDue`) has none yet, so it heads
+/// straight for its target. Water or a building in its way only holds it
+/// where it is: it keeps its order, and the path it is waiting for is the
+/// way round.
 ///
 /// [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 pub fn movement_system(
@@ -85,7 +90,7 @@ pub fn movement_system(
     // move (a leader's bonus), looked up once a tick.
     let mut faster: BTreeMap<PlayerId, Modifiers> = BTreeMap::new();
 
-    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility, owner) in
+    for (entity, unit, mut pos, target, mut path, task, mut velocity, mobility, owner, waits) in
         units.iter_mut()
     {
         let domain = mobility.map_or(Domain::Land, |m| m.0);
@@ -135,7 +140,11 @@ pub fn movement_system(
         // Units go only where their domain allows: a land unit whose owner
         // has no dockyard, ordered across water, stops at the shore.
         if !domain.allows(&map.0, next_x, next_z) {
-            commands.entity(entity).remove::<(MoveTarget, Path)>();
+            // One that waits for its path keeps its order: the way round
+            // the water is still to be planned.
+            if !waits {
+                commands.entity(entity).remove::<(MoveTarget, Path)>();
+            }
             if let Some(vel) = velocity.as_mut() {
                 **vel = Velocity::zero();
             }
@@ -147,7 +156,10 @@ pub fn movement_system(
         // On a path planned to get it out of where it was hemmed in.
         walker.escape = path.as_ref().and_then(|p| p.escape);
         if !point_free(&map.0, &obstacles, &walker, next_x, next_z) {
-            commands.entity(entity).insert(Repath);
+            // (One that waits for its path is to be planned as it is.)
+            if !waits {
+                commands.entity(entity).insert(Repath);
+            }
             if let Some(vel) = velocity.as_mut() {
                 **vel = Velocity::zero();
             }
