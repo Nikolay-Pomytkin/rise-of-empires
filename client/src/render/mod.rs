@@ -8,6 +8,7 @@ mod art;
 mod auto_scale;
 mod borders;
 mod building;
+pub mod curved_walls;
 mod doodads;
 mod formation;
 mod grid;
@@ -48,122 +49,145 @@ pub struct RenderPlugin;
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(SceneryPlugin);
-        app.add_plugins((WaterPlugin, RoadMaterialPlugin, LineMaterialPlugin))
-            .init_resource::<DrawnBorders>()
-            .init_resource::<HealthBarArt>()
-            .init_resource::<MoveMarkerArt>()
-            .init_resource::<MoveMarkerQueue>()
-            .init_resource::<DrawnCities>()
-            .init_resource::<DrawnRally>()
-            .init_resource::<DrawnFormation>()
-            .init_resource::<DrawnRoads>()
-            .init_resource::<MatchArtLoading>()
-            .init_resource::<walls::WallSpans>()
-            .init_resource::<walls::ScreenDiagonalWallSpans>()
-            .init_resource::<walls::WallGhosts>()
-            .init_resource::<walls::GatehouseLayout>()
-            // Out of a match, nothing is waited for, and its units and
-            // wonders are let go (a culture's art stays loaded, for a next
-            // match that has it).
-            .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
-            .add_systems(OnEnter(GameState::PlayMenu), reset_art_loading)
-            .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
-            .add_systems(OnEnter(GameState::GameSetup), reset_art_loading)
-            .add_systems(Startup, (load_art_assets, setup_road_art))
-            // Before the sim steps (it waits for the art) and before the
-            // first sprites of a culture spawn.
-            .add_systems(
-                Update,
-                load_match_cultures
-                    .after(crate::game_state::update_cultures)
-                    .before(crate::session::drive_sim)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        app.add_plugins((
+            WaterPlugin,
+            RoadMaterialPlugin,
+            LineMaterialPlugin,
+            curved_walls::CurvedWallMaterialPlugin,
+        ))
+        .init_resource::<DrawnBorders>()
+        .init_resource::<HealthBarArt>()
+        .init_resource::<MoveMarkerArt>()
+        .init_resource::<MoveMarkerQueue>()
+        .init_resource::<DrawnCities>()
+        .init_resource::<DrawnRally>()
+        .init_resource::<DrawnFormation>()
+        .init_resource::<DrawnRoads>()
+        .init_resource::<MatchArtLoading>()
+        .init_resource::<walls::WallSpans>()
+        .init_resource::<walls::ScreenDiagonalWallSpans>()
+        .init_resource::<walls::DiagonalWallStyle>()
+        .init_resource::<curved_walls::CurvedWalls>()
+        .init_resource::<curved_walls::CurvedWallTowers>()
+        .init_resource::<curved_walls::CurvedWallNetwork>()
+        .init_resource::<curved_walls::DrawnCurvedWalls>()
+        .init_resource::<walls::WallGhosts>()
+        .init_resource::<walls::GatehouseLayout>()
+        // Out of a match, nothing is waited for, and its units and
+        // wonders are let go (a culture's art stays loaded, for a next
+        // match that has it).
+        .add_systems(OnEnter(GameState::MainMenu), reset_art_loading)
+        .add_systems(OnEnter(GameState::PlayMenu), reset_art_loading)
+        .add_systems(OnEnter(GameState::Multiplayer), reset_art_loading)
+        .add_systems(OnEnter(GameState::GameSetup), reset_art_loading)
+        .add_systems(
+            Startup,
+            (
+                load_art_assets,
+                setup_road_art,
+                curved_walls::setup_curved_wall_art,
+            ),
+        )
+        // Before the sim steps (it waits for the art) and before the
+        // first sprites of a culture spawn.
+        .add_systems(
+            Update,
+            load_match_cultures
+                .after(crate::game_state::update_cultures)
+                .before(crate::session::drive_sim)
+                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        )
+        // After the sim steps and before sprites spawn (a unit's sheets
+        // must exist as it appears) and before the placement ghost.
+        .add_systems(
+            Update,
+            (
+                walls::sync_gatehouse_layout,
+                curved_walls::sync_curved_wall_network,
             )
-            // After the sim steps and before sprites spawn (a unit's sheets
-            // must exist as it appears) and before the placement ghost.
-            .add_systems(
-                Update,
-                walls::sync_gatehouse_layout
-                    .after(crate::session::drive_sim)
-                    .before(crate::presentation::sync_presentation)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .after(crate::session::drive_sim)
+                .before(crate::presentation::sync_presentation)
+                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        )
+        .add_systems(
+            Update,
+            load_needed_art
+                .after(crate::session::drive_sim)
+                .after(crate::game_state::update_cultures)
+                .before(crate::presentation::sync_presentation)
+                .before(update_placement_ghost)
+                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        )
+        .add_systems(
+            Update,
+            (update_placement_ghost, walls::update_wall_ghost).run_if(in_state(GameState::InGame)),
+        )
+        // Once the pieces are drawn.
+        .add_systems(
+            Update,
+            (walls::sync_wall_spans, curved_walls::sync_curved_walls)
+                .after(crate::presentation::sync_presentation)
+                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        )
+        .add_systems(
+            Update,
+            (
+                update_borders,
+                update_city_borders,
+                update_roads,
+                update_rally_markers,
+                update_move_markers,
+                update_formation_preview,
             )
-            .add_systems(
-                Update,
-                load_needed_art
-                    .after(crate::session::drive_sim)
-                    .after(crate::game_state::update_cultures)
-                    .before(crate::presentation::sync_presentation)
-                    .before(update_placement_ghost)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
-            )
-            .add_systems(
-                Update,
-                (update_placement_ghost, walls::update_wall_ghost)
-                    .run_if(in_state(GameState::InGame)),
-            )
-            // Once the pieces are drawn.
-            .add_systems(
-                Update,
-                walls::sync_wall_spans
-                    .after(crate::presentation::sync_presentation)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
-            )
-            .add_systems(
-                Update,
-                (
-                    update_borders,
-                    update_city_borders,
-                    update_roads,
-                    update_rally_markers,
-                    update_move_markers,
-                    update_formation_preview,
-                )
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
-            )
-            .add_systems(
-                OnEnter(GameState::MainMenu),
-                (
-                    teardown_borders,
-                    teardown_roads,
-                    teardown_rally_markers,
-                    teardown_move_markers,
-                    teardown_formation_preview,
-                    walls::teardown_walls,
-                ),
-            )
-            .add_systems(
-                OnEnter(GameState::PlayMenu),
-                (
-                    teardown_borders,
-                    teardown_roads,
-                    teardown_rally_markers,
-                    teardown_move_markers,
-                    teardown_formation_preview,
-                    walls::teardown_walls,
-                ),
-            )
-            .add_systems(
-                OnEnter(GameState::Multiplayer),
-                (
-                    teardown_borders,
-                    teardown_roads,
-                    teardown_rally_markers,
-                    teardown_move_markers,
-                    teardown_formation_preview,
-                    walls::teardown_walls,
-                ),
-            )
-            .add_systems(
-                OnEnter(GameState::GameSetup),
-                (
-                    teardown_borders,
-                    teardown_roads,
-                    teardown_rally_markers,
-                    teardown_move_markers,
-                    teardown_formation_preview,
-                    walls::teardown_walls,
-                ),
-            );
+                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        )
+        .add_systems(
+            OnEnter(GameState::MainMenu),
+            (
+                teardown_borders,
+                teardown_roads,
+                teardown_rally_markers,
+                teardown_move_markers,
+                teardown_formation_preview,
+                walls::teardown_walls,
+                curved_walls::teardown_curved_walls,
+            ),
+        )
+        .add_systems(
+            OnEnter(GameState::PlayMenu),
+            (
+                teardown_borders,
+                teardown_roads,
+                teardown_rally_markers,
+                teardown_move_markers,
+                teardown_formation_preview,
+                walls::teardown_walls,
+                curved_walls::teardown_curved_walls,
+            ),
+        )
+        .add_systems(
+            OnEnter(GameState::Multiplayer),
+            (
+                teardown_borders,
+                teardown_roads,
+                teardown_rally_markers,
+                teardown_move_markers,
+                teardown_formation_preview,
+                walls::teardown_walls,
+                curved_walls::teardown_curved_walls,
+            ),
+        )
+        .add_systems(
+            OnEnter(GameState::GameSetup),
+            (
+                teardown_borders,
+                teardown_roads,
+                teardown_rally_markers,
+                teardown_move_markers,
+                teardown_formation_preview,
+                walls::teardown_walls,
+                curved_walls::teardown_curved_walls,
+            ),
+        );
     }
 }

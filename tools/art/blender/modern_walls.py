@@ -29,8 +29,10 @@ import random
 import modern
 import modern_military
 from kit import MeshBuilder, box, cylinder, paint, solid_emission, sphere, tint
-from models import _root
+from models import _root, rotated
 from walls import (
+    DIAG_HALF,
+    DIAG_OVERLAP,
     FACADE,
     GATE_HALF,
     GATEHOUSE_RUN_HALF,
@@ -45,7 +47,6 @@ from walls import (
     TOWER_OUT,
     TUCK,
     _Run,
-    _RunDiag,
     _shadow_cut,
 )
 
@@ -195,7 +196,7 @@ def post(at=(0.0, 0.0), seed=0):
 # Spans -------------------------------------------------------------------------
 
 
-def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
+def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, diag=False):
     """A length of precast concrete wall from the centre of one wall tile to
     the next along `axis`, anchored at the midpoint, between SPAN_FROM and
     SPAN_TO like the plain span (see walls.span): three panels standing on
@@ -203,10 +204,14 @@ def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
     brackets carrying a coil of razor wire, which stops clear of the posts.
     `cut` leaves its shadow out of the ground the next piece hides."""
     m = _mats()
-    run = run or _Run(axis, at)
-    if cut:
+    run = _Run(axis, at)
+    if cut and not diag:
         _shadow_cut(run)
-    a, b, t = SPAN_FROM, SPAN_TO, PANEL_HALF
+    if diag:
+        a, b = -DIAG_HALF - DIAG_OVERLAP, DIAG_HALF + DIAG_OVERLAP
+    else:
+        a, b = SPAN_FROM, SPAN_TO
+    t = PANEL_HALF
     run.box((a, b), (-0.17, 0.17), (0.0, FOOTING), m["footing"], bevel=False)
     run.box((a, b), (-t + 0.01, t - 0.01), (FOOTING, PANEL_TOP), m["joint"], bevel=False)
     # The panels: the first reaches into the post at the -x end, the last
@@ -251,11 +256,11 @@ def _wing_wall(m, run, a, b, d, seed):
 
 
 def wall_span_screen_ew():
-    span("x", seed=4, run=_RunDiag("ew"))
+    rotated(lambda: span("x", seed=4, cut=False, diag=True), -45)
 
 
 def wall_span_screen_ns():
-    span("x", seed=5, run=_RunDiag("ns"))
+    rotated(lambda: span("x", seed=5, cut=False, diag=True), 45)
 
 
 # Gates -------------------------------------------------------------------------

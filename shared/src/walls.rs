@@ -45,6 +45,11 @@ use crate::BuildingType;
 /// one.
 pub const GATE_EVERY: u32 = 10;
 
+/// Minimum steps along the planned way between a gate and a corner tile that
+/// [`wall_plan_smoothed`] may leave out (`0` protects only the gate's own tile,
+/// letting corner pieces beside one-tile gate towers drop).
+pub const SMOOTH_GATE_CLEARANCE: usize = 0;
+
 /// The longest wall laid in one go, in tiles along it.
 pub const MAX_WALL_TILES: usize = 120;
 
@@ -311,6 +316,35 @@ pub fn wall_plan(
     tiles: &TileGround,
     road: impl Fn(i32, i32) -> bool,
 ) -> Option<Vec<WallPiece>> {
+    wall_plan_inner(map, territory, player, from, to, tiles, road, false)
+}
+
+/// Preview of [`wall_plan`] that leaves out inside-corner tiles (producing
+/// corner-touching diagonal runs along curved borders) and adds gates on
+/// face-on (`+x, −z`) diagonal triples.
+pub fn wall_plan_smoothed(
+    map: &GameMap,
+    territory: &Territory,
+    player: PlayerId,
+    from: (i32, i32),
+    to: (i32, i32),
+    tiles: &TileGround,
+    road: impl Fn(i32, i32) -> bool,
+) -> Option<Vec<WallPiece>> {
+    wall_plan_inner(map, territory, player, from, to, tiles, road, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wall_plan_inner(
+    map: &GameMap,
+    territory: &Territory,
+    player: PlayerId,
+    from: (i32, i32),
+    to: (i32, i32),
+    tiles: &TileGround,
+    road: impl Fn(i32, i32) -> bool,
+    smooth: bool,
+) -> Option<Vec<WallPiece>> {
     let ground = |x: i32, z: i32| tiles.at(x, z);
     let border = |(x, z): (i32, i32)| on_border(map, territory, player, x, z);
     if !border(from) || !border(to) {
@@ -390,7 +424,7 @@ pub fn wall_plan(
         round_gates.extend(best);
     }
     let pieced = seal(map, tiles, &way);
-    let mut pieces = Vec::new();
+    let mut gate_at = vec![false; way.len()];
     // Tiles since the last gate (or since the start: half the stretch, so
     // even a short wall gets one in its middle).
     let mut since = GATE_EVERY / 2;
@@ -409,8 +443,95 @@ pub fn wall_plan(
         if gate {
             since = 0;
         }
-        pieces.push(WallPiece { tile, gate });
+        gate_at[i] = gate;
     }
+
+    if !smooth {
+        let pieces = way
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| pieced[i])
+            .map(|(i, &tile)| WallPiece {
+                tile,
+                gate: gate_at[i],
+            })
+            .collect();
+        return Some(pieces);
+    }
+
+    // A. Leave out inside-corner tiles on open border turns where the fourth
+    // tile of the 2x2 block is not the player's land.
+    let mut omitted = vec![false; way.len()];
+    for i in 1..way.len().saturating_sub(1) {
+        if omitted[i - 1] {
+            continue;
+        }
+        let (prev, cur, next) = (way[i - 1], way[i], way[i + 1]);
+        if (next.0 - prev.0).abs() != 1 || (next.1 - prev.1).abs() != 1 {
+            continue;
+        }
+        if ![i - 1, i, i + 1]
+            .iter()
+            .all(|&k| pieced[k] && border(way[k]) && ground(way[k].0, way[k].1) == WallGround::Open)
+        {
+            continue;
+        }
+        let lo = i.saturating_sub(SMOOTH_GATE_CLEARANCE);
+        let hi = (i + SMOOTH_GATE_CLEARANCE).min(way.len() - 1);
+        if (lo..=hi).any(|k| gate_at[k]) {
+            continue;
+        }
+        let fourth = (prev.0 + next.0 - cur.0, prev.1 + next.1 - cur.1);
+        let fourth_not_ours = territory.owner(fourth.0, fourth.1) != Some(player)
+            || map.terrain(fourth.0, fourth.1) != Terrain::Land;
+        if fourth_not_ours {
+            omitted[i] = true;
+        }
+    }
+
+    let mut pieces: Vec<WallPiece> = way
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| pieced[i] && !omitted[i])
+        .map(|(i, &tile)| WallPiece {
+            tile,
+            gate: gate_at[i],
+        })
+        .collect();
+
+    // B. Add gates on face-on (+x, -z) diagonal triples when open on all four
+    // edge neighbours and far enough from other gates and from both ends.
+    let min_between = (GATE_EVERY / 2) as usize;
+    let count = pieces.len();
+    for i in 1..count.saturating_sub(1) {
+        if i < min_between || count - 1 - i < min_between {
+            continue;
+        }
+        let (prev, cur, next) = (pieces[i - 1].tile, pieces[i].tile, pieces[i + 1].tile);
+        let ew_a = (cur.0 - 1, cur.1 + 1);
+        let ew_b = (cur.0 + 1, cur.1 - 1);
+        let face_on_triple = (prev == ew_a && next == ew_b) || (prev == ew_b && next == ew_a);
+        if !face_on_triple {
+            continue;
+        }
+        if pieces[i - 1].gate
+            || pieces[i].gate
+            || pieces[i + 1].gate
+            || ground(cur.0, cur.1) != WallGround::Open
+        {
+            continue;
+        }
+        if !STEPS.iter().all(|&(dx, dz)| open((cur.0 + dx, cur.1 + dz))) {
+            continue;
+        }
+        let lo = i.saturating_sub(min_between);
+        let hi = (i + min_between).min(count - 1);
+        if (lo..i).any(|g| pieces[g].gate) || ((i + 1)..=hi).any(|g| pieces[g].gate) {
+            continue;
+        }
+        pieces[i].gate = true;
+    }
+
     Some(pieces)
 }
 
@@ -1077,5 +1198,349 @@ mod tests {
         assert!(runs_along_x((0, 0), walled(&[(1, 0), (-1, 0)])));
         assert!(!runs_along_x((0, 0), walled(&[(0, 1), (0, -1)])));
         assert!(runs_along_x((0, 0), walled(&[])));
+    }
+
+    /// Wall a full circular default `Claim` (radius 22) in four stretches, each
+    /// later stretch seeing the earlier pieces as solid ground.
+    fn plan_full_default_claim(
+        map: &GameMap,
+        territory: &Territory,
+        me: PlayerId,
+        smooth: bool,
+    ) -> (Vec<Vec<WallPiece>>, Vec<WallPiece>) {
+        // Four evenly spaced border anchors (not on the 1-tile cardinal spikes)
+        // so four stretches wall the entire radius-22 disc within MAX_WALL_TILES.
+        let anchors = [
+            snap_to_border(map, territory, me, 21.0, 4.0).unwrap(),
+            snap_to_border(map, territory, me, -4.0, 21.0).unwrap(),
+            snap_to_border(map, territory, me, -21.0, -4.0).unwrap(),
+            snap_to_border(map, territory, me, 4.0, -21.0).unwrap(),
+        ];
+        let mut occupants: Vec<Occupant> = Vec::new();
+        let mut stretches = Vec::new();
+        let mut all = Vec::new();
+        for s in 0..4 {
+            let from = anchors[s];
+            let to = anchors[(s + 1) % 4];
+            let ground = TileGround::new(&occupants);
+            let plan = if smooth {
+                wall_plan_smoothed(map, territory, me, from, to, &ground, |_, _| false)
+            } else {
+                wall_plan(map, territory, me, from, to, &ground, |_, _| false)
+            }
+            .unwrap_or_else(|| panic!("stretch {s} failed"));
+            for &piece in &plan {
+                occupants.push(Occupant {
+                    x: piece.tile.0 as f32,
+                    z: piece.tile.1 as f32,
+                    size: 1,
+                    kind: OccupantKind::Building(if piece.gate {
+                        BuildingType::Gate
+                    } else {
+                        BuildingType::Wall
+                    }),
+                    owner: Some(me),
+                    claimed: false,
+                });
+                all.push(piece);
+            }
+            stretches.push(plan);
+        }
+        (stretches, all)
+    }
+
+    fn four_way_outside_flood_reaches_player_land(
+        map: &GameMap,
+        territory: &Territory,
+        me: PlayerId,
+        pieces: &[WallPiece],
+    ) -> Option<(i32, i32)> {
+        let walled: HashSet<(i32, i32)> = pieces.iter().map(|p| p.tile).collect();
+        let half = map.half();
+        let start = (half - 1, 0);
+        assert_ne!(territory.owner(start.0, start.1), Some(me));
+        assert!(!walled.contains(&start));
+        let mut seen = HashSet::from([start]);
+        let mut queue = VecDeque::from([start]);
+        while let Some((x, z)) = queue.pop_front() {
+            if territory.owner(x, z) == Some(me) {
+                return Some((x, z));
+            }
+            for (dx, dz) in STEPS {
+                let next = (x + dx, z + dz);
+                if next.0.abs() > half || next.1.abs() > half {
+                    continue;
+                }
+                if !walled.contains(&next) && seen.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn smoothed_default_claim_ring_stays_closed_and_adds_face_on_gates() {
+        let map = GameMap::generate(MapKind::Open, 1, 50);
+        let me = PlayerId(1);
+        // Real Town Centers have an even (4x4) footprint, so their Claim centre
+        // lies on half-integer coordinates (no 1-tile cardinal spikes).
+        let claims = [Claim::new(1, me, 0.5, 0.5)];
+        assert_eq!(claims[0].radius, crate::BORDER_RADIUS);
+        let territory = Territory::compute(map.half(), &claims);
+
+        let (_plain_stretches, plain_all) = plan_full_default_claim(&map, &territory, me, false);
+        let (smooth_stretches, smooth_all) = plan_full_default_claim(&map, &territory, me, true);
+
+        let plain_gates = plain_all.iter().filter(|p| p.gate).count();
+        let smooth_gates = smooth_all.iter().filter(|p| p.gate).count();
+        eprintln!(
+            "default Claim (r=22) 4-stretch ring: plain={} pieces ({} gates), smoothed={} pieces ({} gates)",
+            plain_all.len(),
+            plain_gates,
+            smooth_all.len(),
+            smooth_gates,
+        );
+        assert!(smooth_all.len() < plain_all.len());
+        assert!(smooth_gates >= plain_gates);
+
+        // 1. Consecutive pieces touch at an edge or a corner; corner-touching
+        // pairs have neither shared edge tile walled and at least one not the
+        // player's land.
+        let smooth_set: HashSet<(i32, i32)> = smooth_all.iter().map(|p| p.tile).collect();
+        for stretch in &smooth_stretches {
+            for pair in stretch.windows(2) {
+                let (a, b) = (pair[0].tile, pair[1].tile);
+                let dx = (a.0 - b.0).abs();
+                let dz = (a.1 - b.1).abs();
+                assert!(dx <= 1 && dz <= 1 && (dx + dz) >= 1, "{a:?} -> {b:?}");
+                if dx == 1 && dz == 1 {
+                    let s1 = (a.0, b.1);
+                    let s2 = (b.0, a.1);
+                    assert!(
+                        !smooth_set.contains(&s1) && !smooth_set.contains(&s2),
+                        "corner pair {a:?}->{b:?} has walled shared tile"
+                    );
+                    let s1_ours = territory.owner(s1.0, s1.1) == Some(me)
+                        && map.terrain(s1.0, s1.1) == Terrain::Land;
+                    let s2_ours = territory.owner(s2.0, s2.1) == Some(me)
+                        && map.terrain(s2.0, s2.1) == Terrain::Land;
+                    assert!(
+                        !s1_ours || !s2_ours,
+                        "corner pair {a:?}->{b:?} has both shared tiles inside player's land"
+                    );
+                }
+            }
+        }
+        // Check seams between stretches too.
+        for s in 0..4 {
+            let a = smooth_stretches[s].last().unwrap().tile;
+            let b = smooth_stretches[(s + 1) % 4].first().unwrap().tile;
+            let dx = (a.0 - b.0).abs();
+            let dz = (a.1 - b.1).abs();
+            assert!(
+                dx <= 1 && dz <= 1 && (dx + dz) >= 1,
+                "seam {s}: {a:?} -> {b:?}"
+            );
+        }
+
+        // 2. Four-way tile flood from outside reaches no tile of player's land
+        // (both plain control and smoothed).
+        assert_eq!(
+            four_way_outside_flood_reaches_player_land(&map, &territory, me, &plain_all),
+            None,
+            "plain control leaked"
+        );
+        assert_eq!(
+            four_way_outside_flood_reaches_player_land(&map, &territory, me, &smooth_all),
+            None,
+            "smoothed plan leaked"
+        );
+
+        // 3. Every smoothed piece is a wall_plan piece on the same tile, and
+        // every wall_plan gate is still a gate.
+        let plain_by_tile: HashMap<(i32, i32), bool> =
+            plain_all.iter().map(|p| (p.tile, p.gate)).collect();
+        let smooth_by_tile: HashMap<(i32, i32), bool> =
+            smooth_all.iter().map(|p| (p.tile, p.gate)).collect();
+        for piece in &smooth_all {
+            assert!(
+                plain_by_tile.contains_key(&piece.tile),
+                "smoothed tile {:?} not in wall_plan",
+                piece.tile
+            );
+        }
+        for piece in &plain_all {
+            if !piece.gate {
+                continue;
+            }
+            assert_eq!(
+                smooth_by_tile.get(&piece.tile),
+                Some(&true),
+                "plain gate {:?} missing in smoothed plan",
+                piece.tile
+            );
+        }
+
+        // 4. Movement-grid seal & individual gate crossability (using the same
+        // sub-tile cell model as `seal` and `way_across`).
+        let cell_reaches_outside =
+            |blocked: &HashSet<(i32, i32)>, start_tile: (i32, i32)| -> bool {
+                let half = map.half();
+                let free = |cell: Cell| {
+                    let (x, z) = grid_position(cell.0, cell.1);
+                    x.abs() <= half as f32
+                        && z.abs() <= half as f32
+                        && map.is_land(x, z)
+                        && tiles_of(cell).all(|t| !blocked.contains(&t))
+                };
+                let mut seen: HashSet<Cell> = HashSet::new();
+                let mut queue: VecDeque<Cell> = VecDeque::new();
+                for cell in cells_of(start_tile) {
+                    if free(cell) && seen.insert(cell) {
+                        queue.push_back(cell);
+                    }
+                }
+                while let Some(cell) = queue.pop_front() {
+                    if tiles_of(cell).all(|t| territory.owner(t.0, t.1) != Some(me)) {
+                        return true;
+                    }
+                    for (dx, dz) in STEPS {
+                        let next = (cell.0 + dx, cell.1 + dz);
+                        if !seen.contains(&next) && free(next) {
+                            seen.insert(next);
+                            queue.push_back(next);
+                        }
+                    }
+                }
+                false
+            };
+        // With all pieces closed (rival), no movement-grid path crosses the ring.
+        assert!(
+            !cell_reaches_outside(&smooth_set, (0, 0)),
+            "movement-grid rival leaked through closed smoothed ring"
+        );
+        // Opening each gate individually lets an owner cross the ring through it.
+        for piece in &smooth_all {
+            if !piece.gate {
+                continue;
+            }
+            let mut without_gate = smooth_set.clone();
+            without_gate.remove(&piece.tile);
+            assert!(
+                cell_reaches_outside(&without_gate, (0, 0)),
+                "gate {:?} in smoothed ring is not crossable on the movement grid",
+                piece.tile
+            );
+        }
+
+        // 4. Every added gate meets B1 to B4.
+        let min_between = (GATE_EVERY / 2) as usize;
+        let mut added_gates = 0usize;
+        let mut prior_occupants: Vec<Occupant> = Vec::new();
+        for stretch in &smooth_stretches {
+            let ground = TileGround::new(&prior_occupants);
+            for (i, piece) in stretch.iter().enumerate() {
+                if piece.gate && plain_by_tile.get(&piece.tile) != Some(&true) {
+                    added_gates += 1;
+                    // B1: face-on diagonal triple
+                    assert!(i > 0 && i + 1 < stretch.len());
+                    let (prev, cur, next) = (stretch[i - 1].tile, piece.tile, stretch[i + 1].tile);
+                    let ew_a = (cur.0 - 1, cur.1 + 1);
+                    let ew_b = (cur.0 + 1, cur.1 - 1);
+                    assert!(
+                        (prev == ew_a && next == ew_b) || (prev == ew_b && next == ew_a),
+                        "added gate {cur:?} not on face-on triple ({prev:?}, {next:?})"
+                    );
+                    // B2: neither neighbour is a gate
+                    assert!(!stretch[i - 1].gate && !stretch[i + 1].gate);
+                    // B3: all four edge neighbours are open land
+                    for (dx, dz) in STEPS {
+                        let (nx, nz) = (cur.0 + dx, cur.1 + dz);
+                        assert_eq!(map.terrain(nx, nz), Terrain::Land);
+                        assert_eq!(ground.at(nx, nz), WallGround::Open);
+                    }
+                    // B4: at least GATE_EVERY / 2 kept pieces to both ends and
+                    // to the nearest gate on each side
+                    assert!(i >= min_between && stretch.len() - 1 - i >= min_between);
+                    for (j, other) in stretch.iter().enumerate() {
+                        if j != i && other.gate {
+                            assert!(
+                                i.abs_diff(j) - 1 >= min_between,
+                                "added gate at {i} too close to gate at {j}"
+                            );
+                        }
+                    }
+                }
+            }
+            for &piece in stretch {
+                prior_occupants.push(Occupant {
+                    x: piece.tile.0 as f32,
+                    z: piece.tile.1 as f32,
+                    size: 1,
+                    kind: OccupantKind::Building(if piece.gate {
+                        BuildingType::Gate
+                    } else {
+                        BuildingType::Wall
+                    }),
+                    owner: Some(me),
+                    claimed: false,
+                });
+            }
+        }
+        eprintln!("added face-on diagonal gates on clean r=22 4-stretch ring: {added_gates}");
+    }
+
+    #[test]
+    fn smoothed_plan_adds_face_on_diagonal_gates_and_never_end_on_gates() {
+        // Larger disc (radius 30) gives a long enough face-on diagonal arc
+        // between straight runs for B1..B4 to trigger cleanly, and an equally
+        // long end-on arc that must receive no diagonal gates.
+        let map = GameMap::generate(MapKind::Open, 1, 60);
+        let me = PlayerId(1);
+        let claims = [Claim {
+            radius: 30.0,
+            ..Claim::new(1, me, 0.0, 0.0)
+        }];
+        let territory = Territory::compute(map.half(), &claims);
+        let open = TileGround::default();
+
+        // Q1 (+x, +z) arc: face-on (+x, -z) diagonal steps.
+        let from_ew = snap_to_border(&map, &territory, me, 30.0, 0.0).unwrap();
+        let to_ew = snap_to_border(&map, &territory, me, 0.0, 30.0).unwrap();
+        let plain_ew =
+            wall_plan(&map, &territory, me, from_ew, to_ew, &open, |_, _| false).unwrap();
+        let smooth_ew =
+            wall_plan_smoothed(&map, &territory, me, from_ew, to_ew, &open, |_, _| false).unwrap();
+        let plain_ew_gates: HashSet<(i32, i32)> =
+            plain_ew.iter().filter(|p| p.gate).map(|p| p.tile).collect();
+        let added_ew: Vec<(i32, i32)> = smooth_ew
+            .iter()
+            .filter(|p| p.gate && !plain_ew_gates.contains(&p.tile))
+            .map(|p| p.tile)
+            .collect();
+        assert!(
+            !added_ew.is_empty(),
+            "expected at least one added face-on diagonal gate on Q1 arc"
+        );
+
+        // Q4 (+x, -z) arc: end-on (+x, +z) diagonal steps — must add NO gates.
+        let from_ns = snap_to_border(&map, &territory, me, 30.0, 0.0).unwrap();
+        let to_ns = snap_to_border(&map, &territory, me, 0.0, -30.0).unwrap();
+        let plain_ns =
+            wall_plan(&map, &territory, me, from_ns, to_ns, &open, |_, _| false).unwrap();
+        let smooth_ns =
+            wall_plan_smoothed(&map, &territory, me, from_ns, to_ns, &open, |_, _| false).unwrap();
+        let plain_ns_gates: HashSet<(i32, i32)> =
+            plain_ns.iter().filter(|p| p.gate).map(|p| p.tile).collect();
+        let added_ns: Vec<(i32, i32)> = smooth_ns
+            .iter()
+            .filter(|p| p.gate && !plain_ns_gates.contains(&p.tile))
+            .map(|p| p.tile)
+            .collect();
+        assert!(
+            added_ns.is_empty(),
+            "end-on arc must not add diagonal gates, got {added_ns:?}"
+        );
     }
 }

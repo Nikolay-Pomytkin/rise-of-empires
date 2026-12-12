@@ -170,9 +170,13 @@ struct VisualLink {
     /// Gate still sprite drawn (`gate_small_*` or `gate_*`): drawn again when
     /// wings finish, its direction flips, or its fitting changes.
     gate_sprite: Option<&'static str>,
+    /// Wall post still (`wall_post` or `wall_pier`): drawn again when the
+    /// diagonal variant changes.
+    wall_post: Option<&'static str>,
 }
 
 /// Whether a gate should be drawn again because its art name changed.
+#[cfg(test)]
 pub(crate) fn gate_redraw_needed(
     drawn: Option<&'static str>,
     entity: &EntitySnapshot,
@@ -183,6 +187,19 @@ pub(crate) fn gate_redraw_needed(
         return false;
     };
     drawn != crate::render::walls::gate_sprite_name(entity, snapshot, layout)
+}
+
+pub(crate) fn wall_post_redraw_needed(
+    drawn: Option<&'static str>,
+    entity: &EntitySnapshot,
+    snapshot: &shared::WorldSnapshot,
+    layout: &crate::render::walls::GatehouseLayout,
+    screen_diag: bool,
+    variant: crate::render::walls::DiagonalWallVariant,
+) -> bool {
+    let name =
+        crate::render::walls::wall_post_still_name(entity, snapshot, layout, screen_diag, variant);
+    drawn != Some(name)
 }
 
 /// Whether `entity` is a merchant camped at a rare site, drawn as its camp.
@@ -523,6 +540,11 @@ pub(crate) struct PresentationHud<'w> {
     settings: Res<'w, crate::settings::Settings>,
     input: Res<'w, crate::input::InputState>,
     gate_layout: Res<'w, crate::render::walls::GatehouseLayout>,
+    screen_diag: Res<'w, crate::render::walls::ScreenDiagonalWallSpans>,
+    diagonal_style: Res<'w, crate::render::walls::DiagonalWallStyle>,
+    curved_walls: Res<'w, crate::render::curved_walls::CurvedWalls>,
+    curved_towers: Res<'w, crate::render::curved_walls::CurvedWallTowers>,
+    curved_network: Res<'w, crate::render::curved_walls::CurvedWallNetwork>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -579,7 +601,18 @@ pub fn sync_presentation(
             .as_ref()
             .and_then(|snapshot| grid_of(snapshot, entity.id))
             .unwrap_or(current_grid);
-        let shown = previous_grid.lerp(current_grid, alpha);
+        let mut shown = previous_grid.lerp(current_grid, alpha);
+        if hud.curved_walls.0
+            && entity.construction.is_none()
+            && entity.entity_type == EntityType::Building(BuildingType::Gate)
+        {
+            if let Some(tower_pos) = hud
+                .curved_network
+                .gate_tower_pos(crate::render::walls::tile_of(entity))
+            {
+                shown = tower_pos;
+            }
+        }
         let screen = grid_to_screen(shown.x, shown.y);
         let mut z = object_depth(entity.entity_type, shown);
         if matches!(entity.entity_type, EntityType::Building(BuildingType::Wall)) {
@@ -628,6 +661,35 @@ pub fn sync_presentation(
                         && (then.is_some() || now.is_some())
                 })
         };
+        let gate_name_for = |e: &EntitySnapshot| -> &'static str {
+            if hud.curved_walls.0 {
+                let kind = hud.curved_network.gate_tower_kind(
+                    crate::render::walls::tile_of(e),
+                    e.owner,
+                    session.info.as_ref().map(|i| i.territory()),
+                    *hud.curved_towers,
+                );
+                let tier = e
+                    .gate_upgrades
+                    .iter()
+                    .map(|upgrade| upgrade.tier())
+                    .max()
+                    .unwrap_or(1);
+                let fitted = !e.gate_upgrades.is_empty();
+                match kind {
+                    crate::render::curved_walls::GateTowerKind::Ew => "gate_small_ew",
+                    crate::render::curved_walls::GateTowerKind::Ns => "gate_small_ns",
+                    crate::render::curved_walls::GateTowerKind::X => {
+                        crate::render::gate_art(true, tier, fitted, false)
+                    }
+                    crate::render::curved_walls::GateTowerKind::Z => {
+                        crate::render::gate_art(false, tier, fitted, false)
+                    }
+                }
+            } else {
+                crate::render::walls::gate_sprite_name(e, current, &hud.gate_layout)
+            }
+        };
         let redraw = |link: &VisualLink| {
             link.owner != entity.owner
                 || link.kind != entity.entity_type
@@ -637,7 +699,18 @@ pub fn sync_presentation(
                         art.loaded_cultures().contains(&cultures.of(entity.owner))
                     }))
                 || new_look(link)
-                || gate_redraw_needed(link.gate_sprite, entity, current, &hud.gate_layout)
+                || link
+                    .gate_sprite
+                    .is_some_and(|drawn| drawn != gate_name_for(entity))
+                || (entity.entity_type == EntityType::Building(BuildingType::Wall)
+                    && wall_post_redraw_needed(
+                        link.wall_post,
+                        entity,
+                        current,
+                        &hud.gate_layout,
+                        hud.screen_diag.0 && !hud.curved_walls.0,
+                        hud.diagonal_style.0,
+                    ))
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
@@ -676,17 +749,36 @@ pub fn sync_presentation(
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
                     shared::coast_side(info.map(), tiles, current_grid.x, current_grid.y)
                 }
-                (EntityType::Building(BuildingType::Gate), ..) => Some(
-                    if crate::render::walls::gate_runs_along_x(entity, current, &hud.gate_layout) {
+                (EntityType::Building(BuildingType::Gate), ..) => Some(if hud.curved_walls.0 {
+                    if hud.curved_network.gate_runs_along_x(
+                        crate::render::walls::tile_of(entity),
+                        entity.owner,
+                        session.info.as_ref().map(|i| i.territory()),
+                    ) {
                         shared::Side::PlusX
                     } else {
                         shared::Side::PlusZ
-                    },
-                ),
+                    }
+                } else if crate::render::walls::gate_runs_along_x(entity, current, &hud.gate_layout)
+                {
+                    shared::Side::PlusX
+                } else {
+                    shared::Side::PlusZ
+                }),
                 _ => None,
             };
             let gate_still = matches!(entity.entity_type, EntityType::Building(BuildingType::Gate))
-                .then(|| crate::render::walls::gate_sprite_name(entity, current, &hud.gate_layout));
+                .then(|| gate_name_for(entity));
+            let wall_still = matches!(entity.entity_type, EntityType::Building(BuildingType::Wall))
+                .then(|| {
+                    crate::render::walls::wall_post_still_name(
+                        entity,
+                        current,
+                        &hud.gate_layout,
+                        hud.screen_diag.0 && !hud.curved_walls.0,
+                        hud.diagonal_style.0,
+                    )
+                });
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
@@ -700,6 +792,7 @@ pub fn sync_presentation(
                 waterside,
                 era,
                 gate_still,
+                wall_still,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -778,10 +871,18 @@ pub fn sync_presentation(
                 }
             }
             if entity.entity_type == EntityType::Building(BuildingType::Wall) {
-                let wing = crate::render::walls::hide_wall_post(
-                    crate::render::walls::tile_of(entity),
-                    &hud.gate_layout,
-                );
+                let wing = if hud.curved_walls.0 {
+                    hud.curved_network
+                        .hide_wall_post(crate::render::walls::tile_of(entity))
+                } else {
+                    crate::render::walls::hide_wall_post(
+                        crate::render::walls::tile_of(entity),
+                        &hud.gate_layout,
+                        current,
+                        hud.screen_diag.0,
+                        hud.diagonal_style.0,
+                    )
+                };
                 visibility.set_if_neq(shown_if(revealed));
                 if wing {
                     if wing_post.is_none() {
@@ -1273,6 +1374,7 @@ fn spawn_visual(
     waterside: Option<shared::Side>,
     era: u8,
     gate_still: Option<&'static str>,
+    wall_still: Option<&'static str>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1311,6 +1413,9 @@ fn spawn_visual(
         }
         (EntityType::Building(BuildingType::Gate), Some(_side)) => {
             art.cultured_sprite(gate_still?, culture, era)
+        }
+        (EntityType::Building(BuildingType::Wall), _) => {
+            art.cultured_sprite(wall_still.unwrap_or("wall_post"), culture, era)
         }
         _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
@@ -1579,6 +1684,7 @@ fn spawn_visual(
             EntityType::Unit(_) | EntityType::Building(_)
         ),
         gate_sprite: gate_still,
+        wall_post: wall_still,
     }
 }
 
