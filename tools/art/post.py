@@ -127,6 +127,7 @@ ASSETS_CFG = {
         name: ("buildings", 4, 0.0, 0.5)
         for name in (
             "wall_post",
+            "wall_pier",
             "wall_span_x",
             "wall_span_z",
             "gate_x",
@@ -141,6 +142,8 @@ ASSETS_CFG = {
             "gate_z_w4",
             "gate_small_x",
             "gate_small_z",
+            "gate_small_ew",
+            "gate_small_ns",
             "gate_small_x_w1",
             "gate_small_z_w1",
             "gate_small_x_w2",
@@ -151,6 +154,8 @@ ASSETS_CFG = {
             "gate_small_z_w4",
             "wall_span_screen_ew",
             "wall_span_screen_ns",
+            "gate_diag_ew",
+            "gate_diag_ns",
         )
     },
     # Wonders: one look for every culture.

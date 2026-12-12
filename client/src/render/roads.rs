@@ -141,7 +141,7 @@ pub struct RoadChunk;
 #[derive(Resource, Default)]
 pub struct DrawnRoads {
     /// The roads, buildings and claims (with the eras) drawn, by digest.
-    digest: Option<(u64, u64, u64)>,
+    digest: Option<(u64, u64, u64, bool)>,
     /// Per chunk and era: the fingerprint of what its mesh was built from,
     /// and the mesh's entity.
     chunks: BTreeMap<((i32, i32), u8), (u64, Entity)>,
@@ -211,14 +211,22 @@ pub fn update_roads(
     mut commands: Commands,
     session: NonSend<SimSession>,
     art: Option<Res<RoadArt>>,
+    screen_diag: Res<super::walls::ScreenDiagonalWallSpans>,
+    curved: Res<super::curved_walls::CurvedWalls>,
     mut drawn: ResMut<DrawnRoads>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let (Some(info), Some(art)) = (session.info.as_ref(), art) else {
         return;
     };
+    let wall_alleys = !screen_diag.0 && !curved.0;
     let roads = info.roads();
-    let digest = (roads.digest(), info.buildings_digest(), claims_digest(info));
+    let digest = (
+        roads.digest(),
+        info.buildings_digest(),
+        claims_digest(info),
+        !wall_alleys,
+    );
     if drawn.digest == Some(digest) {
         return;
     }
@@ -227,7 +235,7 @@ pub fn update_roads(
 
     let (map, nodes) = (info.map(), info.node_tiles());
     let blocked = |x: i32, z: i32| !map.is_land(x as f32, z as f32) || nodes.contains(&(x, z));
-    let shape = RoadShape::new(roads, buildings, blocked);
+    let shape = RoadShape::new_with_wall_alleys(roads, buildings, blocked, wall_alleys);
     let era = |x: i32, z: i32| era_at(info, x, z);
     let wanted = chunk_prints(&shape, &era);
     let gone: Vec<((i32, i32), u8)> = drawn
@@ -460,14 +468,24 @@ impl<'a> RoadShape<'a> {
     /// The roads, and the alleys between the finished `buildings`, but none
     /// across a `blocked` tile (water, a tree, a peak): ground is paved
     /// between two buildings only where it is open ground all the way.
+    #[cfg(test)]
     pub fn new(
         roads: &'a RoadNetwork,
         buildings: &'a Buildings,
         blocked: impl Fn(i32, i32) -> bool,
     ) -> Self {
+        Self::new_with_wall_alleys(roads, buildings, blocked, true)
+    }
+
+    pub fn new_with_wall_alleys(
+        roads: &'a RoadNetwork,
+        buildings: &'a Buildings,
+        blocked: impl Fn(i32, i32) -> bool,
+        wall_alleys: bool,
+    ) -> Self {
         let mut finished: Vec<BuildingWalls> = Vec::new();
         for walls in buildings.values() {
-            if walls.finished && !finished.contains(walls) {
+            if walls.finished && (wall_alleys || !walls.is_wall) && !finished.contains(walls) {
                 finished.push(*walls);
             }
         }
@@ -1145,6 +1163,7 @@ mod tests {
             z,
             half: size as f32 / 2.0,
             finished: true,
+            is_wall: false,
         };
         shared::footprint_tiles(size, x, z)
             .map(|tile| (tile, walls))
@@ -1399,6 +1418,7 @@ mod tests {
             z: 1.0,
             half: 0.5,
             finished: true,
+            is_wall: false,
         };
         let beside: Buildings = [((2, 1), walls)].into();
         assert_ne!(prints(&a, &beside)[&(0, 0)], pa[&(0, 0)]);

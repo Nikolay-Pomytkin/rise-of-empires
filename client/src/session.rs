@@ -32,6 +32,7 @@ pub struct BuildingWalls {
     pub z: f32,
     pub half: f32,
     pub finished: bool,
+    pub is_wall: bool,
 }
 
 /// What the client knows about a match besides its snapshots: the map and
@@ -559,6 +560,7 @@ impl MatchInfo {
                     z: site.z,
                     half: site.footprint as f32 / 2.0,
                     finished: site.finished,
+                    is_wall: site.barrier != shared::Barrier::None,
                 };
                 footprint_tiles(site.footprint, site.x, site.z).map(move |tile| (tile, walls))
             })
@@ -700,6 +702,35 @@ impl SimSession {
         let (_runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         let info = MatchInfo::new(seed, setup, (Vec::new(), Vec::new()));
         place_dev_capture_on_land(info.map(), &mut snapshot);
+        *self = Self {
+            runtime: None,
+            info: Some(info),
+            tick_rate,
+            started: true,
+            seed,
+            ..Self::default()
+        };
+        self.show(snapshot, true);
+    }
+
+    /// Real single-player first snapshot for `empire_wall_*` dev captures,
+    /// with player 1's entire border walled by `wall_plan` or `wall_plan_smoothed`.
+    #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+    pub fn start_empire_wall_capture(
+        &mut self,
+        tick_rate: u32,
+        seed: u64,
+        setup: &SkirmishSetup,
+        smoothed: bool,
+    ) {
+        let tick_rate = tick_rate.max(1);
+        let (mut runtime, layout) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
+        runtime.capture_snapshot();
+        let mut snapshot = runtime.get_snapshot().cloned().expect("skirmish snapshot");
+        let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
+        let mut info = MatchInfo::new(seed, setup, placed);
+        info.observe(&snapshot);
+        crate::dev_capture::wall_real_empire_snapshot(&mut snapshot, &info, layout.start, smoothed);
         *self = Self {
             runtime: None,
             info: Some(info),
@@ -1178,8 +1209,17 @@ pub fn begin_match(
         let seed = crate::dev_capture::DEV_CAPTURE_SEED;
         let colors = crate::render::match_colors(setup.color);
         crate::render::set_player_colors(colors);
-        let snapshot = crate::dev_capture::snapshot_for_scene(&capture.scene);
-        session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, snapshot);
+        if crate::dev_capture::is_real_empire_scene(&capture.scene) {
+            session.start_empire_wall_capture(
+                DEFAULT_TICK_RATE,
+                seed,
+                &skirmish,
+                crate::dev_capture::empire_scene_smoothed(&capture.scene),
+            );
+        } else {
+            let snapshot = crate::dev_capture::snapshot_for_scene(&capture.scene);
+            session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, snapshot);
+        }
         if capture.show_hud {
             selection.select(vec![crate::dev_capture::PANEL_GATE]);
         }

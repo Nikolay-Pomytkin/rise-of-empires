@@ -5,6 +5,7 @@ mod castle;
 mod combat;
 mod command_ordering;
 mod determinism;
+mod diagonal_walls;
 mod economy;
 mod empires;
 mod formation;

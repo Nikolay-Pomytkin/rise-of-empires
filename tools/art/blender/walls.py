@@ -48,6 +48,8 @@ from models import _arch, _wall_banner
 POST_HALF = 0.275  # a post is 0.55 tiles across, and a gate as long along its run
 # A 3-tile gatehouse spans this far along its run from its anchor at the centre tile.
 GATEHOUSE_RUN_HALF = 1.5 - POST_HALF
+DIAG_HALF = math.sqrt(2.0) / 2.0  # half a diagonal step (centre to centre is √2)
+DIAG_OVERLAP = 0.03  # a hair of overlap so consecutive diagonal sections meet with no seam
 TUCK = 0.025  # how far a span reaches into the piece at its -x (-z) end
 SPAN_HALF = 0.2  # a span is 0.4 tiles thick
 WALK = 0.96  # the span's wall-walk; its merlons stand to 1.13
@@ -73,7 +75,10 @@ GATE_X_BOUNDS = ((-1.42, -0.52, 0.0), (1.42, 0.36, 1.7))
 GATE_Z_BOUNDS = ((-0.52, -1.42, 0.0), (0.36, 1.42, 1.7))
 GATE_SMALL_X_BOUNDS = ((-0.37, -0.52, 0.0), (0.37, 0.36, 1.7))
 GATE_SMALL_Z_BOUNDS = ((-0.52, -0.37, 0.0), (0.36, 0.37, 1.7))
-SPAN_DIAG_BOUNDS = ((-0.42, -0.32, 0.0), (0.42, 0.32, 1.16))
+GATE_SMALL_DIAG_BOUNDS = ((-0.62, -0.62, 0.0), (0.62, 0.62, 1.75))
+SPAN_DIAG_BOUNDS = ((-0.85, -0.85, 0.0), (0.85, 0.85, 1.18))
+PIER_BOUNDS = ((-0.4, -0.4, 0.0), (0.4, 0.4, 1.55))
+GATE_DIAG_BOUNDS = ((-1.55, -1.55, 0.0), (1.55, 1.55, 1.75))
 
 
 def _mats():
@@ -101,56 +106,6 @@ class _Face(Wall):
 
     def pt(self, u, z, out=0.0):
         return super().pt(u + self.shift, z, out)
-
-
-class _RunDiag:
-    """Like `_Run("x")`, but `u` follows a screen diagonal on the ground.
-
-    `ew` is grid (+x, −z); `ns` is grid (+x, +z). Boxes are turned so the
-    span's broad face still faces the game camera, like a cardinal span."""
-
-    INV = 0.7071067811865476
-
-    def __init__(self, kind="ew", at=(0.0, 0.0)):
-        self.kind = kind
-        self.x0, self.y0 = at
-        self.swap = False
-        self.rot = math.radians(-45 if kind == "ew" else 45)
-
-    def p(self, u, v, z=0.0):
-        if self.kind == "ew":
-            x = self.x0 + (u + v) * self.INV
-            y = self.y0 + (-u + v) * self.INV
-        else:
-            x = self.x0 + (-u + v) * self.INV
-            y = self.y0 + (u + v) * self.INV
-        return (x, y, z)
-
-    def size(self, su, sv, sz):
-        return (su, sv, sz)
-
-    def dirs(self, du, dv):
-        return (du, dv)
-
-    def box(self, u, v, z, mat, bevel=True):
-        return box(
-            (u[1] - u[0], v[1] - v[0], z[1] - z[0]),
-            self.p((u[0] + u[1]) / 2, (v[0] + v[1]) / 2, (z[0] + z[1]) / 2),
-            mat,
-            rot=(0.0, 0.0, self.rot),
-            bevel=bevel,
-        )
-
-    def mbox(self, mb, u, v, z, mat):
-        mb.box(
-            self.p((u[0] + u[1]) / 2, (v[0] + v[1]) / 2, (z[0] + z[1]) / 2),
-            (u[1] - u[0], v[1] - v[0], z[1] - z[0]),
-            mat,
-        )
-
-    def face(self, side, plane):
-        base = _Run("x")
-        return base.face(side, plane)
 
 
 class _Run:
@@ -237,7 +192,7 @@ def _pennant(m, x, y, z):
     mb.finish()
 
 
-def post(at=(0.0, 0.0), seed=0, pennant=True):
+def post(at=(0.0, 0.0), seed=0, pennant=True, slim=False):
     """A squat square pillar of coursed grey stone with dressed quoins, a
     corbelled cap with merlons at its corners and sides, and a small team
     pennant. It stands at the centre of every wall tile: alone, as a joint
@@ -246,7 +201,7 @@ def post(at=(0.0, 0.0), seed=0, pennant=True):
     run = _Run("x", at)
     rng = random.Random(seed + 7)
     stone, dressed = m["wall_stone"], m["wall_dressed"]
-    h = POST_HALF
+    h = 0.215 if slim else POST_HALF
     run.box((-h, h), (-h, h), (0.0, POST_BODY), tint(stone, 0.7), bevel=False)
     run.box((-h - 0.018, h + 0.018), (-h - 0.018, h + 0.018), (0.0, 0.08), m["wall_footing"], bevel=False)
     for k, (side, plane) in enumerate((("-u", -h), ("-v", -h), ("+u", h), ("+v", h))):
@@ -266,14 +221,15 @@ def post(at=(0.0, 0.0), seed=0, pennant=True):
         run.box((s * (c - t / 2) - t / 2, s * (c - t / 2) + t / 2), (-c + t, c - t), (deck, deck + 0.05), stone)
     run.box((-c + t, c - t), (-c + t, c - t), (deck - 0.01, deck + 0.005), m["wall_flags"], bevel=False)
     _merlon_square(m, run, c, deck + 0.05, h=0.13, size=0.14, depth=t)
-    if pennant:
+    if pennant and not slim:
         x, y, _ = run.p(0.0, 0.0)
         _pennant(m, x, y, deck)
-    for side, v in (("-v", -h - 0.02), ("-u", -h - 0.02)):
-        if side == "-v":
-            _moss(m, run, -h, h, v, rng, count=2)
-        else:
-            _moss(m, _Run("z", at), -h, h, v, rng, count=2)
+    if not slim:
+        for side, v in (("-v", -h - 0.02), ("-u", -h - 0.02)):
+            if side == "-v":
+                _moss(m, run, -h, h, v, rng, count=2)
+            else:
+                _moss(m, _Run("z", at), -h, h, v, rng, count=2)
 
 
 # Spans -------------------------------------------------------------------------
@@ -299,7 +255,7 @@ def _shadow_cut(run):
     return obj
 
 
-def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
+def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, diag=False):
     """A length of curtain wall from the centre of one wall tile to the next
     along `axis`, anchored at the midpoint: coursed grey stone on a darker
     footing, an arrow slit through it, and a flagged wall-walk between two
@@ -309,35 +265,42 @@ def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
     out of the ground the next piece hides (`_shadow_cut`); a scene with
     that piece in it, like a portrait, doesn't need it."""
     m = _mats()
-    run = run or _Run(axis, at)
-    if cut:
+    run = _Run(axis, at)
+    if cut and not diag:
         _shadow_cut(run)
     rng = random.Random(seed + 3)
     stone, dressed = m["wall_stone"], m["wall_dressed"]
-    a, b, t = SPAN_FROM, SPAN_TO, SPAN_HALF
+    if diag:
+        a, b = -DIAG_HALF - DIAG_OVERLAP, DIAG_HALF + DIAG_OVERLAP
+    else:
+        a, b = SPAN_FROM, SPAN_TO
+    t = SPAN_HALF
     run.box((a, b), (-t, t), (0.0, WALK), tint(stone, 0.7), bevel=False)
     run.box((a, b), (-t - 0.02, t + 0.02), (0.0, 0.08), m["wall_footing"], bevel=False)
-    slit = (-0.03, 0.03, 0.44, 0.7)
+    slit_us = (-0.23, 0.23) if diag else (0.0,)
+    holes = tuple((u - 0.03, u + 0.03, 0.44, 0.7) for u in slit_us)
     for k, (side, plane) in enumerate((("-v", -t), ("+v", t))):
         face = run.face(side, plane)
-        masonry(face, a, b, 0.08, WALK - 0.05, stone, block=(0.15, 0.08), proud=0.01, seed=seed * 11 + k, shade=0.12, holes=(slit,))
+        masonry(face, a, b, 0.08, WALK - 0.05, stone, block=(0.15, 0.08), proud=0.01, seed=seed * 11 + k, shade=0.12, holes=holes)
         # A course of dressed stone under the parapet.
         face.box((a + b) / 2, WALK - 0.025, b - a, 0.05, 0.016, dressed, bevel=False)
-        # The arrow slit, with dressed jambs and head.
-        face.box(0.0, 0.57, 0.026, 0.24, 0.02, m["window"], out=-0.006, bevel=False)
-        for s in (-1, 1):
-            face.box(s * 0.032, 0.57, 0.026, 0.28, 0.018, dressed, bevel=False)
-        face.box(0.0, 0.72, 0.09, 0.03, 0.018, dressed, bevel=False)
-        face.box(0.0, 0.42, 0.09, 0.03, 0.02, dressed, bevel=False)
+        for u in slit_us:
+            # The arrow slit, with dressed jambs and head.
+            face.box(u, 0.57, 0.026, 0.24, 0.02, m["window"], out=-0.006, bevel=False)
+            for s in (-1, 1):
+                face.box(u + s * 0.032, 0.57, 0.026, 0.28, 0.018, dressed, bevel=False)
+            face.box(u, 0.72, 0.09, 0.03, 0.018, dressed, bevel=False)
+            face.box(u, 0.42, 0.09, 0.03, 0.02, dressed, bevel=False)
         _moss(m, run, a + 0.05, b - 0.05, -t - 0.022 if side == "-v" else t + 0.022, rng, count=2)
     # The wall-walk and its parapets, merlons standing clear of the posts.
     p = 0.065
     run.box((a, b), (-t + p, t - p), (WALK - 0.012, WALK + 0.004), m["wall_flags"], bevel=False)
     mb = MeshBuilder("merlons")
+    merlon_us = (-0.53, -0.175, 0.175, 0.53) if diag else (-0.105, 0.105)
     for s in (-1, 1):
         v0, v1 = sorted((s * t, s * (t - p)))
         run.mbox(mb, (a, b), (v0, v1), (WALK, WALK + 0.06), stone)
-        for k, u in enumerate((-0.105, 0.105)):
+        for k, u in enumerate(merlon_us):
             run.mbox(mb, (u - 0.05, u + 0.05), (v0 - 0.002, v1 + 0.002), (WALK + 0.06, WALK + 0.17), tint(stone, 1.03 if (k + s) % 2 else 0.97))
     mb.finish()
 
@@ -479,7 +442,7 @@ def _gate_tier_ornaments(m, run, tier, ti, to, tf, f, d, dressed, stone):
             cylinder(0.052, 0.46, run.p(s * 0.55, -f - 0.12, 1.0), iron, verts=12)
 
 
-def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
+def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True, run_half=GATEHOUSE_RUN_HALF):
     """A gatehouse in a run of wall along `axis`: a block of coursed stone
     with an arched passage straight through it, crossing the run, its
     heavy plank doors standing open against the passage walls and an iron
@@ -580,7 +543,7 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
         _cap(m, run, tuple(sorted((s * ti, s * to))), (-tf, -d), TOWER_BODY, h=0.12, size=0.065)
     if wings:
         # Curtain wings to the ends of the 3-tile span (where spans meet at POST_HALF).
-        rh = GATEHOUSE_RUN_HALF
+        rh = run_half
         for s in (-1, 1):
             a, b = sorted((s * POST_HALF, s * rh))
             run.box((a, b), (-d, d), (0.0, GATE_BODY * 0.95), core, bevel=False)
@@ -700,12 +663,32 @@ def gate_small_z_w4():
 
 def wall_span_screen_ew():
     """Curtain along grid (+x, −z); broad face toward the camera."""
-    span("x", seed=4, run=_RunDiag("ew"))
+    models.rotated(lambda: span("x", seed=4, cut=False, diag=True), -45)
 
 
 def wall_span_screen_ns():
-    """Curtain along grid (+x, +z)."""
-    span("x", seed=5, run=_RunDiag("ns"))
+    """Curtain along grid (+x, +z); seen end-on from the camera."""
+    models.rotated(lambda: span("x", seed=5, cut=False, diag=True), 45)
+
+
+def wall_pier(at=(0.0, 0.0), seed=0):
+    models.rotated(lambda: post(at=at, seed=seed, pennant=False, slim=True), 45)
+
+
+def gate_diag_ew():
+    models.rotated(lambda: gate("x", seed=11, run_half=math.sqrt(2.0)), -45)
+
+
+def gate_diag_ns():
+    models.rotated(lambda: gate("x", seed=12, run_half=math.sqrt(2.0)), 45)
+
+
+def gate_small_ew():
+    models.rotated(lambda: gate("x", seed=11, wings=False), -45)
+
+
+def gate_small_ns():
+    models.rotated(lambda: gate("x", seed=12, wings=False), 45)
 
 
 def wall_portrait():
@@ -732,6 +715,9 @@ SPRITES = {
     "wall_span_z": (wall_span_z, SPAN_Z_BOUNDS),
     "wall_span_screen_ew": (wall_span_screen_ew, SPAN_DIAG_BOUNDS),
     "wall_span_screen_ns": (wall_span_screen_ns, SPAN_DIAG_BOUNDS),
+    "wall_pier": (wall_pier, PIER_BOUNDS),
+    "gate_diag_ew": (gate_diag_ew, GATE_DIAG_BOUNDS),
+    "gate_diag_ns": (gate_diag_ns, GATE_DIAG_BOUNDS),
     "gate_x": (gate_x, GATE_X_BOUNDS),
     "gate_z": (gate_z, GATE_Z_BOUNDS),
     "gate_x_w1": (gate_x_w1, GATE_X_BOUNDS),
@@ -744,6 +730,8 @@ SPRITES = {
     "gate_z_w4": (gate_z_w4, GATE_Z_BOUNDS),
     "gate_small_x": (gate_small_x, GATE_SMALL_X_BOUNDS),
     "gate_small_z": (gate_small_z, GATE_SMALL_Z_BOUNDS),
+    "gate_small_ew": (gate_small_ew, GATE_SMALL_DIAG_BOUNDS),
+    "gate_small_ns": (gate_small_ns, GATE_SMALL_DIAG_BOUNDS),
     "gate_small_x_w1": (gate_small_x_w1, GATE_SMALL_X_BOUNDS),
     "gate_small_z_w1": (gate_small_z_w1, GATE_SMALL_Z_BOUNDS),
     "gate_small_x_w2": (gate_small_x_w2, GATE_SMALL_X_BOUNDS),

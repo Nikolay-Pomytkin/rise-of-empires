@@ -29,6 +29,8 @@ import industrial as ind
 import models as mdl
 from kit import MeshBuilder, cylinder, masonry, paint, quoins, sphere, tint
 from walls import (
+    DIAG_HALF,
+    DIAG_OVERLAP,
     FACADE,
     GATE_HALF,
     GATEHOUSE_RUN_HALF,
@@ -45,7 +47,6 @@ from walls import (
     TUCK,
     _passage_vault,
     _Run,
-    _RunDiag,
     _shadow_cut,
 )
 
@@ -169,7 +170,7 @@ def _pennant(m, x, y, z0, pole=0.4):
 # Posts -------------------------------------------------------------------------
 
 
-def post(at=(0.0, 0.0), seed=0, pennant=True):
+def post(at=(0.0, 0.0), seed=0, pennant=True, slim=False):
     """A square brick pier POST_HALF either side of its middle, on a
     rusticated stone plinth, with long-and-short stone quoins up its
     corners. Its stone cornice starts above a span's railings, so it may
@@ -177,26 +178,35 @@ def post(at=(0.0, 0.0), seed=0, pennant=True):
     pennant flies from an iron staff at its back corner."""
     m = _mats()
     run = _Run("x", at)
-    h = POST_HALF
+    h = 0.215 if slim else POST_HALF
     _core(m, run, (-h, h), (-h, h), PIER_TOP)
+    inset = 0.045 if slim else 0.055
     for k, (side, plane) in enumerate((("-u", -h), ("-v", -h), ("+u", h), ("+v", h))):
         face = run.face(side, plane)
         _plinth(m, face, -h, h, seed=seed * 13 + k)
-        _brick(m, face, -h + 0.055, h - 0.055, PLINTH, PIER_TOP - 0.035, seed=seed * 13 + 4 + k)
+        _brick(m, face, -h + inset, h - inset, PLINTH, PIER_TOP - 0.035, seed=seed * 13 + 4 + k)
+    qlong, qshort = (0.09, 0.055) if slim else (0.12, 0.07)
     for su in (-1, 1):
         for sv in (-1, 1):
             x, y, _ = run.p(su * h, sv * h)
-            quoins(x, y, PLINTH, PIER_TOP - 0.035, m["dressing"], dx=-su, dy=-sv, long=0.12, short=0.07, course=0.082, proud=0.013, seed=seed * 7 + su + 2 * sv)
+            quoins(x, y, PLINTH, PIER_TOP - 0.035, m["dressing"], dx=-su, dy=-sv, long=qlong, short=qshort, course=0.082, proud=0.013, seed=seed * 7 + su + 2 * sv)
     # The cap: a bed mould, a cornice overhanging, a capstone.
     run.box((-h - 0.012, h + 0.012), (-h - 0.012, h + 0.012), (PIER_TOP - 0.035, PIER_TOP), m["dressing"])
-    c = h + 0.03
+    c = h + (0.025 if slim else 0.03)
     run.box((-c, c), (-c, c), (PIER_TOP, PIER_TOP + 0.05), m["coping"])
     _capstone(m, run, 0.0, 0.0, c - 0.02, PIER_TOP + 0.05, 0.07)
-    x, y, _ = run.p(0.0, 0.0)
-    _lamp(m, x, y, PIER_TOP + 0.12)
-    if pennant:
-        px, py, _ = run.p(-0.15, 0.15)
-        _pennant(m, px, py, PIER_TOP + 0.07)
+    if not slim:
+        x, y, _ = run.p(0.0, 0.0)
+        _lamp(m, x, y, PIER_TOP + 0.12)
+        if pennant:
+            px, py, _ = run.p(-0.15, 0.15)
+            _pennant(m, px, py, PIER_TOP + 0.07)
+
+
+def wall_pier(at=(0.0, 0.0), seed=0):
+    """A slim pier on inner tiles of a diagonal run (variant B): turned 45 deg
+    so it sits square to both EW and NS diagonal walls."""
+    mdl.rotated(lambda: post(at=at, seed=seed, pennant=False, slim=True), 45)
 
 
 # Spans -------------------------------------------------------------------------
@@ -211,27 +221,34 @@ def _loophole(m, face, u, z=0.62):
     face.box(u, z + 0.14, 0.1, 0.035, 0.018, m["coping"])
 
 
-def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
+def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, diag=False):
     """A length of brick curtain wall from the centre of one wall tile to the
     next along `axis`, anchored at the midpoint, between SPAN_FROM and
     SPAN_TO like the plain span (see walls.span): a rusticated stone plinth,
     brick pierced by two loopholes, a saddleback stone coping and a row of
     spear-topped cast-iron railings along its ridge, stopping clear of the
-    posts. `cut` leaves its shadow out of the ground the next piece hides."""
+    posts. `cut` leaves its shadow out of the ground the next piece hides.
+    With `diag=True`, runs from -√2/2 to +√2/2 (plus a hair of overlap) with
+    continuous coping and railings for a diagonal run."""
     m = _mats()
-    run = run or _Run(axis, at)
-    if cut:
+    run = _Run(axis, at)
+    if cut and not diag:
         _shadow_cut(run)
-    a, b, t = SPAN_FROM, SPAN_TO, SPAN_FACE
+    if diag:
+        a, b = -DIAG_HALF - DIAG_OVERLAP, DIAG_HALF + DIAG_OVERLAP
+    else:
+        a, b = SPAN_FROM, SPAN_TO
+    t = SPAN_FACE
     pt = SPAN_HALF - 0.014  # its stones stand a little proud, to SPAN_HALF
     run.box((a, b), (-t, t), (0.0, COPING), tint(m["brick"], 0.7), bevel=False)
     run.box((a, b), (-pt, pt), (0.0, PLINTH - 0.035), tint(m["plinth"], 0.7), bevel=False)
-    holes = [(u - 0.04, u + 0.04, 0.47, 0.78) for u in (-0.12, 0.1)]
+    loophole_us = (-0.23, 0.23) if diag else (-0.12, 0.1)
+    holes = [(u - 0.04, u + 0.04, 0.47, 0.78) for u in loophole_us]
     for k, (side, s) in enumerate((("-v", -1), ("+v", 1))):
         _plinth(m, run.face(side, s * pt), a, b, seed=seed * 11 + k)
         face = run.face(side, s * t)
         _brick(m, face, a, b, PLINTH, COPING, holes=holes, seed=seed * 11 + 2 + k)
-        for u in (-0.12, 0.1):
+        for u in loophole_us:
             _loophole(m, face, u)
     # The coping: a slab overhanging the brick, weathered to a ridge.
     run.box((a, b), (-SPAN_HALF, SPAN_HALF), (COPING, COPING + 0.035), m["coping"], bevel=False)
@@ -242,12 +259,16 @@ def span(axis="x", at=(0.0, 0.0), seed=0, cut=True, run=None):
     # Railings along the ridge: two rails, bars and spear heads.
     mb = MeshBuilder("railings")
     iron = m["cast_iron"]
-    r0, r1 = a + TUCK + 0.012, b - 0.012
+    r0, r1 = (a, b) if diag else (a + TUCK + 0.012, b - 0.012)
     for z in (RIDGE + 0.006, SPIKES - 0.035):
         run.mbox(mb, (r0, r1), (-0.006, 0.006), (z - 0.006, z + 0.006), iron)
-    n = 12
-    for k in range(n + 1):
-        u = r0 + (r1 - r0) * k / n
+    if diag:
+        n = 36
+        bar_us = [-DIAG_HALF + (k + 0.5) * (2.0 * DIAG_HALF) / n for k in range(n)]
+    else:
+        n = 12
+        bar_us = [r0 + (r1 - r0) * k / n for k in range(n + 1)]
+    for u in bar_us:
         run.mbox(mb, (u - 0.0045, u + 0.0045), (-0.0045, 0.0045), (RIDGE - 0.01, SPIKES - 0.022), iron)
         mb.tube([run.p(u, 0.0, SPIKES - 0.026), run.p(u, 0.0, SPIKES)], 0.009, iron, sides=4, radius_end=0.001)
     mb.finish()
@@ -341,7 +362,7 @@ def _iron_gate(m, run, s, v):
         cylinder(0.009, 0.05, (hx, hy, z), iron, verts=6)
 
 
-def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
+def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True, run_half=GATEHOUSE_RUN_HALF):
     """A brick gatehouse in a run of wall along `axis`, on the plain
     gatehouse's plan (see walls.gate): a passage straight through it,
     crossing the run, under a round arch dressed in pale stone, its
@@ -444,7 +465,7 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
     cylinder(0.046, 0.008, (x, y, z), m["gold"], verts=16, rot=rot)
     _banner(m, front, top - 0.06, w=0.15, h=0.3)
     if wings:
-        rh = GATEHOUSE_RUN_HALF
+        rh = run_half
         for s in (-1, 1):
             a, b = sorted((s * POST_HALF, s * rh))
             _core(m, run, (a, b), (-d, d), GATE_TOP, 0.62)
@@ -452,7 +473,7 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
                 (
                     ("-v", -d, a, b),
                     ("+v", d, a, b),
-                    ("-u" if s < 0 else "+u", b, -d, d),
+                    ("-u" if s < 0 else "+u", a if s < 0 else b, -d, d),
                 )
             ):
                 face = run.face(side, plane)
@@ -595,11 +616,27 @@ def gate_small_z_w4():
 
 
 def wall_span_screen_ew():
-    span("x", seed=4, run=_RunDiag("ew"))
+    mdl.rotated(lambda: span("x", seed=4, cut=False, diag=True), -45)
 
 
 def wall_span_screen_ns():
-    span("x", seed=5, run=_RunDiag("ns"))
+    mdl.rotated(lambda: span("x", seed=5, cut=False, diag=True), 45)
+
+
+def gate_diag_ew():
+    mdl.rotated(lambda: gate("x", seed=11, run_half=math.sqrt(2.0)), -45)
+
+
+def gate_diag_ns():
+    mdl.rotated(lambda: gate("x", seed=12, run_half=math.sqrt(2.0)), 45)
+
+
+def gate_small_ew():
+    mdl.rotated(lambda: gate("x", seed=11, wings=False), -45)
+
+
+def gate_small_ns():
+    mdl.rotated(lambda: gate("x", seed=12, wings=False), 45)
 
 
 def wall_portrait():
@@ -621,10 +658,13 @@ def gate_portrait():
 
 LOOKS = {
     "wall_post": wall_post,
+    "wall_pier": wall_pier,
     "wall_span_x": wall_span_x,
     "wall_span_z": wall_span_z,
     "wall_span_screen_ew": wall_span_screen_ew,
     "wall_span_screen_ns": wall_span_screen_ns,
+    "gate_diag_ew": gate_diag_ew,
+    "gate_diag_ns": gate_diag_ns,
     "gate_x": gate_x,
     "gate_z": gate_z,
     "gate_x_w1": gate_x_w1,
@@ -637,6 +677,8 @@ LOOKS = {
     "gate_z_w4": gate_z_w4,
     "gate_small_x": gate_small_x,
     "gate_small_z": gate_small_z,
+    "gate_small_ew": gate_small_ew,
+    "gate_small_ns": gate_small_ns,
     "gate_small_x_w1": gate_small_x_w1,
     "gate_small_z_w1": gate_small_z_w1,
     "gate_small_x_w2": gate_small_x_w2,
