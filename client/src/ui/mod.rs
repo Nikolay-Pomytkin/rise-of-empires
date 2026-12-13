@@ -9,6 +9,7 @@ mod command_card;
 mod console;
 mod cost;
 mod debug_overlay;
+mod download;
 mod empire_select;
 mod empires_panel;
 mod event_log;
