@@ -388,7 +388,11 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
         UnitType::Caravan => Some((KeyCode::KeyT, "T")),
         UnitType::Merchant => Some((KeyCode::KeyN, "N")),
-        UnitType::Warship | UnitType::Scout | UnitType::Catapult | UnitType::Trebuchet => None,
+        UnitType::Warship
+        | UnitType::HeavyWarship
+        | UnitType::Scout
+        | UnitType::Catapult
+        | UnitType::Trebuchet => None,
     }
 }
 
@@ -734,7 +738,18 @@ pub fn ui_command_card(
                                     .map(|(_, now, slots)| (now + here as u32, slots));
                                 let blocker = train_blocker(queue.items.len(), places, room);
                                 let short = cost::shortfall(&cost, &player.resources);
-                                let mut tooltip = format!("Train a {}", def.name);
+                                let mut tooltip = match unit {
+                                    UnitType::Warship => format!(
+                                        "Fast ship for fleet battles.\nPopulation {} · Range {}",
+                                        def.population, def.attack_range
+                                    ),
+                                    UnitType::HeavyWarship => format!(
+                                        "Slow ship for coastal sieges.\nPopulation {} · Range {}\n{}% damage to buildings · {}% to units",
+                                        def.population, def.attack_range,
+                                        def.vs_buildings, def.vs_units
+                                    ),
+                                    _ => format!("Train a {}", def.name),
+                                };
                                 let step: ResourceBundle = def.cost_step.clone().into();
                                 if here > 0 {
                                     tooltip.push_str("\nRight click to cancel one (refunded)");
@@ -3114,6 +3129,13 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_heavy_warship_has_no_train_hotkey() {
+        assert_eq!(train_hotkey(UnitType::HeavyWarship), None);
+        assert_eq!(train_hotkey(UnitType::Warship), None);
+        assert!(train_hotkey(UnitType::FishingBoat).is_some());
+    }
+
     #[test]
     fn a_page_too_full_to_tell_apart_is_split_with_a_more_tile() {
         use super::{page_of, Page};
