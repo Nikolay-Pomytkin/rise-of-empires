@@ -347,53 +347,15 @@ fn hear(panel: &mut AccountPanel, account: &mut Account) {
             );
         }
         Asked::Export => {
-            panel.news = Some(match save_export(&answer.body) {
-                Ok(said) => said,
-                Err(why) => {
-                    panel.problem = Some(why);
-                    return;
-                }
-            });
+            match super::download::save(
+                "rise-of-empires-account.json",
+                "application/json",
+                &answer.body,
+            ) {
+                Ok(said) => panel.news = Some(said),
+                Err(why) => panel.problem = Some(why),
+            }
         }
-    }
-}
-
-/// Give the player the file "Download my data" fetched.
-fn save_export(body: &[u8]) -> Result<String, String> {
-    const NAME: &str = "rise-of-empires-account.json";
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let dir = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .ok_or("There is no folder to save it in.")?;
-        let path = dir.join(NAME);
-        std::fs::write(&path, body).map_err(|err| format!("It could not be saved: {err}."))?;
-        Ok(format!("Saved as {}.", path.display()))
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::JsCast;
-        let fail = |_| "Your browser would not save it.".to_owned();
-        let bytes = js_sys::Uint8Array::from(body);
-        let parts = js_sys::Array::of1(&bytes);
-        let options = web_sys::BlobPropertyBag::new();
-        options.set_type("application/json");
-        let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
-            .map_err(fail)?;
-        let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(fail)?;
-        let document = web_sys::window()
-            .and_then(|window| window.document())
-            .ok_or("Your browser would not save it.")?;
-        let link = document
-            .create_element("a")
-            .map_err(fail)?
-            .dyn_into::<web_sys::HtmlAnchorElement>()
-            .map_err(|_| "Your browser would not save it.".to_owned())?;
-        link.set_href(&url);
-        link.set_download(NAME);
-        link.click();
-        let _ = web_sys::Url::revoke_object_url(&url);
-        Ok(format!("Downloaded as {NAME}."))
     }
 }
 
