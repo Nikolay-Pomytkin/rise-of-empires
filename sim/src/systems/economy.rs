@@ -1000,7 +1000,7 @@ pub(crate) fn remove_unit(
 /// Remove units and buildings that have run out of health. A building's
 /// queue is lost (its units were never made, so their prices come down
 /// again), and anyone working inside it dies with it; a garrison is put
-/// outside it instead, alive. Anyone working inside a building that falls dies with it. A finished town center is never destroyed: it
+/// outside it instead, alive. A finished town center is never destroyed: it
 /// is captured (`capture_system`). The player whose blow brought a building
 /// down (`LastHit`) takes its loot (`shared::loot`), in id order, through
 /// `PlayerState::gather`, so their storage caps it.

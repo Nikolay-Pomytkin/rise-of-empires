@@ -195,6 +195,120 @@ fn losing_the_last_dockyard_stops_a_unit_afloat_where_it_is() {
     }
 }
 
+fn place(runtime: &SimRuntime, id: EntityId) -> (f32, f32) {
+    let [x, _, z] = entity(runtime, id).position;
+    (x, z)
+}
+
+fn sink(runtime: &mut SimRuntime, id: EntityId) {
+    let world = runtime.world_mut();
+    let mut healths = world.query::<(&SimEntity, &mut Health)>();
+    for (sim, mut health) in healths.iter_mut(world) {
+        if sim.id == id {
+            health.current = 0;
+        }
+    }
+}
+
+/// A soldier already on the water when the last dockyard falls. An order
+/// to the nearest shore, an order to a far shore, and no order at all
+/// leave it where it is. A new dockyard does not start it moving; an order
+/// given after that dockyard stands does bring it ashore.
+#[test]
+fn a_soldier_stranded_on_the_water_is_not_ordered_ashore() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, sea) = dockyard(&mut runtime, &layout);
+    let [x, _, z] = entity(&runtime, layout.citizens[0]).position;
+    let soldiers: Vec<EntityId> = (0..3)
+        .map(|_| super::spawn_unit_at(&mut runtime, UnitType::Infantry, ME, (x, z)))
+        .collect();
+    step(&mut runtime, 2);
+    move_to(&mut runtime, 0, soldiers.clone(), sea);
+    step(&mut runtime, 500);
+    for &id in &soldiers {
+        assert!(
+            !runtime
+                .map()
+                .is_land(place(&runtime, id).0, place(&runtime, id).1),
+            "{id:?} should be rowing"
+        );
+    }
+    sink(&mut runtime, yard);
+    step(&mut runtime, 2);
+    assert!(
+        snapshot(&runtime).entities.iter().all(|e| e.id != yard),
+        "the dockyard fell"
+    );
+
+    let (near, far, still) = (soldiers[0], soldiers[1], soldiers[2]);
+    let at_near = place(&runtime, near);
+    let shore = runtime
+        .map()
+        .nearest_land(at_near.0, at_near.1, 24)
+        .expect("a shore");
+    let half = runtime.map().half();
+    let mut far_shore = shore;
+    let mut far_d = 0.0_f32;
+    for z in (-half..=half).step_by(8) {
+        for x in (-half..=half).step_by(8) {
+            let (x, z) = (x as f32, z as f32);
+            if !runtime.map().is_land(x, z) {
+                continue;
+            }
+            let d = distance(at_near.0, at_near.1, x, z);
+            if d > far_d {
+                far_d = d;
+                far_shore = (x, z);
+            }
+        }
+    }
+    assert!(far_d > 20.0, "a far shore is only {far_d} tiles off");
+
+    let before = [
+        place(&runtime, near),
+        place(&runtime, far),
+        place(&runtime, still),
+    ];
+    move_to(&mut runtime, 1, vec![near], shore);
+    move_to(&mut runtime, 2, vec![far], far_shore);
+    step(&mut runtime, 400);
+    let after_orders = [
+        place(&runtime, near),
+        place(&runtime, far),
+        place(&runtime, still),
+    ];
+    for (who, was, now) in ["nearest shore", "far shore", "left alone"]
+        .into_iter()
+        .zip(before)
+        .zip(after_orders)
+        .map(|((who, was), now)| (who, was, now))
+    {
+        let moved = distance(was.0, was.1, now.0, now.1);
+        assert!(
+            moved < 0.3,
+            "{who}: moved {moved:.2} tiles from {was:?} to {now:?}"
+        );
+        assert!(!runtime.map().is_land(now.0, now.1), "{who} reached land");
+    }
+
+    // A new dockyard, and no fresh order: the one left alone stays put.
+    let _ = dockyard(&mut runtime, &layout);
+    let parked = place(&runtime, still);
+    step(&mut runtime, 200);
+    let parked_after = place(&runtime, still);
+    let drifted = distance(parked.0, parked.1, parked_after.0, parked_after.1);
+    assert!(drifted < 0.3, "a new dockyard moved it {drifted:.2} tiles");
+
+    // The same order, now that it can row, brings it ashore.
+    move_to(&mut runtime, 3, vec![still], shore);
+    step(&mut runtime, 800);
+    let landed = place(&runtime, still);
+    assert!(
+        runtime.map().is_land(landed.0, landed.1),
+        "still afloat at {landed:?}, shore was {shore:?}"
+    );
+}
+
 #[test]
 fn fishing_boats_spread_over_the_fish_and_net_food_and_gold() {
     let (mut runtime, layout) = rich_runtime(12345);
