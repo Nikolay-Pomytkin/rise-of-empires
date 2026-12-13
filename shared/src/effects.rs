@@ -93,6 +93,9 @@ pub enum Effect {
     ArmorBonus { unit: UnitType, amount: u32 },
     /// Every tier of the holder's `unit` moves `percent` faster.
     SpeedBonus { unit: UnitType, percent: u32 },
+    /// The holder's land units move `percent` faster while they are on
+    /// water (rowing, once they have a dockyard). Ships are not land units.
+    WaterSpeed { percent: u32 },
 }
 
 impl Effect {
@@ -164,6 +167,9 @@ impl Effect {
             Effect::ArmorBonus { unit, amount } => format!("+{amount} armour for {}", unit.line()),
             Effect::SpeedBonus { unit, percent } => {
                 format!("{} move {percent}% faster", capitalised(unit.line()))
+            }
+            Effect::WaterSpeed { percent } => {
+                format!("Land units move {percent}% faster on water")
             }
             Effect::FreeUnit { .. }
             | Effect::UnitUpgrade { .. }

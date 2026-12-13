@@ -33,7 +33,6 @@ import merchant  # noqa: E402
 import models  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
-import transport  # noqa: E402
 import walls  # noqa: E402
 import wonders  # noqa: E402
 import wonders_enlightenment  # noqa: E402
@@ -248,8 +247,9 @@ CITIZEN_SCALE = 0.85
 SOLDIER_ANIMS = {"idle": 6, "walk": 8, "attack": 8, "row": 8}
 SOLDIER_BOUNDS = ((-1.4, -1.4, 0.0), (1.4, 1.4, 2.0))
 MOUNTED_BOUNDS = ((-1.5, -1.5, 0.0), (1.5, 1.5, 2.3))
-# Siege engines (siege.py) roll and throw; they don't row. One loop of
-# `attack` is one shot.
+# Siege engines (siege.py) roll and throw. They have no row render: on the
+# water, post.py points their `row` animation at the shared ship sheet.
+# One loop of `attack` is one shot.
 SIEGE_ANIMS = {"idle": 6, "walk": 8, "attack": 8}
 CATAPULT_BOUNDS = ((-1.0, -1.0, 0.0), (1.0, 1.0, 1.35))
 # The beam swings high and the sling whips out well past the frame.
@@ -270,9 +270,6 @@ MERCHANT_ANIMS = {"idle": 6, "walk": 8, "row": 8}
 UNITS = {
     "fishing_boat": (models.FishingBoat, {"idle": 6, "sail": 8, "fish": 8}, ((-1.05, -1.05, 0.0), (1.05, 1.05, 1.25)), models.FISHING_BOAT_SCALE),
     "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
-    # The transport (transport.py): one look for every culture and era. It
-    # never fights; those it carries are hidden aboard.
-    "transport": (transport.Transport, {"idle": 6, "sail": 8}, transport.BOUNDS, 1.0),
     # One look for every culture. It doesn't work, so it has no `gather`.
     "scout": (models.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
     # Soldiers (army.py), one look for every culture. On foot they are the
@@ -392,7 +389,6 @@ PORTRAITS = {
     "dockyard_asian": (lambda: _dockyard_scene("_asian"), (0.45, -0.45, 0.45), 5.0, 22, True),
     "fishing_boat": (lambda: _boat_scene(models.FishingBoat, "idle", 0.0, 155), (0.14, -0.06, 0.5), 2.15, 14, True),
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
-    "transport": (lambda: _boat_scene(transport.Transport, "sail", 0.25, 150), (0.0, 0.0, 0.95), 3.3, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
     "scout": (_scout_bust, (0, 0, 1.12), 0.76, 6, True),
     "infantry": (lambda: _soldier_bust(army.Infantry), (0, 0, 1.14), 0.82, 6, True),
@@ -426,7 +422,7 @@ for _name, (_builder, _, _framing) in rares.RARES.items():
 for _name, (_builder, _target, _size, _elevation) in walls.PORTRAITS.items():
     PORTRAITS[_name] = (_builder, _target, _size, _elevation, True)
 # Portraits on water instead of grass.
-WATER_PORTRAITS = {"fish", "fishing_boat", "warship", "transport"}
+WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}
 # Culture variants of the building and citizen portraits.
 for _culture in CULTURES:
     PORTRAITS[f"citizen_{_culture}"] = (
@@ -458,7 +454,7 @@ for _leader in leaders.LEADERS:
 
 # Things on the water cast no shadow on the ground (the game draws foam
 # where they meet the water instead).
-NO_SHADOW = {"fish", "fishing_boat", "warship", "transport"}
+NO_SHADOW = {"fish", "fishing_boat", "warship"}
 
 
 # -----------------------------------------------------------------------------
@@ -581,7 +577,6 @@ UNIT_PORTRAITS = {
     "caravan": ("engine", 265),
     "merchant": ("bust",),
     "warship": ("boat", "sail", 0.25, 150),
-    "transport": ("boat", "sail", 0.25, 150),
     "fishing_boat": ("boat", "idle", 0.0, 155),
 }
 

@@ -1000,7 +1000,7 @@ pub(crate) fn remove_unit(
 /// Remove units and buildings that have run out of health. A building's
 /// queue is lost (its units were never made, so their prices come down
 /// again), and anyone working inside it dies with it; a garrison is put
-/// outside it instead, alive. Those aboard a transport go down with it. A finished town center is never destroyed: it
+/// outside it instead, alive. A finished town center is never destroyed: it
 /// is captured (`capture_system`). The player whose blow brought a building
 /// down (`LastHit`) takes its loot (`shared::loot`), in id order, through
 /// `PlayerState::gather`, so their storage caps it.
@@ -1112,16 +1112,10 @@ pub fn death_system(
         }
     }
 
-    // Those aboard a ship that sank, or that is gone (deleted), go down
-    // with it.
-    let sunk: BTreeSet<EntityId> = units
-        .iter()
-        .filter(|(.., health, _)| health.is_dead())
-        .map(|(_, sim_entity, ..)| sim_entity.id)
-        .collect();
+    // Anyone inside a holder that is gone, other than a garrison let out
+    // above, dies with it.
     let lost = |holder: EntityId| {
         (gone.contains(&holder) && !strongholds.contains_key(&holder))
-            || sunk.contains(&holder)
             || sim_world.get_bevy_entity(holder).is_none()
     };
     let mut dead: Vec<(EntityId, Entity, PlayerId, UnitType)> = units
@@ -1333,7 +1327,7 @@ pub fn find_work_system(
     map: Res<WorldMap>,
     // Derived from the map alone, so not part of the state.
     mut regions: Local<Option<(u64, LandRegions)>>,
-    // Not those aboard a ship: they wait to be put ashore.
+    // Not those inside a building.
     mut citizens: Query<
         (
             &SimEntity,

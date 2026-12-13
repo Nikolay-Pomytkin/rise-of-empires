@@ -165,16 +165,6 @@ enum Card {
         building: EntityId,
         notes: Vec<String>,
     },
-    /// Transports: who is aboard, a tile to put them ashore where the
-    /// ships lie, and how to load and send them.
-    Transport {
-        /// Each selected transport with anyone aboard, and where it is:
-        /// those the Unload tile orders (an empty one has nobody to put
-        /// ashore, and stays where it is).
-        loaded: Vec<(EntityId, [f32; 2])>,
-        aboard: u32,
-        capacity: u32,
-    },
     /// Orders for units with one of their own: scouts, which explore.
     Orders {
         scouts: Vec<EntityId>,
@@ -299,18 +289,6 @@ fn shared_stance(snapshot: &WorldSnapshot, units: &[EntityId]) -> Option<Stance>
     stances.all(|stance| stance == Some(first)).then_some(first)
 }
 
-/// Those of `ships` with anyone aboard.
-fn loaded_ships(
-    snapshot: &WorldSnapshot,
-    ships: &[(EntityId, [f32; 2])],
-) -> Vec<(EntityId, [f32; 2])> {
-    ships
-        .iter()
-        .copied()
-        .filter(|(ship, _)| snapshot.entities.iter().any(|e| e.inside == Some(*ship)))
-        .collect()
-}
-
 /// Keyboard shortcut for the Explore order.
 const EXPLORE_KEY: (KeyCode, &str) = (KeyCode::KeyE, "E");
 
@@ -411,11 +389,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
         UnitType::MountedArcher => Some((KeyCode::KeyM, "M")),
         UnitType::Caravan => Some((KeyCode::KeyT, "T")),
         UnitType::Merchant => Some((KeyCode::KeyN, "N")),
-        UnitType::Warship
-        | UnitType::Scout
-        | UnitType::Catapult
-        | UnitType::Trebuchet
-        | UnitType::Transport => None,
+        UnitType::Warship | UnitType::Scout | UnitType::Catapult | UnitType::Trebuchet => None,
     }
 }
 
@@ -538,8 +512,6 @@ pub fn ui_command_card(
     }
 
     let mut order: Option<GameCommand> = None;
-    // More than one order from one click (every selected transport's).
-    let mut more: Vec<GameCommand> = Vec::new();
     super::hud_bar::show_panel(ctx, "command_card", well, |ui, width| {
         match &card {
             Card::Build => match placement.category {
@@ -990,49 +962,6 @@ pub fn ui_command_card(
                     "Right click to move. Scouts take no attrition inside other borders.",
                 );
             }
-            Card::Transport {
-                loaded,
-                aboard,
-                capacity,
-            } => {
-                heading(ui, "Transport", width);
-                let tile = Tile {
-                    title: "Unload".to_owned(),
-                    subtitle: format!("{aboard} of {capacity} aboard"),
-                    tooltip: if *aboard > 0 {
-                        "Put everyone aboard ashore on the nearest land.".to_owned()
-                    } else {
-                        "Nobody is aboard. Select soldiers and right click the ship to send \
-                         them aboard."
-                            .to_owned()
-                    },
-                    enabled: *aboard > 0,
-                    ..Default::default()
-                };
-                let notes = [
-                    "Select land units and right click the ship to send them aboard; it comes \
-                     in to the shore for them.",
-                    "Right click land to sail there and put them ashore. Soldiers cross water \
-                     only this way.",
-                    "Those aboard go down with the ship.",
-                ];
-                ui.horizontal_top(|ui| {
-                    if icon_grid(ui, std::iter::once(&tile), ICON_MAX).is_some() && *aboard > 0 {
-                        more.extend(loaded.iter().map(|(ship, at)| GameCommand::Unload {
-                            ship: *ship,
-                            target_x: at[0],
-                            target_z: at[1],
-                        }));
-                    }
-                    ui.add_space(SIDE_GAP);
-                    ui.vertical(|ui| {
-                        ui.set_width(width - ICON_MAX - SIDE_GAP);
-                        for line in notes {
-                            note_line(ui, line);
-                        }
-                    });
-                });
-            }
             Card::Garrison {
                 building,
                 inside,
@@ -1194,11 +1123,6 @@ pub fn ui_command_card(
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
-    if running {
-        for order in more {
-            session.enqueue(order);
-        }
-    }
 
     placement_prompt(ctx, &placement, &session);
 }
@@ -1267,42 +1191,6 @@ fn choose_card(
         return Card::Orders {
             exploring: scouts.iter().all(|scout| scout.exploring),
             scouts: scouts.iter().map(|scout| scout.id).collect(),
-        };
-    }
-    // Transports (and only transports).
-    let carries = |e: &EntitySnapshot| match e.entity_type {
-        EntityType::Unit(unit) => session
-            .info
-            .as_ref()
-            .and_then(|info| info.unit_def(unit))
-            .map_or(0, |def| def.carries),
-        _ => 0,
-    };
-    if !mine.is_empty() && mine.iter().all(|e| carries(e) > 0) {
-        let ships: Vec<(EntityId, [f32; 2])> = mine
-            .iter()
-            .map(|e| (e.id, [e.position[0], e.position[2]]))
-            .collect();
-        let aboard = snapshot
-            .entities
-            .iter()
-            .filter(|e| {
-                e.inside
-                    .is_some_and(|ship| ships.iter().any(|(id, _)| *id == ship))
-            })
-            .map(|e| match e.entity_type {
-                EntityType::Unit(unit) => session
-                    .info
-                    .as_ref()
-                    .and_then(|info| info.unit_def(unit))
-                    .map_or(1, |def| def.population),
-                _ => 0,
-            })
-            .sum();
-        return Card::Transport {
-            loaded: loaded_ships(snapshot, &ships),
-            aboard,
-            capacity: mine.iter().map(|e| carries(e)).sum(),
         };
     }
     let fighters = crate::input::fighters_selected(session, selection);
@@ -1405,8 +1293,8 @@ fn choose_card(
                 resource_word(work.resource)
             ),
             _ if building == BuildingType::Dockyard => {
-                "Transports carry soldiers across water. Right click the water to set a rally \
-                 point."
+                "Once it is finished, your land units row across water. Right click the water \
+                 to set a rally point."
                     .to_owned()
             }
             _ if def.exchange => "Every player trades at the same prices.".to_owned(),
@@ -3466,36 +3354,6 @@ mod tests {
             .tooltip
             .starts_with("Call the 2 scholars you let out"));
         assert_eq!(tile(2, 4).subtitle, "2 out");
-    }
-
-    #[test]
-    fn the_unload_tile_orders_only_the_transports_with_someone_aboard() {
-        let unit = |id: u64, unit: UnitType, inside: Option<u64>| EntitySnapshot {
-            entity_type: EntityType::Unit(unit),
-            owner: Some(PlayerId::PLAYER_1),
-            inside: inside.map(EntityId::new),
-            ..shared::MapNode {
-                id: EntityId::new(id),
-                resource: ResourceType::Wood,
-                position: [0.0; 3],
-            }
-            .entity()
-        };
-        let mut snapshot = WorldSnapshot::new(0);
-        snapshot.entities = vec![
-            unit(1, UnitType::Transport, None),
-            unit(2, UnitType::Transport, None),
-            unit(3, UnitType::Infantry, Some(2)),
-        ];
-        let ships = [
-            (EntityId::new(1), [4.0, 5.0]),
-            (EntityId::new(2), [8.0, 9.0]),
-        ];
-        // The empty one is left out: unloading it would sail it off to the
-        // nearest shore with nobody to land.
-        assert_eq!(loaded_ships(&snapshot, &ships), vec![ships[1]]);
-        snapshot.entities.pop();
-        assert_eq!(loaded_ships(&snapshot, &ships), vec![]);
     }
 
     #[test]

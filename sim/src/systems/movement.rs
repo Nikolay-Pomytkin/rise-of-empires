@@ -118,12 +118,20 @@ pub fn movement_system(
             continue;
         }
 
-        let own = faster
+        let mods = faster
             .entry(owner.player_id)
-            .or_insert_with(|| modifiers.get(owner.player_id))
-            .speed(unit.unit_type, unit.move_speed);
+            .or_insert_with(|| modifiers.get(owner.player_id));
+        // A land unit rows faster while it is on the water (a leader's
+        // bonus). On land, roads still count; ships are not land units.
+        let on_water = domain == Domain::Amphibious && !map.0.is_land(pos.x, pos.z);
+        let own = if on_water {
+            mods.speed_on_water(unit.unit_type, unit.move_speed)
+        } else {
+            mods.speed(unit.unit_type, unit.move_speed)
+        };
         let speed = match domain {
             Domain::Sea => own,
+            Domain::Land | Domain::Amphibious if on_water => own,
             Domain::Land | Domain::Amphibious => own * road_speed_factor(&roads, pos.x, pos.z),
         };
         let move_distance = speed * dt;

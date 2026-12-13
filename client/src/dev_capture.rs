@@ -27,6 +27,8 @@ mod imp {
 
     /// Gate used in `gate_panel_*` captures (selected in the command card).
     pub const PANEL_GATE: EntityId = EntityId(42);
+    /// Dockyard selected in the `army_afloat` capture.
+    pub const AFLOAT_DOCK: EntityId = EntityId(80);
 
     #[derive(Resource, Clone)]
     pub struct DevCapture {
@@ -146,6 +148,9 @@ mod imp {
             (1.0, 0.52)
         } else if scene.starts_with("gate_panel") {
             (1.2, 0.85)
+        } else if scene == "army_afloat" {
+            // The shore and the army together; then close on the catapult.
+            (1.45, 0.42)
         } else if scene.starts_with("gates_stair") {
             (1.05, 0.62)
         } else if scene == "real_plan" {
@@ -177,7 +182,7 @@ mod imp {
             Some(Self {
                 scene: scene.clone(),
                 shots: capture_shots(&scene, &output),
-                show_hud: scene.starts_with("gate_panel_"),
+                show_hud: scene.starts_with("gate_panel_") || scene == "army_afloat",
                 window_size,
                 shot_index: 0,
                 awaiting_save: false,
@@ -219,8 +224,13 @@ mod imp {
         let islands_empire = capture
             .as_ref()
             .is_some_and(|cfg| cfg.scene.starts_with("empire_wall_"));
-        setup.map = if islands_empire {
-            MapKind::default()
+        setup.map = if islands_empire
+            || capture
+                .as_ref()
+                .is_some_and(|cfg| cfg.scene == "army_afloat")
+        {
+            // Islands: a real shore. Open land has no water at all.
+            MapKind::Islands
         } else {
             MapKind::Open
         };
@@ -303,6 +313,8 @@ mod imp {
             build_gate_panel(2)
         } else if name == "gate_panel_modern_full" {
             build_gate_panel(4)
+        } else if name == "army_afloat" {
+            build_army_afloat()
         } else {
             Vec::new()
         };
@@ -311,7 +323,8 @@ mod imp {
     }
 
     fn players_for_scene(name: &str) -> Vec<PlayerSnapshot> {
-        if name.starts_with("gates_row") || name.starts_with("gate_panel") {
+        if name.starts_with("gates_row") || name.starts_with("gate_panel") || name == "army_afloat"
+        {
             return vec![rich_player_for_scene(name)];
         }
         let make = |id: PlayerId| PlayerSnapshot {
@@ -629,6 +642,37 @@ mod imp {
             return (gate.position[0], gate.position[2]);
         }
         wall_centroid(entities)
+    }
+
+    fn capture_selection(scene: &str) -> Vec<EntityId> {
+        if scene == "army_afloat" {
+            vec![AFLOAT_DOCK]
+        } else {
+            vec![PANEL_GATE]
+        }
+    }
+
+    /// A dockyard and a mixed army. Positions are placeholders: the capture
+    /// moves the dockyard onto a shore and the army onto the water beside it.
+    fn build_army_afloat() -> Vec<EntitySnapshot> {
+        let owner = PlayerId::PLAYER_1;
+        let mut dock = wall_piece(AFLOAT_DOCK, owner, 0, 0);
+        dock.entity_type = EntityType::Building(BuildingType::Dockyard);
+        dock.health = Some((1500, 1500));
+        let mut units = Vec::new();
+        for (id, kind) in [
+            (81, UnitType::Infantry),
+            (82, UnitType::Archer),
+            (83, UnitType::Cavalry),
+            (84, UnitType::Catapult),
+        ] {
+            let mut unit = soldier_piece(EntityId(id), owner, 0, 0);
+            unit.entity_type = EntityType::Unit(kind);
+            units.push(unit);
+        }
+        let mut all = vec![dock];
+        all.extend(units);
+        all
     }
 
     fn soldier_piece(eid: EntityId, owner: PlayerId, x: i32, z: i32) -> EntitySnapshot {
@@ -1323,6 +1367,29 @@ mod imp {
             border_diag_focus()
         } else if scene_stem(scene).starts_with("diag_") {
             wall_centroid(entities)
+        } else if scene == "army_afloat" {
+            let at = |kind: EntityType| {
+                entities
+                    .iter()
+                    .find(|e| e.entity_type == kind)
+                    .map(|e| (e.position[0], e.position[2]))
+            };
+            if close {
+                at(EntityType::Unit(UnitType::Catapult)).unwrap_or((0.0, 0.0))
+            } else {
+                // The dockyard and the army, not the middle of the island.
+                let (mut sx, mut sz, mut n) = (0.0_f32, 0.0_f32, 0.0_f32);
+                for entity in entities {
+                    sx += entity.position[0];
+                    sz += entity.position[2];
+                    n += 1.0;
+                }
+                if n > 0.0 {
+                    (sx / n, sz / n)
+                } else {
+                    (0.0, 0.0)
+                }
+            }
         } else if scene.starts_with("wall_transitions_") {
             if shot_stem.contains("_fog_") {
                 (2.0, 9.0)
@@ -1360,7 +1427,7 @@ mod imp {
             }
             if capture.show_hud {
                 selection.active_player = PlayerId::PLAYER_1;
-                selection.select(vec![PANEL_GATE]);
+                selection.select(capture_selection(&capture.scene));
             }
             let (zoom, _) = capture.shots[capture.shot_index];
             if let Ok((mut transform, mut projection, mut state)) = camera.single_mut() {
@@ -1383,7 +1450,12 @@ mod imp {
                 transform.translation = Vec3::new(screen.x, screen.y, transform.translation.z);
             }
             capture.phase = Phase::Settled;
-            capture.settle_frames = CAPTURE_WAIT_FRAMES;
+            // Unit sheets load after the terrain. The army needs them.
+            capture.settle_frames = if capture.scene == "army_afloat" {
+                CAPTURE_WAIT_FRAMES * 3
+            } else {
+                CAPTURE_WAIT_FRAMES
+            };
             return;
         }
         if capture.scene.starts_with("wall_transitions_") {
@@ -1417,7 +1489,7 @@ mod imp {
         if capture.settle_frames > 0 {
             if capture.show_hud {
                 selection.active_player = PlayerId::PLAYER_1;
-                selection.select(vec![PANEL_GATE]);
+                selection.select(capture_selection(&capture.scene));
             }
             capture.settle_frames -= 1;
             if capture.settle_frames > 0 {
@@ -1506,6 +1578,7 @@ mod imp {
             "wall_transitions_classical",
             "wall_transitions_industrial",
             "wall_transitions_modern",
+            "army_afloat",
         ];
 
         #[test]
@@ -1613,7 +1686,7 @@ mod imp {
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub use imp::DevCapturePlugin;
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
-pub use imp::{hud_allowed, not_capturing, DevCapture, DEV_CAPTURE_SEED, PANEL_GATE};
+pub use imp::{hud_allowed, not_capturing, DevCapture, AFLOAT_DOCK, DEV_CAPTURE_SEED, PANEL_GATE};
 
 #[cfg(not(all(not(target_arch = "wasm32"), debug_assertions)))]
 pub use imp::{not_capturing, DevCapture};

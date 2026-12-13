@@ -56,7 +56,6 @@ fn role(unit: UnitType) -> &'static str {
         UnitType::Catapult => "A siege engine. Heavy against buildings, light against people; keep it behind an army.",
         UnitType::Trebuchet => "The longest reach in the game. Brings down walls from out of their sight; helpless up close.",
         UnitType::Caravan => "Carries goods between two of your cities, and is paid in gold at each end. Never fights.",
-        UnitType::Transport => "Carries soldiers, horsemen and siege engines across the water, and puts them ashore wherever you send it. Never fights; those aboard go down with it.",
         UnitType::Merchant => "Sets up camp at a rare resource. While one is camped there you hold the rare, with its bonus, and each merchant there brings in a little of its resource. Never fights; see <a href=\"rares.html\">Rare resources</a>.",
     }
 }
@@ -214,7 +213,6 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         .collect();
     let moves = match def.domain {
         Domain::Sea => "Water".to_owned(),
-        _ if !def.crosses_water => "Land only; never boards a boat".to_owned(),
         _ => "Land; rows across water once you have a <a href=\"dockyard.html\">dockyard</a>"
             .to_owned(),
     };
@@ -632,10 +630,8 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             "Brought to nothing, it is <a href=\"combat.html#capture\">captured</a>, not destroyed.".to_owned(),
         ],
         BuildingType::Dockyard => vec![format!(
-            "Once one is finished, your {} can row across water. Soldiers and siege engines cross only aboard a <a href=\"{}\">{}</a>: see <a href=\"economy.html#water\">Water</a>.",
+            "Once one is finished, your {} can row across water. See <a href=\"economy.html#water\">Water</a>.",
             super::rules::rowers(data),
-            unit_page(UnitType::Transport),
-            esc(&data.unit(UnitType::Transport).name.to_lowercase()),
         )],
         BuildingType::Wall => vec![
             "Laid along your own border by two clicks, a piece a tile, with gates in it: see <a href=\"combat.html#walls\">Walls</a>.".to_owned(),

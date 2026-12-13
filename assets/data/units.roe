@@ -9,14 +9,14 @@
 //   each era, one after another. A player moves on to the next by research
 //   at the building that trains it (a UnitUpgrade in techs.roe), and every
 //   one they have is promoted at once. Every tier of a type must take the
-//   same population, go the same way (domain, water), and do the same kind
+//   same population, go the same way (domain), and do the same kind
 //   of thing (fishing, exploring, attrition, fighting, shooting). `bonus_vs`
 //   counts for every tier of the type it names.
 //
 // - cost_step: added to `cost` for every one of the unit the player has
 //   already ordered (counted when ordered, given back when cancelled).
-// - domain: Land (the default) or Sea. Land units cross water aboard a
-//   transport (`carries`), or by themselves with `crosses_water`.
+// - domain: Land (the default) or Sea. With a finished dockyard, every
+//   land unit rows across water by itself. Ships only sail.
 // - fishing: what a fishing boat catches each minute at a fish site.
 // - explores: it can be sent to explore by itself (the Explore order).
 // - attrition_immune: it loses no health inside other players' borders.
@@ -28,11 +28,6 @@
 //   anything longer is a missile that always hits. A unit with attack 0
 //   never fights. `vs_units` (100 by default) scales its attack against
 //   units it has no `bonus_vs` for.
-// - crosses_water: it rows across water by itself, in a little boat, while
-//   its owner has a finished dockyard (citizens, scouts, caravans). Every
-//   other land unit needs a transport.
-// - carries: how much population of land units it takes aboard (a
-//   transport, a ship that never fights). Those aboard go down with it.
 // - rank: where it stands in a formation (a right-button drag), front to
 //   back: Front (the default: foot soldiers who fight hand to hand), Ranged
 //   (foot soldiers who shoot), Mounted (riders and vehicles), Rear (siege
@@ -61,7 +56,6 @@ UnitDefs(
             attack_cooldown_ticks: 30,
             armor: 0,
             population: 1,
-            crosses_water: true,
         ),
         (
             id: "infantry",
@@ -151,7 +145,6 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
-            crosses_water: true,
         ),
         (
             id: "archer",
@@ -266,28 +259,7 @@ UnitDefs(
             attack_cooldown_ticks: 30,
             armor: 1,
             population: 1,
-            // Rows across water by itself once its owner has a dockyard,
-            // so cities on other islands trade too.
             trades: true,
-            crosses_water: true,
-        ),
-        (
-            id: "transport",
-            name: "Transport",
-            unit_type: Transport,
-            cost: (wood: 150),
-            train_time_ticks: 90,
-            hp: 250,
-            speed: 3.4,
-            sight: 7.0,
-            attack: 0,
-            attack_range: 0.0,
-            attack_cooldown_ticks: 30,
-            armor: 2,
-            population: 1,
-            domain: Sea,
-            // Ten soldiers, or a few with a siege engine.
-            carries: 25,
         ),
         (
             id: "merchant",
@@ -306,7 +278,6 @@ UnitDefs(
             population: 1,
             // Camps at rare resource sites (rares.roe).
             exploits: true,
-            crosses_water: true,
         ),
         // Later tiers: one each era for the soldiers, scouts, siege engines and warships, the
         // next researched at their building (techs.roe), which promotes every
@@ -439,7 +410,6 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
-            crosses_water: true,
             tier: 2,
         ),
         (
@@ -459,7 +429,6 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
-            crosses_water: true,
             tier: 3,
         ),
         (
@@ -479,7 +448,6 @@ UnitDefs(
             population: 1,
             explores: true,
             attrition_immune: true,
-            crosses_water: true,
             tier: 4,
         ),
         (

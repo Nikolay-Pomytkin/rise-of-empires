@@ -6,7 +6,7 @@
 //!
 //! Groups are the client's alone: never sent, never in the sim, and
 //! forgotten when the match ends. What is gone (or no longer the player's)
-//! drops out of its groups; those inside a building or aboard a ship stay in
+//! drops out of its groups; those inside a building stay in
 //! theirs but are only selected once they are out. The bar shows a tab for
 //! each group (`ui::group_tabs`).
 
