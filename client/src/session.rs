@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    footprint_tiles, AiDifficulty, BuildingType, Claim, Domain, EntityId, EntityType, GameCommand,
-    GameMap, MapNode, PlayerId, PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite,
+    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityId, EntityType, GameCommand, GameMap,
+    MapNode, PlayerId, PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite,
     SkirmishSetup, StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
@@ -705,6 +705,8 @@ fn place_dev_capture_on_land(map: &GameMap, snapshot: &mut WorldSnapshot) {
 /// the capture uses an islands map.
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 fn place_army_on_water(map: &GameMap, snapshot: &mut WorldSnapshot) {
+    use shared::Domain;
+
     let start = map.starts().first().copied().unwrap_or((0.0, 0.0));
     let Some(water) = map.nearest_for(Domain::Sea, start.0, start.1, 64) else {
         warn!("army_afloat: no water within 64 tiles of the start");
