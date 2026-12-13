@@ -1308,6 +1308,7 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Citizen) => "citizen",
             EntityType::Unit(UnitType::FishingBoat) => "fishing_boat",
             EntityType::Unit(UnitType::Warship) => "warship",
+            EntityType::Unit(UnitType::HeavyWarship) => "heavy_warship",
             EntityType::Unit(UnitType::Scholar) => "scholar",
             EntityType::Unit(UnitType::Scout) => "scout",
             EntityType::Unit(UnitType::Infantry) => "infantry",
@@ -1406,6 +1407,7 @@ fn unit_art(unit: UnitType) -> Option<&'static str> {
         UnitType::Citizen | UnitType::Scholar => return None,
         UnitType::FishingBoat => "fishing_boat",
         UnitType::Warship => "warship",
+        UnitType::HeavyWarship => "heavy_warship",
         UnitType::Scout => "scout",
         UnitType::Infantry => "infantry",
         UnitType::Archer => "archer",
@@ -3052,6 +3054,34 @@ mod tests {
                     Some(format!("fishing_boat_{key}")),
                     "{culture:?}, era {era}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_heavy_warship_is_drawn_from_its_own_line() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let keys = era_keys();
+        let tiers = [
+            (1, "heavy_warship_ancient"),
+            (2, "heavy_warship"),
+            (3, "heavy_warship_industrial"),
+            (4, "heavy_warship_modern"),
+        ];
+        for (_, name) in tiers {
+            assert!(manifest.portraits.contains_key(name), "no {name} portrait");
+            for anim in ["idle", "sail"] {
+                assert!(
+                    manifest.units[name].animations.contains_key(anim),
+                    "{name} can't {anim}"
+                );
+            }
+        }
+        let catalog = Catalog::new(manifest, &wonder_names(), &keys);
+        for (tier, name) in tiers {
+            for culture in Culture::ALL {
+                let need = Need::Unit(UnitType::HeavyWarship, culture, tier);
+                assert_eq!(catalog.need_name(need, &keys).as_deref(), Some(name));
             }
         }
     }

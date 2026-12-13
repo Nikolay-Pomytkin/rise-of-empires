@@ -1391,11 +1391,10 @@ impl<'a> Turn<'a> {
     /// Its soldiers that fight on land, wherever they are.
     fn soldiers(&self) -> impl Iterator<Item = &'a UnitView> + '_ {
         let player = self.player;
-        self.view.units.iter().filter(move |unit| {
-            unit.owner == player
-                && unit.unit_type.is_military()
-                && unit.unit_type != UnitType::Warship
-        })
+        self.view
+            .units
+            .iter()
+            .filter(move |unit| unit.owner == player && unit.unit_type.is_land_military())
     }
 
     /// Soldiers on land, alive or in a queue.
@@ -1418,7 +1417,7 @@ impl<'a> Turn<'a> {
             .filter(|unit| {
                 unit.owner != self.player
                     && !unit.owner.is_neutral()
-                    && unit.unit_type.is_military()
+                    && unit.unit_type.is_land_military()
                     && map.is_land(unit.x, unit.z)
                     && territory.owner_at(unit.x, unit.z) == Some(self.player)
             })
@@ -6859,6 +6858,9 @@ mod tests {
         let mut table = Table::new();
         let first = table.unit(UnitType::Infantry, None);
         let second = table.unit(UnitType::Infantry, None);
+        // Neither ship should be sent to a post on land.
+        table.unit(UnitType::Warship, None);
+        table.unit(UnitType::HeavyWarship, None);
         let posts: Vec<(EntityId, f32, f32)> = table
             .decide(AiDifficulty::Medium)
             .iter()

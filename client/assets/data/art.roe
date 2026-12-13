@@ -968,6 +968,50 @@
                 "sail": (frames: 8, fps: 8.0, frame: (256, 180), anchor: (128.20, 65.06)),
             },
         ),
+        "heavy_warship": (
+            sheet: "sprites/units/heavy_warship_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.2000),
+            footprint: 149.3,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (173, 167), anchor: (86.54, 34.20)),
+                "sail": (frames: 8, fps: 8.0, frame: (212, 182), anchor: (106.04, 53.80)),
+            },
+        ),
+        "heavy_warship_ancient": (
+            sheet: "sprites/units/heavy_warship_ancient_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.2000),
+            footprint: 149.3,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (188, 162), anchor: (94.04, 45.81)),
+                "sail": (frames: 8, fps: 8.0, frame: (221, 172), anchor: (110.54, 56.06)),
+            },
+        ),
+        "heavy_warship_industrial": (
+            sheet: "sprites/units/heavy_warship_industrial_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.2000),
+            footprint: 149.3,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (186, 133), anchor: (93.04, 41.73)),
+                "sail": (frames: 8, fps: 8.0, frame: (243, 162), anchor: (121.54, 61.52)),
+            },
+        ),
+        "heavy_warship_modern": (
+            sheet: "sprites/units/heavy_warship_modern_{anim}_{layer}.png",
+            silhouette: true,
+            density: Some(1.2000),
+            footprint: 149.3,
+            directions: 8,
+            animations: {
+                "idle": (frames: 6, fps: 4.0, frame: (190, 131), anchor: (95.04, 42.13)),
+                "sail": (frames: 8, fps: 8.0, frame: (243, 150), anchor: (121.54, 61.19)),
+            },
+        ),
     },
     terrain: (
         layers: {
@@ -1257,5 +1301,9 @@
         "leader_philip_ii": "sprites/portraits/leader_philip_ii.png",
         "leader_sejong": "sprites/portraits/leader_sejong.png",
         "leader_yi_sun_sin": "sprites/portraits/leader_yi_sun_sin.png",
+        "heavy_warship": "sprites/portraits/heavy_warship_{layer}.png",
+        "heavy_warship_ancient": "sprites/portraits/heavy_warship_ancient_{layer}.png",
+        "heavy_warship_industrial": "sprites/portraits/heavy_warship_industrial_{layer}.png",
+        "heavy_warship_modern": "sprites/portraits/heavy_warship_modern_{layer}.png",
     },
 )

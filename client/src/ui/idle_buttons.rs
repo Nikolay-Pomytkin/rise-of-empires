@@ -323,6 +323,12 @@ mod tests {
         assert!(!is_idle(Idle::Military, &sentry, Some(here), me));
         let boat = unit(6, UnitType::FishingBoat, 1, here, None);
         assert!(!is_idle(Idle::Military, &boat, Some(here), me));
+        // Both warship lines are military when they are standing still.
+        for (id, ship) in [(7, UnitType::Warship), (8, UnitType::HeavyWarship)] {
+            let ship = unit(id, ship, 1, here, None);
+            assert!(is_idle(Idle::Military, &ship, Some(here), me));
+            assert!(!is_idle(Idle::Citizens, &ship, Some(here), me));
+        }
     }
 
     #[test]

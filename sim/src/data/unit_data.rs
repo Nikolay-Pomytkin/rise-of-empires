@@ -275,6 +275,9 @@ mod tests {
         (id: "galley", name: "Galley", unit_type: Warship, cost: (wood: 140, gold: 60),
         train_time_ticks: 120, hp: 300, speed: 3.2, sight: 9.0, attack: 10, attack_range: 5.0,
         attack_cooldown_ticks: 40, armor: 2, population: 2, domain: Sea),
+        (id: "heavy_warship", name: "War Galley", unit_type: HeavyWarship, cost: (wood: 240, gold: 110),
+        train_time_ticks: 200, hp: 500, speed: 2.2, sight: 11.0, attack: 24, attack_range: 8.0,
+        attack_cooldown_ticks: 80, armor: 3, population: 4, domain: Sea),
         (id: "scholar", name: "Scholar", unit_type: Scholar, cost: (food: 40, gold: 40),
         train_time_ticks: 80, hp: 20, speed: 3.0, sight: 5.0, attack: 0, attack_range: 0.5,
         attack_cooldown_ticks: 30, armor: 0, population: 1)"#;

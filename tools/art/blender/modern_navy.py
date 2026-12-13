@@ -1,5 +1,5 @@
-"""The Modern era's warship (the warship line's tier 4, about 1940 to
-today): one look for every culture, in the team colour. See modern.py and
+"""The Modern era's warship and heavy warship (tier 4 of both lines, about
+1940 to today): one look for every culture, in the team colour. See modern.py and
 render_all.py, "Eras".
 
 `Destroyer` is a mid-century destroyer of our own design, about 2.56 tiles
@@ -25,6 +25,12 @@ It has the plain warship's `idle` and `sail`, floating on the water line
 bow wave and leaves a wake (flat foam flowing aft), its haze streams aft
 and its flags fly. The radar turns half a turn each loop: the antenna looks
 the same either way round, so the loop is seamless.
+
+`Battleship` (the heavy warship's look) is the destroyer's rig on a hull 3
+tiles long and half again as broad, with three of its gun houses scaled up
+(the second raised over the first), a five-level tower bridge under a tall
+mast with the turning radar, one broad funnel and a team landing circle on
+the quarterdeck.
 
 Materials are named `modnav_*` (`kit.paint` keeps one material per name).
 """
@@ -755,7 +761,183 @@ class Destroyer:
         self.radar.rotation_euler = (0, 0, math.pi * t)
 
 
-# The portrait is framed lower than the plain warship's (look-at target, size).
-PORTRAIT_FRAMING = {"warship": ((0.03, -0.02, 0.4), 2.8)}
+# The heavy warship -------------------------------------------------------------
 
-UNITS = {"warship": Destroyer}
+
+class Battleship(Destroyer):
+    """A modern battleship of our own design, the heavy warship line's tier 4:
+    the destroyer's rig (hull, wash, gun houses, funnel, boats, haze and
+    flags) on a hull 3 tiles long and half again as broad, with a stepped
+    tower bridge, three big twin gun houses (the second raised over the
+    first), one broad funnel, a tall mast with a turning radar and a team
+    landing circle on the quarterdeck. Bow toward +X, on the water line
+    Z = 0. Animations: idle and sail."""
+
+    NUMBER = "62"
+    RAKE = 0.1
+    BIG = 1.75  # the gun houses, scaled up from the destroyer's
+
+    def __init__(self):
+        self.m = _mats()
+        self.root = empty("battleship")
+        self.float = empty("float", parent=self.root)
+        self.hull = _Hull(length=3.0, beam=0.68, freeboard=0.19, rake=0.22, sheer=(0.02, 0.11), transom=(0.52, 0.68), n=48)
+        self._build_hull()
+        self._build_foredeck()
+        self._build_bridge()
+        self._build_mast()
+        self._build_funnels()
+        self._build_amidships()
+        self._build_quarterdeck()
+        self.pose("idle", 0.0)
+
+    def _hull_number(self, side, x, z, height):
+        # The destroyer's number sits on its bow; move it to this one's.
+        return super()._hull_number(side, x + 0.3, z + 0.03, height * 1.3)
+
+    def _big_gun(self, x, z, facing=0.0):
+        t = self._gun_house(x, z, facing)
+        t.scale = (self.BIG,) * 3
+        return t
+
+    def _build_foredeck(self):
+        m, f, hull = self.m, self.float, self.hull
+        dz = hull.deck_z
+        jx = hull.x(1.0, 1.0) - 0.05
+        jz = dz(jx)
+        cylinder(0.006, 0.24, (jx, 0, jz + 0.12), m["grey"], verts=6, parent=f)
+        self.jack = _Flag(m["team"], f, (jx - 0.004, 0, jz + 0.235), 0.12, 0.08, segments=3)
+        mb = MeshBuilder("foredeck")
+        z = dz(1.25)
+        for side in (1, -1):
+            mb.tube([(1.25, side * 0.05, z + 0.006), (1.25, side * 0.05, z + 0.045)], 0.02, m["gun"], sides=12)
+            for x in (1.15, 0.45, -0.6, -1.2):
+                y = side * (hull.deck_half(x) - 0.035)
+                for dx in (-0.014, 0.014):
+                    mb.tube([(x + dx, y, dz(x)), (x + dx, y, dz(x) + 0.02)], 0.007, m["gun"], sides=8)
+            a, b = Vector((1.18, 0.0)), Vector((1.08, side * 0.22))
+            mid, d = (a + b) / 2, b - a
+            mb.box((mid.x, mid.y, dz(mid.x) + 0.014), (d.length, 0.01, 0.034), m["hull"], rot=(0, 0, math.atan2(d.y, d.x)))
+        mb.finish(parent=f)
+        self._big_gun(0.95, dz(0.95))
+        # The second gun house on a barbette, firing over the first.
+        bz = dz(0.66) + 0.08
+        cylinder(0.13, 0.08, (0.66, 0, bz - 0.04), m["grey"], verts=32, parent=f)
+        self._big_gun(0.66, bz)
+
+    def _build_bridge(self):
+        """A long deckhouse amidships and the stepped tower over its fore
+        end: four levels narrowing upward, a band of bridge windows with
+        wings, and a director on its roof."""
+        m, f, hull = self.m, self.float, self.hull
+        l1 = self.l1 = hull.deck_z(0.4) + 0.11
+        x0, x1, hw = -0.62, 0.48, 0.125
+        box((x1 - x0, 2 * hw, l1 - 0.14), ((x0 + x1) / 2, 0, (l1 + 0.14) / 2), m["grey"], parent=f)
+        box((x1 - x0 - 0.02, 2 * hw - 0.02, 0.004), ((x0 + x1) / 2, 0, l1 + 0.001), m["deck"], parent=f, bevel=False)
+        mb = MeshBuilder("deckhouse")
+        for side in (1, -1):
+            for x in (-0.5, -0.3, 0.05, 0.2, 0.38):
+                mb.tube([(x, side * hw, l1 - 0.035), (x, side * (hw + 0.002), l1 - 0.035)], 0.006, m["bore"], sides=8)
+        mb.finish(parent=f)
+        bx = 0.3
+        z = l1
+        mb = MeshBuilder("tower")
+        for k, (l, w, h) in enumerate(((0.32, 0.135, 0.1), (0.28, 0.125, 0.1), (0.24, 0.112, 0.095), (0.2, 0.1, 0.09), (0.17, 0.092, 0.085))):
+            x0_, x1_ = bx - l / 2 - 0.02 * k, bx + l / 2 - 0.02 * k
+            mb.loft([_plan(x0_, x1_, w, 0.04, z, 0.012), _plan(x0_, x1_, w, 0.04, z + h, 0.012)], m["grey"])
+            mb.loft([_plan(x0_ - 0.006, x1_ + 0.006, w + 0.006, 0.042, z + h, 0.012), _plan(x0_ - 0.006, x1_ + 0.006, w + 0.006, 0.042, z + h + 0.008, 0.012)], m["deck"])
+            if k in (1, 4):
+                for j in range(5):
+                    mb.box((x1_ + 0.0012, -w * 0.55 + w * 1.1 * j / 4, z + h * 0.62), (0.004, w * 0.2, 0.03), m["glass"])
+                for side in (1, -1):
+                    for xx in (x1_ - 0.06, x1_ - 0.12):
+                        mb.box((xx, side * (w + 0.0012), z + h * 0.62), (0.035, 0.004, 0.03), m["glass"])
+            if k == 3:
+                mb.box((x1_ - 0.05, 0.0, z + h + 0.004), (0.08, 0.44, 0.012), m["grey"])
+                for side in (1, -1):
+                    mb.box((x1_ - 0.05, side * 0.22, z + h + 0.022), (0.08, 0.006, 0.034), m["grey"])
+            z += h + 0.008
+        self.l2 = z
+        # The director on the roof, with a team band.
+        dx = bx - 0.06
+        mb.tube([(dx, 0, z), (dx, 0, z + 0.05)], 0.04, m["grey"], sides=16)
+        mb.box((dx, 0, z + 0.08), (0.11, 0.1, 0.06), m["grey"])
+        mb.box((dx, 0, z + 0.113), (0.104, 0.094, 0.008), m["team"])
+        mb.box((dx + 0.056, 0, z + 0.085), (0.002, 0.06, 0.014), m["glass"])
+        mb.finish(parent=f)
+
+    def _build_mast(self):
+        """A tall raked pole mast from the tower, a yard, a platform with a
+        surface radar and the air-search radar turning at the top."""
+        m, f = self.m, self.float
+        mx, base, top = 0.12, self.l2 + 0.08, 1.6
+        mb = MeshBuilder("mast")
+        mb.tube([(mx + 0.03, 0, self.l2), (mx, 0, top)], 0.016, m["grey"], sides=10, radius_end=0.01)
+        for side in (1, -1):
+            mb.tube([(mx - 0.12, side * 0.1, self.l1), (mx + 0.012, 0, base + 0.25)], 0.009, m["grey"], sides=8)
+        pz = base + 0.2
+        mb.tube([(mx + 0.01, 0, pz - 0.01), (mx + 0.01, 0, pz + 0.004)], 0.07, m["grey"], sides=18)
+        mb.box((mx + 0.06, 0, pz + 0.045), (0.014, 0.11, 0.04), m["gun"], rot=(0, -0.25, 0))
+        yz = pz + 0.16
+        mb.tube([(mx + 0.006, -0.24, yz), (mx + 0.006, 0.24, yz)], 0.006, m["grey"], sides=8)
+        mb.finish(parent=f)
+        self.radar = empty("radar", (mx, 0, top - 0.06), parent=f)
+        rb = MeshBuilder("air_radar")
+        rb.tube([(0, 0, -0.03), (0, 0, 0.01)], 0.014, m["gun"], sides=10)
+        w, h, zc = 0.34, 0.13, 0.08
+        for k in range(8):
+            rb.box((0, -w / 2 + w * k / 7, zc), (0.007, 0.006, h), m["gun"])
+        for z in (zc - h / 2, zc, zc + h / 2):
+            rb.box((0, 0, z), (0.007, w + 0.006, 0.006), m["gun"])
+        rb.finish(parent=self.radar)
+        self.pennant = Streamer(m["team"], f, (mx - 0.004, 0, yz - 0.01), length=0.34, height=0.06, segments=5)
+        for side in (1, -1):
+            stretch(rod(0.002, m["black"], parent=f, verts=4), (mx, side * 0.23, yz), (-0.5, side * 0.03, 0.95))
+
+    def _build_funnels(self):
+        m, f = self.m, self.float
+        self.funnels, self.haze = [], []
+        x, z0 = -0.12, self.l1
+        self._funnel(x, z0, 1.02, seed=71)
+        funnel = [c for c in f.children if c.name.startswith("funnel")][-1]
+        funnel.scale = (1.6, 1.9, 1.0)
+        # The after mast on the deckhouse.
+        stretch(rod(0.009, m["grey"], parent=f, verts=8), (-0.5, 0, self.l1), (-0.52, 0, 1.0))
+
+    def _build_amidships(self):
+        m, f, hull = self.m, self.float, self.hull
+        for side in (1, -1):
+            self._boat(-0.36, side)
+            for x in (0.08, -0.56):
+                self._tub(x, side * 0.215, hull.deck_z(x), side * 1.1)
+        mb = MeshBuilder("vents")
+        for x, y in ((-0.7, 0.16), (-0.7, -0.16), (0.52, 0.17), (0.52, -0.17)):
+            z = hull.deck_z(x)
+            mb.tube([(x, y, z), (x, y, z + 0.05)], 0.013, m["grey"], sides=10)
+            mb.tube([(x, y, z + 0.05), (x, y, z + 0.062)], 0.023, m["grey"], sides=12)
+        mb.finish(parent=f)
+
+    def _build_quarterdeck(self):
+        """The after gun house, a team landing circle on the quarterdeck and
+        the ensign at the stern."""
+        m, f, hull = self.m, self.float, self.hull
+        dz = hull.deck_z
+        self._big_gun(-0.9, dz(-0.9), facing=math.pi)
+        cx = -1.27
+        cz = dz(cx) + 0.004
+        cylinder(0.14, 0.004, (cx, 0, cz), m["team"], verts=40, parent=f)
+        ring(0.14, 0.006, (cx, 0, cz + 0.002), m["white"], segments=40, parent=f).scale = (1, 1, 0.3)
+        for y in (-0.04, 0.04):
+            box((0.11, 0.018, 0.004), (cx, y, cz + 0.003), m["white"], parent=f, bevel=False)
+        box((0.018, 0.08, 0.004), (cx, 0, cz + 0.003), m["white"], parent=f, bevel=False)
+        sx = hull.x(0.0, 1.0) + 0.02
+        staff = empty("staff", (sx, 0, dz(sx)), parent=f)
+        staff.rotation_euler = (0, -0.2, 0)
+        cylinder(0.006, 0.4, (0, 0, 0.2), m["grey"], verts=8, parent=staff)
+        self.ensign = _Flag(m["team"], staff, (-0.005, 0, 0.39), 0.26, 0.17, segments=5)
+
+
+# The portraits are framed lower than the plain warship's (look-at target, size).
+PORTRAIT_FRAMING = {"warship": ((0.03, -0.02, 0.4), 2.8), "heavy_warship": ((0.03, -0.02, 0.5), 3.4)}
+
+UNITS = {"warship": Destroyer, "heavy_warship": Battleship}

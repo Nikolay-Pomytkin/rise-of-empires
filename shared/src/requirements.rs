@@ -136,6 +136,7 @@ pub(crate) fn unit_nouns(unit: UnitType) -> (&'static str, &'static str) {
         UnitType::Infantry => ("foot soldier", "foot soldiers"),
         UnitType::FishingBoat => ("fishing boat", "fishing boats"),
         UnitType::Warship => ("warship", "warships"),
+        UnitType::HeavyWarship => ("heavy warship", "heavy warships"),
         UnitType::Scholar => ("scholar", "scholars"),
         UnitType::Scout => ("scout", "scouts"),
         UnitType::Archer => ("archer", "archers"),

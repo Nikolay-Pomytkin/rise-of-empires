@@ -24,7 +24,7 @@ fn army(snapshot: &WorldSnapshot, player: PlayerId) -> usize {
         .filter(|e| e.owner == Some(player))
         .filter(|e| {
             matches!(e.entity_type, EntityType::Unit(unit)
-                if unit.is_military() && unit != UnitType::Warship)
+                if unit.is_land_military())
         })
         .count()
 }
@@ -603,9 +603,11 @@ fn an_opponent_across_the_sea_rows_its_army_over() {
         }
         let snapshot = runtime.get_snapshot().expect("snapshot");
         let mine = |e: &&EntitySnapshot| e.owner == Some(ai);
-        for e in snapshot.entities.iter().filter(mine).filter(|e| {
-            matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military() && unit != UnitType::Warship)
-        }) {
+        for e in
+            snapshot.entities.iter().filter(mine).filter(
+                |e| matches!(e.entity_type, EntityType::Unit(unit) if unit.is_land_military()),
+            )
+        {
             let (x, z) = (e.position[0], e.position[2]);
             rowing |= !runtime.map().is_land(x, z);
             landed |= regions.at(x, z) == ours;

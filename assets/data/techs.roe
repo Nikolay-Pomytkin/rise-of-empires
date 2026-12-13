@@ -1139,6 +1139,48 @@ TechTree(
             researched_at: Dockyard,
             line: Some("galley"),
         ),
+        (
+            id: "heavy_warship_2",
+            name: "Galleons",
+            description: "War Galleys become Galleons: every one you have, and every one you train",
+            cost: (food: 200, wood: 150, knowledge: 75),
+            research_time_ticks: 600,
+            effects: [
+                UnitUpgrade(unit: HeavyWarship, tier: 2),
+            ],
+            requires: [],
+            required_age: Some("medieval_age"),
+            researched_at: Dockyard,
+            line: Some("heavy_warship"),
+        ),
+        (
+            id: "heavy_warship_3",
+            name: "Dreadnoughts",
+            description: "Galleons become Dreadnoughts: every one you have, and every one you train",
+            cost: (food: 400, wood: 300, gold: 150, knowledge: 200),
+            research_time_ticks: 800,
+            effects: [
+                UnitUpgrade(unit: HeavyWarship, tier: 3),
+            ],
+            requires: ["heavy_warship_2"],
+            required_age: Some("enlightenment_age"),
+            researched_at: Dockyard,
+            line: Some("heavy_warship"),
+        ),
+        (
+            id: "heavy_warship_4",
+            name: "Battleships",
+            description: "Dreadnoughts become Battleships: every one you have, and every one you train",
+            cost: (food: 600, wood: 450, gold: 300, knowledge: 300, oil: 150),
+            research_time_ticks: 1000,
+            effects: [
+                UnitUpgrade(unit: HeavyWarship, tier: 4),
+            ],
+            requires: ["heavy_warship_3"],
+            required_age: Some("modern_age"),
+            researched_at: Dockyard,
+            line: Some("heavy_warship"),
+        ),
         // The temple's lines: religion (its city's defence) and taxation
         // (gold from land). Levels add to the ones before.
         (

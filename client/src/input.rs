@@ -815,7 +815,7 @@ fn own_units(
 }
 
 /// The selected units of the player's own that are sent to fight:
-/// soldiers and galleys (citizens only strike back).
+/// soldiers and both warship lines (citizens only strike back).
 pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
@@ -825,7 +825,7 @@ pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Ve
         .iter()
         .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
         .filter(|e| e.owner == Some(selection.active_player))
-        // Soldiers and galleys: citizens fight back, but aren't sent to.
+        // Soldiers and warships: citizens fight back, but aren't sent to.
         .filter(|e| match e.entity_type {
             EntityType::Unit(unit) => {
                 unit != shared::UnitType::Citizen

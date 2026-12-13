@@ -11,6 +11,7 @@ mod building;
 pub mod curved_walls;
 mod doodads;
 mod formation;
+mod gate_range;
 mod grid;
 mod health_bar;
 mod lines;
@@ -56,6 +57,7 @@ impl Plugin for RenderPlugin {
             curved_walls::CurvedWallMaterialPlugin,
         ))
         .init_resource::<DrawnBorders>()
+        .init_resource::<gate_range::DrawnGateRange>()
         .init_resource::<HealthBarArt>()
         .init_resource::<MoveMarkerArt>()
         .init_resource::<MoveMarkerQueue>()
@@ -133,9 +135,16 @@ impl Plugin for RenderPlugin {
                 .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
         )
         .add_systems(
+            Update,
+            gate_range::update_gate_range
+                .after(curved_walls::sync_curved_wall_network)
+                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+        )
+        .add_systems(
             OnEnter(GameState::MainMenu),
             (
                 teardown_borders,
+                gate_range::teardown_gate_range,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -148,6 +157,7 @@ impl Plugin for RenderPlugin {
             OnEnter(GameState::PlayMenu),
             (
                 teardown_borders,
+                gate_range::teardown_gate_range,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -160,6 +170,7 @@ impl Plugin for RenderPlugin {
             OnEnter(GameState::Multiplayer),
             (
                 teardown_borders,
+                gate_range::teardown_gate_range,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,
@@ -172,6 +183,7 @@ impl Plugin for RenderPlugin {
             OnEnter(GameState::GameSetup),
             (
                 teardown_borders,
+                gate_range::teardown_gate_range,
                 teardown_roads,
                 teardown_rally_markers,
                 teardown_move_markers,

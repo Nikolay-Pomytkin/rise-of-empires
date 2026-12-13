@@ -309,6 +309,7 @@ ANIM_FPS = {
 UNIT_CFG = {
     "fishing_boat": (3, 0.0, 0.55, {"idle": 4.0}),
     "warship": (3, 0.0, 0.95, {"idle": 4.0}),
+    "heavy_warship": (3, 0.0, 1.1, {"idle": 4.0}),
     # On foot, like a citizen: the same filter, shadow and ring.
     "scout": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
     # Soldiers on foot: the citizen's filter, shadow and ring too.
@@ -345,6 +346,13 @@ OUTLINE = np.array([0.16, 0.11, 0.08])
 # and the manifest gives it its own, lower density so it keeps its size on
 # screen.
 MAX_SHEET = 2048
+
+# Units kept at fewer texture pixels per world pixel than their sheets'
+# limit allows, every era's look of the line alike: the heavy warships,
+# whose four looks would otherwise weigh as much again as the warship's.
+# Written as the unit's own `density` in art.roe, so they keep their size
+# on screen.
+UNIT_MAX_DENSITY = {"heavy_warship": 1.2}
 
 
 # -----------------------------------------------------------------------------
@@ -812,6 +820,9 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     for anim, count in info["animations"].items():
         (x0, y0, x1, y1), _ = crops[anim]
         fit = min(fit, MAX_SHEET / ((x1 - x0) * count), MAX_SHEET / ((y1 - y0) * info["directions"]))
+    cap = UNIT_MAX_DENSITY.get(strip_era(key)[0])
+    if cap is not None:
+        fit = min(fit, cap / density)
     sheets = {}
     for anim, count in info["animations"].items():
         box, anchor = crops[anim]

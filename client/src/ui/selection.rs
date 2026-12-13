@@ -916,6 +916,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::MountedArcher) => "Mounted Archer",
         EntityType::Unit(UnitType::FishingBoat) => "Fishing Boat",
         EntityType::Unit(UnitType::Warship) => "Galley",
+        EntityType::Unit(UnitType::HeavyWarship) => "War Galley",
         EntityType::Unit(UnitType::Scholar) => "Scholar",
         EntityType::Unit(UnitType::Scout) => "Scout",
         EntityType::Unit(UnitType::Catapult) => "Catapult",
@@ -1011,6 +1012,14 @@ mod tests {
         tech: &tech,
         thing: &thing,
     };
+
+    #[test]
+    fn a_heavy_warships_fallback_name_is_its_first_tier() {
+        assert_eq!(
+            kind_label(EntityType::Unit(UnitType::HeavyWarship)),
+            "War Galley"
+        );
+    }
 
     #[test]
     fn status_describes_work_construction_and_queues() {

@@ -1040,6 +1040,15 @@ fn spawn_node(
     }
 }
 
+/// Ships and fishing boats sail, and hold still when they are not moving.
+/// A fishing boat at its site casts nets instead.
+fn watercraft(kind: UnitType) -> bool {
+    matches!(
+        kind,
+        UnitType::FishingBoat | UnitType::Warship | UnitType::HeavyWarship
+    )
+}
+
 /// Pick a unit's animation and facing from what the snapshot shows. `at`
 /// is where it is drawn, whether that is on water, the fish site it is
 /// netting (a fishing boat), and the enemy it is striking; `works` is how
@@ -1095,8 +1104,9 @@ fn animate_citizen(
                 CitizenAnim::Idle
             }
         }
-        // Boats sail, and a fishing boat at its site casts its nets.
-        UnitType::FishingBoat | UnitType::Warship => {
+        // Boats sail, and a fishing boat at its site casts its nets. A heavy
+        // warship sails and idles like a warship.
+        kind if watercraft(kind) => {
             if let Some(fish) = fish {
                 citizen.direction = direction_index(fish - shown, directions);
                 CitizenAnim::Fish
@@ -1790,6 +1800,15 @@ fn occludes(kind: EntityType) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn heavy_warships_sail_like_warships() {
+        assert!(watercraft(UnitType::HeavyWarship));
+        assert!(watercraft(UnitType::Warship));
+        assert!(watercraft(UnitType::FishingBoat));
+        assert!(!watercraft(UnitType::Catapult));
+        assert!(!watercraft(UnitType::Infantry));
+    }
 
     #[test]
     fn only_things_that_stand_up_hide_units() {

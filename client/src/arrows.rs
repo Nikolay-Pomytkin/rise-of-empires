@@ -5,6 +5,8 @@
 //! where it lands; the bombard, the first gun, fires its ball flat. From the Industrial era's tier on ([`FIREARMS_TIER`])
 //! they shoot with guns: riflemen and dragoons fire bullets, fast and flat,
 //! and guns and steam warships fire shells that burst where they land. A
+//! heavy warship looses a heavier stone, and from the Industrial tier a
+//! larger shell, still fired flat from the ship. A
 //! building that shoots (a castle) looses a volley of arrows from high on
 //! its walls, or of shots once its owner is in that era.
 //!
@@ -108,6 +110,11 @@ impl Missile {
                 radius: 2.5,
                 lobbed: false,
             },
+            // Wider than a galley's shell, and still flat: a ship's gun.
+            UnitType::HeavyWarship if guns => Missile::Shell {
+                radius: 4.0,
+                lobbed: false,
+            },
             UnitType::Catapult if tier >= BOMBARD_TIER => Missile::Shell {
                 radius: 3.5,
                 lobbed: false,
@@ -115,6 +122,8 @@ impl Missile {
             UnitType::Catapult => Missile::Stone(4.5),
             UnitType::Archer if tier < BOMBARD_TIER => Missile::Sling,
             UnitType::Trebuchet => Missile::Stone(6.0),
+            // Before guns, a heavy warship throws a stone rather than an arrow.
+            UnitType::HeavyWarship => Missile::Stone(5.5),
             _ if guns => Missile::Bullet,
             _ => Missile::Arrow,
         }
@@ -553,6 +562,32 @@ mod tests {
             Missile::of(Warship, FIREARMS_TIER),
             Missile::Shell { lobbed: false, .. }
         ));
+        // A heavy warship throws a stone until it has guns, then a larger
+        // shell than a galley's, still flat.
+        assert!(matches!(
+            Missile::of(HeavyWarship, 1),
+            Missile::Stone(radius) if radius > 4.5
+        ));
+        assert!(matches!(Missile::of(HeavyWarship, 2), Missile::Stone(_)));
+        let Missile::Shell {
+            radius: heavy,
+            lobbed: false,
+        } = Missile::of(HeavyWarship, FIREARMS_TIER)
+        else {
+            panic!("a heavy warship's gun");
+        };
+        let Missile::Shell {
+            radius: light,
+            lobbed: false,
+        } = Missile::of(Warship, FIREARMS_TIER)
+        else {
+            panic!("a warship's gun");
+        };
+        assert!(heavy > light);
+        assert!(matches!(
+            Missile::of(HeavyWarship, FIREARMS_TIER + 1),
+            Missile::Shell { lobbed: false, .. }
+        ));
         // A castle shoots with its owner's era.
         assert_eq!(Missile::of_building(2), Missile::Arrow);
         assert_eq!(Missile::of_building(FIREARMS_TIER), Missile::Bullet);
@@ -565,7 +600,15 @@ mod tests {
         assert!(bullet.flight < arrow.flight && bullet.arc() < arrow.arc());
         let lobbed = shot(Missile::of(Catapult, FIREARMS_TIER));
         let flat = shot(Missile::of(Warship, FIREARMS_TIER));
+        let heavy = shot(Missile::of(HeavyWarship, FIREARMS_TIER));
         assert!(lobbed.arc() > flat.arc() && flat.arc() > bullet.arc());
-        assert!(lobbed.missile.bursts() && flat.missile.bursts() && !bullet.missile.bursts());
+        assert!((heavy.flight - flat.flight).abs() < 1e-4);
+        assert!(heavy.arc() < lobbed.arc());
+        assert!(lobbed.missile.bursts() && flat.missile.bursts() && heavy.missile.bursts());
+        assert!(!bullet.missile.bursts());
+        let stone = shot(Missile::of(HeavyWarship, 2));
+        let arrow = shot(Missile::of(Warship, 2));
+        assert!(stone.flight > arrow.flight && stone.arc() > arrow.arc());
+        assert!(stone.missile.bursts() && !arrow.missile.bursts());
     }
 }
