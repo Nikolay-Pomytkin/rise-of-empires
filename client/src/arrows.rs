@@ -220,6 +220,7 @@ pub fn loose_arrows(
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
+    curved_network: Res<crate::render::curved_walls::CurvedWallNetwork>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut stone_art: Local<Option<StoneArt>>,
@@ -303,10 +304,21 @@ pub fn loose_arrows(
         else {
             continue;
         };
-        let (from, to) = (
-            Vec2::new(shooter.position[0], shooter.position[2]),
-            Vec2::new(target.position[0], target.position[2]),
-        );
+        let mut from = Vec2::new(shooter.position[0], shooter.position[2]);
+        if shooter.entity_type == EntityType::Building(BuildingType::Gate) {
+            if let Some(pos) = curved_network.gate_tower_pos(crate::render::walls::tile_of(shooter))
+            {
+                from = pos;
+            }
+        }
+        let mut to = Vec2::new(target.position[0], target.position[2]);
+        if matches!(target.entity_type, EntityType::Building(b) if b.is_wall()) {
+            if let Some(pos) =
+                curved_network.piece_drawn_pos(crate::render::walls::tile_of(&target))
+            {
+                to = pos;
+            }
+        }
         let shown = |owner, at: Vec2| {
             fog.as_deref()
                 .is_none_or(|fog| fog.shows(me, owner, at.x, at.y))

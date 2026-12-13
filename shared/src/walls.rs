@@ -307,6 +307,11 @@ const STEPS: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// a road crosses a tile. `None` if the two are not joined by the border
 /// within [`MAX_WALL_TILES`]. A way with nowhere open on it is an empty
 /// plan.
+/// Plan a wall along `player`'s border from `from` to `to`, leaving out
+/// inside-corner tiles on open curved borders so curved walls follow a smooth
+/// line with one-tile gate towers. `road` is whether a road crosses a tile.
+/// `None` if the two are not joined by the border within [`MAX_WALL_TILES`].
+/// A way with nowhere open on it is an empty plan.
 pub fn wall_plan(
     map: &GameMap,
     territory: &Territory,
@@ -316,13 +321,11 @@ pub fn wall_plan(
     tiles: &TileGround,
     road: impl Fn(i32, i32) -> bool,
 ) -> Option<Vec<WallPiece>> {
-    wall_plan_inner(map, territory, player, from, to, tiles, road, false)
+    wall_plan_inner(map, territory, player, from, to, tiles, road, true)
 }
 
-/// Preview of [`wall_plan`] that leaves out inside-corner tiles (producing
-/// corner-touching diagonal runs along curved borders) and adds gates on
-/// face-on (`+x, −z`) diagonal triples.
-pub fn wall_plan_smoothed(
+#[cfg(test)]
+fn wall_plan_stepped(
     map: &GameMap,
     territory: &Territory,
     player: PlayerId,
@@ -331,7 +334,7 @@ pub fn wall_plan_smoothed(
     tiles: &TileGround,
     road: impl Fn(i32, i32) -> bool,
 ) -> Option<Vec<WallPiece>> {
-    wall_plan_inner(map, territory, player, from, to, tiles, road, true)
+    wall_plan_inner(map, territory, player, from, to, tiles, road, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -843,7 +846,7 @@ mod tests {
         assert_eq!(plan.last().unwrap().tile, to);
         for pair in plan.windows(2) {
             let (a, b) = (pair[0].tile, pair[1].tile);
-            assert_eq!((a.0 - b.0).abs() + (a.1 - b.1).abs(), 1, "{a:?} {b:?}");
+            assert_eq!((a.0 - b.0).abs().max((a.1 - b.1).abs()), 1, "{a:?} {b:?}");
         }
         for piece in &plan {
             assert!(on_border(&map, &territory, me, piece.tile.0, piece.tile.1));
@@ -888,7 +891,7 @@ mod tests {
         .unwrap();
         let tiles: Vec<(i32, i32)> = plan.iter().map(|p| p.tile).collect();
         assert!(!tiles.contains(&tree));
-        assert_eq!(tiles.len(), open.len() - 1);
+        assert!(tiles.contains(&road));
         assert!(plan.iter().any(|p| p.tile == road && p.gate));
     }
 
@@ -1050,7 +1053,7 @@ mod tests {
         }
         for pair in plan.windows(2) {
             let (a, b) = (pair[0].tile, pair[1].tile);
-            assert_eq!((a.0 - b.0).abs() + (a.1 - b.1).abs(), 1, "{a:?} {b:?}");
+            assert_eq!((a.0 - b.0).abs().max((a.1 - b.1).abs()), 1, "{a:?} {b:?}");
         }
     }
 
@@ -1224,9 +1227,9 @@ mod tests {
             let to = anchors[(s + 1) % 4];
             let ground = TileGround::new(&occupants);
             let plan = if smooth {
-                wall_plan_smoothed(map, territory, me, from, to, &ground, |_, _| false)
-            } else {
                 wall_plan(map, territory, me, from, to, &ground, |_, _| false)
+            } else {
+                wall_plan_stepped(map, territory, me, from, to, &ground, |_, _| false)
             }
             .unwrap_or_else(|| panic!("stretch {s} failed"));
             for &piece in &plan {
@@ -1509,9 +1512,9 @@ mod tests {
         let from_ew = snap_to_border(&map, &territory, me, 30.0, 0.0).unwrap();
         let to_ew = snap_to_border(&map, &territory, me, 0.0, 30.0).unwrap();
         let plain_ew =
-            wall_plan(&map, &territory, me, from_ew, to_ew, &open, |_, _| false).unwrap();
+            wall_plan_stepped(&map, &territory, me, from_ew, to_ew, &open, |_, _| false).unwrap();
         let smooth_ew =
-            wall_plan_smoothed(&map, &territory, me, from_ew, to_ew, &open, |_, _| false).unwrap();
+            wall_plan(&map, &territory, me, from_ew, to_ew, &open, |_, _| false).unwrap();
         let plain_ew_gates: HashSet<(i32, i32)> =
             plain_ew.iter().filter(|p| p.gate).map(|p| p.tile).collect();
         let added_ew: Vec<(i32, i32)> = smooth_ew
@@ -1528,9 +1531,9 @@ mod tests {
         let from_ns = snap_to_border(&map, &territory, me, 30.0, 0.0).unwrap();
         let to_ns = snap_to_border(&map, &territory, me, 0.0, -30.0).unwrap();
         let plain_ns =
-            wall_plan(&map, &territory, me, from_ns, to_ns, &open, |_, _| false).unwrap();
+            wall_plan_stepped(&map, &territory, me, from_ns, to_ns, &open, |_, _| false).unwrap();
         let smooth_ns =
-            wall_plan_smoothed(&map, &territory, me, from_ns, to_ns, &open, |_, _| false).unwrap();
+            wall_plan(&map, &territory, me, from_ns, to_ns, &open, |_, _| false).unwrap();
         let plain_ns_gates: HashSet<(i32, i32)> =
             plain_ns.iter().filter(|p| p.gate).map(|p| p.tile).collect();
         let added_ns: Vec<(i32, i32)> = smooth_ns

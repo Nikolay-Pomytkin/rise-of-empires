@@ -520,6 +520,26 @@ def gate_small_z_w4():
     gate("z", tier=4, wings=False)
 
 
+def gate_small_ew():
+    rotated(lambda: gate("x", seed=11, wings=False), -45)
+
+
+def gate_small_ew_w1():
+    rotated(lambda: gate("x", seed=11, tier=1, wings=False), -45)
+
+
+def gate_small_ew_w2():
+    rotated(lambda: gate("x", seed=11, tier=2, wings=False), -45)
+
+
+def gate_small_ew_w3():
+    rotated(lambda: gate("x", seed=11, tier=3, wings=False), -45)
+
+
+def gate_small_ew_w4():
+    rotated(lambda: gate("x", seed=11, tier=4, wings=False), -45)
+
+
 def wall_portrait():
     """A short straight run: three pillars and the two spans between them."""
     for k, x in enumerate((-1.0, 0.0, 1.0)):
@@ -539,29 +559,20 @@ def gate_portrait():
 
 LOOKS = {
     "wall_post": wall_post,
-    "wall_span_x": wall_span_x,
-    "wall_span_z": wall_span_z,
-    "wall_span_screen_ew": wall_span_screen_ew,
-    "wall_span_screen_ns": wall_span_screen_ns,
-    "gate_x": gate_x,
-    "gate_z": gate_z,
-    "gate_x_w1": gate_x_w1,
-    "gate_z_w1": gate_z_w1,
-    "gate_x_w2": gate_x_w2,
-    "gate_z_w2": gate_z_w2,
-    "gate_x_w3": gate_x_w3,
-    "gate_z_w3": gate_z_w3,
-    "gate_x_w4": gate_x_w4,
-    "gate_z_w4": gate_z_w4,
     "gate_small_x": gate_small_x,
     "gate_small_z": gate_small_z,
+    "gate_small_ew": gate_small_ew,
     "gate_small_x_w1": gate_small_x_w1,
     "gate_small_z_w1": gate_small_z_w1,
+    "gate_small_ew_w1": gate_small_ew_w1,
     "gate_small_x_w2": gate_small_x_w2,
     "gate_small_z_w2": gate_small_z_w2,
+    "gate_small_ew_w2": gate_small_ew_w2,
     "gate_small_x_w3": gate_small_x_w3,
     "gate_small_z_w3": gate_small_z_w3,
+    "gate_small_ew_w3": gate_small_ew_w3,
     "gate_small_x_w4": gate_small_x_w4,
     "gate_small_z_w4": gate_small_z_w4,
+    "gate_small_ew_w4": gate_small_ew_w4,
 }
 PORTRAIT_LOOKS = {"wall": wall_portrait, "gate": gate_portrait}

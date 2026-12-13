@@ -675,20 +675,24 @@ def wall_pier(at=(0.0, 0.0), seed=0):
     models.rotated(lambda: post(at=at, seed=seed, pennant=False, slim=True), 45)
 
 
-def gate_diag_ew():
-    models.rotated(lambda: gate("x", seed=11, run_half=math.sqrt(2.0)), -45)
-
-
-def gate_diag_ns():
-    models.rotated(lambda: gate("x", seed=12, run_half=math.sqrt(2.0)), 45)
-
-
 def gate_small_ew():
     models.rotated(lambda: gate("x", seed=11, wings=False), -45)
 
 
-def gate_small_ns():
-    models.rotated(lambda: gate("x", seed=12, wings=False), 45)
+def gate_small_ew_w1():
+    models.rotated(lambda: gate("x", seed=11, tier=1, wings=False), -45)
+
+
+def gate_small_ew_w2():
+    models.rotated(lambda: gate("x", seed=11, tier=2, wings=False), -45)
+
+
+def gate_small_ew_w3():
+    models.rotated(lambda: gate("x", seed=11, tier=3, wings=False), -45)
+
+
+def gate_small_ew_w4():
+    models.rotated(lambda: gate("x", seed=11, tier=4, wings=False), -45)
 
 
 def wall_portrait():
@@ -711,35 +715,21 @@ def gate_portrait():
 # name -> (builder, (lo, hi) bounds), for render_all.STATIC.
 SPRITES = {
     "wall_post": (wall_post, POST_BOUNDS),
-    "wall_span_x": (wall_span_x, SPAN_X_BOUNDS),
-    "wall_span_z": (wall_span_z, SPAN_Z_BOUNDS),
-    "wall_span_screen_ew": (wall_span_screen_ew, SPAN_DIAG_BOUNDS),
-    "wall_span_screen_ns": (wall_span_screen_ns, SPAN_DIAG_BOUNDS),
-    "wall_pier": (wall_pier, PIER_BOUNDS),
-    "gate_diag_ew": (gate_diag_ew, GATE_DIAG_BOUNDS),
-    "gate_diag_ns": (gate_diag_ns, GATE_DIAG_BOUNDS),
-    "gate_x": (gate_x, GATE_X_BOUNDS),
-    "gate_z": (gate_z, GATE_Z_BOUNDS),
-    "gate_x_w1": (gate_x_w1, GATE_X_BOUNDS),
-    "gate_z_w1": (gate_z_w1, GATE_Z_BOUNDS),
-    "gate_x_w2": (gate_x_w2, GATE_X_BOUNDS),
-    "gate_z_w2": (gate_z_w2, GATE_Z_BOUNDS),
-    "gate_x_w3": (gate_x_w3, GATE_X_BOUNDS),
-    "gate_z_w3": (gate_z_w3, GATE_Z_BOUNDS),
-    "gate_x_w4": (gate_x_w4, GATE_X_BOUNDS),
-    "gate_z_w4": (gate_z_w4, GATE_Z_BOUNDS),
     "gate_small_x": (gate_small_x, GATE_SMALL_X_BOUNDS),
     "gate_small_z": (gate_small_z, GATE_SMALL_Z_BOUNDS),
     "gate_small_ew": (gate_small_ew, GATE_SMALL_DIAG_BOUNDS),
-    "gate_small_ns": (gate_small_ns, GATE_SMALL_DIAG_BOUNDS),
     "gate_small_x_w1": (gate_small_x_w1, GATE_SMALL_X_BOUNDS),
     "gate_small_z_w1": (gate_small_z_w1, GATE_SMALL_Z_BOUNDS),
+    "gate_small_ew_w1": (gate_small_ew_w1, GATE_SMALL_DIAG_BOUNDS),
     "gate_small_x_w2": (gate_small_x_w2, GATE_SMALL_X_BOUNDS),
     "gate_small_z_w2": (gate_small_z_w2, GATE_SMALL_Z_BOUNDS),
+    "gate_small_ew_w2": (gate_small_ew_w2, GATE_SMALL_DIAG_BOUNDS),
     "gate_small_x_w3": (gate_small_x_w3, GATE_SMALL_X_BOUNDS),
     "gate_small_z_w3": (gate_small_z_w3, GATE_SMALL_Z_BOUNDS),
+    "gate_small_ew_w3": (gate_small_ew_w3, GATE_SMALL_DIAG_BOUNDS),
     "gate_small_x_w4": (gate_small_x_w4, GATE_SMALL_X_BOUNDS),
     "gate_small_z_w4": (gate_small_z_w4, GATE_SMALL_Z_BOUNDS),
+    "gate_small_ew_w4": (gate_small_ew_w4, GATE_SMALL_DIAG_BOUNDS),
 }
 # name -> (builder, look-at target, framed size, camera elevation), for
 # render_all.PORTRAITS.
