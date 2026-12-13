@@ -174,6 +174,9 @@ pub struct PlayerState {
     pub population_cap: u32,
     pub current_age: AgeId,
     pub researched_techs: Vec<String>,
+    /// Bought once per empire, even if it later loses every gate.
+    #[serde(default)]
+    pub gate_upgrades: Vec<shared::GateUpgrade>,
     #[serde(skip)]
     pub tech_modifiers: TechModifiers,
     /// The most of each resource the player can hold, from their finished
@@ -233,6 +236,7 @@ impl PlayerState {
             population_cap: 0,
             current_age: start,
             researched_techs: Vec::new(),
+            gate_upgrades: Vec::new(),
             tech_modifiers: TechModifiers::default(),
             storage: ResourceBundle::ZERO,
             income: ResourceBundle::ZERO,

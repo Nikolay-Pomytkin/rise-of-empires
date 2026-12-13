@@ -159,8 +159,7 @@ enum Card {
         capacity: u32,
         notes: Vec<String>,
     },
-    /// A gate: the special fittings it can still be given, a tile for
-    /// each, and what it does.
+    /// A gate: one tile per empire upgrade and the current effect.
     Gate {
         building: EntityId,
         notes: Vec<String>,
@@ -999,7 +998,7 @@ pub fn ui_command_card(
                 });
             }
             Card::Gate { building, notes } => {
-                heading(ui, "Gate", width);
+                heading(ui, "Upgrade all gates", width);
                 // A tile for each fitting the gate's definition offers,
                 // from the gate's own snapshot entry: fitted ones shown
                 // done, the rest at their price.
@@ -1028,16 +1027,16 @@ pub fn ui_command_card(
                         tiles.push(Tile {
                             title: fitting.kind.label().to_owned(),
                             subtitle: if fitted {
-                                "Fitted".to_owned()
+                                "Unlocked".to_owned()
                             } else {
                                 lock.clone().unwrap_or_default()
                             },
                             tooltip: if fitted {
-                                format!("Already fitted with {}: {what}.", fitting.kind.label())
+                                format!("{} unlocked for all your gates.", fitting.kind.label())
                             } else if let Some(why) = &lock {
-                                format!("{why}. {what}.")
+                                format!("{why}. Each gate {what}.")
                             } else {
-                                format!("Fit {}: {what}.", fitting.kind.label())
+                                format!("Buy {} once for all current and future gates. Each gate {what}.", fitting.kind.label())
                             },
                             price: (!fitted).then_some(fitting.cost.clone()),
                             short,
@@ -1514,7 +1513,7 @@ fn garrison_card(
 }
 
 const GATE_PANEL_INTRO: &str =
-    "Your units pass through; fit stronger weapons here as your empire advances.";
+    "Buy each upgrade once for all your gates, including those you build later.";
 
 /// Lines under the gate tiles: the fitted note, or a short line when none.
 fn gate_panel_under_tiles(notes: &[String]) -> Vec<&str> {
@@ -1548,7 +1547,7 @@ fn gate_shooting(fitting: &shared::GateUpgradeDef, tick_rate: u32) -> String {
     )
 }
 
-/// Why `player` can't fit `fitting` to `gate` yet, besides its price.
+/// Why `player` can't buy this empire upgrade yet, besides its price.
 fn gate_upgrade_blocker(
     fitting: &shared::GateUpgradeDef,
     fitted: &[GateUpgrade],
@@ -1581,7 +1580,7 @@ fn gate_card(one: &EntitySnapshot, def: &BuildingDef, tick_rate: u32) -> Card {
         .max_by_key(|fitting| fitting.kind.tier())
         .map(|fitting| {
             format!(
-                "Fitted with {}: {}.",
+                "{}: each gate {}.",
                 fitting.kind.label(),
                 gate_shooting(fitting, tick_rate)
             )
@@ -3438,7 +3437,7 @@ mod tests {
             Card::Gate { building, notes } => {
                 assert_eq!(building, EntityId::new(7));
                 assert!(
-                    !notes.iter().any(|note| note.contains("Fitted with")),
+                    gate_panel_under_tiles(&notes)[0].contains("all your gates"),
                     "{notes:?}"
                 );
             }
@@ -3450,7 +3449,7 @@ mod tests {
                 assert!(
                     notes
                         .iter()
-                        .any(|note| note.contains("Fitted with Arrow slits")),
+                        .any(|note| note.contains("Arrow slits: each gate")),
                     "{notes:?}"
                 );
                 assert!(

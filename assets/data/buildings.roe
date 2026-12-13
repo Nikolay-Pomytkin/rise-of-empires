@@ -416,7 +416,7 @@ BuildingDefs(
             building_type: Gate,
             category: Military,
             name: "Gate",
-            description: "A gate in your wall: your units walk through it, and it stays shut to everyone else. As strong as the wall. Select a finished gate to fit stronger weapons to it as your empire advances; each fitting is bought once for that gate, and it shoots at enemies near it",
+            description: "Your units walk through a gate, and it stays shut to everyone else. As strong as the wall. Select any finished gate to upgrade all your gates, including those you build later",
             cost: (stone: 6),
             build_ticks: 80,
             hp: 500,
@@ -424,13 +424,11 @@ BuildingDefs(
             sight: 3.0,
             armor: 3,
             required_age: Some("classical_age"),
-            // Arrow slits: fitted for a price to a finished gate
-            // (GameCommand::UpgradeGate), it shoots like a castle, less
-            // strongly, at enemies within reach of its walls.
+            // Each tier is bought once for the whole empire.
             gate_upgrades: [
                 (
                     kind: Arrows,
-                    cost: (wood: 10, stone: 30),
+                    cost: (wood: 15, stone: 45),
                     attack: (
                         attack: 6,
                         range: 6.0,
@@ -442,7 +440,7 @@ BuildingDefs(
                 ),
                 (
                     kind: Crossbows,
-                    cost: (wood: 25, stone: 60),
+                    cost: (wood: 40, stone: 90),
                     required_age: Some("medieval_age"),
                     requires: Some(Arrows),
                     attack: (
@@ -456,7 +454,7 @@ BuildingDefs(
                 ),
                 (
                     kind: GunPorts,
-                    cost: (wood: 40, stone: 90, gold: 30),
+                    cost: (wood: 60, stone: 135, gold: 45),
                     required_age: Some("enlightenment_age"),
                     requires: Some(Crossbows),
                     attack: (
@@ -470,7 +468,7 @@ BuildingDefs(
                 ),
                 (
                     kind: MachineGuns,
-                    cost: (stone: 120, gold: 60, oil: 20),
+                    cost: (stone: 180, gold: 90, oil: 30),
                     required_age: Some("modern_age"),
                     requires: Some(GunPorts),
                     attack: (

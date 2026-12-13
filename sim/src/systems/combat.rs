@@ -303,7 +303,6 @@ type Towers<'w, 's> = Query<
         &'static SimPosition,
         &'static Building,
         &'static mut Tower,
-        Option<&'static GateUpgrades>,
     ),
     (Without<UnderConstruction>, Without<Assimilating>),
 >;
@@ -346,6 +345,7 @@ pub fn combat_system(
     mut commands: Commands,
     tick: Res<TickScheduler>,
     game_data: Res<GameData>,
+    sim_world: Res<SimWorld>,
     modifiers: Res<PlayerModifiers>,
     map: Res<WorldMap>,
     obstacles: Res<Obstacles>,
@@ -735,6 +735,7 @@ pub fn combat_system(
     let armed = armed_town_centers(&game_data, &modifiers, &territory, &temples);
     tower_volleys(
         &game_data,
+        &sim_world,
         &armed,
         &modifiers,
         &field,
@@ -777,10 +778,10 @@ fn from_walls(at: (f32, f32), half: f32, mark: &Mark) -> f32 {
 /// is up: its arrows, plus one per soldier garrisoned in it, each a blow
 /// from the building's attack and its owner's attack research, less the
 /// target's armour. The building counts as the striker, so the target turns
-/// on it. A gate shoots only once fitted (`gate_upgrades` in
-/// `buildings.roe`), with the first fitting it has.
+/// on it. A gate uses its current owner's highest gate upgrade.
 fn tower_volleys(
     game_data: &GameData,
+    sim_world: &SimWorld,
     armed: &BTreeMap<EntityId, BuildingAttack>,
     modifiers: &PlayerModifiers,
     field: &Field,
@@ -802,7 +803,7 @@ fn tower_volleys(
         *inside.entry(within.0).or_default() += 1;
     }
     for (id, entity) in order {
-        let Ok((_, _, owner, pos, building, mut tower, fitted)) = towers.get_mut(entity) else {
+        let Ok((_, _, owner, pos, building, mut tower)) = towers.get_mut(entity) else {
             continue;
         };
         let me = owner.player_id;
@@ -810,10 +811,7 @@ fn tower_volleys(
         let Some(attack) = def
             .and_then(|def| def.attack)
             .or_else(|| armed.get(&id).copied())
-            .or_else(|| {
-                let fitted = fitted?;
-                def?.highest_gate_attack(&fitted.0)
-            })
+            .or_else(|| def?.highest_gate_attack(&sim_world.get_player(me)?.gate_upgrades))
         else {
             continue;
         };
