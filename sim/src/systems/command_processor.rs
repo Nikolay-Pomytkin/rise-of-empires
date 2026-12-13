@@ -106,8 +106,7 @@ pub fn process_commands(
         map_rares,
         roads,
         requirements,
-        // Nested, so the tuple stays within the sixteen a system takes.
-        (everyone, mut fitted_gates),
+        everyone,
     ): (
         Query<&Mobility>,
         Query<&mut Fisher>,
@@ -133,12 +132,8 @@ pub fn process_commands(
         Res<MapRares>,
         Res<Roads>,
         Res<Requirements>,
-        (
-            // Every unit alive, wherever it is, for what a building requires.
-            Query<(&Unit, &Owner)>,
-            // The special fittings each gate has been given.
-            Query<&mut GateUpgrades>,
-        ),
+        // Every unit alive, wherever it is, for what a building requires.
+        Query<(&Unit, &Owner)>,
     ),
 ) {
     // Advance tick
@@ -746,9 +741,8 @@ pub fn process_commands(
             }
 
             GameCommand::UpgradeGate { gate, upgrade } => {
-                // Only one of the player's own finished, settled gates, and
-                // only a fitting its definition offers that it hasn't got:
-                // paid for when ordered, fitted at once.
+                // A finished, settled gate authorizes the order. The empire
+                // owns the upgrade, so orders through other gates see it too.
                 let Some(entity) = sim_world.get_bevy_entity(gate) else {
                     continue;
                 };
@@ -769,35 +763,25 @@ pub fn process_commands(
                 else {
                     continue;
                 };
-                let Some(fitting) = def.gate_upgrade(upgrade).cloned() else {
+                let Some(fitting) = def.gate_upgrade(upgrade) else {
                     continue;
                 };
-                let Ok(mut fitted) = fitted_gates.get_mut(entity) else {
+                let Some(state) = sim_world.get_player_mut(player) else {
                     continue;
                 };
-                if fitted.has(upgrade) {
+                if state.gate_upgrades.contains(&upgrade)
+                    || fitting
+                        .requires
+                        .is_some_and(|req| !state.gate_upgrades.contains(&req))
+                    || fitting.required_age.as_ref().is_some_and(|age| {
+                        !game_data.tech_tree.age_reached(&state.current_age.0, age)
+                    })
+                {
                     continue;
                 }
-                let Some(state) = sim_world.get_player(player) else {
-                    continue;
-                };
-                if let Some(age) = &fitting.required_age {
-                    if !game_data.tech_tree.age_reached(&state.current_age.0, age) {
-                        continue;
-                    }
+                if state.spend(&fitting.cost) {
+                    state.gate_upgrades.push(upgrade);
                 }
-                if let Some(req) = fitting.requires {
-                    if !fitted.has(req) {
-                        continue;
-                    }
-                }
-                let paid = sim_world
-                    .get_player_mut(player)
-                    .is_some_and(|state| state.spend(&fitting.cost));
-                if !paid {
-                    continue;
-                }
-                fitted.give(upgrade);
             }
 
             GameCommand::Garrison { entities, building } => {

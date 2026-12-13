@@ -130,8 +130,8 @@ pub const TIPS: &[Tip] = &[
         text: "From the Classical Age you can wall your border or a beach in your territory. \
                Pick Wall in the military buildings and click both ends. Gates go in by \
                themselves at roads and along it, open to you and shut to everyone else. Select \
-               a finished gate to fit it with arrow slits, and it will shoot at enemies \
-               coming near.",
+               any finished gate to buy arrow slits for all your gates, even the ones you \
+               build later.",
     },
     Tip {
         title: "Castles",

@@ -242,9 +242,8 @@ pub struct EntitySnapshot {
     /// A merchant's camp at a rare resource site (`GameCommand::Exploit`).
     #[serde(default)]
     pub merchant: Option<crate::rares::MerchantState>,
-    /// Special fittings this building has been given (a gate's):
-    /// [`GateUpgrade`]s, in the order they were fitted. Empty for anything
-    /// else.
+    /// The current owner's upgrades in purchase order, shown on every
+    /// finished gate. Empty for other entities and unfinished gates.
     #[serde(default)]
     pub gate_upgrades: Vec<GateUpgrade>,
 }

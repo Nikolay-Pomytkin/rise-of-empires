@@ -45,9 +45,8 @@ type HiddenState<'a> = (
 );
 
 /// Fighting state that the snapshot carries only in part, the countdowns
-/// of wonders that send out soldiers, castles' aim and cooldown, the
-/// special fittings a gate has been given, and soldiers on their way into
-/// a garrison.
+/// of wonders that send out soldiers, towers' aim and cooldown, and
+/// soldiers on their way into a garrison.
 type FightState<'a> = (
     &'a SimEntity,
     Option<&'a Combatant>,
@@ -58,7 +57,6 @@ type FightState<'a> = (
         Option<&'a Tower>,
         Option<&'a Garrisoning>,
         Option<&'a Facing>,
-        Option<&'a GateUpgrades>,
     ),
 );
 
@@ -245,29 +243,20 @@ fn hidden_state_digest(
     // its way to a garrison is making for.
     let mut fighting: Vec<_> = fights
         .iter()
-        .filter(
-            |(_, c, hit, a, levy, (tower, garrisoning, facing, fitted))| {
-                c.is_some()
-                    || hit.is_some()
-                    || a.is_some()
-                    || levy.is_some()
-                    || tower.is_some()
-                    || garrisoning.is_some()
-                    || facing.is_some()
-                    || fitted.is_some()
-            },
-        )
+        .filter(|(_, c, hit, a, levy, (tower, garrisoning, facing))| {
+            c.is_some()
+                || hit.is_some()
+                || a.is_some()
+                || levy.is_some()
+                || tower.is_some()
+                || garrisoning.is_some()
+                || facing.is_some()
+        })
         .collect();
     fighting.sort_by_key(|row| row.0.id);
     h.len(fighting.len());
-    for (
-        sim_entity,
-        combatant,
-        last_hit,
-        assimilating,
-        levy,
-        (tower, garrisoning, facing, fitted),
-    ) in fighting
+    for (sim_entity, combatant, last_hit, assimilating, levy, (tower, garrisoning, facing)) in
+        fighting
     {
         h.u64(sim_entity.id.0);
         h.option(combatant, |h, c| {
@@ -325,15 +314,6 @@ fn hidden_state_digest(
                 h.f32(value);
             }
         });
-        // Which special fittings a gate has been given (tagged, so a
-        // row with none hashes as it did before gates could be fitted).
-        if let Some(fitted) = fitted {
-            h.u8(0xB2);
-            h.len(fitted.0.len());
-            for kind in &fitted.0 {
-                h.u8(*kind as u8);
-            }
-        }
     }
 
     for value in rng.fingerprint() {
@@ -380,6 +360,14 @@ fn hidden_state_digest(
             h.u32(mods.speed_percent.get(&unit).copied().unwrap_or(0));
         }
         h.u32(mods.water_speed_percent);
+        // Persists even when there is no gate in the snapshot.
+        if !player.gate_upgrades.is_empty() {
+            h.u8(0xB2);
+            h.len(player.gate_upgrades.len());
+            for kind in &player.gate_upgrades {
+                h.u8(*kind as u8);
+            }
+        }
     }
     // Matches won and lost are in the snapshot's player list.
 
@@ -441,7 +429,6 @@ pub fn generate_snapshot(
                 Option<&Facing>,
                 Option<&Vocation>,
                 Option<&Merchant>,
-                Option<&GateUpgrades>,
             ),
         ),
         Without<ResourceNode>,
@@ -494,7 +481,7 @@ pub fn generate_snapshot(
         workplace,
         fisher,
         inside,
-        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant, fitted),
+        (explorer, combatant, assimilating, tower, trader, facing, vocation, merchant),
     ) in entities.iter()
     {
         let entity_type = if let Some(u) = unit {
@@ -603,7 +590,15 @@ pub fn generate_snapshot(
                     deployed: m.deployed,
                 })
             }),
-            gate_upgrades: fitted.map_or_else(Vec::new, |fitted| fitted.0.clone()),
+            gate_upgrades: if entity_type == EntityType::Building(shared::BuildingType::Gate)
+                && site.is_none()
+            {
+                owner
+                    .and_then(|o| sim_world.get_player(o.player_id))
+                    .map_or_else(Vec::new, |player| player.gate_upgrades.clone())
+            } else {
+                Vec::new()
+            },
         };
 
         snapshot.entities.push(entity_snapshot);

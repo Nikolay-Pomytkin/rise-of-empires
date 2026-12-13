@@ -55,6 +55,11 @@ fn is_false(flag: &bool) -> bool {
     !flag
 }
 
+/// The per-gate newtype written by older versions. New games save upgrades
+/// only in `PlayerState`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GateUpgrades(pub Vec<shared::GateUpgrade>);
+
 macro_rules! saved_entity {
     ($($field:ident: $component:ty,)*) => {
         /// One unit or building of a saved match: its id and every
@@ -63,6 +68,8 @@ macro_rules! saved_entity {
         #[serde(default)]
         pub struct SavedEntity {
             pub id: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub gate_upgrades: Option<GateUpgrades>,
             $(
                 #[serde(skip_serializing_if = "Option::is_none")]
                 pub $field: Option<$component>,
@@ -80,6 +87,7 @@ macro_rules! saved_entity {
             fn of(entity: EntityRef, id: EntityId, noticed: Noticed, now: Tick) -> Self {
                 Self {
                     id: id.0,
+                    gate_upgrades: None,
                     $($field: entity.get::<$component>().cloned(),)*
                     new_task: entity
                         .get_ref::<CitizenTask>()
@@ -138,7 +146,6 @@ saved_entity! {
     last_hit: LastHit,
     assimilating: Assimilating,
     tower: Tower,
-    gate_upgrades: GateUpgrades,
     velocity: Velocity,
     move_target: MoveTarget,
     path: Path,
@@ -321,20 +328,13 @@ impl SimRuntime {
             let (new_task, new_target) = (saved_entity.new_task, saved_entity.new_target);
             let mut entity = world.spawn(SimEntity::new(id));
             saved_entity.clone().insert_into(&mut entity);
-            // A gate from a save made before gates could be fitted has
-            // neither component that fitting needs: give it both, empty,
-            // as `spawn_building` does now, so it can be fitted (and
-            // shoots) from here on. A gate saved since has its own.
+            // Gates from before the first upgrade system lacked a tower.
             if entity
                 .get::<Building>()
                 .is_some_and(|building| building.building_type == BuildingType::Gate)
+                && entity.get::<Tower>().is_none()
             {
-                if entity.get::<Tower>().is_none() {
-                    entity.insert(Tower::default());
-                }
-                if entity.get::<GateUpgrades>().is_none() {
-                    entity.insert(GateUpgrades::default());
-                }
+                entity.insert(Tower::default());
             }
             if !new_task {
                 if let Some(mut task) = entity.get_mut::<CitizenTask>() {
@@ -374,6 +374,22 @@ impl SimRuntime {
             }
             for player in &saved.players {
                 sim_world.players.insert(player.id.0, player.clone());
+            }
+            // Older saves can have different levels on different gates.
+            // Keep the best complete ladder for each owner, never sum costs.
+            for gate in &saved.entities {
+                let (Some(old), Some(owner), Some(building)) =
+                    (&gate.gate_upgrades, &gate.owner, &gate.building)
+                else {
+                    continue;
+                };
+                if building.building_type == BuildingType::Gate {
+                    if let Some(player) = sim_world.get_player_mut(owner.player_id) {
+                        if old.0.len() > player.gate_upgrades.len() {
+                            player.gate_upgrades.clone_from(&old.0);
+                        }
+                    }
+                }
             }
             sim_world.market = saved.market;
         }
