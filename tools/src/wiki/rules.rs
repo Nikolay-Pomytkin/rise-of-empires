@@ -718,16 +718,16 @@ fn combat(data: &Data) -> Page {
             "A piece has {} hit points and {} armour, a gate the same. Soldiers who find no one to fight attack the wall in their way; siege engines and infantry bring it down fastest. A wall changes hands with its city.",
             wall.hp, wall.armor
         ),
+        "Select any finished gate to buy upgrades for your entire empire. Pay once per tier, in order. Every gate uses your highest tier, including gates built later. Captured gates use the new owner's upgrades and cannot fire until they finish assimilating.".to_owned(),
     ];
     for fitting in &gate.gate_upgrades {
         let attack = fitting.attack;
         lines.push(format!(
-            "Select a finished gate to fit {} to it, for {} once: every {} it looses {} arrow{} of attack {}, {} tiles from its walls. The fitting stays with the gate if its city is taken.",
+            "{} ({}): every {} each gate fires {} of attack {}, {} tiles from its walls.",
             fitting.kind.label(),
             cost(&fitting.cost),
             seconds(attack.cooldown_ticks),
-            attack.arrows,
-            if attack.arrows == 1 { "" } else { "s" },
+            fitting.kind.volley_phrase(attack.arrows),
             attack.attack,
             tiles(attack.range)
         ));

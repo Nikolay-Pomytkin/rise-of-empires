@@ -434,11 +434,14 @@ pub(crate) fn spawn_building(
     }
     // It shoots only once finished (`combat_system` skips foundations). A
     // town center shoots only while a temple in its city arms it, and a
-    // gate only once fitted with arrow slits (`GateUpgrades`).
-    if def.attack.is_some() || def.building_type == BuildingType::TownCenter {
+    // gate only once its owner has bought arrow slits.
+    if def.attack.is_some()
+        || matches!(
+            def.building_type,
+            BuildingType::TownCenter | BuildingType::Gate
+        )
+    {
         entity_commands.insert(Tower::default());
-    } else if def.building_type == BuildingType::Gate {
-        entity_commands.insert((Tower::default(), GateUpgrades::default()));
     }
     if def.arms_city.is_some() {
         entity_commands.insert(ArmsCity);

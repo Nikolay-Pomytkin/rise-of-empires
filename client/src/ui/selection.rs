@@ -580,9 +580,7 @@ fn armed_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
     Some(attack.range + info.modifiers(player, snapshot).city_range_bonus as f32)
 }
 
-/// How far a fitted gate shoots: the first fitting it has whose definition
-/// numbers an attack (arrow slits), as `tower_volleys` in the sim works
-/// it out.
+/// Range of the owner's highest gate tier, as in `tower_volleys`.
 fn gate_range(session: &SimSession, entity: &EntitySnapshot) -> Option<f32> {
     if entity.entity_type != EntityType::Building(shared::BuildingType::Gate)
         || entity.construction.is_some()

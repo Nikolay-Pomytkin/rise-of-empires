@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::*;
 use shared::{
     check_site, gold_per_trip, route_tiles, tile_grid_step, AiDifficulty, BuildingDef,
-    BuildingType, EntityId, GameCommand, GameMap, GateUpgrade, LandRegions, Occupant, OccupantKind,
-    Placement, PlayerId, QueueKind, Requirement, ResourceBundle, ResourceType, StampedCommand,
-    TechId, Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
+    BuildingType, EntityId, GameCommand, GameMap, LandRegions, Occupant, OccupantKind, Placement,
+    PlayerId, QueueKind, Requirement, ResourceBundle, ResourceType, StampedCommand, TechId,
+    Territory, UnitType, VictoryCondition, WorkDef, BORDER_RADIUS, WONDERS_TO_WIN,
 };
 
 use crate::{
@@ -570,8 +570,6 @@ struct BuildingView {
     /// Work slots, for workplaces: fewer than the data's for a lumber camp
     /// by a small forest.
     slots: Option<u32>,
-    /// Special fittings it has been given (a gate's).
-    gate_upgrades: Vec<GateUpgrade>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -658,7 +656,6 @@ type AiBuildings<'w, 's> = Query<
         Option<&'static UnderConstruction>,
         Option<&'static Workplace>,
         Has<Assimilating>,
-        Option<&'static GateUpgrades>,
     ),
 >;
 
@@ -774,12 +771,10 @@ fn collect_view(
     }
     let claimed: std::collections::BTreeSet<EntityId> = buildings
         .iter()
-        .filter_map(|(.., workplace, _, _)| workplace)
+        .filter_map(|(.., workplace, _)| workplace)
         .flat_map(|workplace| workplace.nodes.iter().map(|claim| claim.node))
         .collect();
-    for (sim, owner, pos, building, queue, site, workplace, assimilating, fitted) in
-        buildings.iter()
-    {
+    for (sim, owner, pos, building, queue, site, workplace, assimilating) in buildings.iter() {
         view.buildings.push(BuildingView {
             id: sim.id,
             owner: owner.player_id,
@@ -789,7 +784,6 @@ fn collect_view(
             footprint: building.footprint,
             under_construction: site.is_some(),
             assimilating,
-            gate_upgrades: fitted.map_or_else(Vec::new, |fitted| fitted.0.clone()),
             queue: queue.map_or_else(Vec::new, |queue| {
                 queue
                     .items
@@ -1710,11 +1704,8 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// The next gate fitting its wall still needs: the finished, settled
-    /// gate nearest its capital that lacks the next ladder rung, when its age
-    /// allows that rung and it can pay now and come by the price. Only on a
-    /// fortifying profile, and never `Saving`: a fitting it can't pay for
-    /// holds nothing back.
+    /// Buy the empire's next gate upgrade through the nearest finished,
+    /// settled gate. Never hold back other spending to save up for it.
     fn fortify_gates(&mut self) -> Progress {
         if !self.profile.fortifies {
             return Progress::OutOfReach;
@@ -1729,23 +1720,21 @@ impl<'a> Turn<'a> {
             return Progress::OutOfReach;
         };
         let tree = &self.rules.data.tech_tree;
-        let next_rung = |fitted: &[GateUpgrade]| -> Option<&shared::GateUpgradeDef> {
-            def.gate_upgrades.iter().find(|upgrade| {
-                !fitted.contains(&upgrade.kind)
-                    && upgrade
-                        .required_age
-                        .as_ref()
-                        .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
-                    && upgrade.requires.is_none_or(|req| fitted.contains(&req))
-            })
+        let fitted = &self.state.gate_upgrades;
+        let Some(fitting) = def.gate_upgrades.iter().find(|upgrade| {
+            !fitted.contains(&upgrade.kind)
+                && upgrade
+                    .required_age
+                    .as_ref()
+                    .is_none_or(|age| tree.age_reached(&self.state.current_age.0, age))
+                && upgrade.requires.is_none_or(|req| fitted.contains(&req))
+        }) else {
+            return Progress::OutOfReach;
         };
         let gate = self
             .own_buildings()
             .filter(|b| {
-                b.building_type == BuildingType::Gate
-                    && !b.under_construction
-                    && !b.assimilating
-                    && next_rung(&b.gate_upgrades).is_some()
+                b.building_type == BuildingType::Gate && !b.under_construction && !b.assimilating
             })
             .min_by(|a, b| {
                 let da = shared::distance(a.x, a.z, capital.x, capital.z);
@@ -1753,9 +1742,6 @@ impl<'a> Turn<'a> {
                 da.total_cmp(&db).then(a.id.cmp(&b.id))
             });
         let Some(gate) = gate else {
-            return Progress::OutOfReach;
-        };
-        let Some(fitting) = next_rung(&gate.gate_upgrades) else {
             return Progress::OutOfReach;
         };
         if !self.budget.can_afford(&fitting.cost) || !self.can_come_by(&fitting.cost) {
@@ -2173,7 +2159,7 @@ impl<'a> Turn<'a> {
             Progress::Saving => return false,
             Progress::Underway | Progress::OutOfReach => {}
         }
-        // Arrow slits in a finished gate, when it can pay now.
+        // An upgrade for all gates, when it can pay now.
         if self.fortify_gates() == Progress::Ordered {
             return true;
         }
@@ -4168,7 +4154,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{grid_position, Claim, MapKind};
+    use shared::{grid_position, Claim, GateUpgrade, MapKind};
 
     const ME: PlayerId = PlayerId(2);
 
@@ -4247,7 +4233,6 @@ mod tests {
                 queue: Vec::new(),
                 queue_full: false,
                 slots: None,
-                gate_upgrades: Vec::new(),
             });
             id
         }
@@ -5465,18 +5450,17 @@ mod tests {
         let (_, gate, _, commands) = gate_age(AiDifficulty::Easy);
         assert!(!has_fitting(&commands, gate), "{commands:?}");
 
-        // Already fitted: nothing ordered.
-        let (mut table, gate, profile, _) = gate_age(AiDifficulty::Medium);
-        table
-            .view
-            .buildings
-            .iter_mut()
-            .find(|b| b.id == gate)
-            .unwrap()
-            .gate_upgrades
-            .push(GateUpgrade::Arrows);
+        // Already bought: adding another gate must not trigger a second order.
+        let (mut table, _, profile, _) = gate_age(AiDifficulty::Medium);
+        table.state.gate_upgrades.push(GateUpgrade::Arrows);
+        table.building(BuildingType::Gate, (12.0, 12.0), false);
         let commands = table.decide_as(&profile, 0, &mut fresh());
-        assert!(!has_fitting(&commands, gate), "{commands:?}");
+        assert!(
+            !commands
+                .iter()
+                .any(|c| matches!(c, GameCommand::UpgradeGate { .. })),
+            "{commands:?}"
+        );
     }
 
     #[test]
@@ -5505,14 +5489,7 @@ mod tests {
         table.building(BuildingType::HangingGardens, (-14.0, -14.0), false);
         table.building(BuildingType::Castle, (6.0, -6.0), false);
         let gate = table.building(BuildingType::Gate, (18.0, 18.0), false);
-        table
-            .view
-            .buildings
-            .iter_mut()
-            .find(|b| b.id == gate)
-            .unwrap()
-            .gate_upgrades
-            .push(GateUpgrade::Arrows);
+        table.state.gate_upgrades.push(GateUpgrade::Arrows);
         let profile = AiProfile {
             expands: false,
             fortifies: true,

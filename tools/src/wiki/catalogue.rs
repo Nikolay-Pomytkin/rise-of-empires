@@ -640,6 +640,7 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             let gate = data.building(BuildingType::Gate);
             let mut notes = vec![
                 "Laid with a wall, never by itself: where a road crosses it, and every so often where there is open land on both sides. Your units walk through; to anyone else it is as shut as the wall. See <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
+                "Buy each tier once at any finished gate. It applies to all your gates, including those you build or capture later.".to_owned(),
             ];
             for fitting in &gate.gate_upgrades {
                 let attack = fitting.attack;
@@ -651,7 +652,7 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                     .map(|age| format!(", from the {}", age.name))
                     .unwrap_or_default();
                 notes.push(format!(
-                    "Select a finished gate to fit {} to it, for {} once{age}: every {} it looses {} of attack {}, {} tiles from its walls.",
+                    "{} ({}{age}): every {} each gate fires {} of attack {}, {} tiles from its walls.",
                     fitting.kind.label(),
                     cost(&fitting.cost),
                     seconds(attack.cooldown_ticks),

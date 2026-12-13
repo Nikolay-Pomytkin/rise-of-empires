@@ -103,9 +103,7 @@ pub struct BuildingDef {
     /// plays with them (see [`crate::requirements`]).
     #[serde(default)]
     pub requires: Vec<Requirement>,
-    /// Special fittings a gate can be given once finished
-    /// (`GameCommand::UpgradeGate`), each at its own price: only gates have
-    /// any.
+    /// Empire upgrades bought at any finished gate (`GameCommand::UpgradeGate`).
     #[serde(default)]
     pub gate_upgrades: Vec<GateUpgradeDef>,
 }
@@ -138,7 +136,7 @@ impl BuildingAttack {
     }
 }
 
-/// A special fitting a gate can be given once it stands
+/// An upgrade for all of an empire's gates
 /// (`GameCommand::UpgradeGate`): what it is, in `buildings.roe` and in a
 /// snapshot's [`crate::EntitySnapshot::gate_upgrades`]. Appended, so the
 /// hash keeps every earlier variant's number.
@@ -204,7 +202,7 @@ impl GateUpgrade {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GateUpgradeDef {
     pub kind: GateUpgrade,
-    /// Paid once, when the fitting is ordered.
+    /// Paid once per empire, when the upgrade is ordered.
     pub cost: ResourceBundle,
     /// What the fitted gate does with it (arrow slits shoot).
     pub attack: BuildingAttack,
@@ -321,7 +319,7 @@ impl BuildingDef {
         self.gate_upgrades.iter().find(|def| def.kind == kind)
     }
 
-    /// The attack of the highest ladder rung fitted on `gate`.
+    /// The attack of the highest tier the owner has bought.
     pub fn highest_gate_attack(&self, fitted: &[GateUpgrade]) -> Option<BuildingAttack> {
         self.gate_upgrades
             .iter()

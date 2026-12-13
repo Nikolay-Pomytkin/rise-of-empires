@@ -500,7 +500,7 @@ fn fittings(runtime: &SimRuntime, id: EntityId) -> Vec<GateUpgrade> {
     entity(runtime, id).expect("standing").gate_upgrades.clone()
 }
 
-/// Fit `upgrade` to `gate` for `player`.
+/// Buy `upgrade` for `player` through `gate`.
 fn fit(runtime: &mut SimRuntime, player: PlayerId, gate: EntityId, upgrade: GateUpgrade) {
     order(runtime, player, GameCommand::UpgradeGate { gate, upgrade });
 }
@@ -562,7 +562,7 @@ fn a_gate_fitted_with_arrow_slits_shoots_at_enemies_in_reach() {
 }
 
 #[test]
-fn only_a_finished_gate_of_yours_can_be_fitted_once() {
+fn a_gate_upgrade_is_paid_once_per_empire_through_any_owned_finished_gate() {
     let (mut runtime, _citizens) = walled_town();
     let (sx, sz) = runtime.map().starts()[0];
     let gate = finished_gate(&mut runtime, (sx + 6.0, sz + 6.0));
@@ -592,7 +592,9 @@ fn only_a_finished_gate_of_yours_can_be_fitted_once() {
     step(&mut runtime, 1);
     assert!(fittings(&runtime, gate).is_empty());
 
-    // Fitted once, a second order changes nothing and pays nothing again.
+    // Even orders through two gates on the same tick only charge once.
+    let other = finished_gate(&mut runtime, (sx - 6.0, sz + 6.0));
+    let rival = super::spawn_finished(&mut runtime, &site_def, RIVAL, (sx - 10.0, sz + 6.0));
     let fitting = runtime
         .building_def(BuildingType::Gate)
         .unwrap()
@@ -604,13 +606,36 @@ fn only_a_finished_gate_of_yours_can_be_fitted_once() {
         .get_player_mut(ME)
         .unwrap()
         .resources = ResourceBundle::new(0, 100, 100);
-    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    let tick = runtime.current_tick() + 1;
+    let buy = |gate, sequence| {
+        super::economy::command(
+            tick,
+            sequence,
+            GameCommand::UpgradeGate {
+                gate,
+                upgrade: GateUpgrade::Arrows,
+            },
+        )
+    };
+    runtime.enqueue_commands(vec![buy(gate, 1), buy(other, 2)]);
     step(&mut runtime, 1);
     assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
     let paid = me(&runtime).resources;
-    fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
+    assert_eq!(fittings(&runtime, other), vec![GateUpgrade::Arrows]);
+    assert!(fittings(&runtime, rival).is_empty());
+    assert!(fittings(&runtime, site).is_empty());
+    assert!(fittings(&runtime, wall).is_empty());
+    fit(&mut runtime, ME, other, GateUpgrade::Arrows);
+    let foundation = runtime.sim_world_mut().get_bevy_entity(site).unwrap();
+    runtime
+        .world_mut()
+        .entity_mut(foundation)
+        .remove::<crate::components::UnderConstruction>();
+    let later = finished_gate(&mut runtime, (sx, sz + 6.0));
     step(&mut runtime, 1);
     assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
+    assert_eq!(fittings(&runtime, later), vec![GateUpgrade::Arrows]);
+    assert_eq!(fittings(&runtime, site), vec![GateUpgrade::Arrows]);
     assert_eq!(me(&runtime).resources, paid);
     assert_eq!(paid.wood, 100 - fitting.cost.wood);
     assert_eq!(paid.stone, 100 - fitting.cost.stone);
@@ -640,6 +665,7 @@ fn a_fitted_gate_is_saved_and_carried_on() {
     assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
 
     let saved = runtime.save().expect("a started match");
+    assert!(saved.entities.iter().all(|e| e.gate_upgrades.is_none()));
     let mut restored = SimRuntime::restore(&saved).expect("carried on");
     assert_eq!(fittings(&restored, gate), vec![GateUpgrade::Arrows]);
     step(&mut runtime, 3);
@@ -648,14 +674,73 @@ fn a_fitted_gate_is_saved_and_carried_on() {
         restored.get_snapshot().unwrap().compute_hash(),
         runtime.get_snapshot().unwrap().compute_hash()
     );
+
+    // Losing the last gate must not lose the upgrade, even across a save.
+    let world = runtime.world_mut();
+    let gone = world.resource::<SimWorld>().get_bevy_entity(gate).unwrap();
+    world.resource_mut::<SimWorld>().unregister_entity(gate);
+    world.despawn(gone);
+    step(&mut runtime, 1);
+    let saved = runtime.save().unwrap();
+    let text = ron::to_string(&saved).unwrap();
+    let mut rebuilt = SimRuntime::restore(&ron::from_str(&text).unwrap()).unwrap();
+    let mut bare = saved;
+    bare.players
+        .iter_mut()
+        .find(|p| p.id == ME)
+        .unwrap()
+        .gate_upgrades
+        .clear();
+    let unarmed = SimRuntime::restore(&bare).unwrap();
+    assert_ne!(
+        rebuilt.get_snapshot().unwrap().compute_hash(),
+        unarmed.get_snapshot().unwrap().compute_hash()
+    );
+    let replacement = finished_gate(&mut rebuilt, (sx + 6.0, sz + 6.0));
+    step(&mut rebuilt, 1);
+    assert_eq!(fittings(&rebuilt, replacement), [GateUpgrade::Arrows]);
+}
+
+#[test]
+fn legacy_per_gate_upgrades_become_the_owners_best_tier() {
+    let setup = SkirmishSetup {
+        map: MapKind::Open,
+        ai_opponents: 0,
+        ..Default::default()
+    };
+    let (mut runtime, _) = SimRuntime::start_match(20, 7, &setup);
+    let (x, z) = runtime.map().starts()[0];
+    let first = finished_gate(&mut runtime, (x + 6.0, z));
+    let second = finished_gate(&mut runtime, (x + 8.0, z));
+    let gate = runtime.building_def(BuildingType::Gate).unwrap().clone();
+    let rival = super::spawn_finished(&mut runtime, &gate, RIVAL, (x - 6.0, z));
+    step(&mut runtime, 1);
+    let mut saved = runtime.save().unwrap();
+    let best = vec![GateUpgrade::Arrows, GateUpgrade::Crossbows];
+    for e in &mut saved.entities {
+        if e.id == first.0 || e.id == second.0 {
+            e.gate_upgrades = Some(crate::save::GateUpgrades(if e.id == first.0 {
+                best.clone()
+            } else {
+                vec![GateUpgrade::Arrows]
+            }));
+        }
+    }
+    // Before empire upgrades there was no corresponding PlayerState field.
+    let old = ron::to_string(&saved)
+        .unwrap()
+        .replace("gate_upgrades:[],", "");
+    let restored = SimRuntime::restore(&ron::from_str(&old).unwrap()).unwrap();
+    assert_eq!(fittings(&restored, first), best);
+    assert_eq!(fittings(&restored, second), best);
+    assert!(fittings(&restored, rival).is_empty());
+    assert_eq!(me(&runtime).resources, me(&restored).resources);
 }
 
 #[test]
 fn a_gate_from_a_save_made_before_gates_could_be_fitted_can_be_fitted() {
     // The save as the release before gate fittings wrote it: the gate in
-    // it has neither `Tower` nor `GateUpgrades`. Restored, the fitting
-    // the card offers must work (the components are given back on
-    // restore), and the fitted gate shoots.
+    // it has no `Tower`. Restore must add one so it can shoot.
     let setup = SkirmishSetup {
         map: MapKind::Open,
         ai_opponents: 0,
@@ -688,8 +773,8 @@ fn a_gate_from_a_save_made_before_gates_could_be_fitted_can_be_fitted() {
     fit(&mut restored, ME, gate, GateUpgrade::Arrows);
     step(&mut restored, 1);
     assert_eq!(fittings(&restored, gate), vec![GateUpgrade::Arrows]);
-    assert_eq!(me(&restored).resources.wood, wood - 10);
-    assert_eq!(me(&restored).resources.stone, stone - 30);
+    assert_eq!(me(&restored).resources.wood, wood - 15);
+    assert_eq!(me(&restored).resources.stone, stone - 45);
     until(&mut restored, 5, |r| {
         entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(enemy)
     });
@@ -721,7 +806,7 @@ fn an_assimilating_gate_cannot_be_fitted() {
 }
 
 #[test]
-fn a_fitted_gate_keeps_its_fitting_when_its_city_is_taken() {
+fn a_captured_gate_uses_its_new_owners_upgrades() {
     let (mut runtime, layout) = rich_runtime(12345);
     order(
         &mut runtime,
@@ -738,17 +823,24 @@ fn a_fitted_gate_keeps_its_fitting_when_its_city_is_taken() {
     step(&mut runtime, 2);
     assert_eq!(fittings(&runtime, gate), vec![GateUpgrade::Arrows]);
 
-    // The capital falls: the gate changes hands with its city, fitting and
-    // all, and once settled shoots at its old owner's people.
+    // Capturing a city does not grant its former owner's upgrades.
     super::combat::take_the_capital(&mut runtime, std::slice::from_ref(&layout));
     step(&mut runtime, 1);
     let taken = entity(&runtime, gate).expect("still standing");
     assert_eq!(taken.owner, Some(RIVAL));
-    assert_eq!(taken.gate_upgrades, vec![GateUpgrade::Arrows]);
+    assert!(taken.gate_upgrades.is_empty());
     until(&mut runtime, 20 * 70, |r| {
         entity(r, gate).is_some_and(|e| e.assimilating.is_none())
     });
     let enemy = spawn_citizen(&mut runtime, ME, (at.0 - 4.0, at.1));
+    step(&mut runtime, 2);
+    assert!(entity(&runtime, gate).unwrap().combat.is_none());
+    runtime
+        .sim_world_mut()
+        .get_player_mut(RIVAL)
+        .unwrap()
+        .resources = ResourceBundle::new(0, 100, 100);
+    fit(&mut runtime, RIVAL, gate, GateUpgrade::Arrows);
     until(&mut runtime, 20 * 10, |r| {
         entity(r, gate).and_then(|e| e.combat).map(|c| c.target) == Some(enemy)
     });
@@ -808,6 +900,7 @@ fn a_gate_with_two_fittings_shoots_with_the_higher_rungs_numbers() {
     let (sx, sz) = runtime.map().starts()[0];
     let at = (sx + 6.0, sz + 6.0);
     let gate = finished_gate(&mut runtime, at);
+    let other = finished_gate(&mut runtime, (sx - 12.0, sz - 6.0));
     step(&mut runtime, 1);
     runtime
         .sim_world_mut()
@@ -820,8 +913,12 @@ fn a_gate_with_two_fittings_shoots_with_the_higher_rungs_numbers() {
         .unwrap()
         .current_age = AgeId::new("medieval_age");
     fit(&mut runtime, ME, gate, GateUpgrade::Arrows);
-    fit(&mut runtime, ME, gate, GateUpgrade::Crossbows);
+    fit(&mut runtime, ME, other, GateUpgrade::Crossbows);
     step(&mut runtime, 1);
+    assert_eq!(
+        fittings(&runtime, gate),
+        [GateUpgrade::Arrows, GateUpgrade::Crossbows]
+    );
     let crossbows = runtime
         .building_def(BuildingType::Gate)
         .unwrap()

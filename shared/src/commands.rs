@@ -375,11 +375,9 @@ pub enum GameCommand {
     /// watching. Computer opponents never resign.
     Resign,
 
-    /// Give one of the player's finished, settled gates a special fitting
-    /// (`upgrade`, priced in `buildings.roe`): paid for when ordered, and
-    /// fitted at once. Arrow slits make the gate shoot at enemies in reach
-    /// of its walls. A gate that has the fitting already, another player's
-    /// gate, and anything that isn't a gate ignore it.
+    /// Buy a tier for all of the player's current and future gates. The
+    /// selected gate must be theirs, finished and settled. Each tier costs
+    /// its price in `buildings.roe` once, no matter which gate orders it.
     UpgradeGate {
         gate: EntityId,
         upgrade: GateUpgrade,
