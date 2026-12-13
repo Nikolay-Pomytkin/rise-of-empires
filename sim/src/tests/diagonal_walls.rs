@@ -582,11 +582,8 @@ fn plan_territory_border(
     let mut pieces = Vec::new();
     for &(from, to) in &stretches {
         let g = walls::TileGround::new(&occupants);
-        let plan = if smooth {
-            walls::wall_plan_smoothed(map, territory, player, from, to, &g, |_, _| false)
-        } else {
-            walls::wall_plan(map, territory, player, from, to, &g, |_, _| false)
-        };
+        let _ = smooth;
+        let plan = walls::wall_plan(map, territory, player, from, to, &g, |_, _| false);
         if let Some(plan) = plan {
             for p in plan {
                 occupants.push(Occupant {
@@ -623,17 +620,17 @@ fn smoothed_real_start_border_blocks_rival_and_lets_owner_out() {
     step(&mut runtime, 1);
     let tc = layout.start;
 
-    let (plain, _) = plan_territory_border(&runtime, ME, tc, false);
-    let (pieces, added_gates) = plan_territory_border(&runtime, ME, tc, true);
-    eprintln!(
-        "real start (Open, seed=12345): tc={tc:?}, plain={} ({} gates), smoothed={} ({} gates, {} added diag gates)",
-        plain.len(),
-        plain.iter().filter(|p| p.gate).count(),
-        pieces.len(),
-        pieces.iter().filter(|p| p.gate).count(),
-        added_gates.len(),
+    let (pieces, _) = plan_territory_border(&runtime, ME, tc, true);
+    let diag_steps = pieces
+        .windows(2)
+        .filter(|w| {
+            (w[0].tile.0 - w[1].tile.0).abs() == 1 && (w[0].tile.1 - w[1].tile.1).abs() == 1
+        })
+        .count();
+    assert!(
+        diag_steps > 10,
+        "expected smoothed diagonal steps, got {diag_steps}"
     );
-    assert!(pieces.len() < plain.len());
 
     // Lay every planned piece as a finished wall or gate.
     let wall_def = runtime.building_def(BuildingType::Wall).unwrap().clone();
@@ -651,13 +648,11 @@ fn smoothed_real_start_border_blocks_rival_and_lets_owner_out() {
     step(&mut runtime, 1);
 
     // Pick a gate on the smoothed border (preferring an added diagonal gate if present).
-    let chosen_gate = added_gates.first().copied().unwrap_or_else(|| {
-        pieces
-            .iter()
-            .find(|p| p.gate)
-            .expect("at least one gate")
-            .tile
-    });
+    let chosen_gate = pieces
+        .iter()
+        .find(|p| p.gate)
+        .expect("at least one gate")
+        .tile;
     let dir_x = (chosen_gate.0 as f32 - tc.0).signum();
     let dir_z = (chosen_gate.1 as f32 - tc.1).signum();
     let outside = (4..14)
@@ -757,17 +752,17 @@ fn owner_walks_out_through_an_added_face_on_diagonal_gate_on_real_ground() {
     super::spawn_finished(&mut runtime, &tc_def, RIVAL, (tc.0 + 26.0, tc.1 + 26.0));
     step(&mut runtime, 2);
 
-    let (pieces, added_gates) = plan_territory_border(&runtime, ME, tc, true);
-    assert!(
-        !added_gates.is_empty(),
-        "expected an added face-on diagonal gate along the rival border seam"
-    );
-    let diag_gate = added_gates[0];
-    eprintln!(
-        "real start + rival seam: pieces={}, total_gates={}, added_diag_gates={added_gates:?}",
-        pieces.len(),
-        pieces.iter().filter(|p| p.gate).count()
-    );
+    let (pieces, _) = plan_territory_border(&runtime, ME, tc, true);
+    let piece_set: std::collections::HashSet<(i32, i32)> = pieces.iter().map(|p| p.tile).collect();
+    let diag_gate = pieces
+        .iter()
+        .find(|p| {
+            p.gate
+                && piece_set.contains(&(p.tile.0 - 1, p.tile.1 + 1))
+                && piece_set.contains(&(p.tile.0 + 1, p.tile.1 - 1))
+        })
+        .expect("expected a face-on diagonal gate along the rival border seam")
+        .tile;
 
     let wall_def = runtime.building_def(BuildingType::Wall).unwrap().clone();
     let gate_def = runtime.building_def(BuildingType::Gate).unwrap().clone();

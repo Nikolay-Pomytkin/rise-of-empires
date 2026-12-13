@@ -64,15 +64,9 @@ impl Plugin for RenderPlugin {
         .init_resource::<DrawnFormation>()
         .init_resource::<DrawnRoads>()
         .init_resource::<MatchArtLoading>()
-        .init_resource::<walls::WallSpans>()
-        .init_resource::<walls::ScreenDiagonalWallSpans>()
-        .init_resource::<walls::DiagonalWallStyle>()
-        .init_resource::<curved_walls::CurvedWalls>()
-        .init_resource::<curved_walls::CurvedWallTowers>()
         .init_resource::<curved_walls::CurvedWallNetwork>()
         .init_resource::<curved_walls::DrawnCurvedWalls>()
         .init_resource::<walls::WallGhosts>()
-        .init_resource::<walls::GatehouseLayout>()
         // Out of a match, nothing is waited for, and its units and
         // wonders are let go (a culture's art stays loaded, for a next
         // match that has it).
@@ -101,10 +95,7 @@ impl Plugin for RenderPlugin {
         // must exist as it appears) and before the placement ghost.
         .add_systems(
             Update,
-            (
-                walls::sync_gatehouse_layout,
-                curved_walls::sync_curved_wall_network,
-            )
+            curved_walls::sync_curved_wall_network
                 .after(crate::session::drive_sim)
                 .before(crate::presentation::sync_presentation)
                 .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
@@ -125,7 +116,7 @@ impl Plugin for RenderPlugin {
         // Once the pieces are drawn.
         .add_systems(
             Update,
-            (walls::sync_wall_spans, curved_walls::sync_curved_walls)
+            curved_walls::sync_curved_walls
                 .after(crate::presentation::sync_presentation)
                 .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
         )

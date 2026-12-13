@@ -211,21 +211,19 @@ pub fn update_roads(
     mut commands: Commands,
     session: NonSend<SimSession>,
     art: Option<Res<RoadArt>>,
-    screen_diag: Res<super::walls::ScreenDiagonalWallSpans>,
-    curved: Res<super::curved_walls::CurvedWalls>,
     mut drawn: ResMut<DrawnRoads>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let (Some(info), Some(art)) = (session.info.as_ref(), art) else {
         return;
     };
-    let wall_alleys = !screen_diag.0 && !curved.0;
+    let wall_alleys = false;
     let roads = info.roads();
     let digest = (
         roads.digest(),
         info.buildings_digest(),
         claims_digest(info),
-        !wall_alleys,
+        true,
     );
     if drawn.digest == Some(digest) {
         return;

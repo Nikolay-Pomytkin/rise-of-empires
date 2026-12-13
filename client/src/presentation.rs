@@ -117,26 +117,6 @@ const WALK_CYCLE_SPEED: f32 = 2.0;
 #[derive(Component)]
 pub(crate) struct SelectionRing;
 
-fn unpickable_rect() -> Rect {
-    Rect::from_corners(Vec2::new(1.0, 1.0), Vec2::ZERO)
-}
-
-/// Wing posts are not clickable; when the layout stops treating a tile as a
-/// wing, its saved pick rect is put back (unit-tested).
-#[cfg(test)]
-pub(crate) fn wall_wing_pick(wing: bool, current: Rect, saved: &mut Option<Rect>) -> Rect {
-    if wing {
-        if saved.is_none() && current != unpickable_rect() {
-            *saved = Some(current);
-        }
-        unpickable_rect()
-    } else if let Some(restored) = saved.take() {
-        restored
-    } else {
-        current
-    }
-}
-
 #[derive(Clone, Copy)]
 struct VisualLink {
     root: Entity,
@@ -167,39 +147,9 @@ struct VisualLink {
     /// A merchant drawn as its camp: drawn again when it packs up or sets
     /// up.
     camped: bool,
-    /// Gate still sprite drawn (`gate_small_*` or `gate_*`): drawn again when
-    /// wings finish, its direction flips, or its fitting changes.
+    /// Gate still sprite drawn (`gate_small_{x,z,ew}` and `_w{1..4}`): drawn
+    /// again when its curve orientation or fitting changes.
     gate_sprite: Option<&'static str>,
-    /// Wall post still (`wall_post` or `wall_pier`): drawn again when the
-    /// diagonal variant changes.
-    wall_post: Option<&'static str>,
-}
-
-/// Whether a gate should be drawn again because its art name changed.
-#[cfg(test)]
-pub(crate) fn gate_redraw_needed(
-    drawn: Option<&'static str>,
-    entity: &EntitySnapshot,
-    snapshot: &shared::WorldSnapshot,
-    layout: &crate::render::walls::GatehouseLayout,
-) -> bool {
-    let Some(drawn) = drawn else {
-        return false;
-    };
-    drawn != crate::render::walls::gate_sprite_name(entity, snapshot, layout)
-}
-
-pub(crate) fn wall_post_redraw_needed(
-    drawn: Option<&'static str>,
-    entity: &EntitySnapshot,
-    snapshot: &shared::WorldSnapshot,
-    layout: &crate::render::walls::GatehouseLayout,
-    screen_diag: bool,
-    variant: crate::render::walls::DiagonalWallVariant,
-) -> bool {
-    let name =
-        crate::render::walls::wall_post_still_name(entity, snapshot, layout, screen_diag, variant);
-    drawn != Some(name)
 }
 
 /// Whether `entity` is a merchant camped at a rare site, drawn as its camp.
@@ -297,12 +247,6 @@ impl VisualMap {
     /// The sprite an entity is drawn with, if it is drawn.
     pub fn root(&self, id: EntityId) -> Option<Entity> {
         self.entities.get(&id).map(|link| link.root)
-    }
-
-    /// Whether `root` is the sprite of something drawn now (not one gone,
-    /// fading, or drawn again since).
-    pub fn has_root(&self, root: Entity) -> bool {
-        self.entities.values().any(|link| link.root == root)
     }
 
     /// How far above an entity's ground point its health bar floats, in
@@ -539,11 +483,6 @@ pub struct HealthBars<'w, 's> {
 pub(crate) struct PresentationHud<'w> {
     settings: Res<'w, crate::settings::Settings>,
     input: Res<'w, crate::input::InputState>,
-    gate_layout: Res<'w, crate::render::walls::GatehouseLayout>,
-    screen_diag: Res<'w, crate::render::walls::ScreenDiagonalWallSpans>,
-    diagonal_style: Res<'w, crate::render::walls::DiagonalWallStyle>,
-    curved_walls: Res<'w, crate::render::curved_walls::CurvedWalls>,
-    curved_towers: Res<'w, crate::render::curved_walls::CurvedWallTowers>,
     curved_network: Res<'w, crate::render::curved_walls::CurvedWallNetwork>,
 }
 
@@ -567,7 +506,6 @@ pub fn sync_presentation(
         &mut Sprite,
         &mut Visibility,
         Option<(&mut CitizenVisual, &mut Anchor)>,
-        Option<&crate::render::walls::GatehouseWingPost>,
     )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
     mut health_bars: HealthBars,
@@ -602,25 +540,16 @@ pub fn sync_presentation(
             .and_then(|snapshot| grid_of(snapshot, entity.id))
             .unwrap_or(current_grid);
         let mut shown = previous_grid.lerp(current_grid, alpha);
-        if hud.curved_walls.0
-            && entity.construction.is_none()
-            && entity.entity_type == EntityType::Building(BuildingType::Gate)
-        {
-            if let Some(tower_pos) = hud
+        if matches!(entity.entity_type, EntityType::Building(b) if b.is_wall()) {
+            if let Some(drawn_pos) = hud
                 .curved_network
-                .gate_tower_pos(crate::render::walls::tile_of(entity))
+                .piece_drawn_pos(crate::render::walls::tile_of(entity))
             {
-                shown = tower_pos;
+                shown = drawn_pos;
             }
         }
         let screen = grid_to_screen(shown.x, shown.y);
-        let mut z = object_depth(entity.entity_type, shown);
-        if matches!(entity.entity_type, EntityType::Building(BuildingType::Wall)) {
-            z += crate::render::walls::gatehouse_post_depth_nudge(
-                crate::render::walls::tile_of(entity),
-                &hud.gate_layout,
-            );
-        }
+        let z = object_depth(entity.entity_type, shown);
         // Fog of war: what this player may see of the entity right now. A
         // unit inside a building (a scholar at work) is never drawn.
         let revealed = entity.inside.is_none()
@@ -662,33 +591,19 @@ pub fn sync_presentation(
                 })
         };
         let gate_name_for = |e: &EntitySnapshot| -> &'static str {
-            if hud.curved_walls.0 {
-                let kind = hud.curved_network.gate_tower_kind(
-                    crate::render::walls::tile_of(e),
-                    e.owner,
-                    session.info.as_ref().map(|i| i.territory()),
-                    *hud.curved_towers,
-                );
-                let tier = e
-                    .gate_upgrades
-                    .iter()
-                    .map(|upgrade| upgrade.tier())
-                    .max()
-                    .unwrap_or(1);
-                let fitted = !e.gate_upgrades.is_empty();
-                match kind {
-                    crate::render::curved_walls::GateTowerKind::Ew => "gate_small_ew",
-                    crate::render::curved_walls::GateTowerKind::Ns => "gate_small_ns",
-                    crate::render::curved_walls::GateTowerKind::X => {
-                        crate::render::gate_art(true, tier, fitted, false)
-                    }
-                    crate::render::curved_walls::GateTowerKind::Z => {
-                        crate::render::gate_art(false, tier, fitted, false)
-                    }
-                }
-            } else {
-                crate::render::walls::gate_sprite_name(e, current, &hud.gate_layout)
-            }
+            let kind = hud.curved_network.gate_tower_kind(
+                crate::render::walls::tile_of(e),
+                e.owner,
+                session.info.as_ref().map(|i| i.territory()),
+            );
+            let tier = e
+                .gate_upgrades
+                .iter()
+                .map(|upgrade| upgrade.tier())
+                .max()
+                .unwrap_or(1);
+            let fitted = !e.gate_upgrades.is_empty();
+            crate::render::gate_tower_art(kind, tier, fitted)
         };
         let redraw = |link: &VisualLink| {
             link.owner != entity.owner
@@ -702,15 +617,6 @@ pub fn sync_presentation(
                 || link
                     .gate_sprite
                     .is_some_and(|drawn| drawn != gate_name_for(entity))
-                || (entity.entity_type == EntityType::Building(BuildingType::Wall)
-                    && wall_post_redraw_needed(
-                        link.wall_post,
-                        entity,
-                        current,
-                        &hud.gate_layout,
-                        hud.screen_diag.0 && !hud.curved_walls.0,
-                        hud.diagonal_style.0,
-                    ))
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
@@ -749,36 +655,11 @@ pub fn sync_presentation(
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
                     shared::coast_side(info.map(), tiles, current_grid.x, current_grid.y)
                 }
-                (EntityType::Building(BuildingType::Gate), ..) => Some(if hud.curved_walls.0 {
-                    if hud.curved_network.gate_runs_along_x(
-                        crate::render::walls::tile_of(entity),
-                        entity.owner,
-                        session.info.as_ref().map(|i| i.territory()),
-                    ) {
-                        shared::Side::PlusX
-                    } else {
-                        shared::Side::PlusZ
-                    }
-                } else if crate::render::walls::gate_runs_along_x(entity, current, &hud.gate_layout)
-                {
-                    shared::Side::PlusX
-                } else {
-                    shared::Side::PlusZ
-                }),
+                (EntityType::Building(BuildingType::Gate), ..) => Some(shared::Side::PlusX),
                 _ => None,
             };
             let gate_still = matches!(entity.entity_type, EntityType::Building(BuildingType::Gate))
                 .then(|| gate_name_for(entity));
-            let wall_still = matches!(entity.entity_type, EntityType::Building(BuildingType::Wall))
-                .then(|| {
-                    crate::render::walls::wall_post_still_name(
-                        entity,
-                        current,
-                        &hud.gate_layout,
-                        hud.screen_diag.0 && !hud.curved_walls.0,
-                        hud.diagonal_style.0,
-                    )
-                });
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
@@ -792,7 +673,6 @@ pub fn sync_presentation(
                 waterside,
                 era,
                 gate_still,
-                wall_still,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -825,7 +705,7 @@ pub fn sync_presentation(
             continue;
         };
 
-        if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen, wing_post)) =
+        if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen)) =
             roots.get_mut(link.root)
         {
             transform.translation = screen.extend(z);
@@ -871,38 +751,16 @@ pub fn sync_presentation(
                 }
             }
             if entity.entity_type == EntityType::Building(BuildingType::Wall) {
-                let wing = if hud.curved_walls.0 {
-                    hud.curved_network
-                        .hide_wall_post(crate::render::walls::tile_of(entity))
-                } else {
-                    crate::render::walls::hide_wall_post(
-                        crate::render::walls::tile_of(entity),
-                        &hud.gate_layout,
-                        current,
-                        hud.screen_diag.0,
-                        hud.diagonal_style.0,
-                    )
-                };
+                let hide_post = hud
+                    .curved_network
+                    .hide_wall_post(crate::render::walls::tile_of(entity));
                 visibility.set_if_neq(shown_if(revealed));
-                if wing {
-                    if wing_post.is_none() {
-                        commands.entity(link.root).insert(
-                            crate::render::walls::GatehouseWingPost {
-                                saved_pick: visual.pick,
-                            },
-                        );
-                    }
-                    visual.pick = unpickable_rect();
-                } else if let Some(mark) = wing_post {
-                    visual.pick = mark.saved_pick;
-                    commands
-                        .entity(link.root)
-                        .remove::<crate::render::walls::GatehouseWingPost>();
-                }
                 let c = sprite.color.to_srgba();
-                if wing && c.alpha > 0.004 {
+                if hide_post && c.alpha > 0.004 {
+                    // Keep `visual.pick` intact so every piece along the curve
+                    // remains clickable/hoverable at its drawn curve position.
                     sprite.color = Color::srgba(c.red, c.green, c.blue, 0.0);
-                } else if !wing && revealed && c.alpha < 0.996 {
+                } else if !hide_post && revealed && c.alpha < 0.996 {
                     let alpha = entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p);
                     sprite.color = Color::srgba(c.red, c.green, c.blue, alpha);
                 }
@@ -1374,7 +1232,6 @@ fn spawn_visual(
     waterside: Option<shared::Side>,
     era: u8,
     gate_still: Option<&'static str>,
-    wall_still: Option<&'static str>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1415,7 +1272,7 @@ fn spawn_visual(
             art.cultured_sprite(gate_still?, culture, era)
         }
         (EntityType::Building(BuildingType::Wall), _) => {
-            art.cultured_sprite(wall_still.unwrap_or("wall_post"), culture, era)
+            art.cultured_sprite("wall_post", culture, era)
         }
         _ if camped => art.cultured_sprite(CAMP_ART, culture, era),
         // A new field starts the season bare (`crops.rs` grows it).
@@ -1684,7 +1541,6 @@ fn spawn_visual(
             EntityType::Unit(_) | EntityType::Building(_)
         ),
         gate_sprite: gate_still,
-        wall_post: wall_still,
     }
 }
 
@@ -1906,48 +1762,17 @@ mod tests {
     }
 
     #[test]
-    fn a_gate_is_drawn_again_when_its_sprite_name_changes() {
-        use crate::render::walls::{build_gatehouse_layout, gate_sprite_name};
-        use shared::{EntityId, EntitySnapshot, EntityType, PlayerId};
+    fn a_gate_is_drawn_again_when_its_fitting_or_orientation_changes() {
+        use crate::render::curved_walls::GateTowerKind;
+        use crate::render::gate_tower_art;
 
-        fn wall(id: u64, x: i32, z: i32) -> EntitySnapshot {
-            let mut e = shared::MapNode {
-                id: EntityId::new(id),
-                resource: ResourceType::Wood,
-                position: [x as f32, 0.0, z as f32],
-            }
-            .entity();
-            e.entity_type = EntityType::Building(BuildingType::Wall);
-            e.owner = Some(PlayerId::PLAYER_1);
-            e.construction = None;
-            e
-        }
-        let mut gate = wall(2, 1, 0);
-        gate.entity_type = EntityType::Building(BuildingType::Gate);
-        let early: shared::WorldSnapshot = {
-            let mut snapshot = shared::WorldSnapshot::new(1);
-            snapshot.entities = vec![gate.clone()];
-            snapshot
-        };
-        let late: shared::WorldSnapshot = {
-            let mut snapshot = shared::WorldSnapshot::new(2);
-            snapshot.entities = vec![wall(1, 0, 0), gate.clone(), wall(3, 2, 0)];
-            snapshot
-        };
-        let early_layout = build_gatehouse_layout(&early);
-        let late_layout = build_gatehouse_layout(&late);
-        let small = gate_sprite_name(&gate, &early, &early_layout);
-        let gatehouse = gate_sprite_name(&gate, &late, &late_layout);
-        assert_ne!(small, gatehouse);
-        assert!(small.contains("small"));
-        assert!(!gatehouse.contains("small"));
-        assert!(gate_redraw_needed(Some(small), &gate, &late, &late_layout));
-        assert!(!gate_redraw_needed(
-            Some(gatehouse),
-            &gate,
-            &late,
-            &late_layout
-        ));
+        let bare_x = gate_tower_art(GateTowerKind::X, 1, false);
+        let bare_ew = gate_tower_art(GateTowerKind::Ew, 1, false);
+        let armed_ew = gate_tower_art(GateTowerKind::Ew, 2, true);
+        assert_ne!(bare_x, bare_ew);
+        assert_ne!(bare_ew, armed_ew);
+        assert_eq!(bare_ew, "gate_small_ew");
+        assert_eq!(armed_ew, "gate_small_ew_w2");
     }
 
     use super::*;
@@ -2140,16 +1965,6 @@ mod tests {
         assert_eq!(direction_index(Vec2::new(-1.0, 0.0), 8), 4);
         assert_eq!(direction_index(Vec2::new(0.0, -1.0), 8), 6);
         assert_eq!(direction_index(Vec2::new(1.0, -1.0), 8), 7);
-    }
-
-    #[test]
-    fn wing_pick_is_restored_when_the_piece_stops_being_a_wing() {
-        let normal = Rect::new(-10.0, 0.0, 10.0, 40.0);
-        let mut saved = None;
-        assert_eq!(wall_wing_pick(true, normal, &mut saved), unpickable_rect());
-        assert_eq!(saved, Some(normal));
-        assert_eq!(wall_wing_pick(false, unpickable_rect(), &mut saved), normal);
-        assert!(saved.is_none());
     }
 
     #[test]

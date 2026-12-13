@@ -837,3 +837,344 @@ fn a_gate_with_two_fittings_shoots_with_the_higher_rungs_numbers() {
     let left = hp(&runtime, near).unwrap();
     assert!((14..=17).contains(&left), "{left}");
 }
+
+/// A rival unit ordered straight across (or pushed by a crowd against) the
+/// corner between two diagonal wall pieces that touch only at their shared
+/// corner cannot slip through to the other side.
+#[test]
+fn units_cannot_slip_diagonally_between_corner_touching_wall_pieces() {
+    let (mut runtime, _citizens) = walled_town();
+    let (sx, sz) = runtime.map().starts()[0];
+    let bx = sx.round() as i32 + 10;
+    let bz = sz.round() as i32;
+    let wall = runtime.building_def(BuildingType::Wall).unwrap().clone();
+    // Build a diamond enclosure (radius 14, > CLOSED_SPACE_CELLS = 1024 cells
+    // inside so `hemmed_in` escape never triggers) whose four sides are pure
+    // diagonal corner-touching wall pieces (zero shared edges).
+    let r = 14i32;
+    for k in 0..r {
+        for (tx, tz) in [
+            (bx + k, bz - r + k),
+            (bx + r - k, bz + k),
+            (bx - k, bz + r - k),
+            (bx - r + k, bz - k),
+        ] {
+            super::spawn_finished(&mut runtime, &wall, ME, (tx as f32, tz as f32));
+        }
+    }
+    // Spawn rival units inside near the diagonal corners and outside near the
+    // diagonal corners, and order them straight through each corner.
+    let mut inside_rivals = Vec::new();
+    for (ox, oz) in [(5.5, 5.5), (-5.5, 5.5), (5.5, -5.5), (-5.5, -5.5)] {
+        inside_rivals.push(spawn_citizen(
+            &mut runtime,
+            RIVAL,
+            (bx as f32 + ox, bz as f32 + oz),
+        ));
+    }
+    let mut outside_rivals = Vec::new();
+    for (ox, oz) in [(8.5, 8.5), (-8.5, 8.5), (8.5, -8.5), (-8.5, -8.5)] {
+        outside_rivals.push(spawn_citizen(
+            &mut runtime,
+            RIVAL,
+            (bx as f32 + ox, bz as f32 + oz),
+        ));
+    }
+    step(&mut runtime, 2);
+    for (i, &id) in inside_rivals.iter().enumerate() {
+        let (dx, dz) = [(18.0, 18.0), (-18.0, 18.0), (18.0, -18.0), (-18.0, -18.0)][i];
+        order(
+            &mut runtime,
+            RIVAL,
+            GameCommand::Move {
+                entities: vec![id],
+                target_x: bx as f32 + dx,
+                target_z: bz as f32 + dz,
+                facing: None,
+            },
+        );
+    }
+    for &id in &outside_rivals {
+        order(
+            &mut runtime,
+            RIVAL,
+            GameCommand::Move {
+                entities: vec![id],
+                target_x: bx as f32,
+                target_z: bz as f32,
+                facing: None,
+            },
+        );
+    }
+    step(&mut runtime, 20 * 15);
+    for id in inside_rivals {
+        let e = entity(&runtime, id).expect("inside rival alive");
+        let dist_l1 = (e.position[0] - bx as f32).abs() + (e.position[2] - bz as f32).abs();
+        assert!(
+            dist_l1 < r as f32,
+            "inside rival slipped out through diagonal wall corner to ({:.2}, {:.2}), L1={dist_l1:.2}",
+            e.position[0],
+            e.position[2]
+        );
+    }
+    for id in outside_rivals {
+        let e = entity(&runtime, id).expect("outside rival alive");
+        let dist_l1 = (e.position[0] - bx as f32).abs() + (e.position[2] - bz as f32).abs();
+        assert!(
+            dist_l1 > r as f32,
+            "outside rival slipped in through diagonal wall corner to ({:.2}, {:.2}), L1={dist_l1:.2}",
+            e.position[0],
+            e.position[2]
+        );
+    }
+}
+
+/// On a coastal map (with water cutting off part of the border) and with a
+/// trade road crossing player 1's land border, the smoothed wall closes every
+/// land approach (`way_out` is `None`) and places a gate where the road crosses.
+#[test]
+fn smoothed_wall_seals_coastal_border_with_water_and_road_gate() {
+    let mut setup = SkirmishSetup::against_ai(1, AiDifficulty::Peaceful);
+    setup.map = MapKind::Open;
+    let (mut runtime, layout) = SimRuntime::start_skirmish(20, 12345, &setup);
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::new(8000, 8000, 8000);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::ReachAge {
+            age: AgeId::new("classical_age"),
+        },
+    );
+    step(&mut runtime, 2);
+
+    // Open a real trade road from player 1's capital to player 2's capital
+    // across player 1's land border so `road_system` lays a road across it.
+    let (my_tc, rival_tc) = {
+        let snap = runtime.get_snapshot().unwrap();
+        let my_tc = snap
+            .entities
+            .iter()
+            .find(|e| {
+                e.owner == Some(ME)
+                    && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+            })
+            .unwrap()
+            .id;
+        let rival_tc = snap
+            .entities
+            .iter()
+            .find(|e| {
+                e.owner == Some(RIVAL)
+                    && e.entity_type == EntityType::Building(BuildingType::TownCenter)
+            })
+            .unwrap()
+            .id;
+        (my_tc, rival_tc)
+    };
+    runtime
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .unwrap()
+        .trade_roads
+        .insert((my_tc, rival_tc));
+    step(&mut runtime, 2);
+
+    let (sx, sz) = layout.start;
+    let map = runtime.map().clone();
+    let territory = runtime.territory().clone();
+    let half = map.half();
+    let mut border_tiles: Vec<(i32, i32)> = Vec::new();
+    let reach = BORDER_RADIUS as i32 + 6;
+    for z in (sz.round() as i32 - reach)..=(sz.round() as i32 + reach) {
+        for x in (sx.round() as i32 - reach)..=(sx.round() as i32 + reach) {
+            if x.abs() <= half.abs()
+                && z.abs() <= half.abs()
+                && walls::on_border(&map, &territory, ME, x, z)
+            {
+                border_tiles.push((x, z));
+            }
+        }
+    }
+    let road_crossings: Vec<(i32, i32)> = {
+        let roads = runtime.world_mut().resource::<crate::systems::Roads>();
+        border_tiles
+            .iter()
+            .copied()
+            .filter(|&(x, z)| roads.network().is_road(x, z))
+            .collect()
+    };
+    assert!(
+        !road_crossings.is_empty(),
+        "expected trade road to cross player 1's land border"
+    );
+
+    // Wall the whole border around player 1's capital using `BuildWall`.
+    let around = border_round(&runtime, layout.start, 64).expect("land all round");
+    let mut ends: Vec<(i32, i32)> = around.into_iter().step_by(3).collect();
+    ends.dedup();
+    for (k, &from) in ends.iter().enumerate() {
+        let to = ends[(k + 1) % ends.len()];
+        order(
+            &mut runtime,
+            ME,
+            GameCommand::BuildWall {
+                builders: Vec::new(),
+                from: [from.0, from.1],
+                to: [to.0, to.1],
+            },
+        );
+    }
+    step(&mut runtime, 2);
+
+    assert!(
+        way_out(&mut runtime, layout.start).is_none(),
+        "rival escaped past smoothed wall with trade road"
+    );
+    let laid = pieces(&runtime, ME);
+    let has_road_gate = road_crossings.iter().any(|&rt| {
+        laid.iter()
+            .any(|p| p.entity_type == EntityType::Building(BuildingType::Gate) && tile_of(p) == rt)
+    });
+    assert!(
+        has_road_gate,
+        "expected a gate on a road crossing {road_crossings:?}"
+    );
+
+    // Also verify a real coastal map (water cutting off part of the border)
+    // seals every land route out once its land border stretches are walled.
+    let mut coast = SimRuntime::init_with_map(12345, 2, MapKind::default());
+    let coast_layout = coast.bootstrap_skirmish();
+    coast
+        .sim_world_mut()
+        .get_player_mut(ME)
+        .expect("player 1")
+        .resources = ResourceBundle::new(8000, 8000, 8000);
+    order(
+        &mut coast,
+        ME,
+        GameCommand::ReachAge {
+            age: AgeId::new("classical_age"),
+        },
+    );
+    step(&mut coast, 2);
+    let (csx, csz) = coast_layout.start;
+    let cmap = coast.map().clone();
+    let cterr = coast.territory().clone();
+    let chalf = cmap.half();
+    let c_occ: Vec<placement::Occupant> = coast
+        .nodes()
+        .iter()
+        .map(|n| placement::Occupant {
+            x: n.position[0],
+            z: n.position[2],
+            size: n.resource.footprint(),
+            kind: placement::OccupantKind::Resource(n.resource),
+            owner: None,
+            claimed: false,
+        })
+        .chain(coast.rares().iter().map(|site| placement::Occupant {
+            x: site.position[0],
+            z: site.position[2],
+            size: SITE_SIZE,
+            kind: placement::OccupantKind::Rare,
+            owner: None,
+            claimed: false,
+        }))
+        .collect();
+    let cground = walls::TileGround::new(&c_occ);
+    let mut cborder: Vec<(i32, i32)> = Vec::new();
+    for z in (csz.round() as i32 - reach)..=(csz.round() as i32 + reach) {
+        for x in (csx.round() as i32 - reach)..=(csx.round() as i32 + reach) {
+            if x.abs() <= chalf.abs()
+                && z.abs() <= chalf.abs()
+                && walls::on_border(&cmap, &cterr, ME, x, z)
+            {
+                cborder.push((x, z));
+            }
+        }
+    }
+    // Walk all 128 rays around the capital; contiguous land-border arcs are
+    // separated by coastal water gaps. Order `BuildWall` along each open arc
+    // from one coast end to the other.
+    let mut ray_tiles: Vec<Option<(i32, i32)>> = (0..128)
+        .map(|k| {
+            let ang = k as f32 * std::f32::consts::TAU / 128.0;
+            let (dx, dz) = (ang.cos(), ang.sin());
+            let last = (0..60)
+                .map(|s| {
+                    (
+                        (csx + dx * s as f32).round() as i32,
+                        (csz + dz * s as f32).round() as i32,
+                    )
+                })
+                .filter(|&(x, z)| cterr.owner(x, z) == Some(ME))
+                .last()?;
+            walls::on_border(&cmap, &cterr, ME, last.0, last.1).then_some(last)
+        })
+        .collect();
+    assert!(
+        ray_tiles.iter().any(|r| r.is_none()),
+        "expected coastal water gap on default map"
+    );
+    // Rotate so index 0 is a water gap (no wrap-around split).
+    let gap = ray_tiles.iter().position(|r| r.is_none()).unwrap();
+    ray_tiles.rotate_left(gap);
+    let mut i = 0;
+    while i < ray_tiles.len() {
+        while i < ray_tiles.len() && ray_tiles[i].is_none() {
+            i += 1;
+        }
+        let mut arc = Vec::new();
+        while i < ray_tiles.len() {
+            let Some(t) = ray_tiles[i] else { break };
+            if cground.at(t.0, t.1) == walls::WallGround::Open && arc.last() != Some(&t) {
+                arc.push(t);
+            }
+            i += 1;
+        }
+        // Extend to the exact first/last open border tile at both coast ends.
+        let mut idx = 0;
+        while idx + 1 < arc.len() {
+            let next = (idx + 6).min(arc.len() - 1);
+            order(
+                &mut coast,
+                ME,
+                GameCommand::BuildWall {
+                    builders: Vec::new(),
+                    from: [arc[idx].0, arc[idx].1],
+                    to: [arc[next].0, arc[next].1],
+                },
+            );
+            idx = next;
+        }
+    }
+    // Seal the exact coast-touching tip tiles too.
+    for &(x, z) in &cborder {
+        let touches_water = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .iter()
+            .any(|&(dx, dz)| cmap.terrain(x + dx, z + dz) != Terrain::Land);
+        if touches_water && cground.at(x, z) == walls::WallGround::Open {
+            order(
+                &mut coast,
+                ME,
+                GameCommand::BuildWall {
+                    builders: Vec::new(),
+                    from: [x, z],
+                    to: [x, z],
+                },
+            );
+        }
+    }
+    step(&mut coast, 2);
+    if let Some(way) = way_out(&mut coast, coast_layout.start) {
+        let mid = cell_centre(way[way.len() / 2]);
+        panic!(
+            "rival escaped past coastal smoothed wall:\n{}",
+            picture(&coast, (mid.0.round() as i32, mid.1.round() as i32), &way)
+        );
+    }
+}

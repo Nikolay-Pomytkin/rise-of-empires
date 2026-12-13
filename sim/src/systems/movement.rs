@@ -14,7 +14,7 @@ use shared::{Domain, EntityId, PlayerId};
 use crate::components::*;
 use crate::data::{Modifiers, PlayerModifiers};
 use crate::systems::pathfinding::{
-    cell_centre, cell_of, nearest_free_cell, point_free, Obstacles, Walker,
+    cell_centre, cell_of, nearest_free_cell, step_free, Obstacles, Walker,
 };
 use crate::systems::roads::{road_speed_factor, Roads};
 use crate::world::WorldMap;
@@ -155,7 +155,7 @@ pub fn movement_system(
             .of(owner.player_id);
         // On a path planned to get it out of where it was hemmed in.
         walker.escape = path.as_ref().and_then(|p| p.escape);
-        if !point_free(&map.0, &obstacles, &walker, next_x, next_z) {
+        if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, next_x, next_z) {
             // (One that waits for its path is to be planned as it is.)
             if !waits {
                 commands.entity(entity).insert(Repath);
@@ -308,7 +308,7 @@ pub fn separation_system(
         )
         .on(mobility.map_or(Domain::Land, |m| m.0))
         .of(owner.player_id);
-        if !point_free(&map.0, &obstacles, &walker, x, z) {
+        if !step_free(&map.0, &obstacles, &walker, pos.x, pos.z, x, z) {
             continue;
         }
         pos.x = x;

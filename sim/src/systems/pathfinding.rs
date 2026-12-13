@@ -287,6 +287,59 @@ pub fn point_free(map: &GameMap, obstacles: &Obstacles, walker: &Walker, x: f32,
     walker.domain.allows(map, x, z) && unobstructed(obstacles, walker, cell_of(x, z))
 }
 
+/// Whether `walker` may step directly from `(from_x, from_z)` to
+/// `(to_x, to_z)`: the destination point is free, and the step does not
+/// squeeze diagonally between two blocked cells that touch only at a corner
+/// (such as two corner-touching curved wall pieces).
+pub fn step_free(
+    map: &GameMap,
+    obstacles: &Obstacles,
+    walker: &Walker,
+    from_x: f32,
+    from_z: f32,
+    to_x: f32,
+    to_z: f32,
+) -> bool {
+    if !point_free(map, obstacles, walker, to_x, to_z) {
+        return false;
+    }
+    let c0 = cell_of(from_x, from_z);
+    let c1 = cell_of(to_x, to_z);
+    if c0 == c1 {
+        return true;
+    }
+    let dx = (c1.0 - c0.0).abs();
+    let dz = (c1.1 - c0.1).abs();
+    if dx <= 1 && dz <= 1 {
+        if dx == 1
+            && dz == 1
+            && !unobstructed(obstacles, walker, (c1.0, c0.1))
+            && !unobstructed(obstacles, walker, (c0.0, c1.1))
+        {
+            return false;
+        }
+        return true;
+    }
+    let steps = dx.max(dz) * 2;
+    let mut prev = c0;
+    for s in 1..=steps {
+        let t = s as f32 / steps as f32;
+        let cur = cell_of(from_x + (to_x - from_x) * t, from_z + (to_z - from_z) * t);
+        if cur == prev {
+            continue;
+        }
+        if cur.0 != prev.0
+            && cur.1 != prev.1
+            && !unobstructed(obstacles, walker, (cur.0, prev.1))
+            && !unobstructed(obstacles, walker, (prev.0, cur.1))
+        {
+            return false;
+        }
+        prev = cur;
+    }
+    true
+}
+
 /// Keep [`Obstacles`] in step with the buildings, trees and mountains on
 /// the map.
 pub fn obstacle_system(
@@ -1469,11 +1522,13 @@ fn smooth_counting(
             let next = cell_centre(cells[j]);
             let length = shared::distance(at.0, at.1, next.0, next.1);
             let steps = line_steps(length);
-            // Whether the line may pass one of its points.
+            // Whether the line may pass one of its points without squeezing
+            // diagonally between two blocked cells that touch only at a corner.
             let passes = |point: i32| {
                 looked_at.set(looked_at.get() + 1);
+                let (px, pz) = line_point(at, next, steps, point - 1);
                 let (x, z) = line_point(at, next, steps, point);
-                point_free(map, obstacles, walker, x, z) && (!road || roads.at(x, z))
+                step_free(map, obstacles, walker, px, pz, x, z) && (!road || roads.at(x, z))
             };
             let again = blocked_at.and_then(|tiles| {
                 // The point that far along this line (any, for a line of no
@@ -1836,10 +1891,13 @@ mod tests {
         let looked_at = std::cell::Cell::new(0);
         // Whether every point checked along a line is `ok` (as `clear_line`
         // and `keeps_to_road`).
-        let all = |a: (f32, f32), b: (f32, f32), ok: &dyn Fn(f32, f32) -> bool| {
-            line_points(a, b).all(|(x, z)| {
+        let all_steps = |a: (f32, f32), b: (f32, f32), road: bool| {
+            let steps = line_steps(shared::distance(a.0, a.1, b.0, b.1));
+            (1..=steps).all(|point| {
                 looked_at.set(looked_at.get() + 1);
-                ok(x, z)
+                let (px, pz) = line_point(a, b, steps, point - 1);
+                let (x, z) = line_point(a, b, steps, point);
+                step_free(map, obstacles, walker, px, pz, x, z) && (!road || roads.at(x, z))
             })
         };
         let mut waypoints = Vec::new();
@@ -1854,9 +1912,7 @@ mod tests {
             let mut furthest = i;
             for j in (i + 1..=end).rev() {
                 let next = cell_centre(cells[j]);
-                if all(at, next, &|x, z| point_free(map, obstacles, walker, x, z))
-                    && (!road || all(at, next, &|x, z| roads.at(x, z)))
-                {
+                if all_steps(at, next, road) {
                     furthest = j;
                     break;
                 }

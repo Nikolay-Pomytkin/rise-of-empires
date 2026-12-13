@@ -214,32 +214,6 @@ impl ArtSprite {
             Vec2::new(-self.anchor.0.x * self.size.x, self.top() - size.y),
         ))
     }
-
-    /// The part of the image at or below `max_height` world pixels above its
-    /// ground anchor, in whole texture rows: the texture rect to draw, its
-    /// size in world pixels and the anchor that keeps the ground point fixed.
-    /// `None` when nothing exceeds `max_height`.
-    pub fn clip_above(&self, max_height: f32) -> Option<(Rect, Vec2, Anchor)> {
-        let top = self.top();
-        if max_height >= top {
-            return None;
-        }
-        let per_px = self.texels.y / self.size.y;
-        let cut_rows = ((top - max_height) * per_px)
-            .round()
-            .clamp(0.0, self.texels.y - 1.0);
-        if cut_rows < 1.0 {
-            return None;
-        }
-        let kept_rows = self.texels.y - cut_rows;
-        let new_h = kept_rows / per_px;
-        let bottom = self.size.y * (0.5 + self.anchor.0.y);
-        Some((
-            Rect::new(0.0, cut_rows, self.texels.x, self.texels.y),
-            Vec2::new(self.size.x, new_h),
-            Anchor(Vec2::new(self.anchor.0.x, bottom / new_h - 0.5)),
-        ))
-    }
 }
 
 /// Animations a unit sheet may have. Citizens idle, walk (a jog), work
@@ -671,19 +645,9 @@ fn group_of(
     if era_of_name(name, eras).is_some() {
         return Group::Shared;
     }
-    // Fitted gate tiers and screen-diagonal spans load with the match, like
-    // era wall looks (not at startup with the plain gate and posts).
+    // Fitted gate tiers load with the match, like era wall looks (not at
+    // startup with the plain gate towers and posts).
     if name.starts_with("gate_") && name.contains("_w") {
-        return Group::Shared;
-    }
-    if name.starts_with("wall_span_screen_") {
-        return Group::Shared;
-    }
-    if name.starts_with("gate_diag_")
-        || name.starts_with("wall_pier")
-        || name.starts_with("gate_small_ew")
-        || name.starts_with("gate_small_ns")
-    {
         return Group::Shared;
     }
     match biome_of(name, &has, eras) {
@@ -1489,99 +1453,43 @@ pub fn building_art(building: BuildingType) -> &'static str {
         BuildingType::Temple => "temple",
         BuildingType::Refinery => "refinery",
         // Walls: one look for every culture (and one for each era with its
-        // own: `wall_post_industrial`). A piece is a post, and
-        // `render::walls` draws the stretch between two pieces; a gate is
-        // turned across its wall ([`gate_art`]).
+        // own: `wall_post_industrial`). Free ends and junctions draw a post,
+        // `render::curved_walls` draws the smooth ribbon between pieces, and
+        // a gate is a one-tile tower aligned with the curve ([`gate_tower_art`]).
         BuildingType::Wall => "wall_post",
-        BuildingType::Gate => "gate_x",
+        BuildingType::Gate => "gate_small_x",
     }
 }
 
-/// Sprite name for a gate in a wall that runs along x (`true`) or z.
+/// Sprite name for a one-tile curved-wall gate tower (`gate_small_{x,z,ew}`).
 /// Bare gates use the plain sprite; fitted gates use `w{tier}` (weapon tier).
-/// Single-tile gates use `gate_small_*`; a gatehouse (three-tile look) uses
-/// `gate_*`.
-pub fn gate_art(along_x: bool, weapon_tier: u8, fitted: bool, gatehouse: bool) -> &'static str {
-    let base = if gatehouse {
-        if along_x {
-            "gate_x"
-        } else {
-            "gate_z"
-        }
-    } else if along_x {
-        "gate_small_x"
-    } else {
-        "gate_small_z"
-    };
-    if !fitted {
-        return base;
-    }
-    let tier = weapon_tier.clamp(1, 4);
-    match tier {
-        1 => match (gatehouse, along_x) {
-            (true, true) => "gate_x_w1",
-            (true, false) => "gate_z_w1",
-            (false, true) => "gate_small_x_w1",
-            (false, false) => "gate_small_z_w1",
-        },
-        2 => match (gatehouse, along_x) {
-            (true, true) => "gate_x_w2",
-            (true, false) => "gate_z_w2",
-            (false, true) => "gate_small_x_w2",
-            (false, false) => "gate_small_z_w2",
-        },
-        3 => match (gatehouse, along_x) {
-            (true, true) => "gate_x_w3",
-            (true, false) => "gate_z_w3",
-            (false, true) => "gate_small_x_w3",
-            (false, false) => "gate_small_z_w3",
-        },
-        _ => match (gatehouse, along_x) {
-            (true, true) => "gate_x_w4",
-            (true, false) => "gate_z_w4",
-            (false, true) => "gate_small_x_w4",
-            (false, false) => "gate_small_z_w4",
-        },
-    }
-}
-
-/// Diagonal gatehouse along a screen-east wall run (base tier for dev capture).
-pub fn gate_diag_art(
-    screen_ew: bool,
+pub fn gate_tower_art(
+    kind: super::curved_walls::GateTowerKind,
     weapon_tier: u8,
     fitted: bool,
-    gatehouse: bool,
 ) -> &'static str {
-    let _ = (weapon_tier, fitted, gatehouse);
-    if screen_ew {
-        "gate_diag_ew"
-    } else {
-        "gate_diag_ns"
+    use super::curved_walls::GateTowerKind;
+    if !fitted {
+        return match kind {
+            GateTowerKind::X => "gate_small_x",
+            GateTowerKind::Z => "gate_small_z",
+            GateTowerKind::Ew => "gate_small_ew",
+        };
     }
-}
-
-/// Slim pier on inner tiles of a diagonal run (variant B).
-pub fn wall_pier_art() -> &'static str {
-    "wall_pier"
-}
-
-/// Curtain between two wall tiles on a screen-east diagonal (grid step +x, −z).
-pub fn wall_span_screen_ew_art() -> &'static str {
-    "wall_span_screen_ew"
-}
-
-/// Curtain on a screen-north diagonal (grid step +x, +z).
-pub fn wall_span_screen_ns_art() -> &'static str {
-    "wall_span_screen_ns"
-}
-
-/// Sprite name for the stretch of wall between two pieces side by side
-/// along x (`true`) or z.
-pub fn wall_span_art(along_x: bool) -> &'static str {
-    if along_x {
-        "wall_span_x"
-    } else {
-        "wall_span_z"
+    let tier = weapon_tier.clamp(1, 4);
+    match (tier, kind) {
+        (1, GateTowerKind::X) => "gate_small_x_w1",
+        (1, GateTowerKind::Z) => "gate_small_z_w1",
+        (1, GateTowerKind::Ew) => "gate_small_ew_w1",
+        (2, GateTowerKind::X) => "gate_small_x_w2",
+        (2, GateTowerKind::Z) => "gate_small_z_w2",
+        (2, GateTowerKind::Ew) => "gate_small_ew_w2",
+        (3, GateTowerKind::X) => "gate_small_x_w3",
+        (3, GateTowerKind::Z) => "gate_small_z_w3",
+        (3, GateTowerKind::Ew) => "gate_small_ew_w3",
+        (_, GateTowerKind::X) => "gate_small_x_w4",
+        (_, GateTowerKind::Z) => "gate_small_z_w4",
+        (_, GateTowerKind::Ew) => "gate_small_ew_w4",
     }
 }
 
@@ -2341,29 +2249,21 @@ mod tests {
             BuildingType::Gate => "gate",
             _ => building_art(building),
         };
-        for along_x in [true, false] {
-            for name in [
-                gate_art(along_x, 1, false, true),
-                gate_art(along_x, 4, true, true),
-                gate_art(along_x, 1, false, false),
-                wall_span_art(along_x),
-                wall_span_screen_ew_art(),
-                wall_span_screen_ns_art(),
-            ] {
-                assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
-            }
+        for kind in [
+            crate::render::curved_walls::GateTowerKind::X,
+            crate::render::curved_walls::GateTowerKind::Z,
+            crate::render::curved_walls::GateTowerKind::Ew,
+        ] {
+            let plain = gate_tower_art(kind, 1, false);
+            assert!(
+                manifest.sprites.contains_key(plain),
+                "missing sprite {plain}"
+            );
             for tier in 1..=4u8 {
+                let name = gate_tower_art(kind, tier, true);
                 assert!(
-                    manifest
-                        .sprites
-                        .contains_key(gate_art(along_x, tier, true, true)),
-                    "missing gatehouse tier {tier}"
-                );
-                assert!(
-                    manifest
-                        .sprites
-                        .contains_key(gate_art(along_x, tier, true, false)),
-                    "missing small gate tier {tier}"
+                    manifest.sprites.contains_key(name),
+                    "missing small gate tier {tier}: {name}"
                 );
             }
         }
@@ -2686,10 +2586,9 @@ mod tests {
         let keys = era_keys();
         let catalog = Catalog::new(manifest, &wonder_names(), &keys);
         let always = [
-            gate_art(true, 1, false, true),
-            gate_art(false, 1, false, true),
-            wall_span_art(true),
-            wall_span_art(false),
+            gate_tower_art(crate::render::curved_walls::GateTowerKind::X, 1, false),
+            gate_tower_art(crate::render::curved_walls::GateTowerKind::Z, 1, false),
+            gate_tower_art(crate::render::curved_walls::GateTowerKind::Ew, 1, false),
             building_art(BuildingType::Wall),
             "merchant_camp",
         ];
@@ -2697,8 +2596,9 @@ mod tests {
             assert_eq!(catalog.groups.get(piece), Some(&Group::Always), "{piece}");
         }
         let shared = [
-            gate_art(true, 2, true, true),
-            gate_art(false, 3, true, true),
+            gate_tower_art(crate::render::curved_walls::GateTowerKind::X, 2, true),
+            gate_tower_art(crate::render::curved_walls::GateTowerKind::Z, 3, true),
+            gate_tower_art(crate::render::curved_walls::GateTowerKind::Ew, 4, true),
         ];
         for piece in shared {
             assert_eq!(catalog.groups.get(piece), Some(&Group::Shared), "{piece}");

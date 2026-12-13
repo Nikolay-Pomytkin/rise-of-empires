@@ -714,14 +714,14 @@ impl SimSession {
     }
 
     /// Real single-player first snapshot for `empire_wall_*` dev captures,
-    /// with player 1's entire border walled by `wall_plan` or `wall_plan_smoothed`.
+    /// with player 1's entire border walled by `wall_plan` in `age_id`.
     #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
     pub fn start_empire_wall_capture(
         &mut self,
         tick_rate: u32,
         seed: u64,
         setup: &SkirmishSetup,
-        smoothed: bool,
+        age_id: &str,
     ) {
         let tick_rate = tick_rate.max(1);
         let (mut runtime, layout) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
@@ -730,7 +730,8 @@ impl SimSession {
         let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
         let mut info = MatchInfo::new(seed, setup, placed);
         info.observe(&snapshot);
-        crate::dev_capture::wall_real_empire_snapshot(&mut snapshot, &info, layout.start, smoothed);
+        crate::dev_capture::wall_real_empire_snapshot(&mut snapshot, &info, layout.start, age_id);
+        info.observe(&snapshot);
         *self = Self {
             runtime: None,
             info: Some(info),
@@ -1214,7 +1215,7 @@ pub fn begin_match(
                 DEFAULT_TICK_RATE,
                 seed,
                 &skirmish,
-                crate::dev_capture::empire_scene_smoothed(&capture.scene),
+                crate::dev_capture::empire_scene_age(&capture.scene),
             );
         } else {
             let snapshot = crate::dev_capture::snapshot_for_scene(&capture.scene);

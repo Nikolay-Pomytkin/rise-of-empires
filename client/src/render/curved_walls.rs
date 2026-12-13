@@ -1,12 +1,13 @@
-//! Smooth curved industrial walls (`CurvedWalls(true)`): one continuous
-//! procedural ribbon mesh built across connected wall and gate pieces, paired
-//! with one-tile gate towers (`gate_small_x` / `gate_small_z`) riding the
-//! smoothed line, and posts (`wall_post`) only at free ends and junctions.
+//! Smooth curved walls across all three eras (classical, industrial, modern):
+//! one continuous procedural ribbon mesh built across connected wall and gate
+//! pieces, paired with one-tile gate towers (`gate_small_x`, `gate_small_z`,
+//! and `gate_small_ew` on horizontal stretches) riding the smoothed line, and
+//! posts (`wall_post`) only at free ends and junctions.
 //!
 //! All curve geometry lives in plain Rust functions with no Bevy ECS
-//! dependency (`build_wall_curves`, `assign_arc_lengths`, `curved_gate_along_x`),
-//! and [`CurvedWallNetwork`] builds the network once whenever the set of
-//! finished wall and gate pieces changes.
+//! dependency (`build_wall_curves`, `assign_arc_lengths`,
+//! `curved_gate_tower_kind`), and [`CurvedWallNetwork`] rebuilds only when the
+//! simulation tick advances and wall/gate state actually changes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -28,35 +29,7 @@ use crate::iso::grid_to_screen;
 use crate::presentation::{depth, VisualMap};
 use crate::session::SimSession;
 
-/// Feature flag for curved ribbon walls + one-tile gate towers. Off by default
-/// so real matches draw identically to main.
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
-pub struct CurvedWalls(pub bool);
-
-/// Which set of one-tile gate tower sprites curved walls use:
-/// - `Two` (default): `gate_small_x` and `gate_small_z`.
-/// - `Mix`: `gate_small_ew` within 22.5° of screen-horizontal `(1, -1)`, and
-///   the two-tower rule (`x`/`z`) everywhere else.
-/// - `Four`: all four orientations (`x`, `z`, `ew`, `ns`).
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CurvedWallTowers {
-    #[default]
-    Two,
-    // Constructed by dev capture scenes and unit tests.
-    #[cfg_attr(
-        not(any(test, all(not(target_arch = "wasm32"), debug_assertions))),
-        allow(dead_code)
-    )]
-    Mix,
-    // Constructed by dev capture scenes and unit tests.
-    #[cfg_attr(
-        not(any(test, all(not(target_arch = "wasm32"), debug_assertions))),
-        allow(dead_code)
-    )]
-    Four,
-}
-
-/// One of the four gate tower orientations aligned to the wall direction.
+/// One of the three one-tile gate tower orientations aligned to the wall direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateTowerKind {
     /// Wall along `(1, 0)`, doorway facing `-Z`.
@@ -65,8 +38,6 @@ pub enum GateTowerKind {
     Z,
     /// Wall along `(1, -1)` (across the screen), flat front doorway facing camera.
     Ew,
-    /// Wall along `(1, 1)` (up the screen), passage crossing left-to-right.
-    Ns,
 }
 
 /// Number of simultaneous `(a + 2p + b) / 4` smoothing rounds applied to all
@@ -271,11 +242,38 @@ pub fn build_wall_curves(pieces: &[PieceInput]) -> BTreeMap<(i32, i32), PieceGeo
     // ±0.5 tile of its own tile centre on each axis.
     let mut ctrls: BTreeMap<(i32, i32), Vec2> =
         by_tile.keys().map(|&t| (t, tile_center(t))).collect();
+    // A 2-link tile whose two orthogonal neighbours form a filled 2x2 wall
+    // block (the 4th corner is also a wall of the same owner) belongs to a
+    // 2-tile-thick wall rather than a thin 1-tile bend; keep it anchored as
+    // a straight junction post instead of rounding it into a tight loop.
+    let is_filled_2x2_corner = |tile: (i32, i32), links: &[(i32, i32)]| -> bool {
+        if links.len() != 2 {
+            return false;
+        }
+        let (a, b) = (links[0], links[1]);
+        if (a.0 - tile.0).abs() + (a.1 - tile.1).abs() != 1
+            || (b.0 - tile.0).abs() + (b.1 - tile.1).abs() != 1
+        {
+            return false;
+        }
+        if (a.0 - b.0).abs() != 1 || (a.1 - b.1).abs() != 1 {
+            return false;
+        }
+        let fourth = (a.0 + b.0 - tile.0, a.1 + b.1 - tile.1);
+        by_tile
+            .get(&fourth)
+            .is_some_and(|p| p.owner == by_tile[&tile].owner)
+    };
+    let is_smooth_node = |tile: (i32, i32)| -> bool {
+        let links = &links_map[&tile];
+        links.len() == 2 && !is_filled_2x2_corner(tile, links)
+    };
+
     for _ in 0..SMOOTH_ROUNDS {
         let prev = ctrls.clone();
         for (&tile, pt) in &mut ctrls {
-            let links = &links_map[&tile];
-            if links.len() == 2 {
+            if is_smooth_node(tile) {
+                let links = &links_map[&tile];
                 let raw = (prev[&links[0]] + prev[&tile] * 2.0 + prev[&links[1]]) * 0.25;
                 let c = tile_center(tile);
                 *pt = Vec2::new(
@@ -292,27 +290,24 @@ pub fn build_wall_curves(pieces: &[PieceInput]) -> BTreeMap<(i32, i32), PieceGeo
         let links = links_map[&tile].clone();
         let ctrl = ctrls[&tile];
         let c = tile_center(tile);
-        let parts = match links.len() {
-            0 => Vec::new(),
-            1 => {
-                let mid = (ctrl + ctrls[&links[0]]) * 0.5;
-                vec![CurvePart::Line { a: ctrl, b: mid }]
-            }
-            2 => {
-                let m0 = (ctrls[&links[0]] + ctrl) * 0.5;
-                let m1 = (ctrl + ctrls[&links[1]]) * 0.5;
-                vec![CurvePart::Quadratic { m0, ctrl, m1 }]
-            }
-            _ => links
+        let smooth = is_smooth_node(tile);
+        let parts = if links.is_empty() {
+            Vec::new()
+        } else if smooth {
+            let m0 = (ctrls[&links[0]] + ctrl) * 0.5;
+            let m1 = (ctrl + ctrls[&links[1]]) * 0.5;
+            vec![CurvePart::Quadratic { m0, ctrl, m1 }]
+        } else {
+            links
                 .iter()
                 .map(|nb| CurvePart::Line {
                     a: ctrl,
                     b: (ctrl + ctrls[nb]) * 0.5,
                 })
-                .collect(),
+                .collect()
         };
         let (tower_t, tower_pos, tower_dir) = if let Some(part) = parts.first() {
-            if links.len() == 2 {
+            if smooth {
                 let t = part.nearest_t(c);
                 (t, part.eval(t), part.tangent(t).normalize_or_zero())
             } else {
@@ -352,10 +347,13 @@ pub fn assign_arc_lengths(
     let mut visited_edges: BTreeSet<((i32, i32), (i32, i32))> = BTreeSet::new();
     let edge_key = |a: (i32, i32), b: (i32, i32)| if a < b { (a, b) } else { (b, a) };
 
-    // Trace every chain starting from non-2-link anchors (ends / junctions) first.
+    // Trace every chain starting from non-smooth anchors (ends / junctions /
+    // 2-tile-thick block corners) first.
+    let is_smooth =
+        |g: &PieceGeometry| g.parts.len() == 1 && matches!(g.parts[0], CurvePart::Quadratic { .. });
     let anchors: Vec<(i32, i32)> = geoms
         .values()
-        .filter(|g| g.links.len() != 2)
+        .filter(|g| !is_smooth(g))
         .map(|g| g.tile)
         .collect();
 
@@ -372,7 +370,7 @@ pub fn assign_arc_lengths(
             let mut cur = nb;
             loop {
                 let cg = &geoms[&cur];
-                if cg.links.len() != 2 {
+                if !is_smooth(cg) {
                     if let Some(in_idx) = cg.links.iter().position(|&x| x == prev) {
                         let back_len = cg.parts[in_idx].arc_length(1);
                         result.get_mut(&cur).unwrap()[in_idx] = (cursor_u + back_len, cursor_u);
@@ -474,81 +472,92 @@ pub fn curved_gate_along_x(
     !(z_out && !x_out)
 }
 
-/// Pick a gate tower orientation from the curve direction `dir` at the tower:
-/// - `Two`: `X` or `Z` using `curved_gate_along_x`.
-/// - `Mix`: `Ew` when `dir` is within 22.5° of across-screen `(1, -1)`, and
-///   the exact `Two` rule everywhere else.
-/// - `Four`: nearest of `(Ew, X, Z, Ns)` within 22.5° with deterministic
-///   tie-break `Ew > X > Z > Ns`.
+/// Pick the one-tile gate tower orientation from the curve direction `dir`:
+/// uses `Ew` (`gate_small_ew`) when `dir` is within 22.5° of screen-horizontal
+/// `(1, -1)`, and `X`/`Z` (`curved_gate_along_x` with outside-territory
+/// tie-break) everywhere else.
 pub fn curved_gate_tower_kind(
     tile: (i32, i32),
     dir: Vec2,
-    towers: CurvedWallTowers,
     outside: impl Fn(i32, i32) -> bool,
 ) -> GateTowerKind {
-    let two_tower = || {
-        if curved_gate_along_x(tile, dir, &outside) {
-            GateTowerKind::X
-        } else {
-            GateTowerKind::Z
-        }
-    };
     let d = dir.normalize_or_zero();
-    let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
-    match towers {
-        CurvedWallTowers::Two => two_tower(),
-        CurvedWallTowers::Mix => {
-            if d.length_squared() >= 1e-6 {
-                let cos_22_5 = 22.5f32.to_radians().cos();
-                let ew_dot = (d.x - d.y).abs() * inv_sqrt2;
-                if ew_dot >= cos_22_5 - 1e-4 {
-                    return GateTowerKind::Ew;
-                }
-            }
-            two_tower()
+    if d.length_squared() >= 1e-6 {
+        let cos_22_5 = 22.5f32.to_radians().cos();
+        let ew_dot = (d.x - d.y).abs() * std::f32::consts::FRAC_1_SQRT_2;
+        if ew_dot >= cos_22_5 - 1e-4 {
+            return GateTowerKind::Ew;
         }
-        CurvedWallTowers::Four => {
-            if d.length_squared() < 1e-6 {
-                return GateTowerKind::X;
-            }
-            let candidates = [
-                (GateTowerKind::Ew, (d.x - d.y).abs() * inv_sqrt2),
-                (GateTowerKind::X, d.x.abs()),
-                (GateTowerKind::Z, d.y.abs()),
-                (GateTowerKind::Ns, (d.x + d.y).abs() * inv_sqrt2),
-            ];
-            let mut best = candidates[0];
-            for c in candidates.into_iter().skip(1) {
-                if c.1 > best.1 + 1e-4 {
-                    best = c;
-                }
-            }
-            best.0
-        }
+    }
+    if curved_gate_along_x(tile, dir, outside) {
+        GateTowerKind::X
+    } else {
+        GateTowerKind::Z
     }
 }
 
-/// Extract sorted `PieceInput` list and fingerprint from a `WorldSnapshot`
-/// (all finished walls and gates).
-pub fn snapshot_wall_inputs(snapshot: &WorldSnapshot) -> (Vec<PieceInput>, u64) {
-    let mut inputs: Vec<PieceInput> = snapshot
-        .entities
-        .iter()
-        .filter(|e| e.construction.is_none())
-        .filter_map(|e| {
-            let EntityType::Building(b) = e.entity_type else {
-                return None;
-            };
-            if !b.is_wall() {
-                return None;
-            }
-            Some(PieceInput {
-                tile: tile_of(e),
-                owner: e.owner?.0,
-                is_gate: b == BuildingType::Gate,
-            })
-        })
-        .collect();
+/// Per-piece visual metadata cached alongside geometry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PieceVisualState {
+    pub sim_id: EntityId,
+    pub era: u8,
+    pub construction: Option<f32>,
+    pub health_ratio: f32,
+}
+
+/// Quantise a `[0, 1]` progress/health fraction into 20 buckets (preserving
+/// exact `0` and `1`) so smooth visual transitions trigger rebuilds without
+/// rebuilding on sub-pixel noise.
+fn quantise_ratio(r: f32) -> u8 {
+    let clamped = r.clamp(0.0, 1.0);
+    if clamped <= 0.0 {
+        0
+    } else if clamped >= 0.999 {
+        20
+    } else {
+        ((clamped * 20.0).round() as u8).clamp(1, 19)
+    }
+}
+
+/// Extract sorted `PieceInput` list, visual metadata per tile, and fingerprint
+/// from a `WorldSnapshot` (both finished and under-construction walls & gates).
+pub fn snapshot_wall_inputs(
+    snapshot: &WorldSnapshot,
+    info: Option<&crate::session::MatchInfo>,
+) -> (Vec<PieceInput>, BTreeMap<(i32, i32), PieceVisualState>, u64) {
+    let mut inputs: Vec<PieceInput> = Vec::new();
+    let mut meta: BTreeMap<(i32, i32), PieceVisualState> = BTreeMap::new();
+    for e in &snapshot.entities {
+        let EntityType::Building(b) = e.entity_type else {
+            continue;
+        };
+        if !b.is_wall() {
+            continue;
+        }
+        let Some(owner) = e.owner else {
+            continue;
+        };
+        let tile = tile_of(e);
+        let era = info.map_or(1, |i| i.era_of(Some(owner)));
+        let health_ratio = match e.health {
+            Some((cur, max)) if max > 0 => (cur as f32 / max as f32).clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        inputs.push(PieceInput {
+            tile,
+            owner: owner.0,
+            is_gate: b == BuildingType::Gate,
+        });
+        meta.insert(
+            tile,
+            PieceVisualState {
+                sim_id: e.id,
+                era,
+                construction: e.construction,
+                health_ratio,
+            },
+        );
+    }
     inputs.sort_unstable();
     let mut hasher = StateHasher::new();
     for p in &inputs {
@@ -556,39 +565,51 @@ pub fn snapshot_wall_inputs(snapshot: &WorldSnapshot) -> (Vec<PieceInput>, u64) 
         hasher.i32(p.tile.1);
         hasher.u8(p.owner);
         hasher.bool(p.is_gate);
+        if let Some(m) = meta.get(&p.tile) {
+            hasher.u8(m.era);
+            hasher.u8(m.construction.map_or(255, quantise_ratio));
+            hasher.u8(quantise_ratio(m.health_ratio));
+        }
     }
-    (inputs, hasher.finish())
+    (inputs, meta, hasher.finish())
 }
 
 // ---------------------------------------------------------------------------
-// Cached network resource (rebuilt only when finished wall/gate set changes)
+// Cached network resource (rebuilt only when wall/gate state changes)
 // ---------------------------------------------------------------------------
 
-/// Cached curved wall geometry built once whenever the set of finished walls
-/// and gates changes; read by `presentation` (hidden posts, gate tower
-/// position & sprite) and by [`sync_curved_walls`] (ribbon meshes).
+/// Cached curved wall geometry built once whenever the wall/gate state
+/// changes; read by `presentation` (drawn position, hidden posts, gate tower
+/// sprite), `arrows` (gate firing origin), and [`sync_curved_walls`] (ribbon
+/// meshes).
 #[derive(Resource, Default)]
 pub struct CurvedWallNetwork {
-    enabled: bool,
     last_tick: Option<u64>,
-    last_towers: CurvedWallTowers,
     fingerprint: Option<u64>,
     pub generation: u64,
     pub geoms: BTreeMap<(i32, i32), PieceGeometry>,
     pub arc_us: BTreeMap<(i32, i32), Vec<(f32, f32)>>,
+    pub meta: BTreeMap<(i32, i32), PieceVisualState>,
 }
 
 impl CurvedWallNetwork {
-    /// True when `tile` is a 2-link finished wall piece whose `wall_post`
-    /// sprite should be hidden (free ends and junctions keep their post).
+    /// True when `tile` is a smooth 2-link curve wall piece whose `wall_post`
+    /// sprite should be hidden so only the continuous curved ribbon draws
+    /// (free ends, junctions, and 2-tile-thick block corners keep their post).
     pub fn hide_wall_post(&self, tile: (i32, i32)) -> bool {
-        self.geoms
-            .get(&tile)
-            .is_some_and(|g| !g.is_gate && g.links.len() == 2)
+        self.geoms.get(&tile).is_some_and(|g| {
+            !g.is_gate && g.parts.len() == 1 && matches!(g.parts[0], CurvePart::Quadratic { .. })
+        })
     }
 
-    /// Position on the smoothed curve where a finished gate tower at `tile`
-    /// should be drawn and depth-sorted.
+    /// Drawn grid position on the smoothed curve for any wall or gate piece at
+    /// `tile` (used for sprite anchoring, click picking, selection ring,
+    /// health bar, construction scaffold, and gate firing origin).
+    pub fn piece_drawn_pos(&self, tile: (i32, i32)) -> Option<Vec2> {
+        self.geoms.get(&tile).map(|g| g.tower_pos)
+    }
+
+    /// Position on the smoothed curve where a gate tower at `tile` is drawn.
     pub fn gate_tower_pos(&self, tile: (i32, i32)) -> Option<Vec2> {
         self.geoms
             .get(&tile)
@@ -596,95 +617,56 @@ impl CurvedWallNetwork {
             .map(|g| g.tower_pos)
     }
 
-    /// Orientation (`true` = `gate_small_x`, `false` = `gate_small_z`) for a
-    /// finished gate at `tile` from the curve tangent at its tower point.
-    pub fn gate_runs_along_x(
-        &self,
-        tile: (i32, i32),
-        owner: Option<PlayerId>,
-        territory: Option<&shared::Territory>,
-    ) -> bool {
-        let dir = self
-            .geoms
-            .get(&tile)
-            .map(|g| g.tower_dir)
-            .unwrap_or(Vec2::ZERO);
-        curved_gate_along_x(tile, dir, |x, z| {
-            territory.is_none_or(|t| t.owner(x, z) != owner)
-        })
-    }
-
-    /// Tower orientation for a finished gate at `tile` under `towers`.
+    /// Tower orientation (`X`, `Z`, or `Ew`) for a gate at `tile`.
     pub fn gate_tower_kind(
         &self,
         tile: (i32, i32),
         owner: Option<PlayerId>,
         territory: Option<&shared::Territory>,
-        towers: CurvedWallTowers,
     ) -> GateTowerKind {
         let dir = self
             .geoms
             .get(&tile)
             .map(|g| g.tower_dir)
             .unwrap_or(Vec2::ZERO);
-        curved_gate_tower_kind(tile, dir, towers, |x, z| {
+        curved_gate_tower_kind(tile, dir, |x, z| {
             territory.is_none_or(|t| t.owner(x, z) != owner)
         })
     }
 }
 
-/// Rebuild [`CurvedWallNetwork`] only when `CurvedWalls` /
-/// `CurvedWallTowers` toggles or the snapshot tick advances and the set
-/// of finished wall and gate pieces actually changes.
+/// Rebuild [`CurvedWallNetwork`] only when the snapshot tick advances and the
+/// wall/gate set, era, construction progress, or damage state actually changes.
 pub fn sync_curved_wall_network(
     session: NonSend<SimSession>,
-    curved: Res<CurvedWalls>,
-    towers: Res<CurvedWallTowers>,
     mut network: ResMut<CurvedWallNetwork>,
 ) {
     let Some(snapshot) = session.current.as_ref() else {
         if !network.geoms.is_empty() || network.fingerprint.is_some() {
             network.geoms.clear();
             network.arc_us.clear();
+            network.meta.clear();
             network.last_tick = None;
             network.fingerprint = None;
-            network.enabled = false;
             network.generation = network.generation.wrapping_add(1);
         }
         return;
     };
-    if !curved.0 {
-        if network.enabled || !network.geoms.is_empty() {
-            network.geoms.clear();
-            network.arc_us.clear();
-            network.last_tick = None;
-            network.fingerprint = None;
-            network.enabled = false;
-            network.generation = network.generation.wrapping_add(1);
-        }
+    if network.last_tick == Some(snapshot.tick) {
         return;
     }
-    if network.enabled && network.last_tick == Some(snapshot.tick) && network.last_towers == *towers
-    {
-        return;
-    }
-    let towers_changed = network.enabled && network.last_towers != *towers;
     network.last_tick = Some(snapshot.tick);
-    network.last_towers = *towers;
 
-    let (inputs, fp) = snapshot_wall_inputs(snapshot);
-    if network.enabled && network.fingerprint == Some(fp) {
-        if towers_changed {
-            network.generation = network.generation.wrapping_add(1);
-        }
+    let (inputs, meta, fp) = snapshot_wall_inputs(snapshot, session.info.as_ref());
+    if network.fingerprint == Some(fp) {
         return;
     }
     let geoms = build_wall_curves(&inputs);
     let arc_us = assign_arc_lengths(&geoms);
-    network.enabled = true;
     network.fingerprint = Some(fp);
     network.geoms = geoms;
     network.arc_us = arc_us;
+    network.meta = meta;
     network.generation = network.generation.wrapping_add(1);
 }
 
@@ -719,12 +701,32 @@ impl Plugin for CurvedWallMaterialPlugin {
     }
 }
 
-/// Preloaded materials for curved industrial walls (side, top, shadow).
+/// Side and top strip materials for one era.
+#[derive(Clone)]
+pub struct EraStripMaterials {
+    pub side: Handle<CurvedWallMaterial>,
+    pub top: Handle<CurvedWallMaterial>,
+}
+
+/// Preloaded curved wall materials for all three eras (classical, industrial,
+/// modern) plus the shared ground shadow material.
 #[derive(Resource)]
 pub struct CurvedWallArt {
-    side: Handle<CurvedWallMaterial>,
-    top: Handle<CurvedWallMaterial>,
-    shadow: Handle<CurvedWallMaterial>,
+    eras: [EraStripMaterials; 3],
+    pub shadow: Handle<CurvedWallMaterial>,
+}
+
+impl CurvedWallArt {
+    /// Side and top strip materials for the manifest's era key (`None` =
+    /// classical/medieval, `Some("industrial")` = industrial, `Some("modern")`
+    /// = modern).
+    pub fn for_era_key(&self, key: Option<&str>) -> &EraStripMaterials {
+        match key {
+            Some("modern") => &self.eras[2],
+            Some("industrial") => &self.eras[1],
+            _ => &self.eras[0],
+        }
+    }
 }
 
 /// Decode a PNG via Bevy's built-in PNG loader and build a full linear-space
@@ -795,24 +797,48 @@ fn load_mipmapped_strip(bytes: &[u8]) -> Image {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
+        // WebGL2 does not guarantee anisotropic filtering without the optional
+        // extension, so clamp to 1 on wasm32.
+        anisotropy_clamp: if cfg!(target_arch = "wasm32") { 1 } else { 8 },
         ..default()
     });
     img
 }
 
-/// Set up the curved wall materials once at startup.
+/// Set up the curved wall materials for all three eras once at startup.
 pub fn setup_curved_wall_art(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<CurvedWallMaterial>>,
 ) {
-    let side_img = load_mipmapped_strip(include_bytes!(
-        "../../assets/sprites/buildings/wall_strip_side_industrial.png"
-    ));
-    let top_img = load_mipmapped_strip(include_bytes!(
-        "../../assets/sprites/buildings/wall_strip_top_industrial.png"
-    ));
+    let mut make_era = |side_bytes: &[u8], top_bytes: &[u8]| -> EraStripMaterials {
+        let side_handle = images.add(load_mipmapped_strip(side_bytes));
+        let top_handle = images.add(load_mipmapped_strip(top_bytes));
+        EraStripMaterials {
+            side: materials.add(CurvedWallMaterial {
+                params: Vec4::new(0.0, 0.0, 0.0, 0.0),
+                texture: side_handle,
+            }),
+            top: materials.add(CurvedWallMaterial {
+                params: Vec4::new(0.0, 0.0, 0.0, 0.0),
+                texture: top_handle,
+            }),
+        }
+    };
+    let eras = [
+        make_era(
+            include_bytes!("../../assets/sprites/buildings/wall_strip_side.png"),
+            include_bytes!("../../assets/sprites/buildings/wall_strip_top.png"),
+        ),
+        make_era(
+            include_bytes!("../../assets/sprites/buildings/wall_strip_side_industrial.png"),
+            include_bytes!("../../assets/sprites/buildings/wall_strip_top_industrial.png"),
+        ),
+        make_era(
+            include_bytes!("../../assets/sprites/buildings/wall_strip_side_modern.png"),
+            include_bytes!("../../assets/sprites/buildings/wall_strip_top_modern.png"),
+        ),
+    ];
     let dummy_shadow = Image::new_fill(
         Extent3d {
             width: 1,
@@ -824,23 +850,12 @@ pub fn setup_curved_wall_art(
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     );
-    let side_handle = images.add(side_img);
-    let top_handle = images.add(top_img);
     let shadow_handle = images.add(dummy_shadow);
-
-    let side = materials.add(CurvedWallMaterial {
-        params: Vec4::new(0.0, 0.0, 0.0, 0.0),
-        texture: side_handle,
-    });
-    let top = materials.add(CurvedWallMaterial {
-        params: Vec4::new(0.0, 0.0, 0.0, 0.0),
-        texture: top_handle,
-    });
     let shadow = materials.add(CurvedWallMaterial {
         params: Vec4::new(1.0, 0.48, 0.0, 0.0),
         texture: shadow_handle,
     });
-    commands.insert_resource(CurvedWallArt { side, top, shadow });
+    commands.insert_resource(CurvedWallArt { eras, shadow });
 }
 
 /// Project a 3D grid point `(p.x, p.y, h)` to 2D world pixels relative to `origin`.
@@ -919,7 +934,6 @@ impl GateBox {
             GateTowerKind::X => (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
             GateTowerKind::Z => (Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)),
             GateTowerKind::Ew => (Vec2::new(s, -s), Vec2::new(s, s)),
-            GateTowerKind::Ns => (Vec2::new(s, s), Vec2::new(-s, s)),
         };
         Self {
             tower_pos,
@@ -1097,6 +1111,29 @@ impl GateBox {
     }
 }
 
+/// Vertex tint `[r, g, b, a]` for a wall piece given its construction progress
+/// and health ratio: under-construction pieces fade in smoothly (`0.3..0.8`),
+/// and damaged finished pieces darken with subtle warm weathering.
+pub fn piece_state_tint(construction: Option<f32>, health_ratio: f32) -> [f32; 4] {
+    if let Some(p) = construction {
+        let alpha = (0.3 + 0.5 * p).clamp(0.3, 0.85);
+        return [0.95, 0.95, 0.95, alpha];
+    }
+    let h = health_ratio.clamp(0.0, 1.0);
+    if h >= 0.99 {
+        return [1.0, 1.0, 1.0, 1.0];
+    }
+    let dmg = 1.0 - h;
+    let r = 1.0 - 0.26 * dmg;
+    let g = 1.0 - 0.36 * dmg;
+    let b = 1.0 - 0.40 * dmg;
+    [r, g, b, 1.0]
+}
+
+fn mul_rgba(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]]
+}
+
 #[derive(Default)]
 struct StripBuffers {
     side_pos: Vec<[f32; 3]>,
@@ -1134,6 +1171,7 @@ impl StripBuffers {
         origin: Vec2,
         clip_front: Option<GateBox>,
         emit_shadow: bool,
+        piece_tint: [f32; 4],
     ) {
         let wall_px_h = WALL_HEIGHT * WORLD_PX_PER_HEIGHT;
         let side_pad_v = EDGE_OVERHANG_PX / wall_px_h;
@@ -1164,8 +1202,8 @@ impl StripBuffers {
                 let t0 = project_rel(ce0, WALL_HEIGHT, origin);
                 let t1 = project_rel(ce1, WALL_HEIGHT, origin);
                 let over = Vec2::new(0.0, EDGE_OVERHANG_PX);
-                let c0 = side_face_tint(cnf0);
-                let c1 = side_face_tint(cnf1);
+                let c0 = mul_rgba(side_face_tint(cnf0), piece_tint);
+                let c1 = mul_rgba(side_face_tint(cnf1), piece_tint);
                 let base = self.side_pos.len() as u32;
                 self.side_pos.extend_from_slice(&[
                     [t0.x + over.x, t0.y + over.y, 0.0],
@@ -1240,7 +1278,7 @@ impl StripBuffers {
                 let sp = project_rel(v.grid, WALL_HEIGHT, origin);
                 self.top_pos.push([sp.x, sp.y, 0.0]);
                 self.top_uv.push([v.uv.x, v.uv.y]);
-                self.top_col.push([1.0, 1.0, 1.0, 1.0]);
+                self.top_col.push(piece_tint);
             }
             for i in 1..(poly.len() - 1) {
                 self.top_idx
@@ -1289,7 +1327,8 @@ impl StripBuffers {
             [ub, 1.0 + sh_pad],
             [ua, 1.0 + sh_pad],
         ]);
-        self.sh_col.extend_from_slice(&[[1.0, 1.0, 1.0, 1.0]; 4]);
+        let sh_col = [1.0, 1.0, 1.0, piece_tint[3]];
+        self.sh_col.extend_from_slice(&[sh_col; 4]);
         self.sh_idx
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
@@ -1309,6 +1348,8 @@ fn build_piece_meshes(
     anchor_grid: Vec2,
     own_gate_box: Option<GateBox>,
     neighbour_gate_boxes: &[GateBox],
+    piece_tint: [f32; 4],
+    with_shadow: bool,
 ) -> (
     (Option<Mesh>, Option<Mesh>, Option<Mesh>),
     (Option<Mesh>, Option<Mesh>),
@@ -1381,7 +1422,7 @@ fn build_piece_meshes(
             let mid = (p0 + p1) * 0.5;
             let t_mid = (ts[k] + ts[k + 1]) * 0.5;
 
-            let emit_shadow = !(geom.is_gate && mid.distance(geom.tower_pos) < 0.34);
+            let emit_shadow = with_shadow && !(geom.is_gate && mid.distance(geom.tower_pos) < 0.34);
 
             if let Some(gb) = own_gate_box {
                 let in_front_half = if t_mid < geom.tower_t {
@@ -1390,7 +1431,18 @@ fn build_piece_meshes(
                     half1_in_front
                 };
                 if in_front_half {
-                    front.push_subsegment(p0, p1, n0, n1, ua, ub, origin, Some(gb), false);
+                    front.push_subsegment(
+                        p0,
+                        p1,
+                        n0,
+                        n1,
+                        ua,
+                        ub,
+                        origin,
+                        Some(gb),
+                        false,
+                        piece_tint,
+                    );
                     if emit_shadow {
                         // Ground shadow still goes on the ground layer.
                         let sh_reach = SHADOW_OFFSET_GRID * 1.15;
@@ -1430,7 +1482,8 @@ fn build_piece_meshes(
                             [ub, 1.0 + sh_pad],
                             [ua, 1.0 + sh_pad],
                         ]);
-                        back.sh_col.extend_from_slice(&[[1.0, 1.0, 1.0, 1.0]; 4]);
+                        let sh_col = [1.0, 1.0, 1.0, piece_tint[3]];
+                        back.sh_col.extend_from_slice(&[sh_col; 4]);
                         back.sh_idx.extend_from_slice(&[
                             base,
                             base + 1,
@@ -1452,13 +1505,50 @@ fn build_piece_meshes(
                 let tz = gb.tower_pos.x + gb.tower_pos.y;
                 anchor_grid.x + anchor_grid.y < tz
             });
-            back.push_subsegment(p0, p1, n0, n1, ua, ub, origin, clip_nb, emit_shadow);
+            back.push_subsegment(
+                p0,
+                p1,
+                n0,
+                n1,
+                ua,
+                ub,
+                origin,
+                clip_nb,
+                emit_shadow,
+                piece_tint,
+            );
         }
     }
 
     let (b_side, b_top, b_sh) = back.into_meshes();
     let (f_side, f_top, _) = front.into_meshes();
     ((b_side, b_top, b_sh), (f_side, f_top))
+}
+
+/// Build `(side, top)` meshes for a single piece of a curved placement ghost
+/// (no shadow, custom translucent tint).
+pub fn build_ghost_piece_meshes(
+    geom: &PieceGeometry,
+    part_us: &[(f32, f32)],
+    own_gate_kind: Option<GateTowerKind>,
+    neighbour_gates: &[(Vec2, GateTowerKind)],
+    tint: [f32; 4],
+) -> (Option<Mesh>, Option<Mesh>) {
+    let own_box = own_gate_kind.map(|k| GateBox::new(geom.tower_pos, k));
+    let nb_boxes: Vec<GateBox> = neighbour_gates
+        .iter()
+        .map(|&(pos, k)| GateBox::new(pos, k))
+        .collect();
+    let ((b_side, b_top, _), (f_side, f_top)) = build_piece_meshes(
+        geom,
+        part_us,
+        geom.tower_pos,
+        own_box,
+        &nb_boxes,
+        tint,
+        false,
+    );
+    (b_side.or(f_side), b_top.or(f_top))
 }
 
 /// Marker for curved wall child mesh entities.
@@ -1471,33 +1561,25 @@ pub struct DrawnCurvedWalls {
     /// Piece tile -> (parent entity, spawned child entities).
     drawn: HashMap<(i32, i32), (Entity, Vec<Entity>)>,
     generation: Option<u64>,
-    enabled: bool,
 }
 
 /// Spawn and sync curved ribbon wall meshes from the cached
 /// [`CurvedWallNetwork`]. Only rebuilds meshes when the network's generation
-/// changes (or when parents first appear).
+/// changes or when a piece's parent visual entity is spawned/respawned.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_curved_walls(
     mut commands: Commands,
     session: NonSend<SimSession>,
     visuals: Res<VisualMap>,
+    art_assets: Option<Res<super::ArtAssets>>,
     art: Option<Res<CurvedWallArt>>,
-    curved: Res<CurvedWalls>,
-    towers: Res<CurvedWallTowers>,
     network: Res<CurvedWallNetwork>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut state: ResMut<DrawnCurvedWalls>,
 ) {
-    let Some(snapshot) = session.current.as_ref() else {
-        clear_curved(&mut commands, &mut state);
-        state.generation = None;
-        return;
-    };
-    if !curved.0 {
-        if state.enabled || !state.drawn.is_empty() {
+    if session.current.is_none() {
+        if !state.drawn.is_empty() || state.generation.is_some() {
             clear_curved(&mut commands, &mut state);
-            state.enabled = false;
             state.generation = None;
         }
         return;
@@ -1506,25 +1588,14 @@ pub fn sync_curved_walls(
         return;
     };
 
-    let id_by_tile: HashMap<(i32, i32), EntityId> = snapshot
-        .entities
-        .iter()
-        .filter(|e| {
-            e.construction.is_none()
-                && matches!(e.entity_type, EntityType::Building(b) if b.is_wall())
-        })
-        .map(|e| (tile_of(e), e.id))
-        .collect();
-
-    // Also rebuild if any piece's parent visual entity was respawned (e.g. gate
-    // sprite orientation change on the first frame after network build).
-    let parents_unchanged = state.enabled
-        && state.generation == Some(network.generation)
+    // Fast zero-allocation check: skip rebuild when generation is unchanged
+    // and every piece's parent entity matches what we last attached to.
+    let parents_unchanged = state.generation == Some(network.generation)
         && network.geoms.iter().all(|(tile, g)| {
             if g.parts.is_empty() {
                 return true;
             }
-            let cur_parent = id_by_tile.get(tile).and_then(|&id| visuals.root(id));
+            let cur_parent = network.meta.get(tile).and_then(|m| visuals.root(m.sim_id));
             state.drawn.get(tile).map(|&(p, _)| p) == cur_parent
         });
     if parents_unchanged {
@@ -1532,7 +1603,6 @@ pub fn sync_curved_walls(
     }
 
     clear_curved(&mut commands, &mut state);
-    state.enabled = true;
     state.generation = Some(network.generation);
 
     let territory = session.info.as_ref().map(|i| i.territory());
@@ -1541,36 +1611,37 @@ pub fn sync_curved_walls(
         .iter()
         .filter(|(_, g)| g.is_gate)
         .map(|(&tile, g)| {
-            let kind = network.gate_tower_kind(tile, Some(PlayerId(g.owner)), territory, *towers);
+            let kind = network.gate_tower_kind(tile, Some(PlayerId(g.owner)), territory);
             (tile, GateBox::new(g.tower_pos, kind))
         })
         .collect();
 
     for (&tile, geom) in &network.geoms {
-        let Some(&sim_id) = id_by_tile.get(&tile) else {
+        let Some(&meta) = network.meta.get(&tile) else {
             continue;
         };
-        let Some(parent) = visuals.root(sim_id) else {
+        let Some(parent) = visuals.root(meta.sim_id) else {
             continue;
         };
-        let anchor_grid = if geom.is_gate {
-            geom.tower_pos
-        } else {
-            tile_center(tile)
-        };
+        let anchor_grid = geom.tower_pos;
         let own_box = gate_boxes.get(&tile).copied();
         let nb_boxes: Vec<GateBox> = geom
             .links
             .iter()
             .filter_map(|nb| gate_boxes.get(nb).copied())
             .collect();
+        let piece_tint = piece_state_tint(meta.construction, meta.health_ratio);
         let ((side_mesh, top_mesh, shadow_mesh), (front_side, front_top)) = build_piece_meshes(
             geom,
             &network.arc_us[&tile],
             anchor_grid,
             own_box,
             &nb_boxes,
+            piece_tint,
+            true,
         );
+        let era_key = art_assets.as_deref().and_then(|a| a.era_key(meta.era));
+        let era_art = art.for_era_key(era_key);
         let parent_z = depth(anchor_grid);
         let mut children = Vec::new();
 
@@ -1581,6 +1652,7 @@ pub fn sync_curved_walls(
                     Mesh2d(meshes.add(mesh)),
                     MeshMaterial2d(art.shadow.clone()),
                     Transform::from_xyz(0.0, 0.0, layers::ROADS + 0.1 - parent_z),
+                    Visibility::Inherited,
                     ChildOf(parent),
                 ))
                 .id();
@@ -1591,8 +1663,9 @@ pub fn sync_curved_walls(
                 .spawn((
                     CurvedWallPart,
                     Mesh2d(meshes.add(mesh)),
-                    MeshMaterial2d(art.side.clone()),
+                    MeshMaterial2d(era_art.side.clone()),
                     Transform::from_xyz(0.0, 0.0, -0.12 * layers::DEPTH_PER_TILE),
+                    Visibility::Inherited,
                     ChildOf(parent),
                 ))
                 .id();
@@ -1603,8 +1676,9 @@ pub fn sync_curved_walls(
                 .spawn((
                     CurvedWallPart,
                     Mesh2d(meshes.add(mesh)),
-                    MeshMaterial2d(art.top.clone()),
+                    MeshMaterial2d(era_art.top.clone()),
                     Transform::from_xyz(0.0, 0.0, -0.115 * layers::DEPTH_PER_TILE),
+                    Visibility::Inherited,
                     ChildOf(parent),
                 ))
                 .id();
@@ -1615,8 +1689,9 @@ pub fn sync_curved_walls(
                 .spawn((
                     CurvedWallPart,
                     Mesh2d(meshes.add(mesh)),
-                    MeshMaterial2d(art.side.clone()),
+                    MeshMaterial2d(era_art.side.clone()),
                     Transform::from_xyz(0.0, 0.0, 0.05 * layers::DEPTH_PER_TILE),
+                    Visibility::Inherited,
                     ChildOf(parent),
                 ))
                 .id();
@@ -1627,8 +1702,9 @@ pub fn sync_curved_walls(
                 .spawn((
                     CurvedWallPart,
                     Mesh2d(meshes.add(mesh)),
-                    MeshMaterial2d(art.top.clone()),
+                    MeshMaterial2d(era_art.top.clone()),
                     Transform::from_xyz(0.0, 0.0, 0.055 * layers::DEPTH_PER_TILE),
+                    Visibility::Inherited,
                     ChildOf(parent),
                 ))
                 .id();
@@ -1671,7 +1747,7 @@ mod tests {
     use super::*;
     use shared::map::{GameMap, MapKind};
     use shared::territory::{Claim, Territory};
-    use shared::walls::{snap_to_border, wall_plan_smoothed, TileGround};
+    use shared::walls::{snap_to_border, wall_plan, TileGround};
     use shared::{Occupant, OccupantKind, PlayerId};
 
     fn wall_in(tiles: &[(i32, i32)]) -> Vec<PieceInput> {
@@ -1718,7 +1794,7 @@ mod tests {
         let mut inputs: Vec<PieceInput> = Vec::new();
         for s in 0..4 {
             let ground = TileGround::new(&occupants);
-            let plan = wall_plan_smoothed(
+            let plan = wall_plan(
                 &map,
                 &territory,
                 me,
@@ -2125,62 +2201,8 @@ mod tests {
     }
 
     #[test]
-    fn four_tower_picker_stays_within_22_5_degrees_and_breaks_ties_deterministically() {
-        let s = std::f32::consts::FRAC_1_SQRT_2;
-        let axis_dir = |k: GateTowerKind| match k {
-            GateTowerKind::X => Vec2::new(1.0, 0.0),
-            GateTowerKind::Z => Vec2::new(0.0, 1.0),
-            GateTowerKind::Ew => Vec2::new(s, -s),
-            GateTowerKind::Ns => Vec2::new(s, s),
-        };
-        // Sample every 1 degree around the full circle: chosen tower axis must
-        // always be within 22.5 degrees of the wall direction.
-        for deg in 0..360 {
-            let rad = (deg as f32).to_radians();
-            let dir = Vec2::new(rad.cos(), rad.sin());
-            let k = curved_gate_tower_kind((0, 0), dir, CurvedWallTowers::Four, |_, _| false);
-            let angle = dir
-                .dot(axis_dir(k))
-                .abs()
-                .clamp(0.0, 1.0)
-                .acos()
-                .to_degrees();
-            assert!(
-                angle <= 22.51,
-                "deg={deg} picked {k:?} off by {angle:.2} deg"
-            );
-        }
-        assert_eq!(
-            curved_gate_tower_kind(
-                (0, 0),
-                Vec2::new(1.0, -1.0),
-                CurvedWallTowers::Four,
-                |_, _| false
-            ),
-            GateTowerKind::Ew
-        );
-        assert_eq!(
-            curved_gate_tower_kind(
-                (0, 0),
-                Vec2::new(1.0, 1.0),
-                CurvedWallTowers::Four,
-                |_, _| false
-            ),
-            GateTowerKind::Ns
-        );
-        // Exact 22.5 deg tie between X and Ns breaks deterministically to X.
-        let tie = Vec2::new(22.5f32.to_radians().cos(), 22.5f32.to_radians().sin());
-        assert_eq!(
-            curved_gate_tower_kind((0, 0), tie, CurvedWallTowers::Four, |_, _| false),
-            GateTowerKind::X
-        );
-    }
-
-    #[test]
-    fn mix_tower_picker_uses_ew_within_22_5_degrees_and_matches_two_tower_elsewhere() {
+    fn tower_picker_uses_ew_within_22_5_degrees_and_matches_two_tower_elsewhere() {
         let ew_axis = Vec2::new(1.0, -1.0).normalize();
-        // Test across a full 360-degree sweep with two different outside-territory
-        // predicates so tie-breaks on the non-ew diagonals are exercised too.
         for outside_is_neg_x in [false, true] {
             let outside = |x: i32, z: i32| {
                 if outside_is_neg_x {
@@ -2193,23 +2215,102 @@ mod tests {
                 let rad = (deg as f32).to_radians();
                 let dir = Vec2::new(rad.cos(), rad.sin());
                 let angle_to_ew = dir.dot(ew_axis).abs().clamp(0.0, 1.0).acos().to_degrees();
-                let mix = curved_gate_tower_kind((5, 5), dir, CurvedWallTowers::Mix, outside);
-                let two = curved_gate_tower_kind((5, 5), dir, CurvedWallTowers::Two, outside);
-                assert_ne!(mix, GateTowerKind::Ns, "mix must never pick Ns");
+                let picked = curved_gate_tower_kind((5, 5), dir, outside);
+                let expected_two = if curved_gate_along_x((5, 5), dir, outside) {
+                    GateTowerKind::X
+                } else {
+                    GateTowerKind::Z
+                };
                 if angle_to_ew <= 22.5 - 0.05 {
                     assert_eq!(
-                        mix,
+                        picked,
                         GateTowerKind::Ew,
                         "deg={deg} ({angle_to_ew:.2}° from ew) should pick Ew"
                     );
                 } else if angle_to_ew >= 22.5 + 0.05 {
                     assert_eq!(
-                        mix, two,
-                        "deg={deg} ({angle_to_ew:.2}° from ew) must match Two ({two:?})"
+                        picked, expected_two,
+                        "deg={deg} ({angle_to_ew:.2}° from ew) must match Two ({expected_two:?})"
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn two_tile_thick_wall_links_orthogonally_and_keeps_junction_posts() {
+        // Two parallel rows of wall tiles side by side (2 tiles thick).
+        let tiles = [
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (0, 1),
+            (1, 1),
+            (2, 1),
+            (3, 1),
+        ];
+        let geoms = build_wall_curves(&wall_in(&tiles));
+        assert_eq!(geoms.len(), 8);
+        // Inner tiles have 3 orthogonal links (left, right, across) so they
+        // stay anchored as junctions with straight cross-ribs and visible posts.
+        for inner in [(1, 0), (2, 0), (1, 1), (2, 1)] {
+            let g = &geoms[&inner];
+            assert_eq!(g.links.len(), 3, "inner tile {inner:?} links={:?}", g.links);
+            assert_eq!(g.parts.len(), 3);
+            assert_eq!(g.tower_pos, Vec2::new(inner.0 as f32, inner.1 as f32));
+        }
+        // Every arc length and mesh builds cleanly with non-empty geometry.
+        let arc_us = assign_arc_lengths(&geoms);
+        for (&tile, g) in &geoms {
+            let ((side, top, shadow), _) =
+                build_piece_meshes(g, &arc_us[&tile], g.tower_pos, None, &[], [1.0; 4], true);
+            assert!(side.is_some() || top.is_some());
+            assert!(shadow.is_some());
+        }
+    }
+
+    #[test]
+    fn late_game_six_walled_empires_build_quickly() {
+        // Simulate 6 fully walled empires (~750 wall & gate pieces total).
+        let base_ring = build_full_default_smoothed_ring();
+        let mut all = Vec::with_capacity(base_ring.len() * 6);
+        for emp in 0..6u8 {
+            let ox = (emp as i32 % 3) * 80;
+            let oz = (emp as i32 / 3) * 80;
+            for p in &base_ring {
+                all.push(PieceInput {
+                    tile: (p.tile.0 + ox, p.tile.1 + oz),
+                    owner: emp + 1,
+                    is_gate: p.is_gate,
+                });
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let geoms = build_wall_curves(&all);
+        let arc_us = assign_arc_lengths(&geoms);
+        let mut mesh_count = 0usize;
+        for (&tile, g) in &geoms {
+            let ((side, top, sh), (fs, ft)) =
+                build_piece_meshes(g, &arc_us[&tile], g.tower_pos, None, &[], [1.0; 4], true);
+            mesh_count += usize::from(side.is_some())
+                + usize::from(top.is_some())
+                + usize::from(sh.is_some())
+                + usize::from(fs.is_some())
+                + usize::from(ft.is_some());
+        }
+        let elapsed = t0.elapsed();
+        assert!(geoms.len() > 600);
+        assert!(mesh_count > 1500);
+        // Full 6-empire rebuild (only triggered when a wall changes) completes
+        // well under a single 16ms frame budget in optimized test/release mode,
+        // and under 200ms even in unoptimized debug builds.
+        assert!(
+            elapsed.as_millis() < 200,
+            "6-empire rebuild ({} pieces) took {:?}",
+            geoms.len(),
+            elapsed
+        );
     }
 
     #[test]

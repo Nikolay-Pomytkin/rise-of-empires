@@ -623,20 +623,24 @@ def wall_span_screen_ns():
     mdl.rotated(lambda: span("x", seed=5, cut=False, diag=True), 45)
 
 
-def gate_diag_ew():
-    mdl.rotated(lambda: gate("x", seed=11, run_half=math.sqrt(2.0)), -45)
-
-
-def gate_diag_ns():
-    mdl.rotated(lambda: gate("x", seed=12, run_half=math.sqrt(2.0)), 45)
-
-
 def gate_small_ew():
     mdl.rotated(lambda: gate("x", seed=11, wings=False), -45)
 
 
-def gate_small_ns():
-    mdl.rotated(lambda: gate("x", seed=12, wings=False), 45)
+def gate_small_ew_w1():
+    mdl.rotated(lambda: gate("x", seed=11, tier=1, wings=False), -45)
+
+
+def gate_small_ew_w2():
+    mdl.rotated(lambda: gate("x", seed=11, tier=2, wings=False), -45)
+
+
+def gate_small_ew_w3():
+    mdl.rotated(lambda: gate("x", seed=11, tier=3, wings=False), -45)
+
+
+def gate_small_ew_w4():
+    mdl.rotated(lambda: gate("x", seed=11, tier=4, wings=False), -45)
 
 
 def wall_portrait():
@@ -658,34 +662,20 @@ def gate_portrait():
 
 LOOKS = {
     "wall_post": wall_post,
-    "wall_pier": wall_pier,
-    "wall_span_x": wall_span_x,
-    "wall_span_z": wall_span_z,
-    "wall_span_screen_ew": wall_span_screen_ew,
-    "wall_span_screen_ns": wall_span_screen_ns,
-    "gate_diag_ew": gate_diag_ew,
-    "gate_diag_ns": gate_diag_ns,
-    "gate_x": gate_x,
-    "gate_z": gate_z,
-    "gate_x_w1": gate_x_w1,
-    "gate_z_w1": gate_z_w1,
-    "gate_x_w2": gate_x_w2,
-    "gate_z_w2": gate_z_w2,
-    "gate_x_w3": gate_x_w3,
-    "gate_z_w3": gate_z_w3,
-    "gate_x_w4": gate_x_w4,
-    "gate_z_w4": gate_z_w4,
     "gate_small_x": gate_small_x,
     "gate_small_z": gate_small_z,
     "gate_small_ew": gate_small_ew,
-    "gate_small_ns": gate_small_ns,
     "gate_small_x_w1": gate_small_x_w1,
     "gate_small_z_w1": gate_small_z_w1,
+    "gate_small_ew_w1": gate_small_ew_w1,
     "gate_small_x_w2": gate_small_x_w2,
     "gate_small_z_w2": gate_small_z_w2,
+    "gate_small_ew_w2": gate_small_ew_w2,
     "gate_small_x_w3": gate_small_x_w3,
     "gate_small_z_w3": gate_small_z_w3,
+    "gate_small_ew_w3": gate_small_ew_w3,
     "gate_small_x_w4": gate_small_x_w4,
     "gate_small_z_w4": gate_small_z_w4,
+    "gate_small_ew_w4": gate_small_ew_w4,
 }
 PORTRAIT_LOOKS = {"wall": wall_portrait, "gate": gate_portrait}
