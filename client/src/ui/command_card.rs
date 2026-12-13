@@ -1512,8 +1512,8 @@ fn garrison_card(
     }
 }
 
-const GATE_PANEL_INTRO: &str =
-    "Buy each upgrade once for all your gates, including those you build later.";
+const GATE_PANEL_INTRO: &str = "The dashed circle previews arrow slits. \
+     Upgrades apply to all your gates, now and later.";
 
 /// Lines under the gate tiles: the fitted note, or a short line when none.
 fn gate_panel_under_tiles(notes: &[String]) -> Vec<&str> {
