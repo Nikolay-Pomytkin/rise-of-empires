@@ -26,6 +26,7 @@ import caravan  # noqa: E402
 import doodads  # noqa: E402
 import siege  # noqa: E402
 import fields  # noqa: E402
+import galleon  # noqa: E402
 import flora  # noqa: E402
 import kit  # noqa: E402
 import leaders  # noqa: E402
@@ -270,6 +271,9 @@ MERCHANT_ANIMS = {"idle": 6, "walk": 8, "row": 8}
 UNITS = {
     "fishing_boat": (models.FishingBoat, {"idle": 6, "sail": 8, "fish": 8}, ((-1.05, -1.05, 0.0), (1.05, 1.05, 1.25)), models.FISHING_BOAT_SCALE),
     "warship": (models.Warship, {"idle": 6, "sail": 8}, ((-1.45, -1.45, 0.0), (1.45, 1.45, 2.1)), 1.0),
+    # The heavy warship (galleon.py): broader and taller than the warship,
+    # the oars of its Antiquity look reaching furthest out.
+    "heavy_warship": (galleon.Galleon, {"idle": 6, "sail": 8}, ((-1.8, -1.8, 0.0), (1.8, 1.8, 2.65)), 1.0),
     # One look for every culture. It doesn't work, so it has no `gather`.
     "scout": (models.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
     # Soldiers (army.py), one look for every culture. On foot they are the
@@ -389,6 +393,7 @@ PORTRAITS = {
     "dockyard_asian": (lambda: _dockyard_scene("_asian"), (0.45, -0.45, 0.45), 5.0, 22, True),
     "fishing_boat": (lambda: _boat_scene(models.FishingBoat, "idle", 0.0, 155), (0.14, -0.06, 0.5), 2.15, 14, True),
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
+    "heavy_warship": (lambda: _boat_scene(galleon.Galleon, "sail", 0.25, 150), (0.0, 0.0, 1.05), 3.9, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
     "scout": (_scout_bust, (0, 0, 1.12), 0.76, 6, True),
     "infantry": (lambda: _soldier_bust(army.Infantry), (0, 0, 1.14), 0.82, 6, True),
@@ -422,7 +427,7 @@ for _name, (_builder, _, _framing) in rares.RARES.items():
 for _name, (_builder, _target, _size, _elevation) in walls.PORTRAITS.items():
     PORTRAITS[_name] = (_builder, _target, _size, _elevation, True)
 # Portraits on water instead of grass.
-WATER_PORTRAITS = {"fish", "fishing_boat", "warship"}
+WATER_PORTRAITS = {"fish", "fishing_boat", "warship", "heavy_warship"}
 # Culture variants of the building and citizen portraits.
 for _culture in CULTURES:
     PORTRAITS[f"citizen_{_culture}"] = (
@@ -454,7 +459,7 @@ for _leader in leaders.LEADERS:
 
 # Things on the water cast no shadow on the ground (the game draws foam
 # where they meet the water instead).
-NO_SHADOW = {"fish", "fishing_boat", "warship"}
+NO_SHADOW = {"fish", "fishing_boat", "warship", "heavy_warship"}
 
 
 # -----------------------------------------------------------------------------
@@ -485,6 +490,7 @@ import ancient_citizens  # noqa: E402
 import ancient_engines  # noqa: E402
 import ancient_european  # noqa: E402
 import ancient_mediterranean  # noqa: E402
+import ancient_navy  # noqa: E402
 import ancient_units  # noqa: E402
 import industrial  # noqa: E402
 import industrial_citizen  # noqa: E402
@@ -494,6 +500,7 @@ import industrial_fishing  # noqa: E402
 import industrial_merchant  # noqa: E402
 import industrial_military  # noqa: E402
 import industrial_mounted  # noqa: E402
+import industrial_navy  # noqa: E402
 import industrial_trade  # noqa: E402
 import industrial_units  # noqa: E402
 import industrial_walls  # noqa: E402
@@ -518,6 +525,7 @@ ERA_MODULES = {
         ancient_asian,
         ancient_units,
         ancient_engines,
+        ancient_navy,
         ancient_citizens,
     ),
     "industrial": (
@@ -528,6 +536,7 @@ ERA_MODULES = {
         industrial_units,
         industrial_mounted,
         industrial_engines,
+        industrial_navy,
         industrial_fishing,
         industrial_trade,
         industrial_merchant,
@@ -577,6 +586,7 @@ UNIT_PORTRAITS = {
     "caravan": ("engine", 265),
     "merchant": ("bust",),
     "warship": ("boat", "sail", 0.25, 150),
+    "heavy_warship": ("boat", "sail", 0.25, 150),
     "fishing_boat": ("boat", "idle", 0.0, 155),
 }
 
