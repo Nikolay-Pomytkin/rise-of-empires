@@ -104,8 +104,20 @@ struct Opened {
     /// Times left to ask again should the server not have it yet.
     retries: u8,
     wait: f32,
-    /// Its replay, asked for to watch: on its way, or why it can't be.
-    replay: Option<Result<Pending, String>>,
+    replay: ReplayRequest,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReplayAction {
+    Watch,
+    Download,
+}
+
+enum ReplayRequest {
+    Idle,
+    Fetching(ReplayAction, Pending),
+    Saved(String),
+    Failed(String),
 }
 
 impl Opened {
@@ -115,7 +127,7 @@ impl Opened {
             fetch: Fetch::Idle,
             retries,
             wait: 0.0,
-            replay: None,
+            replay: ReplayRequest::Idle,
         }
     }
 }
@@ -163,6 +175,19 @@ fn read_replay(bytes: &[u8]) -> Result<Replay, String> {
             .to_owned()),
         Ok(_) | Err(_) => Err("The replay could not be read.".to_owned()),
     }
+}
+
+/// Keep the original bytes even if this build can't play that protocol.
+/// Reject an incomplete response or a non-replay (e.g. an HTML error page).
+fn replay_file(id: MatchId, expected: Option<u32>, bytes: &[u8]) -> Result<String, String> {
+    if expected.map(|n| n as usize) != Some(bytes.len())
+        || bytes.len() <= protocol::replay::MAGIC.len() + 2
+        || bytes.len() > protocol::replay::MAX_REPLAY_BYTES
+        || Replay::version_of(bytes).is_none()
+    {
+        return Err("The replay download was invalid or incomplete. Try again.".to_owned());
+    }
+    Ok(format!("rise-of-empires-{id}.rrpl"))
 }
 
 /// Which of the page's two parts shows, in a window too narrow for both.
@@ -300,26 +325,31 @@ pub fn ui_profile_screen(
             let pending = account.request(Method::Get, &entry_path(opened.id), None);
             opened.fetch = Fetch::Asking(pending);
         }
-        // The replay asked for has come: into the match to watch it.
         let arrived = match &opened.replay {
-            Some(Ok(pending)) => pending.take(),
+            ReplayRequest::Fetching(action, pending) => {
+                pending.take().map(|result| (*action, result))
+            }
             _ => None,
         };
-        if let Some(outcome) = arrived {
-            let read = match outcome {
-                Ok(answer) if answer.ok() => read_replay(&answer.body),
-                Ok(answer) => Err(answer.refusal().message),
-                Err(why) => Err(why),
-            };
-            match (read, &opened.fetch) {
-                (Ok(replay), Fetch::Got(detail)) => {
-                    replays.0 = Some(watch(replay, detail));
-                    opened.replay = None;
-                    next_state.set(GameState::InGame);
+        if let (Some((action, outcome)), Fetch::Got(detail)) = (arrived, &opened.fetch) {
+            let result = outcome.and_then(|answer| {
+                if !answer.ok() {
+                    return Err(answer.refusal().message);
                 }
-                (Ok(_), _) => opened.replay = None,
-                (Err(why), _) => opened.replay = Some(Err(why)),
-            }
+                match action {
+                    ReplayAction::Watch => {
+                        replays.0 = Some(watch(read_replay(&answer.body)?, detail));
+                        next_state.set(GameState::InGame);
+                        Ok(ReplayRequest::Idle)
+                    }
+                    ReplayAction::Download => {
+                        let name = replay_file(opened.id, detail.replay_bytes, &answer.body)?;
+                        super::download::save(&name, "application/octet-stream", &answer.body)
+                            .map(ReplayRequest::Saved)
+                    }
+                }
+            });
+            opened.replay = result.unwrap_or_else(ReplayRequest::Failed);
         }
     }
     // Esc: out of the match opened, else a step back with the account
@@ -375,10 +405,10 @@ pub fn ui_profile_screen(
         Back::ToList => screen.opened = None,
         Back::ToMenu => next_state.set(GameState::MainMenu),
         Back::Open(id) => screen.opened = Some(Opened::new(id, 0)),
-        Back::Watch => {
+        Back::Replay(action) => {
             if let Some(opened) = screen.opened.as_mut() {
                 let pending = account.request(Method::Get, &replay_path(opened.id), None);
-                opened.replay = Some(Ok(pending));
+                opened.replay = ReplayRequest::Fetching(action, pending);
             }
         }
         Back::Page(offset) => {
@@ -412,8 +442,7 @@ enum Back {
     Page(usize),
     Filter(Option<Kind>),
     Retry,
-    /// Fetch the opened match's replay, to watch it.
-    Watch,
+    Replay(ReplayAction),
     /// The other of the page's two parts, in a narrow window.
     Tab(Tab),
     /// On to the account, where the address to sign in with is typed.
@@ -966,42 +995,78 @@ fn entry_view(ui: &mut egui::Ui, screen: &ProfileScreen, names: &Names) -> Back 
             None
         }
     };
+    let replay_bytes = detail.and_then(|detail| detail.replay_bytes);
+    let back_size = egui::vec2(90.0, BUTTON.y);
+    let download_size = egui::vec2(190.0, BUTTON.y);
+    let gap = 10.0;
+    let note = match &opened.replay {
+        ReplayRequest::Saved(text) => Some((text, palette::BONUS)),
+        ReplayRequest::Failed(why) => Some((why, palette::DANGER)),
+        _ => None,
+    };
     if let Some(detail) = detail {
-        let height = (ui.available_height() - 50.0).max(200.0);
-        egui::ScrollArea::vertical()
+        let mut footer = FOOTER;
+        if replay_bytes.is_some()
+            && ui.available_width() < back_size.x + BUTTON.x + download_size.x + 2.0 * gap
+        {
+            footer += BUTTON.y + ui.spacing().item_spacing.y;
+        }
+        if note.is_some() {
+            footer += 42.0;
+        }
+        let height = (ui.available_height() - footer).max(60.0);
+        // A wide results table must not push the replay buttons off screen.
+        egui::ScrollArea::both()
             .max_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| match_detail(ui, detail, names));
     }
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        if theme::atlas_button(ui, "Back", BUTTON, true).clicked() {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        if theme::atlas_button(ui, "Back", back_size, true).clicked() {
             back = Back::ToList;
         }
         // A multiplayer match's replay, while it is kept.
-        let Some(bytes) = detail.and_then(|detail| detail.replay_bytes) else {
+        let Some(bytes) = replay_bytes else {
             return;
         };
-        let fetching = matches!(opened.replay, Some(Ok(_)));
-        let word = if fetching {
+        let fetching = match &opened.replay {
+            ReplayRequest::Fetching(action, _) => Some(*action),
+            _ => None,
+        };
+        let word = if fetching == Some(ReplayAction::Watch) {
             "Fetching…"
         } else {
             "Watch replay"
         };
-        if theme::atlas_button_primary(ui, word, BUTTON, !fetching)
+        if theme::atlas_button_primary(ui, word, BUTTON, fetching.is_none())
             .on_hover_text(format!(
                 "Play the match again here ({} KB to fetch)",
                 bytes.div_ceil(1024)
             ))
             .clicked()
         {
-            back = Back::Watch;
+            back = Back::Replay(ReplayAction::Watch);
         }
-        if let Some(Err(why)) = &opened.replay {
-            ui.label(egui::RichText::new(why).size(13.0).color(palette::DANGER));
+        let download = if fetching == Some(ReplayAction::Download) {
+            "Downloading…"
+        } else {
+            "Download replay"
+        };
+        if theme::atlas_button(ui, download, download_size, fetching.is_none())
+            .on_hover_text(format!(
+                "Save the original replay file ({} KB), not a video",
+                bytes.div_ceil(1024)
+            ))
+            .clicked()
+        {
+            back = Back::Replay(ReplayAction::Download);
         }
     });
+    if let Some((text, color)) = note {
+        ui.label(egui::RichText::new(text).size(13.0).color(color));
+    }
     back
 }
 
@@ -1290,6 +1355,27 @@ fn civil(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_accepts_an_older_protocol_even_when_watch_cannot() {
+        let id = MatchId(1);
+        let bytes = b"RRPL\x01\x00\x03\x00";
+        assert!(read_replay(bytes).is_err());
+        assert_eq!(
+            replay_file(id, Some(bytes.len() as u32), bytes).unwrap(),
+            "rise-of-empires-00000000-0000-0000-0000-000000000001.rrpl"
+        );
+    }
+
+    #[test]
+    fn download_rejects_missing_truncated_and_non_replay_responses() {
+        let id = MatchId(1);
+        let bytes = b"RRPL\x01\x00\x03\x00";
+        assert!(replay_file(id, None, bytes).is_err());
+        assert!(replay_file(id, Some(9), bytes).is_err());
+        assert!(replay_file(id, Some(6), &bytes[..6]).is_err());
+        assert!(replay_file(id, Some(8), b"<html />").is_err());
+    }
 
     #[test]
     fn a_narrow_page_shows_one_part_at_a_time() {
