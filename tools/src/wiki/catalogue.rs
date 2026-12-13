@@ -640,6 +640,7 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
                 unit_link(data, UnitType::Warship),
                 unit_link(data, UnitType::HeavyWarship),
             ),
+            "A Dockyard replaces your walls and gates within its footprint and closes the gap in the wall.".to_owned(),
         ],
         BuildingType::Wall => vec![
             "Laid along your own border by two clicks, a piece a tile, with gates in it: see <a href=\"combat.html#walls\">Walls</a>.".to_owned(),

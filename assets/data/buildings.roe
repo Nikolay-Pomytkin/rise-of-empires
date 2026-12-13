@@ -305,7 +305,7 @@ BuildingDefs(
             building_type: Dockyard,
             category: Military,
             name: "Dockyard",
-            description: "On the shore. Trains fishing boats, warships and heavy warships. Once it is finished, all of your land units row across water by themselves. Stores 200 more gold",
+            description: "Build on the shore, replacing your walls and gates inside its footprint. Trains fishing boats, warships and heavy warships. Once finished, lets all your land units row across water. Stores 200 more gold",
             cost: (wood: 150, stone: 50),
             build_ticks: 500,
             hp: 1500,

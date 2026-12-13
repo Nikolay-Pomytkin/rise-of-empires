@@ -152,7 +152,7 @@ pub fn process_commands(
         .collect();
     // Buildings laid this tick are spawned through deferred commands, so the
     // building query can't see them yet.
-    let mut laid_this_tick: Vec<Occupant> = Vec::new();
+    let mut laid_this_tick: Vec<PlacedBuilding> = Vec::new();
 
     for stamped in tick_commands {
         let player = stamped.player_id;
@@ -491,7 +491,11 @@ pub fn process_commands(
                 if requirements.0 && !def.requires.is_empty() {
                     let standing = buildings
                         .iter()
-                        .filter(|(.., site, _, _, (_, settling))| site.is_none() && !settling)
+                        .filter(|(sim, .., site, _, _, (_, settling))| {
+                            site.is_none()
+                                && !settling
+                                && sim_world.get_bevy_entity(sim.id).is_some()
+                        })
                         .map(|(_, owner, b, at, ..)| {
                             (b.building_type, owner.player_id, at.x, at.z)
                         });
@@ -519,8 +523,8 @@ pub fn process_commands(
                     let standing = buildings.iter().map(|(_, owner, b, _, _, site, ..)| {
                         (b.building_type, Some(owner.player_id), site.is_none())
                     });
-                    let laid = laid_this_tick.iter().map(|o| match o.kind {
-                        OccupantKind::Building(kind) => (kind, o.owner, false),
+                    let laid = laid_this_tick.iter().map(|laid| match laid.occupant.kind {
+                        OccupantKind::Building(kind) => (kind, laid.occupant.owner, false),
                         OccupantKind::Resource(_) | OccupantKind::Rare => {
                             (BuildingType::TownCenter, None, false)
                         }
@@ -535,8 +539,14 @@ pub fn process_commands(
                         continue;
                     }
                 }
-                let occupants =
-                    occupants_now(&buildings, &nodes, &map_rares, &claimed, &laid_this_tick);
+                let occupants = occupants_now(
+                    &sim_world,
+                    &buildings,
+                    &nodes,
+                    &map_rares,
+                    &claimed,
+                    &laid_this_tick,
+                );
                 if building_type == BuildingType::TownCenter {
                     // Founded and unfinished town centers count against the
                     // city limit.
@@ -578,6 +588,24 @@ pub fn process_commands(
                     continue;
                 }
                 let pos = shared::grid_position(grid_x, grid_z);
+                // Only after validation and payment. Queue removal after any
+                // same-tick spawns; citizen_system releases displaced builders.
+                if building_type == BuildingType::Dockyard {
+                    let mut replace = |&PlacedBuilding { id, occupant }: &PlacedBuilding| {
+                        if !occupant.replaced_by_dockyard(player, pos, def.footprint) {
+                            return false;
+                        }
+                        if let Some(entity) = sim_world.get_bevy_entity(id) {
+                            commands.entity(entity).despawn();
+                            sim_world.unregister_entity(id);
+                        }
+                        true
+                    };
+                    for piece in standing_buildings(&buildings) {
+                        replace(&piece);
+                    }
+                    laid_this_tick.retain(|piece| !replace(piece));
+                }
                 let site = spawn_building(
                     &mut commands,
                     &mut sim_world,
@@ -588,13 +616,16 @@ pub fn process_commands(
                     pos,
                     false,
                 );
-                laid_this_tick.push(Occupant {
-                    x: pos.0,
-                    z: pos.1,
-                    size: def.footprint,
-                    kind: OccupantKind::Building(building_type),
-                    owner: Some(player),
-                    claimed: false,
+                laid_this_tick.push(PlacedBuilding {
+                    occupant: Occupant {
+                        x: pos.0,
+                        z: pos.1,
+                        size: def.footprint,
+                        kind: OccupantKind::Building(building_type),
+                        owner: Some(player),
+                        claimed: false,
+                    },
+                    id: site,
                 });
                 for_each_unit(&sim_world, &mut units, &builders, player, |_, at, task| {
                     if let Some(mut task) = task {
@@ -669,8 +700,14 @@ pub fn process_commands(
                 let (Some(from), Some(to)) = (snap(from), snap(to)) else {
                     continue;
                 };
-                let mut occupants =
-                    occupants_now(&buildings, &nodes, &map_rares, &claimed, &laid_this_tick);
+                let mut occupants = occupants_now(
+                    &sim_world,
+                    &buildings,
+                    &nodes,
+                    &map_rares,
+                    &claimed,
+                    &laid_this_tick,
+                );
                 let ground = shared::walls::TileGround::new(&occupants);
                 let Some(plan) = shared::walls::wall_plan(
                     &map.0,
@@ -719,7 +756,7 @@ pub fn process_commands(
                         owner: Some(player),
                         claimed: false,
                     };
-                    laid_this_tick.push(occupant);
+                    laid_this_tick.push(PlacedBuilding { occupant, id });
                     occupants.push(occupant);
                     laid.push((id, pos));
                 }
@@ -1331,30 +1368,46 @@ pub fn process_commands(
     }
 }
 
-/// Run `f` for each of `ids` that is a unit owned by `player`, with its
-/// entity, position and citizen task (if it is a citizen).
+/// Keep the id alongside the footprint so a dockyard can replace even
+/// wall pieces laid earlier this tick, before their spawns are visible.
+struct PlacedBuilding {
+    occupant: Occupant,
+    id: EntityId,
+}
+
+fn standing_buildings<'a>(buildings: &'a Buildings) -> impl Iterator<Item = PlacedBuilding> + 'a {
+    buildings
+        .iter()
+        .map(|(sim, owner, b, pos, ..)| PlacedBuilding {
+            id: sim.id,
+            occupant: Occupant {
+                x: pos.x,
+                z: pos.z,
+                size: b.footprint,
+                kind: OccupantKind::Building(b.building_type),
+                owner: Some(owner.player_id),
+                claimed: false,
+            },
+        })
+}
+
 /// Everything a new building may not overlap: every building, resource
 /// node and rare resource site, and the buildings laid earlier this tick
 /// (spawned through deferred commands, so the queries can't see them yet).
 /// Nodes a workplace already claimed are marked, so placement rules skip
 /// them.
 fn occupants_now(
+    sim_world: &SimWorld,
     buildings: &Buildings,
     nodes: &Query<(&SimEntity, &SimPosition, &ResourceNode)>,
     rares: &MapRares,
     claimed: &std::collections::BTreeSet<EntityId>,
-    laid_this_tick: &[Occupant],
+    laid_this_tick: &[PlacedBuilding],
 ) -> Vec<Occupant> {
-    let mut occupants: Vec<Occupant> = buildings
-        .iter()
-        .map(|(_, owner, b, pos, ..)| Occupant {
-            x: pos.x,
-            z: pos.z,
-            size: b.footprint,
-            kind: OccupantKind::Building(b.building_type),
-            owner: Some(owner.player_id),
-            claimed: false,
-        })
+    let mut occupants: Vec<Occupant> = standing_buildings(buildings)
+        // A dockyard may already have removed pieces the query still sees.
+        .filter(|b| sim_world.get_bevy_entity(b.id).is_some())
+        .map(|b| b.occupant)
         .chain(nodes.iter().map(|(sim, pos, node)| Occupant {
             x: pos.x,
             z: pos.z,
@@ -1372,10 +1425,12 @@ fn occupants_now(
             claimed: false,
         }))
         .collect();
-    occupants.extend(laid_this_tick.iter().copied());
+    occupants.extend(laid_this_tick.iter().map(|laid| laid.occupant));
     occupants
 }
 
+/// Run `f` for each of `ids` that is a unit owned by `player`, with its
+/// entity, position and citizen task (if it is a citizen).
 fn for_each_unit(
     sim_world: &SimWorld,
     units: &mut Units,

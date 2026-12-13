@@ -104,6 +104,55 @@ fn a_wall_follows_the_border_with_gates_and_is_built_piece_by_piece() {
     assert!(built >= 4, "{built}");
 }
 
+#[test]
+fn a_long_beach_wall_gets_regular_gates_without_a_road() {
+    // The starting island's south beach, with water on one side all the way.
+    let (mut runtime, _) = rich_runtime(9_001_337);
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::ReachAge {
+            age: AgeId::new("classical_age"),
+        },
+    );
+    order(
+        &mut runtime,
+        ME,
+        GameCommand::BuildWall {
+            builders: Vec::new(),
+            from: [-20, -153],
+            to: [-54, -142],
+        },
+    );
+    let laid = pieces(&runtime, ME);
+    let gates: Vec<_> = laid
+        .iter()
+        .filter(|piece| piece.entity_type == EntityType::Building(BuildingType::Gate))
+        .map(tile_of)
+        .collect();
+    assert!(laid.len() >= 30);
+    assert!(gates.len() >= 3, "coastal gates: {gates:?}");
+    let map = runtime.map().clone();
+    let obstacles = runtime.world_mut().resource::<Obstacles>();
+    for (x, z) in gates {
+        assert_eq!(map.terrain(x, z), Terrain::Land);
+        assert!((-1..=1).any(|dx| (-1..=1).any(|dz| map.terrain(x + dx, z + dz) == Terrain::Water)));
+        let centre = cell_of(x as f32, z as f32);
+        assert!(cell_free(
+            &map,
+            obstacles,
+            &Walker::default().of(ME),
+            centre
+        ));
+        assert!(!cell_free(
+            &map,
+            obstacles,
+            &Walker::default().of(RIVAL),
+            centre
+        ));
+    }
+}
+
 /// The ends of a wall order are whatever the client sent. One far off the
 /// map lays nothing, and the match goes on.
 #[test]
