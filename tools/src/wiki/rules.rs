@@ -727,7 +727,7 @@ fn combat(data: &Data) -> Page {
             most = shared::walls::MAX_WALL_TILES,
         ),
         format!(
-            "Gates go in by themselves: wherever a road crosses the wall, and about every {} tiles along it where there is open land on both sides. Your own units walk through your gates; to anyone else a gate is as shut as the wall.",
+            "Gates go in by themselves at road crossings and about every {} tiles along open stretches. Inland, a gate needs open ground on both sides. On a beach, only the land side needs to be clear. Your own units walk through your gates; to anyone else a gate is as shut as the wall.",
             shared::walls::GATE_EVERY
         ),
         "The citizens you have selected build it a piece after another, each going on to the nearest piece left when one is done. Where a building stands on the border, the wall leaves that tile to it. Through a wood or past a mountain it goes right up to the trees and peaks, and puts a piece among them wherever two stand far enough apart for someone to walk between.".to_owned(),

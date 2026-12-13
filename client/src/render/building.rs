@@ -414,4 +414,55 @@ mod tests {
         );
         assert_ne!(other, Some(shared::SiteProblem::WonderBuilt.describe()));
     }
+
+    #[test]
+    fn a_dockyard_replaces_your_wall_on_its_coast() {
+        let mut session = SimSession::default();
+        session.start_skirmish(
+            crate::session::DEFAULT_TICK_RATE,
+            9_001_337,
+            &SkirmishSetup::default(),
+        );
+        let me = PlayerId::PLAYER_1;
+        let step = IVec2::new(shared::tile_grid_step(-37), shared::tile_grid_step(-148));
+        // A dockyard costs 50 stone, and a skirmish starts with none.
+        session.current.as_mut().unwrap().players[0].resources.stone = 50;
+        assert_eq!(
+            placement_problem(&session, me, BuildingType::Dockyard, step),
+            None
+        );
+
+        // One piece on the water-facing edge, retargeted for each case.
+        let piece = shared::MapNode {
+            id: EntityId::new(9_100),
+            resource: shared::ResourceType::Wood,
+            position: [-37.0, 0.0, -149.0],
+        }
+        .entity();
+        session.current.as_mut().unwrap().entities.push(piece);
+        let blocked = Some(shared::SiteProblem::Occupied.describe());
+        for (kind, owner, expected) in [
+            (BuildingType::Wall, me, None),
+            (BuildingType::Gate, me, None),
+            (BuildingType::Wall, PlayerId::PLAYER_2, blocked.clone()),
+            (BuildingType::Barracks, me, blocked),
+        ] {
+            {
+                let placed = session
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .entities
+                    .last_mut()
+                    .unwrap();
+                placed.entity_type = EntityType::Building(kind);
+                placed.owner = Some(owner);
+            }
+            assert_eq!(
+                placement_problem(&session, me, BuildingType::Dockyard, step),
+                expected,
+                "{kind:?} owned by {owner:?}",
+            );
+        }
+    }
 }

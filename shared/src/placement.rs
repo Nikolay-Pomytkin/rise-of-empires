@@ -623,9 +623,26 @@ fn on_deposit(occupant: &Occupant, resource: ResourceType, x: f32, z: f32) -> bo
         && (occupant.z - z).abs() < 0.01
 }
 
+/// Strict overlap in tile coordinates. Half-tile offsets count; touching edges do not.
+pub fn squares_overlap(ax: f32, az: f32, a_side: u32, bx: f32, bz: f32, b_side: u32) -> bool {
+    let reach = (a_side as f32 + b_side as f32) / 2.0;
+    (ax - bx).abs() < reach && (az - bz).abs() < reach
+}
+
+impl Occupant {
+    /// Like a dockyard already in the path of a new wall, the foundation
+    /// closes this stretch itself. Only the builder's own pieces can go.
+    pub fn replaced_by_dockyard(&self, player: PlayerId, at: (f32, f32), size: u32) -> bool {
+        self.owner == Some(player)
+            && matches!(self.kind, OccupantKind::Building(kind) if kind.is_wall())
+            && squares_overlap(at.0, at.1, size, self.x, self.z, self.size)
+    }
+}
+
 /// Check whether `player` may place the building `def` centred on placement
 /// grid step (x, z) (see [`GRID_STEPS`]): on dry land, inside their borders
-/// (with its centre in a city, for city buildings), clear of everything,
+/// (with its centre in a city, for city buildings), clear of other occupants
+/// except those the building can cover,
 /// under the city's limit for the building (and, for a wonder, in a city
 /// without one), and meeting the building's own placement rule.
 pub fn check_site(
@@ -667,23 +684,23 @@ pub fn check_site(
         return Err(SiteProblem::OutsideBorders);
     }
 
-    let size = def.footprint as f32;
     // The deposit a building that stands on one covers (see `on_deposit`),
-    // and the trees and peaks a wall goes beside, or on where they would
-    // leave a way through (`walls::wall_plan` keeps it off them otherwise).
+    // the trees and peaks a wall goes beside, or on where they would leave
+    // a way through (`walls::wall_plan` keeps it off them otherwise), and
+    // the owner's wall and gates a dockyard builds over.
     let covered = |occupant: &Occupant| match def.placement {
         _ if def.building_type.is_wall() => matches!(
             occupant.kind,
             OccupantKind::Resource(ResourceType::Wood | ResourceType::Stone)
         ),
+        Placement::Coast if def.building_type == BuildingType::Dockyard => {
+            occupant.replaced_by_dockyard(player, (cx, cz), def.footprint)
+        }
         Placement::OnDeposit { resource } => on_deposit(occupant, resource, cx, cz),
         _ => false,
     };
     for occupant in occupants.iter().filter(|o| !covered(o)) {
-        // Two squares overlap when their centres are closer than half the
-        // sum of their sides on both axes.
-        let reach = (size + occupant.size as f32) / 2.0;
-        if (occupant.x - cx).abs() < reach && (occupant.z - cz).abs() < reach {
+        if squares_overlap(cx, cz, def.footprint, occupant.x, occupant.z, occupant.size) {
             return Err(SiteProblem::Occupied);
         }
     }
@@ -1424,5 +1441,17 @@ mod tests {
             .describe(),
             "This city already has 2 libraries"
         );
+    }
+
+    #[test]
+    fn dockyards_replace_only_overlapping_friendly_pieces() {
+        let piece = Occupant {
+            size: 1,
+            ..building(2.0, 1.0, BuildingType::Wall, ME)
+        };
+        assert!(!piece.replaced_by_dockyard(ME, (0.0, 0.0), 3));
+        assert!(piece.replaced_by_dockyard(ME, (0.5, 0.0), 3));
+        assert!(!piece.replaced_by_dockyard(PlayerId(2), (0.5, 0.0), 3));
+        assert!(!resource(1.0, 0.0, ResourceType::Wood).replaced_by_dockyard(ME, (0.0, 0.0), 3));
     }
 }

@@ -25,8 +25,9 @@
 //! Gates come by themselves: a piece is a gate where a road crosses the
 //! line, in the middle of each way round the near side, and then wherever
 //! the line has gone [`GATE_EVERY`] tiles without one and the ground
-//! either side of it is open. The sim and the client's placement ghost
-//! both plan with this, so they agree.
+//! either side of it is open. On a beach one side can be water if the
+//! land approach is open. The sim and the client's placement ghost both
+//! plan with this, so they agree.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
@@ -492,6 +493,53 @@ fn wall_plan_inner(
         }
     }
 
+    // Count the pieces left after smoothing, so a beach gets the same
+    // spacing on stairs as on a straight stretch. Keep road gates clear.
+    let min_between = (GATE_EVERY / 2) as usize;
+    let mut since = GATE_EVERY / 2;
+    for i in 0..way.len().saturating_sub(1) {
+        if omitted[i] || !pieced[i] {
+            continue;
+        }
+        since += 1;
+        if gate_at[i] {
+            since = 0;
+            continue;
+        }
+        let (x, z) = way[i];
+        if since < GATE_EVERY
+            || i == 0
+            || !open((x, z))
+            || (i + 1..way.len())
+                .filter(|&j| pieced[j] && !omitted[j])
+                .take(min_between)
+                .any(|j| gate_at[j])
+        {
+            continue;
+        }
+        // On an end-on diagonal the tower needs an axis to face. Keep
+        // the next stair of the original route beside it in that case.
+        let (prev, next) = (way[i - 1], way[i + 1]);
+        let keep_step = omitted[i - 1] && omitted[i + 1] && next.0 - prev.0 == next.1 - prev.1;
+        let clear = STEPS.iter().any(|&(dx, dz)| {
+            let land = (x - dx, z - dz);
+            let sea = (x + dx, z + dz);
+            sea.0.abs() <= half
+                && sea.1.abs() <= half
+                && map.terrain(sea.0, sea.1) == Terrain::Water
+                && open(land)
+                && (land != prev || omitted[i - 1])
+                && (land != next || (omitted[i + 1] && !keep_step))
+        });
+        if clear {
+            gate_at[i] = true;
+            if keep_step {
+                omitted[i + 1] = false;
+            }
+            since = 0;
+        }
+    }
+
     let mut pieces: Vec<WallPiece> = way
         .iter()
         .enumerate()
@@ -504,7 +552,6 @@ fn wall_plan_inner(
 
     // B. Add gates on face-on (+x, -z) diagonal triples when open on all four
     // edge neighbours and far enough from other gates and from both ends.
-    let min_between = (GATE_EVERY / 2) as usize;
     let count = pieces.len();
     for i in 1..count.saturating_sub(1) {
         if i < min_between || count - 1 - i < min_between {
@@ -793,6 +840,41 @@ mod tests {
         assert!(!on_border(&map, &territory, me, 0, 0));
         // Someone else's border is not.
         assert!(!on_border(&map, &territory, PlayerId(2), 12, 0));
+    }
+
+    #[test]
+    fn both_slopes_of_beach_get_gates_at_the_normal_interval() {
+        let me = PlayerId(1);
+        for (kind, from, to) in [
+            (MapKind::EastWest, (-38, 25), (-60, 3)),
+            (MapKind::NorthSouth, (-41, -21), (-62, 0)),
+        ] {
+            let map = GameMap::generate(kind, 12345, 256);
+            let (x, z) = map.starts()[0];
+            let land = Territory::compute(map.half(), &[Claim::new(1, me, x, z)]);
+            let plan = wall_plan(&map, &land, me, from, to, &TileGround::default(), |_, _| {
+                false
+            })
+            .unwrap();
+            let gates: Vec<_> = plan
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| p.gate.then_some(i))
+                .collect();
+            assert!(gates.len() >= 2, "{kind:?}: {gates:?}");
+            assert!(gates
+                .windows(2)
+                .all(|pair| pair[1] - pair[0] == GATE_EVERY as usize));
+            for i in gates {
+                let (x, z) = plan[i].tile;
+                assert!(on_border(&map, &land, me, x, z));
+                assert!(STEPS.iter().any(|&(dx, dz)| {
+                    map.terrain(x + dx, z + dz) == Terrain::Water
+                        && map.terrain(x - dx, z - dz) == Terrain::Land
+                        && !plan.iter().any(|p| p.tile == (x - dx, z - dz))
+                }));
+            }
+        }
     }
 
     /// Ends a client set to anything at all: off the map, and so nowhere.
