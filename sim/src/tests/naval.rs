@@ -979,3 +979,162 @@ fn warships_fight_on_the_water_and_rowers_cannot_strike_back() {
     );
     assert_eq!(hp(&runtime, warship), Some(full));
 }
+
+#[test]
+fn a_dockyard_trains_a_heavy_warship_from_the_start() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, _) = dockyard(&mut runtime, &layout);
+    let heavy = UnitType::HeavyWarship;
+    set_stock(&mut runtime, ResourceType::Wood, 240);
+    set_stock(&mut runtime, ResourceType::Gold, 110);
+    let population = me(&runtime).population;
+    assert_eq!(me(&runtime).current_age.0, "ancient_age");
+    queue(&mut runtime, 0, layout.town_center, heavy);
+    assert_eq!(me(&runtime).ordered(heavy), 0);
+    queue(&mut runtime, 1, yard, heavy);
+    assert_eq!(me(&runtime).ordered(heavy), 1);
+    assert_eq!(me(&runtime).resources.wood, 0);
+    assert_eq!(me(&runtime).resources.gold, 0);
+    let ticks = runtime.unit_def(heavy).unwrap().train_time_ticks;
+    step(&mut runtime, ticks);
+    let ships = units_of(&runtime, heavy);
+    assert_eq!(ships.len(), 1);
+    let [x, _, z] = ships[0].position;
+    assert!(!runtime.map().is_land(x, z));
+    assert_eq!(me(&runtime).population, population + 4);
+}
+
+#[test]
+fn the_dockyards_two_warship_lines_upgrade_independently() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, water) = dockyard(&mut runtime, &layout);
+    let heavy = UnitType::HeavyWarship;
+    let regular = UnitType::Warship;
+    let trireme = super::spawn_unit_at(&mut runtime, regular, ME, water);
+    let galley = super::spawn_unit_at(&mut runtime, heavy, ME, water);
+    set_stock(&mut runtime, ResourceType::Gold, 2000);
+    set_stock(&mut runtime, ResourceType::Knowledge, 2000);
+    set_stock(&mut runtime, ResourceType::Oil, 500);
+    let data = GameData::embedded();
+    let tree = &data.tech_tree;
+    let regular_only = Modifiers::from_techs(&["galley_2".to_owned()], tree);
+    assert_eq!(regular_only.tier(regular), 2);
+    assert_eq!(regular_only.tier(heavy), 1);
+    for tier in 2..=4 {
+        let id = format!("heavy_warship_{tier}");
+        let upgrade = tree.get_tech(&id).unwrap();
+        let standard = tree.get_tech(&format!("galley_{tier}")).unwrap();
+        assert_eq!(upgrade.required_age, standard.required_age);
+        let age = upgrade.required_age.as_deref().unwrap();
+        let done = &me(&runtime).researched_techs;
+        let offered = tree.offered_at(BuildingType::Dockyard, done);
+        assert!(offered.iter().any(|tech| tech.id == "galley_2"));
+        assert!(offered.iter().any(|tech| tech.id == id));
+        assert!(!tree.can_research(&id, &me(&runtime).current_age.0, done));
+        if tier > 2 {
+            assert!(!tree.can_research(&id, age, &[]));
+        }
+
+        runtime
+            .sim_world_mut()
+            .get_player_mut(ME)
+            .unwrap()
+            .current_age = AgeId::new(age);
+        order(
+            &mut runtime,
+            ME,
+            GameCommand::ResearchTech {
+                building: yard,
+                tech_id: TechId::new(&id),
+            },
+        );
+        step(&mut runtime, upgrade.research_time_ticks);
+        let promoted = data.unit_defs.for_tier(heavy, tier).unwrap();
+        assert_eq!(hp(&runtime, galley), Some(promoted.hp));
+        assert_eq!(
+            hp(&runtime, trireme),
+            Some(runtime.unit_def(regular).unwrap().hp)
+        );
+    }
+    let battleship = data.unit_defs.for_tier(heavy, 4).unwrap();
+    queue(&mut runtime, 1, yard, heavy);
+    step(&mut runtime, battleship.train_time_ticks);
+    let ships = units_of(&runtime, heavy);
+    assert_eq!(ships.len(), 2);
+    assert!(ships
+        .iter()
+        .all(|ship| ship.health == Some((battleship.hp, battleship.hp))));
+}
+
+#[test]
+fn every_heavy_warship_trades_speed_and_ship_damage_for_reach_and_building_damage() {
+    let data = GameData::embedded();
+    for tier in 1..=4 {
+        let heavy = data
+            .unit_defs
+            .for_tier(UnitType::HeavyWarship, tier)
+            .unwrap();
+        let regular = data.unit_defs.for_tier(UnitType::Warship, tier).unwrap();
+        assert!(heavy.unit_type.is_military());
+        assert_eq!(heavy.domain, Domain::Sea);
+        assert_eq!(heavy.population, 4);
+        assert_eq!(heavy.population, 2 * regular.population);
+        assert!(heavy.hp > regular.hp && heavy.speed < regular.speed);
+        assert!(heavy.attack_range > regular.attack_range);
+        assert!(heavy.attack_cooldown_ticks > regular.attack_cooldown_ticks);
+        // Compare damage over the same interval at equal population.
+        let interval = heavy.attack_cooldown_ticks * regular.attack_cooldown_ticks;
+        let heavy_hits = interval / heavy.attack_cooldown_ticks;
+        let pair_hits = 2 * (interval / regular.attack_cooldown_ticks);
+        assert!(
+            heavy_hits * heavy.damage_to_building(0, 0)
+                > pair_hits * regular.damage_to_building(0, 0)
+        );
+        let against_ship =
+            |ship: &UnitDef| ship.damage_to_unit(regular.unit_type, regular.armor, 0);
+        assert!(heavy_hits * against_ship(heavy) < pair_hits * against_ship(regular));
+    }
+}
+
+#[test]
+fn a_heavy_warship_hits_a_dockyard_beyond_a_triremes_reach() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, sea) = dockyard(&mut runtime, &layout);
+    let (x, z) = place(&runtime, yard);
+    // Eight tiles from the centre, six and a half from the dockyard's edge.
+    let water = (x + (sea.0 - x) * 8.0 / 5.0, z + (sea.1 - z) * 8.0 / 5.0);
+    assert!(!runtime.map().is_land(water.0, water.1));
+    let ship = super::spawn_unit_at(&mut runtime, UnitType::HeavyWarship, RIVAL, water);
+    let before = hp(&runtime, yard).unwrap();
+    order(
+        &mut runtime,
+        RIVAL,
+        GameCommand::Attack {
+            entities: vec![ship],
+            target: yard,
+        },
+    );
+    let def = runtime.unit_def(UnitType::HeavyWarship).unwrap();
+    let armor = runtime.building_def(BuildingType::Dockyard).unwrap().armor;
+    assert_eq!(
+        hp(&runtime, yard),
+        Some(before - def.damage_to_building(armor, 0))
+    );
+    assert_eq!(place(&runtime, ship), water);
+}
+
+#[test]
+fn two_triremes_beat_one_war_galley_at_equal_population() {
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (water, _) = by_the_water(&mut runtime, &layout, 5);
+    let heavy = super::spawn_unit_at(&mut runtime, UnitType::HeavyWarship, ME, water);
+    let pair = [-1.0, 1.0].map(|dx| {
+        let spot = (water.0 + dx, water.1);
+        assert!(!runtime.map().is_land(spot.0, spot.1));
+        super::spawn_unit_at(&mut runtime, UnitType::Warship, RIVAL, spot)
+    });
+    until(&mut runtime, 2000, |r| hp(r, heavy).is_none());
+    assert!(pair.iter().all(|&id| strikes(&runtime, id) > 0));
+    let full = runtime.unit_def(UnitType::Warship).unwrap().hp;
+    assert!(pair.iter().any(|&id| hp(&runtime, id).unwrap() < full));
+}

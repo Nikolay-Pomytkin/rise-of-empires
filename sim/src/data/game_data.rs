@@ -479,6 +479,15 @@ pub struct Modifiers {
     pub water_speed_percent: u32,
 }
 
+/// A bonus for warships covers both lines. Keep one effect for the leader's
+/// description, and keep each line's research and promotions independent.
+fn add_unit_bonus(bonuses: &mut BTreeMap<UnitType, u32>, unit: UnitType, amount: u32) {
+    *bonuses.entry(unit).or_default() += amount;
+    if unit == UnitType::Warship {
+        *bonuses.entry(UnitType::HeavyWarship).or_default() += amount;
+    }
+}
+
 impl Modifiers {
     /// Create default modifiers (no bonuses)
     pub fn new() -> Self {
@@ -641,13 +650,13 @@ impl Modifiers {
             TechEffect::NoAttrition => self.no_attrition = true,
             TechEffect::RevealMap => self.reveals_map = true,
             TechEffect::AttackBonus { unit, percent } => {
-                *self.attack_percent.entry(*unit).or_insert(0) += percent;
+                add_unit_bonus(&mut self.attack_percent, *unit, *percent);
             }
             TechEffect::ArmorBonus { unit, amount } => {
-                *self.armor_bonus.entry(*unit).or_insert(0) += amount;
+                add_unit_bonus(&mut self.armor_bonus, *unit, *amount);
             }
             TechEffect::SpeedBonus { unit, percent } => {
-                *self.speed_percent.entry(*unit).or_insert(0) += percent;
+                add_unit_bonus(&mut self.speed_percent, *unit, *percent);
             }
             TechEffect::WaterSpeed { percent } => self.water_speed_percent += percent,
             TechEffect::UnitUpgrade { unit, tier } => {

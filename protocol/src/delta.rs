@@ -325,6 +325,24 @@ mod tests {
     }
 
     #[test]
+    fn the_hash_and_wire_distinguish_the_two_warship_lines() {
+        use shared::{EntityType, UnitType};
+
+        let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
+        runtime.capture_snapshot();
+        let mut client = runtime.get_snapshot().expect("tick 0").clone();
+        // Hold everything but the unit type fixed, even the tick and health.
+        client.entities[0].entity_type = EntityType::Unit(UnitType::Warship);
+        let mut server = client.clone();
+        server.entities[0].entity_type = EntityType::Unit(UnitType::HeavyWarship);
+        assert_ne!(client.compute_hash(), server.compute_hash());
+
+        let frame = crate::encode(&diff(&client, &server));
+        apply(&mut client, crate::decode(&frame).unwrap());
+        assert_eq!(client.compute_hash(), server.compute_hash());
+    }
+
+    #[test]
     fn a_change_of_sign_on_zero_is_carried() {
         let (mut runtime, _) = SimRuntime::start_match(20, 5, &two_humans_and_a_computer());
         runtime.capture_snapshot();
