@@ -117,6 +117,20 @@ const WALK_CYCLE_SPEED: f32 = 2.0;
 #[derive(Component)]
 pub(crate) struct SelectionRing;
 
+/// Everything that can change a building's root and its HUD after the
+/// art/ownership checks. Include view state: a paused game can still be
+/// hovered, selected, or viewed with different fog and bar settings.
+#[derive(Clone, Copy, PartialEq)]
+struct BuildingView {
+    shown: Vec2,
+    construction: Option<f32>,
+    health: f32,
+    revealed: bool,
+    selected: bool,
+    show_bar: bool,
+    hide_post: bool,
+}
+
 #[derive(Clone, Copy)]
 struct VisualLink {
     root: Entity,
@@ -150,6 +164,7 @@ struct VisualLink {
     /// Gate still sprite drawn (`gate_small_{x,z,ew}` and `_w{1..4}`): drawn
     /// again when its curve orientation or fitting changes.
     gate_sprite: Option<&'static str>,
+    building_view: Option<BuildingView>,
 }
 
 /// Whether `entity` is a merchant camped at a rare site, drawn as its camp.
@@ -218,6 +233,8 @@ pub(crate) struct WonderTop {
 #[derive(Resource, Default)]
 pub struct VisualMap {
     entities: HashMap<EntityId, VisualLink>,
+    /// A wall root may be replaced as art loads, without a new snapshot.
+    pub(crate) wall_revision: u64,
 }
 
 /// The sprite of one of the map's resource nodes: a tree, a peak, a fish
@@ -530,26 +547,20 @@ pub fn sync_presentation(
     } else {
         time.delta_secs()
     };
-    let mut alive = HashSet::new();
     for entity in &current.entities {
-        alive.insert(entity.id);
         let current_grid = Vec2::new(entity.position[0], entity.position[2]);
-        let previous_grid = session
-            .previous
-            .as_ref()
-            .and_then(|snapshot| grid_of(snapshot, entity.id))
-            .unwrap_or(current_grid);
-        let mut shown = previous_grid.lerp(current_grid, alpha);
-        if matches!(entity.entity_type, EntityType::Building(b) if b.is_wall()) {
-            if let Some(drawn_pos) = hud
+        let shown = match entity.entity_type {
+            EntityType::Building(b) if b.is_wall() => hud
                 .curved_network
                 .piece_drawn_pos(crate::render::walls::tile_of(entity))
-            {
-                shown = drawn_pos;
-            }
-        }
-        let screen = grid_to_screen(shown.x, shown.y);
-        let z = object_depth(entity.entity_type, shown);
+                .unwrap_or(current_grid),
+            EntityType::Unit(_) => session
+                .previous
+                .as_ref()
+                .and_then(|snapshot| grid_of(snapshot, entity.id))
+                .map_or(current_grid, |previous| previous.lerp(current_grid, alpha)),
+            _ => current_grid,
+        };
         // Fog of war: what this player may see of the entity right now. A
         // unit inside a building (a scholar at work) is never drawn.
         let revealed = entity.inside.is_none()
@@ -622,16 +633,46 @@ pub fn sync_presentation(
             if let Some(link) = map.entities.remove(&entity.id) {
                 despawn_link(&mut commands, link, false);
             }
-        } else if let Some(link) = map.entities.get_mut(&entity.id) {
+        }
+        let selected = selection.selected.contains(&entity.id);
+        let ratio = health_ratio(entity);
+        let show_bar = revealed
+            && hud.settings.health_bars.shows(
+                ratio,
+                selected,
+                hud.input.hovered == Some(entity.id),
+            );
+        let hide_post = entity.entity_type == EntityType::Building(BuildingType::Wall)
+            && hud
+                .curved_network
+                .hide_wall_post(crate::render::walls::tile_of(entity));
+        if let Some(link) = map.entities.get_mut(&entity.id) {
             // A new era that looks the same: nothing to draw again. But only
             // once its looks are loaded: until then the new era looks like
             // the old one because its art isn't there yet (an `age` cheat,
             // or a keyframe, jumps an era with no advance to load it ahead).
             let culture = cultures.of(entity.owner);
-            if art.as_deref().is_some_and(|art| art.has_look(culture, era)) {
+            if link.era != era && art.as_deref().is_some_and(|art| art.has_look(culture, era)) {
                 link.era = era;
             }
+            if matches!(entity.entity_type, EntityType::Building(_)) {
+                let view = BuildingView {
+                    shown,
+                    construction: entity.construction,
+                    health: ratio,
+                    revealed,
+                    selected,
+                    show_bar,
+                    hide_post,
+                };
+                if link.building_view == Some(view) {
+                    continue;
+                }
+                link.building_view = Some(view);
+            }
         }
+        let screen = grid_to_screen(shown.x, shown.y);
+        let z = object_depth(entity.entity_type, shown);
         let Some(link) = map.entities.get(&entity.id).copied() else {
             let def = match entity.entity_type {
                 EntityType::Building(building) => session
@@ -701,6 +742,9 @@ pub fn sync_presentation(
                     commands.entity(bar).insert(Visibility::Hidden);
                 }
             }
+            if matches!(entity.entity_type, EntityType::Building(b) if b.is_wall()) {
+                map.wall_revision = map.wall_revision.wrapping_add(1);
+            }
             map.entities.insert(entity.id, link);
             continue;
         };
@@ -708,8 +752,12 @@ pub fn sync_presentation(
         if let Ok((mut visual, mut transform, mut sprite, mut visibility, citizen)) =
             roots.get_mut(link.root)
         {
-            transform.translation = screen.extend(z);
-            visual.revealed = revealed;
+            if transform.translation != screen.extend(z) {
+                transform.translation = screen.extend(z);
+            }
+            if visual.revealed != revealed {
+                visual.revealed = revealed;
+            }
             visibility.set_if_neq(shown_if(revealed));
             if let (Some((mut citizen, mut anchor)), Some(art)) = (citizen, art.as_deref()) {
                 // Promoted: the new tier's look, from this frame on.
@@ -744,25 +792,15 @@ pub fn sync_presentation(
             }
             // Unfinished buildings are faded, filling in as they go up.
             if matches!(entity.entity_type, EntityType::Building(_)) {
-                let alpha = entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p);
+                // A hidden post still owns its visible ribbon and pick box.
+                let alpha = if hide_post {
+                    0.0
+                } else {
+                    building_spawn_alpha(entity)
+                };
                 let color = sprite.color.to_srgba();
                 if (color.alpha - alpha).abs() > 0.004 {
                     sprite.color = Color::srgba(color.red, color.green, color.blue, alpha);
-                }
-            }
-            if entity.entity_type == EntityType::Building(BuildingType::Wall) {
-                let hide_post = hud
-                    .curved_network
-                    .hide_wall_post(crate::render::walls::tile_of(entity));
-                visibility.set_if_neq(shown_if(revealed));
-                let c = sprite.color.to_srgba();
-                if hide_post && c.alpha > 0.004 {
-                    // Keep `visual.pick` intact so every piece along the curve
-                    // remains clickable/hoverable at its drawn curve position.
-                    sprite.color = Color::srgba(c.red, c.green, c.blue, 0.0);
-                } else if !hide_post && revealed && c.alpha < 0.996 {
-                    let alpha = entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p);
-                    sprite.color = Color::srgba(c.red, c.green, c.blue, alpha);
                 }
             }
         }
@@ -774,20 +812,15 @@ pub fn sync_presentation(
         }
         if let Ok((mut transform, mut visibility)) = rings.get_mut(link.ring) {
             transform.translation = screen.extend(layers::GROUND_DECAL);
-            *visibility = if revealed && selection.selected.contains(&entity.id) {
+            visibility.set_if_neq(if revealed && selected {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
-            };
+            });
         }
         if let Some(bar) = link.bar {
             if let Ok((bar_info, mut transform, mut visibility)) = health_bars.bars.get_mut(bar) {
-                let ratio = health_ratio(entity);
-                let selected = selection.selected.contains(&entity.id);
-                let hovered = hud.input.hovered == Some(entity.id);
-                visibility.set_if_neq(shown_if(
-                    revealed && hud.settings.health_bars.shows(ratio, selected, hovered),
-                ));
+                visibility.set_if_neq(shown_if(show_bar));
                 transform.translation =
                     Vec3::new(screen.x, screen.y + link.bar_height, layers::OVERLAY);
                 if let Ok((mut fill_transform, mut fill)) = health_bars.fills.get_mut(bar_info.fill)
@@ -804,11 +837,16 @@ pub fn sync_presentation(
         }
     }
 
+    // Every current id now has a link. Only search for removals on frames
+    // that actually have some; snapshots are in entity-id order.
+    if map.entities.len() == current.entities.len() {
+        return;
+    }
     let stale: Vec<EntityId> = map
         .entities
         .keys()
         .copied()
-        .filter(|id| !alive.contains(id))
+        .filter(|id| current.entities.binary_search_by_key(id, |e| e.id).is_err())
         .collect();
     for id in stale {
         if let Some(link) = map.entities.remove(&id) {
@@ -1541,6 +1579,7 @@ fn spawn_visual(
             EntityType::Unit(_) | EntityType::Building(_)
         ),
         gate_sprite: gate_still,
+        building_view: None,
     }
 }
 
@@ -1776,6 +1815,116 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn static_wall_keeps_its_mesh_and_still_responds_to_selection_and_damage() {
+        use crate::render::curved_walls::*;
+        let (mut world, _, _) = node_world();
+        {
+            let mut session = world.non_send_resource_mut::<SimSession>();
+            let snapshot = session.current.as_mut().unwrap();
+            let mut wall = snapshot
+                .entities
+                .iter()
+                .find(|e| e.entity_type == EntityType::Building(BuildingType::TownCenter))
+                .unwrap()
+                .clone();
+            wall.entity_type = EntityType::Building(BuildingType::Wall);
+            wall.health = Some((500, 500));
+            wall.owner = Some(PlayerId(1));
+            snapshot.entities = (1..=3)
+                .map(|id| {
+                    wall.id = EntityId(id);
+                    wall.position = [id as f32, 0.0, 0.0];
+                    wall.clone()
+                })
+                .collect();
+        }
+        world.init_resource::<Time>();
+        world.insert_resource(State::new(GameState::InGame));
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<CurvedWallMaterial>>();
+        world.init_resource::<HealthBarArt>();
+        world.init_resource::<CurvedWallNetwork>();
+        world.init_resource::<DrawnCurvedWalls>();
+        world.init_resource::<VisualMap>();
+        world.init_resource::<PlayerCultures>();
+        world.init_resource::<FarmStages>();
+        world.init_resource::<crate::settings::Settings>();
+        world.init_resource::<crate::input::InputState>();
+        let mut setup = Schedule::default();
+        setup.add_systems(setup_curved_wall_art);
+        setup.run(&mut world);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(
+            (
+                sync_curved_wall_network,
+                sync_presentation,
+                sync_curved_walls,
+            )
+                .chain(),
+        );
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        let link = world.resource::<VisualMap>().entities[&EntityId(2)];
+        let mut parts = world.query::<(
+            Entity,
+            &ChildOf,
+            &Mesh2d,
+            &MeshMaterial2d<CurvedWallMaterial>,
+        )>();
+        let before: Vec<_> = parts
+            .iter(&world)
+            .map(|(entity, parent, mesh, mat)| (entity, parent.parent(), mesh.0.id(), mat.0.id()))
+            .collect();
+        assert!(before.iter().any(|(_, parent, ..)| *parent == link.root));
+        world.clear_trackers();
+        schedule.run(&mut world);
+        assert_eq!(
+            world
+                .query_filtered::<Entity, Changed<Transform>>()
+                .iter(&world)
+                .count(),
+            0
+        );
+        assert_eq!(
+            world.get::<Visibility>(link.ring),
+            Some(&Visibility::Hidden)
+        );
+        world
+            .resource_mut::<SelectionState>()
+            .selected
+            .push(EntityId(2));
+        schedule.run(&mut world);
+        assert_eq!(
+            world.get::<Visibility>(link.ring),
+            Some(&Visibility::Visible)
+        );
+        world.resource_mut::<SelectionState>().selected.clear();
+        {
+            let mut session = world.non_send_resource_mut::<SimSession>();
+            let snapshot = session.current.as_mut().unwrap();
+            snapshot.tick += 1;
+            snapshot.entities[1].health = Some((200, 500));
+        }
+        schedule.run(&mut world);
+        assert_eq!(
+            world.get::<Visibility>(link.ring),
+            Some(&Visibility::Hidden)
+        );
+        assert_eq!(
+            world.get::<Visibility>(link.bar.unwrap()),
+            Some(&Visibility::Inherited)
+        );
+        for (child, parent, mesh, material) in before {
+            assert_eq!(world.get::<Mesh2d>(child).unwrap().0.id(), mesh);
+            let after = world
+                .get::<MeshMaterial2d<CurvedWallMaterial>>(child)
+                .unwrap();
+            assert_eq!(after.0.id() != material, parent == link.root);
+        }
+    }
 
     /// A world with a match just started in it, and `sync_nodes` to run.
     fn node_world() -> (World, Schedule, Vec<MapNode>) {

@@ -20,13 +20,14 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> params: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var strip: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var strip_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> tint: vec4<f32>;
 
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
 #ifdef VERTEX_COLORS
-    let vcol = mesh.color;
+    let vcol = mesh.color * tint;
 #else
-    let vcol = vec4(1.0);
+    let vcol = tint;
 #endif
 
     let px = max(length(vec2(dpdx(mesh.uv.y), dpdy(mesh.uv.y))), 0.0005);

@@ -403,7 +403,7 @@ BuildingDefs(
             building_type: Wall,
             category: Military,
             name: "Wall",
-            description: "From the Classical Age. Drawn along your border, a tile at a time: pick where it starts and where it ends. Gates come by themselves, where a road crosses and every few tiles, and open only for your units. Hard to knock down without siege engines",
+            description: "From the Classical Age. Pick two points along your border or a beach in your territory. Walls follow the land, with gates at roads and along open stretches. Gates open only for your units. Hard to knock down without siege engines",
             cost: (stone: 6),
             build_ticks: 80,
             hp: 500,

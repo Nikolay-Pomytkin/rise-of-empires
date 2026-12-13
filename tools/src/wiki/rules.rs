@@ -695,7 +695,7 @@ fn combat(data: &Data) -> Page {
     let gate = data.building(BuildingType::Gate);
     let mut lines = vec![
         format!(
-            "From the {age}, walls curve smoothly along your own border. Choose {name} in the build menu, click your border where it starts and again where it ends: it follows the border between, {cost} a piece, at most {most} pieces at a time. Only borders on land: a coast needs no wall.",
+            "From the {age}, walls follow your border and beaches inside your territory. Choose {name} in the build menu, click where the wall starts and again where it ends: {cost} a piece, at most {most} pieces at a time. Along a beach the wall stays on the land side of the shore.",
             age = wall
                 .required_age
                 .as_deref()

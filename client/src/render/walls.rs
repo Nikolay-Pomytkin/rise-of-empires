@@ -90,7 +90,7 @@ pub fn wall_preview(
     }
     let Some(to) = snap_to_border(info.map(), info.territory(), player, pointer.x, pointer.y)
     else {
-        return problem("Walls go along your border");
+        return problem("Walls follow your border or a beach in your territory");
     };
     let from = from.unwrap_or(to);
     let occupants = super::occupants(session);
@@ -104,7 +104,7 @@ pub fn wall_preview(
         &ground,
         |x, z| info.roads().is_road(x, z),
     ) else {
-        return problem("No way along your border between these");
+        return problem("No route along your border or shore between these points");
     };
     // Paid for in order while the stock lasts.
     let mut left = me.resources;

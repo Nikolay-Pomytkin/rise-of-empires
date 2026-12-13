@@ -3098,7 +3098,7 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
                     let ready = if !walling {
                         "Click to place · the selected citizens build it · Esc to cancel"
                     } else if placement.wall_from.is_none() {
-                        "Click your border where the wall starts · Esc to cancel"
+                        "Click your border or beach to start the wall · Esc to cancel"
                     } else {
                         "Click where it ends · the selected citizens build it · Esc to cancel"
                     };
