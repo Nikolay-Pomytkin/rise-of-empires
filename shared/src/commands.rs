@@ -15,7 +15,7 @@ pub enum UnitType {
     Infantry,
     /// Trained at a dockyard; nets food and gold at a fish site.
     FishingBoat,
-    /// Trained at a dockyard; a war galley.
+    /// Trained at a dockyard; a standard warship.
     Warship,
     /// Trained at a university, and works inside it for knowledge.
     Scholar,
@@ -41,11 +41,13 @@ pub enum UnitType {
     /// (`GameCommand::Exploit`), bringing its owner the rare's bonus and a
     /// little of its resource. Never fights.
     Merchant,
+    /// Trained at a dockyard to attack coastal buildings.
+    HeavyWarship,
 }
 
 impl UnitType {
     /// Every unit type. Unit data must define each of these exactly once.
-    pub const ALL: [UnitType; 13] = [
+    pub const ALL: [UnitType; 14] = [
         UnitType::Citizen,
         UnitType::Infantry,
         UnitType::FishingBoat,
@@ -59,11 +61,12 @@ impl UnitType {
         UnitType::Trebuchet,
         UnitType::Caravan,
         UnitType::Merchant,
+        UnitType::HeavyWarship,
     ];
 
     /// The units that make up an army: those trained to fight. Citizens
     /// fight back too, but are not soldiers.
-    pub const MILITARY: [UnitType; 7] = [
+    pub const MILITARY: [UnitType; 8] = [
         UnitType::Infantry,
         UnitType::Archer,
         UnitType::Cavalry,
@@ -71,6 +74,7 @@ impl UnitType {
         UnitType::Warship,
         UnitType::Catapult,
         UnitType::Trebuchet,
+        UnitType::HeavyWarship,
     ];
 
     /// Every tier of the unit, as a bonus names them: "infantry",
@@ -81,6 +85,7 @@ impl UnitType {
             UnitType::Infantry => "infantry",
             UnitType::FishingBoat => "fishing boats",
             UnitType::Warship => "warships",
+            UnitType::HeavyWarship => "heavy warships",
             UnitType::Scholar => "scholars",
             UnitType::Scout => "scouts",
             UnitType::Archer => "archers",
@@ -95,6 +100,11 @@ impl UnitType {
 
     pub fn is_military(self) -> bool {
         Self::MILITARY.contains(&self)
+    }
+
+    /// Soldiers that can muster and fight on land, even if currently rowing.
+    pub fn is_land_military(self) -> bool {
+        self.is_military() && !matches!(self, Self::Warship | Self::HeavyWarship)
     }
 
     /// A soldier or a scout: the army, which the idle military button and a

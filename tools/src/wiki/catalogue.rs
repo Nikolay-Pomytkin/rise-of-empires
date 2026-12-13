@@ -47,7 +47,8 @@ fn role(unit: UnitType) -> &'static str {
         }
         UnitType::Infantry => "Foot soldiers with spears, then pikes and bayonets. The answer to horsemen, and of all soldiers the hardest on buildings.",
         UnitType::FishingBoat => "Nets food and gold at a fish site, and stays there.",
-        UnitType::Warship => "A warship. Shoots whatever comes within reach of the water.",
+        UnitType::Warship => "A regular warship. Faster than a heavy warship and strong against it in a fleet battle.",
+        UnitType::HeavyWarship => "A slow siege ship with plenty of hit points. Outranges regular warships and hits buildings on shore hard, but fares poorly against a fleet.",
         UnitType::Scholar => "Goes into a university and works there for knowledge. Let out, it works as a citizen until it is called back in.",
         UnitType::Scout => "Quick and far-sighted, and spared attrition. Can explore by itself.",
         UnitType::Archer => "Shoots from a distance. Strong against infantry; easy prey for cavalry.",
@@ -629,10 +630,17 @@ fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
             ),
             "Brought to nothing, it is <a href=\"combat.html#capture\">captured</a>, not destroyed.".to_owned(),
         ],
-        BuildingType::Dockyard => vec![format!(
-            "Once one is finished, your {} can row across water. See <a href=\"economy.html#water\">Water</a>.",
-            super::rules::rowers(data),
-        )],
+        BuildingType::Dockyard => vec![
+            format!(
+                "Once one is finished, your {} can row across water. See <a href=\"economy.html#water\">Water</a>.",
+                super::rules::rowers(data),
+            ),
+            format!(
+                "The {} and the {} are both available from the start. Each has its own upgrades, researched here in the same eras.",
+                unit_link(data, UnitType::Warship),
+                unit_link(data, UnitType::HeavyWarship),
+            ),
+        ],
         BuildingType::Wall => vec![
             "Laid along your own border by two clicks, a piece a tile, with gates in it: see <a href=\"combat.html#walls\">Walls</a>.".to_owned(),
         ],

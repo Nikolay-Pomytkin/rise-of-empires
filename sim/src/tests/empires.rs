@@ -298,6 +298,20 @@ fn leading(empire: &str, leader: &str) -> (SimRuntime, Modifiers) {
 }
 
 #[test]
+fn naval_leaders_benefit_both_warship_lines_and_leave_fishing_boats_alone() {
+    let (_, elizabeth) = leading("british", "elizabeth");
+    let (_, peter) = leading("russians", "peter_the_great");
+    for ship in [UnitType::Warship, UnitType::HeavyWarship] {
+        assert_eq!(elizabeth.armor(ship), 1);
+        assert_eq!(elizabeth.speed_percent.get(&ship), Some(&15));
+        assert_eq!(peter.attack_percent.get(&ship), Some(&10));
+    }
+    assert_eq!(elizabeth.armor(UnitType::FishingBoat), 0);
+    assert_eq!(elizabeth.speed(UnitType::FishingBoat, 3.0), 3.0);
+    assert_eq!(peter.attack_bonus(UnitType::FishingBoat, 10), 0);
+}
+
+#[test]
 fn the_french_koreans_and_spanish_bring_what_their_files_say() {
     let (_, plain) = leading("romans", "julius_caesar");
 
@@ -329,8 +343,10 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
     assert_eq!(sejong.attrition_bonus, plain.attrition_bonus + 1);
     assert_eq!(sejong.research_discount, plain.research_discount + 5);
     let (_, yi) = leading("koreans", "yi_sun_sin");
-    assert_eq!(yi.attack_percent.get(&UnitType::Warship), Some(&15));
-    assert_eq!(yi.armor_bonus.get(&UnitType::Warship), Some(&1));
+    for ship in [UnitType::Warship, UnitType::HeavyWarship] {
+        assert_eq!(yi.attack_percent.get(&ship), Some(&15));
+        assert_eq!(yi.armor(ship), 1);
+    }
 
     // The Spanish: gold, and a second city before any research. Isabella's
     // faith is a level of religion; her scouts hurry, and her land units

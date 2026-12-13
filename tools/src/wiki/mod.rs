@@ -345,6 +345,7 @@ pub(crate) fn unit_page(unit: UnitType) -> &'static str {
         UnitType::Infantry => "infantry.html",
         UnitType::FishingBoat => "fishing-boat.html",
         UnitType::Warship => "galley.html",
+        UnitType::HeavyWarship => "heavy-warship.html",
         UnitType::Scholar => "scholar.html",
         UnitType::Scout => "scout.html",
         UnitType::Archer => "archer.html",
@@ -408,7 +409,9 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Scholar => ("scholar", true),
         UnitType::Infantry => ("infantry", false),
         UnitType::FishingBoat => ("fishing_boat", false),
-        UnitType::Warship => ("warship", false),
+        // The catalogue lists the Trireme and War Galley as first trained.
+        UnitType::Warship => ("warship_ancient", false),
+        UnitType::HeavyWarship => ("heavy_warship_ancient", false),
         UnitType::Scout => ("scout", false),
         UnitType::Archer => ("archer", false),
         UnitType::Cavalry => ("cavalry", false),

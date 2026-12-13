@@ -238,10 +238,12 @@ mod tests {
         roundtrip_client(ClientMessage::Command(GameCommand::Explore {
             scouts: vec![EntityId(7), EntityId(u64::MAX)],
         }));
-        roundtrip_client(ClientMessage::Command(GameCommand::QueueUnit {
-            building: EntityId(3),
-            unit_type: shared::UnitType::Scout,
-        }));
+        for unit_type in shared::UnitType::ALL {
+            roundtrip_client(ClientMessage::Command(GameCommand::QueueUnit {
+                building: EntityId(3),
+                unit_type,
+            }));
+        }
         roundtrip_client(ClientMessage::Command(GameCommand::Garrison {
             entities: vec![EntityId(4), EntityId(5)],
             building: EntityId(12),
@@ -259,10 +261,6 @@ mod tests {
             entities: vec![EntityId(4), EntityId(5)],
             target_x: 12.5,
             target_z: -7.75,
-        }));
-        roundtrip_client(ClientMessage::Command(GameCommand::QueueUnit {
-            building: EntityId(3),
-            unit_type: shared::UnitType::Warship,
         }));
         roundtrip_client(ClientMessage::Command(GameCommand::ReachAge {
             age: shared::AgeId::new("industrial_age"),

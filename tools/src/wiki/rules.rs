@@ -434,7 +434,16 @@ fn economy(data: &Data) -> Page {
             age.population_cap
         );
     }
-    body.push_str("</tbody></table></div>\n<p><a href=\"technologies.html#military\">Military</a> research raises it further. Most units take one place; a warship takes two, and siege engines three or four.</p>\n");
+    let larger_units: Vec<String> = UnitType::ALL
+        .into_iter()
+        .filter(|&unit| data.unit(unit).population > 1)
+        .map(|unit| format!("{} ({})", unit_of(data, unit), data.unit(unit).population))
+        .collect();
+    let _ = writeln!(
+        body,
+        "</tbody></table></div>\n<p><a href=\"technologies.html#military\">Military</a> research raises it further. Most units take one place. The exceptions are {}. Upgrades don't change how many places a unit takes.</p>",
+        larger_units.join(", ")
+    );
 
     body.push_str("<h2 id=\"roads\">Roads</h2>\n");
     let _ = writeln!(
@@ -536,12 +545,13 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"water\">Water</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your {rowers} row across water by themselves. A {boat} fishes and a {galley} fights; both only sail.</p>\
+        "<p>Without a {dock}, land units stay on their own land. Once one is finished, your {rowers} row across water by themselves. The {boat}, {regular} and {heavy} stay on the water.</p>\
         <p>Only ships fight on the water. A unit rowing strikes nothing, not even back; sent to attack, it comes ashore first. It never rows out after something on the water, though archers on the beach can shoot a boat in reach.</p>",
         dock = name_of(data, BuildingType::Dockyard),
         rowers = rowers(data),
         boat = unit_of(data, UnitType::FishingBoat),
-        galley = unit_of(data, UnitType::Warship),
+        regular = unit_of(data, UnitType::Warship),
+        heavy = unit_of(data, UnitType::HeavyWarship),
     );
     body.push_str(&list(&[
         "Computer opponents whose rivals are all over the sea build a dockyard, then send the army across together.".to_owned(),
@@ -568,7 +578,7 @@ fn combat(data: &Data) -> Page {
         .collect();
     let _ = writeln!(
         body,
-        "<p>Soldiers: {}. Galleys shoot too, and citizens fight back with their tools. Buildings don't shoot.</p>",
+        "<p>Military units: {}. Citizens also fight back with their tools.</p>",
         soldiers.join(", ")
     );
 
@@ -602,8 +612,8 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"damage\">Damage</h2>\n");
     body.push_str(&list(&[
         "A blow does its attack, times its bonus against that kind of unit, less the target's armour. Never less than 1.".to_owned(),
-        "Against a unit it has no bonus for, it does its full attack, except a siege engine, which does a fraction.".to_owned(),
-        "Against a building, it does its own share of its attack: infantry hit buildings hard, cavalry fully, arrows barely, siege engines several times over. Each unit's page lists it.".to_owned(),
+        "Most units do their full attack against a unit they have no bonus for. Siege engines and heavy warships do less.".to_owned(),
+        "Against a building, each unit does its own share of its attack. Siege engines and heavy warships hit buildings especially hard. Each unit's page lists the percentage.".to_owned(),
         "Arrows always hit.".to_owned(),
     ]));
 
@@ -648,6 +658,17 @@ fn combat(data: &Data) -> Page {
         name_of(data, BuildingType::SiegeFactory)
     );
     body.push_str(&list(&engines));
+
+    let heavy = data.unit(UnitType::HeavyWarship);
+    let _ = writeln!(
+        body,
+        "<h2 id=\"warships\">Warships</h2>\n<p>The {} fights other ships. The {} is a heavy warship with more hit points and longer range, but it sails slowly and is vulnerable to regular warships. It can reach buildings up to {} tiles away on shore, doing {}% of its attack against buildings and {}% against units it has no bonus for. <a href=\"empires.html#bonuses\">Leader bonuses</a> for warships apply to both lines.</p>",
+        unit_of(data, UnitType::Warship),
+        unit_of(data, UnitType::HeavyWarship),
+        tiles(heavy.attack_range),
+        heavy.vs_buildings,
+        heavy.vs_units
+    );
 
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
@@ -719,6 +740,7 @@ fn combat(data: &Data) -> Page {
             wall.hp, wall.armor
         ),
         "Select any finished gate to buy upgrades for your entire empire. Pay once per tier, in order. Every gate uses your highest tier, including gates built later. Captured gates use the new owner's upgrades and cannot fire until they finish assimilating.".to_owned(),
+        "A solid circle around the selected gate shows its current range. Before the first upgrade, a dashed circle previews the range of arrow slits.".to_owned(),
     ];
     for fitting in &gate.gate_upgrades {
         let attack = fitting.attack;
@@ -843,7 +865,7 @@ fn victory() -> Page {
     body.push_str("<h2 id=\"score\">Score</h2>\n<p>Shown in the empires panel. Hover a row for the breakdown.</p>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<tbody>\n");
     for (what, points) in [
         ("Each unit of population", "10"),
-        ("Each soldier or galley, on top", "5"),
+        ("Each soldier or warship, on top", "5"),
         ("Resources spent on finished buildings", "1 per 10"),
         ("Income, per minute", "1 per 2"),
         ("Resources in store", "1 per 10"),
@@ -1023,7 +1045,7 @@ fn controls(data: &Data) -> Page {
     body.push_str("<h2 id=\"mouse\">Mouse</h2>\n");
     body.push_str(&keys(&[
         ("Left click", "Select. A rival's unit or building can be selected to look at"),
-        ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers and scouts) and others (citizens, boats, caravans), it takes whichever there are more of, the army on a tie"),
+        ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers, warships and scouts) and others (citizens, fishing boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
         ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it. On a rare resource with merchants, camp at it"),
