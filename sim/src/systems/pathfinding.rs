@@ -609,11 +609,12 @@ pub fn pathfinding_system(
             }
         };
         // Somewhere no walk over land gets to: another island, or out at
-        // sea. A search would go the whole way to learn what the map
-        // already says, so the unit is planned to the last of its own land
-        // on the line to where it was sent. From there it heads on for the
-        // destination, as after any path that ends short of one, and stops
-        // at the water.
+        // sea. Only a unit that cannot cross (domain land: no dockyard)
+        // is spared the search. One that can row is planned across. A
+        // search would go the whole way to learn what the map already
+        // says, so the unit that cannot cross is planned to the last of
+        // its own land on the line to where it was sent. From there it
+        // heads on for the destination and stops at the water.
         let aim = regions
             .filter(|_| domain == Domain::Land)
             .and_then(|regions| last_of_own_land(&map.0, &obstacles, &walker, regions, start, goal))

@@ -558,6 +558,7 @@
                 "attack": (frames: 8, fps: 9.0, frame: (256, 171), anchor: (126.12, 40.50)),
                 "idle": (frames: 6, fps: 6.0, frame: (188, 147), anchor: (72.65, 33.75)),
                 "walk": (frames: 8, fps: 10.0, frame: (188, 148), anchor: (72.65, 33.64)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "trebuchet": (
@@ -570,6 +571,7 @@
                 "attack": (frames: 8, fps: 7.0, frame: (256, 210), anchor: (87.74, 38.49)),
                 "idle": (frames: 6, fps: 6.0, frame: (147, 128), anchor: (67.27, 29.01)),
                 "walk": (frames: 8, fps: 9.0, frame: (147, 128), anchor: (67.05, 28.91)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "caravan": (
@@ -620,6 +622,7 @@
                 "attack": (frames: 8, fps: 9.0, frame: (256, 172), anchor: (108.31, 47.90)),
                 "idle": (frames: 6, fps: 6.0, frame: (152, 99), anchor: (69.19, 35.36)),
                 "walk": (frames: 8, fps: 10.0, frame: (153, 100), anchor: (69.40, 35.33)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "cavalry_industrial": (
@@ -669,6 +672,7 @@
                 "attack": (frames: 8, fps: 7.0, frame: (256, 206), anchor: (127.96, 41.11)),
                 "idle": (frames: 6, fps: 6.0, frame: (176, 129), anchor: (80.90, 41.17)),
                 "walk": (frames: 8, fps: 9.0, frame: (176, 129), anchor: (80.70, 41.03)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "warship_industrial": (
@@ -731,6 +735,7 @@
                 "attack": (frames: 8, fps: 9.0, frame: (256, 180), anchor: (128.00, 47.95)),
                 "idle": (frames: 6, fps: 6.0, frame: (215, 142), anchor: (94.57, 48.07)),
                 "walk": (frames: 8, fps: 10.0, frame: (216, 142), anchor: (94.68, 47.82)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "infantry_modern": (
@@ -767,6 +772,7 @@
                 "attack": (frames: 8, fps: 7.0, frame: (256, 206), anchor: (116.88, 47.45)),
                 "idle": (frames: 6, fps: 6.0, frame: (231, 156), anchor: (91.94, 32.67)),
                 "walk": (frames: 8, fps: 9.0, frame: (232, 157), anchor: (92.43, 33.24)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "warship_modern": (
@@ -802,17 +808,6 @@
                 "idle": (frames: 6, fps: 4.0, frame: (180, 138), anchor: (71.88, 33.73)),
                 "row": (frames: 8, fps: 10.0, frame: (256, 174), anchor: (127.94, 64.85)),
                 "walk": (frames: 8, fps: 16.0, frame: (180, 140), anchor: (71.88, 33.79)),
-            },
-        ),
-        "transport": (
-            sheet: "sprites/units/transport_{anim}_{layer}.png",
-            silhouette: true,
-            density: Some(2.0000),
-            footprint: 203.6,
-            directions: 8,
-            animations: {
-                "idle": (frames: 6, fps: 4.0, frame: (243, 246), anchor: (121.70, 57.44)),
-                "sail": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42)),
             },
         ),
         "merchant": (
@@ -922,6 +917,7 @@
                 "attack": (frames: 8, fps: 9.0, frame: (255, 176), anchor: (101.47, 36.96)),
                 "idle": (frames: 6, fps: 6.0, frame: (255, 174), anchor: (101.47, 36.03)),
                 "walk": (frames: 8, fps: 10.0, frame: (256, 176), anchor: (101.52, 36.08)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "fishing_boat_industrial": (
@@ -958,6 +954,7 @@
                 "attack": (frames: 8, fps: 7.0, frame: (256, 203), anchor: (104.05, 48.54)),
                 "idle": (frames: 6, fps: 6.0, frame: (253, 181), anchor: (103.74, 48.47)),
                 "walk": (frames: 8, fps: 9.0, frame: (254, 182), anchor: (103.85, 48.53)),
+                "row": (frames: 8, fps: 8.0, frame: (256, 246), anchor: (127.87, 65.42), sheet: Some("sprites/units/afloat_row_{layer}.png"), density: Some(2.0)),
             },
         ),
         "warship_ancient": (
@@ -1171,7 +1168,6 @@
         "statue_of_liberty": "sprites/portraits/statue_of_liberty_{layer}.png",
         "taj_mahal": "sprites/portraits/taj_mahal_{layer}.png",
         "versailles": "sprites/portraits/versailles_{layer}.png",
-        "transport": "sprites/portraits/transport_{layer}.png",
         "merchant": "sprites/portraits/merchant_{layer}.png",
         "rare_coal": "sprites/portraits/rare_coal.png",
         "rare_copper": "sprites/portraits/rare_copper.png",

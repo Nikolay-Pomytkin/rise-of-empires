@@ -58,8 +58,6 @@ type FightState<'a> = (
         Option<&'a Tower>,
         Option<&'a Garrisoning>,
         Option<&'a Facing>,
-        Option<&'a Boarding>,
-        Option<&'a Unloading>,
         Option<&'a GateUpgrades>,
     ),
 );
@@ -248,7 +246,7 @@ fn hidden_state_digest(
     let mut fighting: Vec<_> = fights
         .iter()
         .filter(
-            |(_, c, hit, a, levy, (tower, garrisoning, facing, boarding, unloading, fitted))| {
+            |(_, c, hit, a, levy, (tower, garrisoning, facing, fitted))| {
                 c.is_some()
                     || hit.is_some()
                     || a.is_some()
@@ -256,8 +254,6 @@ fn hidden_state_digest(
                     || tower.is_some()
                     || garrisoning.is_some()
                     || facing.is_some()
-                    || boarding.is_some()
-                    || unloading.is_some()
                     || fitted.is_some()
             },
         )
@@ -270,7 +266,7 @@ fn hidden_state_digest(
         last_hit,
         assimilating,
         levy,
-        (tower, garrisoning, facing, boarding, unloading, fitted),
+        (tower, garrisoning, facing, fitted),
     ) in fighting
     {
         h.u64(sim_entity.id.0);
@@ -329,19 +325,7 @@ fn hidden_state_digest(
                 h.f32(value);
             }
         });
-        // Which ship each unit is making for, and where each transport is
-        // putting its passengers ashore (tagged, so rows without them hash
-        // as they did before transports).
-        if let Some(boarding) = boarding {
-            h.u8(0xB0);
-            h.u64(boarding.0 .0);
-        }
-        if let Some(unloading) = unloading {
-            h.u8(0xB1);
-            h.f32(unloading.land.0);
-            h.f32(unloading.land.1);
-        }
-        // Which special fittings a gate has been given (tagged too, so a
+        // Which special fittings a gate has been given (tagged, so a
         // row with none hashes as it did before gates could be fitted).
         if let Some(fitted) = fitted {
             h.u8(0xB2);
@@ -395,6 +379,7 @@ fn hidden_state_digest(
             h.u32(mods.armor(unit));
             h.u32(mods.speed_percent.get(&unit).copied().unwrap_or(0));
         }
+        h.u32(mods.water_speed_percent);
     }
     // Matches won and lost are in the snapshot's player list.
 

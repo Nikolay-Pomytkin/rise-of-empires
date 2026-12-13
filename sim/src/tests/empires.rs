@@ -333,7 +333,8 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
     assert_eq!(yi.armor_bonus.get(&UnitType::Warship), Some(&1));
 
     // The Spanish: gold, and a second city before any research. Isabella's
-    // faith is a level of religion; her scouts and transports hurry.
+    // faith is a level of religion; her scouts hurry, and her land units
+    // row faster.
     let (_, isabella) = leading("spanish", "isabella");
     assert_eq!(
         isabella.gather_rate_bonus.get(&ResourceType::Gold),
@@ -344,7 +345,7 @@ fn the_french_koreans_and_spanish_bring_what_their_files_say() {
     assert_eq!(isabella.city_range_bonus, 1);
     assert_eq!(isabella.city_hp_bonus, 25);
     assert_eq!(isabella.speed_percent.get(&UnitType::Scout), Some(&20));
-    assert_eq!(isabella.speed_percent.get(&UnitType::Transport), Some(&20));
+    assert_eq!(isabella.water_speed_percent, 20);
     let (_, philip) = leading("spanish", "philip_ii");
     assert_eq!(philip.city_limit(), plain.city_limit() + 1);
     assert_eq!(philip.tribute.gold, 10);

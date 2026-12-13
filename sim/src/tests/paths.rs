@@ -370,6 +370,57 @@ fn an_army_sent_where_it_can_walk_is_planned_at_once() {
 }
 
 #[test]
+fn an_army_ordered_across_the_sea_with_a_dockyard_does_not_fill_a_tick() {
+    // Two hundred soldiers, able to cross, each need a real path over the
+    // water. A tick plans only as many as [`WORK_IN_A_TICK`] allows; the
+    // rest wait. A soldier whose owner has no dockyard is still planned
+    // by the shore shortcut, in the same tick.
+    const MANY: usize = 200;
+    let setup = SkirmishSetup {
+        map: MapKind::Islands,
+        extra_humans: 1,
+        ..SkirmishSetup::default()
+    };
+    let (mut runtime, bases) = SimRuntime::start_match(TICK_RATE, 31, &setup);
+    let (mine, theirs) = (bases[0].start, bases[1].start);
+    let dock = runtime
+        .building_def(shared::BuildingType::Dockyard)
+        .expect("a dockyard")
+        .clone();
+    let yard = runtime
+        .map()
+        .nearest_land(mine.0 + 2.0, mine.1, 8)
+        .expect("land for the dockyard");
+    super::spawn_finished(&mut runtime, &dock, ME, yard);
+    let army: Vec<EntityId> = (0..MANY)
+        .map(|index| {
+            let (dx, dz) = ((index % 14) as f32, (index / 14) as f32);
+            let at = runtime
+                .map()
+                .nearest_land(mine.0 + 4.0 + dx, mine.1 + 4.0 + dz, 12)
+                .expect("land by the town center");
+            spawn_unit_at(&mut runtime, UnitType::Infantry, ME, at)
+        })
+        .collect();
+    let rival_at = runtime
+        .map()
+        .nearest_land(theirs.0 + 4.0, theirs.1, 8)
+        .expect("land by the other town center");
+    let rival = spawn_unit_at(&mut runtime, UnitType::Infantry, RIVAL, rival_at);
+
+    send(&mut runtime, ME, &army, theirs);
+    send(&mut runtime, RIVAL, &[rival], mine);
+    runtime.step();
+    assert!(
+        !waiting(&mut runtime, &army).is_empty(),
+        "every sea path was searched in one tick"
+    );
+    assert!(behind(&mut runtime, ME) <= WORK_IN_A_TICK + LAST_SEARCH);
+    assert!(waiting(&mut runtime, &[rival]).is_empty());
+    assert_eq!(fell_short(&mut runtime, &[rival]), 0);
+}
+
+#[test]
 fn an_army_ordered_to_another_island_sets_off_at_once_and_stops_at_the_water() {
     // The map says no walk gets there, so nothing is searched for but the
     // way to the shore: every soldier is planned on the tick of the order,

@@ -29,7 +29,7 @@ pub enum Requirement {
     /// are.
     Soldiers { count: u32 },
     /// At least `count` units of a kind (scholars, caravans), wherever they
-    /// are: inside a building or aboard a ship too.
+    /// are: inside a building too.
     Units { unit: UnitType, count: u32 },
     /// At least `count` trade roads opened (`PlayerState::trade_roads`: a
     /// caravan's first trip between two of their trade posts).
@@ -144,7 +144,6 @@ pub(crate) fn unit_nouns(unit: UnitType) -> (&'static str, &'static str) {
         UnitType::Catapult => ("catapult", "catapults"),
         UnitType::Trebuchet => ("trebuchet", "trebuchets"),
         UnitType::Caravan => ("caravan", "caravans"),
-        UnitType::Transport => ("transport", "transports"),
         UnitType::Merchant => ("merchant", "merchants"),
     }
 }
@@ -187,7 +186,7 @@ impl Holdings {
     /// What `player` holds. `buildings` is every building standing finished
     /// and settled (not a foundation, nor a captured one still settling in)
     /// as (type, owner, x, z), and `units` every unit alive as (type,
-    /// owner), those inside a building or aboard a ship too. What their
+    /// owner), those inside a building too. What their
     /// state says comes with [`Self::standing`].
     pub fn of(
         player: PlayerId,

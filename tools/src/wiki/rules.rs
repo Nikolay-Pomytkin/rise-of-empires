@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use shared::{AiDifficulty, BuildingType, MapKind, UnitType, VictoryCondition};
+use shared::{AiDifficulty, BuildingType, Domain, MapKind, UnitType, VictoryCondition};
 
 use super::{
     building_page, cost, esc, seconds, tiles, unit_page, Data, Page, Wiki, SECTIONS,
@@ -112,13 +112,12 @@ fn plural(name: &str) -> String {
     }
 }
 
-/// The land units that row across water by themselves once their owner
-/// has a dockyard (`crosses_water` in units.roe): "citizens, scouts,
-/// caravans and merchants".
+/// The land units, as a list: every one of them rows across water once
+/// its owner has a dockyard.
 pub(super) fn rowers(data: &Data) -> String {
     let names: Vec<&str> = UnitType::ALL
         .into_iter()
-        .filter(|&unit| data.unit(unit).crosses_water)
+        .filter(|&unit| data.unit(unit).domain != Domain::Sea)
         .map(UnitType::line)
         .collect();
     and_list(&names)
@@ -365,7 +364,7 @@ fn economy(data: &Data) -> Page {
             temple = name_of(data, BuildingType::Temple)
         ),
         format!(
-            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle or aboard a transport, those fighting, and the units of whoever holds the {}.",
+            "Enemy units inside your borders lose {} HP a second to attrition, except scouts, soldiers garrisoned in a castle, those fighting, and the units of whoever holds the {}.",
             sim::systems::ATTRITION_PER_SECOND,
             name_of(data, BuildingType::StatueOfLiberty)
         ),
@@ -538,17 +537,14 @@ fn economy(data: &Data) -> Page {
     let _ = writeln!(
         body,
         "<p>Without a {dock}, land units stay on their own land. Once one is finished, your {rowers} row across water by themselves. A {boat} fishes and a {galley} fights; both only sail.</p>\
-        <p>Soldiers and siege engines cross only aboard a {transport}, which the {dock} builds. It carries {carries} population of land units: select them and right click it, and they walk to the shore beside it and go aboard (a ship lying off the shore comes in for them). Right click land with it selected, and it sails to the nearest shore and puts everyone ashore there; its Unload button puts them ashore where it lies. Aboard, they are out of sight and out of the fighting, and they go down with the ship.</p>\
         <p>Only ships fight on the water. A unit rowing strikes nothing, not even back; sent to attack, it comes ashore first. It never rows out after something on the water, though archers on the beach can shoot a boat in reach.</p>",
         dock = name_of(data, BuildingType::Dockyard),
         rowers = rowers(data),
         boat = unit_of(data, UnitType::FishingBoat),
         galley = unit_of(data, UnitType::Warship),
-        transport = unit_of(data, UnitType::Transport),
-        carries = data.unit(UnitType::Transport).carries,
     );
     body.push_str(&list(&[
-        "Computer opponents whose rivals are all over the sea build a dockyard and transports, and ferry their army across a shipload at a time.".to_owned(),
+        "Computer opponents whose rivals are all over the sea build a dockyard, then send the army across together.".to_owned(),
     ]));
 
     Page {
@@ -648,7 +644,7 @@ fn combat(data: &Data) -> Page {
         .collect();
     let _ = writeln!(
         body,
-        "<p>Built at a {}. Slow, slow to reload and light against people, so they belong behind an army. Infantry and cavalry make short work of them, and they never board boats.</p>",
+        "<p>Built at a {}. Slow, slow to reload and light against people, so they belong behind an army. Infantry and cavalry make short work of them. With a dockyard they row across water like any other land unit, and they still don't fight while they do.</p>",
         name_of(data, BuildingType::SiegeFactory)
     );
     body.push_str(&list(&engines));
@@ -1030,7 +1026,7 @@ fn controls(data: &Data) -> Page {
         ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers and scouts) and others (citizens, boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
-        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On your transport, land units go aboard; with a loaded transport selected, on land, it sails there and puts them ashore. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it. On a rare resource with merchants, camp at it"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it. On a rare resource with merchants, camp at it"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),

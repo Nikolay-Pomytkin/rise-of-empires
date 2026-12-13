@@ -475,6 +475,8 @@ pub struct Modifiers {
     pub armor_bonus: BTreeMap<UnitType, u32>,
     /// How much faster each unit type moves (percent).
     pub speed_percent: BTreeMap<UnitType, u32>,
+    /// How much faster the player's land units move while on water (percent).
+    pub water_speed_percent: u32,
 }
 
 impl Modifiers {
@@ -647,6 +649,7 @@ impl Modifiers {
             TechEffect::SpeedBonus { unit, percent } => {
                 *self.speed_percent.entry(*unit).or_insert(0) += percent;
             }
+            TechEffect::WaterSpeed { percent } => self.water_speed_percent += percent,
             TechEffect::UnitUpgrade { unit, tier } => {
                 let at = self.unit_tiers.entry(*unit).or_insert(1);
                 *at = (*at).max(*tier);
@@ -678,7 +681,17 @@ impl Modifiers {
 
     /// How fast a `unit` whose own speed is `speed` moves.
     pub fn speed(&self, unit: UnitType, speed: f32) -> f32 {
-        match self.speed_percent.get(&unit).copied().unwrap_or(0) {
+        Self::faster(speed, self.speed_percent.get(&unit).copied().unwrap_or(0))
+    }
+
+    /// How fast a land unit moves while it is on the water: its own speed,
+    /// then the holder's [`Self::water_speed_percent`].
+    pub fn speed_on_water(&self, unit: UnitType, speed: f32) -> f32 {
+        Self::faster(self.speed(unit, speed), self.water_speed_percent)
+    }
+
+    fn faster(speed: f32, percent: u32) -> f32 {
+        match percent {
             0 => speed,
             percent => speed * (100 + percent) as f32 / 100.0,
         }

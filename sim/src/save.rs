@@ -119,8 +119,6 @@ saved_entity! {
     inside: Inside,
     facing: Facing,
     garrisoning: Garrisoning,
-    boarding: Boarding,
-    unloading: Unloading,
     vocation: Vocation,
     attrition_immune: AttritionImmune,
     explorer: Explorer,

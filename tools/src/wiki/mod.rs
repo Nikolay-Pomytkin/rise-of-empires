@@ -353,7 +353,6 @@ pub(crate) fn unit_page(unit: UnitType) -> &'static str {
         UnitType::Catapult => "catapult.html",
         UnitType::Trebuchet => "trebuchet.html",
         UnitType::Caravan => "caravan.html",
-        UnitType::Transport => "transport.html",
         UnitType::Merchant => "merchant.html",
     }
 }
@@ -417,7 +416,6 @@ pub(crate) fn unit_art(unit: UnitType) -> (&'static str, bool) {
         UnitType::Catapult => ("catapult", false),
         UnitType::Trebuchet => ("trebuchet", false),
         UnitType::Caravan => ("caravan", false),
-        UnitType::Transport => ("transport", false),
         UnitType::Merchant => ("merchant", false),
     }
 }
@@ -672,12 +670,11 @@ mod tests {
             .lines()
             .find(|line| line.contains("can row across water"))
             .expect("the dockyard's note");
+        // Every land unit is named; a ship is not, it only sails.
         for unit in UnitType::ALL {
-            let rows = data.unit(unit).crosses_water;
+            let rows = data.unit(unit).domain != shared::Domain::Sea;
             assert_eq!(line.contains(unit.line()), rows, "{unit:?}: {line}");
         }
-        // Soldiers go by ship.
-        assert!(line.contains(unit_page(UnitType::Transport)), "{line}");
     }
 
     #[test]

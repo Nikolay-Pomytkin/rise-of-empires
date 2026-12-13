@@ -43,7 +43,7 @@
             effects: [
                 CityDefenceBonus(border: 1, range: 1, hp_percent: 25),
                 SpeedBonus(unit: Scout, percent: 20),
-                SpeedBonus(unit: Transport, percent: 20),
+                WaterSpeed(percent: 20),
             ],
         ),
         (

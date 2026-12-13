@@ -69,7 +69,7 @@ fn a_restored_match_runs_on_as_the_saved_one_would_have() {
 
 #[test]
 fn a_match_across_the_sea_is_restored_too() {
-    // Islands: fishing boats, dockyards, caravans rowing, transports
+    // Islands: fishing boats, dockyards, units rowing across the sea
     // loading and landing.
     let islands = setup(MapKind::Islands, 2, AiDifficulty::Hard);
     let (runtime, _) = SimRuntime::start_match(TICK_RATE, 4242, &islands);
