@@ -501,30 +501,12 @@ fn trade_line(
 }
 
 /// "Attack 6 · Armour 1 · Range 5" for a unit that fights (at its tier);
-/// "Armour 2 · Aboard 4 / 25" for a transport; a building's armour.
+/// a building's armour.
 fn stats_line(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
     let info = session.info.as_ref()?;
     match entity.entity_type {
         EntityType::Unit(unit) => {
             let def = info.unit_def_of(entity.owner, unit)?;
-            if def.is_transport() {
-                let aboard: u32 = session.current.as_ref().map_or(0, |snapshot| {
-                    snapshot
-                        .entities
-                        .iter()
-                        .filter(|e| e.inside == Some(entity.id))
-                        .filter_map(|e| match e.entity_type {
-                            EntityType::Unit(unit) => info.unit_def(unit),
-                            _ => None,
-                        })
-                        .map(|def| def.population)
-                        .sum()
-                });
-                return Some(format!(
-                    "Armour {} · Aboard {aboard} / {}",
-                    def.armor, def.carries
-                ));
-            }
             if !def.fights() {
                 return None;
             }
@@ -941,7 +923,6 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Catapult) => "Catapult",
         EntityType::Unit(UnitType::Trebuchet) => "Trebuchet",
         EntityType::Unit(UnitType::Caravan) => "Caravan",
-        EntityType::Unit(UnitType::Transport) => "Transport",
         EntityType::Unit(UnitType::Merchant) => "Merchant",
         EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",

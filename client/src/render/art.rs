@@ -45,6 +45,14 @@ struct AnimDef {
     fps: f32,
     frame: (u32, u32),
     anchor: (f32, f32),
+    /// A sheet of its own, when this animation is not `{anim}` in the
+    /// unit's sheet (a siege engine afloat, the one ship sprite).
+    #[serde(default)]
+    sheet: Option<String>,
+    /// Texture pixels per world pixel for that sheet, when it isn't the
+    /// unit's.
+    #[serde(default)]
+    density: Option<f32>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -1309,7 +1317,6 @@ impl ArtAssets {
             EntityType::Unit(UnitType::Catapult) => "catapult",
             EntityType::Unit(UnitType::Trebuchet) => "trebuchet",
             EntityType::Unit(UnitType::Caravan) => "caravan",
-            EntityType::Unit(UnitType::Transport) => "transport",
             EntityType::Unit(UnitType::Merchant) => "merchant",
             // Portraits are named for the building itself, not its turns.
             EntityType::Building(BuildingType::Dockyard) => "dockyard",
@@ -1407,7 +1414,6 @@ fn unit_art(unit: UnitType) -> Option<&'static str> {
         UnitType::Catapult => "catapult",
         UnitType::Trebuchet => "trebuchet",
         UnitType::Caravan => "caravan",
-        UnitType::Transport => "transport",
         UnitType::Merchant => "merchant",
     })
 }
@@ -2145,7 +2151,11 @@ fn citizen_art(
                 None,
                 None,
             );
-            let path = c.sheet.replace("{anim}", anim.key());
+            let path = def
+                .sheet
+                .clone()
+                .unwrap_or_else(|| c.sheet.replace("{anim}", anim.key()));
+            let density = def.density.unwrap_or(density);
             let sheet = SheetAnim {
                 layers: load_layers(asset_server, &path, c.silhouette, Kept::None),
                 layout: layouts.add(layout),
@@ -2164,7 +2174,8 @@ fn citizen_art(
         .map(|def| {
             let texels =
                 u64::from(def.frame.0 * def.frames) * u64::from(def.frame.1 * c.directions);
-            let (_, team, silhouette) = layer_paths(&c.sheet, c.silhouette);
+            let path = def.sheet.as_deref().unwrap_or(&c.sheet);
+            let (_, team, silhouette) = layer_paths(path, c.silhouette);
             texels * 4 * (1 + u64::from(team.is_some()) + u64::from(silhouette.is_some()))
         })
         .sum();
@@ -2331,6 +2342,23 @@ mod tests {
             .contains_key("fish"));
         // The scout and the soldiers have sheets and a portrait, one look
         // for every culture. They walk, and row on the water like a citizen.
+        // A siege engine has no boat of its own: on the water it is the
+        // shared ship sheet.
+        for (name, unit) in manifest
+            .units
+            .iter()
+            .filter(|(name, _)| name.starts_with("catapult") || name.starts_with("trebuchet"))
+        {
+            let row = unit
+                .animations
+                .get("row")
+                .unwrap_or_else(|| panic!("{name} has no row animation"));
+            assert_eq!(
+                row.sheet.as_deref(),
+                Some("sprites/units/afloat_row_{layer}.png"),
+                "{name}"
+            );
+        }
         for name in ["scout", "infantry", "archer", "cavalry", "mounted_archer"] {
             let sheets = manifest
                 .units
@@ -2440,8 +2468,11 @@ mod tests {
             .chain(manifest.citizens.values())
             .chain(manifest.units.values());
         for unit in sheets {
-            for anim in unit.animations.keys() {
-                let sheet = unit.sheet.replace("{anim}", anim);
+            for (anim, def) in &unit.animations {
+                let sheet = def
+                    .sheet
+                    .clone()
+                    .unwrap_or_else(|| unit.sheet.replace("{anim}", anim));
                 paths.extend(all(layer_paths(&sheet, unit.silhouette)));
             }
         }

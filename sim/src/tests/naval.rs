@@ -1,5 +1,5 @@
-//! Water and learning: dockyards, citizens rowing across the sea, fishing,
-//! and scholars at a university. Transports are in `transport.rs`.
+//! Water and learning: dockyards, land units rowing across the sea, fishing,
+//! and scholars at a university.
 
 use super::combat::{hp, order, until, RIVAL};
 use super::economy::{
@@ -88,17 +88,25 @@ fn citizens_row_across_water_once_their_owner_has_a_dockyard() {
 }
 
 #[test]
-fn soldiers_and_siege_engines_stay_ashore_even_with_a_dockyard() {
+fn soldiers_and_siege_engines_cross_water_only_with_a_finished_dockyard() {
+    let sea_of = || {
+        let (mut scratch, scratch_layout) = rich_runtime(12345);
+        dockyard(&mut scratch, &scratch_layout).1
+    };
+
+    // No dockyard: they stop at the shore.
     let (mut runtime, layout) = rich_runtime(12345);
-    let (_, sea) = dockyard(&mut runtime, &layout);
+    let sea = sea_of();
     let [x, _, z] = entity(&runtime, layout.citizens[0]).position;
-    let catapult = super::spawn_unit_at(&mut runtime, UnitType::Catapult, ME, (x, z));
-    let spearman = super::spawn_unit_at(&mut runtime, UnitType::Infantry, ME, (x, z));
-    let citizen = layout.citizens[0];
-    step(&mut runtime, 2);
-    move_to(&mut runtime, 0, vec![catapult, spearman, citizen], sea);
-    step(&mut runtime, 600);
-    // They cross only aboard a transport.
+    let ashore = |runtime: &mut SimRuntime| {
+        let catapult = super::spawn_unit_at(runtime, UnitType::Catapult, ME, (x, z));
+        let spearman = super::spawn_unit_at(runtime, UnitType::Infantry, ME, (x, z));
+        step(runtime, 2);
+        (catapult, spearman)
+    };
+    let (catapult, spearman) = ashore(&mut runtime);
+    move_to(&mut runtime, 0, vec![catapult, spearman], sea);
+    step(&mut runtime, 800);
     for unit in [catapult, spearman] {
         let [ux, _, uz] = entity(&runtime, unit).position;
         assert!(
@@ -106,9 +114,85 @@ fn soldiers_and_siege_engines_stay_ashore_even_with_a_dockyard() {
             "stayed ashore at ({ux}, {uz})"
         );
     }
-    // The citizen it set out with rowed on.
-    let [x, _, z] = entity(&runtime, citizen).position;
-    assert!(!runtime.map().is_land(x, z), "on the water at ({x}, {z})");
+
+    // With a dockyard already finished, the same order rows them out.
+    // The catapult is the slower of the two.
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (_, sea) = dockyard(&mut runtime, &layout);
+    let [x, _, z] = entity(&runtime, layout.citizens[0]).position;
+    let catapult = super::spawn_unit_at(&mut runtime, UnitType::Catapult, ME, (x, z));
+    let spearman = super::spawn_unit_at(&mut runtime, UnitType::Infantry, ME, (x, z));
+    step(&mut runtime, 2);
+    move_to(&mut runtime, 0, vec![catapult, spearman], sea);
+    step(&mut runtime, 2000);
+    for unit in [catapult, spearman] {
+        let [ux, _, uz] = entity(&runtime, unit).position;
+        assert!(
+            !runtime.map().is_land(ux, uz),
+            "on the water at ({ux}, {uz})"
+        );
+        assert!(
+            distance(ux, uz, sea.0, sea.1) < 1.5,
+            "{unit:?} at ({ux}, {uz}), sent to {sea:?}"
+        );
+    }
+}
+
+#[test]
+fn losing_the_last_dockyard_stops_a_unit_afloat_where_it_is() {
+    // A citizen and a soldier, already rowing: the dockyard falls. Both
+    // are put back on land domain and stop, still on the water, and an
+    // order further out does not carry them on.
+    let (mut runtime, layout) = rich_runtime(12345);
+    let (yard, sea) = dockyard(&mut runtime, &layout);
+    let [x, _, z] = entity(&runtime, layout.citizens[0]).position;
+    let home = (x, z);
+    let spearman = super::spawn_unit_at(&mut runtime, UnitType::Infantry, ME, home);
+    let citizen = layout.citizens[0];
+    step(&mut runtime, 2);
+    move_to(&mut runtime, 0, vec![citizen, spearman], sea);
+    step(&mut runtime, 400);
+    for unit in [citizen, spearman] {
+        let [ux, _, uz] = entity(&runtime, unit).position;
+        assert!(!runtime.map().is_land(ux, uz), "{unit:?} should be rowing");
+    }
+
+    {
+        let world = runtime.world_mut();
+        let mut healths = world.query::<(&SimEntity, &mut Health)>();
+        for (sim, mut health) in healths.iter_mut(world) {
+            if sim.id == yard {
+                health.current = 0;
+            }
+        }
+    }
+    step(&mut runtime, 2);
+    assert!(
+        snapshot(&runtime).entities.iter().all(|e| e.id != yard),
+        "the dockyard fell"
+    );
+
+    let stopped: Vec<(f32, f32)> = [citizen, spearman]
+        .into_iter()
+        .map(|unit| {
+            let [ux, _, uz] = entity(&runtime, unit).position;
+            assert!(!runtime.map().is_land(ux, uz), "{unit:?} left the water");
+            (ux, uz)
+        })
+        .collect();
+    // Six tiles further out than the point they rowed to.
+    let (dx, dz) = (sea.0 - home.0, sea.1 - home.1);
+    let len = (dx * dx + dz * dz).sqrt().max(0.01);
+    let further = (sea.0 + dx / len * 6.0, sea.1 + dz / len * 6.0);
+    move_to(&mut runtime, 1, vec![citizen, spearman], further);
+    step(&mut runtime, 200);
+    for (unit, at) in [citizen, spearman].into_iter().zip(stopped) {
+        let [ux, _, uz] = entity(&runtime, unit).position;
+        assert!(
+            distance(ux, uz, at.0, at.1) < 1.5,
+            "{unit:?} rowed on from {at:?} to ({ux}, {uz})"
+        );
+    }
 }
 
 #[test]
@@ -686,7 +770,7 @@ fn never_strikes(runtime: &mut SimRuntime, id: EntityId, ticks: u32) {
 fn rowers_come_ashore_before_they_strike() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (water, shore) = by_the_water(&mut runtime, &layout, 2);
-    // A citizen rowing (soldiers cross only aboard a transport).
+    // A citizen rowing. A soldier with a dockyard would come ashore the same way.
     let rower = super::spawn_unit_at(&mut runtime, UnitType::Citizen, ME, water);
     // A scout can't fight back, and it stands still.
     let scout = super::spawn_unit_at(&mut runtime, UnitType::Scout, RIVAL, shore);

@@ -146,10 +146,9 @@ pub const TIPS: &[Tip] = &[
     },
     Tip {
         title: "Water",
-        text: "Once you have a dockyard, your citizens, scouts and caravans row across water. \
-               Soldiers and siege engines cross only aboard a transport: right click one to \
-               send them aboard, then right click land to put them ashore. Only ships fight \
-               on the water.",
+        text: "Once you have a dockyard, every land unit rows across water by itself. \
+               Only ships fight on the water: a unit rowing strikes nothing, and sent to \
+               attack it comes ashore first.",
     },
     Tip {
         title: "Wonders",

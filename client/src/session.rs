@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use shared::{
-    footprint_tiles, AiDifficulty, BuildingType, Claim, EntityId, EntityType, GameCommand, GameMap,
-    MapNode, PlayerId, PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite,
+    footprint_tiles, AiDifficulty, BuildingType, Claim, Domain, EntityId, EntityType, GameCommand,
+    GameMap, MapNode, PlayerId, PlayerSnapshot, RoadFingerprint, RoadInputs, RoadNetwork, RoadSite,
     SkirmishSetup, StampedCommand, StateHasher, Territory, UnitType, WorldSnapshot,
 };
 use sim::EmpireData;
@@ -649,6 +649,20 @@ fn place_dev_capture_on_land(map: &GameMap, snapshot: &mut WorldSnapshot) {
     if snapshot.entities.is_empty() {
         return;
     }
+    // The army-on-water scene: the dockyard on a shore, the units on the
+    // water beside it. The shift below would pull them all onto land.
+    if snapshot
+        .entities
+        .iter()
+        .any(|e| e.entity_type == EntityType::Building(BuildingType::Dockyard))
+        && snapshot
+            .entities
+            .iter()
+            .any(|e| matches!(e.entity_type, EntityType::Unit(_)))
+    {
+        place_army_on_water(map, snapshot);
+        return;
+    }
     let (mut sx, mut sz, mut n) = (0.0_f64, 0.0_f64, 0.0_f64);
     for entity in &snapshot.entities {
         sx += f64::from(entity.position[0]);
@@ -684,6 +698,78 @@ fn place_dev_capture_on_land(map: &GameMap, snapshot: &mut WorldSnapshot) {
             }
         }
     }
+}
+
+/// Put the dockyard on the shore nearest player 1's start, and the land
+/// units on the water just off it. An open map is land with no shore, so
+/// the capture uses an islands map.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn place_army_on_water(map: &GameMap, snapshot: &mut WorldSnapshot) {
+    let start = map.starts().first().copied().unwrap_or((0.0, 0.0));
+    let Some(water) = map.nearest_for(Domain::Sea, start.0, start.1, 64) else {
+        warn!("army_afloat: no water within 64 tiles of the start");
+        return;
+    };
+    // The last dry tile walking from that water back toward the start.
+    let (vx, vz) = (start.0 - water.0, start.1 - water.1);
+    let len = (vx * vx + vz * vz).sqrt().max(0.01);
+    let (ux, uz) = (vx / len, vz / len);
+    let mut land = start;
+    for step in 1..12 {
+        let x = water.0 + ux * step as f32;
+        let z = water.1 + uz * step as f32;
+        if map.is_land(x, z) {
+            land = (x, z);
+            break;
+        }
+    }
+    // One tile further inland, so a three-tile dockyard sits on the shore
+    // instead of in the sea.
+    let dock = (land.0 + ux, land.1 + uz);
+    let dock = if map.is_land(dock.0, dock.1) {
+        dock
+    } else {
+        land
+    };
+    // Across the shore. Units stand on water, spread along it.
+    let (px, pz) = (-uz, ux);
+    let spreads = [-3.4_f32, -1.15, 1.15, 3.4];
+    let mut unit_i = 0usize;
+    for entity in &mut snapshot.entities {
+        match entity.entity_type {
+            EntityType::Building(BuildingType::Dockyard) => {
+                entity.position = [dock.0, 0.0, dock.1];
+            }
+            EntityType::Unit(_) => {
+                let along = spreads[unit_i % spreads.len()];
+                unit_i += 1;
+                // Two tiles out, then three if that cell is still dry.
+                let mut at = (water.0 + px * along, water.1 + pz * along);
+                if map.is_land(at.0, at.1) {
+                    at = (
+                        water.0 - ux * 2.0 + px * along,
+                        water.1 - uz * 2.0 + pz * along,
+                    );
+                }
+                entity.position = [at.0, 0.0, at.1];
+                info!(
+                    "army_afloat unit at ({:.1}, {:.1}) water {}",
+                    at.0,
+                    at.1,
+                    !map.is_land(at.0, at.1)
+                );
+            }
+            _ => {}
+        }
+    }
+    info!(
+        "army_afloat dockyard at ({:.1}, {:.1}) land {} water tile ({:.1}, {:.1})",
+        dock.0,
+        dock.1,
+        map.is_land(dock.0, dock.1),
+        water.0,
+        water.1
+    );
 }
 
 impl SimSession {
@@ -1222,7 +1308,11 @@ pub fn begin_match(
             session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, snapshot);
         }
         if capture.show_hud {
-            selection.select(vec![crate::dev_capture::PANEL_GATE]);
+            selection.select(if capture.scene == "army_afloat" {
+                vec![crate::dev_capture::AFLOAT_DOCK]
+            } else {
+                vec![crate::dev_capture::PANEL_GATE]
+            });
         }
         record.begin(&session, None, false, console.changes);
         let opponents = computer_players(&skirmish);

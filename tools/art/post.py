@@ -309,7 +309,6 @@ ANIM_FPS = {
 UNIT_CFG = {
     "fishing_boat": (3, 0.0, 0.55, {"idle": 4.0}),
     "warship": (3, 0.0, 0.95, {"idle": 4.0}),
-    "transport": (3, 0.0, 0.9, {"idle": 4.0}),
     # On foot, like a citizen: the same filter, shadow and ring.
     "scout": (CITIZEN_KUWAHARA, CITIZEN_SHADOW, CITIZEN_GROUND, None),
     # Soldiers on foot: the citizen's filter, shadow and ring too.
@@ -843,6 +842,18 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     }
     if fit < 1.0:
         unit["density"] = density * fit
+    # Siege engines have no boat of their own. On the water the client plays
+    # `row`, which is the one ship sheet kept for that (`afloat_row`).
+    base, _era = strip_era(key)
+    if base in ("catapult", "trebuchet"):
+        sheets["row"] = {
+            "frames": 8,
+            "fps": 8.0,
+            "frame": (256, 246),
+            "anchor": (127.87, 65.42),
+            "sheet": "sprites/units/afloat_row_{layer}.png",
+            "density": 2.0,
+        }
     return unit
 
 
@@ -1508,9 +1519,14 @@ def citizen_block(citizen, indent):
         f"{pad}animations: {{",
     ]
     for anim, s in citizen["animations"].items():
+        extra = ""
+        if "sheet" in s:
+            extra += f", sheet: Some({ron_str(s['sheet'])})"
+        if "density" in s:
+            extra += f", density: Some({s['density']:.1f})"
         lines.append(
             f"{pad}    {ron_str(anim)}: (frames: {s['frames']}, fps: {s['fps']:.1f}, "
-            f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f})),"
+            f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f}){extra}),"
         )
     lines.append(f"{pad}}},")
     return lines

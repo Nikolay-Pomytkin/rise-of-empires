@@ -156,10 +156,8 @@ fn opponents_build_an_economy_and_an_army() {
                 assert_ne!(citizen.activity, CitizenActivity::Idle, "{who}");
             }
         }
-        // With its rivals over the water, a transport to carry them across.
-        let transports = count(&snapshot, id, EntityType::Unit(UnitType::Transport)) as u32;
         let state = player(&snapshot, id);
-        assert_eq!(state.population, profile.citizens + soldiers + transports);
+        assert_eq!(state.population, profile.citizens + soldiers);
     }
 }
 
@@ -583,9 +581,9 @@ fn hard_opponents_raise_a_temple_and_research_there() {
 }
 
 #[test]
-fn an_opponent_across_the_sea_carries_its_army_over_in_transports() {
-    // An islands map: the computer's soldiers can't row, so to go to war
-    // it builds a dockyard and transports, and puts its army ashore on
+fn an_opponent_across_the_sea_rows_its_army_over() {
+    // An islands map: to go to war it builds a dockyard, then sends the
+    // army across together. They row, and some of them come ashore on
     // player 1's island, where nobody defends.
     let setup = SkirmishSetup {
         map: MapKind::Islands,
@@ -596,41 +594,25 @@ fn an_opponent_across_the_sea_carries_its_army_over_in_transports() {
     let regions = runtime.map().land_regions();
     let home = runtime.map().starts()[0];
     let ours = regions.at(home.0, home.1);
-    let (mut carried, mut landed) = (false, false);
-    for _ in 0..45 {
-        let snapshot = run(&mut runtime, 1200);
-        let units = || {
-            snapshot
-                .entities
-                .iter()
-                .filter(move |e| e.owner == Some(ai))
-        };
-        carried |= units().any(|e| {
-            e.inside.is_some_and(|ship| {
-                snapshot
-                    .entities
-                    .iter()
-                    .any(|s| s.id == ship && s.entity_type == EntityType::Unit(UnitType::Transport))
-            })
-        });
-        landed |= units().any(|e| {
-            matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military())
-                && e.inside.is_none()
-                && regions.at(e.position[0], e.position[2]) == ours
-        });
-        // None of them rows: a soldier is never out on the water by itself.
-        for e in units().filter(|e| e.inside.is_none()) {
-            if matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military() && unit != UnitType::Warship)
-            {
-                assert!(runtime.map().is_land(e.position[0], e.position[2]));
-            }
+    let (mut rowing, mut landed) = (false, false);
+    // Often enough that a soldier rowing across a narrow channel is seen
+    // on the water, not only before and after.
+    while runtime.current_tick() < 45 * 1200 && !(rowing && landed) {
+        for _ in 0..10 {
+            runtime.step();
         }
-        if carried && landed {
-            break;
+        let snapshot = runtime.get_snapshot().expect("snapshot");
+        let mine = |e: &&EntitySnapshot| e.owner == Some(ai);
+        for e in snapshot.entities.iter().filter(mine).filter(|e| {
+            matches!(e.entity_type, EntityType::Unit(unit) if unit.is_military() && unit != UnitType::Warship)
+        }) {
+            let (x, z) = (e.position[0], e.position[2]);
+            rowing |= !runtime.map().is_land(x, z);
+            landed |= regions.at(x, z) == ours;
         }
     }
-    assert!(carried, "its soldiers went aboard a transport");
-    assert!(landed, "and were put ashore on player 1's island");
+    assert!(rowing, "its soldiers rowed across");
+    assert!(landed, "and came ashore on player 1's island");
 }
 
 #[test]
