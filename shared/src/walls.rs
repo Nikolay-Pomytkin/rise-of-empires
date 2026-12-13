@@ -19,8 +19,8 @@
 //! wall; where that side is closed (someone else's land, water), round its
 //! near side on the player's own land, with a gate in the way round so
 //! their own can still get to it; and only where neither will do does the
-//! line cross it and leave the gap. A coast needs no wall: only land facing
-//! someone else's land, or no one's, is border.
+//! line cross it and leave the gap. The border includes the land side of
+//! a beach, even where the player's territory extends into the water.
 //!
 //! Gates come by themselves: a piece is a gate where a road crosses the
 //! line, in the middle of each way round the near side, and then wherever
@@ -229,8 +229,8 @@ pub struct WallPiece {
     pub gate: bool,
 }
 
-/// Whether tile (x, z) is on `player`'s border: their own land, beside land
-/// (on any of the eight sides) that is not theirs.
+/// Owned land facing water or another territory (including unclaimed land).
+/// Count diagonal neighbours so a stepped shoreline stays four-connected.
 pub fn on_border(map: &GameMap, territory: &Territory, player: PlayerId, x: i32, z: i32) -> bool {
     if territory.owner(x, z) != Some(player) || map.terrain(x, z) != Terrain::Land {
         return false;
@@ -242,8 +242,8 @@ pub fn on_border(map: &GameMap, territory: &Territory, player: PlayerId, x: i32,
             (dx, dz) != (0, 0)
                 && nx.unsigned_abs() <= half.unsigned_abs()
                 && nz.unsigned_abs() <= half.unsigned_abs()
-                && map.terrain(nx, nz) == Terrain::Land
-                && territory.owner(nx, nz) != Some(player)
+                && (map.terrain(nx, nz) == Terrain::Water
+                    || territory.owner(nx, nz) != Some(player))
         })
     })
 }

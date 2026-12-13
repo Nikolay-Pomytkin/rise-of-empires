@@ -266,7 +266,7 @@ fn a_wall_goes_round_a_field_on_the_border_past_it_and_goes_with_its_city() {
 }
 
 /// The last of player 1's land along each of `ways` ways out from `start`,
-/// as tiles, if every one of them is on their border (not a coast).
+/// as tiles, if every one of them is on their border.
 fn border_round(
     runtime: &SimRuntime,
     (sx, sz): (f32, f32),
@@ -929,11 +929,9 @@ fn units_cannot_slip_diagonally_between_corner_touching_wall_pieces() {
     }
 }
 
-/// On a coastal map (with water cutting off part of the border) and with a
-/// trade road crossing player 1's land border, the smoothed wall closes every
-/// land approach (`way_out` is `None`) and places a gate where the road crosses.
+/// The smoothed wall closes every land approach and gates the trade road.
 #[test]
-fn smoothed_wall_seals_coastal_border_with_water_and_road_gate() {
+fn smoothed_wall_seals_the_border_with_a_road_gate() {
     let mut setup = SkirmishSetup::against_ai(1, AiDifficulty::Peaceful);
     setup.map = MapKind::Open;
     let (mut runtime, layout) = SimRuntime::start_skirmish(20, 12345, &setup);
@@ -1043,9 +1041,10 @@ fn smoothed_wall_seals_coastal_border_with_water_and_road_gate() {
         has_road_gate,
         "expected a gate on a road crossing {road_crossings:?}"
     );
+}
 
-    // Also verify a real coastal map (water cutting off part of the border)
-    // seals every land route out once its land border stretches are walled.
+#[test]
+fn smoothed_wall_follows_an_owned_beach_and_seals_the_coastal_border() {
     let mut coast = SimRuntime::init_with_map(12345, 2, MapKind::default());
     let coast_layout = coast.bootstrap_skirmish();
     coast
@@ -1087,6 +1086,7 @@ fn smoothed_wall_seals_coastal_border_with_water_and_road_gate() {
         .collect();
     let cground = walls::TileGround::new(&c_occ);
     let mut cborder: Vec<(i32, i32)> = Vec::new();
+    let reach = BORDER_RADIUS as i32 + 6;
     for z in (csz.round() as i32 - reach)..=(csz.round() as i32 + reach) {
         for x in (csx.round() as i32 - reach)..=(csx.round() as i32 + reach) {
             if x.abs() <= chalf.abs()
@@ -1097,6 +1097,51 @@ fn smoothed_wall_seals_coastal_border_with_water_and_road_gate() {
             }
         }
     }
+    // A beach inside our territory, not just the tip where the political
+    // boundary meets water. The preview and the sim must agree.
+    let open_beach = |x, z| {
+        cmap.terrain(x, z) == Terrain::Land
+            && cground.at(x, z) == walls::WallGround::Open
+            && (-1..=1).all(|dz| (-1..=1).all(|dx| cterr.owner(x + dx, z + dz) == Some(ME)))
+            && (-1..=1).any(|dz| (-1..=1).any(|dx| cmap.terrain(x + dx, z + dz) == Terrain::Water))
+    };
+    let (from, to) = cborder
+        .iter()
+        .copied()
+        .filter(|&(x, z)| open_beach(x, z))
+        .find_map(|(x, z)| {
+            [(x + 1, z), (x, z + 1)]
+                .into_iter()
+                .find(|&(nx, nz)| open_beach(nx, nz))
+                .map(|end| ((x, z), end))
+        })
+        .expect("two adjacent unoccupied beach tiles inside the starting territory");
+    assert!(!walls::on_border(&cmap, &cterr, RIVAL, from.0, from.1));
+    let water = (-1..=1)
+        .flat_map(|dz| (-1..=1).map(move |dx| (from.0 + dx, from.1 + dz)))
+        .find(|&(x, z)| cmap.terrain(x, z) == Terrain::Water)
+        .unwrap();
+    assert!(!walls::on_border(&cmap, &cterr, ME, water.0, water.1));
+    let (x, z) = walls::snap_to_border(&cmap, &cterr, ME, water.0 as f32, water.1 as f32).unwrap();
+    assert_eq!(cmap.terrain(x, z), Terrain::Land);
+    assert_eq!(cterr.owner(x, z), Some(ME));
+    let preview = walls::wall_plan(&cmap, &cterr, ME, from, to, &cground, |_, _| false).unwrap();
+    assert_eq!(
+        preview.iter().map(|p| p.tile).collect::<Vec<_>>(),
+        [from, to]
+    );
+    order(
+        &mut coast,
+        ME,
+        GameCommand::BuildWall {
+            builders: Vec::new(),
+            from: [from.0, from.1],
+            to: [to.0, to.1],
+        },
+    );
+    step(&mut coast, 1);
+    let beach = pieces(&coast, ME);
+    assert_eq!(beach.iter().map(tile_of).collect::<Vec<_>>(), [from, to]);
     // Walk all 128 rays around the capital; contiguous land-border arcs are
     // separated by coastal water gaps. Order `BuildWall` along each open arc
     // from one coast end to the other.
@@ -1152,7 +1197,7 @@ fn smoothed_wall_seals_coastal_border_with_water_and_road_gate() {
             idx = next;
         }
     }
-    // Seal the exact coast-touching tip tiles too.
+    // Seal the shoreline between the ends of the land arcs too.
     for &(x, z) in &cborder {
         let touches_water = [(1, 0), (-1, 0), (0, 1), (0, -1)]
             .iter()
