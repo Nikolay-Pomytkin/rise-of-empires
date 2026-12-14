@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rise of Empires · Unit review</title>
+<style>
+:root {color-scheme:dark;font:15px/1.45 system-ui,sans-serif;color:#f4ead5;background:#171c1b}
+body {max-width:960px;margin:auto;padding:3vw}
+h1 {font:normal clamp(28px,5vw,46px) Georgia,serif;margin:.15em 0}
+p {color:#bac3b9;margin:.35em 0}
+header,nav,section,footer {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:20px 0}
+header div,select#unit,section label {flex:1}
+small {letter-spacing:.18em;color:#ebbe74;text-transform:uppercase}
+button,select,input {font:inherit;accent-color:#f3c279}
+button,select {color:inherit;background:#252e2b;border:1px solid #46534e;border-radius:6px;padding:9px 12px}
+button {cursor:pointer}
+button:hover,button:focus-visible {background:#37483f}
+label {display:flex;align-items:center;gap:8px}
+input[type=range] {min-width:50px;flex:1}
+#portrait {width:108px;height:108px;box-shadow:0 0 0 1px #957c53}
+#stage {width:100%;border-radius:6px;background:#8d9563;display:block}
+#icon {width:56px}
+#status {font-variant-numeric:tabular-nums}
+[hidden] {display:none}
+</style>
+<main>
+<nav><button id="back" aria-label="Previous unit">←</button><select id="unit" aria-label="Unit"></select><button id="next" aria-label="Next unit">→</button></nav>
+<header><canvas id="portrait" width="192" height="192"></canvas><div><small id="era"></small><h1></h1><p id="info"></p></div><img id="icon" alt="Training emblem"></header>
+<canvas id="stage" width="1600" height="640" aria-label="Selected action shown at three headings"></canvas>
+<div id="motion">
+<section>
+<select id="action" aria-label="Action"></select>
+<button id="play">Pause</button><button id="step">Next frame</button>
+<select id="rate" aria-label="Playback speed"><option value="1">Game pace</option><option value=".5">Half speed</option><option value=".25">Quarter speed</option></select>
+<label>Facing <input type="range" id="angle" min="0" max="15" value="14"></label>
+</section>
+<p id="status" role="status"></p></div>
+<footer><label>Team <input type="color" id="tint" value="#bf3e26"></label>
+<label><input type="checkbox" id="cut">Occlusion silhouette</label>
+<label><input type="checkbox" id="scale">Map scale</label></footer>
+<p>These are the packed sprite frames. The centre figure follows the facing slider. The other two show quarter turns either side. Motion plays in place at base speed on open ground. Team tint and backgrounds approximate the game.</p>
+</main>
+<script>
+const units=ROSTER_JSON, root=SPRITES_JSON;
+const get=id=>document.getElementById(id);
+const names={early:"Ancient through Gunpowder",ancient:"Ancient and Classical",medieval:"Medieval and Gunpowder",industrial:"Enlightenment and Industrial",modern:"Modern and Information",portraits:"Scholars"};
+let current, clip, layers, photo, loading=0, frame=0, running=true, time=0, last=0;
+const stage=get('stage').getContext("2d"), portrait=get('portrait').getContext('2d');
+const buffer=document.createElement('canvas'), tint=buffer.getContext('2d');
+const label=s=>s[0].toUpperCase()+s.slice(1);
+for(const [era,name] of Object.entries(names)){
+ const group=document.createElement("optgroup"); group.label=name;
+ units.forEach((unit,i)=>{if(unit.era===era)group.append(new Option(unit.name,i))});
+ get("unit").append(group);
+}
+function load(path){
+ const img=new Image();
+ img.src=root+"/"+path+".png";
+ return img.decode().then(()=>img);
+}
+function choose(){
+ current=units[+get("unit").value];
+ get("era").textContent=names[current.era];
+ document.querySelector("h1").textContent=current.name;
+ get("icon").src=root+"/unit_icons/"+current.icon+".png";
+ const actions=Object.keys(current.clips);
+ get("action").replaceChildren(...actions.map(k=>new Option(k==="walk"?"Move":label(k),k)));
+ if(actions.length)get("action").value=current.clips.walk?"walk":"sail";
+ get("motion").hidden=!actions.length;
+ get("cut").disabled=get("scale").disabled=!actions.length;
+ get("info").textContent=actions.length?current.speed+" tiles/s  ·  "+actions.length+" actions":"Portrait only";
+ refresh();
+}
+async function refresh(){
+ const id=++loading;
+ layers=photo=undefined;
+ clip=current.clips[get("action").value];
+ time=frame=0;
+ get("status").textContent="Loading sprites…";
+ stage.clearRect(0,0,1600,640);portrait.clearRect(0,0,192,192);
+ try{
+  const paths=["base","team"].map(k=>"portraits/"+current.key+"_"+k);
+  if(clip)paths.push(...["base","team","silhouette"].map(k=>"units/"+clip.path+"_"+k));
+  const art=await Promise.all(paths.map(load));
+  if(id!==loading)return;
+  photo=art.slice(0,2);layers=art.slice(2);
+  paint();
+ }catch(e){if(id===loading)get("status").textContent="Could not open the local sprite sheets. Regenerate the review in this checkout."}
+}
+function draw(ctx,art,rect,x,y,w,h,cut=false){
+ const [sx,sy,sw,sh]=rect;
+ if(!cut)ctx.drawImage(art[0],...rect,x,y,w,h);
+ buffer.width=sw;buffer.height=sh;
+ const mask=art[cut?2:1];
+ tint.drawImage(mask,...rect,0,0,sw,sh);
+ tint.globalCompositeOperation="multiply";tint.fillStyle=get("tint").value;tint.fillRect(0,0,sw,sh);
+ tint.globalCompositeOperation="destination-in";tint.drawImage(mask,...rect,0,0,sw,sh);
+ ctx.drawImage(buffer,x,y,w,h);
+}
+function paint(){
+ if(!photo)return;
+ draw(portrait,photo,[0,0,192,192],0,0,192,192);
+ const sea=current.clips.sail || get("action").value==="row";
+ const bg=stage.createLinearGradient(0,0,0,640);
+ bg.addColorStop(0,sea?"#56898a":"#868e5a");bg.addColorStop(1,sea?"#315960":"#a0a672");
+ stage.fillStyle=bg;stage.fillRect(0,0,1600,640);
+ if(!clip){draw(stage,photo,[0,0,192,192],552,72,496,496);return}
+ const {rows,w,h,x,y,density,frames}=clip;
+ const heading=Math.round(+get("angle").value*rows/16)%rows;
+ const zoom=get("scale").checked?2/density:Math.min(248/Math.max(x,w-x),412/(h-y),190/Math.max(1,y));
+ for(let i=-1;i<=1;i++){
+  const d=(heading+rows+i*rows/4)%rows;
+  draw(stage,layers,[frame*w,d*h,w,h],800+i*520-x*zoom,426-(h-y)*zoom,w*zoom,h*zoom,get("cut").checked);
+ }
+ get("status").textContent="Frame "+(frame+1)+" / "+frames+"   ·   Heading "+(heading+1)+" / "+rows+"   ·   "+w+" × "+h+" px"+(clip.stride?"   ·   "+clip.stride+" tiles per cycle":"");
+}
+function tick(now){
+ if(clip && layers && running){
+  const fps=clip.stride?current.speed*clip.frames/clip.stride:clip.fps*(get("action").value==="walk"?current.speed/2:1);
+  time=(time+Math.min(now-last,100)*fps*Number(get("rate").value)/1000)%clip.frames;
+  if(Math.floor(time)!==frame){frame=Math.floor(time);paint()}
+ }
+ last=now;requestAnimationFrame(tick);
+}
+function run(value){running=value;get("play").textContent=running?"Pause":"Play"}
+get("play").onclick=()=>run(!running);
+get("step").onclick=()=>{if(clip){run(false);time=frame=(frame+1)%clip.frames;paint()}};
+get("unit").onchange=choose;get("action").onchange=refresh;
+for(const id of ["angle","cut","scale","tint"])get(id).oninput=paint;
+for(const [id,n] of [["next",1],["back",-1]])get(id).onclick=()=>{get("unit").value=(+get("unit").value+n+units.length)%units.length;choose()};
+get("unit").value=units.findIndex(u=>u.key==="citizen_asian");
+choose();requestAnimationFrame(tick);
+</script>

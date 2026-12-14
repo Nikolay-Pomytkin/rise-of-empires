@@ -378,3 +378,27 @@ fn every_kind_of_value_survives_the_file() {
     };
     assert_eq!(bits(&entities), bits(&read));
 }
+
+#[test]
+fn a_saved_unit_uses_the_current_speed_of_its_tier() {
+    let (mut runtime, _) =
+        SimRuntime::start_match(TICK_RATE, 5, &setup(MapKind::Open, 1, AiDifficulty::Easy));
+    let mut saved = runtime.save().unwrap();
+    let citizen = saved
+        .entities
+        .iter_mut()
+        .filter_map(|e| e.unit.as_mut())
+        .find(|u| u.unit_type == UnitType::Citizen)
+        .unwrap();
+    let speed = citizen.move_speed;
+    citizen.move_speed = 3.5;
+    let mut restored = SimRuntime::restore(&through_a_file(&saved)).unwrap();
+    let again = restored.save().unwrap();
+    let citizen = again
+        .entities
+        .iter()
+        .filter_map(|e| e.unit.as_ref())
+        .find(|u| u.unit_type == UnitType::Citizen)
+        .unwrap();
+    assert_eq!(citizen.move_speed, speed);
+}

@@ -24,7 +24,9 @@ use crate::TickScheduler;
 pub const UNIT_SPACING: f32 = 0.6;
 /// Share of an overlap removed each tick, so crowds ease apart over a few
 /// ticks instead of jittering.
-const SEPARATION_RATE: f32 = 0.5;
+// Keep the sidestep proportional to travel. At the slower march pace
+// the old push could cancel a whole step near a crowded wall or shore.
+const SEPARATION_RATE: f32 = 0.375;
 /// Distance between neighbours in a group's formation, in tiles.
 pub const FORMATION_SPACING: f32 = 0.8;
 

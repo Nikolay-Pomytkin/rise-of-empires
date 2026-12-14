@@ -15,6 +15,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+from roster_review import ASSETS as ASSET_ROOT, roster
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ASSETS = os.path.join(REPO, "client", "assets")
 
@@ -44,8 +46,7 @@ def main():
         m = re.search(r'"%s": \(path: "([^"]+)", size: \(\d+, \d+\), anchor: \(([\d.]+), ([\d.]+)\)' % name, manifest)
         return compose(m.group(1), team), float(m.group(2)), float(m.group(3))
 
-    cm = re.search(r"frame: \((\d+), (\d+)\),\s*anchor: \(([\d.]+), ([\d.]+)\)", manifest)  # citizen sheet
-    fw, fh, cax, cay = int(cm.group(1)), int(cm.group(2)), float(cm.group(3)), float(cm.group(4))
+    clips = {unit["key"]: unit["clips"] for unit in roster(ASSET_ROOT)}
     tiles = int(re.search(r"tiles: (\d+)", manifest).group(1))
     grass = np.asarray(Image.open(os.path.join(ASSETS, "sprites", "terrain", "grass.png")).convert("RGBA"))
 
@@ -87,22 +88,21 @@ def main():
         ("walk", "blue", 2, 6, 2.6, -0.6),
         ("walk", "blue", 4, 1, -1.8, -1.6),
         ("idle", "blue", 6, 0, -2.4, -1.0),
-        ("gather", "red", 5, 5, 0.6, -2.4),
-        ("gather", "red", 7, 3, 3.2, 0.2),
+        ("mine", "red", 5, 5, 0.6, -2.4),
+        ("chop", "red", 7, 3, 3.2, 0.2),
         ("walk", "red", 3, 6, -0.5, -2.8),
     ]
     def unit_frame(name, anim, team, d, f):
-        """One frame of another unit's sheet (`units` in the manifest),
-        scaled to the scene's density, and its anchor."""
-        block = re.search(r'"%s": \(\s*sheet: "([^"]+)".*?frame: \((\d+), (\d+)\),(?:\s*density: Some\(([\d.]+)\),)?\s*anchor: \(([\d.]+), ([\d.]+)\)' % name, manifest, re.S)
-        if block is None:
-            return None
-        path, w, h = block.group(1), int(block.group(2)), int(block.group(3))
-        k = density / float(block.group(4)) if block.group(4) else 1.0
-        img = compose(path.replace("{anim}", anim), team).crop((f * w, d * h, (f + 1) * w, (d + 1) * h))
+        """Place the requested clip using its own crop, heading count and scale."""
+        clip = clips[name][anim]
+        w, h = clip["w"], clip["h"]
+        k = density / clip["density"]
+        d = d * clip["rows"] // 8
+        img = compose("sprites/units/" + clip["path"] + "_{layer}.png", team)
+        img = img.crop((f*w, d*h, (f+1)*w, (d+1)*h))
         if k != 1.0:
             img = img.resize((round(w * k), round(h * k)), Image.LANCZOS)
-        return img, float(block.group(5)) * k, float(block.group(6)) * k
+        return img, clip["x"] * k, clip["y"] * k
 
     # Soldiers in front of the barracks, and the stable beside it.
     if '"stable":' in manifest:
@@ -118,20 +118,15 @@ def main():
         ("mounted_archer", "attack", "blue", 3, 4, 2.8, -2.2),
     ]
     drawables = [(x + z, "sprite", item) for item in items for x, z in [item[2:]]]
-    drawables += [(c[4] + c[5], "citizen", c) for c in citizens]
-    drawables += [(u[5] + u[6], "unit", u) for u in units if f'"{u[0]}": (' in manifest]
+    units.extend(("citizen", *c) for c in citizens)
+    drawables += [(u[5] + u[6], "unit", u) for u in units if u[0] in clips]
     for _, kind, item in sorted(drawables, key=lambda d: -d[0]):
         if kind == "sprite":
             name, team, x, z = item
             img, ax, ay = sprite(name, team or "blue")
-        elif kind == "unit":
+        else:
             name, anim, team, d, f, x, z = item
             img, ax, ay = unit_frame(name, anim, team, d, f)
-        else:
-            anim, team, d, f, x, z = item
-            sheet = compose(f"sprites/units/citizen_{anim}_{{layer}}.png", team)
-            img = sheet.crop((f * fw, d * fh, (f + 1) * fw, (d + 1) * fh))
-            ax, ay = cax, cay
         sx, sy = to_screen(x, z)
         scene.alpha_composite(img, (int(sx - ax), int(sy - (img.height - ay))))
 

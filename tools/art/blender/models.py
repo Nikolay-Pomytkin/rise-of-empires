@@ -1357,10 +1357,6 @@ class Scholar(ToyCitizen):
         b, culture = self.body, self.culture
         beard = self.beard
         if culture == "asian":
-            # A long thin beard and drooping moustache.
-            cylinder(0.045, 0.2, (0.09, 0, 1.0), beard, verts=8, radius_top=0.006, rot=(0, math.radians(165), 0), parent=b)
-            for side in (-1, 1):
-                cylinder(0.012, 0.09, (0.11, 0.03 * side, 1.07), beard, verts=5, rot=(0.5 * side, 0.3, 0), parent=b)
             # A tall black scholar's cap with ribbons down the back.
             black = paint("cap_black", (0.1, 0.1, 0.11), (0.05, 0.05, 0.06), scale=10)
             box((0.2, 0.22, 0.1), (-0.01, 0, 1.24), black, parent=b)
@@ -1368,11 +1364,6 @@ class Scholar(ToyCitizen):
             for side in (-1, 1):
                 box((0.012, 0.03, 0.22), (-0.12, 0.05 * side, 1.12), black, rot=(0, -0.25, 0), parent=b)
             return
-        # A full beard and moustache.
-        sphere(0.085, (0.075, 0, 1.04), beard, scale=(0.8, 1.05, 1.2), parent=b)
-        sphere(0.05, (0.06, 0, 0.97), beard, scale=(0.8, 0.9, 1.2), parent=b)
-        for side in (-1, 1):
-            sphere(0.03, (0.112, 0.03 * side, 1.09), beard, scale=(0.7, 1.2, 0.55), parent=b)
         if culture == "mediterranean":
             # Bald crown, a grey fringe and a laurel wreath.
             for i in range(9):
@@ -5003,7 +4994,9 @@ def sail_cloth(width, height, depth, mat, seams=None, parent=None, loc=(0, 0, 0)
     def surface(u, v):
         bu = math.sin(math.pi * u) ** 0.7
         bv = math.sin(math.pi * min(v * 0.85, 0.999)) ** 0.8
-        return depth * bu * bv, -width / 2 + width * u, -height * v
+        # The luff stays taut. Pleats open toward the loose foot of the sail.
+        tuck = .047 * math.sin(math.tau * (5*u + .23*v)) * v
+        return depth * bu * (bv + tuck), width*(u - .5), -height*v*(1 - .07*bu)
 
     rows = []
     for j in range(nv + 1):
@@ -5017,6 +5010,23 @@ def sail_cloth(width, height, depth, mat, seams=None, parent=None, loc=(0, 0, 0)
         for u in (0.25, 0.5, 0.75):
             mb.tube([(surface(u, j / nv)[0] + 0.009, surface(u, j / nv)[1], surface(u, j / nv)[2]) for j in range(nv + 1)], 0.005, seams, sides=4)
         mb.tube([(surface(i / nu, 1.0)[0], surface(i / nu, 1.0)[1], surface(i / nu, 1.0)[2]) for i in range(nu + 1)], 0.011, seams, sides=5)
+    if mat.get("team") and width > .5:
+        # An ivory compass rose stitched to both faces. Follow the belly of
+        # the sail so the emblem folds with the cloth when the yard turns.
+        ivory = paint("sail applique", (.98, .83, .54), (.7, .47, .24))
+        def stitch(u, v, side):
+            x, y, z = surface(u, v)
+            return x + side*.017, y, z
+        for side in (-1, 1):
+            for k in range(8):
+                a = math.pi*k/4
+                reach = .32 if k % 2 == 0 else .175
+                def star(theta, r):
+                    return stitch(.5 + math.cos(theta)*r*height/width, .51 + math.sin(theta)*r, side)
+                kite = [star(a, .043), star(a-.41, .096), star(a, reach), star(a+.41, .096)]
+                mb.hexa(kite + [(x+side*.003, y, z) for x, y, z in kite], ivory)
+            for v in (.075, .905):
+                mb.tube([stitch(i/nu, v, side) for i in range(nu+1)], .012, ivory, sides=4)
     return mb.finish(loc=loc, parent=parent)
 
 

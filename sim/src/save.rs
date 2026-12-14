@@ -326,8 +326,17 @@ impl SimRuntime {
                 return Err(damaged("two things with one id"));
             }
             let (new_task, new_target) = (saved_entity.new_task, saved_entity.new_target);
+            // Base speed is cached in saves. Use the current tier's value
+            // so existing units travel at the same pace as new recruits.
+            let mut restored = saved_entity.clone();
+            if let Some(unit) = &mut restored.unit {
+                let defs = &world.resource::<crate::GameData>().unit_defs;
+                if let Some(def) = defs.for_tier(unit.unit_type, unit.tier) {
+                    unit.move_speed = def.speed;
+                }
+            }
             let mut entity = world.spawn(SimEntity::new(id));
-            saved_entity.clone().insert_into(&mut entity);
+            restored.insert_into(&mut entity);
             // Gates from before the first upgrade system lacked a tower.
             if entity
                 .get::<Building>()

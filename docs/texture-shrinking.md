@@ -119,6 +119,3 @@ with new eras, then 4 if the browser still needs it.
 - Re-render with Blender, or re-cut today's sheets, for step 1?
 - Is the shader silhouette (step 2) good enough? Needs a side-by-side.
 - Desktop browsers only, or phones too? Decides ASTC/ETC2 in step 4.
-- Unused art: `client/assets/sprites/units/citizen*_gather_*.png` (9 files,
-  ~120 MB decoded) aren't in `art.roe`, so they are never loaded, but they are
-  probably still shipped. Delete them, or wire them up?

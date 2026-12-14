@@ -144,7 +144,7 @@ fn units_index(data: &Data) -> Page {
             hp = def.hp,
             attack = attack_line(def),
             armor = def.armor,
-            speed = tiles(def.speed),
+            speed = def.speed,
             sight = tiles(def.sight),
         );
     }
@@ -230,7 +230,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
         ("Attack", attack_line(def)),
         ("Strikes every", rate),
         ("Armour", def.armor.to_string()),
-        ("Speed", format!("{} tiles/s", tiles(def.speed))),
+        ("Speed", format!("{} tiles/s", def.speed)),
         ("Sight", format!("{} tiles", tiles(def.sight))),
         ("Population", def.population.to_string()),
         ("Moves on", moves),

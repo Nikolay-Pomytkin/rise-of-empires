@@ -143,7 +143,7 @@ fn soldiers_walk_in_until_the_castle_is_full_and_others_are_refused() {
     step(&mut runtime, 1);
     let population = snapshot(&runtime).players[0].population;
     garrison(&mut runtime, &army, castle, capacity);
-    step(&mut runtime, 40);
+    step(&mut runtime, 60);
     // Ten are inside, at its centre and out of sight; the rest gave up and
     // stand outside.
     let within = inside(&runtime, castle);
