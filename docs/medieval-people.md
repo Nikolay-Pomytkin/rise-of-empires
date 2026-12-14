@@ -1,0 +1,43 @@
+# Five medieval figures
+
+![Asian, European and Mediterranean citizens beside a scout and a merchant](medieval-people.webp)
+
+The turntable samples 16 headings with one pose per heading. Each frame holds for 145 ms for inspection. Use the interactive study below to judge timing at game speed. These rigs are isolated from the [playable street](miniatures.md) while the silhouettes and motion are under review.
+
+## Rebuild the interactive study
+
+Use Blender with Cycles and Python with Pillow and WebP support. From the repository root run
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/people_study.py -- target/people all check
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/people_study.py -- target/people all
+python3 tools/art/people_review.py target/people target/people.html docs/medieval-people.webp
+```
+
+Open `target/people.html` directly. The file embeds the images and needs no server. Omit the last argument to keep the checked-in animation unchanged. For a quick costume check replace `all` in the second command with `scout merchant proof`. The other subjects are `control`, `asian`, `european` and `mediterranean`. Rebuild all six subjects before packing a complete review.
+
+## What to inspect
+
+- **Compare runs** holds clothing, body, speed and stride constant. Switch between side, approach and rear. Try quarter speed or pause and scrub. Watch the left hand at its highest point, the upper body's rotation, and the heel recovering beneath the hip.
+- **Five figures** uses the base speeds in `assets/data/units.roe`. Watch the three citizens share a job silhouette across distinct clothing. Compare the scout's light load and trailing cape with the merchant's grounded staff, high frame and moving kettle. Check recognition from the rear in silhouette.
+- **Street** uses the existing grass, barracks and stable for scale. Arrival shows a plant, a two-second switch to work or rest, and a restart. The crowd tests overlap. The study approximates team colour, depth, shadow and dusk in a canvas. It does not exercise Bevy materials, collision, road speeds or network interpolation.
+- **Detail** shows the uncropped standing and travelling poses. Inspect the collar, layered shoulder wrap, hands, belt and pack straps.
+
+| Figure | Base tiles/s | Tiles per two steps | Intended motion |
+| --- | ---: | ---: | --- |
+| Citizens | 3.5 | 2.25 | Shared work jog |
+| Scout | 5.5 | 3.30 | Forward lean, quick contact, longer flight |
+| Merchant | 2.8 | 1.86 | Short flight, staff planted with the opposite foot |
+
+The merchant still has brief flight under the load. The long hems and the shoulder straps need inspection at extreme angles. Arrival switches clips on the plant without a bespoke braking animation. The turntable tests silhouettes and does not simulate steering.
+
+## Motion source and checks
+
+The control keeps the current authored curves. The new performance uses [CMU Motion Capture Database](https://mocap.cs.cmu.edu/) subject 09, run 09_01. The [database FAQ](https://mocap.cs.cmu.edu/faqs.php) permits copying, modification and redistribution. The joint angles and coordinate conversion are recorded in `tools/art/blender/stride_study.py`. The arms, torso and recovery use measured channels. The legs use inverse kinematics through ground contact, and the merchant has separate foot and hand paths. No capture download is needed to run the study.
+
+> The data used in this project was obtained from mocap.cs.cmu.edu.
+> The database was created with funding from NSF EIA-0196217.
+
+The Blender check evaluates 320 poses per performance, including between sampled frames. It rejects ground penetration, knee extension below the bend threshold and more than 0.001 tile of drift at a planted heel, ball or toe. It also checks citizen mesh repeatability after changing actions, plus the merchant's hand and stick tip over 64 samples. Those checks cannot judge how natural a performance looks.
+
+Before replacing match assets, review the turn, stops, clothing intersections and team colours. Production work still needs complete directional action sheets, portraits, training icon review, and native and WebGL2 checks. No game manifest or runtime asset changes are required for this study.

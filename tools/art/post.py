@@ -1676,7 +1676,7 @@ def update_manifest(sprites, units, portraits, citizens=None, default_citizen=No
         f.write("\n".join(lines))
     print(
         f"[post] updated {os.path.relpath(path, REPO)}: {len(sprites)} sprites, {len(units)} units, "
-        f"{len(portraits)} portraits, {len(citizens or {})} citizen looks"
+        f"{len(portraits)} portraits, {len(citizens or {}) + int(default_citizen is not None)} citizen looks"
     )
 
 

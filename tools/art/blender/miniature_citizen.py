@@ -82,9 +82,11 @@ class CitizenAsian(Citizen):
     SHOULDER_Y = 0.145
     NECK = 1.15
 
+    CULTURE = "asian"
+
     def __init__(self):
         self.bindings = []
-        super().__init__("asian")
+        super().__init__(self.CULTURE)
 
     _torso = sculpt.torso
     _head = sculpt.head
@@ -275,12 +277,16 @@ class CitizenAsian(Citizen):
         self.elbows[i].rotation_euler = (humerus.transposed() @ forearm).to_euler()
         self.wrists[i].rotation_euler = (0.14 * side, 0.09, -0.25 * side)
 
-    def _run(self, t):
-        t %= 1.0
-        hip = self._hip_height(t)
+    def _trunk(self, t):
         lean = _cycle(t * 2, (0.125, 0.150, 0.116, 0.093))
         yaw = -0.155 * math.cos(math.tau * (t + 0.055))
         roll = 0.034 * math.cos(math.tau * (t - 0.025))
+        return roll, lean, yaw
+
+    def _run(self, t):
+        t %= 1.0
+        hip = self._hip_height(t)
+        roll, lean, yaw = self._trunk(t)
         self.body.rotation_euler = (roll, lean, yaw)
         body = self.body.rotation_euler.to_matrix()
         lat = -self.LAT_AMP * math.cos(math.tau * (t - 0.11))

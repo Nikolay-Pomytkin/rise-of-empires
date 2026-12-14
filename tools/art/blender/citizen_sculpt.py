@@ -137,7 +137,7 @@ def _features(h, skin):
     mesh.finish(parent=h)
 
 
-def head(rig, m):
+def head(rig, m, dress=None):
     b, skin = rig.body, rig.skin
     rig.head = h = empty("head", (0.012, 0, rig.NECK), parent=b)
     rig.hat_pivot = empty("hat", parent=h)
@@ -179,6 +179,9 @@ def head(rig, m):
         _stroke(cap, hair, [(.024, side * .065, .133), (.018, side * .069, .108),
                             (.012, side * .070, .083)], .013, .004)
     cap.finish(parent=h)
+    if dress:
+        dress(h, hair)
+        return
     sphere(.047, (-.099, 0, .115), hair, scale=(1.0, 1.12, .87), parent=h)
     _loft("headcloth", h, rig.ink, ((.133, .095, .079, -.008), (.138, .099, .081, -.008),
                                     (.158, .097, .082, -.008), (.168, .093, .078, -.008)))
@@ -242,14 +245,18 @@ def _lapel(mesh, mat, start, end, width, height):
     mesh.loft(rows, mat, smooth=True)
 
 
-def torso(rig, m):
+def wardrobe(rig):
     rig.skin = _dye("skin", (.71, .353, .190), (.49, .186, .090), 5)
     rig.ink = _dye("ink", (.080, .088, .124), (.023, .029, .050))
-    b, trim = rig.body, rig.ink
     rig.linen = _dye("linen", (.83, .632, .39), (.52, .342, .195), 16)
     rig.trouser = _dye("twill", (.135, .171, .218), (.069, .076, .121), 14)
     rig.team = paint("street_coat", (1, 1, 1), scale=13, team=True)
     rig.team.node_tree.nodes["Bump"].inputs["Distance"].default_value = .002
+
+
+def torso(rig, m):
+    wardrobe(rig)
+    b, trim = rig.body, rig.ink
     coat = _loft("crossed jacket", b, rig.team, _JACKET, _pleats, 36)
     hem = _loft("bound hem", b, trim, ((.620, .147, .168, .000), (.627, .149, .169, .000),
                                       (.642, .146, .168, -.003)), _pleats, 36)
@@ -374,6 +381,12 @@ def _hand(rig, elbow, wrist, side):
         (-.241, .033, .023, .002, .91), (-.256, .035, .022, .002, 1),
         (-.267, .033, .019, .003, 1), (-.277, .028, .012, .003, 1)))
 
+    grip = _fingers(wrist, side, skin)
+    if hasattr(rig, "hands"):
+        rig.hands.append((grip, _fingers(wrist, side, skin, relaxed=True)))
+
+
+def _fingers(wrist, side, skin, relaxed=False):
     fingers = MeshBuilder("fingers")
     for j, x in enumerate((.025, .010, -.005, -.019)):
         tip = (-.039, -.044, -.042, -.035)[j]
@@ -384,6 +397,11 @@ def _hand(rig, elbow, wrist, side):
                 (-.004, tip, .0084), (-.016, tip + .001, .0081),
                 (-.023, tip + .006, .0077), (-.026, tip + .014, .0073),
                 (-.025, tip + .020, .006), (-.024, tip + .023, .003)]
+        if relaxed:
+            path = [(.007, -.007, .010), (.010, -.019, .010),
+                    (.006, tip + .003, .009), (.002, tip - .006, .008),
+                    (-.006, tip - .018, .0075), (-.016, tip - .027, .007),
+                    (-.024, tip - .031, .006), (-.028, tip - .032, .003)]
         loops = []
         for k, (y, z, radius) in enumerate(path):
             prev = path[max(0, k - 1)]
@@ -397,7 +415,7 @@ def _hand(rig, elbow, wrist, side):
     _stroke(fingers, skin, [(.018, -side * .008, .023), (.028, -side * .016, .014),
                            (.032, -side * .022, .005), (.028, -side * .029, -.005),
                            (.021, -side * .033, -.010), (.012, -side * .031, -.013)], .014, .009)
-    fingers.finish(parent=wrist)
+    return fingers.finish(parent=wrist)
 
 
 def arms(rig, m):

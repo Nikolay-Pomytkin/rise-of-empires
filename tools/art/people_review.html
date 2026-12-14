@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rise of Empires · Medieval unit study</title>
+<style>
+:root {color-scheme:light dark; font:14px/1.4 var(--font-sans,system-ui)}
+body {margin:0 auto; max-width:1080px; color:var(--foreground,CanvasText)}
+nav,footer {display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
+button,select {background:var(--secondary,ButtonFace);color:inherit;border:1px solid var(--border,#8886);
+border-radius:var(--radius,6px);font:inherit;padding:6px 10px;cursor:pointer}
+button[aria-pressed=true]{background:#274f73;color:#fff;border-color:#274f73}
+canvas {display:block;width:100%;border-radius:var(--radius,8px)}
+#legend {display:flex;text-align:center;margin-top:8px;font-size:clamp(10px,1.85vw,15px)}
+#legend span {flex:1}
+small {display:block;font-variant-numeric:tabular-nums;opacity:.76;font-size:.9em}
+input {min-width:80px;flex:1;accent-color:#467fab}
+p {font-size:13px;opacity:.8;margin:4px 0}
+@media(max-width:520px){button,select{padding:5px;font-size:12px} #legend{font-size:9px}}
+</style>
+<nav aria-label="Study" id="modes">
+<button value="cast" aria-pressed="true">Five figures</button>
+<button value="compare" aria-pressed="false">Compare runs</button>
+<button value="street" aria-pressed="false">Street</button>
+<button value="close" aria-pressed="false">Detail</button>
+</nav>
+<canvas id="stage" width="1440" height="520" aria-label="Character animation preview"></canvas>
+<div id="legend"></div>
+<footer>
+<button id="play">Pause</button>
+<select id="rate" aria-label="Speed"><option value="1">1×</option><option value=".25">¼×</option></select>
+<select id="view" aria-label="View"></select>
+<select id="tone" aria-label="Colour"></select>
+<input id="seek" aria-label="Time" type="range" min="0" max="12" step=".005" value="0">
+</footer>
+<p id="note">Loading Blender frames…</p>
+<script>
+const embedded = __ART__;
+const get = id => document.getElementById(id);
+const ctx = get("stage").getContext("2d");
+const names = ["asian","european","mediterranean","scout","merchant"];
+const roles = ["Asian","European","Mediterranean","Scout","Merchant"];
+const speed = [3.5,3.5,3.5,5.5,2.8], stride = [2.25,2.25,2.25,3.30,1.86];
+const views = ["Side","Approach","Rear","Map","Turn","Idle","Work"];
+const art = {};
+for (const [key,urls] of Object.entries(embedded)) {
+  art[key] = urls.map(url => {
+    const i = new Image();
+    i.decoding = "sync";
+    i.onerror = () => {get("note").textContent="Cannot load " + key};
+    i.src = url;
+    return i;
+  });
+}
+let mode="cast", time=0, last=0, paused=matchMedia("(prefers-reduced-motion:reduce)").matches;
+const view=get("view"), tone=get("tone"), seek=get("seek");
+function options(el,items,choice) {
+  el.replaceChildren(...items.map(s=>new Option(s,s)));
+  el.value=choice;
+}
+function setMode(next) {
+  mode=next;
+  for(const b of get("modes").children) b.setAttribute("aria-pressed",b.value===mode);
+  const street=mode==="street", close=mode==="close", pair=mode==="compare";
+  options(view,street?["Crowd","Arrival","Work site"]:close?["Standing","Mid-stride"]:views,
+          street?"Crowd":close?"Standing":pair?"Side":"Approach");
+  options(tone,street?["Day","Dusk"]:["Colour","Monochrome","Silhouette"],street?"Day":"Colour");
+  tone.hidden=close;
+  const labels=pair?["Authored run","Retargeted run"]:roles;
+  get("legend").innerHTML=street?"":labels.map((a,i)=>
+    "<span>"+a+"<small>"+speed[i]+" tiles/s</small></span>").join("");
+  get("note").textContent=street?"Sprite mock-up at map elevation. Team tints, shadows and dusk are approximations. The game client is unchanged.":
+    pair?"Same citizen, camera, distance and speed. Pause and drag to inspect contact and recovery.":
+    close?"Still renders from the same Blender rigs. The berry-coloured hat and high frame mark the merchant.":
+    "Three citizens, a scout and a merchant. Turn shows one heading per pose. Work shows the citizens building.";
+  for(const id of ["play","seek","rate"])get(id).disabled=close;
+}
+for (const button of get("modes").children)button.onclick=()=>setMode(button.value);
+view.onchange=()=>{if(view.value==="Arrival")time=4.5};
+function pause(value) {
+  paused=value;
+  get("play").textContent=paused?"Play":"Pause";
+}
+get("play").onclick=()=>pause(!paused);
+seek.oninput=()=>{pause(true);time=+seek.value};
+const modulo=(x,n)=>((x%n)+n)%n;
+function shadow(x,y,width){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(1,.18);
+  const g=ctx.createRadialGradient(0,0,0,0,0,width);
+  g.addColorStop(0,"#25170455");g.addColorStop(1,"#25170400");
+  ctx.fillStyle=g;
+  ctx.fillRect(-width,-width,width*2,width*2);
+  ctx.restore();
+}
+// The colour render has a blue costume layer. Recolour just the blue
+// fabric in the map rows, leaving skin, wood and red cloth intact.
+const alternate = {};
+function secondTeam(name,image){
+  if(alternate[name])return alternate[name];
+  const atlas=document.createElement("canvas");
+  atlas.width=image.width;
+  atlas.height=image.height;
+  const c=atlas.getContext("2d");
+  c.drawImage(image,0,0);
+  const pixels=c.getImageData(0,0,atlas.width,atlas.height);
+  const p=pixels.data;
+  for(let k=0;k<p.length;k+=4){
+    const blue=p[k+2]-p[k], weight=Math.min(1,Math.max(0,(blue-12)/40));
+    if(weight===0)continue;
+    p[k]+=blue*weight;
+    p[k+1]-=blue*.48*weight;
+    p[k+2]-=blue*weight;
+  }
+  c.putImageData(pixels,0,0);
+  alternate[name]=atlas;
+  return atlas;
+}
+function person(name,index,clip,t,x,y,h,red=false){
+  if(clip===6 && index>2)clip=5;
+  const count=clip>4?8:16;
+  const phase=clip===5?t/2:clip===6?t:clip===4?t/2.4:t*speed[index]/stride[index];
+  const frame=Math.floor(modulo(phase,1)*count);
+  const row=clip===6?11:clip*2+Math.floor(frame/8);
+  const tilt=[5,9,13,30,30,30,30][clip]*Math.PI/180;
+  const ground=h*(.5+.79/1.90*Math.cos(tilt));
+  shadow(x,y,h*.24);
+  ctx.save();
+  if(tone.value==="Silhouette")ctx.filter="brightness(0.13)";
+  else if(tone.value==="Monochrome")ctx.filter="grayscale(1) sepia(.25)";
+  const atlas=art[name][Math.floor(row/6)];
+  if (!atlas.complete || !atlas.naturalWidth) {ctx.restore();return}
+  ctx.drawImage(red?secondTeam(name,atlas):atlas,frame%8*240,row%6*320,240,320,
+                x-h*.375,y-ground,h*.75,h);
+  ctx.restore();
+}
+function studio(){
+  const bg=ctx.createLinearGradient(0,0,0,520);
+  bg.addColorStop(0,"#c7baa5"); bg.addColorStop(.69,"#efe7d8");bg.addColorStop(1,"#dfd3bc");
+  ctx.fillStyle=bg;ctx.fillRect(0,0,1440,520);
+  const pair=mode==="compare";
+  const group=pair?["control","asian"]:names;
+  group.forEach((name,i)=>{
+    const x=(i+.5)*1440/group.length;
+    if(mode==="close"){
+      shadow(x,464,110);
+      ctx.drawImage(art[name][2+view.selectedIndex],x-195,-6,390,520);
+    }else{
+      const h=pair?510:408;
+      if(pair && view.value==="Side"){
+        const grid=h/1.9/.85;
+        ctx.fillStyle="#82624380";
+        for(let j=0;j<5;j++){
+          const tick=modulo(j*grid/2+time*3.5*grid,grid*2.5);
+          if(tick<636)ctx.fillRect(x-318+tick,466,3,12);
+        }
+      }
+      person(name,i,views.indexOf(view.value),time,x,pair?466:439,h);
+    }
+  });
+}
+function street(){
+  const grass=art.grass[0];
+  if(!grass.complete || !grass.naturalWidth)return;
+  ctx.fillStyle=ctx.createPattern(grass,"repeat");ctx.fillRect(0,0,1440,520);
+  ctx.fillStyle="#24311355";ctx.fillRect(0,0,1440,520);
+  const items=[];
+  for(const [name,x] of [["barracks_asian",345],["stable_asian",1095]]){
+    const [base,team]=art[name];
+    items.push([262,()=>{
+      const w=398,h=w*base.height/base.width;
+      const dx=x-w/2,dy=262-h*.65;
+      ctx.drawImage(base,dx,dy,w,h);
+      ctx.drawImage(team,dx,dy,w,h);
+    }]);
+  }
+  const work=view.value==="Work site";
+  if(view.value==="Arrival"){
+    // Reach the site on plant frame zero. Pause travel distance while
+    // the workers build and the travellers rest, then resume from zero.
+    for(let i=0;i<5;i++){
+      const s=modulo(time,12)-5.5;
+      const walking=s<0 || s>=2;
+      const elapsed=s<0?s:Math.max(0,s-2);
+      const distance=elapsed*speed[i]*90.51;
+      const x=182+i*267-distance;
+      const y=386+distance*.2071;
+      items.push([y,()=>person(names[i],i,walking?3:6,walking?elapsed:s,x,y,146,i%2===1)]);
+    }
+  }
+  for(let j=0;j<(view.value==="Arrival"?0:work?10:32);j++){
+    const i=j%5, t=time+j*.379;
+    const worker=work&&j<5;
+    const distance=modulo(t*speed[i]*90.51,1680);
+    const x=worker?184+j*268:1560-distance;
+    const y=worker?433:10+modulo(j*97,262)+distance*.2071;
+    items.push([y,()=>person(names[i],i,worker?6:3,t,x,y,146,j%2===1)]);
+  }
+  items.sort((a,b)=>a[0]-b[0]).forEach(item=>item[1]());
+  if(tone.value==="Dusk"){
+    ctx.fillStyle="#15173e88";ctx.fillRect(0,0,1440,520);
+    for(const x of [347,1021,1101,1181]){
+      const g=ctx.createRadialGradient(x,268,0,x,268,84);
+      g.addColorStop(0,"#ffc465bb");g.addColorStop(1,"#ffa14200");
+      ctx.fillStyle=g;ctx.fillRect(x-84,184,168,168);
+    }
+  }
+}
+function paint(now){
+  if(last&&!paused)time+=Math.min(.1,(now-last)/1000)*Number(get("rate").value);
+  last=now;seek.value=modulo(time,12);
+  if(mode==="street")street();else studio();
+  requestAnimationFrame(paint);
+}
+setMode("cast");
+pause(paused);
+requestAnimationFrame(paint);
+</script>
+</html>
