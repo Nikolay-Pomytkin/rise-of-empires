@@ -108,7 +108,7 @@ export function formatReport(site, { wasm, size, count }) {
     `Play assets on disk: ${assets.bytes} bytes (${mebibytes(assets.bytes)} MiB) across ${assets.files} files. A match fetches the files it needs.`,
     `Whole site on disk: ${whole.bytes} bytes (${mebibytes(whole.bytes)} MiB) across ${whole.files} files, including the landing page and wiki.`,
     `Largest file: ${whole.largest} bytes (${mebibytes(whole.largest)} MiB) ${whole.largestPath}. Each file must stay within 25 MiB.`,
-    "Compare the 200 MB guideline with a cold browser download including match assets. See docs/packaging.md.",
+    "Web budget: 400 MB for the compressed bundle and all assets downloaded from a cold start through a full match. See docs/packaging.md.",
   ].join("\n");
 }
 

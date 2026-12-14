@@ -4,6 +4,8 @@ The shippable client is the Bevy app in `client/`. Native binaries come from Car
 
 ## Native
 
+Budget up to **10 GB** (10,000,000,000 bytes) per installed application. Measure the unpacked app for each platform, including its executable, bundled libraries and assets. Exclude the download archive, build cache and player saves.
+
 ```bash
 cargo build -p client --release
 ```
@@ -56,7 +58,9 @@ The site is the Cloudflare Pages project `rise-of-empires`. Production and previ
 - Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
 - The browser preloads the parts in parallel. The loader verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game. If any part fails, the loading screen names it and offers a reload.
 
-**Player download size.** Use 200 MB as a guideline for the total transferred to a player. To measure a cold start, open the browser's Network panel in a fresh profile, load `/play/`, start Quick Battle, and record the transferred bytes once the match clock advances. Include the page, code, fonts, and game assets. Repeat with different empires. Longer matches can fetch more assets as players advance through the ages.
+**Player download size.** Budget up to **400 MB** (400,000,000 bytes) for the compressed web bundle and all game assets a player downloads over a match. Include the page, JavaScript, every Wasm part, fonts, shaders and art. Count actual transfers with the browser cache enabled.
+
+Start with a fresh browser profile and open the Network panel before loading `/play/`. Record transferred bytes when the Quick Battle clock starts, then keep recording through later ages and encounters with other cultures. The first number measures startup only. Compare the cumulative transfer at the end of the match with the budget. Repeat with different empires.
 
 Four local Chromium runs of the Bevy 0.20.1 release with gzip transferred 69.5–77.7 MB through the start of play, including 12.5 MB for all five wasm parts. The packaging log reports uncompressed disk sizes for the module, the asset catalog, and the whole site. Only the per-file limit is enforced at build time.
 

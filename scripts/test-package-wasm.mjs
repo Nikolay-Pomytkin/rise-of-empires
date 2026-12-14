@@ -112,7 +112,7 @@ test("report separates disk usage from the player's download", t => {
   assert.match(text, /Bevy wasm artifact:/);
   assert.match(text, /A match fetches the files it needs/);
   assert.match(text, /including the landing page and wiki/);
-  assert.match(text, /200 MB guideline.*cold browser download/);
+  assert.match(text, /400 MB.*compressed bundle.*all assets.*cold start.*full match/);
   assert.match(text, /25 MiB/);
   assert.match(text, /Play assets on disk: 1024 bytes/);
   assert.match(text, /Largest file: 1024 bytes/);
