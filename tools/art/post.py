@@ -257,6 +257,11 @@ for _culture in ("", *(f"_{c}" for c in CULTURES)):
 ERAS = ("ancient", "industrial", "modern")
 
 
+# Cropped classroom overlays, one per occupied university count.
+for _count in range(1, 7):
+    ASSETS_CFG[f"university_class_{_count}_asian"] = ("buildings", 2, 0.0, 1.5)
+
+
 def strip_era(name):
     """`name` without its era key, and the key (None for the plain look)."""
     for era in ERAS:

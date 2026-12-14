@@ -39,6 +39,25 @@ fn street_at(distance: f32) -> Vec2 {
     }
 }
 
+pub(super) const SEATS: u32 = render::CLASSROOMS.len() as u32;
+
+pub(super) fn set_class(world: &mut WorldSnapshot, count: u32) {
+    let university = world.entities[..LOTS.len()]
+        .iter_mut()
+        .find(|entity| entity.entity_type == EntityType::Building(University))
+        .expect("the district contains a university");
+    let work = university
+        .workplace
+        .get_or_insert_with(|| shared::WorkplaceState {
+            resource: shared::ResourceType::Knowledge,
+            workers: 0,
+            slots: SEATS,
+            city_boost: 0,
+            nodes: Vec::new(),
+        });
+    work.workers = count;
+}
+
 pub(super) fn scene() -> WorldSnapshot {
     let mut world = WorldSnapshot::new(100);
     let owner = PlayerId::PLAYER_1;
@@ -124,6 +143,7 @@ pub(super) fn scene() -> WorldSnapshot {
         tree.health = None;
         world.entities.push(tree);
     }
+    set_class(&mut world, SEATS);
     world
 }
 
@@ -238,6 +258,23 @@ fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_starts_full_and_cycles_through_each_class_size() {
+        let mut street = Street::parse("miniatures=district").unwrap();
+        let mut world = scene();
+        assert_eq!(street.scholars, SEATS);
+        for count in 0..=SEATS {
+            street.advance_class();
+            set_class(&mut world, street.scholars);
+            let university = world
+                .entities
+                .iter()
+                .find(|e| e.entity_type == EntityType::Building(University))
+                .unwrap();
+            assert_eq!(university.workplace.as_ref().unwrap().workers, count);
+        }
+    }
 
     #[test]
     fn six_buildings_and_a_clear_lane() {

@@ -39,6 +39,7 @@ import medieval_people as people  # noqa: E402
 import people_finish  # noqa: E402
 import heading_grid  # noqa: E402
 import models  # noqa: E402
+import medieval_asian  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
 import walls  # noqa: E402
@@ -724,6 +725,15 @@ for _name, (_top, _aim, _width) in {
     _radius = 2.12 if _name == "town_center_asian" else 1.63
     STATIC[_name] = (_builder, (-_radius, -_radius, 0), (_radius, _radius, _top), True)
     PORTRAITS[_name] = (_builder, (0, 0, _aim), _width, 21, True)
+
+# Small transparent seated groups share the university's world origin.
+for _count in range(1, len(medieval_asian.SEATS) + 1):
+    _name = f"university_class_{_count}_asian"
+    STATIC[_name] = (
+        lambda n=_count: medieval_asian.classroom(n),
+        (-1.63, -1.63, 0), (1.63, 1.63, 1.1), False,
+    )
+
 
 # Fit the same actor for the map and the HUD, after era-specific choices
 # of clothes, props and camera framing have been resolved.

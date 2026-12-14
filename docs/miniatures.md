@@ -59,6 +59,8 @@ Run `cargo run -p client --locked -- --miniatures=district` from the repository 
 
 Press **Space** to pause, then **B** to switch between the new buildings and the originals without moving the camera. **V** isolates the silhouettes on a light background. It hides units and trees and cuts out soft cast shadows. **B** also works in that view. Pan with **WASD**, zoom with the wheel, reset with **F** and hide the controls with **H**.
 
+The university starts full. Press **K** or click **Scholars** in the new colour view to empty the benches and then add one reader at a time, even when paused. This only sets the count in the review scene. In a match the medieval Asian university shows one seated reader per scholar inside, up to six. Scholars in training or still on the way back have no seat yet.
+
 From left to right, the back row holds the temple, town center and library. The front row holds the barracks, stable and university. Try identifying the buildings at normal zoom with **V** before studying the details up close.
 
 The six new looks and portraits also appear in regular matches. Only this comparison loads the original sprite pairs under `client/assets/review/river/`. They and their original anchors come from `86b2de5`. Keep them fixed when rebuilding the new looks.

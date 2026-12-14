@@ -32,6 +32,7 @@ pub(super) struct Street {
     resting: bool,
     original: bool,
     outlines: bool,
+    scholars: u32,
     reset_view: bool,
     elapsed: f64,
 }
@@ -53,6 +54,10 @@ pub(super) fn requested() -> Option<Street> {
 }
 
 impl Street {
+    fn advance_class(&mut self) {
+        self.scholars = (self.scholars + 1) % (district::SEATS + 1);
+    }
+
     fn parse(arg: &str) -> Option<Self> {
         let view = match arg {
             "miniatures" => View::Street,
@@ -67,6 +72,7 @@ impl Street {
             resting: false,
             original: false,
             outlines: false,
+            scholars: district::SEATS,
             reset_view: true,
             elapsed: 0.0,
         })
@@ -318,6 +324,11 @@ fn animate(
     if let Some(mut fog) = fog.filter(|fog| !fog.reveal_all) {
         fog.reveal_all = true;
     }
+    if street.view == View::District && street.is_changed() {
+        if let Some(world) = session.current.as_mut() {
+            district::set_class(world, street.scholars);
+        }
+    }
     if loading.0 || time.delta_secs() == 0.0 {
         return;
     }
@@ -407,6 +418,11 @@ fn keys(
             KeyCode::KeyH => street.hidden = !street.hidden,
             KeyCode::KeyB if street.view == View::District => street.original = !street.original,
             KeyCode::KeyV if street.view == View::District => street.outlines = !street.outlines,
+            KeyCode::KeyK
+                if street.view == View::District && !street.original && !street.outlines =>
+            {
+                street.advance_class()
+            }
             KeyCode::KeyF => street.reset_view = true,
             _ => {}
         }
@@ -431,7 +447,13 @@ fn controls(
             theme::plaque_frame()
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
-                    ui.set_max_width(if narrow { 300. } else { 468. });
+                    ui.set_max_width(if narrow {
+                        300.
+                    } else if street.view == View::District {
+                        600.
+                    } else {
+                        468.
+                    });
                     ui.horizontal_wrapped(|ui| {
                         let pause = if time.is_paused() { "Resume" } else { "Pause" };
                         if theme::atlas_button(ui, pause, egui::vec2(86., 32.), true).clicked() {
@@ -454,6 +476,15 @@ fn controls(
                             if theme::atlas_button(ui, view, egui::vec2(120., 32.), true).clicked()
                             {
                                 street.outlines = !street.outlines;
+                            }
+                            if !street.original && !street.outlines {
+                                let seats =
+                                    format!("K  Scholars {}/{}", street.scholars, district::SEATS);
+                                if theme::atlas_button(ui, &seats, egui::vec2(130., 32.), true)
+                                    .clicked()
+                                {
+                                    street.advance_class();
+                                }
                             }
                         } else {
                             let rest = if street.resting { "R  Run" } else { "R  Rest" };

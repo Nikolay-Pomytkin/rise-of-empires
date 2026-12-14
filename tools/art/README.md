@@ -20,7 +20,7 @@ See [Unit review](../../docs/miniatures.md) for the full roster, in-game control
 Use the [district comparison](../../docs/miniatures.md#compare-the-medieval-asian-district) to compare the six models in `blender/medieval_asian.py` with the previous art. Rebuild their map sprites and portraits together from the repository root.
 
 ```bash
-names=()
+names=(university_class_{1..6}_asian)
 for building in town_center temple library barracks stable university; do
   names+=("${building}_asian" "portrait:${building}_asian")
 done
@@ -28,6 +28,8 @@ done
   -P tools/art/blender/render_all.py -- target/district/raw "${names[@]}"
 python3 tools/art/post.py target/district/raw --only "${names[@]}"
 ```
+
+Each university class is a transparent group of seated readers rendered at the same ground origin as the building. Rebuild all six groups when moving the benches. The empty benches belong to the main sprite. The university workplace supplies the count during a match.
 
 ## Run it
 

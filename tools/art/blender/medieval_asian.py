@@ -62,9 +62,10 @@ class Lot:
             bsdf = self.mat[key].node_tree.nodes["Principled BSDF"]
             bsdf.inputs["Emission Color"].default_value = (1, 0.31, 0.039, 1)
             bsdf.inputs["Emission Strength"].default_value = strength
-        kit.fading_pad(half, half, self.mat["earth"], fade=0.48, opacity=0.90)
+        if half is not None:
+            kit.fading_pad(half, half, self.mat["earth"], fade=0.48, opacity=0.90)
 
-    def finish(self):
+    def verge(self):
         # Broken patches of weeds and gravel soften the transition into the road.
         rng = self.rng
         verge = self.half - 0.08
@@ -79,6 +80,10 @@ class Lot:
                     tip = (a + rng.uniform(-0.036, 0.036), b + rng.uniform(-0.036, 0.036), rng.uniform(0.042, 0.106))
                     self.rod((a, b, 0.011), tip, 0.009, "grass", 0.001)
                 self.block(x, y, 0.007, 0.054, 0.048, rng.uniform(0.021, 0.044), "cobble", rng.random() * pi)
+
+    def finish(self):
+        if self.half is not None:
+            self.verge()
         obj = self.mesh.finish()
         kit.bevel_edges(obj, 0.004)
         scene = bpy.context.scene
@@ -334,43 +339,77 @@ def town_center():
 
 
 def library():
-    """Two-storey book repository. Dark shutters, open scriptorium, drying paper."""
+    """Twin book towers flanking a covered walk, with an open reading terrace."""
     p = Lot(27)
-    p.terrace(0.18, 0.5, 0.018, 2.3, 1.54, 0.174)
-    p.steps(0.18, -0.29, 0.192, 0.61, 3)
-    for i in range(2):
-        z = 0.19 + i * 0.87
-        p.hall(0.18, 0.53, z, 1.85, 1.04, 0.8, 3, 2, "pine", "wood", "paper", door=i == 0)
-        if not i:
-            p.block(0.18, 0.51, 0.975, 2.28, 1.49, 0.088, "beam")
-            p.block(0.18, 0.51, 1.025, 2.32, 1.52, 0.029, "wood")
-    p.rail(-0.952, -0.218, 1.055, 2.26, 0, 9, 0.19, "pine")
-    p.rail(-0.952, -0.218, 1.055, 0, 1.41, 6, 0.19, "pine")
-    p.roof(0.18, 0.53, 1.9, 2.53, 1.78, 0.61, "roof", trim="team")
-    # Sliding stacks of scrolls under a short tiled awning facing the west lane.
-    p.block(-1.056, 0.50, 0.055, 0.255, 1.88, 1.03, "beam")
-    for shelf in range(4):
-        p.block(-1.17, 0.49, 0.19 + shelf * 0.203, 0.24, 1.82, 0.03, "wood")
-        for j in range(17):
-            y = -0.32 + j * 0.101
-            m = p.rng.choice(("chalk", "canvas", "canvas", "straw", "red"))
-            p.rod((-1.1, y, 0.27 + shelf * 0.203), (-1.30 + p.rng.random() * 0.055, y, 0.27 + shelf * 0.203), 0.047, m)
-    p.roof(-1.083, 0.5, 1.12, 1.98, 0.60, 0.225, turn=True, trim="team")
-    p.path(0.06, -0.98, 1.32, 0.79, 5, 3)
-    for x in (-0.54, 0.44):
-        for y in (-1.19, -0.89):
-            p.block(x, y, 0.026, 0.053, 0.052, 0.25, "pine")
-    p.block(-0.05, -1.04, 0.267, 1.20, 0.418, 0.057, "wood")
-    p.block(-0.16, -1.04, 0.33, 0.49, 0.25, 0.013, "chalk", 0.09)
-    for x in (-0.39, 0.08):
-        p.rod((x, -1.196, 0.36), (x, -0.883, 0.36), 0.026, "canvas")
-    for i, m in enumerate(("ink", "team", "red")):
-        p.block(0.35, -1.045, 0.33 + i * 0.04, 0.221, 0.166, 0.039, m, 0.16 * i)
-    p.tree(-1.037, -0.916, 1.18, True)
-    p.tree(1.10, -0.96, 0.69)
-    p.flag(0.962, -0.418, 0, 1.44, 0.34)
-    p.lantern(-0.72, -0.18, 1.85)
-    p.lantern(1.08, -0.18, 1.85)
+    # A high, pale floor projects out of the black timber galleries. Cut
+    # back the near corner in tiers so the entry reads from either street.
+    for i in range(3):
+        r = 1.402 - i * 0.133
+        p.terrace((1.364 - r) / 2, (1.364 - r) / 2, 0.013 + i * 0.096, 1.364 + r, 1.364 + r, 0.096)
+    p.path(-0.311, -0.324, 1.53, 1.52, 6, 6, 0.298)
+    for t in (-1.07, 0.38):
+        p.block(t, -0.34, 0.318, 0.038, 1.48, 0.014, "chalk")
+        p.block(-0.34, t, 0.318, 1.48, 0.038, 0.014, "chalk")
+
+    # The taller rear archive and its smaller west gatehouse have open
+    # lower storeys. Leave a deep slit of sky above the connecting corridor.
+    for x, height in ((-0.878, 0.615), (0.851, 0.873)):
+        for dx in (-0.35, 0.35):
+            for dy in (-0.35, 0.35):
+                a, b = x + dx, 0.862 + dy
+                p.post(a, b, 0.296, 0.85, 0.049, "pine")
+                p.post(a, b, 0.30, 0.117, 0.075, "stone")
+                p.block(a, b, 0.99, 0.145, 0.145, 0.1, "team")
+        p.block(x, 0.862, 1.084, 0.963, 0.961, 0.098, "beam")
+        p.block(x, 0.862, 1.146, 1.012, 1.011, 0.043, "team")
+        p.hall(x, 0.862, 1.19, 0.84, 0.827, height, 2, 2, "pine", "chalk", "paper", False)
+        p.roof(x, 0.862, 1.208 + height, 1.286, 1.234, 0.469, trim="team")
+        p.post(x, 0.862, 1.652 + height, 0.149, 0.031, "gilt")
+        sphere(0.048, (x, 0.862, 1.817 + height), p.mat["gilt"])
+        p.lantern(x - 0.339, 0.51, 1.075)
+    p.block(0, 0.877, 0.994, 1.058, 0.67, 0.078, "beam")
+    p.rail(-0.446, 0.544, 1.057, 0.892, 0, 4, 0.156, "pine")
+    p.roof(0, 0.88, 1.246, 1.162, 0.892, 0.254, trim="team")
+
+    # One low wing returns towards the viewer. Scroll ends face into
+    # the courtyard and onto the open west elevation of the gatehouse.
+    p.roof(0.886, -0.402, 1.112, 1.995, 1.005, 0.378, turn=True, trim="team")
+    for y in (-1.18, -0.67, -0.15, 0.381):
+        for x in (0.492, 1.216):
+            p.post(x, y, 0.285, 0.815, 0.045, "pine")
+            p.post(x, y, 0.301, 0.109, 0.067, "stone")
+            p.block(x, y, 0.97, 0.154, 0.154, 0.102, "jade")
+    p.block(0.875, -0.4, 1.074, 0.824, 1.788, 0.059, "beam")
+    p.block(0.465, -0.42, 1.001, 0.036, 1.725, 0.062, "team")
+    p.lantern(0.514, -1.175, 1.058)
+    for x0, y0, count, turn in ((-1.09, 0.867, 7, False), (0.975, -0.376, 16, False), (-0.047, 0.99, 13, True)):
+
+        def stack(u, v, z):
+            return (x0 + u, y0 - v, z) if turn else (x0 - v, y0 + u, z)
+
+        for i in range(4):
+            z = 0.365 + i * 0.203
+            p.block(*stack(0, 0, z), 0.285, count * 0.098, 0.034, "wood", turn * pi / 2)
+            for j in range(count):
+                u = (j + 0.5 - count / 2) * 0.098
+                m = p.rng.choice(("chalk", "canvas", "canvas", "straw", "red"))
+                p.rod(stack(u, -0.106, z + 0.082), stack(u, 0.154 + p.rng.random() * 0.04, z + 0.082), 0.043, m)
+        for sign in (-1, 1):
+            p.block(*stack(sign * count * 0.049, 0, 0.328), 0.308, 0.038, 0.71, "beam", turn * pi / 2)
+    # A long open manuscript on a low red-lacquered table.
+    for x in (-0.671, 0.064):
+        for y in (-0.386, -0.101):
+            p.block(x, y, 0.322, 0.064, 0.059, 0.215, "beam")
+    p.block(-0.302, -0.239, 0.524, 0.983, 0.412, 0.058, "red")
+    p.block(-0.295, -0.239, 0.583, 0.676, 0.313, 0.012, "chalk")
+    for x in (-0.626, 0.032):
+        p.rod((x, -0.423, 0.613), (x, -0.055, 0.613), 0.037, "canvas")
+    for i in range(12):
+        p.block(-0.551 + i * 0.046, -0.224, 0.596, 0.013, 0.133 + (i % 3) * 0.023, 0.004, "ink")
+    p.tree(-1.055, 0.088, 1.042, True, base=0.31)
+    p.rail(-1.099, -0.975, 0.304, 0, 0.808, 4, 0.193, "pine")
+    p.rail(-0.118, -1.097, 0.304, 0.516, 0, 3, 0.193, "pine")
+    p.flag(1.182, -1.184, 0.29, 1.219, 0.331)
     p.finish()
 
 
@@ -576,6 +615,9 @@ def university():
     """Two lecture galleries with a shared round observatory at the elbow."""
     p = Lot(87)
     p.path(-0.46, -0.466, 1.825, 1.82, 8, 8)
+    for u in (-1.364, 0.364):
+        p.block(u, -0.5, 0.029, 0.042, 1.756, 0.012, "chalk")
+        p.block(-0.5, u, 0.029, 1.756, 0.042, 0.012, "chalk")
     for turn in (False, True):
         x, y = (0.866, -0.423) if turn else (-0.423, 0.866)
         w, d = (0.896, 1.868) if turn else (1.868, 0.896)
@@ -591,15 +633,24 @@ def university():
         p.block(
             x - 0.43 * turn, y - 0.43 * (not turn), 0.875, w if not turn else 0.036, d if turn else 0.036, 0.063, "team"
         )
-        p.block(
-            x + 0.30 * turn, y + 0.30 * (not turn), 0.169, w if not turn else 0.12, d if turn else 0.12, 0.76, "chalk"
+        # Open colonnades framed by a low stone balustrade. Trees and
+        # terrain beyond the lot are visible between the pillars.
+        for j in range(5):
+            u = -1.212 + j * 0.414
+            a, b = (1.231, u) if turn else (u, 1.231)
+            p.post(a, b, 0.168, 0.822, 0.048, "pine")
+            p.post(a, b, 0.167, 0.095, 0.074, "stone")
+        p.rail(
+            1.225 if turn else -1.212,
+            -1.212 if turn else 1.225,
+            0.182,
+            0 if turn else 1.656,
+            1.656 if turn else 0,
+            8,
+            0.275,
+            "chalk",
         )
-        for j in range(4):
-            u = -1.005 + 0.414 * j
-            a, b = (1.087, u) if turn else (u, 1.087)
-            p.block(a, b, 0.345, 0.26, 0.042, 0.454, "jade" if j % 2 else "pine", pi / 2 * turn)
-            p.block(a - 0.021 * turn, b - 0.021 * (not turn), 0.42, 0.153, 0.03, 0.297, "paper", pi / 2 * turn)
-        p.roof(x, y, 1.024, 2.031, 1.134, 0.428, "jade", turn=turn, trim="team")
+        p.roof(x, y, 1.024, 2.031, 0.977, 0.41, "jade", turn=turn, trim="team")
     x, y = 0.812, 0.812
     for r, z, h, m in (
         (0.586, 0.02, 1.518, "chalk"),
@@ -624,22 +675,109 @@ def university():
         ring(radius, 0.032, (x, y, 2.126), p.mat[m], rot=rot, segments=44)
     sphere(0.139, (x, y, 2.126), p.mat["gilt"], subdiv=3)
     p.rod((x - 0.228, y, 1.673), (x + 0.264, y, 2.639), 0.023, "gilt")
-    # A pair of benches along the galleries, with silk seat covers.
-    for sign in (False, True):
-        x, y = (0.27, -0.58) if sign else (-0.58, 0.27)
-        for t in (-0.26, 0.26):
-            p.block(x + t * (not sign), y + t * sign, 0.027, 0.06, 0.06, 0.128, "beam")
-        p.block(x, y, 0.149, 0.678, 0.178, 0.045, "wood", pi / 2 * sign)
-        p.block(x, y, 0.194, 0.56, 0.144, 0.024, "team", pi / 2 * sign)
-    p.tree(-1.133, -0.102, 1.032)
-    p.tree(-0.11, -1.072, 0.702, True)
-    p.rail(-1.352, -1.341, 0.019, 0.63, 0, 2, mat="chalk")
-    p.rail(-1.352, -1.341, 0.019, 0, 0.63, 2, mat="chalk")
-    for a in range(4):
-        p.block(-0.52, -0.47, 0.036, 0.795, 0.031, 0.018, "stone", a * pi / 4)
-    for r, mat in ((0.377, "chalk"), (0.284, "gilt")):
-        ring(r, 0.023, (-0.52, -0.47, 0.059), p.mat[mat])
-    p.post(-0.52, -0.47, 0.047, 0.32, 0.071, "bronze")
-    for a, b in ((-1.07, 0.344), (0.346, -1.067)):
-        p.lantern(a, b, 0.941, 1.08)
+    # Two long benches with a staggered aisle. Leave the front steps
+    # clear so each seated reader can be counted at gameplay zoom.
+    for x, y in BENCHES:
+        for t in (-0.738, 0, 0.738):
+            p.block(x + t, y, 0.041, 0.09, 0.195, 0.164, "beam")
+            p.block(x + t, y, 0.038, 0.117, 0.232, 0.049, "stone")
+        p.block(x, y, 0.185, 1.774, 0.243, 0.06, "pine")
+        p.block(x, y, 0.239, 1.806, 0.249, 0.025, "wood")
+        for t in (-0.598, 0, 0.598):
+            p.block(x + t, y, 0.263, 0.409, 0.211, 0.026, "team")
+            p.block(x + t, y - 0.103, 0.255, 0.385, 0.017, 0.022, "gilt")
+    # A tutor's rostrum. The inked slips face the benches.
+    p.block(-0.501, 0.49, 0.172, 0.575, 0.303, 0.078, "beam")
+    p.block(-0.501, 0.49, 0.235, 0.352, 0.202, 0.247, "red")
+    p.block(-0.501, 0.49, 0.467, 0.642, 0.31, 0.06, "pine")
+    p.block(-0.501, 0.49, 0.529, 0.482, 0.245, 0.019, "canvas")
+    for t in range(8):
+        p.block(-0.692 + t * 0.051, 0.49, 0.548, 0.013, 0.136, 0.006, "ink")
+    for t in (-0.76, -0.239):
+        p.rod((t, 0.346, 0.554), (t, 0.632, 0.554), 0.028, "chalk")
+    for a, b in ((-1.16, 0.442), (0.441, -1.161)):
+        p.lantern(a, b, 1.089, 1.18)
+    p.tree(1.176, -1.254, 0.821, True, base=0.16)
+    p.finish()
+
+
+# Bench centres, then seat addresses in order of arrival. Use the same
+# coordinates for the architecture and the transparent occupancy layers.
+BENCHES = ((-0.517, -0.307), (-0.324, -1.117))
+SEATS = ((0, 0), (0, -1), (0, 1), (1, 0), (1, 1), (1, -1))
+
+
+def classroom(count):
+    """Seated readers only. Their shared origin is the university's anchor."""
+    p = Lot(87, half=None)
+    skin = kit.paint("river_skin", (0.70, 0.369, 0.206), (0.482, 0.205, 0.12), scale=12)
+    silk = kit.paint("river_scholar", (0.30, 0.59, 0.55), (0.108, 0.202, 0.241), scale=10)
+    cap = kit.paint("river_cap", (0.036, 0.027, 0.029), (0.009, 0.009, 0.012), scale=6)
+    for i, (row, seat) in enumerate(SEATS[:count]):
+        bx, by = BENCHES[row]
+        x, y = bx + seat * 0.598, by
+        # They turn a little towards the tutor. Alternate reading and
+        # taking notes, with the two outside students leaning in.
+        yaw = (0.25 * seat + 0.13 * row) + (0.05 if i % 2 else -0.06)
+        lean = (0.054, 0.092, 0.018, 0.077, 0.038, 0.092)[i]
+
+        def at(u, v, z):
+            return (x + u * cos(yaw) - v * sin(yaw), y + u * sin(yaw) + v * cos(yaw), z)
+
+        robe = silk if i % 3 != 1 else p.mat["chalk"]
+
+        # A continuous robe falls over the bent knees. Shape the shoulders,
+        # tapered waist and pooled fabric with elliptical cross sections.
+        def drape(rings, mat):
+            p.mesh.loft(
+                [[at(w * cos(k * pi / 8), v + d * sin(k * pi / 8), z) for k in range(16)] for z, v, w, d in rings],
+                mat,
+                smooth=True,
+            )
+
+        drape(
+            [
+                (0.076, 0.239, 0.138, 0.072),
+                (0.29, 0.205, 0.128, 0.083),
+                (0.357, 0.187, 0.138, 0.091),
+                (0.394, 0.173, 0.116, 0.054),
+            ],
+            robe,
+        )
+        drape(
+            [
+                (0.279, 0.076, 0.15, 0.175),
+                (0.35, 0.074, 0.151, 0.203),
+                (0.417, 0.019, 0.113, 0.092),
+                (0.49, lean * 0.45, 0.118, 0.081),
+                (0.577, lean, 0.157, 0.081),
+                (0.627, lean, 0.124, 0.073),
+                (0.648, lean, 0.059, 0.056),
+            ],
+            robe,
+        )
+        drape([(0.416, 0.019, 0.119, 0.099), (0.457, lean * 0.38, 0.124, 0.094)], p.mat["jade"])
+        for s in (-1, 1):
+            sphere(0.051, at(0.078 * s, 0.262, 0.071), cap, scale=(0.87, 1.65, 0.62))
+            p.rod(at(0.05 * s, -0.09, 0.308), at(0.035 * s, -0.075, 0.429), 0.015, "jade", 0.008)
+            # Full sleeves on bent elbows, narrow dark cuffs and visible hands.
+            elbow = at(s * 0.173, lean + 0.064, 0.433)
+            wrist = at(s * 0.129, 0.273, 0.489 + lean * 0.53)
+            p.rod(at(s * 0.121, lean, 0.583), elbow, 0.062, robe, 0.079)
+            sphere(0.079, elbow, robe)
+            p.rod(elbow, wrist, 0.079, robe, 0.048)
+            p.rod(at(s * 0.134, 0.249, 0.48 + lean * 0.53), wrist, 0.057, "jade", 0.052)
+            sphere(0.032, at(s * 0.124, 0.293, 0.501 + lean * 0.53), skin)
+        p.rod(at(0, lean, 0.62), at(0, lean + 0.017, 0.705), 0.044, skin)
+        sphere(0.092, at(0, lean + 0.028, 0.731), skin, scale=(0.91, 1, 1.15), subdiv=3)
+        sphere(0.092, at(0, lean, 0.757), cap, scale=(0.99, 0.99, 0.967))
+        p.block(*at(0, lean + 0.018, 0.779), 0.197, 0.18, 0.061, cap, yaw)
+        p.block(*at(0, lean, 0.832), 0.149, 0.129, 0.075, cap, yaw)
+        for s in (-1, 1):
+            p.rod(at(0.048 * s, lean - 0.068, 0.815), at(0.055 * s, lean - 0.102, 0.618), 0.014, cap, 0.019)
+        # Rolled edges are visible beyond the pale writing surface.
+        z = 0.516 + lean * 0.53
+        p.mesh.box(at(0, 0.318, z), (0.264, 0.136, 0.012), p.mat["canvas"], (0.47, 0, yaw))
+        for s in (-1, 1):
+            p.rod(at(0.134 * s, 0.251, z - 0.033), at(0.134 * s, 0.385, z + 0.033), 0.016, "chalk")
     p.finish()

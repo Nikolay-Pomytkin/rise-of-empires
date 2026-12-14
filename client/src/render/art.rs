@@ -540,7 +540,11 @@ impl Catalog {
             match group {
                 Group::Always => catalog.always.push((name, def)),
                 Group::Culture(_) | Group::Shared => {
-                    bases.insert(base_of(&name, eras).to_owned());
+                    // A classroom is attached to one specific building look.
+                    // It must never fall back across eras on its own.
+                    if !CLASSROOMS.contains(&name.as_str()) {
+                        bases.insert(base_of(&name, eras).to_owned());
+                    }
                     catalog.looks.insert(name, def);
                 }
                 Group::Biome(biome) => catalog
@@ -781,6 +785,17 @@ fn looks(name: &str, culture: Culture, era: Option<&str>, own: &HashSet<String>)
     names
 }
 
+/// One cropped overlay for each nonzero scholar count. The empty
+/// benches are part of the building itself.
+pub(crate) const CLASSROOMS: [&str; 6] = [
+    "university_class_1_asian",
+    "university_class_2_asian",
+    "university_class_3_asian",
+    "university_class_4_asian",
+    "university_class_5_asian",
+    "university_class_6_asian",
+];
+
 /// For each manifest name in `has` drawn in one of `pairs` (a culture and an
 /// era, from 1; `keys` say what each era adds to a name), the cultures that
 /// draw it: for each of `bases`, the best look of each pair ([`looks`]).
@@ -803,6 +818,11 @@ fn wanted_looks(
                     drawn_by.push(culture);
                 }
             }
+        }
+    }
+    if let Some(cultures) = wanted.get("university_asian").cloned() {
+        for name in CLASSROOMS.into_iter().filter(|name| has(name)) {
+            wanted.insert(name.to_owned(), cultures.clone());
         }
     }
     wanted
@@ -3187,6 +3207,39 @@ mod tests {
         assert_eq!(apart["barracks"], [European]);
         assert!(!apart.contains_key("barracks_asian"));
         assert_eq!(apart.len(), 4);
+    }
+
+    #[test]
+    fn classroom_layers_only_load_with_the_matching_university() {
+        let keys = era_keys();
+        let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
+        let university = sim::GameData::embedded()
+            .building_defs
+            .for_type(BuildingType::University)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            university.work_inside().unwrap().slots as usize,
+            CLASSROOMS.len()
+        );
+        for culture in Culture::ALL {
+            for era in 1..=4 {
+                let wanted = wanted_looks(
+                    &catalog.bases,
+                    &[(culture, era)],
+                    &keys,
+                    &catalog.own_era_looks,
+                    |name| catalog.looks.contains_key(name),
+                );
+                for layer in CLASSROOMS {
+                    assert_eq!(
+                        wanted.contains_key(layer),
+                        culture == Culture::Asian && era == 2,
+                        "{layer}, {culture:?}, era {era}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

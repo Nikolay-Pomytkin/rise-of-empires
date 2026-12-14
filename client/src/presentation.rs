@@ -341,6 +341,7 @@ impl Plugin for PresentationPlugin {
                     show_wonder_tops,
                     crate::crops::grow_crops,
                     sync_team_layers,
+                    seat_scholars,
                     update_silhouettes,
                     fade_the_dead,
                     crate::arrows::loose_arrows,
@@ -1624,6 +1625,19 @@ fn spawn_visual(
             &sprite.layers.team,
             sprite.anchor,
         );
+        if entity.entity_type == EntityType::Building(BuildingType::University)
+            && art
+                .and_then(|art| art.sprite("university_asian"))
+                .is_some_and(|university| std::ptr::eq(university, sprite))
+        {
+            commands.entity(root).with_child((
+                Classroom,
+                Sprite::default(),
+                Anchor::CENTER,
+                Transform::from_xyz(0., 0., 0.00002),
+                Visibility::Hidden,
+            ));
+        }
         if farm {
             // The next stage of the season fades in over the field, under
             // its team layer.
@@ -1866,6 +1880,61 @@ fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
     }
 }
 
+/// Decorative children of completed universities. They inherit fog and
+/// never become selectable units. The simulation keeps the scholars inside.
+#[derive(Component)]
+struct Classroom;
+
+fn classroom_layer(building: &EntitySnapshot) -> Option<&'static str> {
+    if building.construction.is_some() {
+        return None;
+    }
+    let work = building.workplace.as_ref()?;
+    let index = work.workers.min(work.slots).checked_sub(1)?;
+    crate::render::CLASSROOMS.get(index as usize).copied()
+}
+
+fn seat_scholars(
+    session: NonSend<SimSession>,
+    art: Option<Res<ArtAssets>>,
+    roots: Query<(&SimVisual, &Sprite), Without<Classroom>>,
+    mut classes: Query<(&ChildOf, &mut Sprite, &mut Anchor, &mut Visibility), With<Classroom>>,
+) {
+    if classes.is_empty() {
+        return;
+    }
+    let (Some(world), Some(art)) = (&session.current, art) else {
+        return;
+    };
+    for (parent, mut sprite, mut anchor, mut visibility) in &mut classes {
+        let look = (|| {
+            let (visual, root) = roots.get(parent.parent()).ok()?;
+            // The comparison scene can switch to the original building or
+            // to black silhouettes without replacing the parent entity.
+            if root.image != art.sprite("university_asian")?.layers.base
+                || root.color == Color::BLACK
+            {
+                return None;
+            }
+            let i = world
+                .entities
+                .binary_search_by_key(&visual.sim_id.0, |e| e.id.0)
+                .ok()?;
+            art.sprite(classroom_layer(&world.entities[i])?)
+        })();
+        if let Some(look) = look {
+            if sprite.image != look.layers.base {
+                sprite.image = look.layers.base.clone();
+                sprite.custom_size = Some(look.size);
+                *anchor = look.anchor;
+            }
+            visibility.set_if_neq(Visibility::Inherited);
+        } else {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
 /// Fade the dead out, then remove them.
 pub(crate) fn fade_the_dead(
     mut commands: Commands,
@@ -1977,6 +2046,36 @@ fn occludes(kind: EntityType) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn classroom_follows_occupancy_and_clears_on_ungarrison() {
+        let mut university = crate::dev_capture::scene_piece(
+            EntityId(4),
+            PlayerId::PLAYER_1,
+            EntityType::Building(BuildingType::University),
+            0.,
+            0.,
+        );
+        assert_eq!(classroom_layer(&university), None);
+        university.workplace = Some(shared::WorkplaceState {
+            resource: ResourceType::Knowledge,
+            workers: 0,
+            slots: 6,
+            city_boost: 0,
+            nodes: Vec::new(),
+        });
+        for count in [0, 1, 2, 3, 4, 5, 6, 0, 2] {
+            university.workplace.as_mut().unwrap().workers = count;
+            let layer = classroom_layer(&university);
+            if count == 0 {
+                assert_eq!(layer, None);
+            } else {
+                assert_eq!(layer.unwrap(), format!("university_class_{count}_asian"));
+            }
+        }
+        university.construction = Some(0.75);
+        assert_eq!(classroom_layer(&university), None);
+    }
 
     #[test]
     fn heavy_warships_sail_like_warships() {
