@@ -21,7 +21,9 @@
 //! picture, at the window's full size when nothing asks for fewer pixels,
 //! because that is where its colour grade is drawn: the picture is drawn
 //! with [`GradeMaterial`], which grades it while the setting is on and
-//! copies it as it is while it is off.
+//! copies it as it is while it is off. Prototype lighting reuses that
+//! picture, and asks for one of the window's size when scenery is off.
+//! Lighting off asks for nothing of its own.
 //!
 //! A window's scale factor override can't do this. It changes how many
 //! pixels a point is, not how many pixels there are to fill: on the desktop
@@ -35,6 +37,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::window::PrimaryWindow;
 
+use super::lighting::PrototypeLighting;
 use super::scenery::{scenery_flag, GradeMaterial};
 use super::AutoScale;
 use crate::camera::MainCamera;
@@ -78,9 +81,11 @@ fn map_projection(main: &OrthographicProjection, view: Vec2) -> OrthographicProj
 
 /// The size of the picture the map is drawn into, if any: `reduced`, the
 /// smaller one the map resolution asks for; else, with the scenery setting
-/// on, one as big as the window (of `physical` pixels), for the grade.
-fn map_picture(reduced: Option<UVec2>, physical: UVec2, scenery: bool) -> Option<UVec2> {
-    reduced.or_else(|| (scenery && physical.x > 0 && physical.y > 0).then_some(physical))
+/// on or prototype lighting on, one as big as the window (of `physical`
+/// pixels), for the grade. A reduced picture is never joined by a second
+/// full-size one. Lighting off does not ask for a picture.
+fn map_picture(reduced: Option<UVec2>, physical: UVec2, scenery: bool, lit: bool) -> Option<UVec2> {
+    reduced.or_else(|| ((scenery || lit) && physical.x > 0 && physical.y > 0).then_some(physical))
 }
 
 /// Whether `projection` already shows `view` points at `scale`.
@@ -96,13 +101,13 @@ fn shows(projection: &Projection, view: Vec2, scale: f32) -> bool {
 
 /// Draw the map into a picture while a match is on a display with more
 /// pixels to a point than `Settings::render_scale` allows (a smaller one),
-/// or with the scenery setting on (one the window's size), and straight to
-/// the window otherwise (then nothing here exists, and nothing is paid for
-/// it).
+/// or with the scenery setting on, or with prototype lighting on (one the
+/// window's size), and straight to the window otherwise (then nothing here
+/// exists, and nothing is paid for it). Lighting off does not open one.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_render_scale(
     mut commands: Commands,
-    (settings, auto): (Res<Settings>, Res<AutoScale>),
+    (settings, auto, lighting): (Res<Settings>, Res<AutoScale>, Res<PrototypeLighting>),
     state: Res<State<GameState>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
@@ -122,7 +127,9 @@ pub fn apply_render_scale(
     let reduced = settings
         .render_scale
         .picture_size(physical, window.scale_factor(), auto.cap());
-    let Some(size) = map_picture(reduced, physical, settings.scenery).filter(|_| in_match) else {
+    let lit = *lighting != PrototypeLighting::Off;
+    let Some(size) = map_picture(reduced, physical, settings.scenery, lit).filter(|_| in_match)
+    else {
         if let Ok((camera, ..)) = map_camera.single() {
             commands.entity(camera).despawn();
             commands.entity(main_camera).remove::<RenderLayers>();
@@ -156,10 +163,7 @@ pub fn apply_render_scale(
         commands.spawn((
             MapScreen,
             Mesh2d(meshes.add(Rectangle::new(1.0, 1.0))),
-            MeshMaterial2d(grades.add(GradeMaterial {
-                params: Vec4::new(scenery_flag(settings.scenery), 0.0, 0.0, 0.0),
-                picture: image,
-            })),
+            MeshMaterial2d(grades.add(GradeMaterial::new(image, scenery_flag(settings.scenery)))),
             Transform::from_scale(covers.extend(1.0)),
             RenderLayers::layer(SCREEN_LAYER),
             ChildOf(main_camera),
@@ -227,13 +231,16 @@ mod tests {
         let window = UVec2::new(1920, 1080);
         let smaller = Some(UVec2::new(1280, 720));
         // A smaller picture is drawn whatever the setting.
-        assert_eq!(map_picture(smaller, window, false), smaller);
-        assert_eq!(map_picture(smaller, window, true), smaller);
-        // With none, only the scenery asks for one, the window's size.
-        assert_eq!(map_picture(None, window, false), None);
-        assert_eq!(map_picture(None, window, true), Some(window));
+        assert_eq!(map_picture(smaller, window, false, false), smaller);
+        assert_eq!(map_picture(smaller, window, true, false), smaller);
+        assert_eq!(map_picture(smaller, window, false, true), smaller);
+        // With none, scenery or lighting asks for one, the window's size.
+        // Lighting off asks for nothing, so a sharp ungraded match pays nothing.
+        assert_eq!(map_picture(None, window, false, false), None);
+        assert_eq!(map_picture(None, window, true, false), Some(window));
+        assert_eq!(map_picture(None, window, false, true), Some(window));
         // A minimised window has nothing to draw.
-        assert_eq!(map_picture(None, UVec2::new(0, 1080), true), None);
+        assert_eq!(map_picture(None, UVec2::new(0, 1080), true, true), None);
     }
 
     #[test]

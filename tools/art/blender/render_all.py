@@ -31,6 +31,8 @@ import flora  # noqa: E402
 import kit  # noqa: E402
 import leaders  # noqa: E402
 import merchant  # noqa: E402
+import medieval_yards  # noqa: E402
+import miniature_citizen  # noqa: E402
 import models  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
@@ -54,6 +56,7 @@ DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoo
 # name -> (builder, world bounds lo, hi, has team colour)
 STATIC = {
     "town_center": (models.town_center, (-2.1, -2.1, 0), (2.1, 2.1, 4.45), True),
+    "encampment_asian": (medieval_yards.encampment, (-1.9, -1.55, 0), (1.9, 1.55, 2.2), True),
     "barracks": (models.barracks, (-1.9, -1.45, 0), (1.9, 1.45, 2.3), True),
     "stable": (models.stable, (-1.9, -1.9, 0), (1.9, 1.9, 1.9), True),
     "siege_factory": (models.siege_factory, (-1.9, -1.9, 0), (1.9, 1.9, 2.1), True),
@@ -299,10 +302,22 @@ PORTRAIT_AZIMUTH = 225.0  # the game camera's side, so lighting matches the map
 def _citizen_bust(culture="european"):
     """The map citizen in a three-quarter view. The model has its own face
     (eyes, brows, nose, mouth) and a hairline that leaves the forehead
-    clear, so the bust needs nothing added."""
-    rig = models.Citizen(culture)
+    clear, so the bust needs nothing added. The plain Asian citizen is the
+    sculpted subclass; every other culture keeps `models.Citizen`."""
+    if culture == "asian":
+        rig = miniature_citizen.CitizenAsian()
+    else:
+        rig = models.Citizen(culture)
     rig.root.rotation_euler = (0, 0, math.radians(200))  # three-quarter view, facing the camera
     rig.pose("idle", 0.0)
+    if culture == "asian":
+        # The portrait camera sees underneath the brim. Seat it against
+        # the temples and light the face with the courtyard's warm bounce.
+        medieval_yards.workshop()
+        rig.hat_pivot.location.z = -0.044
+        rig.hat_pivot.rotation_euler.y = -0.083
+        rig.head.rotation_euler.z = 0.108
+        rig.head.rotation_euler.y = -0.054
 
 
 def _scout_bust():
@@ -689,11 +704,13 @@ for _era, _modules in ERA_MODULES.items():
 def render_static(out, name, meta):
     builder, lo, hi, team = STATIC[name]
     scene = kit.reset_scene()
+    engine = scene.render.engine
     builder()
     shadow = name not in NO_SHADOW
     ground = kit.shadow_ground() if shadow else None
     anchor, size = kit.frame_bounds(scene, lo, hi, SUPERSAMPLE, DENSITY)
     kit.render_to(os.path.join(out, f"{name}.png"))
+    scene.render.engine = engine
     # The mask marks team colour and pads (see kit.render_mask_to).
     if team or kit.has_pads():
         kit.render_mask_to(os.path.join(out, f"{name}_mask.png"))
@@ -702,8 +719,15 @@ def render_static(out, name, meta):
     meta[name] = {"anchor": anchor, "size": size, "team": team, "shadow": shadow}
 
 
-def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
-    """Render every animation of a rig in 8 directions to `out/<key>/`."""
+def render_sheet(out, meta, key, make_rig, anims, bounds, scale, anim_directions=None, anim_extra=None):
+    """Render every animation of a rig to `out/<key>/`.
+
+    Directions are eight 45° turns unless `anim_directions` names an
+    animation. A 16-heading clip is posed with `face(direction * 8/16)`,
+    giving 22.5° steps on a rig whose normal step is 45°. The look's
+    `directions` stays 8. `anim_extra` is copied into the raw meta (walk
+    fps and stride) for `post.py`.
+    """
     scene = kit.reset_scene()
     rig = make_rig()
     rig.root.scale = (scale,) * 3
@@ -713,9 +737,11 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     scene.eevee.taa_render_samples = 24
     frames_dir = os.path.join(out, key)
     os.makedirs(frames_dir, exist_ok=True)
+    anim_directions = anim_directions or {}
     for anim, count in anims.items():
-        for direction in range(8):
-            rig.face(direction)
+        dirs = int(anim_directions.get(anim, 8))
+        for direction in range(dirs):
+            rig.face(direction if dirs == 8 else direction * 8 / dirs)
             for frame in range(count):
                 rig.pose(anim, frame / count)
                 stem = os.path.join(frames_dir, f"{anim}_{direction}_{frame}")
@@ -723,7 +749,7 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
                 kit.render_mask_to(stem + "_mask.png")
                 if shadow:
                     kit.render_shadow_to(stem + "_shadow.png", ground)
-    meta[key] = {
+    entry = {
         "anchor": anchor,
         "size": size,
         "team": True,
@@ -732,10 +758,31 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         "animations": anims,
         "scale": scale,
     }
+    if anim_directions:
+        entry["animation_directions"] = {name: int(n) for name, n in anim_directions.items()}
+    if anim_extra:
+        entry["animation_extra"] = anim_extra
+    meta[key] = entry
 
 
 def render_citizen(out, meta, culture="european"):
     key = "citizen" if culture == "european" else f"citizen_{culture}"
+    if culture == "asian":
+        rig = miniature_citizen.CitizenAsian
+        anims = dict(CITIZEN_ANIMS)
+        anims["walk"] = rig.WALK_FRAMES
+        render_sheet(
+            out,
+            meta,
+            key,
+            rig,
+            anims,
+            CITIZEN_BOUNDS,
+            CITIZEN_SCALE,
+            anim_directions={"walk": rig.HEADINGS},
+            anim_extra={"walk": {"fps": rig.WALK_FPS, "stride": rig.STRIDE_TILES}},
+        )
+        return
     render_sheet(out, meta, key, lambda: models.Citizen(culture), CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
 
 
@@ -772,6 +819,7 @@ def render_portraits(out, meta, names=None):
         if names is not None and name not in names:
             continue
         scene = kit.reset_scene()
+        engine = scene.render.engine
         builder()
         if name in WATER_PORTRAITS:
             _no_cut()
@@ -781,6 +829,7 @@ def render_portraits(out, meta, names=None):
         kit.frame_portrait(scene, target, size, PORTRAIT_AZIMUTH, elevation, PORTRAIT_PX * SUPERSAMPLE)
         stem = os.path.join(folder, name)
         kit.render_to(stem + ".png")
+        scene.render.engine = engine
         if team:
             kit.render_mask_to(stem + "_mask.png")
         info[name] = {"team": team}

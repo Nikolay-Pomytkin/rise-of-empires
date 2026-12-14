@@ -14,6 +14,7 @@ mod formation;
 mod gate_range;
 mod grid;
 mod health_bar;
+mod lighting;
 mod lines;
 mod move_marker;
 mod rally;
@@ -32,6 +33,7 @@ pub use doodads::*;
 pub use formation::*;
 pub use grid::*;
 pub use health_bar::*;
+pub use lighting::{PrototypeLighting, PrototypeSunPhase};
 pub use lines::*;
 pub use move_marker::*;
 pub use rally::*;
@@ -49,6 +51,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
+        lighting::register(app);
         app.add_plugins(SceneryPlugin);
         app.add_plugins((
             WaterPlugin,
@@ -69,6 +72,8 @@ impl Plugin for RenderPlugin {
         .init_resource::<curved_walls::CurvedWallNetwork>()
         .init_resource::<curved_walls::DrawnCurvedWalls>()
         .init_resource::<walls::WallGhosts>()
+        .init_resource::<PrototypeLighting>()
+        .init_resource::<PrototypeSunPhase>()
         .add_systems(Update, art::prepare_portrait_masks)
         // Out of a match, nothing is waited for, and its units and
         // wonders are let go (a culture's art stays loaded, for a next

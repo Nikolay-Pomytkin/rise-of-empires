@@ -4,7 +4,6 @@
 //! Nothing in this module writes back into the simulation.
 
 use std::collections::{HashMap, HashSet};
-use std::f32::consts::TAU;
 
 use bevy::ecs::system::{NonSend, NonSendMut, SystemParam};
 use bevy::prelude::*;
@@ -29,6 +28,8 @@ use crate::render::{
     SQUARE_RING_LINE,
 };
 use crate::session::SimSession;
+
+mod locomotion;
 
 #[derive(Resource, Clone)]
 pub struct MapExtents {
@@ -82,10 +83,20 @@ pub(crate) struct CitizenVisual {
     kind: UnitType,
     anim: CitizenAnim,
     direction: usize,
+    /// Radians, 0 along +x. Shared by every clip, so a coarser idle sheet
+    /// does not forget a fine walk heading.
+    heading: f32,
+    /// How many headings `direction` was chosen from.
+    bins: usize,
+    /// Cycle phase of a stride walk, in turns. A plant is 0 or ½.
+    gait: f32,
+    /// Seconds already spent settling onto a plant. Zero when not settling.
+    settle: f32,
     clock: f32,
     last_grid: Vec2,
     still_for: f32,
-    /// Smoothed ground speed in tiles per second, for pacing the walk cycle.
+    /// Smoothed ground speed in tiles per second, for a walk that has no
+    /// stride. A stride clip follows distance instead, and never this.
     pace: f32,
     culture: Culture,
     /// The era of its tier, kept up to date: a promoted unit's look, where
@@ -110,8 +121,9 @@ impl CitizenVisual {
 /// Tint of trees a lumber camp works (or would, while placing one).
 const WORKED_NODE_TINT: Color = Color::srgb(1.0, 0.45, 0.4);
 
-/// Ground speed, in tiles per second, that the walk cycle's stride was
+/// Ground speed, in tiles per second, that a walk without a stride was
 /// rendered for. Faster units play it faster so their feet don't slide.
+/// A clip that names its stride does not use this.
 const WALK_CYCLE_SPEED: f32 = 2.0;
 
 #[derive(Component)]
@@ -1068,33 +1080,61 @@ fn animate_citizen(
     let directions = looks.directions;
     let step = shown - citizen.last_grid;
     citizen.last_grid = shown;
-    if step.length_squared() > 1e-8 {
-        citizen.still_for = 0.0;
-        citizen.direction = direction_index(step, directions);
+    let opted = looks.shared_heading;
+    let walk = opted.then(|| looks.anim(CitizenAnim::Walk));
+    let stride = walk.and_then(|sheet| sheet.stride);
+    let sample = if opted {
+        locomotion::classify_travel(step, dt)
     } else {
-        citizen.still_for += dt;
+        locomotion::Travel::Still
+    };
+    let stepping = matches!(sample, locomotion::Travel::Moved { .. });
+    if opted {
+        if let locomotion::Travel::Moved { heading, .. } = sample {
+            citizen.heading = locomotion::accept_heading(citizen.heading, heading);
+        } else if dt > 0.0 {
+            if let (None, Some([x, z])) = (foe, entity.facing) {
+                aim(citizen, Vec2::new(x, z));
+            }
+        }
+    } else {
+        if step.length_squared() > 1e-8 {
+            citizen.still_for = 0.0;
+            citizen.direction = direction_index(step, directions);
+        } else {
+            citizen.still_for += dt;
+        }
+        if let (false, None, Some([x, z])) = (citizen.still_for < 0.15, foe, entity.facing) {
+            citizen.direction = direction_index(Vec2::new(x, z), directions);
+        }
     }
-    if dt > 0.0 {
+    // Only legacy, clock-driven walks use a smoothed speed.
+    if stride.is_none() && dt > 0.0 {
         let observed = step.length() / dt;
         citizen.pace += (observed - citizen.pace) * (1.0 - (-dt * 8.0).exp());
     }
+    let moving = citizen.still_for < 0.15;
 
     let state = entity.citizen.as_ref();
-    let moving = citizen.still_for < 0.15;
-    // Standing on its spot in a formation: it faces the way it was given.
-    if let (false, None, Some([x, z])) = (moving, foe, entity.facing) {
-        citizen.direction = direction_index(Vec2::new(x, z), directions);
-    }
     // Each new blow starts the attack over.
     let strikes = entity.combat.map_or(citizen.strikes, |c| c.strikes);
     let struck = strikes != citizen.strikes;
     citizen.strikes = strikes;
-    let anim = match citizen.kind {
+    let sailing = if opted {
+        stepping || (dt <= 0.0 && citizen.anim == CitizenAnim::Sail)
+    } else {
+        moving
+    };
+    let mut anim = match citizen.kind {
         // Striking: soldiers have an attack of their own, citizens swing
         // their axes, galleys hold still and loose arrows.
         _ if foe.is_some() && !on_water => {
             if let Some(foe) = foe {
-                citizen.direction = direction_index(foe - shown, directions);
+                if opted {
+                    aim(citizen, foe - shown);
+                } else {
+                    citizen.direction = direction_index(foe - shown, directions);
+                }
             }
             if looks.has(CitizenAnim::Attack) {
                 CitizenAnim::Attack
@@ -1108,9 +1148,13 @@ fn animate_citizen(
         // warship sails and idles like a warship.
         kind if watercraft(kind) => {
             if let Some(fish) = fish {
-                citizen.direction = direction_index(fish - shown, directions);
+                if opted {
+                    aim(citizen, fish - shown);
+                } else {
+                    citizen.direction = direction_index(fish - shown, directions);
+                }
                 CitizenAnim::Fish
-            } else if moving {
+            } else if sailing {
                 CitizenAnim::Sail
             } else {
                 CitizenAnim::Idle
@@ -1120,33 +1164,135 @@ fn animate_citizen(
         _ if on_water && looks.has(CitizenAnim::Row) => CitizenAnim::Row,
         _ => {
             let builds = builder_anim(entity.id, state.and_then(|c| c.building));
-            citizen_anim(
-                state,
-                &mut citizen.direction,
-                shown,
-                directions,
-                moving,
-                (builds, works),
-            )
+            if opted {
+                if let Some(citizen_state) = state {
+                    if matches!(
+                        citizen_state.activity,
+                        shared::CitizenActivity::Building | shared::CitizenActivity::Working
+                    ) {
+                        if let Some([x, z]) = citizen_state.facing {
+                            aim(citizen, Vec2::new(x, z) - shown);
+                        }
+                    }
+                }
+                // The sheet's row is chosen from the shared heading afterwards.
+                let mut ignored = 0;
+                citizen_anim(
+                    state,
+                    &mut ignored,
+                    shown,
+                    directions,
+                    stepping,
+                    stride.is_some(),
+                    (builds, works),
+                )
+            } else {
+                citizen_anim(
+                    state,
+                    &mut citizen.direction,
+                    shown,
+                    directions,
+                    moving,
+                    false,
+                    (builds, works),
+                )
+            }
         }
     };
-    if anim != citizen.anim || (struck && anim == CitizenAnim::Attack) {
-        citizen.anim = anim;
-        citizen.clock = 0.0;
+    if let (Some(stride), Some(walk)) = (stride, walk) {
+        if matches!(anim, CitizenAnim::Walk | CitizenAnim::Idle) {
+            let tick = locomotion::tick_stride(
+                citizen.gait,
+                citizen.settle,
+                sample,
+                dt,
+                walk.frames,
+                stride,
+            );
+            citizen.gait = tick.phase;
+            citizen.settle = tick.settle;
+            anim = match tick.gait {
+                locomotion::Gait::Cycle | locomotion::Gait::Settle => CitizenAnim::Walk,
+                locomotion::Gait::Rest => CitizenAnim::Idle,
+                // A pause or a jump keeps the walk that was already playing.
+                locomotion::Gait::Hold if citizen.anim == CitizenAnim::Walk => CitizenAnim::Walk,
+                locomotion::Gait::Hold => anim,
+            };
+        } else {
+            citizen.settle = 0.0;
+            // The walk is over. Remember which foot was down, and don't
+            // finish a step after the unit has started something else.
+            if citizen.anim == CitizenAnim::Walk {
+                citizen.gait = locomotion::nearest_plant(citizen.gait);
+            }
+        }
     }
-    citizen.clock += match anim {
-        CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.6, 3.0),
-        _ => dt,
-    };
 
     let sheet = looks.anim(anim);
-    let played = (citizen.clock * sheet.fps) as usize;
-    // One blow plays once and holds its last frame until the next.
-    let frame = if anim == CitizenAnim::Attack {
-        played.min(sheet.frames - 1)
+    let entered = anim != citizen.anim || (struck && anim == CitizenAnim::Attack);
+    if entered {
+        citizen.anim = anim;
+        if opted && phased_beat(anim) {
+            let period = sheet.frames as f32 / sheet.fps.max(f32::MIN_POSITIVE);
+            citizen.clock = locomotion::beat_offset(entity.id.0, period);
+        } else if !(anim == CitizenAnim::Walk && sheet.stride.is_some()) {
+            citizen.clock = 0.0;
+        }
+    }
+    let frame = if anim == CitizenAnim::Walk && sheet.stride.is_some() {
+        locomotion::frame_in_cycle(citizen.gait, sheet.frames)
     } else {
-        played % sheet.frames
+        citizen.clock += match anim {
+            CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.6, 3.0),
+            _ => dt,
+        };
+        let played = (citizen.clock * sheet.fps) as usize;
+        // One blow plays once and holds its last frame until the next.
+        if anim == CitizenAnim::Attack {
+            played.min(sheet.frames - 1)
+        } else {
+            played % sheet.frames
+        }
     };
+    if opted {
+        face_sheet(citizen, sheet.directions);
+    }
+    show_frame(sprite, anchor, sheet, citizen.direction, frame);
+}
+
+/// Point `citizen` at `v`, ignoring a wobble and a vector with no direction.
+fn aim(citizen: &mut CitizenVisual, v: Vec2) {
+    if let Some(heading) = locomotion::heading_of(v) {
+        citizen.heading = locomotion::accept_heading(citizen.heading, heading);
+    }
+}
+
+/// Quantise the shared heading into `directions` rows. A change of row
+/// count snaps to the nearest new heading; the same count holds its sector
+/// until the heading has crossed the boundary.
+fn face_sheet(citizen: &mut CitizenVisual, directions: usize) {
+    let directions = directions.max(1);
+    citizen.direction = if citizen.bins == directions {
+        locomotion::direction_held(citizen.heading, directions, citizen.direction)
+    } else if citizen.heading.is_finite() {
+        // The angle, not the old row: an odd sixteenth survives a stop on
+        // an eight-direction idle sheet.
+        locomotion::direction_of(citizen.heading, directions)
+    } else {
+        locomotion::map_direction(citizen.direction, citizen.bins.max(1), directions)
+    };
+    citizen.bins = directions;
+}
+
+/// Draw one cell of `sheet`. The team layer and the silhouette copy this
+/// sprite, so the three stay on the same cell.
+fn show_frame(
+    sprite: &mut Sprite,
+    anchor: &mut Anchor,
+    sheet: &crate::render::SheetAnim,
+    direction: usize,
+    frame: usize,
+) {
     if sprite.image != sheet.layers.base {
         sprite.image = sheet.layers.base.clone();
     }
@@ -1157,7 +1303,7 @@ fn animate_citizen(
     if *anchor != sheet.anchor {
         *anchor = sheet.anchor;
     }
-    let index = citizen.direction * sheet.frames + frame;
+    let index = crate::render::atlas_index(direction, frame, sheet.frames, sheet.directions);
     // Only touch the atlas when the frame changes, so Bevy doesn't see the
     // sprite as modified every frame.
     let unchanged = sprite
@@ -1170,6 +1316,21 @@ fn animate_citizen(
             index,
         });
     }
+}
+
+/// Idle and work loops. Neighbours start at different points of the same
+/// cycle. Attacks, travel and boats are not shifted.
+fn phased_beat(anim: CitizenAnim) -> bool {
+    matches!(
+        anim,
+        CitizenAnim::Idle
+            | CitizenAnim::Chop
+            | CitizenAnim::Mine
+            | CitizenAnim::Sow
+            | CitizenAnim::Reap
+            | CitizenAnim::Saw
+            | CitizenAnim::Hammer
+    )
 }
 
 /// How a citizen builds: kneeling to saw or standing to hammer. Each
@@ -1221,12 +1382,15 @@ fn work_anim_at(
 
 /// A land unit's animation on land: what its task says, or walking while
 /// it moves. `builds` and `works` are how it builds and how it works.
+/// `plant_when_still` makes a stride walk stand once travel has stopped,
+/// instead of marching in place on the way to a site.
 fn citizen_anim(
     state: Option<&shared::CitizenState>,
     direction: &mut usize,
     shown: Vec2,
     directions: usize,
     moving: bool,
+    plant_when_still: bool,
     (builds, works): (CitizenAnim, CitizenAnim),
 ) -> CitizenAnim {
     match state.map(|c| c.activity) {
@@ -1241,6 +1405,9 @@ fn citizen_anim(
                 works
             }
         }
+        Some(CitizenActivity::ToSite | CitizenActivity::ToWork) if plant_when_still && !moving => {
+            CitizenAnim::Idle
+        }
         Some(CitizenActivity::ToSite | CitizenActivity::ToWork) => CitizenAnim::Walk,
         // Plain move orders: snapshots arrive at the sim rate, so a frame or
         // two without movement is normal while walking.
@@ -1252,9 +1419,7 @@ fn citizen_anim(
 /// Facing index for a grid-space vector: 0 = +x, counter-clockwise toward +z,
 /// in equal steps. Matches the order the art pipeline renders in.
 fn direction_index(v: Vec2, directions: usize) -> usize {
-    let step = TAU / directions as f32;
-    let steps = (v.y.atan2(v.x) / step).round() as i32;
-    steps.rem_euclid(directions as i32) as usize
+    locomotion::direction_index(v, directions)
 }
 
 /// Opacity for a building sprite at spawn (matches the per-frame construction fade).
@@ -1337,13 +1502,21 @@ fn spawn_visual(
             UnitType::Citizen | UnitType::Scout | UnitType::Infantry | UnitType::Archer
         );
         let sheet = looks.anim(CitizenAnim::Idle);
-        let facing = 6 % looks.directions; // toward the camera
+        let bins = sheet.directions.max(1);
+        let facing = locomotion::map_direction(6, 8, bins);
+        // Spawning in Idle never runs the normal clip-change branch.
+        let clock = if looks.shared_heading {
+            locomotion::beat_offset(entity.id.0, sheet.frames as f32 / sheet.fps)
+        } else {
+            0.0
+        };
+        let frame = (clock * sheet.fps) as usize;
         footprint = looks.footprint;
         let root_sprite = Sprite {
             image: sheet.layers.base.clone(),
             texture_atlas: Some(TextureAtlas {
                 layout: sheet.layout.clone(),
-                index: facing * sheet.frames,
+                index: crate::render::atlas_index(facing, frame, sheet.frames, bins),
             }),
             custom_size: Some(looks.size),
             ..default()
@@ -1367,7 +1540,11 @@ fn spawn_visual(
                     kind,
                     anim: CitizenAnim::Idle,
                     direction: facing,
-                    clock: 0.0,
+                    heading: locomotion::heading_from_index(facing, bins),
+                    bins,
+                    gait: 0.0,
+                    settle: 0.0,
+                    clock,
                     last_grid: grid,
                     still_for: 1.0,
                     pace: 0.0,
@@ -2094,16 +2271,62 @@ mod tests {
         let mut direction = 3;
         let tasks = (CitizenAnim::Hammer, CitizenAnim::Mine);
         let building = state(CitizenActivity::Building);
-        let anim = citizen_anim(Some(&building), &mut direction, Vec2::ZERO, 8, false, tasks);
+        let anim = citizen_anim(
+            Some(&building),
+            &mut direction,
+            Vec2::ZERO,
+            8,
+            false,
+            false,
+            tasks,
+        );
         assert_eq!(anim, CitizenAnim::Hammer);
         // Turned to face the site.
         assert_eq!(direction, 0);
         let working = state(CitizenActivity::Working);
-        let anim = citizen_anim(Some(&working), &mut direction, Vec2::ZERO, 8, false, tasks);
+        let anim = citizen_anim(
+            Some(&working),
+            &mut direction,
+            Vec2::ZERO,
+            8,
+            false,
+            false,
+            tasks,
+        );
         assert_eq!(anim, CitizenAnim::Mine);
         let walking = state(CitizenActivity::ToSite);
-        let anim = citizen_anim(Some(&walking), &mut direction, Vec2::ZERO, 8, true, tasks);
+        let anim = citizen_anim(
+            Some(&walking),
+            &mut direction,
+            Vec2::ZERO,
+            8,
+            true,
+            false,
+            tasks,
+        );
         assert_eq!(anim, CitizenAnim::Walk);
+        // A stride walk stands when the sprite has stopped. A clock walk
+        // keeps walking: snapshots skip a frame on the way to a site.
+        let anim = citizen_anim(
+            Some(&walking),
+            &mut direction,
+            Vec2::ZERO,
+            8,
+            false,
+            false,
+            tasks,
+        );
+        assert_eq!(anim, CitizenAnim::Walk);
+        let anim = citizen_anim(
+            Some(&walking),
+            &mut direction,
+            Vec2::ZERO,
+            8,
+            false,
+            true,
+            tasks,
+        );
+        assert_eq!(anim, CitizenAnim::Idle);
     }
 
     #[test]

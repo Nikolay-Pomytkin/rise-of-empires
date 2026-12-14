@@ -11,7 +11,9 @@
 //!   shaders, so the grade is drawn instead where the map is drawn into a
 //!   picture and stretched over the window ([`super::resolution`]): with
 //!   the setting on, the map always goes through that picture, which costs
-//!   one more pass over the screen.
+//!   one more pass over the screen. Prototype lighting reuses that same
+//!   pass; with lighting off the extra uniforms stay zero and the grade is
+//!   unchanged.
 //!
 //! Terrain and details are made with the setting as it is when a match
 //! starts; [`apply_scenery`] follows it when it changes during a match.
@@ -43,6 +45,10 @@ pub fn scenery_flag(on: bool) -> f32 {
     }
 }
 
+/// How many lamps `grade.wesl` can hold. The street, crowd repeat included,
+/// fits; anything past this is left unlit rather than growing the uniform.
+pub(in crate::render) const GRADE_LAMPS: usize = 64;
+
 /// The picture of the map, stretched over the window and graded
 /// (`assets/shaders/grade.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -53,6 +59,24 @@ pub struct GradeMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub picture: Handle<Image>,
+    /// (mode 0 off / 1 dusk / 2 cycle, sun elevation sine, lamp gain, count).
+    /// Zero while prototype lighting is off, so the shader skips that work.
+    #[uniform(3)]
+    pub light: Vec4,
+    /// Lamp centers in world pixels: (x, y, height above the ground, 1).
+    #[uniform(4)]
+    pub lamps: [Vec4; GRADE_LAMPS],
+}
+
+impl GradeMaterial {
+    pub(in crate::render) fn new(picture: Handle<Image>, grade: f32) -> Self {
+        Self {
+            params: Vec4::new(grade, 0.0, 0.0, 0.0),
+            picture,
+            light: Vec4::ZERO,
+            lamps: [Vec4::ZERO; GRADE_LAMPS],
+        }
+    }
 }
 
 impl Material2d for GradeMaterial {

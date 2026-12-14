@@ -1,0 +1,97 @@
+"""Manifest fields for the Asian citizen's walk. No Blender."""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import post
+
+
+class ManifestTests(unittest.TestCase):
+    def test_partial_bake_writes_the_selected_culture_and_all_three_layers(self):
+        # Empty margins deliberately differ between frames and directions.
+        # The packer must preserve the location of each dot within a shared
+        # crop, even when the heading count changes between clips.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            frames = root / "citizen_asian"
+            frames.mkdir()
+            (root / "data").mkdir()
+            out = root / "data/art.roe"
+            out.write_text('    citizens: {\n        "asian": (old),\n        "other": (kept),\n    },\n')
+            info = {"directions": 8, "anchor": [8, 5], "animations": {"walk": 2, "idle": 1},
+                    "animation_directions": {"walk": 16}, "animation_extra": {"walk": {"stride": 2.25}}}
+            config = {"density": 3, "supersample": 1}
+            (root / "meta.json").write_text(json.dumps({"citizen_asian": info, "_config": config}))
+            for anim, rows in [("walk", 16), ("idle", 8)]:
+                for row in range(rows):
+                    for frame in range(info["animations"][anim]):
+                        img = Image.new("RGBA", (28, 28))
+                        img.putpixel((6 + frame, 6 + row), (255, 255, 255, 255))
+                        for suffix in ("", "_mask"):
+                            img.save(frames / f"{anim}_{row}_{frame}{suffix}.png")
+            args = ["post.py", str(root), "--only", "citizen_asian"]
+            with patch.object(post, "ASSETS", tmp), patch.object(sys, "argv", args):
+                post.main()
+            text = out.read_text()
+            self.assertIn('"other": (kept)', text)
+            self.assertNotIn("(old)", text)
+            self.assertIn("directions: Some(16)", text)
+            for layer in ("base", "team", "silhouette"):
+                with Image.open(root / f"sprites/units/citizen_asian_walk_{layer}.png") as img:
+                    w, h = img.width // 2, img.height // 16
+                    for row in range(16):
+                        for frame in range(2):
+                            x = frame * w + (w - 2) // 2 + frame
+                            y = row * h + (h - 16) // 2 + row
+                            expected = round(post.SILHOUETTE_FILL * 255) if layer == "silhouette" else 255
+                            self.assertEqual(img.getpixel((x, y))[3], expected, (layer, row, frame))
+
+    def test_numbers_keep_a_decimal(self):
+        self.assertEqual(post.fmt_num(12), "12.0")
+        self.assertEqual(post.fmt_num(2), "2.0")
+        self.assertEqual(post.fmt_num(2.25), "2.25")
+        self.assertEqual(post.fmt_num(16 * 2 / 2.25), "14.222222")
+
+    def test_walk_carries_headings_and_stride_only(self):
+        unit = {
+            "sheet": "sprites/units/citizen_asian_{anim}_{layer}.png",
+            "footprint": 72.9,
+            "directions": 8,
+            "animations": {
+                "idle": {"frames": 6, "fps": 6.0, "frame": (100, 120), "anchor": (24.0, 9.0)},
+                "walk": {
+                    "frames": 16,
+                    "fps": 16 * 2 / 2.25,
+                    "frame": (120, 130),
+                    "anchor": (40.0, 18.0),
+                    "directions": 16,
+                    "stride": 2.25,
+                },
+            },
+        }
+        text = "\n".join(post.citizen_block(unit, 8))
+        self.assertIn("directions: 8,", text)
+        idle = next(line for line in text.splitlines() if '"idle"' in line)
+        walk = next(line for line in text.splitlines() if '"walk"' in line)
+        self.assertNotIn("stride", idle)
+        self.assertNotIn("directions: Some", idle)
+        self.assertIn("fps: 6.0,", idle)
+        self.assertIn("frames: 16, fps: 14.222222,", walk)
+        self.assertIn("directions: Some(16)", walk)
+        self.assertIn("stride: Some(2.25)", walk)
+        self.assertGreater(walk.index("anchor:"), walk.index("fps:"))
+        self.assertGreater(walk.index("directions:"), walk.index("anchor:"))
+        self.assertGreater(walk.index("stride:"), walk.index("directions:"))
+
+
+if __name__ == "__main__":
+    unittest.main()

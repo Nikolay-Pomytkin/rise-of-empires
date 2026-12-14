@@ -6,7 +6,7 @@ Usage (from the repo root, after render_all.py):
     python3 tools/art/post.py target/art/raw --only oil_well oil_seep portrait:oil_well
 
 With `--only`, just the named sprites (and the rest of their frame group),
-units (`units.<key>`, or a unit's sheet key), portraits (`portrait:<name>`)
+units and citizen looks (such as `citizen_asian`), portraits (`portrait:<name>`)
 and the ground details' atlases (`doodads`) are processed, and their entries
 in art.roe are replaced or added; the rest
 of the manifest and every other image stay as they are. A full run rebuilds
@@ -84,6 +84,7 @@ RARE_SITES = tuple(
 ASSETS_CFG = {
     "town_center": ("buildings", 6, 0.0, 2.0),
     "barracks": ("buildings", 6, 0.0, 1.75),
+    "encampment_asian": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
     "siege_factory": ("buildings", 6, 0.0, 1.75),
     "castle": ("buildings", 6, 0.0, 2.0),
@@ -657,17 +658,22 @@ def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_
     return out
 
 
-def crop(images, anchor, margin=2):
-    """Crop a set of same-size frames to their shared alpha bounds."""
-    union = np.zeros(next(iter(images)).shape[:2])
-    for img in images:
-        union = np.maximum(union, img[..., 3])
+def _crop_union(union, anchor, margin=2):
+    """The crop box `crop` would return for frames whose alpha is `union`."""
     x0, y0, x1, y1 = alpha_bbox(union)
     h, w = union.shape
     x0, y0 = max(0, x0 - margin), max(0, y0 - margin)
     x1, y1 = min(w, x1 + margin), min(h, y1 + margin)
     new_anchor = (round(anchor[0] - x0, 2), round(anchor[1] - (h - y1), 2))
     return (x0, y0, x1, y1), new_anchor
+
+
+def crop(images, anchor, margin=2):
+    """Crop a set of same-size frames to their shared alpha bounds."""
+    union = np.zeros(next(iter(images)).shape[:2])
+    for img in images:
+        union = np.maximum(union, img[..., 3])
+    return _crop_union(union, anchor, margin)
 
 
 def frame_group(name):
@@ -758,7 +764,7 @@ def main():
         }
         citizens = {
             name.removeprefix("citizen_"): citizen_sheets(raw, name, meta[name], ss, density)
-            for name in citizen_looks
+            for name in [*(f"citizen_{culture}" for culture in CULTURES), *citizen_looks]
             if name in only
         }
         wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
@@ -795,56 +801,117 @@ def main():
     write_manifest(density, manifest_sprites, citizen, variants, units, terrain, doodads, portraits)
 
 
+def direction_count(info, anim):
+    """Headings for one clip. The look stays at `info['directions']`."""
+    custom = info.get("animation_directions") or {}
+    if anim in custom:
+        return int(custom[anim])
+    return int(info["directions"])
+
+
+def fmt_num(n):
+    """Compact decimal that keeps a trailing .0: 12 stays 12.0, 2.25 stays 2.25."""
+    text = f"{float(n):.6f}".rstrip("0").rstrip(".")
+    if "." not in text:
+        text += ".0"
+    return text
+
+
 def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shadow_r=CITIZEN_SHADOW, ground=CITIZEN_GROUND, fps=None):
     """Pack one citizen look's (or unit's) frames (`raw/<key>/`) into
     per-animation, per-layer sheets named `<key>_<anim>_<layer>.png` (base,
-    team and silhouette)."""
+    team and silhouette).
+
+    Frames are cropped before packing. A clip with its own heading
+    count (the Asian citizen's 16-direction walk) does not pull the other
+    clips' scale down; if its sheet would pass 2048 px it gets its own
+    `density` instead.
+    """
     # How much render_all.py shrank the model; the shadow and ring follow.
     scale = info.get("scale", 1.0)
-    frames = {}  # (anim, dir, frame) -> {team: img}
-    for anim, count in info["animations"].items():
-        for d in range(info["directions"]):
+    counts = info["animations"]
+    dirs_of = {anim: direction_count(info, anim) for anim in counts}
+    crops = {}
+    # Keep only the visible part of each finished frame. A dense 16 x 16
+    # clip would otherwise retain several GiB of empty render margins.
+    frames = {}
+    for anim, count in counts.items():
+        union = None
+        for d in range(dirs_of[anim]):
             for f in range(count):
                 stem = os.path.join(key, f"{anim}_{d}_{f}")
-                frames[(anim, d, f)] = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True, outline_cut=True)
-    # Each animation is cropped to its own bounds: a jog needs far less
-    # room than a scythe's sweep or the rowboat, and every pixel of every
-    # sheet is held in texture memory.
-    crops = {}
-    for anim in info["animations"]:
-        imgs = [img for (a, _, _), per_team in frames.items() if a == anim for img in per_team.values()]
-        crops[anim] = crop(imgs, info["anchor"])
-    # One scale for all of them, so the unit keeps its size whatever it
-    # does: shrink every frame if any animation's sheet would be too big.
+                per = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True, outline_cut=True)
+                if union is None:
+                    union = np.zeros(next(iter(per.values())).shape[:2])
+                alpha = np.maximum.reduce([img[..., 3] for img in per.values()])
+                np.maximum(union, alpha, out=union)
+                x0, y0, x1, y1 = alpha_bbox(alpha, threshold=0)
+                frames[anim, d, f] = (x0, y0, {
+                    layer: img[y0:y1, x0:x1].copy() for layer, img in per.items()
+                })
+        crops[anim] = _crop_union(union, info["anchor"])
+        del union
+    # One scale for the clips that share the look's heading count, so the
+    # unit keeps its size whatever it does. A clip with more headings is
+    # scaled on its own afterwards and does not shrink the others.
     fit = 1.0
-    for anim, count in info["animations"].items():
+    for anim, count in counts.items():
+        if dirs_of[anim] != info["directions"]:
+            continue
         (x0, y0, x1, y1), _ = crops[anim]
-        fit = min(fit, MAX_SHEET / ((x1 - x0) * count), MAX_SHEET / ((y1 - y0) * info["directions"]))
+        fit = min(fit, MAX_SHEET / ((x1 - x0) * count), MAX_SHEET / ((y1 - y0) * dirs_of[anim]))
     cap = UNIT_MAX_DENSITY.get(strip_era(key)[0])
     if cap is not None:
         fit = min(fit, cap / density)
     sheets = {}
-    for anim, count in info["animations"].items():
+    own = []
+    for anim, count in counts.items():
         box, anchor = crops[anim]
         cw, ch = box[2] - box[0], box[3] - box[1]
-        fw, fh = (cw, ch) if fit == 1.0 else (max(1, int(cw * fit)), max(1, int(ch * fit)))
+        dirs = dirs_of[anim]
+        anim_fit = fit
+        if dirs != info["directions"]:
+            anim_fit = min(fit, MAX_SHEET / max(cw * count, 1e-6), MAX_SHEET / max(ch * dirs, 1e-6))
+        fw = cw if anim_fit == 1.0 else max(1, int(cw * anim_fit))
+        fh = ch if anim_fit == 1.0 else max(1, int(ch * anim_fit))
+        extra = (info.get("animation_extra") or {}).get(anim) or {}
+        rate = float(extra.get("fps", (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0))))
         for layer in ("base", "team", "silhouette"):
-            sheet = np.zeros((fh * info["directions"], fw * count, 4))
-            for d in range(info["directions"]):
+            sheet = np.zeros((fh * dirs, fw * count, 4))
+            for d in range(dirs):
                 for f in range(count):
-                    img = frames[(anim, d, f)][layer][box[1] : box[3], box[0] : box[2]]
-                    if fit < 1.0:
+                    x, y, layers = frames[anim, d, f]
+                    tile = layers.pop(layer)
+                    # The shared crop can trim faint pixels at its edges.
+                    dx, dy = x - box[0], y - box[1]
+                    left, top = max(0, dx), max(0, dy)
+                    right, bottom = min(cw, dx + tile.shape[1]), min(ch, dy + tile.shape[0])
+                    img = np.zeros((ch, cw, 4))
+                    img[top:bottom, left:right] = tile[top - dy : bottom - dy, left - dx : right - dx]
+                    if anim_fit < 1.0:
                         img = resize(img, (fw, fh))
                     sheet[d * fh : (d + 1) * fh, f * fw : (f + 1) * fw] = finalize(img)
             write_png(sheet, os.path.join(ASSETS, "sprites", "units", f"{key}_{anim}_{layer}.png"))
-        sheets[anim] = {
+            del sheet
+        entry = {
             "frames": count,
-            "fps": (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0)),
+            "fps": rate,
             "frame": (fw, fh),
             "anchor": (anchor[0] * fw / cw, anchor[1] * fh / ch),
         }
+        if dirs != info["directions"]:
+            entry["directions"] = dirs
+        if "stride" in extra:
+            entry["stride"] = float(extra["stride"])
+        if anim_fit < fit - 1e-4:
+            entry["density"] = density * anim_fit
+            own.append(anim)
+        sheets[anim] = entry
     frames_note = ", ".join(f"{anim} {s['frame'][0]}x{s['frame'][1]}" for anim, s in sheets.items())
-    print(f"[post] {key}: {frames_note}" + (f" (shrunk to {fit:.3f} to fit {MAX_SHEET} px sheets)" if fit < 1.0 else ""))
+    note = f" (shrunk to {fit:.3f} to fit {MAX_SHEET} px sheets)" if fit < 1.0 else ""
+    if own:
+        note += f"; {', '.join(own)} packed on its own density"
+    print(f"[post] {key}: {frames_note}{note}")
     unit = {
         "sheet": f"sprites/units/{key}_{{anim}}_{{layer}}.png",
         "footprint": ring_width(ground * scale, density * fit),
@@ -1534,9 +1601,13 @@ def citizen_block(citizen, indent):
         if "sheet" in s:
             extra += f", sheet: Some({ron_str(s['sheet'])})"
         if "density" in s:
-            extra += f", density: Some({s['density']:.1f})"
+            extra += f", density: Some({fmt_num(s['density'])})"
+        if "directions" in s:
+            extra += f", directions: Some({int(s['directions'])})"
+        if "stride" in s:
+            extra += f", stride: Some({fmt_num(s['stride'])})"
         lines.append(
-            f"{pad}    {ron_str(anim)}: (frames: {s['frames']}, fps: {s['fps']:.1f}, "
+            f"{pad}    {ron_str(anim)}: (frames: {s['frames']}, fps: {fmt_num(s['fps'])}, "
             f"frame: ({s['frame'][0]}, {s['frame'][1]}), anchor: ({s['anchor'][0]:.2f}, {s['anchor'][1]:.2f}){extra}),"
         )
     lines.append(f"{pad}}},")

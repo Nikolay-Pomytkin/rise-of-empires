@@ -53,6 +53,14 @@ struct AnimDef {
     /// unit's.
     #[serde(default)]
     density: Option<f32>,
+    /// Headings in this clip, when it isn't the look's `directions`.
+    /// Old manifests omit it. RON writes `Some(16)`.
+    #[serde(default)]
+    directions: Option<u32>,
+    /// Tiles of displayed travel that play one cycle. Absent clips advance
+    /// on a clock, as before. RON writes `Some(2.25)`.
+    #[serde(default)]
+    stride: Option<f32>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -300,12 +308,20 @@ pub struct SheetAnim {
     /// animation's frames are cropped to their own bounds.
     pub size: Vec2,
     pub anchor: Anchor,
+    /// Rows in this sheet. A clip may have more headings than its look.
+    pub directions: usize,
+    /// Tiles of displayed travel per cycle, when the clip is driven by
+    /// distance. `None` keeps the clock.
+    pub stride: Option<f32>,
 }
 
 /// An animated unit's sheets: citizens, boats, scholars.
 pub struct CitizenArt {
     /// By animation; `Idle` is always there.
     anims: HashMap<CitizenAnim, SheetAnim>,
+    /// A shared angle is needed when clips use different row counts.
+    /// Cache this once for the look rather than scanning clips per sprite.
+    pub shared_heading: bool,
     pub directions: usize,
     /// The idle frame's size and anchor: the unit standing (its click box
     /// and the height of its health bar).
@@ -1605,6 +1621,70 @@ fn anchor(size: (u32, u32), anchor: (f32, f32)) -> Anchor {
     ))
 }
 
+/// The project’s texture size limit for browser compatibility.
+const MAX_TEXTURE: u32 = 2048;
+
+/// Headings in `def`: its own, or the look's when the manifest omits them.
+fn resolved_directions(def: &AnimDef, look_directions: u32) -> u32 {
+    def.directions.unwrap_or(look_directions)
+}
+
+/// Sheet size in texture pixels. Width is frames across, height is headings
+/// down: the same grid the atlas uses, with no padding and no offset.
+fn clip_extent(def: &AnimDef, look_directions: u32) -> Result<(u32, u32), String> {
+    let rows = resolved_directions(def, look_directions);
+    if def.frames == 0 || def.frame.0 == 0 || def.frame.1 == 0 || rows == 0 {
+        return Err("is empty".into());
+    }
+    if !def.fps.is_finite() || def.fps <= 0.0 {
+        return Err("has no frame rate".into());
+    }
+    if let Some(stride) = def.stride {
+        if !stride.is_finite() || stride <= 0.0 {
+            return Err("has no stride".into());
+        }
+    }
+    let width = def
+        .frame
+        .0
+        .checked_mul(def.frames)
+        .ok_or_else(|| "does not fit a sheet".to_owned())?;
+    let height = def
+        .frame
+        .1
+        .checked_mul(rows)
+        .ok_or_else(|| "does not fit a sheet".to_owned())?;
+    if width > MAX_TEXTURE || height > MAX_TEXTURE {
+        return Err(format!("is {width}x{height}, past {MAX_TEXTURE}"));
+    }
+    Ok((width, height))
+}
+
+/// Decoded RGBA bytes of one clip, counting the team and silhouette layers
+/// when the sheet has them.
+fn clip_bytes(def: &AnimDef, look_directions: u32, team: bool, silhouette: bool) -> u64 {
+    let rows = u64::from(resolved_directions(def, look_directions));
+    let texels = u64::from(def.frame.0)
+        .saturating_mul(u64::from(def.frames))
+        .saturating_mul(u64::from(def.frame.1))
+        .saturating_mul(rows);
+    let layers = 1 + u64::from(team) + u64::from(silhouette);
+    texels.saturating_mul(4 * layers)
+}
+
+/// Atlas index for a direction-major sheet: column is the frame, row is
+/// the heading. Out-of-range inputs stay on the sheet.
+pub(crate) fn atlas_index(
+    direction: usize,
+    frame: usize,
+    frames: usize,
+    directions: usize,
+) -> usize {
+    let frames = frames.max(1);
+    let directions = directions.max(1);
+    (direction % directions) * frames + frame % frames
+}
+
 /// Reject manifests the loader can't use, instead of panicking on them.
 fn validate(manifest: &Manifest) -> Result<(), String> {
     if manifest.density <= 0.0 {
@@ -1645,8 +1725,8 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
             return Err(format!("unit sheet {} has no idle animation", c.sheet));
         }
         for (name, def) in &c.animations {
-            if def.frames == 0 || def.fps <= 0.0 {
-                return Err(format!("animation {name} of {} is empty", c.sheet));
+            if let Err(err) = clip_extent(def, c.directions) {
+                return Err(format!("animation {name} of {} {err}", c.sheet));
             }
         }
     }
@@ -1689,8 +1769,12 @@ fn layer_paths(path: &str, silhouette: bool) -> (String, Option<String>, Option<
     }
 }
 
-pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let manifest: Manifest = match ron::from_str(MANIFEST) {
+pub fn load_art_assets(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    street: Option<Res<crate::miniatures::Street>>,
+) {
+    let mut manifest: Manifest = match ron::from_str(MANIFEST) {
         Ok(manifest) => manifest,
         Err(err) => {
             error!("Failed to parse assets/data/art.roe: {err}");
@@ -1700,6 +1784,10 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
     if let Err(err) = validate(&manifest) {
         error!("Unusable assets/data/art.roe: {err}");
         return;
+    }
+    // Keep the alternative canvas barracks out of ordinary match downloads.
+    if street.is_none() {
+        manifest.sprites.remove("encampment_asian");
     }
     let density = manifest.density;
     let tiles = manifest.terrain.tiles as f32;
@@ -2198,10 +2286,12 @@ fn citizen_art(
         .iter()
         .filter_map(|&anim| Some((anim, c.animations.get(anim.key())?)))
         .map(|(anim, def)| {
+            // Column is the frame, row is the heading. No padding, no offset.
+            let rows = resolved_directions(def, c.directions);
             let layout = TextureAtlasLayout::from_grid(
                 UVec2::new(def.frame.0, def.frame.1),
                 def.frames,
-                c.directions,
+                rows,
                 None,
                 None,
             );
@@ -2217,26 +2307,32 @@ fn citizen_art(
                 fps: def.fps,
                 size: Vec2::new(def.frame.0 as f32, def.frame.1 as f32) / density,
                 anchor: anchor(def.frame, def.anchor),
+                directions: rows as usize,
+                stride: def
+                    .stride
+                    .filter(|stride| stride.is_finite() && *stride > 0.0),
             };
             (anim, sheet)
         })
         .collect();
-    // Only the animations the client plays are loaded.
+    // Only the animations the client plays are loaded. A clip's own
+    // headings size its sheet, not the look's, when it overrides them.
     let bytes = CitizenAnim::ALL
         .iter()
         .filter_map(|anim| c.animations.get(anim.key()))
         .map(|def| {
-            let texels =
-                u64::from(def.frame.0 * def.frames) * u64::from(def.frame.1 * c.directions);
             let path = def.sheet.as_deref().unwrap_or(&c.sheet);
             let (_, team, silhouette) = layer_paths(path, c.silhouette);
-            texels * 4 * (1 + u64::from(team.is_some()) + u64::from(silhouette.is_some()))
+            clip_bytes(def, c.directions, team.is_some(), silhouette.is_some())
         })
         .sum();
     let idle = &anims[&CitizenAnim::Idle];
     let (size, idle_anchor) = (idle.size, idle.anchor);
     CitizenArt {
         bytes,
+        shared_heading: anims
+            .values()
+            .any(|sheet| sheet.directions != c.directions as usize || sheet.stride.is_some()),
         anims,
         directions: c.directions as usize,
         size,
@@ -2550,9 +2646,6 @@ mod tests {
         }
     }
 
-    /// The largest texture side WebGL2 guarantees (`MAX_TEXTURE_SIZE`).
-    const MAX_TEXTURE: u32 = 2048;
-
     #[test]
     fn every_unit_sheet_fits_a_webgl2_texture() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
@@ -2561,7 +2654,9 @@ mod tests {
             .chain(manifest.units.values());
         for unit in sheets {
             for (anim, def) in &unit.animations {
-                let (w, h) = (def.frame.0 * def.frames, def.frame.1 * unit.directions);
+                let (w, h) = clip_extent(def, unit.directions).unwrap_or_else(|err| {
+                    panic!("{} ({anim}) {err}", unit.sheet);
+                });
                 assert!(
                     w <= MAX_TEXTURE && h <= MAX_TEXTURE,
                     "{} ({anim}) is {w}x{h}",
@@ -2569,6 +2664,111 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_clip_may_carry_its_own_directions_and_stride() {
+        // What the art pipeline will write for the plain medieval Asian
+        // citizen's walk, and what every clip looks like until then.
+        let legacy: AnimDef =
+            ron::from_str("(frames: 8, fps: 12.0, frame: (138, 136), anchor: (44.16, 18.08))")
+                .expect("legacy clip");
+        assert_eq!(legacy.directions, None);
+        assert_eq!(legacy.stride, None);
+        assert_eq!(resolved_directions(&legacy, 8), 8);
+        assert_eq!(clip_extent(&legacy, 8).unwrap(), (138 * 8, 136 * 8));
+
+        let walk: AnimDef = ron::from_str(
+            "(frames: 16, fps: 14.222222, frame: (64, 80), anchor: (32.0, 10.0), \
+             directions: Some(16), stride: Some(2.25))",
+        )
+        .expect("stride clip");
+        assert_eq!(walk.directions, Some(16));
+        assert_eq!(walk.stride, Some(2.25));
+        assert!((walk.fps - 14.222222).abs() < 1.0e-5);
+        assert_eq!(resolved_directions(&walk, 8), 16);
+        // Height follows the clip's 16 headings, not the look's 8.
+        assert_eq!(clip_extent(&walk, 8).unwrap(), (64 * 16, 80 * 16));
+        let bytes = clip_bytes(&walk, 8, true, true);
+        assert_eq!(bytes, 64 * 16 * 80 * 16 * 4 * 3);
+
+        let look: CitizenDef = ron::from_str(
+            r#"(
+                sheet: "sprites/units/citizen_asian_{anim}_{layer}.png",
+                silhouette: true,
+                footprint: 72.9,
+                directions: 8,
+                animations: {
+                    "idle": (frames: 6, fps: 6.0, frame: (112, 127), anchor: (24.0, 9.0)),
+                    "walk": (frames: 16, fps: 14.222222, frame: (64, 80), anchor: (32.0, 10.0), directions: Some(16), stride: Some(2.25)),
+                },
+            )"#,
+        )
+        .expect("look");
+        assert_eq!(
+            resolved_directions(&look.animations["idle"], look.directions),
+            8
+        );
+        assert!(look.animations["idle"].stride.is_none());
+        assert_eq!(
+            resolved_directions(&look.animations["walk"], look.directions),
+            16
+        );
+
+        // Column is the frame, row is the heading, and a 16-row index
+        // never addresses an 8-row sheet.
+        assert_eq!(atlas_index(0, 0, 16, 16), 0);
+        assert_eq!(atlas_index(1, 0, 16, 16), 16);
+        assert_eq!(atlas_index(15, 15, 16, 16), 15 * 16 + 15);
+        assert!(atlas_index(15, 15, 16, 16) < 16 * 16);
+        assert_eq!(atlas_index(16, 16, 16, 16), 0);
+        assert!(atlas_index(15, 3, 8, 8) < 8 * 8);
+    }
+
+    #[test]
+    fn the_shipped_asian_citizen_has_one_stride_clip() {
+        let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        validate(&manifest).expect("art.roe is usable");
+        let asian = &manifest.citizens["asian"];
+        let walk = &asian.animations["walk"];
+        assert_eq!(walk.stride, Some(2.25));
+        assert_eq!(resolved_directions(walk, asian.directions), 16);
+        assert_eq!(walk.frames, 16);
+        assert!((walk.fps - 14.222222).abs() < 1.0e-4);
+        for (name, def) in &asian.animations {
+            if name != "walk" {
+                assert_eq!(def.directions, None, "{name}");
+                assert_eq!(def.stride, None, "{name}");
+            }
+            clip_extent(def, asian.directions).unwrap_or_else(|err| panic!("{name} {err}"));
+        }
+    }
+
+    #[test]
+    fn a_bad_stride_or_an_oversized_clip_is_rejected() {
+        let mut manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
+        let walk = manifest
+            .citizens
+            .get_mut("asian")
+            .unwrap()
+            .animations
+            .get_mut("walk")
+            .unwrap();
+        walk.directions = Some(0);
+        assert!(clip_extent(walk, 8).is_err());
+        walk.directions = Some(16);
+        walk.frames = 16;
+        walk.frame = (64, 80);
+        for stride in [0.0, -2.25, f32::NAN, f32::INFINITY] {
+            walk.stride = Some(stride);
+            assert!(clip_extent(walk, 8).is_err());
+        }
+        walk.stride = Some(2.25);
+        assert!(clip_extent(walk, 8).is_ok());
+        // These cells fit into the look's eight rows but exceed the height
+        // limit with the clip's sixteen headings.
+        walk.frame = (64, 200);
+        assert!(validate(&manifest).is_err());
     }
 
     #[test]

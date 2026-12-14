@@ -3421,39 +3421,10 @@ def barracks_mediterranean():
 
 
 def barracks_asian():
-    """A timber hall on a stone base under a curved roof: a lattice front,
-    a rack of spears, a straw practice post, a drum and banners."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=34)
-    _platform(m, 0, 0, 2.6, 1.9, 0.24, seed=34)
-    for k in range(2):
-        box((0.8 - k * 0.1, 0.24 - k * 0.1, 0.12), (0, -1.05 + k * 0.05, 0.06 + k * 0.12), m["cut_stone"])
-    _asian_walls(m, 0, 0.05, 2.2, 1.4, 0.24, 0.95, bays_front=3, bays_left=2, door_bay=1, lit=((True, 0),))
-    tiled_pagoda(2.2, 1.4, 0.45, (0, 0.05, 0.95), m["tile_dark"], overhang=0.3, flare=0.2, ridge=0.6, trim=m["team"], seed=34)
-    _paper_lantern(m, -1.2, -0.75, 0.78)
-    cylinder(0.004, 0.12, (-1.2, -0.75, 0.9), m["iron"], verts=4)
-    # Rack of spears and halberds on the left.
-    root = _root(-1.42, -0.05, 0.0, -math.pi / 2)
-    for dx in (-0.4, 0.4):
-        box((0.05, 0.05, 0.6), (dx, 0, 0.3), m["lacquer"], parent=root)
-    box((0.9, 0.05, 0.05), (0, 0, 0.58), m["lacquer"], parent=root)
-    box((0.9, 0.06, 0.04), (0, 0.04, 0.15), m["lacquer"], parent=root)
-    for k in range(6):
-        dx = -0.34 + k * 0.136
-        cylinder(0.012, 1.1, (dx, 0.03, 0.56), m["bamboo"], verts=6, rot=(math.radians(-6), 0, 0), parent=root)
-        box((0.02, 0.03, 0.14), (dx, -0.03, 1.13), m["metal"], parent=root)
-    # Straw practice post and an archery butt.
-    cylinder(0.035, 0.7, (0.75, -1.15, 0.35), m["timber"], verts=8)
-    straw = cylinder(0.07, 0.36, (0.75, -1.15, 0.5), m["straw"], verts=10)
-    lumpy(straw, strength=0.01, size=0.03, seed=3)
-    for z in (0.38, 0.62):
-        ring(0.072, 0.01, (0.75, -1.15, z), m["rope"], segments=10)
-    _archery_target(m, 1.5, -0.7, rot=math.radians(-55))
-    _taiko(m, -0.75, -1.2, rot=0.2)
-    _rice_bales(m, 1.5, 0.35, rot=math.radians(90))
-    _nobori(m, 1.25, -1.05)
-    _nobori(m, -1.4, 0.9)
-    _stone_lantern(m, -0.4, -1.3, s=0.8)
+    """Red drum gallery on a square watch room beside a low tiled drill hall."""
+    import medieval_yards
+
+    medieval_yards.barracks()
 
 
 # Stables ---------------------------------------------------------------------
@@ -3702,54 +3673,10 @@ def stable_mediterranean():
 
 
 def stable_asian():
-    """A timber stable on a stone base under a curved tile roof with team
-    eaves: stalls with team half doors and a horse looking out, a paddock
-    fenced in bamboo with a horse and a trough, straw bales, banners and a
-    stone lantern."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=43)
-    x0, x1, y0, y1 = -1.3, 1.3, -0.05, 1.1
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    z0, H = 0.16, 0.8
-    _platform(m, cx, cy, x1 - x0 + 0.14, y1 - y0 + 0.14, z0, seed=43)
-    box((x1 - x0, y1 - y0, H - z0), (cx, cy, (z0 + H) / 2), m["wood"])
-    front, left = Wall("-y", y0), Wall("-x", x0)
-    for wall, a, b in ((front, x0, x1), (left, y0, y1)):
-        n = int((b - a) / 0.11)
-        for k in range(n + 1):
-            wall.box(a + (b - a) * k / n, (z0 + H) / 2, 0.018, H - z0, 0.01, tint(m["timber"], 1.2), bevel=False)
-        wall.box((a + b) / 2, H - 0.06, b - a + 0.08, 0.06, 0.05, m["lacquer"], out=0.02)  # tie beam
-        wall.box((a + b) / 2, z0 + 0.03, b - a + 0.06, 0.06, 0.05, m["wood"])
-    for wall, us in ((front, (x0, -0.645, 0.0, 0.645, x1)), (left, (y0, cy, y1))):
-        for u in us:
-            p = wall.pt(u, 0.0, 0.035)
-            cylinder(0.045, H - z0, (p[0], p[1], (z0 + H) / 2), m["lacquer"], verts=10)
-            box((0.09, 0.09, 0.04), (p[0], p[1], H - 0.02), m["wood"])
-    stalls = (-0.97, -0.32, 0.32, 0.97)
-    for i, u in enumerate(stalls):
-        _stall_door(m, front, u, w=0.32, h=0.52, z0=z0, open_top=i != 2, frame="lacquer")
-    _horse_peek(front, stalls[1], z0 + 0.44, "chestnut", turn=-0.2)
-    _shoji(m, left, 0.35, 0.8, z0 + 0.2, H - 0.12, cols=3, rows=3)
-    tiled_pagoda(x1 - x0, y1 - y0, 0.3, (cx, cy, H), m["tile_dark"], overhang=0.2, flare=0.12, ridge=1.6, trim=m["team"], seed=43)
-    for x in (-1.0, 0.0, 1.0):
-        cylinder(0.004, 0.1, (x, y0 - 0.22, H - 0.06), m["iron"], verts=4)
-        _paper_lantern(m, x, y0 - 0.22, H - 0.16, r=0.05)
-    # A paddock fenced in bamboo, a horse and a trough.
-    _bamboo_fence(m, (-1.45, -1.45), (0.36, -1.45))
-    _bamboo_fence(m, (-1.45, -1.45), (-1.45, -0.32))
-    _bamboo_fence(m, (0.36, -1.45), (0.36, -0.95))
-    _bamboo_fence(m, (-1.45, -0.32), (-0.8, -0.32))
-    _paddock_horse(-0.65, -0.9, math.radians(35), "bay", t=0.1, graze=True)
-    _trough(m, -1.27, -0.7, rot=math.pi / 2, length=0.44)
-    _bucket(m, -1.2, -1.2)
-    # The yard: straw bales, a saddle, banners and a stone lantern.
-    _rice_bales(m, 1.15, -0.45, rot=math.pi / 2)
-    _hay_pile(m, 0.05, -1.15, r=0.15, seed=43)
-    _saddle_rack(m, 0.7, -0.55, rot=0.15)
-    _nobori(m, 0.62, -1.3, 1.5)
-    _nobori(m, -1.42, 0.95, 1.5)
-    _stone_lantern(m, 1.2, -1.15, s=0.85)
-    _pine(m, 1.45, 0.5, seed=43)
+    """Long open-bay stable under a deep eave, with a grazing chestnut."""
+    import medieval_yards
+
+    medieval_yards.stable()
 
 
 def _siege_engine(kind, x, y, rot, s=0.85, built=True):

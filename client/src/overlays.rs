@@ -243,19 +243,14 @@ pub fn update_silhouettes(
             continue;
         };
         let at = unit_transform.translation;
-        let shown = visual.revealed
-            && *unit_visibility != Visibility::Hidden
-            && view.is_none_or(|view| view.contains(at.truncate()))
-            && hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
-        visibility.set_if_neq(if shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if !shown {
+        if !visual.revealed
+            || *unit_visibility == Visibility::Hidden
+            || view.is_some_and(|view| !view.contains(at.truncate()))
+        {
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        transform.translation = at.truncate().extend(layers::SILHOUETTE);
+        // A unit in view may cross behind a roof on any frame.
         let sheet = citizen.sheet(&art);
         if let Some(image) = sheet.and_then(|sheet| sheet.layers.silhouette.as_ref()) {
             if sprite.image != *image {
@@ -274,6 +269,13 @@ pub fn update_silhouettes(
         if sprite.color != silhouette.tint {
             sprite.color = silhouette.tint;
         }
+        let shown = hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
+        visibility.set_if_neq(if shown {
+            transform.translation = at.truncate().extend(layers::SILHOUETTE);
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
