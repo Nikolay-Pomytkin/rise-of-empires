@@ -1,8 +1,9 @@
 //! Opt-in study of light on a sprite world. There is no list of lights in
-//! the fullscreen shader. Each participating building shares two materials
-//! with every other instance of the same artwork. Depth and fog follow its
+//! the fullscreen shader. Instances of each artwork share materials for
+//! ground, surfaces and, at docks, reflections. Depth and fog follow the
 //! existing root, so the glow vanishes when its sprite does.
 mod readers;
+mod wake;
 
 use std::collections::HashMap;
 
@@ -20,20 +21,30 @@ use bevy::sprite_render::{Material2dKey, Material2dPipeline};
 use shared::{EntityType, ResourceType, UnitType};
 
 use super::{GradeMaterial, LandMaterial, RoadMaterial, WaterMaterial};
-use crate::presentation::{CitizenVisual, SimVisual};
+use crate::overlays::{Silhouette, TeamLayer};
+use crate::presentation::{CitizenVisual, SelectionRing, SimVisual};
 
 pub struct SunlightPlugin;
 impl Plugin for SunlightPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(Material2dPlugin::<Relief>::default())
-            .init_resource::<StudySun>()
-            .init_resource::<LotAtlas>()
-            .add_systems(Update, set_hour)
-            .add_systems(PostUpdate, readers::study)
-            .add_systems(
-                PostUpdate,
-                (attach, unit_contacts, illuminate, show_lots).chain(),
-            );
+        app.add_plugins((
+            Material2dPlugin::<Relief>::default(),
+            SpriteMaterialPlugin::<PreserveColor>::default(),
+        ))
+        .init_resource::<StudySun>()
+        .init_resource::<LotAtlas>()
+        .add_systems(Update, set_hour.before(super::apply_render_scale))
+        .add_systems(
+            Update,
+            protect_colors
+                .after(set_hour)
+                .after(crate::overlays::update_silhouettes),
+        )
+        .add_systems(PostUpdate, readers::study)
+        .add_systems(
+            PostUpdate,
+            (attach, unit_contacts, wake::update, illuminate, show_lots).chain(),
+        );
     }
 }
 
@@ -53,7 +64,7 @@ impl Default for StudySun {
             .filter(|x| x.is_finite());
         Self {
             enabled: h.is_some(),
-            hour: h.unwrap_or(15.5).rem_euclid(24.),
+            hour: h.unwrap_or(16.8).rem_euclid(24.),
             lamps: std::env::var_os("ROE_NO_LAMPS").is_none(),
             cycle: false,
         }
@@ -81,16 +92,103 @@ fn set_hour(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut sun: ResMut<St
     }
 }
 
-// The display target has an alpha channel. Preserve the contribution of
-// actual light sources there so the final exposure leaves them luminous
-// while darkening orange roof tiles and autumn trees normally. Intervening
-// opaque sprites replace alpha as usual, occluding the light behind them.
+// Keep normal RGB blending. In map alpha, 1 is ordinary scenery and 0
+// means a fully visible lamp or player marking. Each subsequent ordinary
+// sprite (including fog) covers the signal by its own opacity.
+fn preserve_color(desc: &mut RenderPipelineDescriptor) {
+    if let Some(target) = desc
+        .fragment
+        .as_mut()
+        .and_then(|f| f.targets.first_mut())
+        .and_then(Option::as_mut)
+    {
+        target.blend = Some(BlendState {
+            color: BlendState::ALPHA_BLENDING.color,
+            alpha: BlendComponent {
+                src_factor: BlendFactor::Zero,
+                dst_factor: BlendFactor::OneMinusSrcAlpha,
+                operation: BlendOperation::Add,
+            },
+        });
+    }
+}
+
+// Extend the original Bevy sprite in place. It still uses its own atlas,
+// team tint, slicing, visibility and depth, with no additional draw.
+#[derive(Asset, Reflect, AsBindGroup, Clone)]
+struct PreserveColor {}
+
+impl MaterialExtension2d for PreserveColor {
+    fn specialize(
+        _: &Material2dPipeline,
+        desc: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: Material2dKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        preserve_color(desc);
+        Ok(())
+    }
+}
+
+type Marking = Or<(
+    With<TeamLayer>,
+    With<Silhouette>,
+    With<SelectionRing>,
+    With<super::HealthBar>,
+    With<super::HealthFill>,
+)>;
+
+fn protect_colors(
+    mut commands: Commands,
+    sun: Res<StudySun>,
+    mut materials: ResMut<Assets<PreserveColor>>,
+    mut handle: Local<Option<Handle<PreserveColor>>>,
+    mut markings: Query<
+        (
+            Entity,
+            Ref<Sprite>,
+            Has<SpriteMaterial<PreserveColor>>,
+            Option<&mut Mesh2d>,
+        ),
+        Marking,
+    >,
+) {
+    if !sun.enabled && handle.is_none() {
+        return;
+    }
+    if !sun.enabled {
+        for (entity, _, protected, _) in &markings {
+            if protected {
+                commands
+                    .entity(entity)
+                    .remove::<SpriteMaterial<PreserveColor>>();
+            }
+        }
+        *handle = None;
+        return;
+    }
+    let handle = handle.get_or_insert_with(|| materials.add(PreserveColor {}));
+    for (entity, sprite, protected, mesh) in &mut markings {
+        if !protected {
+            commands
+                .entity(entity)
+                .insert(SpriteMaterial(handle.clone()));
+        } else if sprite.is_changed() {
+            // SpriteMaterial reuses an unchanged atlas cell. Requeue its
+            // depth on the in-between frames marked by sync_team_layers.
+            if let Some(mut mesh) = mesh {
+                mesh.set_changed();
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct SurfacePass(bool);
 
 impl From<&Relief> for SurfacePass {
     fn from(m: &Relief) -> Self {
-        Self(m.light.w > 0.5)
+        Self(m.light.w == SURFACE || m.light.w == QUAY_SURFACE || m.light.w == REFLECTION)
     }
 }
 
@@ -115,21 +213,7 @@ impl Material2d for Relief {
         key: Material2dKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         if key.bind_group_data.0 {
-            if let Some(target) = desc
-                .fragment
-                .as_mut()
-                .and_then(|f| f.targets.first_mut())
-                .and_then(Option::as_mut)
-            {
-                target.blend = Some(BlendState {
-                    color: BlendState::ALPHA_BLENDING.color,
-                    alpha: BlendComponent {
-                        src_factor: BlendFactor::Zero,
-                        dst_factor: BlendFactor::OneMinusSrcAlpha,
-                        operation: BlendOperation::Add,
-                    },
-                });
-            }
+            preserve_color(desc);
         }
         Ok(())
     }
@@ -144,7 +228,24 @@ struct LotAtlas {
     quad: Option<Handle<Mesh>>,
     incense: Option<Handle<Relief>>,
     contacts: HashMap<Contact, (Handle<Mesh>, Handle<Relief>)>,
-    lots: HashMap<String, [Handle<Relief>; 2]>,
+    lots: HashMap<String, Vec<Handle<Relief>>>,
+}
+
+// Modes of sunlight.wesl. A quay has a fourth texture row
+// for reflection rays. It is drawn between water and sand, under the boats.
+const SURFACE: f32 = 1.;
+const QUAY_GROUND: f32 = 2.;
+const QUAY_SURFACE: f32 = 3.;
+const REFLECTION: f32 = 4.;
+
+fn passes(key: &str) -> &'static [f32] {
+    if key.starts_with("tree_") {
+        &[-1.]
+    } else if key.starts_with("dockyard_") {
+        &[QUAY_GROUND, QUAY_SURFACE, REFLECTION]
+    } else {
+        &[0., SURFACE]
+    }
 }
 
 // Registration is measured by the baker. Every subject has the same
@@ -224,7 +325,7 @@ fn unit_contacts(
         // Between water and sand in terrain::layer_z. The beach clips
         // the far arc of the ripple, including while a passenger disembarks.
         let z = if motion.afloat() {
-            super::layers::GROUND - 0.015 - parent.translation.z
+            super::terrain::WAKE_Z - parent.translation.z
         } else {
             -0.0002
         };
@@ -246,8 +347,8 @@ fn unit_contacts(
         let (quad, material) = atlas.contacts.entry(mark).or_insert_with(|| {
             let (width, height, mode) = match mark {
                 Contact::Foot => (84., 40., -2.),
-                Contact::Hull => (84., 42., -3.),
-                Contact::Ship => (154., 77., -3.),
+                Contact::Hull => (126., 63., -3.),
+                Contact::Ship => (231., 115.5, -3.),
             };
             (
                 meshes.add(Rectangle::new(width, height)),
@@ -265,6 +366,11 @@ fn unit_contacts(
                 Transform::from_xyz(0., 0., z),
             ))
             .id();
+        if mark != Contact::Foot {
+            commands
+                .entity(child)
+                .insert((wake::Wake::default(), bevy::mesh::MeshTag::new(0)));
+        }
         commands.entity(root).insert(ContactMark(mark, child));
     }
 }
@@ -301,7 +407,6 @@ fn attach(
         let Some((key, [x, y, w, h])) = lot(sprite) else {
             continue;
         };
-        let tree = key.starts_with("tree_");
         let quad = atlas
             .quad
             .get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.)))
@@ -317,7 +422,7 @@ fn attach(
                 })
                 .clone()
         });
-        let pair = atlas.lots.entry(key.to_owned()).or_insert_with(|| {
+        let layers = atlas.lots.entry(key.to_owned()).or_insert_with(|| {
             let maps = server
                 .load_builder()
                 .with_settings(|settings: &mut ImageLoaderSettings| {
@@ -326,12 +431,15 @@ fn attach(
                     settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
                 })
                 .load(format!("sunlight/{key}.png"));
-            [if tree { -1. } else { 0. }, 1.].map(|surface| {
-                materials.add(Relief {
-                    maps: maps.clone(),
-                    light: Vec4::new(0., 0., 0., surface),
+            passes(key)
+                .iter()
+                .map(|&mode| {
+                    materials.add(Relief {
+                        maps: maps.clone(),
+                        light: Vec4::new(0., 0., 0., mode),
+                    })
                 })
-            })
+                .collect()
         });
         commands
             .entity(root)
@@ -350,10 +458,11 @@ fn attach(
                 }
                 // Under the selection ring for ground, over the team stripe for
                 // the facade. One grid step changes depth by 0.003.
-                for (handle, z) in pair
-                    .iter()
-                    .zip([0.7 - transform.translation.z, 0.000016])
-                    .take(if tree { 1 } else { 2 })
+                let depth = transform.translation.z;
+                for (handle, z) in
+                    layers
+                        .iter()
+                        .zip([0.7 - depth, 0.000016, super::terrain::REFLECTION_Z - depth])
                 {
                     children.spawn((
                         Mesh2d(quad.clone()),
@@ -434,6 +543,60 @@ mod tests {
     use std::io::Read;
 
     #[test]
+    fn only_markings_get_protection_and_the_switch_restores_the_sprite() {
+        let mut app = App::new();
+        app.insert_resource(StudySun {
+            enabled: false,
+            hour: 21.,
+            lamps: true,
+            cycle: false,
+        })
+        .init_resource::<Assets<PreserveColor>>()
+        .add_systems(Update, protect_colors);
+        let body = app.world_mut().spawn(Sprite::default()).id();
+        let mask = app
+            .world_mut()
+            .spawn((
+                TeamLayer { tint: Color::WHITE },
+                Sprite::default(),
+                ChildOf(body),
+                Visibility::Hidden,
+            ))
+            .id();
+        let selected = app
+            .world_mut()
+            .spawn((SelectionRing, Sprite::default()))
+            .id();
+        let protected = |app: &App, e| {
+            app.world()
+                .get::<SpriteMaterial<PreserveColor>>(e)
+                .is_some()
+        };
+        app.update();
+        assert!(!protected(&app, mask));
+        app.world_mut().resource_mut::<StudySun>().enabled = true;
+        app.update();
+        assert!(protected(&app, mask) && protected(&app, selected));
+        assert!(!protected(&app, body));
+        assert_eq!(
+            *app.world().get::<Visibility>(mask).unwrap(),
+            Visibility::Hidden
+        );
+        let new_owner = app
+            .world_mut()
+            .spawn((TeamLayer { tint: Color::BLACK }, Sprite::default()))
+            .id();
+        app.update();
+        assert!(protected(&app, new_owner));
+        app.world_mut().resource_mut::<StudySun>().enabled = false;
+        app.update();
+        for e in [mask, selected, new_owner] {
+            assert!(!protected(&app, e));
+            assert!(app.world().get::<Sprite>(e).is_some());
+        }
+    }
+
+    #[test]
     fn a_passenger_gains_and_loses_a_waterline_without_changing_unit_type() {
         use UnitType::*;
         for (kind, ashore) in [(Infantry, Some(Contact::Foot)), (Cavalry, None)] {
@@ -450,6 +613,11 @@ mod tests {
         assert!(frames().contains_key("town_center_large_asian"));
         assert!(frames().contains_key("university_asian"));
         assert!(frames().contains_key("tree_0"));
+        for side in ["px", "pz", "nx", "nz"] {
+            let key = format!("dockyard_{side}_mediterranean");
+            assert!(frames().contains_key(&key));
+            assert_eq!(passes(&key), [QUAY_GROUND, QUAY_SURFACE, REFLECTION]);
+        }
         for (name, &[x, y, w, h]) in frames() {
             assert!(x.is_finite() && y.is_finite() && w > 0. && h > 0.);
             let mut header = [0; 26];
@@ -463,6 +631,8 @@ mod tests {
             let height = u32::from_be_bytes(header[20..24].try_into().unwrap());
             let (density, rows) = if name.starts_with("tree_") {
                 (0.375, 1.)
+            } else if name.starts_with("dockyard_") {
+                (0.75, 4.)
             } else {
                 (0.75, 3.)
             };

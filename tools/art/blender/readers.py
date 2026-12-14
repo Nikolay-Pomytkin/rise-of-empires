@@ -27,11 +27,11 @@ def ease(a, b, x):
     return t * t * (3.0 - 2.0 * t)
 
 
-def pose(p, i, f):
+def pose(p, i, f, port):
     row, seat = SEATS[i]
     # Invert the game's projection at the point under the reader's hips.
     slot = i * POSES + f
-    # The scroll projects to the left. Leave room for its moving edge.
+    # The reading material projects left. Leave room for its moving edge.
     sx = WIDTH * (slot % COLS + 0.5 - COLS / 2) + 5
     sy = HEIGHT * (ROWS / 2 - slot // COLS - 0.5) - OFFSET
     x, y = sx / 64 + sy / 32, sy / 32 - sx / 64
@@ -63,6 +63,8 @@ def pose(p, i, f):
 
     # Underskirt over the knees. A sash fixes the robe to the waist.
     robe = "chalk" if i % 3 == 1 else "silk"
+    if port:
+        robe = ("indigo", "chalk", "madder", "chalk", "indigo", "silk")[i]
     cloth(
         [
             (0.064, 0.23, 0.14, 0.072),
@@ -105,39 +107,110 @@ def pose(p, i, f):
         "cap",
     )
     tilt = -0.43 + 0.51 * attend - 0.26 * nod
-    for dz, w, d, h in [(0.064, 0.207, 0.196, 0.058), (0.126, 0.163, 0.14, 0.078)]:
-        p.mesh.box(
-            at(0, head - sin(tilt) * dz, neck + cos(tilt) * dz),
-            (w, d, h),
-            p.mat["cap"],
-            (tilt, 0, yaw + turn),
+    if port:
+        # Folded linen cap, narrow contrasting band and a shoulder mantle.
+        linen = "chalk" if i % 3 != 1 else "madder"
+        cloth(
+            [
+                (neck + z, head - sin(tilt) * z, r, r)
+                for z, r in (
+                    (0.012, 0.103),
+                    (0.048, 0.126),
+                    (0.093, 0.108),
+                    (0.13, 0.082),
+                    (0.15, 0.027),
+                )
+            ],
+            linen,
         )
+        cloth(
+            [
+                (neck + z, head - sin(tilt) * z, r, r)
+                for z, r in ((0.035, 0.123), (0.055, 0.129), (0.069, 0.124))
+            ],
+            "ochre",
+        )
+        cloth(
+            [
+                (0.52 + bent, lean - 0.018, 0.181, 0.107),
+                (0.59 + bent, lean - 0.009, 0.19, 0.098),
+                (0.646 + bent, lean, 0.105, 0.082),
+            ],
+            linen,
+        )
+    else:
+        for dz, w, d, h in [(0.064, 0.207, 0.196, 0.058), (0.126, 0.163, 0.14, 0.078)]:
+            p.mesh.box(
+                at(0, head - sin(tilt) * dz, neck + cos(tilt) * dz),
+                (w, d, h),
+                p.mat["cap"],
+                (tilt, 0, yaw + turn),
+            )
     lift = 0.524 + 0.061 * read - 0.084 * straighten
     reach = 0.314 - 0.047 * read
     # Elbow and sleeve follow the roll in each hand. The far edge is higher.
-    p.mesh.box(at(0, reach, lift), (0.3, 0.152, 0.014), p.mat["canvas"], (0.47, 0, yaw))
+    if port:
+        # Twin leaves on a leather spine. The right leaf crosses the
+        # gutter at the end of the reading gesture, below the eyes.
+        p.mesh.box(
+            at(0, reach, lift), (0.337, 0.209, 0.037), p.mat["pine"], (0.47, 0, yaw)
+        )
+        for sign in (-1, 1):
+            p.mesh.box(
+                at(sign * 0.079, reach, lift + 0.026),
+                (0.15, 0.193, 0.017),
+                p.mat["chalk"],
+                (0.47, -sign * 0.09, yaw),
+            )
+        turn_angle = pi * ease(0.68, 0.85, t)
+        p.mesh.box(
+            at(0.074 * cos(turn_angle), reach, lift + 0.041 + 0.074 * sin(turn_angle)),
+            (0.148, 0.182, 0.006),
+            p.mat["canvas"],
+            (0.47, -turn_angle, yaw),
+        )
+    else:
+        p.mesh.box(
+            at(0, reach, lift), (0.3, 0.152, 0.014), p.mat["canvas"], (0.47, 0, yaw)
+        )
     for sign in (-1, 1):
         p.rod(at(sign * 0.078, 0.21, 0.067), at(sign * 0.078, 0.32, 0.06), 0.04, "cap")
-        p.rod(
-            at(sign * 0.07, head - 0.08, neck + 0.06),
-            at(sign * 0.065 + turn * 0.05, lean - 0.119, neck - 0.143),
-            0.015,
-            "cap",
-        )
+        if not port:
+            p.rod(
+                at(sign * 0.07, head - 0.08, neck + 0.06),
+                at(sign * 0.065 + turn * 0.05, lean - 0.119, neck - 0.143),
+                0.015,
+                "cap",
+            )
         elbow = at(sign * 0.175, 0.084 + lean * 0.55, 0.436 - 0.022 * straighten)
         wrist = at(sign * 0.142, reach - 0.044, lift - 0.024)
+        hand = at(sign * 0.138, reach, lift)
+        if port and sign == 1:
+            # Pinch the right corner, guide it past vertical, then let go.
+            pinch = ease(0.62, 0.68, t) - ease(0.78, 0.89, t)
+            follow = min(turn_angle, 1.9)
+            dx = pinch * (0.115 * cos(follow) - 0.138)
+            dz = pinch * (0.031 + 0.115 * sin(follow))
+            elbow = at(
+                0.175 + dx * 0.37,
+                0.084 + lean * 0.55,
+                0.436 + dz * 0.43 - 0.022 * straighten,
+            )
+            wrist = at(0.142 + dx * 0.82, reach - 0.044, lift - 0.024 + dz)
+            hand = at(0.138 + dx, reach - 0.016 * pinch, lift + dz)
         p.rod(at(sign * 0.116, lean, 0.569), elbow, 0.067, robe, 0.078)
         p.rod(elbow, wrist, 0.084, robe, 0.05)
-        p.rod(wrist, at(sign * 0.138, reach, lift), 0.04, "skin", 0.03)
-        p.rod(
-            at(sign * 0.15, reach - 0.078, lift - 0.039),
-            at(sign * 0.15, reach + 0.078, lift + 0.039),
-            0.016,
-            "chalk",
-        )
+        p.rod(wrist, hand, 0.04, "skin", 0.03)
+        if not port:
+            p.rod(
+                at(sign * 0.15, reach - 0.078, lift - 0.039),
+                at(sign * 0.15, reach + 0.078, lift + 0.039),
+                0.016,
+                "chalk",
+            )
 
 
-def bake(out):
+def bake(out, port):
     out.mkdir(parents=True, exist_ok=True)
     w, h = WIDTH * COLS, HEIGHT * ROWS
     scene = kit.reset_scene((int(w * DENSITY), int(h * DENSITY)))
@@ -151,10 +224,15 @@ def bake(out):
             silk=kit.paint("robe", (0.238, 0.49, 0.465)),
             cap=kit.paint("cap", (0.023, 0.019, 0.022)),
         )
+        if port:
+            p.mat.update(
+                indigo=kit.paint("indigo", (0.045, 0.095, 0.212)),
+                madder=kit.paint("madder", (0.504, 0.058, 0.034)),
+            )
         for f in range(POSES):
-            pose(p, i, f)
+            pose(p, i, f, port)
         p.finish()
-    kit.render_to(str(out / "readers.png"))
+    kit.render_to(str(out / ("readers_mediterranean.png" if port else "readers.png")))
     positions = [
         [round(BENCHES[row][0] + seat * 0.598, 4), BENCHES[row][1]]
         for row, seat in SEATS
@@ -163,4 +241,8 @@ def bake(out):
 
 
 if __name__ == "__main__":
-    bake(Path(sys.argv[-1]).resolve())
+    dest, *names = sys.argv[sys.argv.index("--") + 1 :]
+    for culture in names or ["asian", "mediterranean"]:
+        if culture not in ("asian", "mediterranean"):
+            raise ValueError(culture)
+        bake(Path(dest).resolve(), culture == "mediterranean")

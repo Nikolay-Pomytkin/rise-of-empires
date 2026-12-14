@@ -10,6 +10,13 @@ use crate::presentation::{Classroom, SimVisual};
 const POSES: usize = 48;
 const COLUMNS: usize = 18;
 const SEATS: usize = super::super::CLASSROOMS.len();
+const SHEETS: [(&str, &str); 2] = [
+    ("university_asian", "sunlight/readers.png"),
+    (
+        "university_mediterranean",
+        "sunlight/readers_mediterranean.png",
+    ),
+];
 
 fn places() -> &'static [[f32; 2]; SEATS] {
     static PLACES: std::sync::OnceLock<[[f32; 2]; SEATS]> = std::sync::OnceLock::new();
@@ -39,8 +46,8 @@ pub(super) fn study(
     sun: Res<StudySun>,
     time: Res<Time>,
     server: Res<AssetServer>,
-    mut sheet: Local<Option<Handle<Image>>>,
-    buildings: Query<&SimVisual>,
+    mut sheets: Local<[Option<Handle<Image>>; SHEETS.len()]>,
+    buildings: Query<(&SimVisual, &Sprite), Without<Classroom>>,
     mut classes: Query<(
         Entity,
         &ChildOf,
@@ -48,22 +55,23 @@ pub(super) fn study(
         &mut Sprite,
         Option<&mut Readers>,
     )>,
-    mut pupils: Query<&mut Sprite, Without<Classroom>>,
+    mut pupils: Query<&mut Sprite, (Without<Classroom>, Without<SimVisual>)>,
 ) {
-    if classes.is_empty() || (!sun.enabled && sheet.is_none()) {
+    if classes.is_empty() || (!sun.enabled && sheets.iter().all(Option::is_none)) {
         return;
     }
     for (entity, parent, class, mut still, previous) in &mut classes {
-        let Ok(building) = buildings.get(parent.parent()) else {
+        let Ok((building, root)) = buildings.get(parent.parent()) else {
             continue;
         };
-        let handle = (sun.enabled && class.0 > 0)
-            .then(|| {
-                sheet
-                    .get_or_insert_with(|| server.load("sunlight/readers.png"))
-                    .clone()
-            })
-            .filter(|image| server.is_loaded_with_dependencies(image));
+        // Match the actual building art, even after a capture or age change.
+        // Unmodelled universities keep their regular occupancy sprite.
+        let handle = (sun.enabled && class.0 > 0 && building.revealed)
+            .then(|| super::lot(root))
+            .flatten()
+            .and_then(|(key, _)| SHEETS.iter().position(|(name, _)| *name == key))
+            .map(|i| &*sheets[i].get_or_insert_with(|| server.load(SHEETS[i].1)))
+            .filter(|image| server.is_loaded_with_dependencies(*image));
         let Some(image) = handle else {
             if let Some(mut old) = previous {
                 for person in old.0.drain(..) {
@@ -85,6 +93,9 @@ pub(super) fn study(
             let rect = Some(frame(i, building.sim_id.0, time.elapsed_secs_f64()));
             if let Some(&reader) = roster.0.get(i) {
                 if let Ok(mut sprite) = pupils.get_mut(reader) {
+                    if sprite.image != *image {
+                        sprite.image = image.clone();
+                    }
                     if sprite.rect != rect {
                         sprite.rect = rect;
                     }
@@ -119,6 +130,25 @@ pub(super) fn study(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn reader_sheets_match_the_registered_universities_and_seat_grid() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        for (key, path) in SHEETS {
+            assert!(super::super::frames().contains_key(key));
+            let mut header = [0; 26];
+            std::fs::File::open(dir.join(path))
+                .unwrap()
+                .read_exact(&mut header)
+                .unwrap();
+            assert_eq!(&header[..8], b"\x89PNG\r\n\x1a\n");
+            let width = u32::from_be_bytes(header[16..20].try_into().unwrap());
+            let height = u32::from_be_bytes(header[20..24].try_into().unwrap());
+            assert_eq!(width as usize, COLUMNS * 80);
+            assert_eq!(height as usize, (SEATS * POSES).div_ceil(COLUMNS) * 96);
+        }
+    }
 
     #[test]
     fn poses_stay_within_their_own_seat_and_do_not_restart_with_occupancy() {

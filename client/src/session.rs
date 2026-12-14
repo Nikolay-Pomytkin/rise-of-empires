@@ -692,20 +692,6 @@ fn place_dev_capture_on_land(map: &GameMap, snapshot: &mut WorldSnapshot) {
     if snapshot.entities.is_empty() {
         return;
     }
-    // The army-on-water scene: the dockyard on a shore, the units on the
-    // water beside it. The shift below would pull them all onto land.
-    if snapshot
-        .entities
-        .iter()
-        .any(|e| e.entity_type == EntityType::Building(BuildingType::Dockyard))
-        && snapshot
-            .entities
-            .iter()
-            .any(|e| matches!(e.entity_type, EntityType::Unit(_)))
-    {
-        place_army_on_water(map, snapshot);
-        return;
-    }
     let (mut sx, mut sz, mut n) = (0.0_f64, 0.0_f64, 0.0_f64);
     for entity in &snapshot.entities {
         sx += f64::from(entity.position[0]);
@@ -827,12 +813,17 @@ impl SimSession {
         tick_rate: u32,
         seed: u64,
         setup: &SkirmishSetup,
-        mut snapshot: WorldSnapshot,
+        scene: &str,
     ) {
         let tick_rate = tick_rate.max(1);
         let (_runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
         let info = MatchInfo::new(seed, setup, (Vec::new(), Vec::new()));
-        place_dev_capture_on_land(info.map(), &mut snapshot);
+        let mut snapshot = crate::dev_capture::snapshot_for_scene(scene);
+        match scene {
+            "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
+            "waterfront" => {} // Already laid out on the fixed coast.
+            _ => place_dev_capture_on_land(info.map(), &mut snapshot),
+        }
         *self = Self {
             runtime: None,
             info: Some(info),
@@ -1349,8 +1340,7 @@ pub fn begin_match(
                 crate::dev_capture::empire_scene_age(&capture.scene),
             );
         } else {
-            let snapshot = crate::dev_capture::snapshot_for_scene(&capture.scene);
-            session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, snapshot);
+            session.start_dev_capture(DEFAULT_TICK_RATE, seed, &skirmish, &capture.scene);
         }
         if capture.show_hud {
             selection.select(if capture.scene == "army_afloat" {
@@ -1361,8 +1351,11 @@ pub fn begin_match(
         }
         record.begin(&session, None, false, console.changes);
         let opponents = computer_players(&skirmish);
-        *roster = if matches!(capture.scene.as_str(), "medieval_people" | "courtyard") {
-            crate::dev_capture::people_roster()
+        *roster = if matches!(
+            capture.scene.as_str(),
+            "medieval_people" | "courtyard" | "team_colors"
+        ) {
+            crate::dev_capture::people_roster(&capture.scene)
         } else {
             MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires)
         };

@@ -29,7 +29,7 @@ use crate::render::{
 };
 use crate::session::SimSession;
 
-mod locomotion;
+pub(crate) mod locomotion;
 
 #[derive(Resource, Clone)]
 pub struct MapExtents {

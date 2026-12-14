@@ -7,6 +7,7 @@ render is baked here. Each PNG is one linear data texture, never sRGB.
 
 from pathlib import Path
 import json
+import math
 import sys
 import struct
 import zlib
@@ -23,6 +24,34 @@ import render_all
 
 
 NAMES = "town_center_large town_center library temple stable barracks university market granary".split()
+PORT = [
+    "town_center",
+    "town_center_large",
+    "market",
+    "library",
+    "temple",
+    "university",
+] + [f"dockyard_{turn}" for turn in render_all.DOCK_TURNS]
+SUBJECTS = (
+    [s + "_asian" for s in NAMES]
+    + [s + "_mediterranean" for s in PORT]
+    + [f"tree_{i}{suffix}" for suffix in ("", "_desert") for i in range(3)]
+)
+# Small hanging oil lights tucked under the open arcades. Add only the
+# emitting cores in this pass, so daylight sprites and portraits stay intact.
+ARCADE_LIGHTS = {
+    "market_mediterranean": [
+        (-0.86, 0.64, 0.76),
+        (0.35, 0.64, 0.76),
+        (0.95, 0.64, 0.76),
+    ],
+    "university_mediterranean": [
+        (-1.05, 0.65, 0.72),
+        (0.0, 0.65, 0.72),
+        (0.69, -0.46, 0.72),
+    ],
+    "library_mediterranean": [(-0.67, 0.55, 0.89), (0.54, -0.74, 0.89)],
+}
 # In world pixels around the lot origin. The pagoda's spire reaches +195.
 W, H, BOTTOM = 864, 384, -128
 RIGHT = Vector((0.707107, -0.707107, 0.0))
@@ -42,25 +71,43 @@ KEYS = [
 def geometry():
     """Use evaluated vertex coordinates, including any bevels and instancing."""
     bpy.context.view_layer.update()
-    vertices, faces, emission = [], [], []
+    vertices, faces, emission, pigments = [], [], [], []
     for obj in bpy.context.evaluated_depsgraph_get().objects:
         if obj.type != "MESH" or obj.hide_render or obj.get("pad"):
             continue
         mesh = obj.data
         offset = len(vertices)
         vertices.extend(obj.matrix_world @ v.co for v in mesh.vertices)
-        lights = []
+        lights, paint = [], []
         for material in mesh.materials:
             name = material.name.split(".")[0] if material else ""
             lights.append(
-                {"river_paper": 0.66, "river_silk": 1.0, "lit panes": 1.0}.get(
-                    name, 0.0
-                )
+                {
+                    "river_paper": 0.66,
+                    "river_silk": 1.0,
+                    "lit panes": 1.0,
+                    "window_lit": 1.0,
+                    "quarter_window": 0.44,
+                }.get(name, 0.0)
             )
+            # The rippling image needs just the underlying warm and cool pigments.
+            ramp = (
+                material.node_tree.nodes.get("Color Ramp")
+                if material and material.node_tree
+                else None
+            )
+            rgb = ramp.color_ramp.elements[-1].color if ramp else (0.21, 0.18, 0.16)
+            paint.append((rgb[0], rgb[2]))
         for polygon in mesh.polygons:
             faces.append([i + offset for i in polygon.vertices])
             emission.append(lights[polygon.material_index] if lights else 0.0)
-    return BVHTree.FromPolygons(vertices, faces, epsilon=0.00001), emission, vertices
+            pigments.append(paint[polygon.material_index] if paint else (0.21, 0.16))
+    return (
+        BVHTree.FromPolygons(vertices, faces, epsilon=0.00001),
+        emission,
+        vertices,
+        pigments,
+    )
 
 
 def soften(a, radius):
@@ -176,6 +223,46 @@ def shadows(bvh, vertices, density=0.75):
     return np.hstack((atlas[:, :, :4], atlas[:, :, 4:]))[::-1]
 
 
+def reflection(bvh, emission, pigments, density, turn):
+    """Trace the virtual camera under the sea upward from the water plane.
+
+    This sees the undersides of the pier and the slip, and keeps the piles
+    fixed at their feet. The client disturbs these rays before drawing sand.
+    """
+    pixels = np.zeros((int(H * density), int(W * density * 2), 4), np.float32)
+    ray = kit.CAM_FWD.reflect(UP)
+    sun = sunlight(-0.6, 0.3)
+    for j in range(pixels.shape[0]):
+        y = (j + 0.5) / density + BOTTOM
+        for i in range(pixels.shape[1]):
+            x = (i + 0.5) / (2 * density) - W / 2
+            p = Vector((x / 64 + y / 32, y / 32 - x / 64, 0.001))
+            hit, n, index, _ = bvh.ray_cast(p, ray)
+            if hit is None:
+                continue
+            r, b = pigments[index]
+            shade = 0.26 + 0.58 * max(0, n.dot(sun))
+            pixels[j, i] = r * shade, b * shade, 1.0, emission[index]
+    # The cap under the jetty lamp blocks the flat-water ray. Sloped waves
+    # still catch the flame. Project its centre (models._dockyard_common)
+    # beneath the water and let the runtime break it into separate glints.
+    angle = math.radians(render_all.DOCK_TURNS[turn])
+    c, s = math.cos(angle), math.sin(angle)
+    lamp = Vector((3.21 * c + 1.34 * s, 3.21 * s - 1.34 * c, -0.65)) * kit.PX_PER_UNIT
+    u = (W / 2 + lamp.dot(kit.CAM_RIGHT)) * 2 * density
+    v = (lamp.dot(kit.CAM_UP) - BOTTOM) * density
+    y, x = np.ogrid[: pixels.shape[0], : pixels.shape[1]]
+    streak = (
+        np.maximum(
+            0, 1 - ((x - u) / (12 * density)) ** 2 - ((y - v) / (22 * density)) ** 2
+        )
+        ** 2
+    )
+    hot = pixels[:, :, 3]
+    hot[:] = np.maximum(hot, streak)
+    return pixels[::-1]
+
+
 def write_texture(path, pixels):
     # A plain RGBA8 PNG, including RGB values under zero alpha.
     def chunk(kind, data):
@@ -204,12 +291,22 @@ def bake(name, output):
     scene = kit.reset_scene()
     render_all.STATIC[name][0]()
     render_all._building_pass(scene, name)
-    bvh, lights, vertices = geometry()
+    for point in ARCADE_LIGHTS.get(name, ()):
+        kit.sphere(
+            0.055, point, kit.paint("window_lit", (1.0, 0.72, 0.36)), scale=(1, 1, 1.35)
+        )
+    bvh, lights, vertices, pigments = geometry()
     tree = name.startswith("tree_")
     density = 0.375 if tree else 0.75
     ground = shadows(bvh, vertices, density)
     west, east = np.hsplit(ground, 2)
     active = np.maximum(west.max(axis=2), east.max(axis=2))
+    quay = name.startswith("dockyard_")
+    if quay:
+        mirror = reflection(bvh, lights, pigments, density, name.split("_")[1])
+        active = np.maximum(
+            active, mirror.reshape(*active.shape, 2, 4).max(axis=(2, 3))
+        )
     if not tree:
         faces = surface(bvh, lights, vertices)
         # Work in shadow texels. Every shadow texel covers 2×2 face texels.
@@ -228,6 +325,8 @@ def bake(name, output):
     maps = (
         strip if tree else np.vstack((faces[y0 * 2 : y1 * 2, x0 * 2 : x1 * 2], strip))
     )
+    if quay:
+        maps = np.vstack((maps, mirror[y0:y1, x0 * 2 : x1 * 2]))
     write_texture(output / (name + ".png"), maps)
     # Offset from the ground anchor and extent, all in game world pixels.
     return [
@@ -247,6 +346,6 @@ if __name__ == "__main__":
     path.mkdir(parents=True, exist_ok=True)
     index = path / "frames.json"
     frames = json.loads(index.read_text()) if names and index.exists() else {}
-    for name in names or [s + "_asian" for s in NAMES] + ["tree_0", "tree_1", "tree_2"]:
+    for name in names or SUBJECTS:
         frames[name] = bake(name, path)
         index.write_text(json.dumps(frames, sort_keys=True, indent=2) + "\n")

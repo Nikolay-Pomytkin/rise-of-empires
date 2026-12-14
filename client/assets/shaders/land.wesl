@@ -104,8 +104,19 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let bank = mix(vec3(0.78,0.86,0.94),vec3(1.025,1.0,0.93),fine);
         let natural = mix(shade*meadow*1.44*blade, color.rgb*bank, look.y);
         color = vec4(mix(color.rgb,natural,0.82),color.a);
+    } else if look.z > 0.5 && look.w > 1.5 {
+        // Windblown limestone over ochre. Keep the dune ridges, with paler
+        // deposits near the high-water mark and warm darker hollows inland.
+        let deposit = smoothstep(0.17,0.83,0.50*patches+0.37*broad+0.13*fine);
+        let limestone = mix(vec3(0.88,0.95,1.08),vec3(1.0,1.28,1.53),deposit);
+        let chalk = vec3(0.115,0.102,0.079)*(0.34+0.66*deposit);
+        let dune = color.rgb*limestone+chalk;
+        let strand = color.rgb*vec3(1.04,1.1,1.18)+0.06*(1.0-wet);
+        color = vec4(mix(dune,strand,look.y),color.a);
     }
-    let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z;
+    let wash_edge = (fine-0.5)*0.041 + (broad-0.5)*0.047 + wash;
+    let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z
+              + look.z*look.y*wash_edge;
     color.a = color.a * smoothstep(params.z + shift, params.w + shift, land);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);

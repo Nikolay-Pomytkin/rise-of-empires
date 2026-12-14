@@ -69,6 +69,11 @@ const GRASS_RAGGED: f32 = 0.012;
 /// Draw-order step from one biome's copy of a layer to the next.
 const BIOME_Z: f32 = 0.002;
 
+// The highest water plane is the desert at -0.016. Leave room above it
+// for dock reflections, then boat wakes, before the first beach at -0.010.
+pub(super) const REFLECTION_Z: f32 = layers::GROUND - 0.014;
+pub(super) const WAKE_Z: f32 = layers::GROUND - 0.012;
+
 /// Water colours in a biome, multiplied with the water texture: the
 /// shallows, then the open sea.
 fn water_depths(biome: Biome) -> (Color, Color) {
@@ -872,6 +877,15 @@ mod tests {
         let [_, dg, db] = water_color(Biome::Desert, 1.0);
         assert!(wr + wg + wb < tr + tg + tb, "winter sea is darker");
         assert!(dg > tg && dg / db > tg / tb, "desert sea is greener");
+    }
+
+    #[test]
+    fn all_shores_occlude_wakes_and_reflections_in_every_biome() {
+        for biome in Biome::ALL {
+            assert!(layer_z(TerrainLayer::Water, biome) < REFLECTION_Z);
+            assert!(layer_z(TerrainLayer::Sand, biome) > WAKE_Z);
+        }
+        assert!(REFLECTION_Z < WAKE_Z);
     }
 
     #[test]
