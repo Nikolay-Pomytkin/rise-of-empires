@@ -368,7 +368,7 @@
                 "row": (frames: 8, fps: 10.0, frame: (191, 134), anchor: (95.50, 48.08)),
                 "saw": (frames: 8, fps: 8.0, frame: (169, 143), anchor: (76.25, 36.93)),
                 "sow": (frames: 8, fps: 8.0, frame: (159, 150), anchor: (61.40, 27.63)),
-                "walk": (frames: 16, fps: 14.222222, frame: (128, 126), anchor: (44.80, 17.70), density: Some(2.133333), directions: Some(16), stride: Some(2.25)),
+                "walk": (frames: 16, fps: 14.222222, frame: (127, 128), anchor: (44.49, 18.70), density: Some(2.157303), directions: Some(16), stride: Some(2.25)),
             },
         ),
         "industrial": (

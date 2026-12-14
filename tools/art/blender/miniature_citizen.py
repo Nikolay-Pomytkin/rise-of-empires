@@ -23,7 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 from kit import MeshBuilder, box, cylinder, empty, paint, ring, sphere
 from models import Citizen, _lerp, _smooth
@@ -35,6 +35,19 @@ HEEL = (-0.050, 0.0)
 BALL = (0.052, 0.0)
 TOE = (0.098, 0.0)
 SOLE = (HEEL, BALL, TOE, (-0.02, 0.0), (0.02, 0.0))
+
+
+def _hermite(a, b, da, db, u):
+    """Cubic segment with endpoint velocities in units per segment."""
+    return _lerp(a, b, _smooth(u)) + u * (1 - u) * ((1 - u) * da - u * db)
+
+
+def _cycle(phase, keys):
+    """Uniform periodic cubic spline, including across the loop seam."""
+    x = phase % 1.0 * len(keys)
+    k = int(x)
+    a, b = keys[k], keys[(k + 1) % len(keys)]
+    return _hermite(a, b, (b - keys[k - 1]) / 2, (keys[(k + 2) % len(keys)] - a) / 2, x - k)
 
 
 def _ry(pitch, x, z):
@@ -60,13 +73,10 @@ class CitizenAsian(Citizen):
     WALK_FPS = WALK_FRAMES * 2.0 / STRIDE_TILES
     GROUND = STRIDE_TILES / MODEL_SCALE
 
-    # Fraction of the cycle one foot is down. Larger than this locks the knee
-    # on a 2.25-tile stride; the measure pass prints the knee if it is changed.
-    STANCE = 0.26
-    LAND = 0.23  # heel's forward plant, model units
-    HIP_X_AMP = 0.024
+    # Release before the leg reaches full extension on this stride.
+    STANCE = 0.233
+    LAND = 0.145  # heel's forward plant, model units
     LAT_AMP = 0.013
-    LEAN = 0.12
     HIP_Y = 0.064
     SHOULDER_Y = 0.145
     NECK = 1.15
@@ -94,7 +104,7 @@ class CitizenAsian(Citizen):
         b, team, trim = self.body, m["team"], self.trim
         # Wrapped hip-length jacket: narrow back at the waist, wider shoulders,
         # open neck. The +X shift at the waist pulls the back in.
-        self._loft(
+        jacket = self._loft(
             "jacket",
             b,
             (
@@ -141,10 +151,14 @@ class CitizenAsian(Citizen):
             sphere(0.067, (0, 0.131 * side, 1.066), team, scale=(1.03, 0.92, 0.92), parent=b)
         ring(0.052, 0.012, (0.006, 0, 1.119), trim, parent=b)
         # Narrow contrasting hem and a knotted sash with two loose ends.
-        self._loft("jacket hem", b, (
+        hem = self._loft("jacket hem", b, (
             (0.130, 0.166, 0.634, 0.006, 0.015),
             (0.129, 0.165, 0.656, 0.006, 0.015),
         ), trim)
+        # The lower jacket follows the pelvis while the lapels follow
+        # the shoulders. Keep rest coordinates so posing is order independent.
+        self.skirt = [(obj.data, [(v.index, v.co.copy()) for v in obj.data.vertices if v.co.z < 0.78])
+                      for obj in (jacket, hem)]
         for side in (-1, 1):
             box((0.016, 0.026, 0.120), (0.105, 0.070+side*0.018, 0.728), trim,
                 rot=(0.18*side, -0.24, 0), parent=b)
@@ -319,6 +333,17 @@ class CitizenAsian(Citizen):
 
     # Poses ----------------------------------------------------------------
 
+    def _drape(self, twist, lift):
+        for mesh, rest in self.skirt:
+            for index, p in rest:
+                weight = _smooth((0.78 - p.z) / 0.12)
+                co = Matrix.Rotation(weight * twist, 3, 'Z') @ p
+                # A rising knee picks up the front edge of the jacket.
+                if twist or lift:
+                    co.z += weight * max(p.x, 0) * (0.09 + lift * p.y)
+                mesh.vertices[index].co = co
+            mesh.update()
+
     def _reset_extras(self):
         for i, side in enumerate((-1, 1)):
             leg = self.legs[i]
@@ -326,6 +351,8 @@ class CitizenAsian(Citizen):
             leg.location.y = self.HIP_Y * side
             self.ankles[i].rotation_euler = (0.0, 0.0, 0.0)
             self.wrists[i].rotation_euler = (0.0, 0.0, 0.0)
+            self.wrists[i].scale = (1, 1, 1)
+            self.elbows[i].scale = (1, 1, 1)
         self.head.rotation_euler = (0.0, 0.0, 0.0)
         self.hat_pivot.rotation_euler = (0.0, 0.0, 0.0)
 
@@ -334,8 +361,10 @@ class CitizenAsian(Citizen):
         super().pose(anim, t)
         if anim == "walk":
             self._run(t)
-        elif anim == "idle":
-            self._breathe(t)
+        else:
+            self._drape(0, 0)
+            if anim == "idle":
+                self._breathe(t)
 
     def _stand(self, hip, lean, twist=0.0, feet=(-0.1, 0.12)):
         super()._stand(hip, lean, twist, feet)
@@ -366,10 +395,10 @@ class CitizenAsian(Citizen):
     def _foot_pitch(self, u):
         """Toe-up angle across the stance. `u` is 0 at heel strike and 1 at toe-off."""
         if u < 0.18:
-            return _lerp(0.26, 0.0, _smooth(u / 0.18))
+            return _lerp(0.09, 0.0, _smooth(u / 0.18))
         if u < 0.58:
             return 0.0
-        return _lerp(0.0, -0.78, _smooth((u - 0.58) / 0.42))
+        return _hermite(0.0, -0.91, 0.0, -0.90, (u - 0.58) / 0.42)
 
     def _pivot_on(self, contact_x, pitch, point):
         ox, oz = _ry(pitch, point[0], point[1])
@@ -405,96 +434,124 @@ class CitizenAsian(Citizen):
         return ax, az, pitch
 
     def _hip_height(self, t):
-        """Shared pelvis height. Lowest in midstance, a small rise in flight."""
-        x = t % 0.5
-        if x < self.STANCE:
-            u = x / self.STANCE
-            return 0.606 - 0.030 * math.sin(math.pi * u) ** 0.9
-        flight = (x - self.STANCE) / (0.5 - self.STANCE)
-        return 0.606 + 0.030 * math.sin(math.pi * flight)
+        # The body falls into contact and bottoms out *after* the foot
+        # arrives. Rise through push-off, then coast over the flight apex.
+        return _cycle(t * 2, (0.612, 0.582, 0.568, 0.574, 0.592, 0.621, 0.638, 0.634))
 
     def _hip_drop(self, q):
-        if 0.0 <= q < self.STANCE:
-            return -0.012 * math.sin(math.pi * q / self.STANCE)
-        w = (q - self.STANCE) / (1.0 - self.STANCE)
-        return 0.005 * math.sin(math.pi * w)
+        # The unsupported hip dips a little as the planted leg takes weight.
+        return 0.005 * math.cos(math.tau * (q - 0.11))
 
     def _hip_x(self, q):
-        # Forward as the foot reaches, back as it pushes. Period is one step.
-        return self.HIP_X_AMP * math.cos(4.0 * math.pi * q) + 0.029 * math.cos(math.tau * q)
+        return 0.014 * math.cos(math.tau * (q + 0.15))
+
+    def _ankle_offset(self, q):
+        # Inward from the hip to a narrow track. Hold the planted foot
+        # still even as the pelvis moves over it, then open in recovery.
+        swing = max(0.0, (q - self.STANCE) / (1 - self.STANCE))
+        track = 0.031 + 0.049 * math.sin(math.pi * swing) ** 2
+        sway = self.LAT_AMP * math.cos(math.tau * (q - 0.11))
+        return track - (self.HIP_Y + sway)
 
     def _stance_angles(self, q):
         ax, az, pitch = self._stance_ankle(q)
-        hz = self._hip_height(q) + self._hip_drop(q)
-        thigh, knee = self._leg_to(ax - self._hip_x(q), az - hz)
-        return thigh, knee, pitch
-
-    def _run_swing(self, w, th0, k0, p0, th1, k1, p1):
-        if w <= 0.0:
-            return th0, k0, p0
-        if w >= 1.0:
-            return th1, k1, p1
-        # Heel folds up behind the runner, then passes beneath the hip.
-        # The shin only opens once the knee leads the next stride.
-        def curve(keys):
-            for (a, x), (b, y) in zip(keys, keys[1:]):
-                if w <= b:
-                    return _lerp(x, y, _smooth((w-a)/(b-a)))
-            return keys[-1][1]
-        thigh = curve(((0, th0), (0.12, th0 + 0.055), (0.73, -0.95), (1, th1)))
-        knee = curve(((0, k0), (0.34, 1.78), (0.66, 1.47), (1, k1)))
-        pitch = curve(((0, p0), (0.20, -1.13), (0.70, -0.06), (0.92, 0.29), (1, p1)))
+        rise = self._hip_height(q) + self._hip_drop(q) - az
+        thigh, knee = self._leg_to(ax - self._hip_x(q), -math.hypot(rise, self._ankle_offset(q)))
         return thigh, knee, pitch
 
     def _leg_angles(self, q):
-        q %= 1.0
         if q <= self.STANCE:
             return self._stance_angles(q)
-        w = (q - self.STANCE) / (1.0 - self.STANCE)
-        th0, k0, p0 = self._stance_angles(self.STANCE)
-        th1, k1, p1 = self._stance_angles(0.0)
-        return self._run_swing(w, th0, k0, p0, th1, k1, p1)
+        # From toe-off to the next strike. The thigh starts to return
+        # while the shin still folds, then the heel passes UNDER the hip.
+        # First and last samples come from the planted leg's IK.
+        start, end = self._stance_angles(self.STANCE), self._stance_angles(0.0)
+        swing = (
+            # thigh forward, knee flexion, toe up (degrees)
+            (-28,  38, -68), (-21,  59, -84), (-11,  79, -95),
+            (  1,  96, -99), ( 16, 109, -93), ( 31, 111, -77),
+            ( 41, 100, -55), ( 45,  81, -32), ( 43,  59, -14),
+            ( 38,  38,   0), ( 34,  24,   7),
+        )
+        keys = [start]
+        keys.extend((math.radians(-a), math.radians(b), math.radians(c)) for a, b, c in swing)
+        keys.append(end)
+        u = (q - self.STANCE) / (1.0 - self.STANCE) * (len(keys) - 1)
+        k = int(u)
+        # Continue the stance velocity at both ends, so neither toe-off
+        # nor landing introduces a freeze or a hard change of direction.
+        h = 0.001
+        step = (1 - self.STANCE) / (len(keys) - 1)
+        before = self._stance_angles(self.STANCE - h)
+        after = self._stance_angles(h)
+
+        def angle(i):
+            a, b = keys[k][i], keys[k + 1][i]
+            da = (a - before[i]) * step / h if k == 0 else (b - keys[k - 1][i]) / 2
+            db = (after[i] - b) * step / h if k + 2 == len(keys) else (keys[k + 2][i] - a) / 2
+            return _hermite(a, b, da, db, u - k)
+
+        return tuple(angle(i) for i in range(3))
+
+    def _run_arm(self, i, q, side, body):
+        # World-space paths, informed by a side and front study of CMU
+        # run 09_01. The elbow swings out as the hand comes in. The
+        # forearm reaches its high point before the opposite leg lands.
+        upper = _cycle(q, (-41, -19, -1, 2, -9, -27, -43, -49))
+        lower = _cycle(q, (47, 80, 102, 106, 83, 58, 44, 40))
+        elbow_out = _cycle(q, (4, 9, 13, 16, 15, 10, 6, 4))
+        wrist_out = _cycle(q, (9, 1, -20, -33, -25, -4, 6, 9))
+
+        def segment(forward, outward):
+            # Local X sets the lateral angle independently of forward swing.
+            return (Matrix.Rotation(-math.radians(forward), 3, 'Y')
+                    @ Matrix.Rotation(math.radians(side * outward), 3, 'X'))
+
+        humerus = segment(upper, elbow_out)
+        forearm = segment(lower, wrist_out)
+        self.arms[i].rotation_euler = (body.transposed() @ humerus).to_euler()
+        self.elbows[i].rotation_euler = (humerus.transposed() @ forearm).to_euler()
+        # Foreshorten the exposed forearm and give the closed hand a
+        # fuller profile. Work clips keep their exact tool grip and reach.
+        self.elbows[i].scale = (1.12, 1.12, 0.915)
+        self.wrists[i].scale = (1.2, 1.18, 1.34)
+        self.wrists[i].rotation_euler = (0.14 * side, 0.09, -0.25 * side)
 
     def _run(self, t):
         t %= 1.0
         hip = self._hip_height(t)
-        lean = self.LEAN + 0.012 * math.sin(4.0 * math.pi * t)
-        # Shoulders oppose the reaching leg: at right-foot contact the left
-        # shoulder has come forward.
-        yaw = -0.15 * math.cos(math.tau * (t + 0.08))
-        roll = 0.04 * math.cos(2.0 * math.pi * t)
-        self._sit(hip, lean, yaw)
+        lean = _cycle(t * 2, (0.125, 0.150, 0.116, 0.093))
+        yaw = -0.155 * math.cos(math.tau * (t + 0.055))
+        roll = 0.034 * math.cos(math.tau * (t - 0.025))
         self.body.rotation_euler = (roll, lean, yaw)
+        body = self.body.rotation_euler.to_matrix()
         lat = -self.LAT_AMP * math.cos(math.tau * (t - 0.11))
-        pelvis = Vector((self.HIP_X_AMP * math.cos(2 * math.tau * t), lat, hip))
-        self.body.location = pelvis - self.body.rotation_euler.to_matrix() @ Vector((0, 0, self.HIP_Z))
-        for i, q in ((0, t), (1, t + 0.5)):
-            q %= 1.0
-            hz = hip + self._hip_drop(q)
-            self.legs[i].location.x = self._hip_x(q)
-            self.legs[i].location.y = self.HIP_Y * (-1.0 if i == 0 else 1.0) + lat
-            self.legs[i].location.z = hz
-            thigh, knee, pitch = self._leg_angles(q)
-            self.legs[i].rotation_euler = (0.0, thigh, 0.0)
-            self.knees[i].rotation_euler = (0.0, knee, 0.0)
-            # Parent rotations tilt the shin. Cancel them so `pitch` is a
-            # toe-up angle in the world, which is what the plant math uses.
-            self.ankles[i].rotation_euler = (0.0, -(thigh + knee + pitch), 0.0)
+        self.body.location = Vector((0, lat, hip)) - body @ Vector((0, 0, self.HIP_Z))
         for i, side in enumerate((-1, 1)):
-            # Left arm forward at t = 0, with the right foot.
-            c = side * math.cos(math.tau * (t + 0.085))
-            self.arms[i].rotation_euler = (0.13 * side, 0.10 - 0.48 * c, -0.055 * side)
-            self.elbows[i].rotation_euler = (0.0, -(1.48 + 0.25 * c), 0.0)
-            self.wrists[i].rotation_euler = (0.10 * side, -0.22 * c, 0.06 * side)
-        self.head.rotation_euler = (-roll * 0.84, -lean * 0.80 + 0.015 * math.sin(2.0 * math.pi * t - 0.5), -yaw * 0.88)
-        self.hat_pivot.rotation_euler = (0.0, 0.02 * math.sin(2.0 * math.pi * t - 0.9), 0.0)
+            q = (t + i * 0.5) % 1.0
+            self.legs[i].location = (self._hip_x(q), self.HIP_Y * side + lat, hip + self._hip_drop(q))
+            thigh, knee, pitch = self._leg_angles(q)
+            # Tilt the entire leg plane toward the support foot, then
+            # counter-rotate the shoe so its sole is level across the road.
+            reach = self.KNEE * math.cos(thigh) + self.SHIN * math.cos(thigh + knee)
+            tilt = math.asin(side * self._ankle_offset(q) / reach)
+            plane = Matrix.Rotation(tilt, 3, 'X')
+            self.legs[i].rotation_euler = (plane @ Matrix.Rotation(thigh, 3, 'Y')).to_euler()
+            self.knees[i].rotation_euler = (0, knee, 0)
+            shin = plane @ Matrix.Rotation(thigh + knee, 3, 'Y')
+            self.ankles[i].rotation_euler = (shin.transposed() @ Matrix.Rotation(-pitch, 3, 'Y')).to_euler()
+            self._run_arm(i, q, side, body)
+        twist = math.atan2(self._hip_x(t), self.HIP_Y) - yaw
+        self._drape(twist, -0.86 * math.cos(math.tau * (t + 0.20)))
+        self.head.rotation_euler = (-roll * 0.88, -lean * 0.72, -yaw * 0.86)
+        self.hat_pivot.rotation_euler = (0, 0.016 * math.sin(2 * math.tau * t - 0.9), 0)
 
     def verify_contact(self):
         """Check the posed skeleton between keyframes as well as on the sheet.
 
         A planted heel, ball or toe should stay in the same place on the
         road as the body advances. At each pivot change, measure the new
-        point separately. The slight lateral sway should be subpixel.
+        point separately. The hips can sway without moving that foot.
         """
         import bpy
 
@@ -513,10 +570,12 @@ class CitizenAsian(Citizen):
                 matrix = self.ankles[foot].matrix_world
                 for x, z in SOLE:
                     minimum_z = min(minimum_z, (matrix @ Vector((x, 0, z))).z)
+                # Interpolation can overextend the knee just after toe-off,
+                # even when every baked pose and planted sample is valid.
+                minimum_knee = min(minimum_knee, self.knees[foot].rotation_euler.y)
                 if q > self.STANCE:
                     continue
                 planted = True
-                minimum_knee = min(minimum_knee, self.knees[foot].rotation_euler.y)
                 pivot = self._contact_local(q)
                 contact = matrix @ Vector((pivot[0], 0, pivot[1]))
                 contact.x += q * self.GROUND
@@ -533,7 +592,7 @@ class CitizenAsian(Citizen):
         print("Contact drift in grid tiles (travel, lateral, vertical)", drift)
         if minimum_z < -0.0001 or minimum_knee < 0.2 or not 0 < airborne < self.WALK_FRAMES:
             raise ValueError("Check ground contact, knee extension and flight")
-        if drift[0] > 0.001 or drift[1] > 0.01 or drift[2] > 0.001:
+        if max(drift) > 0.001:
             raise ValueError("The planted foot slides or lifts")
 
 

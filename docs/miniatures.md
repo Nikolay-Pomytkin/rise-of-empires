@@ -52,12 +52,27 @@ the review. The two barracks share their footprint and simulation ID.
 
 ## Scope and limits
 
-The new run covers 2.25 grid tiles in two steps. The rig uses the heel,
-ball and toe as successive pivots, with a shorter contact interval and
-a raised recovery heel. Each column is one of 16 poses. Each row is one
-of 16 headings. Idle and work use the same actor with eight headings.
-Other looks keep their original playback. Fast road travel still plays
-the same stride faster. This prototype has no separate sprint clip.
+The run covers 2.25 grid tiles in two steps. From the side, watch the
+support leg take weight after contact. The heel rolls up onto the toe,
+then the knee comes forward while the heel is still folding back. From
+the front, look for the feet landing close to the centre line, the hands
+coming in towards the ribs and the shoulders turning against the hips.
+The jacket hem follows the hips.
+
+Each column is one of 16 poses. Each row is one of 16 headings. The rig
+holds each contact point still on the road, but the game holds a single
+image between poses, so some stepping is visible in slow motion. Idle
+and work use the same actor with eight headings. Other looks keep their
+original playback. Fast road travel still plays the same stride faster.
+This prototype has no separate sprint clip.
+
+Run 09_01 from the [CMU Motion Capture Database](https://mocap.cs.cmu.edu/)
+provided a reference for joint paths and timing. The Blender rig uses
+hand-authored curves and solves the planted leg for the game's stride.
+No capture files are needed to rebuild the art.
+
+> The data used in this project was obtained from mocap.cs.cmu.edu.
+> The database was created with funding from NSF EIA-0196217.
 
 Buildings use Cycles for their colour pass and the usual mask and shadow
 passes. In the game the images remain flat. The 45-second cycle changes
