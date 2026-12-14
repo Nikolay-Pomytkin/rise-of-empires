@@ -95,6 +95,11 @@ jobs:
           restore-keys: |
             wasm-cargo-1.100.1-
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Build the website (landing page and WASM game)
         run: bash scripts/build-site.sh
 
@@ -121,19 +126,12 @@ jobs:
           # Images the landing page borrows from the game build.
           test -s client/dist/play/assets/fonts/Cinzel.ttf
           test -s client/dist/play/assets/sprites/portraits/citizen_showcase.png
-          wasm=$(find client/dist/play -name '*.wasm' -print -quit)
-          test -n "$wasm"
-          size=$(stat -c%s "$wasm")
-          echo "Bevy wasm artifact: $wasm ($size bytes)"
-          test "$size" -gt 1000000
-          # Cloudflare Pages takes no file over 25 MiB. Fail here, with the
-          # size in the log, rather than at the upload.
-          limit=$((25 * 1024 * 1024))
-          if [ "$size" -gt "$limit" ]; then
-            echo "The game's wasm is $size bytes, and Cloudflare Pages takes at most $limit a file."
-            echo "See the note on [profile.release] in Cargo.toml for what it is compiled for."
-            exit 1
-          fi
+          # build-site.sh checks every file against Pages' 25 MiB limit and,
+          # above that, publishes the one linked module as 12 MiB parts.
+          # Re-check digests, lengths, reassembly, and the loader here,
+          # including a forced split when the module still fits in one file.
+          grep -q "game-download-error" client/dist/play/index.html
+          TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs
           exports=$(find target/wasm32-unknown-unknown/release -name 'sim.wasm' -print -quit)
           test -n "$exports"
           echo "sim wasm exports: $exports"

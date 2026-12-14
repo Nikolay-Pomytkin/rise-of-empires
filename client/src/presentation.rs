@@ -339,7 +339,7 @@ impl Plugin for PresentationPlugin {
                     // Sprites take their owner's culture when they spawn, so
                     // the first frame of a match must already know it.
                     .after(crate::game_state::update_cultures)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             );
     }
 }
@@ -1840,7 +1840,7 @@ mod tests {
         use crate::render::curved_walls::*;
         let (mut world, _, _) = node_world();
         {
-            let mut session = world.non_send_resource_mut::<SimSession>();
+            let mut session = world.non_send_mut::<SimSession>();
             let snapshot = session.current.as_mut().unwrap();
             let mut wall = snapshot
                 .entities
@@ -1922,7 +1922,7 @@ mod tests {
         );
         world.resource_mut::<SelectionState>().selected.clear();
         {
-            let mut session = world.non_send_resource_mut::<SimSession>();
+            let mut session = world.non_send_mut::<SimSession>();
             let snapshot = session.current.as_mut().unwrap();
             snapshot.tick += 1;
             snapshot.entities[1].health = Some((200, 500));
@@ -1955,7 +1955,7 @@ mod tests {
         );
         let nodes = session.info.as_ref().unwrap().nodes().to_vec();
         let mut world = World::new();
-        world.insert_non_send_resource(session);
+        world.insert_non_send(session);
         world.init_resource::<SelectionState>();
         world.init_resource::<BuildingPlacementState>();
         world.init_resource::<NodeVisuals>();
@@ -1990,7 +1990,7 @@ mod tests {
         let (mut world, mut schedule, nodes) = node_world();
         assert!(nodes.len() > 500, "{}", nodes.len());
         let half = {
-            let session = world.non_send_resource::<SimSession>();
+            let session = world.non_send::<SimSession>();
             session.info.as_ref().unwrap().map().half()
         };
         // The player has seen round one tree, and nothing else.

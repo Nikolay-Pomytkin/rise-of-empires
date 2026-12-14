@@ -6,18 +6,31 @@
 #
 # Used by CI, which deploys main, and by Cloudflare Pages for previews
 # (scripts/cloudflare-pages-build.sh).
-# Needs cargo, the wasm32-unknown-unknown target, and trunk.
+# Needs cargo, the wasm32-unknown-unknown target, trunk, and Node.js 20+.
+# `trunk serve` does not run this packaging step.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node.js 20+ is required to package the web game (scripts/package-wasm.mjs)." >&2
+  exit 1
+fi
+node -e 'const major = Number(process.versions.node.split(".")[0]); if (!(major >= 20)) { console.error("Node.js 20+ is required, found " + process.versions.node); process.exit(1); }'
+
 rm -rf client/dist
 (
   cd client
-  trunk build --release --public-url /play/ --dist dist/play
+  # Trunk treats NO_COLOR=1 as an invalid color setting.
+  env -u NO_COLOR trunk build --release --public-url /play/ --dist dist/play
 )
 cp -R site/. client/dist/
 cargo run --quiet -p tools --bin wiki -- client/dist/wiki
+
+# Keep a single linked game, including when it exceeds Pages' per-file cap.
+# Parts are byte ranges. The script logs wasm, play assets, and the whole
+# site as separate totals.
+node scripts/package-wasm.mjs client/dist
 
 # The pages around the game run only the site's own script files: the
 # headers they are sent with (site/_headers) stop a script written into a

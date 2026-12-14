@@ -11,19 +11,19 @@
 //   what is shown on the map is never under the paper.
 // - Land explored but out of sight is dimmed with a warm dark, as before
 //   with black.
-#import bevy_sprite::{
-    mesh2d_vertex_output::VertexOutput,
-    mesh2d_view_bindings::view,
-}
-
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping
-#endif
+import bevy_sprite_render::mesh2d::vertex_output::VertexOutput;
+import bevy_sprite_render::mesh2d::view_bindings::view;
+@if(TONEMAP_IN_SHADER)
+import bevy_core_pipeline::tonemapping;
+@if(SRGB_OUTPUT)
+import bevy_render::color_operations::linear_to_srgb;
+@if(OKLAB_OUTPUT)
+import bevy_render::color_operations::linear_rgb_to_oklab;
 
 // (tiles along a side of the fog texture, unused, unused, unused)
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> params: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var fog: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var fog_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var fog: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var fog_sampler: sampler;
 
 // How dark explored land out of sight is, as before.
 const DIM: f32 = 0.5;
@@ -84,8 +84,11 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let dim = min(depth, DIM);
     let dark = linear(vec3(0.05, 0.04, 0.035));
     var color = vec4(mix(dark, paper, sheet), mix(dim, 1.0, sheet));
-#ifdef TONEMAP_IN_SHADER
+@if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
-#endif
+@if(SRGB_OUTPUT)
+    color = vec4(linear_to_srgb(color.rgb), color.a);
+@if(OKLAB_OUTPUT)
+    color = vec4(linear_rgb_to_oklab(color.rgb), color.a);
     return color;
 }

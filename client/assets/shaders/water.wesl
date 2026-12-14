@@ -8,22 +8,23 @@
 // the land/water layout blurred over a few tiles), broken up by the ripples
 // and by noise so they come and go along the coast, and a thin froth stays
 // where the water meets the sand.
-#import bevy_sprite::{
-    mesh2d_vertex_output::VertexOutput,
-    mesh2d_view_bindings::{globals, view},
-}
+import bevy_sprite_render::mesh2d::vertex_output::VertexOutput;
+import bevy_sprite_render::mesh2d::view_bindings::globals;
+import bevy_sprite_render::mesh2d::view_bindings::view;
+@if(TONEMAP_IN_SHADER)
+import bevy_core_pipeline::tonemapping;
+@if(SRGB_OUTPUT)
+import bevy_render::color_operations::linear_to_srgb;
+@if(OKLAB_OUTPUT)
+import bevy_render::color_operations::linear_rgb_to_oklab;
 
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping
-#endif
-
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var ripples: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var ripples_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var ripples: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripples_sampler: sampler;
 // (texture repeat in tiles, the map's half side in tiles, 1 with the scenery
 // setting on else 0, unused)
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> params: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var coast: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var coast_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
 
 // The coast field's value where the surf begins out at sea, and at the
 // waterline (sand starts to show at 0.44 and covers the water by 0.56).
@@ -63,9 +64,8 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // Sun glints: only where both crests meet, so they come and go.
     let crest = min(a.r, b.r);
     color = vec4(color.rgb + vec3(0.35) * smoothstep(0.94, 0.995, crest), 1.0);
-#ifdef VERTEX_COLORS
+@if(VERTEX_COLORS)
     color = color * mesh.color;
-#endif
 
     // The terrain's uv is grid position over the texture's repeat.
     let grid = mesh.uv * params.x;
@@ -85,8 +85,11 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let froth = smoothstep(0.38, 0.46, land) * (0.55 + 0.45 * b.r);
     let foam = clamp(max(rolling * 0.8, froth * 0.75), 0.0, 1.0) * params.z;
     color = vec4(mix(color.rgb, FOAM, foam), color.a);
-#ifdef TONEMAP_IN_SHADER
+@if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
-#endif
+@if(SRGB_OUTPUT)
+    color = vec4(linear_to_srgb(color.rgb), color.a);
+@if(OKLAB_OUTPUT)
+    color = vec4(linear_rgb_to_oklab(color.rgb), color.a);
     return color;
 }

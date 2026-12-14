@@ -76,7 +76,7 @@ pub fn ui_group_tabs(
     if shown.is_empty() {
         return;
     }
-    let layout = bar_layout(ctx.screen_rect(), &settings);
+    let layout = bar_layout(ctx.viewport_rect(), &settings);
     let height = layout.tab.height();
     let left = layout.tab.right() + GAP;
     // The housing slopes away going up, so the tabs' bottom edge is the

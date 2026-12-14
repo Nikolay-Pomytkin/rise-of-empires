@@ -180,7 +180,7 @@ impl CoastField {
     }
 
     /// The field as a one-channel texture, one texel per tile (row by z),
-    /// filtered linearly, for `land.wgsl`.
+    /// filtered linearly, for `land.wesl`.
     pub fn image(&self) -> Image {
         let data: Vec<u8> = self
             .land
@@ -227,7 +227,7 @@ fn blur(values: &mut [f32], side: usize, step: usize, stride: usize) {
 }
 
 /// How much a land layer shows at coast-field value `land`: smoothly from
-/// `shows.0` to `shows.1`, as `land.wgsl` does per pixel.
+/// `shows.0` to `shows.1`, as `land.wesl` does per pixel.
 fn shows(land: f32, shows: (f32, f32)) -> f32 {
     let t = ((land - shows.0) / (shows.1 - shows.0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)

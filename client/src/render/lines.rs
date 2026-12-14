@@ -1,5 +1,5 @@
 //! Lines on the map (borders, rally lines): ribbons of quads whose edges
-//! `line.wgsl` smooths per pixel, since the camera takes one sample a pixel.
+//! `line.wesl` smooths per pixel, since the camera takes one sample a pixel.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -31,7 +31,7 @@ impl Default for LineMaterial {
 
 impl Material2d for LineMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/line.wgsl".into()
+        "shaders/line.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {

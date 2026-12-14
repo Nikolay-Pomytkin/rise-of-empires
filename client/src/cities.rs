@@ -29,7 +29,7 @@ impl Plugin for CitiesPlugin {
             Update,
             update_city_names
                 .after(crate::session::drive_sim)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         );
         // Out of a match, nothing is named.
         for state in [

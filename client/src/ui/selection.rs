@@ -149,7 +149,7 @@ pub fn ui_selection_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let well = super::bar_layout(ctx.screen_rect(), &settings).selection;
+    let well = super::bar_layout(ctx.viewport_rect(), &settings).selection;
 
     let mut delete = false;
     let watching = session.watching();

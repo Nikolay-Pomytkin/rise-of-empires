@@ -281,7 +281,7 @@ pub fn ui_tips(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     // A light shade over the whole map and the interface that takes the
     // pointer, so nothing is selected or ordered behind the plaque: above
     // the HUD's panels (in the middle layer), under the plaque (kept on top

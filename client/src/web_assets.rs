@@ -83,7 +83,7 @@ mod reader {
     pub fn register(app: &mut App) {
         app.register_asset_source(
             AssetSourceId::Default,
-            AssetSourceBuilder::default().with_reader(|| {
+            AssetSourceBuilder::new(|| {
                 Box::new(VersionedReader {
                     http: HttpWasmAssetReader::new("assets"),
                 })

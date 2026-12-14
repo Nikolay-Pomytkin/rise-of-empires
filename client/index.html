@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <meta name="description" content="Rise of Empires (Rise RTS) - a real-time strategy game">
     <title>Rise of Empires</title>
+    <!-- Trunk runs wasm-opt on --release unless this is 0. Cargo already
+         compiles this profile for speed, and strip drops the target-features
+         section wasm-opt reads. Oversized modules are split at package time. -->
+    <link data-trunk rel="rust" data-wasm-opt="0">
     <link data-trunk rel="icon" type="image/x-icon" href="assets/favicon.ico">
     <link data-trunk rel="copy-dir" href="assets">
     <link rel="preload" href="assets/fonts/Cinzel.ttf" as="font" type="font/ttf" crossorigin>
@@ -364,7 +368,14 @@
             }
         }, true);
 
-        // Error handling
+        // Keep a specific part failure visible even if WebAssembly reports
+        // a generic compilation error afterwards, or the timeout fires.
+        let downloadError;
+        window.addEventListener('game-download-error', event => {
+            downloadError = event.detail;
+            showError(downloadError);
+        });
+
         window.addEventListener('error', (event) => {
             console.error('Game error:', event.error);
             showError(event.message || 'An unexpected error occurred.');
@@ -377,7 +388,7 @@
 
         function showError(message) {
             document.getElementById('loading').classList.add('hidden');
-            document.getElementById('error-message').textContent = message;
+            document.getElementById('error-message').textContent = downloadError || message;
             document.getElementById('error-overlay').classList.add('visible');
         }
     </script>

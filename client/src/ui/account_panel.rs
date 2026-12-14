@@ -387,7 +387,7 @@ pub fn ui_account_panel(
     };
     // A shade over the screen that takes the pointer, so nothing under the
     // panel takes a click; the panel kept above it.
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     egui::Area::new(egui::Id::new("account_panel_shade"))
         .fixed_pos(screen.min)
         .order(egui::Order::Foreground)

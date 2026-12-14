@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
-use bevy_egui::EguiContextSettings;
+use bevy_egui::EguiContexts;
 use serde::{Deserialize, Serialize};
 
 use crate::camera::CameraSettings;
@@ -413,13 +413,14 @@ fn apply_window(settings: Res<Settings>, mut windows: Query<&mut Window, With<Pr
     }
 }
 
-/// Scale menus and the HUD through bevy_egui, which owns egui's pixels per
-/// point (setting egui's zoom directly fights it every frame).
-fn apply_ui_scale(settings: Res<Settings>, mut contexts: Query<&mut EguiContextSettings>) {
-    for mut egui_settings in &mut contexts {
-        if (egui_settings.scale_factor - settings.ui_scale).abs() > f32::EPSILON {
-            egui_settings.scale_factor = settings.ui_scale;
-        }
+/// Scale menus and the HUD. Egui's pixels per point are the window's own
+/// scale times this zoom, which is the interface size in the settings.
+fn apply_ui_scale(settings: Res<Settings>, mut contexts: EguiContexts) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    if (ctx.zoom_factor() - settings.ui_scale).abs() > f32::EPSILON {
+        ctx.set_zoom_factor(settings.ui_scale);
     }
 }
 

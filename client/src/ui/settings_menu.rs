@@ -44,7 +44,7 @@ pub fn ui_settings_menu(
     // they are laid out, a frame behind.
     let around_id = egui::Id::new("settings_menu_around_rows");
     let around: f32 = ctx.data(|data| data.get_temp(around_id)).unwrap_or(240.0);
-    let room = (ctx.screen_rect().height() - around).max(MIN_ROWS_HEIGHT);
+    let room = (ctx.viewport_rect().height() - around).max(MIN_ROWS_HEIGHT);
     egui::Area::new(egui::Id::new("settings_menu"))
         .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .order(egui::Order::Foreground)

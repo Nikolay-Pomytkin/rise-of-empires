@@ -56,7 +56,7 @@ pub struct MapScreen;
 /// An empty picture of `size` pixels for the map camera to draw into. It is
 /// never read here, so it keeps no pixels of its own.
 fn picture(size: UVec2) -> Image {
-    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb);
+    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
     image.data = None;
     // Nor, when the window is resized, the old one's.
     image.copy_on_resize = false;
@@ -108,7 +108,7 @@ pub fn apply_render_scale(
     mut images: ResMut<Assets<Image>>,
     (mut meshes, mut grades): (ResMut<Assets<Mesh>>, ResMut<Assets<GradeMaterial>>),
     main: Query<(Entity, &Projection), (With<MainCamera>, Without<MapCamera>)>,
-    mut map_camera: Query<(Entity, &Camera, &mut Projection), With<MapCamera>>,
+    mut map_camera: Query<(Entity, &RenderTarget, &mut Projection), With<MapCamera>>,
     mut screen: Query<(Entity, &mut Transform, &MeshMaterial2d<GradeMaterial>), With<MapScreen>>,
 ) {
     let (Ok(window), Ok((main_camera, main_projection))) = (windows.single(), main.single()) else {
@@ -136,7 +136,7 @@ pub fn apply_render_scale(
     // The picture covers what the main camera sees, in world units.
     let covers = view * main_ortho.scale;
 
-    let Ok((_, camera, mut projection)) = map_camera.single_mut() else {
+    let Ok((_, target, mut projection)) = map_camera.single_mut() else {
         let image = images.add(picture(size));
         commands.spawn((
             MapCamera,
@@ -144,9 +144,11 @@ pub fn apply_render_scale(
             Camera {
                 // Before the main camera, which draws its picture.
                 order: -1,
-                target: RenderTarget::Image(image.clone().into()),
                 ..default()
             },
+            // The map is drawn into the picture. The interface stays on the
+            // main camera, which is the one egui's primary context is on.
+            RenderTarget::Image(image.clone().into()),
             Msaa::Off,
             Projection::Orthographic(map_projection(main_ortho, view)),
             ChildOf(main_camera),
@@ -171,14 +173,14 @@ pub fn apply_render_scale(
     if !shows(&projection, view, main_ortho.scale) {
         *projection = Projection::Orthographic(map_projection(main_ortho, view));
     }
-    if let RenderTarget::Image(target) = &camera.target {
+    if let RenderTarget::Image(target) = target {
         // Looked at before it is borrowed to change, which alone would have
         // it uploaded again.
         let resized = images
             .get(&target.handle)
             .is_some_and(|image| image.size() != size);
         if resized {
-            if let Some(image) = images.get_mut(&target.handle) {
+            if let Some(mut image) = images.get_mut(&target.handle) {
                 *image = picture(size);
             }
             // A camera looks at its target's size again only when its
@@ -186,7 +188,9 @@ pub fn apply_render_scale(
             projection.set_changed();
             // And a material binds its texture again only when it changes.
             for (_, _, material) in &screen {
-                grades.get_mut(&material.0);
+                if let Some(grade) = grades.get_mut(&material.0) {
+                    let _ = grade.into_inner();
+                }
             }
         }
     }

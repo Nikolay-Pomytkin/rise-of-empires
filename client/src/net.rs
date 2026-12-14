@@ -506,7 +506,7 @@ pub struct NetPlugin;
 
 impl Plugin for NetPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_non_send_resource(NetClient::default())
+        app.insert_non_send(NetClient::default())
             .add_systems(OnEnter(GameState::MainMenu), hang_up)
             // Before the session moves the picture on, so a snapshot is
             // shown the frame it arrives.
@@ -547,7 +547,7 @@ mod tests {
             .init_resource::<GameSetupData>()
             .init_resource::<SelectionState>()
             .insert_resource(sim::load_empire_data())
-            .insert_non_send_resource(SimSession::default())
+            .insert_non_send(SimSession::default())
             .init_resource::<crate::history::MatchRecord>()
             .insert_resource(crate::account::Account::load_or_make())
             .add_plugins(NetPlugin);
@@ -567,11 +567,11 @@ mod tests {
     }
 
     fn net(world: &World) -> &NetClient {
-        world.non_send_resource::<NetClient>()
+        world.non_send::<NetClient>()
     }
 
     fn session(world: &World) -> &SimSession {
-        world.non_send_resource::<SimSession>()
+        world.non_send::<SimSession>()
     }
 
     /// Hosts and plays a match on a real server. Needs one running, so it
@@ -585,14 +585,11 @@ mod tests {
     fn hosts_and_plays_a_match_on_a_real_server() {
         let url = std::env::var("RISE_TEST_SERVER").expect("RISE_TEST_SERVER");
         let mut app = headless();
-        let send = |app: &mut App, message| {
-            app.world_mut()
-                .non_send_resource_mut::<NetClient>()
-                .send(message)
-        };
+        let send =
+            |app: &mut App, message| app.world_mut().non_send_mut::<NetClient>().send(message);
 
         app.world_mut()
-            .non_send_resource_mut::<NetClient>()
+            .non_send_mut::<NetClient>()
             .connect(&url, "Ada");
         until(&mut app, "to connect", |w| net(w).status == Status::Online);
 
@@ -642,7 +639,7 @@ mod tests {
         // A line of chat comes back from the server, from our seat.
         assert!(app
             .world_mut()
-            .non_send_resource_mut::<NetClient>()
+            .non_send_mut::<NetClient>()
             .say("  good luck\n"));
         until(&mut app, "for the chat", |w| !net(w).chat.is_empty());
         let line = net(app.world()).chat[0].clone();
@@ -665,7 +662,7 @@ mod tests {
         };
         let before = citizen(app.world());
         app.world_mut()
-            .non_send_resource_mut::<SimSession>()
+            .non_send_mut::<SimSession>()
             .enqueue(shared::GameCommand::Move {
                 entities: vec![before.id],
                 target_x: before.position[0] - 6.0,
@@ -682,9 +679,7 @@ mod tests {
 
         // Drop the connection: the seat is taken back and the match resumes
         // from a keyframe, without leaving the game.
-        app.world_mut()
-            .non_send_resource_mut::<NetClient>()
-            .resync();
+        app.world_mut().non_send_mut::<NetClient>().resync();
         assert!(net(app.world()).reconnecting());
         until(&mut app, "to reconnect", |w| {
             net(w).status == Status::Online && !net(w).reconnecting()

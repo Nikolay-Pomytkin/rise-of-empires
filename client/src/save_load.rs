@@ -549,7 +549,7 @@ impl Plugin for SaveLoadPlugin {
             .add_message::<LoadGameEvent>()
             .init_resource::<SaveReport>()
             .init_resource::<Autosave>()
-            .insert_non_send_resource(PendingLoad::default())
+            .insert_non_send(PendingLoad::default())
             .add_systems(
                 Update,
                 (
@@ -1136,10 +1136,10 @@ mod tests {
             .init_resource::<SaveReport>()
             .init_resource::<Autosave>()
             .init_resource::<crate::ui::EventLog>()
-            .insert_non_send_resource(session)
+            .insert_non_send(session)
             .add_systems(Update, (autosave, save_match).chain());
         let play = |app: &mut App, ticks: u64| {
-            let mut session = app.world_mut().non_send_resource_mut::<SimSession>();
+            let mut session = app.world_mut().non_send_mut::<SimSession>();
             let until = session.tick() + ticks;
             while session.tick() < until {
                 session.advance(1.0, 1);

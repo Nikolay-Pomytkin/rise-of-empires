@@ -26,7 +26,7 @@ pub fn ui_loading_note(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     egui::Area::new(egui::Id::new("loading_note"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)

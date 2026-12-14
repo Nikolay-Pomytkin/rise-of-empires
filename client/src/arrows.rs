@@ -476,7 +476,7 @@ pub fn fly_arrows(
         }
         let spread = DUST_REACH * (0.35 + 0.65 * (1.0 - (1.0 - k) * (1.0 - k)));
         transform.scale = Vec3::new(spread, spread * 0.5, 1.0);
-        if let Some(material) = materials.get_mut(&puff.material) {
+        if let Some(mut material) = materials.get_mut(&puff.material) {
             let alpha = material.color.alpha();
             material.color = material.color.with_alpha(alpha.min(0.75 * (1.0 - k)));
         }

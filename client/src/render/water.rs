@@ -1,8 +1,8 @@
-//! The terrain's shader materials. Moving water (`assets/shaders/water.wgsl`):
+//! The terrain's shader materials. Moving water (`assets/shaders/water.wesl`):
 //! two copies of the ripple texture drift across each other, so the sea
 //! rolls and glints; the terrain's vertex colours still give it its depth
 //! and biome tint; and lines of surf roll in toward the shore. And land
-//! layers cut smoothly at the coast (`assets/shaders/land.wgsl`), the sand
+//! layers cut smoothly at the coast (`assets/shaders/land.wesl`), the sand
 //! darker where the waves wet it.
 //!
 //! With the scenery setting off ([`super::Scenery`]) the shaders skip the
@@ -26,7 +26,7 @@ impl Plugin for WaterPlugin {
 }
 
 /// A land layer (sand or grass) cut against the coast field per pixel
-/// (`assets/shaders/land.wgsl`), so coasts are smooth curves.
+/// (`assets/shaders/land.wesl`), so coasts are smooth curves.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct LandMaterial {
     /// (texture repeat in tiles, map half side in tiles, coast-field value
@@ -53,7 +53,7 @@ pub struct LandMaterial {
 
 impl Material2d for LandMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/land.wgsl".into()
+        "shaders/land.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -80,7 +80,7 @@ pub struct WaterMaterial {
 
 impl Material2d for WaterMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/water.wgsl".into()
+        "shaders/water.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {

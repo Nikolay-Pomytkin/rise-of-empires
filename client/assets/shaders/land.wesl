@@ -12,28 +12,29 @@
 //   dozen tiles (and its ripples all running one way) stops showing.
 // - Sand is darker in a band just above the waterline, which swells and
 //   ebbs as the waves wash in.
-#import bevy_sprite::{
-    mesh2d_vertex_output::VertexOutput,
-    mesh2d_view_bindings::{globals, view},
-}
-
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping
-#endif
+import bevy_sprite_render::mesh2d::vertex_output::VertexOutput;
+import bevy_sprite_render::mesh2d::view_bindings::globals;
+import bevy_sprite_render::mesh2d::view_bindings::view;
+@if(TONEMAP_IN_SHADER)
+import bevy_core_pipeline::tonemapping;
+@if(SRGB_OUTPUT)
+import bevy_render::color_operations::linear_to_srgb;
+@if(OKLAB_OUTPUT)
+import bevy_render::color_operations::linear_rgb_to_oklab;
 
 // (texture repeat in tiles, the map's half side in tiles, where the layer
 // starts to show, where it is fully shown) in coast-field units.
-@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> params: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var ground: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var ground_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var coast: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var coast_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var ground: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var ground_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
 // (how far the cut-off wanders either way, in coast-field units; the size
 // of its broad wander, in tiles; how far its fine raggedness reaches; unused)
-@group(#{MATERIAL_BIND_GROUP}) @binding(5) var<uniform> wander: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> wander: vec4<f32>;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
 // 1 for sand, 0 for grass; unused; unused)
-@group(#{MATERIAL_BIND_GROUP}) @binding(6) var<uniform> look: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> look: vec4<f32>;
 
 // The second sample's scale, and how big the patches are in which it shows,
 // in tiles. It is also turned by about 37 degrees ([`turn`]).
@@ -82,9 +83,8 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // washed out.
     let pick = smoothstep(0.4, 0.6, patches) * look.x;
     var color = mix(first, second, pick);
-#ifdef VERTEX_COLORS
+@if(VERTEX_COLORS)
     color = color * mesh.color;
-#endif
     let side = 2.0 * params.y + 1.0;
     let land = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side).r;
     // Wet sand: the band above the waterline reaches a little further when
@@ -96,8 +96,11 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let fine = value_noise(grid / 0.55 + vec2(3.0, 41.0));
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z;
     color.a = color.a * smoothstep(params.z + shift, params.w + shift, land);
-#ifdef TONEMAP_IN_SHADER
+@if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
-#endif
+@if(SRGB_OUTPUT)
+    color = vec4(linear_to_srgb(color.rgb), color.a);
+@if(OKLAB_OUTPUT)
+    color = vec4(linear_rgb_to_oklab(color.rgb), color.a);
     return color;
 }

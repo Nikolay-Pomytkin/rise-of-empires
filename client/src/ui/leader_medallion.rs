@@ -85,7 +85,7 @@ pub fn ui_leader_medallion(
             // runs, with nothing that does take the pointer in between (the
             // pause menu's scrim, a panel).
             let hovered = in_game
-                && !ui.ctx().is_pointer_over_area()
+                && !super::pointer_over_ui(ui.ctx())
                 && ui
                     .ctx()
                     .pointer_hover_pos()

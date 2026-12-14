@@ -1,6 +1,6 @@
 # Rise RTS
 
-A real-time strategy game. The simulation is a deterministic Rust core. The playable client is Bevy 0.17, on the desktop and in the browser through WebAssembly.
+A real-time strategy game. The simulation is a deterministic Rust core. The playable client is Bevy 0.20, on the desktop and in the browser through WebAssembly.
 
 ## Features
 
@@ -22,7 +22,7 @@ rise/
 ├── shared/     # IDs, commands, resources, snapshots
 ├── sim/        # Deterministic simulation and SimRuntime
 ├── protocol/   # Multiplayer wire protocol (the server is a separate repo)
-├── client/     # Bevy 0.17 client (native and WASM)
+├── client/     # Bevy 0.20 client (native and WASM)
 ├── tools/      # headless_sim, replay_runner and the website's wiki
 ├── assets/     # Game data (.roe) and replay fixtures
 └── docs/       # Packaging notes and the retired Pixi plan
@@ -34,8 +34,9 @@ Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. 
 
 ### Prerequisites
 
-- Rust 1.88+ via [rustup](https://rustup.rs/), with the `wasm32-unknown-unknown` target for browser builds
-- [Trunk](https://trunkrs.dev/) for the browser client
+- Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.100.1), with the `wasm32-unknown-unknown` target for browser builds
+- [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.2)
+- Node.js 20+ for the website build (`bash scripts/build-site.sh`). `trunk serve` does not need it
 - Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`)
 
 ### Native client
@@ -66,7 +67,7 @@ trunk serve
 bash scripts/build-site.sh
 ```
 
-This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, the web game at `/play/`, and the wiki at `/wiki/`. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons.
+This builds the whole site into `client/dist/`: the landing page from `site/` at `/`, the web game at `/play/`, and the wiki at `/wiki/`. The game is compiled for speed. When the wasm module is over Cloudflare Pages' 25 MiB per-file limit, the build publishes it as ordered 12 MiB parts of that same module. Serve that directory as a static site. CI runs this script and, on `main`, deploys the result to Cloudflare Pages. Cloudflare runs the same script itself (via `scripts/cloudflare-pages-build.sh`) to build a preview of any other branch. The landing page reads the latest GitHub Release to fill in its download buttons. Details, including the 200 MB download guidance, are in `docs/packaging.md`.
 
 The wiki is generated from the game's data files and constants (`tools/src/wiki/`), so its numbers can't drift from the game. To write it on its own: `cargo run -p tools --bin wiki -- <dir>`. Its pages borrow portraits from the game build (`../play/assets/`) and styles from `site/style.css` and `site/wiki.css`.
 

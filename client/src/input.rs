@@ -220,7 +220,10 @@ pub fn handle_pointer(
     };
 
     let (pointer_blocked, keyboard_blocked) = match egui.ctx_mut() {
-        Ok(ctx) => (ctx.wants_pointer_input(), ctx.wants_keyboard_input()),
+        Ok(ctx) => (
+            crate::ui::ui_wants_pointer(ctx),
+            ctx.egui_wants_keyboard_input(),
+        ),
         Err(_) => (false, false),
     };
 

@@ -8,7 +8,7 @@ The shippable client is the Bevy app in `client/`. Native binaries come from Car
 cargo build -p client --release
 ```
 
-The binary is `target/release/client`. Do not enable the `dev` feature for this build. Linux packages need the usual Bevy runtime libraries (Wayland or X11, `libxkbcommon`).
+The binary is `target/release/client`. This uses the `release` profile (`opt-level = 3`, fat LTO). Do not enable the `dev` feature for this build. Linux packages need the usual Bevy runtime libraries (Wayland or X11, `libxkbcommon`).
 
 Releases for players are built by `.github/workflows/release.yml`, with `--profile native-release` (see the README): a zip for Windows, a universal app for macOS (`scripts/package-macos.sh`) and a tarball for each of Linux x64 and ARM64 (`scripts/package-linux.sh`). The game finds its `assets` folder beside the executable, or in the macOS app's `Contents/Resources`.
 
@@ -22,16 +22,24 @@ cargo build -p tools --release
 
 ## Browser
 
+Day-to-day development stays a plain Trunk dev server. It does not package the site for Cloudflare Pages:
+
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install trunk
 cd client
-trunk build --release
+trunk serve
 ```
 
-Upload `client/dist/`. That directory contains `index.html`, the wasm module, the JS bindings, and `assets/` copied from `client/assets`.
+The release build is the whole website. It needs Node.js 20 or newer (built-in modules only), Rust, and Trunk. CI installs Trunk 0.22.2.
 
-Serve it as static files. Opening `index.html` from disk will not load wasm or assets. Any static host works:
+```bash
+bash scripts/build-site.sh
+```
+
+The build writes the landing page at `/`, the game at `/play/`, and the wiki at `/wiki/` under `client/dist/`. Trunk uses Cargo's `release` profile (`opt-level = 3`, LTO, `strip`) and wasm-bindgen. The `data-wasm-opt="0"` setting disables Trunk's additional optimization pass.
+
+Serve the directory over HTTPS or on localhost so the browser can verify the parts with Web Crypto. Opening `index.html` directly from disk will fail. Supported static hosts include the following.
 
 - Cloudflare Pages
 - Netlify
@@ -40,7 +48,21 @@ Serve it as static files. Opening `index.html` from disk will not load wasm or a
 
 ### Cloudflare Pages
 
-The site is the Cloudflare Pages project `rise-of-empires`. Production and previews reach it by different routes.
+The site is the Cloudflare Pages project `rise-of-empires`. Production and previews reach it by different routes. Both run `bash scripts/build-site.sh` from the repository root.
+
+`scripts/package-wasm.mjs` checks every site file against the [25 MiB per-file limit](https://developers.cloudflare.com/pages/platform/limits/). The game stays one linked Rust program:
+
+- At 25 MiB or under, Trunk's wasm file and the page that loads it stay as Trunk wrote them.
+- Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
+- The browser preloads the parts in parallel. The loader verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game. If any part fails, the loading screen names it and offers a reload.
+
+**Player download size.** Use 200 MB as a guideline for the total transferred to a player. To measure a cold start, open the browser's Network panel in a fresh profile, load `/play/`, start Quick Battle, and record the transferred bytes once the match clock advances. Include the page, code, fonts, and game assets. Repeat with different empires. Longer matches can fetch more assets as players advance through the ages.
+
+Four local Chromium runs of the Bevy 0.20.1 release with gzip transferred 69.5–77.7 MB through the start of play, including 12.5 MB for all five wasm parts. The packaging log reports uncompressed disk sizes for the module, the asset catalog, and the whole site. Only the per-file limit is enforced at build time.
+
+To force parts on a smaller build, run `WASM_PART_MIB=12 bash scripts/build-site.sh` (an integer from 1 to 25). `node --test scripts/test-package-wasm.mjs` runs the fixture checks, including a single file, an oversized module, a file over 25 MiB, and a missing, short, or corrupt part. `TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs` also checks the built site: every file's size, and the wasm module's digests, reassembly, and validation. CI runs that before upload.
+
+A plain `trunk build --release` in `client/` still builds only the game, into `client/dist/`, without the landing page, the wiki, or the part split.
 
 **Production** is deployed by GitHub Actions. On a push to `main`, once the tests and the site build pass, the `deploy-site` job in `.github/workflows/ci.yml` uploads `client/dist` with `wrangler pages deploy`. Cloudflare builds one site at a time, from nothing, so its own build of `main` could wait an hour behind previews; the Actions build has a cache and takes a few minutes. The job needs:
 
@@ -59,7 +81,7 @@ Only the newest commit on `main` is deployed. A run that finds `main` has moved 
 | Build output directory | `client/dist` |
 | Root directory | `/` |
 
-Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `trunk build --release`.
+Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `scripts/build-site.sh`. The Pages build image supplies Node.js.
 
 On other branches and pull requests, GitHub Actions only builds and checks the site and uploads it as a `wasm-build` artifact. It does not deploy them.
 

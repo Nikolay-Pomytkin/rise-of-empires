@@ -215,7 +215,7 @@ pub fn ui_minimap(
     let interactive = *state.get() == GameState::InGame;
     // In its section of the bar, its housing's bottom point just above the
     // screen's edge; the top rises above the bar.
-    let layout = super::hud_bar::bar_layout(ctx.screen_rect(), &settings);
+    let layout = super::hud_bar::bar_layout(ctx.viewport_rect(), &settings);
     let section = layout.minimap;
     let extent = minimap_extent(layout.minimap_scale);
     let d = diamond_in(&layout);

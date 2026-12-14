@@ -2,7 +2,7 @@
 
 An earlier pass moved rendering toward a TypeScript + Pixi app in `web-client/`, with the Rust sim behind a small WASM bridge and a mock bridge in the browser.
 
-That direction is retired. The active client is Bevy 0.17 in `client/`, built for the desktop with Cargo and for the browser with Trunk. The Pixi mock, the Vite app, and the second source of truth have been removed.
+That direction is retired. The active client is Bevy 0.20 in `client/`, built for the desktop with Cargo and for the browser with Trunk. The Pixi mock, the Vite app, and the second source of truth have been removed.
 
 What stayed:
 

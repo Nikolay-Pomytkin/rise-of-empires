@@ -98,7 +98,7 @@ pub fn ui_match_settings(
             |empire| format!("the {}", empire.name),
         );
 
-    let screen_height = ctx.screen_rect().height();
+    let screen_height = ctx.viewport_rect().height();
     let window = egui::Window::new("Choose Your Rivals")
         .collapsible(false)
         .resizable(false)

@@ -69,6 +69,7 @@ impl Plugin for RenderPlugin {
         .init_resource::<curved_walls::CurvedWallNetwork>()
         .init_resource::<curved_walls::DrawnCurvedWalls>()
         .init_resource::<walls::WallGhosts>()
+        .add_systems(Update, art::prepare_portrait_masks)
         // Out of a match, nothing is waited for, and its units and
         // wonders are let go (a culture's art stays loaded, for a next
         // match that has it).
@@ -91,7 +92,7 @@ impl Plugin for RenderPlugin {
             load_match_cultures
                 .after(crate::game_state::update_cultures)
                 .before(crate::session::drive_sim)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         // After the sim steps and before sprites spawn (a unit's sheets
         // must exist as it appears) and before the placement ghost.
@@ -100,7 +101,7 @@ impl Plugin for RenderPlugin {
             curved_walls::sync_curved_wall_network
                 .after(crate::session::drive_sim)
                 .before(crate::presentation::sync_presentation)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
             Update,
@@ -109,7 +110,7 @@ impl Plugin for RenderPlugin {
                 .after(crate::game_state::update_cultures)
                 .before(crate::presentation::sync_presentation)
                 .before(update_placement_ghost)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
             Update,
@@ -120,7 +121,7 @@ impl Plugin for RenderPlugin {
             Update,
             curved_walls::sync_curved_walls
                 .after(crate::presentation::sync_presentation)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
             Update,
@@ -132,13 +133,13 @@ impl Plugin for RenderPlugin {
                 update_move_markers,
                 update_formation_preview,
             )
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
             Update,
             gate_range::update_gate_range
                 .after(curved_walls::sync_curved_wall_network)
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         )
         .add_systems(
             OnEnter(GameState::MainMenu),

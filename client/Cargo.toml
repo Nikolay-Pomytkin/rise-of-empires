@@ -42,6 +42,9 @@ console_error_panic_hook = { workspace = true }
 web-sys = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
+# ahash and rand pull getrandom. On wasm32-unknown-unknown it compiles only
+# with the browser backend (`crypto.getRandomValues`).
+getrandom = { version = "0.3", features = ["wasm_js"] }
 
 # Desktop: the cryptography behind `wss://`. The browser brings its own.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -62,6 +65,7 @@ libc = "0.2"
 workspace = true
 default-features = false
 features = [
+    "async_executor",
     "bevy_asset",
     "bevy_winit",
     "custom_cursor",
@@ -73,6 +77,8 @@ features = [
     "bevy_ui",
     "bevy_state",
     "bevy_log",
+    "keyboard",
+    "mouse",
     "webgl2",
     "png",
     "default_font",
@@ -85,6 +91,7 @@ dirs = "5.0"
 workspace = true
 default-features = false
 features = [
+    "async_executor",
     "bevy_asset",
     "bevy_winit",
     "custom_cursor",
@@ -97,6 +104,8 @@ features = [
     "bevy_picking",
     "bevy_state",
     "bevy_log",
+    "keyboard",
+    "mouse",
     "file_watcher",
     "multi_threaded",
     "x11",
@@ -112,6 +121,7 @@ dirs = "5.0"
 workspace = true
 default-features = false
 features = [
+    "async_executor",
     "bevy_asset",
     "bevy_winit",
     "custom_cursor",
@@ -124,6 +134,8 @@ features = [
     "bevy_picking",
     "bevy_state",
     "bevy_log",
+    "keyboard",
+    "mouse",
     "file_watcher",
     "multi_threaded",
     "png",
