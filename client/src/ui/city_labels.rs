@@ -40,7 +40,7 @@ pub fn ui_city_labels(
     };
     let half = info
         .building_def(BuildingType::TownCenter)
-        .map_or(2.0, |def| def.footprint as f32 / 2.0);
+        .map_or(2.5, |def| def.footprint as f32 / 2.0);
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };

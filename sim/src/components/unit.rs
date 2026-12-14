@@ -106,9 +106,9 @@ pub struct Facing {
     pub toward: (f32, f32),
 }
 
-/// How near its spot a unit counts as standing on it, in tiles (separation
-/// may nudge it a little).
-pub const ON_SPOT: f32 = 0.75;
+/// When projecting several blocked spots onto the same building edge,
+/// separation can push a soldier one rank away from its assigned point.
+pub const ON_SPOT: f32 = crate::systems::FORMATION_SPACING;
 
 /// A soldier on its way into one of its owner's buildings to garrison it
 /// (`GameCommand::Garrison`). `garrison_system` lets it in once it gets

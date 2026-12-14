@@ -5,6 +5,7 @@ materials and masonry used by `walls.py`, `industrial_walls.py`, and
 
 Usage (from the repo root):
     blender -b --factory-startup -P tools/art/blender/bake_wall_strips.py -- [classical|industrial|modern|all]
+    python3 tools/art/buildings.py --strips
 """
 
 import math
@@ -17,6 +18,7 @@ from mathutils import Euler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import building_finish  # noqa: E402
 import industrial_walls as iw  # noqa: E402
 import kit  # noqa: E402
 import modern_walls as mw  # noqa: E402
@@ -242,20 +244,23 @@ BUILDERS = {
 
 def bake_era(era_name):
     builder, suffix = BUILDERS[era_name]
-    out_dir = "client/assets/sprites/buildings"
+    out_dir = "target/wall_strips"
+    os.makedirs(out_dir, exist_ok=True)
 
     # Side strip
     w, h = SIDE_SIZE[0] * SUPERSAMPLE, SIDE_SIZE[1] * SUPERSAMPLE
     scene = _setup_even_scene((w, h))
     _add_even_fill(scene, (62.0, 0.0, 0.0), 2.2)
     builder()
+    building_finish.materials()
+    scene.view_settings.look = "AgX - High Contrast"
     cam = scene.camera
     cam.data.type = "ORTHO"
     cam.data.ortho_scale = PERIOD
     cam.location = (0.0, -10.0, WALL_HEIGHT / 2.0)
     cam.rotation_euler = Euler((math.radians(90.0), 0.0, 0.0))
     scene.render.pixel_aspect_y = WALL_HEIGHT / (PERIOD * (h / w))
-    side_raw = f"/tmp/bake_wall_side{suffix}_raw.png"
+    side_raw = f"{out_dir}/wall_strip_side{suffix}.png"
     scene.render.filepath = side_raw
     bpy.ops.render.render(write_still=True)
 
@@ -264,13 +269,15 @@ def bake_era(era_name):
     scene = _setup_even_scene((w, h))
     _add_even_fill(scene, (20.0, 0.0, -45.0), 2.4)
     builder()
+    building_finish.materials()
+    scene.view_settings.look = "AgX - High Contrast"
     cam = scene.camera
     cam.data.type = "ORTHO"
     cam.data.ortho_scale = PERIOD
     cam.location = (0.0, 0.0, 10.0)
     cam.rotation_euler = Euler((0.0, 0.0, 0.0))
     scene.render.pixel_aspect_y = (2.0 * HALF_W) / (PERIOD * (h / w))
-    top_raw = f"/tmp/bake_wall_top{suffix}_raw.png"
+    top_raw = f"{out_dir}/wall_strip_top{suffix}.png"
     scene.render.filepath = top_raw
     bpy.ops.render.render(write_still=True)
 

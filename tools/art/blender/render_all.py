@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
 import army  # noqa: E402
+import building_finish  # noqa: E402
 import caravan  # noqa: E402
 import doodads  # noqa: E402
 import siege  # noqa: E402
@@ -39,6 +40,7 @@ import medieval_people as people  # noqa: E402
 import people_finish  # noqa: E402
 import heading_grid  # noqa: E402
 import models  # noqa: E402
+import medieval_asian  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
 import walls  # noqa: E402
@@ -109,6 +111,7 @@ STATIC = {
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
+    "scaffold_5": (lambda: models.scaffold(5), (-2.75, -2.75, 0), (2.6, 2.6, 3.15), False),
     "scaffold_6": (lambda: models.scaffold(6), (-3.25, -3.25, 0), (3.1, 3.1, 3.75), False),
     # A merchant camped beside a rare site (merchant.py): a stall about a
     # tile across, one look for every culture and era.
@@ -710,6 +713,30 @@ for _era, _modules in ERA_MODULES.items():
             )
 
 
+# Bounds and portrait framing for the medieval river city only. Apply these
+# after other eras have inherited the default bounds and camera.
+for _name, (_top, _aim, _width) in {
+    "town_center_asian": (3.45, 1.34, 5.53),
+    "library_asian": (2.92, 1.10, 4.44),
+    "university_asian": (2.85, 1.00, 4.52),
+    "barracks_asian": (2.41, 0.79, 4.16),
+    "stable_asian": (2.12, 0.76, 4.46),
+    "temple_asian": (4.78, 2.14, 5.61),
+}.items():
+    _builder = STATIC[_name][0]
+    _radius = 2.12 if _name == "town_center_asian" else 1.63
+    STATIC[_name] = (_builder, (-_radius, -_radius, 0), (_radius, _radius, _top), True)
+    PORTRAITS[_name] = (_builder, (0, 0, _aim), _width, 21, True)
+
+# Small transparent seated groups share the university's world origin.
+for _count in range(1, len(medieval_asian.SEATS) + 1):
+    _name = f"university_class_{_count}_asian"
+    STATIC[_name] = (
+        lambda n=_count: medieval_asian.classroom(n),
+        (-1.63, -1.63, 0), (1.63, 1.63, 1.1), False,
+    )
+
+
 # Fit the same actor for the map and the HUD, after era-specific choices
 # of clothes, props and camera framing have been resolved.
 for _key, _rig in ERA_CITIZENS.items():
@@ -734,11 +761,130 @@ for _key, (_rig, *_settings) in UNITS.items():
         PORTRAITS[_key] = (_unit_portrait(_base, _actor), *PORTRAITS[_key][1:])
 
 
+# Install one builder for both cameras, after era and culture inheritance.
+# Each port is dressed facing the sea (+X), then turned as a complete scene.
+def _register_quarters():
+    import quarter_ancient
+    import quarter_late
+    import quarter_medieval
+    import sanctuaries
+
+    stages = [f"farm_{stage}" for stage in (*fields.STAGES, fields.PIGS) if stage != "ripe"]
+    for age, module in (
+        ("", quarter_medieval),
+        ("ancient", quarter_ancient),
+        ("industrial", quarter_late),
+        ("modern", quarter_late),
+    ):
+        for culture in ("", "_mediterranean", "_asian"):
+            suffix = culture + (f"_{age}" if age else "")
+            if module is quarter_late:
+                # Unlike the shared workshops, places of worship keep local
+                # traditions through both later eras.
+                def temple(c=culture, modern=age == "modern"):
+                    sanctuaries.build(c[1:] or "european", modern)
+                    building_finish.finish(bpy.context.scene)
+
+                name = "temple" + suffix
+                height = 4.6 if culture == "_asian" else 4.23 if not culture else 3.68
+                STATIC[name] = (temple, (-1.61, -1.61, 0), (1.61, 1.61, height), True)
+                PORTRAITS[name] = (temple, (0, 0, height * 0.425), height + 0.874, 21, True)
+            for kind in (*CULTURE_BUILDINGS, "university", *stages):
+                name = kind + suffix
+                if name not in STATIC or (module is quarter_late and kind == "temple"):
+                    continue
+                if suffix == "_asian" and kind in quarter_medieval.KEEP:
+                    continue
+                original, lo, hi, team = STATIC[name]
+                top = max(hi[2], getattr(module, "TOPS", {}).get(name, 0))
+                hi = (*hi[:2], top)
+
+                def model(m=module, n=name, b=original):
+                    m.build(n, b)
+                    building_finish.finish(bpy.context.scene)
+
+                STATIC[name] = (model, lo, hi, team)
+                if name in PORTRAITS:
+                    _, aim, width, elevation, tint = PORTRAITS[name]
+                    aim, width = getattr(module, "PORTRAIT_FRAMING", {}).get(name, (aim, width))
+                    PORTRAITS[name] = (model, aim, width, elevation, tint)
+
+            name = "dockyard" + suffix
+            if name not in PORTRAITS:
+                continue
+            local_name = "dockyard" + culture
+            base = _era_attr(ERA_MODULES[age], local_name) if age else getattr(models, local_name)
+
+            def dock(m=module, n=name, b=base):
+                m.build(n, b)
+                building_finish.finish(bpy.context.scene)
+
+            def harbour(build=dock):
+                build()
+                models.portrait_water(1.5)
+
+            for turn, degrees in DOCK_TURNS.items():
+                key = f"dockyard_{turn}{suffix}"
+                _, lo, hi, team = STATIC[key]
+                top = max(hi[2], getattr(module, "TOPS", {}).get(name, 0))
+                STATIC[key] = (lambda b=dock, d=degrees: models.rotated(b, d), lo, (*hi[:2], top), team)
+            _, aim, width, elevation, tint = PORTRAITS[name]
+            aim, width = getattr(module, "PORTRAIT_FRAMING", {}).get(name, (aim, width))
+            PORTRAITS[name] = (harbour, aim, width, elevation, tint)
+
+
+def _register_cities():
+    import cities
+
+    # Each hall remains the focal point as the surrounding blocks fill in.
+    cultures = ("", "_mediterranean", "_asian")
+    stages = {s + "_ancient": 1 for s in cultures}
+    stages.update({s: 2 for s in cultures})
+    stages.update({"_industrial": 3, "_modern": 3})
+    for suffix, count in stages.items():
+        hall = STATIC["town_center" + suffix][0]
+        for level, stage in enumerate(("", "_large", "_major")[:count]):
+            name = "town_center" + stage + suffix
+
+            def model(b=hall, s=suffix, i=level):
+                cities.build(b, s, i)
+
+            height = (3.0, 3.64, 4.75)[level]
+            STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
+            PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
+
+
+_register_quarters()
+_register_cities()
+
+
+def _building_pass(scene, name):
+    if name in WONDERS:
+        import landmarks
+
+        landmarks.dress(name)
+    if (
+        name in WONDERS
+        or name.startswith(("gate_small_", "wall_post", "scaffold_", "merchant_camp"))
+        or name
+        in {
+            "gate",
+            "wall",
+            "gate_industrial",
+            "wall_industrial",
+            "gate_modern",
+            "wall_modern",
+        }
+    ):
+        building_finish.finish(scene)
+
+
 def render_static(out, name, meta):
     builder, lo, hi, team = STATIC[name]
     scene = kit.reset_scene()
     engine = scene.render.engine
     builder()
+    _building_pass(scene, name)
     shadow = name not in NO_SHADOW
     ground = kit.shadow_ground() if shadow else None
     anchor, size = kit.frame_bounds(scene, lo, hi, SUPERSAMPLE, DENSITY)
@@ -856,6 +1002,7 @@ def render_portraits(out, meta, names=None):
         scene = kit.reset_scene()
         engine = scene.render.engine
         builder()
+        _building_pass(scene, name)
         if (name in UNITS and name not in ("scout", "merchant")) or name in ERA_CITIZENS or name.startswith("scholar"):
             unit_finish.finish(scene)
         if name in WATER_PORTRAITS:

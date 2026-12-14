@@ -81,7 +81,7 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Select your citizens",
-        text: "Your citizens stand beside your town center. Hold the left button and drag a \
+        text: "Your citizens stand beside your Small City. Hold the left button and drag a \
                box around them to select them.",
         goal: Goal::SelectCitizens,
         focus: None,
@@ -89,7 +89,7 @@ pub const STEPS: &[Step] = &[
     Step {
         title: "Build a farm",
         text: "With citizens selected, pick Civilian on the command card at the bottom left, \
-               then the farm, and click open ground near your town center. Your citizens \
+               then the farm, and click open ground near your Small City. Your citizens \
                build it, then work it for food.",
         goal: Goal::Placed(BuildingType::Farm),
         focus: Some(Focus::Building(BuildingType::Farm)),
@@ -110,7 +110,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Train citizens",
-        text: "More hands bring in more. Click your town center and train citizens until \
+        text: "More hands bring in more. Click your Small City and train citizens until \
                you have six. New ones find work by themselves, or right click a building \
                to send them.",
         goal: Goal::Citizens(6),

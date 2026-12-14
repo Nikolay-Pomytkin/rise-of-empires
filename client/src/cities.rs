@@ -1,4 +1,4 @@
-//! City names. Every town center is a city, and takes its name from its
+//! City growth and names. Each city takes its name from its
 //! empire's lists (`capitals` and `cities` in `assets/data/empires/`): an
 //! empire's first city is named for one of its historical capitals, and
 //! each city founded after it for one of its other cities, drawn at random,
@@ -20,7 +20,70 @@ use shared::{BuildingType, Culture, EntityId, EntityType, PlayerId, StateHasher}
 use crate::game_state::GameState;
 use crate::session::{MatchRoster, SimSession};
 
-/// Names every player's cities as their town centers appear.
+/// Growth is derived from the current snapshot, including when seeking a replay.
+/// A city keeps its id, production queue and five-tile lot at every size.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum CitySize {
+    #[default]
+    Small,
+    Large,
+    Major,
+}
+
+impl CitySize {
+    const LARGE_TYPES: usize = 5;
+    const MAJOR_TYPES: usize = 9;
+
+    /// Ages and art eras differ. Enlightenment already uses Industrial art.
+    pub fn unlocked(tree: &sim::TechTree, age: &str) -> Self {
+        if tree.age_reached(age, "industrial_age") {
+            Self::Major
+        } else if tree.age_reached(age, "medieval_age") {
+            Self::Large
+        } else {
+            Self::Small
+        }
+    }
+
+    pub fn with_types(self, types: usize) -> Self {
+        match self {
+            Self::Major if types >= Self::MAJOR_TYPES => Self::Major,
+            Self::Major | Self::Large if types >= Self::LARGE_TYPES => Self::Large,
+            _ => Self::Small,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "Small City",
+            Self::Large => "Large City",
+            Self::Major => "Major City",
+        }
+    }
+
+    pub fn art(self) -> &'static str {
+        match self {
+            Self::Small => "town_center",
+            Self::Large => "town_center_large",
+            Self::Major => "town_center_major",
+        }
+    }
+
+    pub fn progress(self, types: usize) -> String {
+        let (next, age, goal) = match self {
+            Self::Small => (Self::Large, "Medieval", Self::LARGE_TYPES),
+            Self::Large => (Self::Major, "Industrial", Self::MAJOR_TYPES),
+            Self::Major => return format!("{types} distinct building types"),
+        };
+        if types >= goal {
+            format!("Reach the {age} Age for a {}", next.name())
+        } else {
+            format!("{types}/{goal} types for {} · {age} Age", next.name())
+        }
+    }
+}
+
+/// Names every player's cities as they appear.
 pub struct CitiesPlugin;
 
 impl Plugin for CitiesPlugin {

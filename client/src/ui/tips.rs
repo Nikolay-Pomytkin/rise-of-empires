@@ -33,8 +33,14 @@ pub const TIPS: &[Tip] = &[
     Tip {
         title: "Borders and cities",
         text: "You can only build inside your borders, and most buildings must stand within \
-               a city. Each town center claims the land around it. Research Civic at a library \
+               a city. Each city claims the land around it. Research Civic at a library \
                to found more cities and claim more land.",
+    },
+    Tip {
+        title: "Growing a city",
+        text: "Complete five different building types in a city to grow it into a Large City \
+               from the Medieval Age. Nine types make a Major City from the Industrial Age. \
+               Duplicates, walls and gates do not count.",
     },
     Tip {
         title: "Ages",
@@ -74,7 +80,7 @@ pub const TIPS: &[Tip] = &[
     },
     Tip {
         title: "Roads",
-        text: "Roads lay themselves around your buildings and on to your town centers, and \
+        text: "Roads lay themselves around your buildings and on to your cities, and \
                units walk faster on them. A caravan's first trip between two cities lays a \
                trade road the caravans keep to from then on.",
     },

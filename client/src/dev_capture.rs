@@ -2,11 +2,37 @@
 //!
 //!   `roe_client --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
 
+#[cfg(any(test, all(not(target_arch = "wasm32"), debug_assertions)))]
 use shared::{
     AgeId, EntityId, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
 };
 
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) fn people_roster() -> crate::session::MatchRoster {
+    use crate::session::{MatchRoster, Seat, SeatKind};
+    use shared::Culture::*;
+    let seats = [Asian, European, Mediterranean]
+        .into_iter()
+        .enumerate()
+        .map(|(i, culture)| Seat {
+            player: PlayerId(i as u8 + 1),
+            kind: if i == 0 {
+                SeatKind::Human
+            } else {
+                SeatKind::Other
+            },
+            name: String::new(),
+            empire: culture.key().into(),
+            empire_id: None,
+            leader: String::new(),
+            culture,
+        })
+        .collect();
+    MatchRoster { seats }
+}
+
 /// A staged scene has a player and finished pieces, without live orders.
+#[cfg(any(test, all(not(target_arch = "wasm32"), debug_assertions)))]
 pub(crate) fn scene_player(id: PlayerId, age: &str) -> PlayerSnapshot {
     PlayerSnapshot {
         id,
@@ -30,6 +56,7 @@ pub(crate) fn scene_player(id: PlayerId, age: &str) -> PlayerSnapshot {
     }
 }
 
+#[cfg(any(test, all(not(target_arch = "wasm32"), debug_assertions)))]
 pub(crate) fn scene_piece(
     eid: EntityId,
     owner: PlayerId,
@@ -60,6 +87,66 @@ pub(crate) fn scene_piece(
         merchant: None,
         gate_upgrades: Vec::new(),
     }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn people_scene() -> shared::WorldSnapshot {
+    use shared::{BuildingType, UnitType};
+    let mut world = shared::WorldSnapshot::new(100);
+    for id in 1..=3 {
+        world
+            .players
+            .push(scene_player(PlayerId(id), "medieval_age"));
+    }
+    world.players[0].researched_techs.push("scout_2".into());
+    for (i, (owner, kind, x, z)) in [
+        (1, EntityType::Building(BuildingType::Barracks), -2., 2.),
+        (1, EntityType::Building(BuildingType::Stable), 2., -2.),
+        (1, EntityType::Unit(UnitType::Citizen), -4.28, 2.58),
+        (1, EntityType::Unit(UnitType::Citizen), -4.13, 1.32),
+        (3, EntityType::Unit(UnitType::Citizen), 2.65, -4.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.entities.push(scene_piece(
+            EntityId(1 + i as u64),
+            PlayerId(owner),
+            kind,
+            x,
+            z,
+        ));
+    }
+    world.entities[4].facing = Some([0., 1.]);
+    for piece in &mut world.entities[2..4] {
+        piece.citizen = Some(shared::CitizenState {
+            activity: shared::CitizenActivity::Building,
+            building: Some(EntityId(1)),
+            facing: Some([-2., 2.]),
+        });
+    }
+    for (i, (owner, kind)) in [
+        (1, UnitType::Citizen),
+        (2, UnitType::Citizen),
+        (3, UnitType::Citizen),
+        (1, UnitType::Scout),
+        (2, UnitType::Merchant),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let u = i as f32 * 1.5 - 3.0;
+        let mut piece = scene_piece(
+            EntityId(6 + i as u64),
+            PlayerId(owner),
+            EntityType::Unit(kind),
+            (u - 3.35) * std::f32::consts::FRAC_1_SQRT_2,
+            (-u - 3.35) * std::f32::consts::FRAC_1_SQRT_2,
+        );
+        piece.facing = Some([-1., -1.]);
+        world.entities.push(piece);
+    }
+    world
 }
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
@@ -380,7 +467,7 @@ mod imp {
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
         if name == "medieval_people" {
-            return crate::miniatures::people_scene();
+            return super::people_scene();
         }
         let mut snapshot = WorldSnapshot::new(100);
         snapshot.players = players_for_scene(name);

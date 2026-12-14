@@ -18,25 +18,6 @@ After a site build, run the same inspection against the indexed PNGs shipped on 
 python3 tools/art/roster_review.py target/web-roster.html --assets client/dist/play/assets --check
 ```
 
-## Inspect movement in the game
-
-| Native argument | Browser query | Scene |
-| --- | --- | --- |
-| `--miniatures=people` | `/play/?miniatures=people` | Three cultural variants of the citizen, a scout and a merchant |
-| `--miniatures` | `/play/?miniatures` | Citizens rounding a bend beside the barracks and stable |
-| `--miniatures=crowd` | `/play/?miniatures=crowd` | Nine copies of the circuit for checking crowds |
-
-Launch with `cargo run --locked -p client -- --miniatures=people`. These scenes use game assets and a scripted route with no collision handling. The clock, jobs and camera remain independent of a normal match.
-
-| Control | Action |
-| --- | --- |
-| R | Stop or resume travel. Work continues and feet settle. |
-| Space | Pause the clock on the current pose. |
-| L | Toggle quarter speed. |
-| F | Restore the camera. |
-| H | Hide or show controls. |
-| WASD and scroll | Pan and zoom. |
-
 For the original five studies and the motion source see [Medieval people](medieval-people.md).
 
 ## Check in a match

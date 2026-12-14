@@ -1186,7 +1186,7 @@ TechTree(
         (
             id: "religion_1",
             name: "Priesthood",
-            description: "Religion I: temples push borders 1 tile further, the town centers they arm shoot 1 tile further, and town centers have 25% more hit points",
+            description: "Religion I: temples push borders 1 tile further, the cities they arm shoot 1 tile further, and cities have 25% more hit points",
             cost: (food: 150, wood: 100, knowledge: 40),
             research_time_ticks: 400,
             effects: [
@@ -1200,7 +1200,7 @@ TechTree(
         (
             id: "religion_2",
             name: "Holy Orders",
-            description: "Religion II: temples push borders 1 tile further again, the town centers they arm shoot 1 tile further again, and town centers have 25% more hit points again",
+            description: "Religion II: temples push borders 1 tile further again, the cities they arm shoot 1 tile further again, and cities have 25% more hit points again",
             cost: (food: 300, wood: 200, gold: 150, knowledge: 100),
             research_time_ticks: 550,
             effects: [
@@ -1214,7 +1214,7 @@ TechTree(
         (
             id: "religion_3",
             name: "Great Cathedrals",
-            description: "Religion III: temples push borders 2 tiles further again, the town centers they arm shoot 1 tile further again, and town centers have 50% more hit points again",
+            description: "Religion III: temples push borders 2 tiles further again, the cities they arm shoot 1 tile further again, and cities have 50% more hit points again",
             cost: (food: 600, wood: 400, gold: 300, knowledge: 250),
             research_time_ticks: 700,
             effects: [

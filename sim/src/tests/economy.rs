@@ -160,6 +160,65 @@ pub(super) fn step(runtime: &mut SimRuntime, ticks: u32) {
 }
 
 #[test]
+fn five_tile_city_lots_are_clear_at_start_and_reserve_the_entire_site() {
+    for map in [
+        MapKind::Open,
+        MapKind::Islands,
+        MapKind::EastWest,
+        MapKind::NorthSouth,
+    ] {
+        let (mut runtime, layouts) = SimRuntime::start_match(
+            20,
+            12345,
+            &SkirmishSetup {
+                map,
+                ai_opponents: 3,
+                ..Default::default()
+            },
+        );
+        runtime.capture_snapshot();
+        let city = runtime.building_def(BuildingType::TownCenter).unwrap();
+        assert_eq!(city.footprint, 5);
+        let lots = occupants(&runtime);
+        for layout in layouts {
+            let (x, z) = layout.start;
+            let tiles: Vec<_> = footprint_tiles(city.footprint, x, z).collect();
+            assert_eq!(tiles.len(), 25);
+            assert!(tiles
+                .iter()
+                .all(|&(a, b)| runtime.map().terrain(a, b) == Terrain::Land));
+            for lot in &lots {
+                if (lot.x, lot.z) == (x, z)
+                    && lot.kind == OccupantKind::Building(BuildingType::TownCenter)
+                {
+                    assert_eq!(lot.size, 5);
+                } else {
+                    assert!(
+                        !squares_overlap(x, z, 5, lot.x, lot.z, lot.size),
+                        "{map:?} {lot:?}"
+                    );
+                }
+            }
+            let farm = runtime.building_def(BuildingType::Farm).unwrap();
+            let check = |offset| {
+                check_site(
+                    runtime.map(),
+                    runtime.territory(),
+                    layout.player,
+                    farm,
+                    tile_grid_step(x as i32) + offset,
+                    tile_grid_step(z as i32),
+                    &lots,
+                )
+            };
+            // A three-tile farm 3½ tiles away would fit beside the old lot.
+            assert_eq!(check(7), Err(SiteProblem::Occupied));
+            assert!(check(8).is_ok());
+        }
+    }
+}
+
+#[test]
 fn citizens_construct_a_farm_then_farm_it() {
     let (mut runtime, layout) = rich_runtime(12345);
     let site = find_site(&runtime, &layout, BuildingType::Farm, |_, _| true);
@@ -1273,6 +1332,15 @@ fn a_smelter_boosts_the_mines_in_its_city() {
         25,
         "the start's mine is in the city"
     );
+    // Keep the idle third citizen from automatically joining the mine
+    // during the minute measured below.
+    runtime.enqueue_commands(vec![command(
+        runtime.current_tick() + 1,
+        1,
+        GameCommand::Delete {
+            entities: vec![layout.citizens[2]],
+        },
+    )]);
     // 45 a minute, less rounding per tick.
     assert!((44..=45).contains(&me(&runtime).income.stone));
     set_stock(&mut runtime, ResourceType::Stone, 0);
