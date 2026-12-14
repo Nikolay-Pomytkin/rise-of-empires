@@ -112,6 +112,9 @@ jobs:
       - name: Build the website (landing page and WASM game)
         run: bash scripts/build-site.sh
 
+      - name: Verify every shipped unit frame and team layer
+        run: python3 tools/art/roster_review.py target/web-roster.html --assets client/dist/play/assets --check
+
       - name: Build sim wasm-bindgen exports
         run: cargo rustc -p sim --target wasm32-unknown-unknown --release --features wasm_api --crate-type cdylib
 

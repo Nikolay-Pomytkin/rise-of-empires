@@ -205,10 +205,14 @@ class Truck:
                 mb.box((x, y, (z0 + z1) / 2 + 0.015), (0.03, 0.03, z1 - z0), m["alu"])
         for y in (-W + 0.01, W - 0.01):
             mb.box(((x0 + x1) / 2, y, z1 + 0.005), (x1 - x0, 0.02, 0.02), m["alu"])
+        # When viewed straight from behind the side panels disappear.
+        # Continue the livery over the roof lip and onto two door slats.
+        mb.box((x0 + .115, 0., z1 + .003), (.17, 2*W - .062, .006), m["team"])
         # The roll-up door at the back: slats, a handle, a step.
         for k in range(8):
             z = z0 + 0.06 + (z1 - z0 - 0.1) * (k + 0.5) / 8
-            mb.box((x0 - 0.004, 0.0, z), (0.008, 2 * W - 0.07, (z1 - z0 - 0.1) / 8 - 0.008), m["alu"])
+            finish = m["team"] if z > z1 - .22 else m["alu"]
+            mb.box((x0 - 0.004, 0.0, z), (0.008, 2 * W - 0.07, (z1 - z0 - 0.1) / 8 - 0.008), finish)
         mb.box((x0 - 0.012, 0.0, z0 + 0.1), (0.016, 0.16, 0.025), m["black"])
         mb.box((x0 + 0.02, 0.0, z0 - 0.06), (0.06, 0.3, 0.02), m["black"])
         mb.finish(parent=b)
