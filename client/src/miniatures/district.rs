@@ -3,15 +3,122 @@ use super::*;
 use crate::overlays::{sync_team_layers, TeamLayer};
 use crate::presentation::{sync_presentation, SimVisual};
 use bevy::sprite::{Anchor, SpriteAlphaMode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use BuildingType::{Barracks, Library, Stable, Temple, TownCenter, University};
 
-// 4x4 halls sit on a half tile. All other lots are 3x3 on tile centres.
+pub(super) const CITY_SIDE: u32 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Size {
+    Small,
+    Large,
+    Major,
+}
+
+/// Vary the inputs independently while the whole street keeps its
+/// medieval art. The real district starts with five distinct neighbours.
+#[derive(Default)]
+pub(super) struct Growth {
+    era: u8,
+    types: usize,
+}
+
+impl Growth {
+    pub(super) fn from_scene(world: &WorldSnapshot, info: &MatchInfo) -> Self {
+        let city = &world.entities[0];
+        let owner = city.owner.unwrap();
+        let types = world
+            .entities
+            .iter()
+            .filter_map(|piece| {
+                let EntityType::Building(kind) = piece.entity_type else {
+                    return None;
+                };
+                if kind == TownCenter
+                    || kind.is_wall()
+                    || piece.construction.is_some()
+                    || piece.owner != Some(owner)
+                {
+                    return None;
+                }
+                let claim =
+                    info.territory()
+                        .city_at(owner, piece.position[0], piece.position[2])?;
+                (claim.id == city.id.0).then_some(kind)
+            })
+            .collect::<HashSet<_>>()
+            .len();
+        Self {
+            era: info.era_of(Some(owner)),
+            types,
+        }
+    }
+
+    fn size(&self) -> Size {
+        if self.era >= 3 && self.types >= 9 {
+            Size::Major
+        } else if self.era >= 2 && self.types >= 5 {
+            Size::Large
+        } else {
+            Size::Small
+        }
+    }
+
+    fn sprite(&self) -> &'static str {
+        match self.size() {
+            Size::Small => "city_small_asian",
+            Size::Large => "city_large_asian",
+            Size::Major => "city_major_asian",
+        }
+    }
+
+    pub(super) fn cycle(&mut self) {
+        (self.era, self.types) = match self.size() {
+            Size::Small => (2, 5),
+            Size::Large => (3, 9),
+            Size::Major => (2, 4),
+        };
+    }
+
+    pub(super) fn controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let name = match self.size() {
+                Size::Small => "Small City",
+                Size::Large => "Large City",
+                Size::Major => "Major City",
+            };
+            if theme::atlas_button(ui, &format!("C  {name}"), egui::vec2(128., 32.), true).clicked()
+            {
+                self.cycle();
+            }
+            let age = match self.era {
+                1 => "Ancient",
+                2 => "Medieval",
+                _ => "Industrial",
+            };
+            if theme::atlas_button(ui, age, egui::vec2(112., 32.), true).clicked() {
+                self.era = self.era % 3 + 1;
+            }
+            if theme::atlas_button(ui, "-", egui::vec2(34., 32.), self.types > 0).clicked() {
+                self.types = self.types.saturating_sub(1);
+            }
+            ui.colored_label(
+                theme::palette::GOLD_BRIGHT,
+                format!("{} building types", self.types),
+            );
+            if theme::atlas_button(ui, "+", egui::vec2(34., 32.), true).clicked() {
+                self.types += 1;
+            }
+        });
+    }
+}
+
+// All lots have odd sides and integer centre tiles.
 const LOTS: [(BuildingType, f32, f32); 6] = [
-    (TownCenter, 2.5, 2.5),
-    (Temple, -2., 6.),
-    (Library, 7., -1.),
+    (TownCenter, 3., 3.),
+    (Temple, -3., 6.),
+    (Library, 8., -1.),
     (Barracks, -7., 1.),
     (Stable, -3., -3.),
     (University, 1., -8.),
@@ -25,17 +132,22 @@ const WALKERS: [(UnitType, f32); 5] = [
     (UnitType::Citizen, 33.),
 ];
 
-/// A figure eight on the roads around the paddock and town centre.
-const CIRCUIT: f32 = 40.;
+/// A figure eight with a five-tile loop around the stable and six around the city.
+const CIRCUIT: f32 = 44.;
 fn street_at(distance: f32) -> Vec2 {
     let d = distance.rem_euclid(CIRCUIT);
-    match (d / 5.) as u8 {
-        0 => Vec2::new(-5. + d, -5.),
-        1 | 2 => Vec2::new(0., d - 10.),
-        3 => Vec2::new(d - 15., 5.),
-        4 => Vec2::new(5., 25. - d),
-        5 | 6 => Vec2::new(30. - d, 0.),
-        _ => Vec2::new(-5., 35. - d),
+    if d < 5. {
+        Vec2::new(-5. + d, -5.)
+    } else if d < 16. {
+        Vec2::new(0., d - 10.)
+    } else if d < 22. {
+        Vec2::new(d - 16., 6.)
+    } else if d < 28. {
+        Vec2::new(6., 28. - d)
+    } else if d < 39. {
+        Vec2::new(34. - d, 0.)
+    } else {
+        Vec2::new(-5., 39. - d)
     }
 }
 
@@ -96,14 +208,14 @@ pub(super) fn scene() -> WorldSnapshot {
         (1.7, 8.4),
         (3., 9.1),
         (4.6, 10.8),
-        (5., 7.),
+        (5., 8.1),
         (6.4, 7.4),
         (8.5, 7.),
         (8.5, 4.9),
         (10., 5.8),
         (9.6, 3.3),
         (11.3, 2.7),
-        (11., 0.2),
+        (11.5, 0.2),
         (11.5, -1.8),
         (9.6, -3.7),
         (8., -5.7),
@@ -126,8 +238,8 @@ pub(super) fn scene() -> WorldSnapshot {
         (-1., -14.7),
         (3., -11.6),
         (-6.9, -10.5),
-        (6.5, 2.8),
-        (3., 6.5),
+        (7.55, 2.8),
+        (3., 7.7),
         (-5.9, 4.8),
         (4.6, -5.4),
     ] {
@@ -156,7 +268,7 @@ pub(super) fn animate(world: &mut WorldSnapshot, info: &MatchInfo, elapsed: f64)
 }
 
 #[derive(Resource)]
-struct Baseline(HashMap<String, render::ArtSprite>);
+struct StudyArt(HashMap<String, render::ArtSprite>);
 
 #[derive(Component)]
 struct Paper;
@@ -172,7 +284,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn setup(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(Baseline(render::district_baseline(&assets)));
+    commands.insert_resource(StudyArt(render::district_sprites(&assets)));
     commands.spawn((
         Paper,
         Sprite::from_color(Color::srgb_u8(241, 230, 202), Vec2::splat(40000.)),
@@ -187,7 +299,7 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
 fn compare(
     street: Res<Street>,
     art: Res<render::ArtAssets>,
-    original: Res<Baseline>,
+    study: Res<StudyArt>,
     mut paper: Single<&mut Visibility, (With<Paper>, Without<SimVisual>, Without<TeamLayer>)>,
     mut roots: Query<
         (
@@ -221,7 +333,9 @@ fn compare(
         };
         let name = format!("{}_asian", render::building_art(kind));
         let Some(look) = (if street.original {
-            original.0.get(&name)
+            study.0.get(&name)
+        } else if kind == TownCenter {
+            study.0.get(street.city.sprite())
         } else {
             art.sprite(&name)
         }) else {
@@ -260,6 +374,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn city_growth_needs_both_age_and_diversity() {
+        for (era, types, expected) in [
+            (1, 9, Size::Small),
+            (2, 4, Size::Small),
+            (2, 5, Size::Large),
+            (2, 9, Size::Large),
+            (3, 8, Size::Large),
+            (3, 9, Size::Major),
+            (4, 10, Size::Major),
+        ] {
+            assert_eq!(Growth { era, types }.size(), expected);
+        }
+    }
+
+    #[test]
+    fn district_counts_finished_local_types_once_and_reserves_the_whole_lot() {
+        let mut world = scene();
+        let setup = GameSetupData::default().skirmish_setup();
+        let mut info = MatchInfo::new(DEV_CAPTURE_SEED, &setup, (vec![], vec![]));
+        assert_eq!(info.building_def(TownCenter).unwrap().footprint, 4);
+        info.set_study_city_footprint(CITY_SIDE);
+        info.observe(&world);
+        for x in 1..=5 {
+            for z in 1..=5 {
+                assert_eq!(info.buildings()[&(x, z)].half, 2.5);
+            }
+        }
+        let mut sample = Growth::from_scene(&world, &info);
+        assert_eq!((sample.types, sample.size()), (5, Size::Large));
+        for expected in [Size::Major, Size::Small, Size::Large] {
+            sample.cycle();
+            assert_eq!(sample.size(), expected);
+        }
+        // More of an existing type, walls, gates, foundations, other
+        // owners and buildings outside the economic radius add nothing.
+        for (kind, x, owner, construction) in [
+            (Stable, 8., 1, None),
+            (BuildingType::Wall, 8., 1, None),
+            (BuildingType::Gate, 8., 1, None),
+            (BuildingType::Farm, 8., 1, Some(0.5)),
+            (BuildingType::Farm, 8., 2, None),
+            (BuildingType::Farm, 21., 1, None),
+        ] {
+            let id = EntityId(world.entities.len() as u64 + 1);
+            let mut site = scene_piece(id, PlayerId(owner), EntityType::Building(kind), x, 3.);
+            site.construction = construction;
+            world.entities.push(site);
+        }
+        assert_eq!(Growth::from_scene(&world, &info).types, 5);
+        world.entities[1].construction = Some(0.5);
+        assert_eq!(Growth::from_scene(&world, &info).size(), Size::Small);
+    }
+
+    #[test]
     fn review_starts_full_and_cycles_through_each_class_size() {
         let mut street = Street::parse("miniatures=district").unwrap();
         let mut world = scene();
@@ -283,7 +451,11 @@ mod tests {
         for i in 0..=(CIRCUIT * 20.) as usize {
             let p = street_at(i as f32 / 20.);
             for (kind, x, z) in LOTS {
-                let half = if kind == TownCenter { 2. } else { 1.5 };
+                let half = if kind == TownCenter {
+                    CITY_SIDE as f32 / 2.
+                } else {
+                    1.5
+                };
                 assert!(
                     (p - Vec2::new(x, z)).abs().max_element() >= half + 0.4,
                     "{kind:?} at {p}"

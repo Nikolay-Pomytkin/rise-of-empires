@@ -63,4 +63,14 @@ The university starts full. Press **K** or click **Scholars** in the new colour 
 
 From left to right, the back row holds the temple, town center and library. The front row holds the barracks, stable and university. Try identifying the buildings at normal zoom with **V** before studying the details up close.
 
-The six new looks and portraits also appear in regular matches. Only this comparison loads the original sprite pairs under `client/assets/review/river/`. They and their original anchors come from `86b2de5`. Keep them fixed when rebuilding the new looks.
+Regular matches use the original four-tile footprint and the single gold-roofed hall from this art pass. The three settlement stages below are exclusive to the district. Only this comparison loads the original sprite pairs under `client/assets/review/river/`. They and their original anchors come from `86b2de5`. Keep them fixed when rebuilding the new looks.
+
+### Try city growth
+
+Press **C** to cycle through three examples, or click the age and **− / +** controls to test the two conditions separately. The lot stays 5×5 from the start. The age control only changes the growth rule so you can compare the same architecture and street at every size.
+
+- A **Small City** starts with a single-storey hall, a public well, three houses and a fruit stall.
+- A **Large City** needs at least five distinct completed building types and the Medieval Age. It gains upper floors, two outlying houses, shops and a jade-roofed hall.
+- A **Major City** needs nine types and the Industrial Age. The central hall rises above the taller neighbourhood and a covered gate spans the entrance.
+
+The district opens with five types, counted once each for the owning city using the normal territory rules. The center, walls, gates and unfinished sites are excluded. Changing the count simulates other neighbours without moving anything in the shot. **B** shows the previous artwork on the same road layout.

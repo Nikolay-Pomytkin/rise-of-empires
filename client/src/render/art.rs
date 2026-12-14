@@ -2280,11 +2280,17 @@ fn district_defs() -> HashMap<String, SpriteDef> {
         .expect("district comparison manifest")
 }
 
-/// Only the opt-in district review requests the old images. Keep the same
+fn city_studies() -> HashMap<String, SpriteDef> {
+    ron::from_str(include_str!("../../assets/review/river/cities.roe"))
+        .expect("district city stages")
+}
+
+/// Only the opt-in district review requests these images. Keep the same
 /// loader and retained base pixels as normal buildings for unit occlusion.
-pub(crate) fn district_baseline(asset_server: &AssetServer) -> HashMap<String, ArtSprite> {
+pub(crate) fn district_sprites(asset_server: &AssetServer) -> HashMap<String, ArtSprite> {
     district_defs()
         .into_iter()
+        .chain(city_studies())
         .map(|(key, def)| (key, sprite_art(asset_server, &def, 3.0)))
         .collect()
 }
@@ -2638,6 +2644,10 @@ mod tests {
             std::iter::once(base).chain(team).chain(silhouette)
         };
         let original = district_defs();
+        let cities = city_studies();
+        for tier in ["small", "large", "major"] {
+            assert!(cities.contains_key(&format!("city_{tier}_asian")));
+        }
         assert_eq!(original.len(), 6);
         assert!(original
             .keys()
@@ -2646,6 +2656,7 @@ mod tests {
             .sprites
             .values()
             .chain(original.values())
+            .chain(cities.values())
             .flat_map(|def| all(layer_paths(&def.path, false)))
             .collect();
         for citizen in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {

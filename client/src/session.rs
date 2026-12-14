@@ -147,6 +147,19 @@ impl MatchInfo {
         }
     }
 
+    /// District study only. Use a private copy of the building definition so
+    /// roads wrap the full lot. Call before observing the first snapshot.
+    pub(crate) fn set_study_city_footprint(&mut self, tiles: u32) {
+        debug_assert!(self.road_print.is_none());
+        self.data
+            .building_defs
+            .buildings
+            .iter_mut()
+            .find(|def| def.building_type == BuildingType::TownCenter)
+            .expect("town center definition")
+            .footprint = tiles;
+    }
+
     /// The setup the match was started from: its map, its opponents, its
     /// rules.
     pub fn setup(&self) -> &SkirmishSetup {

@@ -33,6 +33,7 @@ pub(super) struct Street {
     original: bool,
     outlines: bool,
     scholars: u32,
+    city: district::Growth,
     reset_view: bool,
     elapsed: f64,
 }
@@ -73,6 +74,7 @@ impl Street {
             original: false,
             outlines: false,
             scholars: district::SEATS,
+            city: default(),
             reset_view: true,
             elapsed: 0.0,
         })
@@ -130,7 +132,7 @@ pub(super) fn install(app: &mut App, street: Street) {
 }
 
 fn setup(
-    street: Res<Street>,
+    mut street: ResMut<Street>,
     mut setup: ResMut<GameSetupData>,
     mut roster: ResMut<MatchRoster>,
     mut session: NonSendMut<SimSession>,
@@ -156,7 +158,16 @@ fn setup(
     session.started = true;
     // With no previous snapshot, presentation samples this frame directly.
     if street.view == View::District {
+        session
+            .info
+            .as_mut()
+            .unwrap()
+            .set_study_city_footprint(district::CITY_SIDE);
         session.show(district::scene(), false);
+        street.city = district::Growth::from_scene(
+            session.current.as_ref().unwrap(),
+            session.info.as_ref().unwrap(),
+        );
     } else if street.view == View::People {
         *roster = people_roster();
         session.show(people_scene(), false);
@@ -370,7 +381,7 @@ fn frame_street(
     };
     street.reset_view = false;
     let span = if street.view == View::District {
-        960.
+        1070.
     } else if street.view == View::Crowd {
         1820.
     } else {
@@ -379,7 +390,7 @@ fn frame_street(
     let zoom = (span / win.width().min(win.height() * 2.)).clamp(0.24, 3.);
     position.translation.x = 0.;
     position.translation.y = if street.view == View::District {
-        50. - 40. * zoom
+        60. - 53. * zoom
     } else {
         10. - 18. * zoom
     };
@@ -418,6 +429,9 @@ fn keys(
             KeyCode::KeyH => street.hidden = !street.hidden,
             KeyCode::KeyB if street.view == View::District => street.original = !street.original,
             KeyCode::KeyV if street.view == View::District => street.outlines = !street.outlines,
+            KeyCode::KeyC if street.view == View::District && !street.original => {
+                street.city.cycle()
+            }
             KeyCode::KeyK
                 if street.view == View::District && !street.original && !street.outlines =>
             {
@@ -505,6 +519,9 @@ fn controls(
                             street.reset_view = true;
                         }
                     });
+                    if street.view == View::District && !street.original {
+                        street.city.controls(ui);
+                    }
                     ui.horizontal_wrapped(|ui| {
                         let label = if loading.0 {
                             "Loading art".to_owned()

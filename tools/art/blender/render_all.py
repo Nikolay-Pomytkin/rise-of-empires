@@ -911,6 +911,17 @@ def main():
             meta = json.load(f)
     meta["_config"] = {"supersample": SUPERSAMPLE, "density": DENSITY}
 
+    # The 5x5 city study has its own manifest, outside match assets.
+    if "district_cities" in only:
+        import medieval_city
+
+        for level, (tier, height) in enumerate((("small", 2.15), ("large", 2.96), ("major", 4.37))):
+            name = f"city_{tier}_asian"
+            STATIC[name] = (
+                lambda i=level: medieval_city.city(i),
+                (-2.67, -2.67, 0), (2.67, 2.67, height), True,
+            )
+            only.add(name)
     for name in STATIC:
         if not only or name in only:
             started = time.time()
