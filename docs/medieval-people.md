@@ -2,7 +2,44 @@
 
 ![Asian, European and Mediterranean citizens beside a scout and a merchant](medieval-people.webp)
 
-The turntable samples 16 headings with one pose per heading. Each frame holds for 145 ms for inspection. Use the interactive study below to judge timing at game speed. These rigs are isolated from the [playable street](miniatures.md) while the silhouettes and motion are under review.
+The turntable samples 16 headings with one pose per heading. Each frame holds for 145 ms for inspection. Use the game to judge timing at actual movement speeds.
+
+## Review in Bevy
+
+![Daylight capture from the game with three citizens, a scout and a merchant in front of the barracks and stable](medieval-people-game.png)
+
+The front row shows the Asian, European and Mediterranean citizens, the scout and the merchant from left to right. The builders by the barracks use the saw and hammer.
+
+Run `cargo run --locked -p client -- --miniatures=people` or open `/play/?miniatures=people` in the web build. The [street controls](miniatures.md) apply. Try **1** for daylight, **R** to let the travellers stop and start again and **L** for quarter speed. **Space** freezes a pose. Two builders keep working during a rest. Follow the merchant's stick and a citizen's feet through the turn. The scout can overtake the other figures.
+
+The street stages a snapshot with three players and uses the game’s asset loading, tier selection, movement speeds and sprite playback. The route ignores collisions and the scene accepts no orders. For a repeatable pair of stills at normal and close zoom, run
+
+```sh
+cargo run --locked -p client -- --dev-capture medieval_people target/people.png 1280x720
+```
+
+For the lineup above use the first shot at a window size of `584x256` on a 2× display.
+
+In a skirmish, advance to the Medieval Age with a Chinese, British or Roman empire for the Asian, European or Mediterranean citizen respectively. Try a move followed by a build order, then gathering and crossing water. Upgrade the scout to tier two. The merchant uses the same costume in Antiquity and the Medieval Age. Check the selection portraits as well as the figures on the ground.
+
+Each figure has one land movement clip. The manifest still calls it `walk`. The three citizens jog, the scout covers more ground per stride and the merchant walks under load. Travel distance selects one of 16 poses in one of 16 headings. Road bonuses change the cadence of the same clip. The remaining actions use eight headings. No simulation speed, order, upgrade or pathfinding rules change.
+
+## Rebuild the game assets
+
+From the workspace root with Blender, Pillow and NumPy installed, run
+
+```bash
+subjects=(citizen citizen_asian citizen_mediterranean scout merchant
+          portrait:citizen portrait:citizen_asian portrait:citizen_mediterranean
+          portrait:scout portrait:merchant)
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py -- target/people-game "${subjects[@]}"
+python3 tools/art/post.py target/people-game --only "${subjects[@]}"
+python3 -m unittest discover -s tools/art -p 'test_miniature*.py'
+cargo test --locked -p client miniatures::
+cargo test --locked -p client render::art::tests::
+```
+
+The game bake instances one posed rig across a four-by-two grid for each colour, team mask and shadow pass. Movement has two grids per pose. The packer separates the headings before cropping each clip and keeps its anchor common to all three output layers. The raw grids stay in the build directory. The game loads the usual PNG sheets and portraits.
 
 ## Rebuild the interactive study
 
@@ -46,11 +83,11 @@ The merchant takes 200 steps per minute to maintain game speed with the shorter 
 
 ## Motion source and checks
 
-The control keeps the current authored curves. The new performance uses [CMU Motion Capture Database](https://mocap.cs.cmu.edu/) subject 09, run 09_01. The [database FAQ](https://mocap.cs.cmu.edu/faqs.php) permits copying, modification and redistribution. The joint angles and coordinate conversion are recorded in `tools/art/blender/stride_study.py`. The arms, torso and recovery use measured channels. The legs use inverse kinematics through ground contact, and the merchant has separate foot and hand paths. No capture download is needed to run the study.
+The control keeps the earlier hand-authored curves. The new performance uses [CMU Motion Capture Database](https://mocap.cs.cmu.edu/) subject 09, run 09_01. The [database FAQ](https://mocap.cs.cmu.edu/faqs.php) permits copying, modification and redistribution. The joint angles and coordinate conversion are recorded in `tools/art/blender/stride_study.py`. The arms, torso and recovery use measured channels. The legs use inverse kinematics through ground contact, and the merchant has separate foot and hand paths. No capture download is needed to run the study.
 
 > The data used in this project was obtained from mocap.cs.cmu.edu.
 > The database was created with funding from NSF EIA-0196217.
 
 The Blender check evaluates 320 poses per performance, including between sampled frames. It rejects ground penetration, knee extension below the bend threshold and more than 0.001 tile of drift at a planted heel, ball or toe. It also checks citizen mesh repeatability after changing actions, plus the merchant's hand and stick tip over 64 samples. Every merchant pose must have a pivot on the ground. The other runners must have a flight phase. Those checks cannot judge how natural a performance looks.
 
-Before replacing match assets, review the turn, stops, clothing intersections and team colours. Production work still needs complete directional action sheets, portraits, training icon review, and native and WebGL2 checks. No game manifest or runtime asset changes are required for this study.
+The standalone HTML uses studio renders. The in-game sprites use the map camera and lighting. Check how well the hand poses, cape, staff and team colours survive at play size. Training icons and the remaining unit looks are outside this pass.

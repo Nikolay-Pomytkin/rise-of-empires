@@ -79,6 +79,34 @@ class ManifestTests(unittest.TestCase):
             self.assertTrue(text.endswith(other))
             self.assertTrue((root / "sprites/units/citizen_idle_base.png").is_file())
 
+    def test_heading_grids_preserve_frame_direction_and_layer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "scout"
+            root.mkdir()
+            info = {"size": (3, 2), "grid": (4, 2)}
+            for start in (0, 8):
+                for f in range(2):
+                    for layer, suffix in enumerate(("", "_mask", "_shadow")):
+                        grid = Image.new("RGBA", (24, 8))
+                        for i in range(8):
+                            grid.putpixel((6*(i % 4), 4*(i // 4)), (start + i, f, layer, 255))
+                        grid.save(root / f"walk_grid{start}_{f}{suffix}.png")
+            def read():
+                return list(post.animation_frames(tmp, "scout", info, "walk", 2, 16, 2))
+            cells = read()
+            self.assertEqual({(d, f) for d, f, _, _ in cells},
+                             {(d, f) for d in range(16) for f in range(2)})
+            for d, f, _, layers in cells:
+                for layer, cell in enumerate(layers):
+                    self.assertEqual(cell.size, (6, 4))
+                    self.assertEqual(cell.getpixel((0, 0)), (d, f, layer, 255))
+            info["grid"] = (3, 2)
+            with self.assertRaisesRegex(ValueError, "incomplete heading grid"):
+                read()
+            info["grid"] = (2, 4)
+            with self.assertRaisesRegex(ValueError, "grid size"):
+                read()
+
     def test_numbers_keep_a_decimal(self):
         self.assertEqual(post.fmt_num(12), "12.0")
         self.assertEqual(post.fmt_num(2), "2.0")

@@ -1,4 +1,4 @@
-"""Five-person costume and motion study. No live look registrations here."""
+"""Medieval citizens, scout and merchant shared by the map, portraits and study."""
 
 import math
 
@@ -343,6 +343,14 @@ class Merchant(European):
     GROUNDED = True
     LAT_AMP = .021
 
+    def _boat(self, m):
+        super()._boat(m)
+        # Leave the space behind the rower clear for the pack.
+        for part in self.boat.copy():
+            if part.location.x < -.38:
+                self.boat.remove(part)
+                merchant.show(part, False)
+
     def _hip_x(self, q):
         return .027 * math.cos(math.tau * q)
 
@@ -426,6 +434,9 @@ class Merchant(European):
         moving = anim == "walk"
         merchant.show(self.staff, anim != "row")
         if anim == "row":
+            self.pack.location.z = .621
+            self.pack.rotation_euler = (0, -.064, 0)
+            self.kettle.rotation_euler = (0, 0, 0)
             return
         u = (t + .5) % 1
         down = self.STAFF_DOWN

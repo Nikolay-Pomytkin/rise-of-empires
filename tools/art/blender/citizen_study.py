@@ -14,7 +14,7 @@ from mathutils import Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import kit
-from miniature_citizen import CitizenAsian
+from stride_study import Runner
 
 
 def lighting(scene):
@@ -95,7 +95,7 @@ def bake(scene, rig):
 
 def main(path):
     scene = kit.reset_scene()
-    rig = CitizenAsian()
+    rig = Runner()
     rig.root.rotation_euler.z = math.radians(188)
     lighting(scene)
     bake(scene, rig)

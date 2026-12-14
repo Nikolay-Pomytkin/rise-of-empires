@@ -2,14 +2,16 @@
 
 Run `cargo run --locked -p client -- --miniatures` from the workspace root.
 For a wider view with nine copies of the block, use `--miniatures=crowd`.
-The same two views in the web build are `/play/?miniatures` and
-`/play/?miniatures=crowd`. With Trunk serving the client directly, omit
+For the [five figures](medieval-people.md) together, use `--miniatures=people`.
+The three views in the web build are `/play/?miniatures`,
+`/play/?miniatures=crowd` and `/play/?miniatures=people`. With Trunk serving the client directly, omit
 `/play` from the path. Close the window or remove the query and reload
 to leave the study.
 
 The review uses the normal map renderer, sprites, team layers and animation
 playback. A fixed snapshot places the buildings and citizens on open ground.
-A small driver moves three citizens around the block and leaves three standing.
+The default view moves three citizens around the block and leaves three standing.
+The people view adds other cultures, two builders, a scout and a merchant.
 There are no orders, AI, saved preferences, match reports or network sessions.
 The field camp and stone lanes are exclusive to this review. Ordinary
 matches on this branch use the drum tower, stable and new citizen for
@@ -70,7 +72,7 @@ The file contains joint transforms and mesh shape keys. It needs no
 external scripts or textures. The study uses blue for the team colour.
 The game tints the jacket and hat band at runtime. For changes that should
 appear in the game, edit `tools/art/blender/citizen_sculpt.py` for the
-surfaces or `tools/art/blender/miniature_citizen.py` for timing and poses,
+surfaces or `tools/art/blender/stride_study.py` for the running motion,
 then rebuild the art. The bake does not read edits to the exported file.
 
 ## Scope and limits
@@ -89,13 +91,13 @@ curl is fixed across the work actions. The sculpt has no facial animation.
 Each column is one of 16 poses. Each row is one of 16 headings. The rig
 holds each contact point still on the road, but the game holds a single
 image between poses, so some stepping is visible in slow motion. Idle
-and work use the same actor with eight headings. Other looks keep their
-original playback. Fast road travel still plays the same stride faster.
+and work use the same actor with eight headings. The five figures share this playback.
+Other looks keep their original timing. Fast road travel still plays the same stride faster.
 This prototype has no separate sprint clip.
 
 Run 09_01 from the [CMU Motion Capture Database](https://mocap.cs.cmu.edu/)
-provided a reference for joint paths and timing. The Blender rig uses
-hand-authored curves and solves the planted leg for the game's stride.
+provides the sampled joint paths for the jog. The Blender rig adapts
+them to the sculpt and solves the planted leg for the game's stride.
 No capture files are needed to rebuild the art.
 
 > The data used in this project was obtained from mocap.cs.cmu.edu.
@@ -119,7 +121,7 @@ The packing step replaces only the selected sheets, sprites, portraits
 and manifest rows.
 
 ```bash
-blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/miniature_citizen.py
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/people_study.py -- target/miniatures asian check
 subjects=(barracks_asian encampment_asian stable_asian citizen_asian
           portrait:barracks_asian portrait:stable_asian portrait:citizen_asian)
 blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py -- target/miniatures/raw "${subjects[@]}"

@@ -2726,21 +2726,28 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_asian_citizen_has_one_stride_clip() {
+    fn each_medieval_person_has_one_distance_driven_clip() {
         let manifest: Manifest = ron::from_str(MANIFEST).expect("art.roe parses");
         validate(&manifest).expect("art.roe is usable");
-        let asian = &manifest.citizens["asian"];
-        let walk = &asian.animations["walk"];
-        assert_eq!(walk.stride, Some(2.25));
-        assert_eq!(resolved_directions(walk, asian.directions), 16);
-        assert_eq!(walk.frames, 16);
-        assert!((walk.fps - 14.222222).abs() < 1.0e-4);
-        for (name, def) in &asian.animations {
-            if name != "walk" {
-                assert_eq!(def.directions, None, "{name}");
-                assert_eq!(def.stride, None, "{name}");
+        for (look, stride) in [
+            (&manifest.citizen, 2.25),
+            (&manifest.citizens["asian"], 2.25),
+            (&manifest.citizens["mediterranean"], 2.25),
+            (&manifest.units["scout"], 3.30),
+            (&manifest.units["merchant"], 1.68),
+        ] {
+            let walk = &look.animations["walk"];
+            assert_eq!(walk.stride, Some(stride), "{}", look.sheet);
+            assert_eq!(resolved_directions(walk, look.directions), 16);
+            assert_eq!(walk.frames, 16);
+            assert!((walk.fps - 32. / stride).abs() < 1.0e-4);
+            for (name, def) in &look.animations {
+                if name != "walk" {
+                    assert_eq!(def.directions, None, "{name}");
+                    assert_eq!(def.stride, None, "{name}");
+                }
+                clip_extent(def, look.directions).unwrap_or_else(|err| panic!("{name} {err}"));
             }
-            clip_extent(def, asian.directions).unwrap_or_else(|err| panic!("{name} {err}"));
         }
     }
 

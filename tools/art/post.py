@@ -21,6 +21,7 @@ Outputs go to client/assets/sprites/** and client/assets/data/art.roe.
 Requires numpy and Pillow.
 """
 
+from contextlib import ExitStack
 import json
 import math
 import os
@@ -362,7 +363,8 @@ UNIT_MAX_DENSITY = {"heavy_warship": 1.2}
 
 
 def load(path, premultiply=True):
-    a = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float64) / 255.0
+    image = path if isinstance(path, Image.Image) else Image.open(path)
+    a = np.asarray(image.convert("RGBA"), dtype=np.float64) / 255.0
     if premultiply:
         a[..., :3] *= a[..., 3:4]
     return a
@@ -581,17 +583,18 @@ UMBRA = 0.24
 SHADOW_FLOOR = 0.012
 
 
-def cast_shadow(raw_dir, stem, alpha, pad=None):
+def cast_shadow(raw_dir, stem, alpha, pad=None, ground=None):
     """The shadow the subject casts on the ground, from its shadow pass
     (`<stem>_shadow.png`: the same render with a white ground plane and its
     pads hidden), as a premultiplied layer at the render's scale. `alpha`
     is the subject's own coverage, and `pad` where its front surface is a
     pad (faded ground cover, from the mask pass), under whose faded edge
     the ground still needs its shadow. None if there is no shadow pass."""
-    path = os.path.join(raw_dir, stem + "_shadow.png")
-    if not os.path.exists(path):
-        return None
-    ground = load(path, premultiply=False)
+    if ground is None:
+        ground = os.path.join(raw_dir, stem + "_shadow.png")
+        if not os.path.exists(ground):
+            return None
+    ground = load(ground, premultiply=False)
     lum = luminance(ground[..., :3])
     # Ground showing (not cut away by a holdout) and not covered by the
     # subject itself.
@@ -624,7 +627,7 @@ def alpha_bbox(alpha, threshold=0.01):
 # -----------------------------------------------------------------------------
 
 
-def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_cut=False, subject=False):
+def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_cut=False, subject=False, cell=None):
     """Finish one render: the photographic render as it is, over the shadow
     it casts on the ground. Returns {layer or None: image} at final scale:
     `base` and `team` for team-coloured art (plus `silhouette` if
@@ -632,12 +635,18 @@ def process(raw_dir, stem, ss, density, radius, shadow_r, anchor, team, outline_
     kept for the callers; the painterly filter and the painted ground
     shadow they set are gone.) With `subject`, also returns the subject's
     own coverage, without its shadow, as `_subject`."""
-    color = load(os.path.join(raw_dir, stem + ".png"))
+    if cell is None:
+        color_path = os.path.join(raw_dir, stem + ".png")
+        mask_path = os.path.join(raw_dir, stem + "_mask.png")
+        marks = load(mask_path, premultiply=False) if os.path.exists(mask_path) else None
+        ground = None
+    else:
+        color_path, mask, ground = cell
+        marks = load(mask, premultiply=False)
+    color = load(color_path)
     # The mask pass: team colour in red (and green), pads in green alone.
-    mask_path = os.path.join(raw_dir, stem + "_mask.png")
-    marks = load(mask_path, premultiply=False) if os.path.exists(mask_path) else None
     pad = None if marks is None else (marks[..., 1] > 0.5) & (marks[..., 0] < 0.5)
-    cast = cast_shadow(raw_dir, stem, color[..., 3], pad)
+    cast = cast_shadow(raw_dir, stem, color[..., 3], pad, ground)
     # The subject's own extent leaves its pads out, so clicks pick the
     # building and not the ground round it.
     solid = color[..., 3] if pad is None else np.where(pad, 0.0, color[..., 3])
@@ -818,13 +827,39 @@ def fmt_num(n):
     return text
 
 
+def animation_frames(raw, key, info, anim, count, directions, ss):
+    """Yield one pose at a time. Decode each grid only once across its headings."""
+    if "grid" not in info:
+        for d in range(directions):
+            for f in range(count):
+                yield d, f, os.path.join(key, f"{anim}_{d}_{f}"), None
+        return
+    columns, rows = info["grid"]
+    batch = columns * rows
+    if columns <= 0 or rows <= 0 or directions % batch:
+        raise ValueError(f"{key}/{anim}: incomplete heading grid")
+    w, h = (n * ss for n in info["size"])
+    for start in range(0, directions, batch):
+        for f in range(count):
+            stem = os.path.join(key, f"{anim}_grid{start}_{f}")
+            with ExitStack() as stack:
+                images = [stack.enter_context(Image.open(os.path.join(raw, stem + suffix + ".png")))
+                          for suffix in ("", "_mask", "_shadow")]
+                if any(im.size != (columns*w, rows*h) for im in images):
+                    raise ValueError(f"{stem}: grid size does not match meta.json")
+                for i in range(batch):
+                    x, y = i % columns * w, i // columns * h
+                    cell = tuple(im.crop((x, y, x + w, y + h)) for im in images)
+                    yield start + i, f, stem, cell
+
+
 def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shadow_r=CITIZEN_SHADOW, ground=CITIZEN_GROUND, fps=None):
     """Pack one citizen look's (or unit's) frames (`raw/<key>/`) into
     per-animation, per-layer sheets named `<key>_<anim>_<layer>.png` (base,
     team and silhouette).
 
     Frames are cropped before packing. A clip with its own heading
-    count (the Asian citizen's 16-direction walk) does not pull the other
+    count (such as a 16-direction jog) does not pull the other
     clips' scale down; if its sheet would pass 2048 px it gets its own
     `density` instead.
     """
@@ -838,18 +873,17 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     frames = {}
     for anim, count in counts.items():
         union = None
-        for d in range(dirs_of[anim]):
-            for f in range(count):
-                stem = os.path.join(key, f"{anim}_{d}_{f}")
-                per = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True, outline_cut=True)
-                if union is None:
-                    union = np.zeros(next(iter(per.values())).shape[:2])
-                alpha = np.maximum.reduce([img[..., 3] for img in per.values()])
-                np.maximum(union, alpha, out=union)
-                x0, y0, x1, y1 = alpha_bbox(alpha, threshold=0)
-                frames[anim, d, f] = (x0, y0, {
-                    layer: img[y0:y1, x0:x1].copy() for layer, img in per.items()
-                })
+        for d, f, stem, cell in animation_frames(raw, key, info, anim, count, dirs_of[anim], ss):
+            per = process(raw, stem, ss, density, kuwahara, shadow_r * scale, info["anchor"], True,
+                          outline_cut=True, cell=cell)
+            if union is None:
+                union = np.zeros(next(iter(per.values())).shape[:2])
+            alpha = np.maximum.reduce([img[..., 3] for img in per.values()])
+            np.maximum(union, alpha, out=union)
+            x0, y0, x1, y1 = alpha_bbox(alpha, threshold=0)
+            frames[anim, d, f] = (x0, y0, {
+                layer: img[y0:y1, x0:x1].copy() for layer, img in per.items()
+            })
         crops[anim] = _crop_union(union, info["anchor"])
         del union
     # One scale for the clips that share the look's heading count, so the

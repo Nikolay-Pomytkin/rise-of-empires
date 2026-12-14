@@ -11,51 +11,59 @@ use crate::camera::{CameraHome, CameraSettings, CameraState, MainCamera};
 use crate::dev_capture::{scene_piece, scene_player, DEV_CAPTURE_SEED};
 use crate::game_state::{update_cultures, GameSetupData, GameState, PlayerCultures};
 use crate::render::{self, MatchArtLoading, PrototypeLighting as Light, PrototypeSunPhase};
-use crate::session::{MatchInfo, MatchRoster, SimSession};
+use crate::session::{MatchInfo, MatchRoster, Seat, SeatKind, SimSession};
 use crate::settings::{FrameLimit, RenderScale, Settings};
 use crate::ui::theme;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Street,
+    Crowd,
+    People,
+}
+
 #[derive(Resource)]
 pub(super) struct Street {
-    crowd: bool,
+    view: View,
     pub(crate) tents: bool,
     hidden: bool,
     resting: bool,
     reset_view: bool,
-    distance: f32,
+    elapsed: f64,
 }
 
 pub(super) fn requested() -> Option<Street> {
     #[cfg(not(target_arch = "wasm32"))]
-    let arg = std::env::args().nth(1)?;
+    {
+        Street::parse(std::env::args().nth(1)?.strip_prefix("--")?)
+    }
     #[cfg(target_arch = "wasm32")]
-    let arg = {
+    {
         let url = web_sys::window()?.document()?.url().ok()?;
         let query = web_sys::Url::new(&url).ok()?.search();
-        let option = query
+        query
             .trim_start_matches('?')
             .split('&')
-            .find(|arg| matches!(*arg, "miniatures" | "miniatures=crowd"))?;
-        format!("--{option}")
-    };
-    let crowd = match arg.as_str() {
-        "--miniatures" => false,
-        "--miniatures=crowd" => true,
-        _ => return None,
-    };
-    Some(Street::new(crowd))
+            .find_map(Street::parse)
+    }
 }
 
 impl Street {
-    fn new(crowd: bool) -> Self {
-        Self {
-            crowd,
+    fn parse(arg: &str) -> Option<Self> {
+        let view = match arg {
+            "miniatures" => View::Street,
+            "miniatures=crowd" => View::Crowd,
+            "miniatures=people" => View::People,
+            _ => return None,
+        };
+        Some(Self {
+            view,
             tents: true,
             hidden: false,
             resting: false,
             reset_view: true,
-            distance: 0.0,
-        }
+            elapsed: 0.0,
+        })
     }
 }
 
@@ -114,6 +122,7 @@ pub(super) fn install(app: &mut App, street: Street) {
 fn setup(
     street: Res<Street>,
     mut setup: ResMut<GameSetupData>,
+    mut roster: ResMut<MatchRoster>,
     mut session: NonSendMut<SimSession>,
     mut camera: ResMut<CameraSettings>,
     mut home: ResMut<CameraHome>,
@@ -136,7 +145,12 @@ fn setup(
     session.seed = setup.seed;
     session.started = true;
     // With no previous snapshot, presentation samples this frame directly.
-    session.show(scene(street.crowd), false);
+    if street.view == View::People {
+        *roster = people_roster();
+        session.show(people_scene(), false);
+    } else {
+        session.show(scene(street.view == View::Crowd), false);
+    }
     next.set(GameState::InGame);
 }
 
@@ -200,6 +214,84 @@ fn scene(crowd: bool) -> WorldSnapshot {
     world
 }
 
+pub(crate) fn people_roster() -> MatchRoster {
+    use shared::Culture::*;
+    let seats = [Asian, European, Mediterranean]
+        .into_iter()
+        .enumerate()
+        .map(|(i, culture)| Seat {
+            player: PlayerId(i as u8 + 1),
+            kind: if i == 0 {
+                SeatKind::Human
+            } else {
+                SeatKind::Other
+            },
+            name: String::new(),
+            empire: culture.key().into(),
+            empire_id: None,
+            leader: String::new(),
+            culture,
+        })
+        .collect();
+    MatchRoster { seats }
+}
+
+// All three cultures on the same street. Use the normal roster, research,
+// work and movement paths so the renderer chooses every sheet itself.
+pub(crate) fn people_scene() -> WorldSnapshot {
+    let mut world = scene(false);
+    world.players[0].researched_techs.push("scout_2".into());
+    for id in [2, 3] {
+        world
+            .players
+            .push(scene_player(PlayerId(id), "medieval_age"));
+    }
+    world.entities.truncate(5);
+    for piece in &mut world.entities[2..4] {
+        piece.citizen = Some(shared::CitizenState {
+            activity: shared::CitizenActivity::Building,
+            building: Some(EntityId(1)),
+            facing: Some([-2., 2.]),
+        });
+    }
+    world.entities[4].owner = Some(PlayerId(3));
+    for (i, (owner, kind)) in [
+        (1, UnitType::Citizen),
+        (2, UnitType::Citizen),
+        (3, UnitType::Citizen),
+        (1, UnitType::Scout),
+        (2, UnitType::Merchant),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = track(i as f32 * 1.5);
+        let mut piece = scene_piece(
+            EntityId(6 + i as u64),
+            PlayerId(owner),
+            EntityType::Unit(kind),
+            at.x,
+            at.y,
+        );
+        piece.facing = Some([-1., -1.]);
+        world.entities.push(piece);
+    }
+    world
+}
+
+fn move_people(world: &mut WorldSnapshot, info: &MatchInfo, elapsed: f64) {
+    for (i, piece) in world.entities[5..].iter_mut().enumerate() {
+        let EntityType::Unit(kind) = piece.entity_type else {
+            continue;
+        };
+        let speed = info.unit_def_of(piece.owner, kind).unwrap().speed;
+        let distance = (elapsed * f64::from(speed)) % f64::from(2. * HALF);
+        let p = track(distance as f32 + i as f32 * 1.5);
+        piece.position = [p.x, 0., p.y];
+        piece.facing = None;
+    }
+}
+
 fn move_citizens(world: &mut WorldSnapshot, distance: f32) {
     for (i, block) in world.entities.chunks_exact_mut(8).enumerate() {
         let [x, _, z] = block[0].position;
@@ -234,9 +326,15 @@ fn animate(
     if street.resting {
         return;
     }
-    street.distance = (street.distance + time.delta_secs() * SPEED) % (2. * HALF);
-    if let Some(world) = &mut session.current {
-        move_citizens(world, street.distance);
+    street.elapsed += time.delta_secs_f64();
+    let session = &mut *session;
+    if let (Some(world), Some(info)) = (&mut session.current, &session.info) {
+        if street.view == View::People {
+            move_people(world, info, street.elapsed);
+        } else {
+            let distance = street.elapsed * f64::from(SPEED) % f64::from(2. * HALF);
+            move_citizens(world, distance as f32);
+        }
     }
 }
 
@@ -300,7 +398,11 @@ fn frame_street(
         return;
     };
     street.reset_view = false;
-    let span = if street.crowd { 1820. } else { 640. };
+    let span = if street.view == View::Crowd {
+        1820.
+    } else {
+        640.
+    };
     let zoom = (span / win.width().min(win.height() * 2.)).clamp(0.24, 3.);
     position.translation.x = 0.;
     position.translation.y = 10. - 18. * zoom;
@@ -425,7 +527,12 @@ fn controls(
                             let mins = (1440. * phase.0) as u32;
                             format!("{:02}:{:02}   [ ]  Shift sun", mins / 60, mins % 60)
                         } else {
-                            "Medieval China".to_owned()
+                            if street.view == View::People {
+                                "Medieval units"
+                            } else {
+                                "Medieval China"
+                            }
+                            .to_owned()
                         };
                         let other = if street.tents {
                             "B  Drum tower"
@@ -480,17 +587,18 @@ mod tests {
     }
 
     #[test]
-    fn layer_alignment_across_stepping_idle_and_resume() {
+    fn people_use_their_own_layers_across_motion_work_and_rest() {
         use crate::overlays::{sync_team_layers, update_silhouettes, Silhouette, TeamLayer};
         use crate::presentation::{sync_presentation, VisualMap};
         use bevy::asset::AssetPlugin;
         use bevy::sprite::Anchor;
         let mut app = App::new();
-        app.insert_resource(Street::new(false));
+        app.insert_resource(Street::parse("miniatures=people").unwrap());
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<TextureAtlasLayout>()
             .init_resource::<crate::input::SelectionState>()
+            .init_resource::<crate::input::BuildingPlacementState>()
             .init_resource::<crate::input::InputState>()
             .init_resource::<crate::render::curved_walls::CurvedWallNetwork>()
             .init_resource::<crate::render::HealthBarArt>()
@@ -507,6 +615,7 @@ mod tests {
                 (
                     update_cultures,
                     render::load_match_cultures,
+                    render::load_needed_art,
                     sync_presentation,
                     show_quarters,
                     sync_team_layers,
@@ -524,7 +633,8 @@ mod tests {
             &setup.skirmish_setup(),
             (vec![], vec![]),
         ));
-        sess.show(scene(false), false);
+        sess.show(people_scene(), false);
+        app.insert_resource(people_roster());
         app.insert_non_send(sess).insert_resource(setup);
         app.update();
         let world = app.world_mut();
@@ -572,9 +682,12 @@ mod tests {
             .find(|(_, p)| p.unit == root)
             .unwrap()
             .0;
+        use render::CitizenAnim::{Hammer, Idle, Saw, Walk};
+        use shared::Culture::{Asian, European, Mediterranean};
+        use UnitType::{Citizen, Merchant, Scout};
         let mut frames = std::collections::BTreeSet::new();
         let mut rows = std::collections::BTreeSet::new();
-        let mut d = 0.;
+        let mut elapsed = 0.;
         let mut last = 0;
         for i in 1..=710 {
             let dt = if (100..105).contains(&i) {
@@ -584,16 +697,46 @@ mod tests {
             };
             let rest = (570..600).contains(&i);
             if !rest {
-                d += dt * SPEED;
+                elapsed += f64::from(dt);
             }
-            move_citizens(
-                world.non_send_mut::<SimSession>().current.as_mut().unwrap(),
-                d,
-            );
+            {
+                let sess = &mut *world.non_send_mut::<SimSession>();
+                let snapshot = sess.current.as_mut().unwrap();
+                move_people(snapshot, sess.info.as_ref().unwrap(), elapsed);
+                // A job arriving mid-stride must replace the jog immediately,
+                // even when the client still sees a little travel.
+                if i == 410 {
+                    snapshot.entities[6].citizen = snapshot.entities[2].citizen.clone();
+                } else if i == 411 {
+                    snapshot.entities[6].citizen = None;
+                }
+            }
             world
                 .resource_mut::<Time>()
                 .advance_by(std::time::Duration::from_secs_f32(dt));
             world.run_schedule(Update);
+            if matches!(i, 10 | 410 | 411 | 590 | 610) {
+                let art = world.resource::<render::ArtAssets>();
+                let travel = if i == 590 { Idle } else { Walk };
+                for (id, kind, culture, action) in [
+                    (3, Citizen, Asian, Saw),
+                    (4, Citizen, Asian, Hammer),
+                    (6, Citizen, Asian, travel),
+                    (7, Citizen, European, if i == 410 { Saw } else { travel }),
+                    (8, Citizen, Mediterranean, travel),
+                    (9, Scout, Asian, travel),
+                    (10, Merchant, European, travel),
+                ] {
+                    let actor = world.resource::<VisualMap>().root(EntityId(id)).unwrap();
+                    let sprite = world.get::<Sprite>(actor).unwrap();
+                    let clip = art.unit(kind, culture, 2).unwrap().anim(action);
+                    assert_eq!(sprite.image, clip.layers.base, "actor {id} tick {i}");
+                    if action == Walk {
+                        assert_eq!((clip.frames, clip.directions), (16, 16), "actor {id}");
+                    }
+                    assert_eq!(sprite.texture_atlas.as_ref().unwrap().layout, clip.layout);
+                }
+            }
             let base = world.get::<Sprite>(root).unwrap();
             for layer in [team, cut] {
                 let other = world.get::<Sprite>(layer).unwrap();

@@ -18,9 +18,11 @@ import math
 import os
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import bpy  # noqa: E402
 import army  # noqa: E402
 import caravan  # noqa: E402
 import doodads  # noqa: E402
@@ -32,7 +34,9 @@ import kit  # noqa: E402
 import leaders  # noqa: E402
 import merchant  # noqa: E402
 import medieval_yards  # noqa: E402
-import miniature_citizen  # noqa: E402
+import medieval_people as people  # noqa: E402
+import people_finish  # noqa: E402
+import heading_grid  # noqa: E402
 import models  # noqa: E402
 import rares  # noqa: E402
 import terra  # noqa: E402
@@ -278,7 +282,7 @@ UNITS = {
     # the oars of its Antiquity look reaching furthest out.
     "heavy_warship": (galleon.Galleon, {"idle": 6, "sail": 8}, ((-1.8, -1.8, 0.0), (1.8, 1.8, 2.65)), 1.0),
     # One look for every culture. It doesn't work, so it has no `gather`.
-    "scout": (models.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
+    "scout": (people.Scout, {"idle": 6, "walk": 8, "row": 8}, CITIZEN_BOUNDS, CITIZEN_SCALE),
     # Soldiers (army.py), one look for every culture. On foot they are the
     # citizen's size; the spear's thrust and the drawn bow reach further,
     # so they get wider bounds. One loop of `attack` is one strike.
@@ -291,7 +295,7 @@ UNITS = {
     "catapult": (siege.Bombard, SIEGE_ANIMS, CATAPULT_BOUNDS, CITIZEN_SCALE),
     "trebuchet": (siege.Trebuchet, SIEGE_ANIMS, TREBUCHET_BOUNDS, CITIZEN_SCALE),
     "caravan": (caravan.Caravan, CARAVAN_ANIMS, CARAVAN_BOUNDS, CITIZEN_SCALE),
-    "merchant": (merchant.Merchant, MERCHANT_ANIMS, merchant.BOUNDS, CITIZEN_SCALE),
+    "merchant": (people.Merchant, MERCHANT_ANIMS, merchant.BOUNDS, CITIZEN_SCALE),
 }
 
 # HUD portraits: square close-ups at PORTRAIT_PX final pixels.
@@ -299,31 +303,22 @@ PORTRAIT_PX = 192
 PORTRAIT_AZIMUTH = 225.0  # the game camera's side, so lighting matches the map
 
 
+CITIZENS = {"european": people.European, "mediterranean": people.Mediterranean, "asian": people.Runner}
+
+
+def _people_bust(actor):
+    rig = actor()
+    rig.root.rotation_euler.z = math.radians(200)
+    rig.pose("idle", 0.0)
+    medieval_yards.workshop()
+    people_finish.finish(bpy.context.scene, rig, grid=True)
+    rig.hat_pivot.rotation_euler.y = -.083
+    rig.head.rotation_euler.z = .108
+    rig.head.rotation_euler.y = -.054
+
+
 def _citizen_bust(culture="european"):
-    """The map citizen in a three-quarter view. The model has its own face
-    (eyes, brows, nose, mouth) and a hairline that leaves the forehead
-    clear, so the bust needs nothing added. The plain Asian citizen is the
-    sculpted subclass; every other culture keeps `models.Citizen`."""
-    if culture == "asian":
-        rig = miniature_citizen.CitizenAsian()
-    else:
-        rig = models.Citizen(culture)
-    rig.root.rotation_euler = (0, 0, math.radians(200))  # three-quarter view, facing the camera
-    rig.pose("idle", 0.0)
-    if culture == "asian":
-        # The portrait camera sees underneath the brim. Seat it against
-        # the temples and light the face with the courtyard's warm bounce.
-        medieval_yards.workshop()
-        rig.hat_pivot.rotation_euler.y = -0.083
-        rig.head.rotation_euler.z = 0.108
-        rig.head.rotation_euler.y = -0.054
-
-
-def _scout_bust():
-    """The scout in a three-quarter view, hood up."""
-    rig = models.Scout()
-    rig.root.rotation_euler = (0, 0, math.radians(200))
-    rig.pose("idle", 0.0)
+    _people_bust(CITIZENS[culture])
 
 
 def _soldier_bust(rig_type, heading=200):
@@ -409,7 +404,7 @@ PORTRAITS = {
     "warship": (lambda: _boat_scene(models.Warship, "sail", 0.25, 150), (0.0, 0.0, 0.92), 3.4, 14, True),
     "heavy_warship": (lambda: _boat_scene(galleon.Galleon, "sail", 0.25, 150), (0.0, 0.0, 1.05), 3.9, 14, True),
     "scholar": (lambda: _scholar_bust("european"), (0, 0, 0.98), 0.8, 6, True),
-    "scout": (_scout_bust, (0, 0, 1.12), 0.76, 6, True),
+    "scout": (lambda: _people_bust(people.Scout), (0, 0, 1.12), 0.76, 6, True),
     "infantry": (lambda: _soldier_bust(army.Infantry), (0, 0, 1.14), 0.82, 6, True),
     "archer": (lambda: _soldier_bust(army.Archer), (0, 0, 1.2), 0.84, 6, True),
     "cavalry": (lambda: _rider(army.Cavalry), (0.08, 0, 1.3), 1.75, 10, True),
@@ -418,7 +413,7 @@ PORTRAITS = {
     "trebuchet": (lambda: _engine(siege.Trebuchet), (0.0, 0, 1.1), 3.0, 12, True),
     "caravan": (lambda: _engine(caravan.Caravan, 265), (0.0, 0, 0.7), 2.5, 12, True),
     # Low enough to see his face under the brim, wide enough for the pack.
-    "merchant": (lambda: _soldier_bust(merchant.Merchant), (0, 0, 1.16), 0.95, 3, True),
+    "merchant": (lambda: _people_bust(people.Merchant), (0, 0, 1.16), 0.95, 3, True),
 }
 # Wonders, framed a little wider than a town center (look-at height, size).
 for _name, (_z, _size) in {
@@ -718,14 +713,11 @@ def render_static(out, name, meta):
     meta[name] = {"anchor": anchor, "size": size, "team": team, "shadow": shadow}
 
 
-def render_sheet(out, meta, key, make_rig, anims, bounds, scale, anim_directions=None, anim_extra=None):
+def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     """Render every animation of a rig to `out/<key>/`.
 
-    Directions are eight 45° turns unless `anim_directions` names an
-    animation. A 16-heading clip is posed with `face(direction * 8/16)`,
-    giving 22.5° steps on a rig whose normal step is 45°. The look's
-    `directions` stays 8. `anim_extra` is copied into the raw meta (walk
-    fps and stride) for `post.py`.
+    Eight headings per action, except the new people's movement clip.
+    Keep the stride with the raw frames so post.py can set its timing.
     """
     scene = kit.reset_scene()
     rig = make_rig()
@@ -736,9 +728,21 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale, anim_directions
     scene.eevee.taa_render_samples = 24
     frames_dir = os.path.join(out, key)
     os.makedirs(frames_dir, exist_ok=True)
-    anim_directions = anim_directions or {}
+    anim_directions = {}
+    # Only these rigs opt in. Era variants share the registry's animation
+    # dictionaries, so keep their frame counts and timing intact.
+    grid = isinstance(rig, people.Runner)
+    if grid:
+        anims = dict(anims, walk=rig.WALK_FRAMES)
+        anim_directions = {"walk": rig.HEADINGS}
+        scene.view_settings.look = "AgX - High Contrast"
+        people_finish.finish(scene, rig, grid=True)
+        copies = heading_grid.setup(scene, rig)
     for anim, count in anims.items():
         dirs = int(anim_directions.get(anim, 8))
+        if grid:
+            heading_grid.bake(scene, rig, copies, anim, count, dirs, Path(frames_dir), ground)
+            continue
         for direction in range(dirs):
             rig.face(direction if dirs == 8 else direction * 8 / dirs)
             for frame in range(count):
@@ -757,32 +761,16 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale, anim_directions
         "animations": anims,
         "scale": scale,
     }
-    if anim_directions:
-        entry["animation_directions"] = {name: int(n) for name, n in anim_directions.items()}
-    if anim_extra:
-        entry["animation_extra"] = anim_extra
+    if grid:
+        entry["grid"] = [heading_grid.COLUMNS, heading_grid.ROWS]
+        entry["animation_directions"] = anim_directions
+        entry["animation_extra"] = {"walk": {"fps": rig.WALK_FPS, "stride": rig.STRIDE_TILES}}
     meta[key] = entry
 
 
 def render_citizen(out, meta, culture="european"):
     key = "citizen" if culture == "european" else f"citizen_{culture}"
-    if culture == "asian":
-        rig = miniature_citizen.CitizenAsian
-        anims = dict(CITIZEN_ANIMS)
-        anims["walk"] = rig.WALK_FRAMES
-        render_sheet(
-            out,
-            meta,
-            key,
-            rig,
-            anims,
-            CITIZEN_BOUNDS,
-            CITIZEN_SCALE,
-            anim_directions={"walk": rig.HEADINGS},
-            anim_extra={"walk": {"fps": rig.WALK_FPS, "stride": rig.STRIDE_TILES}},
-        )
-        return
-    render_sheet(out, meta, key, lambda: models.Citizen(culture), CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
+    render_sheet(out, meta, key, CITIZENS[culture], CITIZEN_ANIMS, CITIZEN_BOUNDS, CITIZEN_SCALE)
 
 
 def render_doodads(out, meta):

@@ -1,4 +1,4 @@
-"""Surface treatment for the isolated unit study.
+"""Surface treatment for the medieval people and the studio study.
 
 Work in local cloth coordinates. Using the world position for dye noise
 would make it slide across an arm or pack on every frame.
@@ -44,15 +44,26 @@ def _fabric(mat):
     links.new(mix.outputs["Color"], bsdf.inputs["Base Color"])
 
 
-def finish(scene, rig):
+def finish(scene, rig, *, grid=False):
     # The control and the measured run share exactly the same lighting.
     scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = .32
-    bpy.data.lights["Window"].energy = 24
+    if grid:
+        # A fixed area light would favour the nearest heading. Use the
+        # same front fill direction at every cell of the map bake.
+        fill = bpy.data.lights.new("Face fill", "SUN")
+        fill.energy = 1.1
+        fill.use_shadow = False
+        lamp = bpy.data.objects.new("Face fill", fill)
+        lamp.rotation_euler = (math.radians(78), 0, math.radians(-26))
+        scene.collection.objects.link(lamp)
+    else:
+        bpy.data.lights["Window"].energy = 24
     bpy.data.lights["key"].energy = 4.45
     bpy.data.lights["key"].angle = math.radians(8)
     bpy.data.lights["bounce"].energy = .18
     rim = bpy.data.lights.new("Cool skylight", "SUN")
     rim.energy = 1.7
+    rim.use_shadow = not grid
     rim.color = (.62, .75, 1.0)
     rim.angle = math.radians(18)
     source = bpy.data.objects.new("Cool skylight", rim)

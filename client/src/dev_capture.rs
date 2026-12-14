@@ -259,7 +259,9 @@ mod imp {
 
     /// Game default zoom, then a closer framing of the same scene.
     fn capture_zoom_pair(scene: &str) -> (f32, f32) {
-        if scene.starts_with("gates_row") {
+        if scene == "medieval_people" {
+            (1.0, 0.48)
+        } else if scene.starts_with("gates_row") {
             (1.0, 0.52)
         } else if scene.starts_with("gate_panel") {
             (1.2, 0.85)
@@ -377,6 +379,9 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name == "medieval_people" {
+            return crate::miniatures::people_scene();
+        }
         let mut snapshot = WorldSnapshot::new(100);
         snapshot.players = players_for_scene(name);
         let mut id = 1u64;
@@ -1429,7 +1434,9 @@ mod imp {
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
         let close = shot_stem.ends_with("_close");
-        if is_real_empire_scene(scene) {
+        if scene == "medieval_people" {
+            (0., 0.)
+        } else if is_real_empire_scene(scene) {
             empire_shot_focus(shot_stem, entities)
         } else if scene.starts_with("gate_panel") || scene.starts_with("gates_row") {
             wall_centroid(entities)
@@ -1533,11 +1540,12 @@ mod imp {
             }
             capture.phase = Phase::Settled;
             // Unit sheets load after the terrain. The army needs them.
-            capture.settle_frames = if capture.scene == "army_afloat" {
-                CAPTURE_WAIT_FRAMES * 3
-            } else {
-                CAPTURE_WAIT_FRAMES
-            };
+            capture.settle_frames =
+                if matches!(capture.scene.as_str(), "army_afloat" | "medieval_people") {
+                    CAPTURE_WAIT_FRAMES * 3
+                } else {
+                    CAPTURE_WAIT_FRAMES
+                };
             return;
         }
         if capture.scene.starts_with("wall_transitions_") {
@@ -1672,6 +1680,7 @@ mod imp {
             "wall_transitions_industrial",
             "wall_transitions_modern",
             "army_afloat",
+            "medieval_people",
         ];
 
         #[test]
