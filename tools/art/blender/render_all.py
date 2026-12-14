@@ -314,7 +314,6 @@ def _citizen_bust(culture="european"):
         # The portrait camera sees underneath the brim. Seat it against
         # the temples and light the face with the courtyard's warm bounce.
         medieval_yards.workshop()
-        rig.hat_pivot.location.z = -0.044
         rig.hat_pivot.rotation_euler.y = -0.083
         rig.head.rotation_euler.z = 0.108
         rig.head.rotation_euler.y = -0.054

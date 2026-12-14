@@ -50,6 +50,29 @@ the review. The two barracks share their footprint and simulation ID.
    changes. It isolates drawing cost, so a live battle needs separate testing.
 
 
+## Inspect the citizen in Blender
+
+The medieval Asian citizen uses one sculpt for the map and the portrait.
+To inspect the surface before it is reduced to sprites, run this command
+from the workspace root with Blender on PATH.
+
+```bash
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/citizen_study.py -- target/miniatures/citizen.blend
+```
+
+Open `target/miniatures/citizen.blend` and press Space to play a stride
+in place. Go to frame 0 for the standing pose. Frames 1 and 17 show the
+right and left foot contacts. The study samples the same motion twice as
+often as the map. Odd frames correspond to the 16 baked poses. Press F12
+to check the current pose under studio lighting.
+
+The file contains joint transforms and mesh shape keys. It needs no
+external scripts or textures. The study uses blue for the team colour.
+The game tints the jacket and hat band at runtime. For changes that should
+appear in the game, edit `tools/art/blender/citizen_sculpt.py` for the
+surfaces or `tools/art/blender/miniature_citizen.py` for timing and poses,
+then rebuild the art. The bake does not read edits to the exported file.
+
 ## Scope and limits
 
 The run covers 2.25 grid tiles in two steps. From the side, watch the
@@ -58,6 +81,10 @@ then the knee comes forward while the heel is still folding back. From
 the front, look for the feet landing close to the centre line, the hands
 coming in towards the ribs and the shoulders turning against the hips.
 The jacket hem follows the hips.
+
+The sleeve, elbow, wrist, knee and ankle use weighted mesh sections at
+each bend. The finger shapes curl around the existing grip point. Their
+curl is fixed across the work actions. The sculpt has no facial animation.
 
 Each column is one of 16 poses. Each row is one of 16 headings. The rig
 holds each contact point still on the road, but the game holds a single
