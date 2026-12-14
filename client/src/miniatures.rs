@@ -568,6 +568,7 @@ mod tests {
             .unwrap()
             .speed;
         let circuit = (2. * HALF * 60. / speed).ceil() as usize;
+        let mut held_pose_approached = false;
         for i in 1..=circuit.max(610) + 60 {
             let dt = if (100..105).contains(&i) {
                 0.
@@ -593,6 +594,8 @@ mod tests {
             world
                 .resource_mut::<Time>()
                 .advance_by(std::time::Duration::from_secs_f32(dt));
+            let old_depth = world.get::<Transform>(root).unwrap().translation.z;
+            world.clear_trackers();
             world.run_schedule(Update);
             if matches!(i, 10 | 410 | 411 | 590 | 610) {
                 let art = world.resource::<render::ArtAssets>();
@@ -624,6 +627,19 @@ mod tests {
                 assert_eq!(world.get::<Anchor>(root), world.get::<Anchor>(layer));
             }
             let atlas = base.texture_atlas.as_ref().unwrap();
+            // A pose spans several display frames. Both sprites must refresh
+            // their retained sort keys even when the atlas cell stays the same.
+            let depth = world.get::<Transform>(root).unwrap().translation.z;
+            if depth != old_depth && atlas.index == last {
+                held_pose_approached |= depth > old_depth;
+                for layer in [root, team] {
+                    let sprite = world.entity(layer).get_ref::<Sprite>().unwrap();
+                    assert!(
+                        sprite.is_changed(),
+                        "stale sprite depth on layer {layer:?} at tick {i}"
+                    );
+                }
+            }
             let layout = world
                 .resource::<Assets<TextureAtlasLayout>>()
                 .get(&atlas.layout)
@@ -644,5 +660,6 @@ mod tests {
         }
         assert_eq!(frames.len(), 16);
         assert_eq!(rows.len(), 16);
+        assert!(held_pose_approached);
     }
 }

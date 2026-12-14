@@ -84,13 +84,23 @@ pub fn team_layer_sprite(root: &Sprite, image: Handle<Image>, tint: Color) -> Sp
 /// (unfinished buildings are drawn translucent).
 pub fn sync_team_layers(
     art: Option<Res<ArtAssets>>,
-    roots: Query<(&Sprite, &Anchor, Option<&CitizenVisual>), (With<SimVisual>, Without<TeamLayer>)>,
+    roots: Query<
+        (&Sprite, &Anchor, Ref<Transform>, Option<&CitizenVisual>),
+        (With<SimVisual>, Without<TeamLayer>),
+    >,
     mut team_layers: Query<(&ChildOf, &TeamLayer, &mut Sprite, &mut Anchor), Without<SimVisual>>,
 ) {
     for (parent, team, mut sprite, mut anchor) in &mut team_layers {
-        let Ok((root, root_anchor, citizen)) = roots.get(parent.parent()) else {
+        let Ok((root, root_anchor, transform, citizen)) = roots.get(parent.parent()) else {
             continue;
         };
+        // Bevy 0.20 retains the transparent sort key until the sprite material
+        // is queued again. Between atlas frames the body is refreshed by
+        // animate_citizen, but the mask can keep the previous depth and draw
+        // behind the body when moving toward the camera.
+        if transform.is_changed() {
+            sprite.set_changed();
+        }
         // A citizen's animations each have their own frame size and anchor.
         if sprite.custom_size != root.custom_size {
             sprite.custom_size = root.custom_size;
