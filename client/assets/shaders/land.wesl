@@ -33,7 +33,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // of its broad wander, in tiles; how far its fine raggedness reaches; unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> wander: vec4<f32>;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
-// 1 for sand, 0 for grass; unused; unused)
+// 1 for sand, 0 for grass; study enabled; biome)
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> look: vec4<f32>;
 
 // The second sample's scale, and how big the patches are in which it shows,
@@ -94,6 +94,17 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     color = vec4(color.rgb * (1.0 - WET_DARKEN * wet), color.a);
     let broad = 0.7 * value_noise(grid / wander.y) + 0.3 * value_noise(grid / (wander.y * 0.37) + vec2(17.0, 5.0));
     let fine = value_noise(grid / 0.55 + vec2(3.0, 41.0));
+    // Keep the colour anchored to the terrain in world space. Preserve
+    // the texture's detail within a continuous range of wet and dry hues.
+    if look.z > 0.5 && look.w < 0.5 {
+        let shade = dot(color.rgb,vec3(0.24,0.66,0.10));
+        let dry = smoothstep(0.26,0.74,0.58*broad+0.31*patches+0.11*fine);
+        let blade = 1.0+0.155*(fine-0.5);
+        let meadow = mix(vec3(0.46,1.015,0.48),vec3(1.08,1.28,0.38),dry);
+        let bank = mix(vec3(0.78,0.86,0.94),vec3(1.025,1.0,0.93),fine);
+        let natural = mix(shade*meadow*1.44*blade, color.rgb*bank, look.y);
+        color = vec4(mix(color.rgb,natural,0.82),color.a);
+    }
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z;
     color.a = color.a * smoothstep(params.z + shift, params.w + shift, land);
 @if(TONEMAP_IN_SHADER)

@@ -12,7 +12,7 @@ import bevy_render::color_operations::linear_to_srgb;
 @if(OKLAB_OUTPUT)
 import bevy_render::color_operations::linear_rgb_to_oklab;
 
-// (1 to grade, else 0; unused; unused; unused)
+// (scenery, hour, study enabled, unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var picture_sampler: sampler;
@@ -50,6 +50,34 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     graded = graded * (1.0 - VIGNETTE * smoothstep(VIGNETTE_FROM, 1.05, r));
 
     var color = vec4(mix(rgb, graded, params.x), sampled.a);
+    if params.z > 0.5 {
+        // World lighting only. The command panel is composed later by egui.
+        let altitude = 12.0-abs(params.y-12.0);
+        let daylight = smoothstep(4.50,8.5,altitude);
+        let twilight = smoothstep(4.0,6.3,altitude)*(1.0-smoothstep(6.3,10.7,altitude));
+        let night = 1.0-daylight;
+        let warmth = twilight * mix(0.68,1.0,smoothstep(6.0,17.0,params.y));
+        let key = mix(vec3(0.12,0.196,0.382),vec3(1.07,1.015,0.936),daylight)
+                  + vec3(0.38,0.026,-0.084)*warmth;
+        // Cool indirect light in the darks, softer contrast on a noon field.
+        let skylight = vec3(0.005,0.009,0.015)*(1.0+0.5*night);
+        let lift = skylight*(1.0-smoothstep(0.015,0.26,luma));
+        var lit = (rgb*0.94+0.06*luma)*key + lift;
+        // The surface pass attenuates destination alpha beneath exposed
+        // windows and their glow. Units and fog restore alpha as they cover it.
+        let exposure = smoothstep(0.0,0.7,1.0-sampled.a);
+        lit = mix(lit, rgb*vec3(1.12,1.0,0.91), exposure*night);
+        // Keep bright dyed surfaces and white cloth distinct in dim light.
+        // A smooth response avoids hue thresholds and stays neutral on turf.
+        let hi = max(rgb.r,max(rgb.g,rgb.b));
+        let lo = min(rgb.r,min(rgb.g,rgb.b));
+        let dye = smoothstep(0.16,0.5,hi-lo)*smoothstep(0.20,0.74,hi);
+        let white = smoothstep(0.46,0.83,lo);
+        let reserve = max(dye*0.4,white*0.23)*night*(1.0-exposure);
+        lit = mix(lit,rgb*vec3(0.94,0.96,1.02),reserve);
+        let lens = 1.0 - 0.115*smoothstep(0.58,1.06,r);
+        color = vec4(max(lit,vec3(0.0))*lens,1.0);
+    }
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
 @if(SRGB_OUTPUT)

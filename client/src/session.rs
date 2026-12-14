@@ -1361,7 +1361,7 @@ pub fn begin_match(
         }
         record.begin(&session, None, false, console.changes);
         let opponents = computer_players(&skirmish);
-        *roster = if capture.scene == "medieval_people" {
+        *roster = if matches!(capture.scene.as_str(), "medieval_people" | "courtyard") {
             crate::dev_capture::people_roster()
         } else {
             MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires)

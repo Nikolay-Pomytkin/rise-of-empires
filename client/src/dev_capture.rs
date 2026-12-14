@@ -89,6 +89,108 @@ pub(crate) fn scene_piece(
     }
 }
 
+/// A fixed map for comparing the same lots, workers and colours at different hours.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn courtyard() -> shared::WorldSnapshot {
+    use shared::{BuildingType::*, ResourceType, UnitType};
+    let mut world = shared::WorldSnapshot::new(100);
+    let owner = PlayerId(1);
+    world.players.push(scene_player(owner, "medieval_age"));
+    world.players[0].capital = Some(EntityId(1));
+    for (i, (kind, x, z)) in [
+        (TownCenter, 2., 2.),
+        (Library, -3.5, 2.5),
+        (Temple, 2.5, -3.5),
+        (University, -3.5, -3.5),
+        (Stable, -8., 2.),
+        (Barracks, 2., -8.),
+        (Market, 7., 2.),
+        (Granary, 2., 7.),
+        (Farm, -8., -3.),
+        (Farm, -3., -8.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = scene_piece(
+            EntityId(i as u64 + 1),
+            owner,
+            EntityType::Building(kind),
+            x,
+            z,
+        );
+        if kind == University {
+            p.workplace = Some(shared::WorkplaceState {
+                resource: ResourceType::Knowledge,
+                workers: 5,
+                slots: 6,
+                city_boost: 0,
+                nodes: vec![],
+            });
+        }
+        world.entities.push(p);
+    }
+    for (i, (kind, x, z, dx, dz)) in [
+        (UnitType::Citizen, -1.30, 2.2, 1., 0.),
+        (UnitType::Citizen, -1.2, 1.3, 1., 0.),
+        (UnitType::Merchant, 0.85, -1.36, -1., 0.),
+        (UnitType::Citizen, -2.6, -1.32, 0., -1.),
+        (UnitType::Scout, -1.15, -3.1, 0., -1.),
+        (UnitType::Citizen, 4.35, -1.25, 0., -1.),
+        (UnitType::Citizen, 0.15, -4.4, 1., 0.),
+        (UnitType::Citizen, -5.75, 0.3, 0., 1.),
+        (UnitType::Citizen, -2.85, -5.9, 0., 1.),
+        (UnitType::Citizen, -4.9, -5.7, 0., 1.),
+        (UnitType::Citizen, 6.15, 0.08, -1., 0.),
+        (UnitType::Citizen, -4.1, -0.26, 0., 1.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = scene_piece(
+            EntityId(100 + i as u64),
+            owner,
+            EntityType::Unit(kind),
+            x,
+            z,
+        );
+        p.facing = Some([dx, dz]);
+        world.entities.push(p);
+    }
+    for (i, (x, z)) in [
+        (-6.5, 6.),
+        (-5.2, 7.4),
+        (-3.9, 6.),
+        (-2.2, 7.1),
+        (-7.7, 7.6),
+        (6., -4.5),
+        (7.8, -5.3),
+        (8.75, -3.4),
+        (7., -7.4),
+        (8.2, 7.4),
+        (6.25, 7.2),
+        (-9.3, -6.4),
+        (-9., -7.8),
+        (-6.6, -10.),
+        (-5.5, 10.),
+        (-9.6, 5.1),
+        (10., -5.4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.entities.push(
+            shared::MapNode {
+                id: EntityId(1000 + i as u64),
+                resource: ResourceType::Wood,
+                position: [x, 0., z],
+            }
+            .entity(),
+        );
+    }
+    world
+}
+
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 fn people_scene() -> shared::WorldSnapshot {
     use shared::{BuildingType, UnitType};
@@ -346,7 +448,9 @@ mod imp {
 
     /// Game default zoom, then a closer framing of the same scene.
     fn capture_zoom_pair(scene: &str) -> (f32, f32) {
-        if scene == "medieval_people" {
+        if scene == "courtyard" {
+            (0.76, 0.445)
+        } else if scene == "medieval_people" {
             (1.0, 0.48)
         } else if scene.starts_with("gates_row") {
             (1.0, 0.52)
@@ -441,7 +545,7 @@ mod imp {
             MapKind::Open
         };
         setup.seed = DEV_CAPTURE_SEED;
-        settings.scenery = false;
+        settings.scenery = std::env::var_os("ROE_SCENERY").is_some();
         next.set(GameState::InGame);
     }
 
@@ -449,11 +553,25 @@ mod imp {
         capture: Option<Res<DevCapture>>,
         mut fog: Option<ResMut<FogOfWar>>,
         tips: ResMut<crate::ui::Tips>,
+        mut fields: Query<(
+            &crate::presentation::SimVisual,
+            &mut crate::crops::FarmCrops,
+        )>,
     ) {
         let Some(cfg) = capture else {
             return;
         };
         crate::ui::suppress_tips_for_capture(tips);
+        // Keep fields at two different stages while the snapshot is still.
+        if cfg.scene == "courtyard" {
+            for (root, mut field) in &mut fields {
+                field.progress = if root.sim_id == EntityId(9) {
+                    0.68
+                } else {
+                    0.49
+                };
+            }
+        }
         let fog_shot = cfg.scene.starts_with("wall_transitions_") && cfg.shot_index >= 6;
         if let Some(fog) = fog.as_mut() {
             fog.reveal_all = !fog_shot;
@@ -466,6 +584,9 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name == "courtyard" {
+            return super::courtyard();
+        }
         if name == "medieval_people" {
             return super::people_scene();
         }
@@ -1521,7 +1642,9 @@ mod imp {
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
         let close = shot_stem.ends_with("_close");
-        if scene == "medieval_people" {
+        if scene == "courtyard" {
+            (0.55, 0.55)
+        } else if scene == "medieval_people" {
             (0., 0.)
         } else if is_real_empire_scene(scene) {
             empire_shot_focus(shot_stem, entities)
@@ -1627,12 +1750,14 @@ mod imp {
             }
             capture.phase = Phase::Settled;
             // Unit sheets load after the terrain. The army needs them.
-            capture.settle_frames =
-                if matches!(capture.scene.as_str(), "army_afloat" | "medieval_people") {
-                    CAPTURE_WAIT_FRAMES * 3
-                } else {
-                    CAPTURE_WAIT_FRAMES
-                };
+            capture.settle_frames = if matches!(
+                capture.scene.as_str(),
+                "army_afloat" | "medieval_people" | "courtyard"
+            ) {
+                CAPTURE_WAIT_FRAMES * 3
+            } else {
+                CAPTURE_WAIT_FRAMES
+            };
             return;
         }
         if capture.scene.starts_with("wall_transitions_") {

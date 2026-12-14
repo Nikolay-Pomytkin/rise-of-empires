@@ -101,6 +101,7 @@ fn shows(projection: &Projection, view: Vec2, scale: f32) -> bool {
 /// it).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_render_scale(
+    sun: Res<super::sunlight::StudySun>,
     mut commands: Commands,
     (settings, auto): (Res<Settings>, Res<AutoScale>),
     state: Res<State<GameState>>,
@@ -122,7 +123,9 @@ pub fn apply_render_scale(
     let reduced = settings
         .render_scale
         .picture_size(physical, window.scale_factor(), auto.cap());
-    let Some(size) = map_picture(reduced, physical, settings.scenery).filter(|_| in_match) else {
+    let Some(size) =
+        map_picture(reduced, physical, settings.scenery || sun.enabled).filter(|_| in_match)
+    else {
         if let Ok((camera, ..)) = map_camera.single() {
             commands.entity(camera).despawn();
             commands.entity(main_camera).remove::<RenderLayers>();

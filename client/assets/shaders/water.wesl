@@ -21,7 +21,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var ripples: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripples_sampler: sampler;
 // (texture repeat in tiles, the map's half side in tiles, 1 with the scenery
-// setting on else 0, unused)
+// setting on else 0, study enabled)
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
@@ -84,6 +84,19 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // Froth at the waterline itself, which never quite goes.
     let froth = smoothstep(0.38, 0.46, land) * (0.55 + 0.45 * b.r);
     let foam = clamp(max(rolling * 0.8, froth * 0.75), 0.0, 1.0) * params.z;
+    if params.w > 0.5 {
+        // The shoals and dark channels stay fixed to the seabed. Moving
+        // ripples and intermittent sun glints remain independent above them.
+        let contour = smoothstep(0.08,0.84,mesh.color.g+0.3*(wobble-0.5));
+        let shoal = max(contour,smoothstep(0.0,0.36,land+0.18*(wobble-0.5)));
+        let bed = mix(vec3(0.80,0.96,0.91),vec3(1.08,1.12,0.92),wobble);
+        let palette = color.rgb*mix(vec3(0.52,1.01,0.86),vec3(0.64,0.49,0.58),shoal);
+        let sea = palette*bed + vec3(0.009,0.021,0.033);
+        let sparkle = smoothstep(0.77,0.96,crest)*smoothstep(0.34,0.69,wobble);
+        let lip = smoothstep(0.16,0.65,line)*near*(0.15+0.85*lengths)*(0.48+0.52*a.r);
+        let ripple = (a.r+b.r-1.0)*0.086;
+        color = vec4(sea*(1.0+ripple)+vec3(0.38,0.37,0.29)*sparkle+lip*vec3(0.22),color.a);
+    }
     color = vec4(mix(color.rgb, FOAM, foam), color.a);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);

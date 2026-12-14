@@ -520,7 +520,7 @@ pub fn spawn_terrain_chunks(
                                         0.0
                                     },
                                     0.0,
-                                    0.0,
+                                    biome as u8 as f32,
                                 ),
                             }))
                         }
