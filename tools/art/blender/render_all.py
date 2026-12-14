@@ -33,7 +33,8 @@ import flora  # noqa: E402
 import kit  # noqa: E402
 import leaders  # noqa: E402
 import merchant  # noqa: E402
-import medieval_yards  # noqa: E402
+import era_people  # noqa: E402
+import unit_finish  # noqa: E402
 import medieval_people as people  # noqa: E402
 import people_finish  # noqa: E402
 import heading_grid  # noqa: E402
@@ -60,7 +61,6 @@ DENSITY = 3  # final texture pixels per world pixel (sprites stay sharp when zoo
 # name -> (builder, world bounds lo, hi, has team colour)
 STATIC = {
     "town_center": (models.town_center, (-2.1, -2.1, 0), (2.1, 2.1, 4.45), True),
-    "encampment_asian": (medieval_yards.encampment, (-1.9, -1.55, 0), (1.9, 1.55, 2.2), True),
     "barracks": (models.barracks, (-1.9, -1.45, 0), (1.9, 1.45, 2.3), True),
     "stable": (models.stable, (-1.9, -1.9, 0), (1.9, 1.9, 1.9), True),
     "siege_factory": (models.siege_factory, (-1.9, -1.9, 0), (1.9, 1.9, 2.1), True),
@@ -310,7 +310,7 @@ def _people_bust(actor):
     rig = actor()
     rig.root.rotation_euler.z = math.radians(200)
     rig.pose("idle", 0.0)
-    medieval_yards.workshop()
+    unit_finish.studio()
     people_finish.finish(bpy.context.scene, rig, grid=True)
     rig.hat_pivot.rotation_euler.y = -.083
     rig.head.rotation_euler.z = .108
@@ -344,7 +344,22 @@ def _engine(rig_type, heading=160):
 
 def _scholar_bust(culture):
     """The scholar in a three-quarter view, reading."""
-    rig = models.Scholar(culture)
+    class Reader(models.Scholar):
+        NECK = 1.012
+
+        def _head(self, m):
+            era_people.sculpt.wardrobe(self)
+            # Keep the laurel, tassel and court cap. The old bust used
+            # a larger head, centred below the standing actor's neck.
+            def dress(head, hair):
+                self._hat(m)
+                era_people._beard(head, self.beard, .135 if self.culture == "asian" else .085)
+
+            era_people.sculpt.head(self, m, dress, hair=self.hair)
+            self.head.scale = (1.16, 1.23, 1.14)
+            self.head.rotation_euler.y = .082
+
+    rig = Reader(culture)
     rig.root.rotation_euler = (0, 0, math.radians(200))
     rig.pose("idle", 0.0)
 
@@ -695,6 +710,30 @@ for _era, _modules in ERA_MODULES.items():
             )
 
 
+# Fit the same actor for the map and the HUD, after era-specific choices
+# of clothes, props and camera framing have been resolved.
+for _key, _rig in ERA_CITIZENS.items():
+    _actor = era_people.costume(_rig, _key)
+    ERA_CITIZENS[_key] = _actor
+    PORTRAITS[_key] = (_citizen_era_bust(_actor), *PORTRAITS[_key][1:])
+for _key, (_rig, *_settings) in UNITS.items():
+    _base = "mounted_archer" if _key.startswith("mounted_archer") else _key.split("_")[0]
+    if issubclass(_rig, army.Mounted):
+        class _Mounted(_rig):
+            RIDER = era_people.costume(_rig.RIDER, _key)
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.horse.dress_for_travel()
+
+        UNITS[_key] = (_Mounted, *_settings)
+        PORTRAITS[_key] = (_unit_portrait(_base, _Mounted), *PORTRAITS[_key][1:])
+    elif _base in ("archer", "infantry", "scout", "merchant") and _key not in ("scout", "merchant"):
+        _actor = era_people.costume(_rig, _key)
+        UNITS[_key] = (_actor, *_settings)
+        PORTRAITS[_key] = (_unit_portrait(_base, _actor), *PORTRAITS[_key][1:])
+
+
 def render_static(out, name, meta):
     builder, lo, hi, team = STATIC[name]
     scene = kit.reset_scene()
@@ -724,34 +763,43 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
     rig.root.scale = (scale,) * 3
     shadow = key not in NO_SHADOW
     ground = kit.shadow_ground() if shadow else None
-    anchor, size = kit.frame_bounds(scene, *bounds, SUPERSAMPLE, DENSITY)
-    scene.eevee.taa_render_samples = 24
-    frames_dir = os.path.join(out, key)
-    os.makedirs(frames_dir, exist_ok=True)
+    # TAA at full density for the large meshes. Their final sheets are
+    # reduced to fit WebGL2. Keep the first people's 2x sampling.
+    original = isinstance(rig, people.Runner)
+    ss = SUPERSAMPLE if original else 1
+    anchor, size = kit.frame_bounds(scene, *bounds, ss, DENSITY)
+    frames_dir = Path(out) / key
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    motion = None
     anim_directions = {}
-    # Only these rigs opt in. Era variants share the registry's animation
-    # dictionaries, so keep their frame counts and timing intact.
-    grid = isinstance(rig, people.Runner)
-    if grid:
-        anims = dict(anims, walk=rig.WALK_FRAMES)
-        anim_directions = {"walk": rig.HEADINGS}
+    extra = {}
+    anims = dict(anims)
+    if original:
+        anims["walk"] = rig.WALK_FRAMES
+        anim_directions["walk"] = rig.HEADINGS
+        extra["walk"] = {"fps": rig.WALK_FPS, "stride": rig.STRIDE_TILES}
         scene.view_settings.look = "AgX - High Contrast"
         people_finish.finish(scene, rig, grid=True)
-        copies = heading_grid.setup(scene, rig)
+    else:
+        unit_finish.finish(scene)
+        if hasattr(rig, "stride_tiles"):
+            anim_directions["walk"] = 16
+            anims["walk"] = 16
+            extra["walk"] = {"fps": 32 / rig.stride_tiles, "stride": rig.stride_tiles}
+        elif "walk" in anims:
+            motion = unit_finish.Road(rig)
+            anim_directions["walk"] = 16
+            anims["walk"] = 12
+        if "sail" in anims:
+            motion = unit_finish.Swell(rig, key)
+            anim_directions["sail"] = 16
+            anims["sail"] = 12
+            extra["sail"] = {"fps": 12.0}
+    scene.render.image_settings.compression = 32
+    copies = heading_grid.setup(scene, ground)
     for anim, count in anims.items():
-        dirs = int(anim_directions.get(anim, 8))
-        if grid:
-            heading_grid.bake(scene, rig, copies, anim, count, dirs, Path(frames_dir), ground)
-            continue
-        for direction in range(dirs):
-            rig.face(direction if dirs == 8 else direction * 8 / dirs)
-            for frame in range(count):
-                rig.pose(anim, frame / count)
-                stem = os.path.join(frames_dir, f"{anim}_{direction}_{frame}")
-                kit.render_to(stem + ".png")
-                kit.render_mask_to(stem + "_mask.png")
-                if shadow:
-                    kit.render_shadow_to(stem + "_shadow.png", ground)
+        dirs = anim_directions.get(anim, 8)
+        heading_grid.bake(scene, rig, copies, anim, count, dirs, frames_dir, ground, motion)
     entry = {
         "anchor": anchor,
         "size": size,
@@ -761,10 +809,10 @@ def render_sheet(out, meta, key, make_rig, anims, bounds, scale):
         "animations": anims,
         "scale": scale,
     }
-    if grid:
-        entry["grid"] = [heading_grid.COLUMNS, heading_grid.ROWS]
-        entry["animation_directions"] = anim_directions
-        entry["animation_extra"] = {"walk": {"fps": rig.WALK_FPS, "stride": rig.STRIDE_TILES}}
+    entry["supersample"] = ss
+    entry["grid"] = [heading_grid.COLUMNS, heading_grid.ROWS]
+    entry["animation_directions"] = anim_directions
+    entry["animation_extra"] = extra
     meta[key] = entry
 
 
@@ -808,6 +856,8 @@ def render_portraits(out, meta, names=None):
         scene = kit.reset_scene()
         engine = scene.render.engine
         builder()
+        if (name in UNITS and name not in ("scout", "merchant")) or name in ERA_CITIZENS or name.startswith("scholar"):
+            unit_finish.finish(scene)
         if name in WATER_PORTRAITS:
             _no_cut()
             models.portrait_water()

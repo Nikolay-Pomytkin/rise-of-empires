@@ -939,7 +939,7 @@ class Charioteer(army._Armed):
         self._ik(-1, (0.3 + pull, -0.1, 0.98 + bob), (-0.3, -0.5, 0.7))
         self._ik(1, (0.3 - pull, 0.1, 0.98 + bob), (-0.3, 0.5, 0.7))
 
-    def hands(self):
+    def rein_points(self):
         """Where the hands are, in world space (needs the scene updated)."""
         return [e.matrix_world @ Vector((0.012, 0.0, -self.LOWER + 0.012)) for e in self.elbows]
 
@@ -957,19 +957,23 @@ class ChariotArcher:
         m, a = models.M(), mats()
         self.m, self.a = m, a
         self.root = empty("chariot")
+        self.stride_tiles = GROUND * .85
         self.horses = []
         for side in (-1, 1):
             spot = empty("pair", (HORSE_X, HORSE_Y * side, 0.0), parent=self.root)
             horse = army.Horse(parent=spot, coat="bay", saddle=False, blaze=side > 0)
             _recoat(horse, a["coat_grey"])
             self._harness(horse)
+            horse.dress_for_travel()
+            horse.stride_tiles = self.stride_tiles
             self.horses.append(horse)
         self.car = empty("car", parent=self.root)
         self._build_car()
         self.wheels = [self._wheel(side) for side in (-1, 1)]
         self._build_pole()
-        self.archer = ChariotBowman(mounted=True)
-        self.driver = Charioteer()
+        from era_people import costume
+        self.archer = costume(ChariotBowman, "mounted_archer_ancient")(mounted=True)
+        self.driver = costume(Charioteer, "driver_ancient")(mounted=True)
         self.driver.root.parent = self.car
         self.driver.root.location = (DRIVER_AT[0], DRIVER_AT[1], FLOOR)
         self.reins = _reins(4, a)
@@ -1118,7 +1122,7 @@ class ChariotArcher:
         archer.pose(anim, t)
         self.driver.pose(anim, t)
         bpy.context.view_layer.update()
-        hands = self.driver.hands()
+        hands = self.driver.rein_points()
         for i, horse in enumerate(self.horses):
             for j, bit in enumerate(_bits(horse)):
                 stretch(self.reins[2 * i + j], bit, hands[i])

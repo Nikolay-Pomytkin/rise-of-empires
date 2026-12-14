@@ -137,14 +137,15 @@ def _features(h, skin):
     mesh.finish(parent=h)
 
 
-def head(rig, m, dress=None):
+def head(rig, m, dress=None, hair=None):
     b, skin = rig.body, rig.skin
     rig.head = h = empty("head", (0.012, 0, rig.NECK), parent=b)
     rig.hat_pivot = empty("hat", parent=h)
-    _loft("neck", b, skin, (
+    neck = _loft("neck", b, skin, (
         (1.054, .077, .084, -.008), (1.111, .059, .055, -.003),
         (1.146, .051, .049, .003), (1.185, .054, .046, .011),
         (1.212, .056, .047, .013)))
+    neck.location.z += rig.NECK - 1.15
     face = MeshBuilder("jaw, cheeks and cranium")
     rings = []
     for j in range(85):
@@ -162,7 +163,7 @@ def head(rig, m, dress=None):
     _features(h, skin)
 
     # Hairline climbs above the brow and drops behind the ears.
-    hair = _dye("hair", (.042, .023, .018), (.012, .008, .007))
+    hair = hair or _dye("hair", (.042, .023, .018), (.012, .008, .007))
     cap = MeshBuilder("swept hair")
     rows = []
     for j in range(13):
@@ -323,7 +324,7 @@ def _fold(x, y, z, a):
     return x + ripple * math.cos(a), y + ripple * math.sin(a), z + .004 * math.sin(3 * a + z * 30)
 
 
-def legs(rig, m):
+def legs(rig, m, shoe=None):
     rig.legs, rig.knees, rig.ankles = [], [], []
     for side in (-1, 1):
         hip = empty(f"hip{side}", (0, rig.HIP_Y * side, rig.HIP_Z), parent=rig.root)
@@ -353,7 +354,7 @@ def legs(rig, m):
             (-.275, .036, .035, 0, 0), (-.29, .035, .035, 0, .1),
             (-.306, .032, .032, 0, .45), (-.318, .033, .033, -.005, .84),
             (-.329, .033, .030, 0, 1)))
-        rig._foot(ankle, m)
+        (shoe or rig._foot)(ankle, m)
 
 
 def foot(rig, ankle, m, heel, toe):
@@ -447,7 +448,7 @@ def arms(rig, m):
             (-.218, .054, .052, .002)), _fold)
         # Continuous elbow, proximal muscle mass, then the paired bones
         # of the forearm narrowing toward the wrist.
-        _bend(rig, shoulder, elbow, "forearm", rig.skin, (
+        _bend(rig, shoulder, elbow, "forearm", getattr(rig, "sleeve", rig.skin), (
             (-.185, .043, .042, .003, 0), (-.214, .041, .040, .003, .035),
             (-.233, .038, .037, .001, .20), (-.251, .037, .036, -.003, .43),
             (-.267, .038, .036, -.003, .66), (-.289, .041, .036, .002, .91),

@@ -11,7 +11,7 @@ import bpy
 import citizen_study
 import kit
 import medieval_people as people
-import medieval_yards
+import unit_finish
 import people_finish
 from miniature_citizen import CitizenAsian
 from stride_study import Runner
@@ -50,7 +50,7 @@ def render(out, name, actor, proof):
     folder.mkdir(exist_ok=True, parents=True)
     scene = kit.reset_scene()
     rig = actor()
-    medieval_yards.workshop()
+    unit_finish.studio()
     citizen_study.lighting(scene)
     people_finish.finish(scene, rig)
 

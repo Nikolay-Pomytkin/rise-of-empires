@@ -85,7 +85,6 @@ RARE_SITES = tuple(
 ASSETS_CFG = {
     "town_center": ("buildings", 6, 0.0, 2.0),
     "barracks": ("buildings", 6, 0.0, 1.75),
-    "encampment_asian": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
     "siege_factory": ("buildings", 6, 0.0, 1.75),
     "castle": ("buildings", 6, 0.0, 2.0),
@@ -842,15 +841,16 @@ def animation_frames(raw, key, info, anim, count, directions, ss):
     for start in range(0, directions, batch):
         for f in range(count):
             stem = os.path.join(key, f"{anim}_grid{start}_{f}")
+            suffixes = ("", "_mask", "_shadow") if info.get("shadow", True) else ("", "_mask")
             with ExitStack() as stack:
                 images = [stack.enter_context(Image.open(os.path.join(raw, stem + suffix + ".png")))
-                          for suffix in ("", "_mask", "_shadow")]
+                          for suffix in suffixes]
                 if any(im.size != (columns*w, rows*h) for im in images):
                     raise ValueError(f"{stem}: grid size does not match meta.json")
                 for i in range(batch):
                     x, y = i % columns * w, i // columns * h
                     cell = tuple(im.crop((x, y, x + w, y + h)) for im in images)
-                    yield start + i, f, stem, cell
+                    yield start + i, f, stem, cell if len(cell) == 3 else (*cell, None)
 
 
 def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shadow_r=CITIZEN_SHADOW, ground=CITIZEN_GROUND, fps=None):
@@ -864,6 +864,7 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
     `density` instead.
     """
     # How much render_all.py shrank the model; the shadow and ring follow.
+    ss = info.get("supersample", ss)
     scale = info.get("scale", 1.0)
     counts = info["animations"]
     dirs_of = {anim: direction_count(info, anim) for anim in counts}
@@ -911,6 +912,9 @@ def citizen_sheets(raw, key, info, ss, density, kuwahara=CITIZEN_KUWAHARA, shado
         fh = ch if anim_fit == 1.0 else max(1, int(ch * anim_fit))
         extra = (info.get("animation_extra") or {}).get(anim) or {}
         rate = float(extra.get("fps", (fps or {}).get(anim, ANIM_FPS.get(anim, 10.0))))
+        # Wheeled rigs keep the duration of the original eight-frame loop.
+        if anim == "walk" and info.get("grid") and "fps" not in extra:
+            rate *= count / 8
         for layer in ("base", "team", "silhouette"):
             sheet = np.zeros((fh * dirs, fw * count, 4))
             for d in range(dirs):

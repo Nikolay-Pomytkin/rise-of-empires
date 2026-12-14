@@ -673,6 +673,25 @@ class Horse:
             self._tack(m, k)
         self.parts = [self.root, *self.root.children_recursive, *self.reins]
 
+    def dress_for_travel(self):
+        """Wind-combed guard hairs along the poll and a divided tail."""
+        mane = MeshBuilder("guard hairs")
+        for i in range(18):
+            u = i/18
+            x, z = -.065 + .29*u, .08 + .38*u
+            side = (-1 if i % 2 else 1) * (.05 + .012*math.sin(i))
+            mane.tube([(x, 0, z), (x-.035, side*.62, z+.01),
+                       (x-.073, side, z-.04), (x-.095, side, z-.112+.018*math.cos(i))],
+                      .023, self.k["mane"], radius_end=.002, sides=6)
+        self.parts.append(mane.finish(parent=self.neck))
+        sweep = MeshBuilder("tail locks")
+        for i in range(7):
+            y = .015*(i-3)
+            sweep.tube([(-.047, 0, -.023), (-.127, y, -.23),
+                        (-.148, y, -.4), (-.205+.035*math.sin(i), y, -.58+.055*math.cos(i))],
+                       .024, self.k["mane"], radius_end=.004, sides=6)
+        self.parts.append(sweep.finish(parent=self.tail))
+
     def _tack(self, m, k):
         b = self.body
         # Saddle cloth over the back, hanging below the saddle flaps, in the
@@ -746,30 +765,39 @@ class Horse:
         self._leg(3, 0.0, -0.08)  # resting a hind leg
 
     def _trot(self, t):
-        """A trot: diagonal pairs of legs swing together, each half the
-        cycle on the ground and half lifting through the air."""
-        amp = 0.32
+        """Track a diagonal pair of hooves in ground space, then recover.
+
+        The chariot team takes shorter, more frequent steps than a rider.
+        The turn of the wheel and the stance therefore cover the same arc.
+        """
+        travel = getattr(self, "stride_tiles", Mounted.stride_tiles) / .85
+        stance = min(.31, .58 / travel)
+        phase = 4 * math.pi * (t - stance/2)
+        drop = .044 + .055*math.sin(phase)**2 + .012*math.cos(phase)
+        self.body.location = (0, 0, -drop)
+        self.body.rotation_euler = (0, .012*math.sin(phase), 0)
+        self.neck.rotation_euler = (0, .086 + .061*math.cos(phase-.54), 0)
+        self.head.rotation_euler = (0, -.039*math.cos(phase-.84), 0)
+        body = self.body.matrix_basis.inverted()
         for i, (up, low, front, side) in enumerate(self.legs):
-            # Pairs: left fore with right hind, right fore with left hind.
-            phase = 0.0 if (front and side > 0) or (not front and side < 0) else 0.5
-            u = (t + phase) % 1.0
-            if u < 0.5:
-                angle, flex = -amp * math.cos(math.pi * u / 0.5), 0.0
-            else:
-                e = (u - 0.5) / 0.5
-                angle, flex = amp * math.cos(math.pi * e), math.sin(math.pi * e)
-            if front:
-                self._leg(i, angle - 0.25 * flex, 1.35 * flex)
-            else:
-                self._leg(i, angle - 0.1 * flex, -0.85 * flex)
-        # The pair on the ground carries the body: it sinks as their legs
-        # lean, so their hooves stay on the ground.
-        stance = -amp * math.cos(math.pi * ((t % 1.0) % 0.5) / 0.5)
-        drop = 0.66 * (1 - math.cos(stance))
-        self.body.location = (0, 0, -drop + 0.012 * math.sin(4 * math.pi * t))
-        self.body.rotation_euler = (0, 0.015 * math.sin(4 * math.pi * t), 0)
-        self.neck.rotation_euler = (0, 0.1 + 0.04 * math.sin(4 * math.pi * t + 1.2), 0)
-        self.head.rotation_euler = (0, -0.03 * math.sin(4 * math.pi * t + 1.2), 0)
+            u = (t + (0 if front == (side > 0) else .5)) % 1.
+            x = travel * (stance/2 - u)
+            z = 0.
+            if u > stance:
+                w = (u - stance) / (1 - stance)
+                # Smoothstep adds exactly one stride without a discontinuity
+                # in speed at toe-off or touchdown.
+                x += travel*w*w*(3 - 2*w)
+                z = (.238 if front else .183) * math.sin(math.pi*w) ** .77
+            tip = Vector((.035, 0, -.36 if front else -.4))
+            neutral = up.location + low.location + tip
+            target = body @ (neutral + Vector((x, 0, z))) - up.location
+            a, b = low.location.length, tip.length
+            cos_knee = (target.length_squared - a*a - b*b) / (2*a*b)
+            bend = (1 if front else -1) * math.acos(_clamp(cos_knee, -1., 1.))
+            hip = math.atan2(-target.x, -target.z) - math.atan2(b*math.sin(bend), a + b*math.cos(bend))
+            rest = math.atan2(-low.location.x, -low.location.z)
+            self._leg(i, hip-rest, bend + rest - math.atan2(-tip.x, -tip.z))
 
 
 def horse_head(head, hide, k, blaze=True, bridle=True):
@@ -808,6 +836,7 @@ class Mounted:
     the horse trots for `walk`, and for `row` the rider sits in the
     citizen's rowing boat and the horse is left out."""
 
+    stride_tiles = 2.2
     RIDER = Swordsman
     COAT = "bay"
     SEAT = (-0.03, 1.05)  # where the rider's hips sit on the horse

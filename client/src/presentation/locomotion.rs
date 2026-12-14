@@ -17,8 +17,8 @@ pub(crate) const SECTOR_HYSTERESIS: f32 = 3.0 * PI / 180.0;
 /// Displayed movement shorter than this is the sprite sitting still.
 pub(crate) const JITTER_TILES: f32 = 1.0e-3;
 /// Faster than a unit on a road is drawn. A quicker step is a correction
-/// or a teleport, and does not feed the gait. Road speed tops out at
-/// 5.5 × 1.5 tiles/s; the rest is room for one lumpy frame.
+/// or a teleport, and does not feed the gait. A scout travels at 4.125 × 1.5 tiles/s
+/// on a road before leader bonuses. Allow room for an uneven frame.
 pub(crate) const MAX_GROUNDED_SPEED: f32 = 12.0;
 /// How long a stopped stride may spend reaching a planted frame.
 pub(crate) const SETTLE_SECONDS: f32 = 0.1;
@@ -456,7 +456,7 @@ mod tests {
         assert!((skipped.phase - phase).abs() < 1.0e-5);
 
         // A real walk at the citizen's speed still counts.
-        let step = 3.5 / 60.0;
+        let step = 2.625 / 60.0;
         assert!(matches!(moved(step, 1.0 / 60.0), Travel::Moved { .. }));
     }
 

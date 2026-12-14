@@ -10,7 +10,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI};
 use crate::camera::{CameraHome, CameraSettings, CameraState, MainCamera};
 use crate::dev_capture::{scene_piece, scene_player, DEV_CAPTURE_SEED};
 use crate::game_state::{update_cultures, GameSetupData, GameState, PlayerCultures};
-use crate::render::{self, MatchArtLoading, PrototypeLighting as Light, PrototypeSunPhase};
+use crate::render::{self, MatchArtLoading};
 use crate::session::{MatchInfo, MatchRoster, Seat, SeatKind, SimSession};
 use crate::settings::{FrameLimit, RenderScale, Settings};
 use crate::ui::theme;
@@ -25,7 +25,6 @@ enum View {
 #[derive(Resource)]
 pub(super) struct Street {
     view: View,
-    pub(crate) tents: bool,
     hidden: bool,
     resting: bool,
     reset_view: bool,
@@ -58,7 +57,6 @@ impl Street {
         };
         Some(Self {
             view,
-            tents: true,
             hidden: false,
             resting: false,
             reset_view: true,
@@ -81,8 +79,6 @@ pub(super) fn install(app: &mut App, street: Street) {
             ..default()
         })
         .insert_resource(render::AutoScale::new(None))
-        .insert_resource(Light::Dusk)
-        .insert_resource(PrototypeSunPhase(0.69))
         .insert_resource(street)
         .insert_non_send(SimSession::default())
         .init_resource::<MatchRoster>()
@@ -99,9 +95,6 @@ pub(super) fn install(app: &mut App, street: Street) {
             Update,
             (
                 update_cultures,
-                show_quarters
-                    .after(crate::presentation::sync_presentation)
-                    .before(crate::overlays::sync_team_layers),
                 animate
                     .after(render::load_match_cultures)
                     .before(crate::presentation::sync_presentation),
@@ -159,7 +152,6 @@ fn setup(
 const RADIUS: f32 = 3.35;
 const STRAIGHT: f32 = 6.0;
 const HALF: f32 = STRAIGHT + PI * RADIUS;
-const SPEED: f32 = 3.5;
 
 fn track(distance: f32) -> Vec2 {
     let d = distance.rem_euclid(2.0 * HALF);
@@ -306,8 +298,6 @@ fn move_citizens(world: &mut WorldSnapshot, distance: f32) {
 fn animate(
     time: Res<Time>,
     mut street: ResMut<Street>,
-    light: Res<Light>,
-    mut phase: ResMut<PrototypeSunPhase>,
     mut session: NonSendMut<SimSession>,
     loading: Res<MatchArtLoading>,
     fog: Option<ResMut<crate::fog::FogOfWar>>,
@@ -318,10 +308,7 @@ fn animate(
     if loading.0 || time.delta_secs() == 0.0 {
         return;
     }
-    if *light == Light::Cycle {
-        phase.0 = (phase.0 + time.delta_secs() / 45.0).fract();
-    }
-    // Keep virtual time running for the landing, idle and lamps. A full
+    // Keep virtual time running for the landing and idle. A full
     // pause (Space) would hold the runner in the air.
     if street.resting {
         return;
@@ -332,54 +319,12 @@ fn animate(
         if street.view == View::People {
             move_people(world, info, street.elapsed);
         } else {
-            let distance = street.elapsed * f64::from(SPEED) % f64::from(2. * HALF);
+            let speed = info
+                .unit_def_of(world.entities[0].owner, UnitType::Citizen)
+                .unwrap()
+                .speed;
+            let distance = street.elapsed * f64::from(speed) % f64::from(2. * HALF);
             move_citizens(world, distance as f32);
-        }
-    }
-}
-
-// Both alternatives use the same snapshot, footprint and sim identity.
-// Swap the child mask with its base before the team layer copies the anchor.
-fn show_quarters(
-    street: Res<Street>,
-    art: Option<Res<render::ArtAssets>>,
-    mut roots: Query<
-        (
-            &mut crate::presentation::SimVisual,
-            &Children,
-            &mut Sprite,
-            &mut bevy::sprite::Anchor,
-        ),
-        Without<crate::overlays::TeamLayer>,
-    >,
-    mut teams: Query<&mut Sprite, With<crate::overlays::TeamLayer>>,
-) {
-    let key = if street.tents {
-        "encampment_asian"
-    } else {
-        "barracks_asian"
-    };
-    let Some(def) = art.as_deref().and_then(|art| art.sprite(key)) else {
-        return;
-    };
-    for (mut visual, children, mut sprite, mut anchor) in &mut roots {
-        if visual.kind != EntityType::Building(BuildingType::Barracks)
-            || sprite.image == def.layers.base
-        {
-            continue;
-        }
-        if let Some(mask) = &def.layers.team {
-            for child in children.iter() {
-                if let Ok(mut team) = teams.get_mut(child) {
-                    team.image = mask.clone();
-                }
-            }
-        }
-        sprite.image = def.layers.base.clone();
-        sprite.custom_size = Some(def.size);
-        *anchor = def.anchor;
-        if let Some(pick) = def.pick {
-            visual.pick = pick;
         }
     }
 }
@@ -432,29 +377,14 @@ fn keys(
     input: Res<ButtonInput<KeyCode>>,
     mut street: ResMut<Street>,
     mut time: ResMut<Time<Virtual>>,
-    mut light: ResMut<Light>,
-    mut phase: ResMut<PrototypeSunPhase>,
 ) {
     for key in input.get_just_pressed() {
         match key {
-            KeyCode::Digit1 => *light = Light::Off,
-            KeyCode::Digit2 => *light = Light::Dusk,
-            KeyCode::Digit3 => *light = Light::Cycle,
             KeyCode::Space => toggle_pause(&mut time),
-            KeyCode::KeyB => street.tents = !street.tents,
             KeyCode::KeyR => street.resting = !street.resting,
             KeyCode::KeyL => toggle_slow(&mut time),
             KeyCode::KeyH => street.hidden = !street.hidden,
             KeyCode::KeyF => street.reset_view = true,
-            KeyCode::BracketLeft | KeyCode::BracketRight => {
-                *light = Light::Cycle;
-                let step = if *key == KeyCode::BracketLeft {
-                    -1.
-                } else {
-                    1.
-                };
-                phase.0 = (phase.0 + step / 24.).rem_euclid(1.);
-            }
             _ => {}
         }
     }
@@ -464,8 +394,6 @@ fn controls(
     mut contexts: EguiContexts,
     mut street: ResMut<Street>,
     mut time: ResMut<Time<Virtual>>,
-    mut light: ResMut<Light>,
-    phase: Res<PrototypeSunPhase>,
     loading: Res<MatchArtLoading>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
@@ -480,25 +408,8 @@ fn controls(
             theme::plaque_frame()
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
-                    ui.set_max_width(if narrow { 300. } else { 704. });
+                    ui.set_max_width(if narrow { 300. } else { 468. });
                     ui.horizontal_wrapped(|ui| {
-                        for (mode, name) in [
-                            (Light::Off, "1   Day"),
-                            (Light::Dusk, "2   Dusk"),
-                            (Light::Cycle, "3   Cycle"),
-                        ] {
-                            let button = if *light == mode {
-                                theme::atlas_button_primary
-                            } else {
-                                theme::atlas_button
-                            };
-                            if button(ui, name, egui::vec2(94., 32.), true).clicked() {
-                                *light = mode;
-                            }
-                        }
-                        if !narrow {
-                            ui.separator();
-                        }
                         let pause = if time.is_paused() { "Resume" } else { "Pause" };
                         if theme::atlas_button(ui, pause, egui::vec2(86., 32.), true).clicked() {
                             toggle_pause(&mut time);
@@ -523,9 +434,6 @@ fn controls(
                     ui.horizontal_wrapped(|ui| {
                         let label = if loading.0 {
                             "Loading art".to_owned()
-                        } else if *light == Light::Cycle {
-                            let mins = (1440. * phase.0) as u32;
-                            format!("{:02}:{:02}   [ ]  Shift sun", mins / 60, mins % 60)
                         } else {
                             if street.view == View::People {
                                 "Medieval units"
@@ -534,14 +442,6 @@ fn controls(
                             }
                             .to_owned()
                         };
-                        let other = if street.tents {
-                            "B  Drum tower"
-                        } else {
-                            "B  Field camp"
-                        };
-                        if theme::atlas_button(ui, other, egui::vec2(126., 30.), true).clicked() {
-                            street.tents = !street.tents;
-                        }
                         ui.colored_label(theme::palette::GOLD_BRIGHT, label);
                         if !narrow {
                             const HELP: &str = "  WASD  Pan   Scroll  Zoom   L  Slow   H  Hide";
@@ -558,7 +458,7 @@ mod tests {
 
     #[test]
     fn route_is_continuous_at_full_speed_and_clears_both_yards() {
-        let step = SPEED / 60.;
+        let step = 2. * HALF / 600.;
         for i in 0..=600 {
             let d = i as f32 * step;
             let p = track(d);
@@ -617,7 +517,6 @@ mod tests {
                     render::load_match_cultures,
                     render::load_needed_art,
                     sync_presentation,
-                    show_quarters,
                     sync_team_layers,
                     update_silhouettes,
                 )
@@ -638,37 +537,6 @@ mod tests {
         app.insert_non_send(sess).insert_resource(setup);
         app.update();
         let world = app.world_mut();
-        let building = world.resource::<VisualMap>().root(EntityId(1)).unwrap();
-        for (tents, key) in [
-            (true, "encampment_asian"),
-            (false, "barracks_asian"),
-            (true, "encampment_asian"),
-        ] {
-            world.resource_mut::<Street>().tents = tents;
-            world.run_schedule(Update);
-            let def = world.resource::<render::ArtAssets>().sprite(key).unwrap();
-            let layer = world
-                .get::<Children>(building)
-                .unwrap()
-                .iter()
-                .find(|child| world.get::<TeamLayer>(*child).is_some())
-                .unwrap();
-            assert_eq!(
-                world.get::<Sprite>(building).unwrap().image,
-                def.layers.base
-            );
-            assert_eq!(
-                world.get::<Sprite>(layer).unwrap().image,
-                *def.layers.team.as_ref().unwrap()
-            );
-            for entity in [building, layer] {
-                assert_eq!(world.get::<Anchor>(entity).unwrap(), &def.anchor);
-                assert_eq!(
-                    world.get::<Sprite>(entity).unwrap().custom_size,
-                    Some(def.size)
-                );
-            }
-        }
         let root = world.resource::<VisualMap>().root(EntityId(6)).unwrap();
         let team = world
             .query_filtered::<(Entity, &ChildOf), With<TeamLayer>>()
@@ -689,7 +557,18 @@ mod tests {
         let mut rows = std::collections::BTreeSet::new();
         let mut elapsed = 0.;
         let mut last = 0;
-        for i in 1..=710 {
+        // Complete at least one circuit plus the pause and rest periods.
+        let sess = world.non_send::<SimSession>();
+        let runner = &sess.current.as_ref().unwrap().entities[5];
+        let speed = sess
+            .info
+            .as_ref()
+            .unwrap()
+            .unit_def_of(runner.owner, Citizen)
+            .unwrap()
+            .speed;
+        let circuit = (2. * HALF * 60. / speed).ceil() as usize;
+        for i in 1..=circuit.max(610) + 60 {
             let dt = if (100..105).contains(&i) {
                 0.
             } else {

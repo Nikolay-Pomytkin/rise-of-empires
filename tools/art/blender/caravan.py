@@ -418,7 +418,10 @@ class Caravan:
         _sack(m, -L + 0.12, 0.0, z=f + 0.13, rot=1.2, r=0.06).parent = c
         self.pennant = _pennant(m, c, (-L + 0.02, -W + 0.02, f), 0.62, w=0.24, h=0.14)
         # The trader, and the reins from his hands to the bit.
-        self.trader = Trader()
+        from era_people import costume
+        self.trader = costume(Trader, "driver")()
+        self.trader.mounted = True
+        self.stride_tiles = GROUND * MAP_SCALE
         self.trader.root.parent = c
         self.trader.root.location = (bx, 0, bz)
         self.reins = [rod(0.006, k["strap"], verts=4) for _ in range(2)]

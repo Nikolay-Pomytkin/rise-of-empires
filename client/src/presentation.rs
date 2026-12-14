@@ -1108,7 +1108,12 @@ fn animate_citizen(
             citizen.direction = direction_index(Vec2::new(x, z), directions);
         }
     }
-    // Only legacy, clock-driven walks use a smoothed speed.
+    // Wheeled units and ships use mixed headings but still have a
+    // clock-driven loop. Bridge the small gaps between snapshots.
+    if opted && stride.is_none() && dt > 0. {
+        citizen.still_for = if stepping { 0. } else { citizen.still_for + dt };
+    }
+    // Only clock-driven walks use a smoothed speed.
     if stride.is_none() && dt > 0.0 {
         let observed = step.length() / dt;
         citizen.pace += (observed - citizen.pace) * (1.0 - (-dt * 8.0).exp());
@@ -1120,11 +1125,6 @@ fn animate_citizen(
     let strikes = entity.combat.map_or(citizen.strikes, |c| c.strikes);
     let struck = strikes != citizen.strikes;
     citizen.strikes = strikes;
-    let sailing = if opted {
-        stepping || (dt <= 0.0 && citizen.anim == CitizenAnim::Sail)
-    } else {
-        moving
-    };
     let mut anim = match citizen.kind {
         // Striking: soldiers have an attack of their own, citizens swing
         // their axes, galleys hold still and loose arrows.
@@ -1154,7 +1154,7 @@ fn animate_citizen(
                     citizen.direction = direction_index(fish - shown, directions);
                 }
                 CitizenAnim::Fish
-            } else if sailing {
+            } else if moving {
                 CitizenAnim::Sail
             } else {
                 CitizenAnim::Idle
@@ -1182,7 +1182,7 @@ fn animate_citizen(
                     &mut ignored,
                     shown,
                     directions,
-                    stepping,
+                    if stride.is_some() { stepping } else { moving },
                     stride.is_some(),
                     (builds, works),
                 )
@@ -1243,7 +1243,7 @@ fn animate_citizen(
         locomotion::frame_in_cycle(citizen.gait, sheet.frames)
     } else {
         citizen.clock += match anim {
-            CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.6, 3.0),
+            CitizenAnim::Walk => dt * (citizen.pace / WALK_CYCLE_SPEED).clamp(0.45, 3.0),
             _ => dt,
         };
         let played = (citizen.clock * sheet.fps) as usize;

@@ -41,7 +41,7 @@ const get = id => document.getElementById(id);
 const ctx = get("stage").getContext("2d");
 const names = ["asian","european","mediterranean","scout","merchant"];
 const roles = ["Asian","European","Mediterranean","Scout","Merchant"];
-const speed = [3.5,3.5,3.5,5.5,2.8], stride = [2.25,2.25,2.25,3.30,1.68];
+const speed = [2.625,2.625,2.625,4.125,2.1], stride = [2.25,2.25,2.25,3.30,1.68];
 const formerStride=1.86;
 const merchantViews=["Side","Approach","Rear","Map"];
 const views = ["Side","Approach","Rear","Map","Turn","Idle","Work"];
@@ -77,7 +77,7 @@ function setMode(next) {
   const labels=pair?["Authored run","Retargeted run"]:roles;
   get("legend").innerHTML=street?"":labels.map((a,i)=>
     "<span>"+a+"<small>"+speed[i]+" tiles/s</small></span>").join("");
-  get("note").textContent=street?"Sprite mock-up at map elevation. Team tints, shadows and dusk are approximations. The game client is unchanged.":
+  get("note").textContent=street?"Sprite mock-up at map elevation. Team tints, shadows and dusk are approximations.":
     pair?"Same citizen, camera, distance and speed. Pause and drag to inspect contact and recovery.":
     close?"Still renders from the same Blender rigs. The berry-coloured hat and high frame mark the merchant.":
     "Three citizens, a scout and a merchant. Turn shows one heading per pose. Work shows the citizens building.";
@@ -89,7 +89,7 @@ function revisionLabels(){
   if(outfit)options(tone,["Standing","Mid-stride"],"Standing");
   else options(tone,["Colour","Monochrome","Silhouette"],"Colour");
   for(const id of ["play","seek","rate"])get(id).disabled=outfit;
-  const label=outfit?roles[view.selectedIndex-merchantViews.length]+" · costume":"Merchant · 2.8 tiles/s";
+  const label=outfit?roles[view.selectedIndex-merchantViews.length]+" · costume":"Merchant · 2.1 tiles/s";
   get("legend").innerHTML=["First pass","Revised"].map((a,i)=>
     "<span>"+a+"<small>"+label+(outfit?"":" · "+(i?stride[4]:formerStride)+" tiles/stride")+"</small></span>").join("");
   get("note").textContent=outfit?"Same camera and point in the cycle. Compare the cloth, hardware and studio lighting.":

@@ -1769,12 +1769,8 @@ fn layer_paths(path: &str, silhouette: bool) -> (String, Option<String>, Option<
     }
 }
 
-pub fn load_art_assets(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    street: Option<Res<crate::miniatures::Street>>,
-) {
-    let mut manifest: Manifest = match ron::from_str(MANIFEST) {
+pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let manifest: Manifest = match ron::from_str(MANIFEST) {
         Ok(manifest) => manifest,
         Err(err) => {
             error!("Failed to parse assets/data/art.roe: {err}");
@@ -1784,10 +1780,6 @@ pub fn load_art_assets(
     if let Err(err) = validate(&manifest) {
         error!("Unusable assets/data/art.roe: {err}");
         return;
-    }
-    // Keep the alternative canvas barracks out of ordinary match downloads.
-    if street.is_none() {
-        manifest.sprites.remove("encampment_asian");
     }
     let density = manifest.density;
     let tiles = manifest.terrain.tiles as f32;
@@ -2723,6 +2715,36 @@ mod tests {
         assert!(atlas_index(15, 15, 16, 16) < 16 * 16);
         assert_eq!(atlas_index(16, 16, 16, 16), 0);
         assert!(atlas_index(15, 3, 8, 8) < 8 * 8);
+    }
+
+    #[test]
+    fn roster_shares_sixteen_travel_headings_and_eight_action_headings() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let looks = std::iter::once(&manifest.citizen)
+            .chain(manifest.citizens.values())
+            .chain(manifest.units.values());
+        for look in looks {
+            let clips = &look.animations;
+            assert_ne!(
+                clips.contains_key("walk"),
+                clips.contains_key("sail"),
+                "{}",
+                look.sheet
+            );
+            for (name, clip) in clips {
+                let travel = matches!(name.as_str(), "walk" | "sail");
+                assert_eq!(
+                    resolved_directions(clip, look.directions),
+                    if travel { 16 } else { 8 },
+                    "{} {name}",
+                    look.sheet
+                );
+                if clip.stride.is_some() {
+                    assert_eq!(name, "walk");
+                    assert_eq!(clip.frames, 16);
+                }
+            }
+        }
     }
 
     #[test]

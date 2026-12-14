@@ -11,7 +11,7 @@ ROWS = 2
 COUNT = COLUMNS * ROWS
 
 
-def setup(scene, rig):
+def setup(scene, ground):
     """Instance the rig, including its changing meshes and hidden props.
 
     All instances sit on the same Z=0 shadow catcher. Project one cell
@@ -20,7 +20,11 @@ def setup(scene, rig):
     """
     group = bpy.data.collections.new("heading")
     scene.collection.children.link(group)
-    for obj in [rig.root, *rig.root.children_recursive]:
+    # Reins, riders and other attachments can be constrained in world
+    # space or reparented in pose(). Instance those in every heading too.
+    for obj in list(scene.objects):
+        if obj == ground or obj.type not in {"MESH", "CURVE", "EMPTY"}:
+            continue
         for collection in list(obj.users_collection):
             collection.objects.unlink(obj)
         group.objects.link(obj)
@@ -47,7 +51,7 @@ def setup(scene, rig):
     return copies
 
 
-def bake(scene, rig, copies, anim, count, directions, folder, ground):
+def bake(scene, rig, copies, anim, count, directions, folder, ground, motion=None):
     if directions % COUNT:
         raise ValueError(f"{anim} needs complete grids of {COUNT} headings")
     for i, obj in enumerate(copies, 1):
@@ -55,11 +59,12 @@ def bake(scene, rig, copies, anim, count, directions, folder, ground):
     for start in range(0, directions, COUNT):
         rig.face(start * 8 / directions)
         for f in range(count):
-            rig.pose(anim, f / count)
+            (motion or rig).pose(anim, f / count)
             stem = str(folder / f"{anim}_grid{start}_{f}")
             scene.eevee.taa_render_samples = 16
             kit.render_to(stem + ".png")
             scene.eevee.taa_render_samples = 4
             kit.render_mask_to(stem + "_mask.png")
-            scene.eevee.taa_render_samples = 8
-            kit.render_shadow_to(stem + "_shadow.png", ground)
+            if ground is not None:
+                scene.eevee.taa_render_samples = 8
+                kit.render_shadow_to(stem + "_shadow.png", ground)

@@ -149,7 +149,6 @@ pub struct DrawnRoads {
 
 /// Paint the road textures and make their materials, one per era.
 pub fn setup_road_art(
-    street: Option<Res<crate::miniatures::Street>>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<RoadMaterial>>,
@@ -164,13 +163,7 @@ pub fn setup_road_art(
                     depth_or_array_layers: 1,
                 },
                 TextureDimension::D2,
-                // The review has no territory claims, so its lanes use
-                // the unclaimed ground slot even in the medieval era.
-                if street.is_some() && era == 1 {
-                    worn_setts(TEXTURE_SIZE)
-                } else {
-                    road_texels(TEXTURE_SIZE, era)
-                },
+                road_texels(TEXTURE_SIZE, era),
                 TextureFormat::Rgba8UnormSrgb,
                 RenderAssetUsages::RENDER_WORLD,
             );
@@ -956,34 +949,6 @@ fn sand_texels(size: usize) -> Vec<u8> {
         }
     }
     lit_texels(size, &height, &albedo, &hollow, 0.55, &edge)
-}
-
-/// Small irregular stones half buried in earth. Bake the relief and
-/// pockets of dust into one repeating texture when the street opens.
-fn worn_setts(size: usize) -> Vec<u8> {
-    let mut height = Vec::with_capacity(size * size);
-    let mut albedo = Vec::with_capacity(size * size);
-    let mut hollow = Vec::with_capacity(size * size);
-    let mut edge = Vec::with_capacity(size * size);
-    for y in 0..size {
-        for x in 0..size {
-            let (u, v) = (x as f32 + 0.5, y as f32 + 0.5);
-            let grit = hash01(x as i32, y as i32, 53) - 0.5;
-            let dust = fractal(u, v, size, 5, 4, 93);
-            let (d, other, (i, j)) = features(u, v, size, 40, 23);
-            let worn = ((other - d + grit * 0.09 - 0.035) * 5.2).clamp(0., 1.);
-            let cover = worn * (1. - 0.75 * dust);
-            let pale = hash01(i, j, 42);
-            let stone = Vec3::new(0.495, 0.453, 0.403) + Vec3::splat(pale * 0.257);
-            let soil = Vec3::new(0.515, 0.395, 0.268) * (0.83 + 0.44 * dust);
-            let color = soil.lerp(stone, cover) + Vec3::splat(grit * 0.084);
-            height.push(cover * (0.17 - 0.061 * d) + grit * 0.033);
-            albedo.push(color.to_array());
-            hollow.push(0.89 + 0.11 * worn);
-            edge.push(fractal(u, v, size, 12, 3, 19));
-        }
-    }
-    lit_texels(size, &height, &albedo, &hollow, 0.84, &edge)
 }
 
 /// Era 2, the Middle Ages: a gravel road. A bed of grey-brown grit packed

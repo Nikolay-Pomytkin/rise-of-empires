@@ -10,7 +10,7 @@ The turntable samples 16 headings with one pose per heading. Each frame holds fo
 
 The front row shows the Asian, European and Mediterranean citizens, the scout and the merchant from left to right. The builders by the barracks use the saw and hammer.
 
-Run `cargo run --locked -p client -- --miniatures=people` or open `/play/?miniatures=people` in the web build. The [street controls](miniatures.md) apply. Try **1** for daylight, **R** to let the travellers stop and start again and **L** for quarter speed. **Space** freezes a pose. Two builders keep working during a rest. Follow the merchant's stick and a citizen's feet through the turn. The scout can overtake the other figures.
+Run `cargo run --locked -p client -- --miniatures=people` or open `/play/?miniatures=people` in the web build. The [street controls](miniatures.md) apply. Try **R** to let the travellers stop and start again and **L** for quarter speed. **Space** freezes a pose. Two builders keep working during a rest. Follow the merchant's stick and a citizen's feet through the turn. The scout can overtake the other figures.
 
 The street stages a snapshot with three players and uses the game’s asset loading, tier selection, movement speeds and sprite playback. The route ignores collisions and the scene accepts no orders. For a repeatable pair of stills at normal and close zoom, run
 
@@ -22,7 +22,7 @@ For the lineup above use the first shot at a window size of `584x256` on a 2× d
 
 In a skirmish, advance to the Medieval Age with a Chinese, British or Roman empire for the Asian, European or Mediterranean citizen respectively. Try a move followed by a build order, then gathering and crossing water. Upgrade the scout to tier two. The merchant uses the same costume in Antiquity and the Medieval Age. Check the selection portraits as well as the figures on the ground.
 
-Each figure has one land movement clip. The manifest still calls it `walk`. The three citizens jog, the scout covers more ground per stride and the merchant walks under load. Travel distance selects one of 16 poses in one of 16 headings. Road bonuses change the cadence of the same clip. The remaining actions use eight headings. No simulation speed, order, upgrade or pathfinding rules change.
+Each figure has one land movement clip. The manifest still calls it `walk`. The three citizens jog, the scout covers more ground per stride and the merchant walks under load. Travel distance selects one of 16 poses in one of 16 headings. Road bonuses change the cadence of the same clip. The remaining actions use eight headings. The base speeds below come from the simulation.
 
 ## Rebuild the game assets
 
@@ -64,7 +64,7 @@ blender -b --factory-startup --python-exit-code 1 -P target/first-study/tools/ar
 python3 tools/art/people_review.py target/people target/people.html --previous target/first-study/raw
 ```
 
-This view plays the two merchant versions at 2.8 tiles/s. They start on the same heel strike, then separate because their stride distances differ. Use the view menu to inspect each costume with the same camera and cycle phase. The comparison includes the change in studio lighting. The client lighting is unchanged.
+This view plays the two merchant versions at 2.1 tiles/s. They start on the same heel strike, then separate because their stride distances differ. Use the view menu to inspect each costume with the same camera and cycle phase. The comparison includes the change in studio lighting. The client lighting is unchanged.
 
 ## What to inspect
 
@@ -75,11 +75,11 @@ This view plays the two merchant versions at 2.8 tiles/s. They start on the same
 
 | Figure | Base tiles/s | Tiles per two steps | Intended motion |
 | --- | ---: | ---: | --- |
-| Citizens | 3.5 | 2.25 | Shared work jog |
-| Scout | 5.5 | 3.30 | Forward lean, quick contact, longer flight |
-| Merchant | 2.8 | 1.68 | Continuous foot support, stick planted with the opposite foot |
+| Citizens | 2.625 | 2.25 | Shared work jog |
+| Scout | 4.125 | 3.30 | Forward lean, quick contact, longer flight |
+| Merchant | 2.1 | 1.68 | Continuous foot support, stick planted with the opposite foot |
 
-The merchant takes 200 steps per minute to maintain game speed with the shorter stride. The two feet briefly share the load. Check whether the quicker cadence reads as hurried. The pack settles after the shoulders, and the stick runs through the opening in the curled fingers. The long hems and the shoulder straps need inspection at extreme angles. Arrival switches clips on the plant without a bespoke braking animation. The turntable tests silhouettes and does not simulate steering.
+The merchant takes 150 steps per minute to maintain game speed with the shorter stride. The two feet briefly share the load. Check whether the quicker cadence reads as hurried. The pack settles after the shoulders, and the stick runs through the opening in the curled fingers. The long hems and the shoulder straps need inspection at extreme angles. Arrival switches clips on the plant without a bespoke braking animation. The turntable tests silhouettes and does not simulate steering.
 
 ## Motion source and checks
 
@@ -90,4 +90,4 @@ The control keeps the earlier hand-authored curves. The new performance uses [CM
 
 The Blender check evaluates 320 poses per performance, including between sampled frames. It rejects ground penetration, knee extension below the bend threshold and more than 0.001 tile of drift at a planted heel, ball or toe. It also checks citizen mesh repeatability after changing actions, plus the merchant's hand and stick tip over 64 samples. Every merchant pose must have a pivot on the ground. The other runners must have a flight phase. Those checks cannot judge how natural a performance looks.
 
-The standalone HTML uses studio renders. The in-game sprites use the map camera and lighting. Check how well the hand poses, cape, staff and team colours survive at play size. Training icons and the remaining unit looks are outside this pass.
+The standalone HTML uses studio renders. The in-game sprites use the map camera and lighting. Check how well the hand poses, cape, staff and team colours survive at play size. See the [full roster](miniatures.md) for all eras and training emblems.
