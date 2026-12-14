@@ -1,0 +1,54 @@
+# Unit review
+
+The roster covers 53 animated looks across four eras. The scholar appears in three cultural portraits. A look is one set of map sheets, so the same unit type can have several looks. The 41 training emblems identify unit tiers across cultures.
+
+## Inspect every look
+
+From the repository root with Python 3 and Pillow installed, run
+
+```sh
+python3 tools/art/roster_review.py target/roster.html --check
+```
+
+Open `target/roster.html` in a browser. The file reads sheets from this checkout. The arrow buttons step through the roster. Choose an action, drag the heading slider, switch team colour or pause to advance one frame at a time. The middle figure shows the selected heading. The flanking figures show quarter turns. **Map scale** uses the manifest's density, with a nominal two screen pixels per world pixel on a 1600-pixel-wide canvas. The default enlarges each clip to inspect detail. The viewer approximates team tint and plays the clips in place. Use the game to judge displacement and occlusion.
+
+After a site build, run the same inspection against the indexed PNGs shipped on the web.
+
+```sh
+python3 tools/art/roster_review.py target/web-roster.html --assets client/dist/play/assets --check
+```
+
+## Inspect movement in the game
+
+| Native argument | Browser query | Scene |
+| --- | --- | --- |
+| `--miniatures=people` | `/play/?miniatures=people` | Three cultural variants of the citizen, a scout and a merchant |
+| `--miniatures` | `/play/?miniatures` | Citizens rounding a bend beside the barracks and stable |
+| `--miniatures=crowd` | `/play/?miniatures=crowd` | Nine copies of the circuit for checking crowds |
+
+Launch with `cargo run --locked -p client -- --miniatures=people`. These scenes use game assets and a scripted route with no collision handling. The clock, jobs and camera remain independent of a normal match.
+
+| Control | Action |
+| --- | --- |
+| R | Stop or resume travel. Work continues and feet settle. |
+| Space | Pause the clock on the current pose. |
+| L | Toggle quarter speed. |
+| F | Restore the camera. |
+| H | Hide or show controls. |
+| WASD and scroll | Pan and zoom. |
+
+For the original five studies and the motion source see [Medieval people](medieval-people.md).
+
+## Check in a match
+
+- On open ground a citizen travels 2.625 tiles per second. The same distance gives the same pose at any speed. Check the transition onto a road, a turn across the heading seam and an order to work midway through a stride.
+- Pick a rider and watch a diagonal pair of hooves. When the unit embarks, only the rowing clip should remain. Siege units use the shared transport on water.
+- Select two teams with similar dark clothing. Inspect the portrait, occlusion silhouette, selection ring and moving layers as the units pass behind a building. Repeat with the same unit type after an upgrade.
+- Compare a fishing boat at its site with a boat under way. The crests should stay at the waterline as the hull moves.
+- On a crowded shore, verify that the front rank stops and the following units settle behind it. A road or leader bonus still multiplies the base speed.
+
+## Scope
+
+Land travel uses one clip per look. Citizens jog, the laden merchant walks, horses trot and vehicles roll. Walking and sailing use 16 headings. Work, rowing, idle and attacks use eight. The atlas limit remains 2048 pixels per side. The packer can lower the density of a movement clip independently of the others. The largest models therefore lose some fine detail when magnified.
+
+The movement values in `assets/data/units.roe` apply to new units and to existing units when a save is restored. A fixed trip now takes one third longer in the absence of other changes. Caravans earn the same gold per delivery and make fewer deliveries. Previous command recordings can diverge under the new rules. Multiplayer follows the simulation built into the match server.

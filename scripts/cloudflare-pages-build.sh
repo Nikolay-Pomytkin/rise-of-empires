@@ -20,4 +20,5 @@ if ! command -v trunk >/dev/null 2>&1; then
   cargo install trunk --locked
 fi
 
+python3 -m pip install Pillow
 bash scripts/build-site.sh

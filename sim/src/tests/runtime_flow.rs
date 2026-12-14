@@ -84,14 +84,9 @@ fn move_command_changes_position() {
     let (snapshot, citizen) = run_move(7);
     let pos = position_of(&snapshot, citizen);
     let (sx, sz) = SimRuntime::init(20, 7).bootstrap_skirmish().start;
-    // Citizen starts 3 tiles west of the start. 40 ticks at 3.5 tiles/sec and
-    // 20 Hz is about 7 tiles, minus the tick that only installs the move target.
-    let start_x = sx - 3.0;
-    assert!(
-        pos[0] < start_x - 6.0,
-        "expected the citizen to walk west, position {pos:?}"
-    );
-    assert!(pos[0] > start_x - 7.5, "walked too far: {pos:?}");
+    // Forty ticks at 20 Hz, on open ground without road bonuses.
+    let expected_x = sx - 3.0 - 40.0 * 2.625 / 20.0;
+    assert!((pos[0] - expected_x).abs() < 0.01, "position {pos:?}");
     assert!((pos[2] - (sz + 4.0)).abs() < 0.25, "z drifted: {pos:?}");
 }
 

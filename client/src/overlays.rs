@@ -84,13 +84,23 @@ pub fn team_layer_sprite(root: &Sprite, image: Handle<Image>, tint: Color) -> Sp
 /// (unfinished buildings are drawn translucent).
 pub fn sync_team_layers(
     art: Option<Res<ArtAssets>>,
-    roots: Query<(&Sprite, &Anchor, Option<&CitizenVisual>), (With<SimVisual>, Without<TeamLayer>)>,
+    roots: Query<
+        (&Sprite, &Anchor, Ref<Transform>, Option<&CitizenVisual>),
+        (With<SimVisual>, Without<TeamLayer>),
+    >,
     mut team_layers: Query<(&ChildOf, &TeamLayer, &mut Sprite, &mut Anchor), Without<SimVisual>>,
 ) {
     for (parent, team, mut sprite, mut anchor) in &mut team_layers {
-        let Ok((root, root_anchor, citizen)) = roots.get(parent.parent()) else {
+        let Ok((root, root_anchor, transform, citizen)) = roots.get(parent.parent()) else {
             continue;
         };
+        // Bevy 0.20 retains the transparent sort key until the sprite material
+        // is queued again. Between atlas frames the body is refreshed by
+        // animate_citizen, but the mask can keep the previous depth and draw
+        // behind the body when moving toward the camera.
+        if transform.is_changed() {
+            sprite.set_changed();
+        }
         // A citizen's animations each have their own frame size and anchor.
         if sprite.custom_size != root.custom_size {
             sprite.custom_size = root.custom_size;
@@ -243,19 +253,14 @@ pub fn update_silhouettes(
             continue;
         };
         let at = unit_transform.translation;
-        let shown = visual.revealed
-            && *unit_visibility != Visibility::Hidden
-            && view.is_none_or(|view| view.contains(at.truncate()))
-            && hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
-        visibility.set_if_neq(if shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-        if !shown {
+        if !visual.revealed
+            || *unit_visibility == Visibility::Hidden
+            || view.is_some_and(|view| !view.contains(at.truncate()))
+        {
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        transform.translation = at.truncate().extend(layers::SILHOUETTE);
+        // A unit in view may cross behind a roof on any frame.
         let sheet = citizen.sheet(&art);
         if let Some(image) = sheet.and_then(|sheet| sheet.layers.silhouette.as_ref()) {
             if sprite.image != *image {
@@ -274,6 +279,13 @@ pub fn update_silhouettes(
         if sprite.color != silhouette.tint {
             sprite.color = silhouette.tint;
         }
+        let shown = hidden_points(at, &blockers, &images) >= HIDDEN_POINTS;
+        visibility.set_if_neq(if shown {
+            transform.translation = at.truncate().extend(layers::SILHOUETTE);
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

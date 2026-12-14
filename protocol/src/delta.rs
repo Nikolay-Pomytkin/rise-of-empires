@@ -255,7 +255,9 @@ mod tests {
 
         let mut delta_bytes = 0usize;
         let mut keyframe_bytes = 0usize;
-        for _ in 0..1200 {
+        // Include the march across the map and the first exchanges.
+        const TICKS: u64 = 1600;
+        for _ in 0..TICKS {
             runtime.step();
             let next = runtime.get_snapshot().expect("snapshot").clone();
             let frame = crate::encode(&diff(&server, &next));
@@ -272,7 +274,7 @@ mod tests {
             server = next;
         }
 
-        assert_eq!(client.tick, 1200);
+        assert_eq!(client.tick, TICKS);
         let raided = client
             .entities
             .iter()
@@ -280,7 +282,7 @@ mod tests {
             .and_then(|e| e.health)
             .expect("the town center");
         assert!(raided.0 < raided.1, "the raid reached it");
-        // A minute of play, with a computer opponent building a town and a
+        // Eighty seconds of play, with a computer opponent building a town and a
         // raid under way: little stands still, and deltas are still well
         // under a third of what whole snapshots would be.
         assert!(

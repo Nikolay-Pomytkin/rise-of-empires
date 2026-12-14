@@ -344,10 +344,10 @@ fn a_scout_explores_its_whole_island_and_then_stops() {
         }
     }
     // It doesn't dawdle: nineteen tiles in twenty of an island this size
-    // (over 45,000 tiles) within ten minutes. Walking rows a sight apart,
-    // never crossing its own tracks, would take about six.
+    // (over 45,000 tiles) within the distance budget of the original
+    // ten-minute survey at 5.5 tiles/s, now 800 seconds at 4.125.
     let most_seen_at = most_seen_at.expect("most of the island seen");
-    assert!(most_seen_at <= 10 * 60 * 20, "{most_seen_at} ticks");
+    assert!(most_seen_at <= 800 * 20, "{most_seen_at} ticks");
 
     // Nothing of the island is left unseen.
     let record = seen(&mut runtime);

@@ -1318,7 +1318,11 @@ pub fn begin_match(
         }
         record.begin(&session, None, false, console.changes);
         let opponents = computer_players(&skirmish);
-        *roster = MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires);
+        *roster = if capture.scene == "medieval_people" {
+            crate::miniatures::people_roster()
+        } else {
+            MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires)
+        };
         info!("Dev capture scene `{}`", capture.scene);
         return;
     }

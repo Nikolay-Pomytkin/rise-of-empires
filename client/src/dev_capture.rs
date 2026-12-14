@@ -2,6 +2,66 @@
 //!
 //!   `roe_client --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
 
+use shared::{
+    AgeId, EntityId, EntitySnapshot, EntityType, PlayerId, PlayerSnapshot, ResourceBundle,
+};
+
+/// A staged scene has a player and finished pieces, without live orders.
+pub(crate) fn scene_player(id: PlayerId, age: &str) -> PlayerSnapshot {
+    PlayerSnapshot {
+        id,
+        resources: ResourceBundle::ZERO,
+        population: 0,
+        population_cap: 50,
+        current_age: AgeId::new(age.to_owned()),
+        researched_techs: vec![age.to_owned()],
+        storage: ResourceBundle::ZERO,
+        income: ResourceBundle::ZERO,
+        ordered: vec![],
+        status: shared::PlayerStatus::Playing,
+        capital: None,
+        land_share: 0,
+        trade_roads: vec![],
+        ruler: None,
+        rares: vec![],
+        looted: ResourceBundle::ZERO,
+        goals: vec![],
+        resigned: false,
+    }
+}
+
+pub(crate) fn scene_piece(
+    eid: EntityId,
+    owner: PlayerId,
+    entity_type: EntityType,
+    x: f32,
+    z: f32,
+) -> EntitySnapshot {
+    EntitySnapshot {
+        id: eid,
+        entity_type,
+        position: [x, 0.0, z],
+        owner: Some(owner),
+        health: Some((500, 500)),
+        selected_by: Vec::new(),
+        citizen: None,
+        production_queue: None,
+        construction: None,
+        workplace: None,
+        fishing: None,
+        inside: None,
+        exploring: false,
+        combat: None,
+        assimilating: None,
+        trade: None,
+        facing: None,
+        vocation: None,
+        standing: None,
+        merchant: None,
+        gate_upgrades: Vec::new(),
+    }
+}
+
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 mod imp {
     use bevy::camera::RenderTarget;
@@ -199,7 +259,9 @@ mod imp {
 
     /// Game default zoom, then a closer framing of the same scene.
     fn capture_zoom_pair(scene: &str) -> (f32, f32) {
-        if scene.starts_with("gates_row") {
+        if scene == "medieval_people" {
+            (1.0, 0.48)
+        } else if scene.starts_with("gates_row") {
             (1.0, 0.52)
         } else if scene.starts_with("gate_panel") {
             (1.2, 0.85)
@@ -317,6 +379,9 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name == "medieval_people" {
+            return crate::miniatures::people_scene();
+        }
         let mut snapshot = WorldSnapshot::new(100);
         snapshot.players = players_for_scene(name);
         let mut id = 1u64;
@@ -384,26 +449,7 @@ mod imp {
         {
             return vec![rich_player_for_scene(name)];
         }
-        let make = |id: PlayerId| PlayerSnapshot {
-            id,
-            resources: ResourceBundle::ZERO,
-            population: 0,
-            population_cap: 50,
-            current_age: AgeId::new(scene_age_id(name)),
-            researched_techs: vec![scene_age_id(name)],
-            storage: ResourceBundle::ZERO,
-            income: ResourceBundle::ZERO,
-            ordered: vec![],
-            status: shared::PlayerStatus::Playing,
-            capital: None,
-            land_share: 0,
-            trade_roads: vec![],
-            ruler: None,
-            rares: vec![],
-            looted: ResourceBundle::ZERO,
-            goals: vec![],
-            resigned: false,
-        };
+        let make = |id| super::scene_player(id, &scene_age_id(name));
         if name.starts_with("wall_transitions_") {
             vec![make(PlayerId::PLAYER_1), make(PlayerId::PLAYER_2)]
         } else {
@@ -1161,29 +1207,13 @@ mod imp {
     }
 
     fn wall_piece(eid: EntityId, owner: PlayerId, x: i32, z: i32) -> EntitySnapshot {
-        EntitySnapshot {
-            id: eid,
-            entity_type: EntityType::Building(BuildingType::Wall),
-            position: [x as f32, 0.0, z as f32],
-            owner: Some(owner),
-            health: Some((500, 500)),
-            selected_by: Vec::new(),
-            citizen: None,
-            production_queue: None,
-            construction: None,
-            workplace: None,
-            fishing: None,
-            inside: None,
-            exploring: false,
-            combat: None,
-            assimilating: None,
-            trade: None,
-            facing: None,
-            vocation: None,
-            standing: None,
-            merchant: None,
-            gate_upgrades: Vec::new(),
-        }
+        super::scene_piece(
+            eid,
+            owner,
+            EntityType::Building(BuildingType::Wall),
+            x as f32,
+            z as f32,
+        )
     }
 
     /// Plan and append finished wall/gate entities around player 1's real
@@ -1404,7 +1434,9 @@ mod imp {
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
         let close = shot_stem.ends_with("_close");
-        if is_real_empire_scene(scene) {
+        if scene == "medieval_people" {
+            (0., 0.)
+        } else if is_real_empire_scene(scene) {
             empire_shot_focus(shot_stem, entities)
         } else if scene.starts_with("gate_panel") || scene.starts_with("gates_row") {
             wall_centroid(entities)
@@ -1508,11 +1540,12 @@ mod imp {
             }
             capture.phase = Phase::Settled;
             // Unit sheets load after the terrain. The army needs them.
-            capture.settle_frames = if capture.scene == "army_afloat" {
-                CAPTURE_WAIT_FRAMES * 3
-            } else {
-                CAPTURE_WAIT_FRAMES
-            };
+            capture.settle_frames =
+                if matches!(capture.scene.as_str(), "army_afloat" | "medieval_people") {
+                    CAPTURE_WAIT_FRAMES * 3
+                } else {
+                    CAPTURE_WAIT_FRAMES
+                };
             return;
         }
         if capture.scene.starts_with("wall_transitions_") {
@@ -1647,6 +1680,7 @@ mod imp {
             "wall_transitions_industrial",
             "wall_transitions_modern",
             "army_afloat",
+            "medieval_people",
         ];
 
         #[test]

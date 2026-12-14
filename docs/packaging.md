@@ -4,6 +4,8 @@ The shippable client is the Bevy app in `client/`. Native binaries come from Car
 
 ## Native
 
+Budget up to **10 GB** (10,000,000,000 bytes) per installed application. Measure the unpacked app for each platform, including its executable, bundled libraries and assets. Exclude the download archive, build cache and player saves.
+
 ```bash
 cargo build -p client --release
 ```
@@ -31,7 +33,7 @@ cd client
 trunk serve
 ```
 
-The release build is the whole website. It needs Node.js 20 or newer (built-in modules only), Rust, and Trunk. CI installs Trunk 0.22.2.
+The release build is the whole website. It needs Node.js 20 or newer, Rust, Trunk and Python 3 with Pillow (`python3 -m pip install Pillow`). CI installs Trunk 0.22.2.
 
 ```bash
 bash scripts/build-site.sh
@@ -56,9 +58,11 @@ The site is the Cloudflare Pages project `rise-of-empires`. Production and previ
 - Above 25 MiB, the build writes 12 MiB parts with a shorter final part as needed. Each filename includes a hash of its contents and the `.wasm` extension. The build verifies each part, replaces Trunk's wasm preload and initializer URL, then removes the original file. Unexpected Trunk output fails the build.
 - The browser preloads the parts in parallel. The loader verifies each part's SHA-256 digest and decoded length before streaming the bytes in order into one `application/wasm` response for wasm-bindgen. All parts are required to start the game. If any part fails, the loading screen names it and offers a reload.
 
-**Player download size.** Use 200 MB as a guideline for the total transferred to a player. To measure a cold start, open the browser's Network panel in a fresh profile, load `/play/`, start Quick Battle, and record the transferred bytes once the match clock advances. Include the page, code, fonts, and game assets. Repeat with different empires. Longer matches can fetch more assets as players advance through the ages.
+**Player download size.** Budget up to **400 MB** (400,000,000 bytes) for the compressed web bundle and all game assets a player downloads over a match. Include the page, JavaScript, every Wasm part, fonts, shaders and art. Count actual transfers with the browser cache enabled.
 
-Four local Chromium runs of the Bevy 0.20.1 release with gzip transferred 69.5–77.7 MB through the start of play, including 12.5 MB for all five wasm parts. The packaging log reports uncompressed disk sizes for the module, the asset catalog, and the whole site. Only the per-file limit is enforced at build time.
+Start with a fresh browser profile and open the Network panel before loading `/play/`. Record transferred bytes when the Quick Battle clock starts, then keep recording through later ages and encounters with other cultures. The first number measures startup only. Compare the cumulative transfer at the end of the match with the budget. Repeat with different empires.
+
+The website build runs `scripts/pack-web-units.py` before Trunk. Each animation gets an indexed PNG palette. The unit sheets keep every frame, heading, anchor and source pixel dimension. Fewer colours and opacity levels can produce some banding. Native builds and plain Trunk builds use the original RGBA sheets. The production client hashes the staged files for cache invalidation. Decoded GPU memory is unchanged. See [unit review](miniatures.md) for checking the two sets side by side.
 
 To force parts on a smaller build, run `WASM_PART_MIB=12 bash scripts/build-site.sh` (an integer from 1 to 25). `node --test scripts/test-package-wasm.mjs` runs the fixture checks, including a single file, an oversized module, a file over 25 MiB, and a missing, short, or corrupt part. `TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs` also checks the built site: every file's size, and the wasm module's digests, reassembly, and validation. CI runs that before upload.
 
@@ -83,7 +87,7 @@ Only the newest commit on `main` is deployed. A run that finds `main` has moved 
 
 Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `scripts/build-site.sh`. The Pages build image supplies Node.js.
 
-On other branches and pull requests, GitHub Actions only builds and checks the site and uploads it as a `wasm-build` artifact. It does not deploy them.
+GitHub Actions also checks the site and saves the `wasm-build` artifact on pull requests. If the Pages git build keeps timing out, the repository owner can prefix the subject of a commit on an open, same-repository PR with `[CF-Pages-Skip] [preview] ` followed by the description. The [first tag skips the Pages git build](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/#skipping-a-build-via-a-commit-message). With both tags, the `preview-site` job uploads the checked artifact to `https://pr-<number>.rise-of-empires.pages.dev/` after both CI jobs pass, provided that commit is still the open PR's head. The next ordinary push resumes the usual branch preview. Production still deploys only from `main`.
 
 ## Sim exports
 
