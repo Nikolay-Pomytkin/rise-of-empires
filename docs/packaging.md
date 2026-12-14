@@ -33,7 +33,7 @@ cd client
 trunk serve
 ```
 
-The release build is the whole website. It needs Node.js 20 or newer (built-in modules only), Rust, and Trunk. CI installs Trunk 0.22.2.
+The release build is the whole website. It needs Node.js 20 or newer, Rust, Trunk and Python 3 with Pillow (`python3 -m pip install Pillow`). CI installs Trunk 0.22.2.
 
 ```bash
 bash scripts/build-site.sh
@@ -62,7 +62,7 @@ The site is the Cloudflare Pages project `rise-of-empires`. Production and previ
 
 Start with a fresh browser profile and open the Network panel before loading `/play/`. Record transferred bytes when the Quick Battle clock starts, then keep recording through later ages and encounters with other cultures. The first number measures startup only. Compare the cumulative transfer at the end of the match with the budget. Repeat with different empires.
 
-Four local Chromium runs of the Bevy 0.20.1 release with gzip transferred 69.5–77.7 MB through the start of play, including 12.5 MB for all five wasm parts. The packaging log reports uncompressed disk sizes for the module, the asset catalog, and the whole site. Only the per-file limit is enforced at build time.
+The website build runs `scripts/pack-web-units.py` before Trunk. Each animation gets an indexed PNG palette. The unit sheets keep every frame, heading, anchor and source pixel dimension. Fewer colours and opacity levels can produce some banding. Native builds and plain Trunk builds use the original RGBA sheets. The production client hashes the staged files for cache invalidation. Decoded GPU memory is unchanged. See [unit review](miniatures.md) for checking the two sets side by side.
 
 To force parts on a smaller build, run `WASM_PART_MIB=12 bash scripts/build-site.sh` (an integer from 1 to 25). `node --test scripts/test-package-wasm.mjs` runs the fixture checks, including a single file, an oversized module, a file over 25 MiB, and a missing, short, or corrupt part. `TEST_SITE=client/dist node --test scripts/test-package-wasm.mjs` also checks the built site: every file's size, and the wasm module's digests, reassembly, and validation. CI runs that before upload.
 

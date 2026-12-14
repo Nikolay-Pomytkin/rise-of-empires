@@ -36,7 +36,7 @@ Dependency direction is `shared ← sim ← client`, and `shared ← protocol`. 
 
 - Rust 1.97.1+ via [rustup](https://rustup.rs/) (CI uses 1.100.1), with the `wasm32-unknown-unknown` target for browser builds
 - [Trunk](https://trunkrs.dev/) for the browser client (CI installs 0.22.2)
-- Node.js 20+ for the website build (`bash scripts/build-site.sh`). `trunk serve` does not need it
+- Node.js 20+ and Python 3 with Pillow for the production website build (`bash scripts/build-site.sh`). `trunk serve` can run without them
 - Linux desktop builds need X11/Wayland development packages (`libxkbcommon`, `libwayland`)
 
 ### Native client

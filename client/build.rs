@@ -12,6 +12,8 @@ fn main() {
     // so they also need no rebuild when an asset changes.
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         println!("cargo:rerun-if-changed=assets");
+        println!("cargo:rerun-if-env-changed=ROE_WEB_UNITS");
+        let web_units = env::var_os("ROE_WEB_UNITS").map(PathBuf::from);
         let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
         let mut files = Vec::new();
         collect(&root, &mut files);
@@ -24,6 +26,14 @@ fn main() {
                     .map(|part| part.as_os_str().to_str().expect("a UTF-8 asset name"))
                     .collect::<Vec<_>>()
                     .join("/");
+                // A plain trunk build serves the original sheets. In a
+                // production site the packaging script stages indexed PNGs.
+                let staged = web_units.as_ref().and_then(|dir| {
+                    name.strip_prefix("sprites/units/")
+                        .filter(|path| path.ends_with(".png"))
+                        .map(|path| dir.join(path))
+                });
+                let file = staged.as_ref().unwrap_or(file);
                 let bytes =
                     fs::read(file).unwrap_or_else(|err| panic!("{}: {err}", file.display()));
                 (name, fnv1a(&bytes))

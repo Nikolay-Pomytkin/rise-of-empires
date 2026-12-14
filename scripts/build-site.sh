@@ -6,7 +6,7 @@
 #
 # Used by CI, which deploys main, and by Cloudflare Pages for previews
 # (scripts/cloudflare-pages-build.sh).
-# Needs cargo, the wasm32-unknown-unknown target, trunk, and Node.js 20+.
+# Needs cargo, wasm32-unknown-unknown, trunk, Node.js 20+ and Python 3 with Pillow.
 # `trunk serve` does not run this packaging step.
 set -euo pipefail
 
@@ -18,12 +18,21 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 node -e 'const major = Number(process.versions.node.split(".")[0]); if (!(major >= 20)) { console.error("Node.js 20+ is required, found " + process.versions.node); process.exit(1); }'
 
+# Only the production web copy uses palettes. Hash those exact bytes in
+# the client and ship them under the same logical names as the RGBA sheets.
+mkdir -p target
+ROE_WEB_UNITS="$(mktemp -d "$PWD/target/web-units.XXXXXXXX")"
+export ROE_WEB_UNITS
+trap 'rm -rf "$ROE_WEB_UNITS"' EXIT
+python3 scripts/pack-web-units.py client/assets/sprites/units "$ROE_WEB_UNITS"
+
 rm -rf client/dist
 (
   cd client
   # Trunk treats NO_COLOR=1 as an invalid color setting.
   env -u NO_COLOR trunk build --release --public-url /play/ --dist dist/play
 )
+cp "$ROE_WEB_UNITS"/*.png client/dist/play/assets/sprites/units/
 cp -R site/. client/dist/
 cargo run --quiet -p tools --bin wiki -- client/dist/wiki
 
