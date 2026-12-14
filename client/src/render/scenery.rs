@@ -3,9 +3,9 @@
 //!
 //! - Ground details scattered over the land ([`super::doodads`]).
 //! - The ground textures sampled twice, so their repeat doesn't show, and
-//!   the sand wet along the waterline (`land.wgsl`).
-//! - Surf rolling in along the coasts (`water.wgsl`).
-//! - A colour grade and darker corners for the whole map (`grade.wgsl`): a
+//!   the sand wet along the waterline (`land.wesl`).
+//! - Surf rolling in along the coasts (`water.wesl`).
+//! - A colour grade and darker corners for the whole map (`grade.wesl`): a
 //!   touch more saturation and contrast, warmer highlights and cooler
 //!   shadows. Bevy grades only exposure and saturation in a 2D camera's
 //!   shaders, so the grade is drawn instead where the map is drawn into a
@@ -44,7 +44,7 @@ pub fn scenery_flag(on: bool) -> f32 {
 }
 
 /// The picture of the map, stretched over the window and graded
-/// (`assets/shaders/grade.wgsl`).
+/// (`assets/shaders/grade.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct GradeMaterial {
     /// (1 to grade, else 0; unused; unused; unused).
@@ -57,7 +57,7 @@ pub struct GradeMaterial {
 
 impl Material2d for GradeMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/grade.wgsl".into()
+        "shaders/grade.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -90,7 +90,7 @@ pub fn apply_scenery(
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        if let Some(material) = land.get_mut(id) {
+        if let Some(mut material) = land.get_mut(id) {
             material.look.x = flag;
         }
     }
@@ -100,7 +100,7 @@ pub fn apply_scenery(
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        if let Some(material) = water.get_mut(id) {
+        if let Some(mut material) = water.get_mut(id) {
             material.params.z = flag;
         }
     }
@@ -110,7 +110,7 @@ pub fn apply_scenery(
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        if let Some(material) = grades.get_mut(id) {
+        if let Some(mut material) = grades.get_mut(id) {
             material.params.x = flag;
         }
     }

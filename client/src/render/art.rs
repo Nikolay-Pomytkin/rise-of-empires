@@ -1775,15 +1775,64 @@ fn wonder_names() -> Vec<&'static str> {
         .collect()
 }
 
+/// bevy_egui 0.43 samples user textures as premultiplied. Our PNGs carry
+/// straight alpha, including edge colours in transparent texels. Convert
+/// only the HUD's team masks, once per load (including hot reloads).
+pub(super) fn prepare_portrait_masks(
+    mut events: MessageReader<AssetEvent<Image>>,
+    art: Option<Res<ArtAssets>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(art) = art else { return };
+    for event in events.read() {
+        let AssetEvent::LoadedWithDependencies { id } = event else {
+            continue;
+        };
+        if !art
+            .portraits
+            .values()
+            .any(|layers| layers.team.as_ref().is_some_and(|mask| mask.id() == *id))
+        {
+            continue;
+        }
+        if let Some(mut image) = images.get_mut(*id) {
+            if let Some(data) = &mut image.data {
+                premultiply_mask(data);
+            }
+        }
+    }
+}
+
+fn premultiply_mask(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        match pixel[3] {
+            0 => pixel[..3].fill(0),
+            255 => {}
+            alpha => {
+                // Match the previous shader's multiplication in linear light.
+                let coverage = f32::from(alpha) / 255.0;
+                for channel in &mut pixel[..3] {
+                    let linear = Srgba::gamma_function(f32::from(*channel) / 255.0);
+                    *channel =
+                        (Srgba::gamma_function_inverse(linear * coverage) * 255.0).round() as u8;
+                }
+            }
+        }
+    }
+}
+
 /// A terrain texture, sampled so it repeats across the map.
 fn load_terrain(asset_server: &AssetServer, path: &str) -> Handle<Image> {
-    asset_server.load_with_settings(path.to_owned(), |settings: &mut ImageLoaderSettings| {
-        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::Repeat,
-            address_mode_v: ImageAddressMode::Repeat,
-            ..ImageSamplerDescriptor::linear()
-        });
-    })
+    asset_server
+        .load_builder()
+        .with_settings(|settings: &mut ImageLoaderSettings| {
+            settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                ..ImageSamplerDescriptor::linear()
+            });
+        })
+        .load(path.to_owned())
 }
 
 /// Whether the match's art is still arriving. A match the client runs
@@ -2111,9 +2160,12 @@ fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: K
         if keep {
             asset_server.load(path)
         } else {
-            asset_server.load_with_settings(path, |settings: &mut ImageLoaderSettings| {
-                settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
-            })
+            asset_server
+                .load_builder()
+                .with_settings(|settings: &mut ImageLoaderSettings| {
+                    settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                })
+                .load(path)
         }
     };
     Layered {
@@ -2196,6 +2248,13 @@ fn citizen_art(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portrait_mask_keeps_opaque_shading_and_clears_transparent_colour() {
+        let mut rgba = [90, 90, 90, 0, 255, 255, 255, 128, 180, 180, 180, 255];
+        premultiply_mask(&mut rgba);
+        assert_eq!(rgba, [0, 0, 0, 0, 188, 188, 188, 128, 180, 180, 180, 255]);
+    }
 
     #[test]
     fn a_pick_box_is_measured_from_the_ground_anchor() {

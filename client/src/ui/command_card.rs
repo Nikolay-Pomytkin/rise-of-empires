@@ -497,7 +497,7 @@ pub fn ui_command_card(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let well = super::bar_layout(ctx.screen_rect(), &settings).commands;
+    let well = super::bar_layout(ctx.viewport_rect(), &settings).commands;
     let Some(snapshot) = session.current.clone() else {
         return;
     };
@@ -854,7 +854,7 @@ pub fn ui_command_card(
                         }
                         // Keyboard shortcuts, unless a text field has the keyboard.
                         // (Orders are dropped while paused; see below.)
-                        if !ctx.wants_keyboard_input() {
+                        if !ctx.egui_wants_keyboard_input() {
                             for (unit, tile) in &tiles {
                                 let pressed = train_hotkey(*unit)
                                     .is_some_and(|(key, _)| keyboard.just_pressed(key));
@@ -966,7 +966,8 @@ pub fn ui_command_card(
                 };
                 let clicked = icon_grid(ui, std::iter::once(&tile), width).is_some();
                 // Unless a text field has the keyboard.
-                let pressed = !ctx.wants_keyboard_input() && keyboard.just_pressed(EXPLORE_KEY.0);
+                let pressed =
+                    !ctx.egui_wants_keyboard_input() && keyboard.just_pressed(EXPLORE_KEY.0);
                 if clicked || pressed {
                     order = Some(explore_toggle(scouts, *exploring));
                 }
@@ -3568,20 +3569,20 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
-                egui::Area::new(egui::Id::new("card"))
-                    .fixed_pos(egui::pos2(0.0, 0.0))
-                    .show(ctx, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        if let Some(index) = labelled_row(ui, "Orders", &orders, size) {
-                            picked.0 = Some(index);
-                        }
-                        ui.add_space(ARMY_ROW_GAP);
-                        if let Some(index) = labelled_row(ui, "Stance", &stances, size) {
-                            picked.1 = Some(index);
-                        }
-                    });
-            });
+            ctx.begin_pass(input);
+            egui::Area::new(egui::Id::new("card"))
+                .fixed_pos(egui::pos2(0.0, 0.0))
+                .show(&ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if let Some(index) = labelled_row(ui, "Orders", &orders, size) {
+                        picked.0 = Some(index);
+                    }
+                    ui.add_space(ARMY_ROW_GAP);
+                    if let Some(index) = labelled_row(ui, "Stance", &stances, size) {
+                        picked.1 = Some(index);
+                    }
+                });
+            ctx.end_pass().drop_without_applying_deltas();
         };
         let button = |pressed| egui::Event::PointerButton {
             pos: on_stance,
@@ -3593,7 +3594,7 @@ mod tests {
         frame(vec![egui::Event::PointerMoved(on_stance)]);
         frame(vec![button(true)]);
         // The interface has the press: it doesn't fall through to the map.
-        assert!(ctx.wants_pointer_input());
+        assert!(ctx.egui_wants_pointer_input());
         frame(vec![button(false)]);
         frame(Vec::new());
         assert_eq!(picked, (None, Some(0)));
@@ -3672,8 +3673,8 @@ mod tests {
                 ..Default::default()
             };
             let mut plan = None;
-            let _ = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
+            ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
                     plan = Some(plan_wrapped_text_cell(
                         ui,
                         ui.painter(),
@@ -3683,7 +3684,8 @@ mod tests {
                         palette::PARCHMENT,
                     ));
                 });
-            });
+            })
+            .drop_without_applying_deltas();
             let plan = plan.expect("layout");
             let check = |at: &WrappedGalleyAt| {
                 let (left, right) = plan.painted_horizontal_bounds(at);

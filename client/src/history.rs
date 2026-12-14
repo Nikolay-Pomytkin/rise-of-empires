@@ -434,7 +434,7 @@ impl Plugin for HistoryPlugin {
                 Update,
                 watch_match
                     .after(crate::session::drive_sim)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
             .add_systems(Update, send_reports)
             // Every way out of a single-player match goes through the main

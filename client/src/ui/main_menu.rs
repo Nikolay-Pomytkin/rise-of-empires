@@ -32,7 +32,7 @@ pub fn ui_main_menu(
     };
 
     theme::paint_atlas_backdrop(ctx);
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     let time = ctx.input(|input| input.time) as f32;
 
     egui::Area::new(egui::Id::new("main_menu"))

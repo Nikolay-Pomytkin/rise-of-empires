@@ -433,7 +433,7 @@ impl Plugin for ReplayPlugin {
                     .after(crate::session::drive_sim)
                     .before(crate::ui::watch_the_war),
             )
-                .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
         );
     }
 }
@@ -625,7 +625,7 @@ mod tests {
                 .init_resource::<crate::ui::Tips>()
                 .insert_resource(crate::ui::BattleNews::at_the_end())
                 .init_resource::<NextState<GameState>>()
-                .insert_non_send_resource(session)
+                .insert_non_send(session)
                 .add_systems(Update, crate::game_state::handle_pause_input);
             app.update();
             matches!(
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn a_replay_begins_with_the_whole_map_shown() {
         let mut app = App::new();
-        app.insert_non_send_resource(watch(recorded(40, 20)))
+        app.insert_non_send(watch(recorded(40, 20)))
             .add_systems(Update, reveal_from_the_start);
         app.update();
         // The fog comes with the match, after the replay has begun.

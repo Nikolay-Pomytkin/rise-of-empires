@@ -13,7 +13,7 @@
 //! inside its border. A tile remembers how far it was ever seen rather than
 //! just whether it was, so what has been explored keeps the same soft edge.
 //!
-//! It is drawn with its own shader ([`FogMaterial`], `assets/shaders/fog.wgsl`):
+//! It is drawn with its own shader ([`FogMaterial`], `assets/shaders/fog.wesl`):
 //! land never seen is dark parchment with a ragged edge, and explored land
 //! out of sight is dimmed.
 //!
@@ -91,7 +91,7 @@ impl Plugin for FogPlugin {
                 update_fog
                     .after(crate::session::drive_sim)
                     .before(crate::presentation::sync_presentation)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             );
     }
 }
@@ -109,7 +109,7 @@ pub enum Knowledge {
 #[derive(Component)]
 pub struct FogLayer;
 
-/// What the fog overlay is drawn with (`assets/shaders/fog.wgsl`).
+/// What the fog overlay is drawn with (`assets/shaders/fog.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct FogMaterial {
     /// (tiles along a side of the fog texture, unused, unused, unused).
@@ -123,7 +123,7 @@ pub struct FogMaterial {
 
 impl Material2d for FogMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/fog.wgsl".into()
+        "shaders/fog.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -540,10 +540,13 @@ fn update_fog(
     let Some(area) = area else {
         return;
     };
-    if let Some(image) = images.get_mut(&fog.image) {
-        fog.paint(image, area);
-        // Rebind the new texture contents.
-        materials.get_mut(&fog.material);
+    if let Some(mut image) = images.get_mut(&fog.image) {
+        fog.paint(&mut image, area);
+        // Rebind the new texture contents. A mutable borrow is what marks
+        // the material modified.
+        if let Some(material) = materials.get_mut(&fog.material) {
+            let _ = material.into_inner();
+        }
     }
 }
 

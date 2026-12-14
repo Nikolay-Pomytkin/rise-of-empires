@@ -87,7 +87,7 @@ pub fn ui_replay_bar(
     let mut view = None;
     // In the bottom bar, where the command card would be: a replay takes
     // no orders.
-    let section = super::bar_layout(ctx.screen_rect(), &settings).commands;
+    let section = super::bar_layout(ctx.viewport_rect(), &settings).commands;
     super::hud_bar::show_panel(ctx, "replay_controls", section, |ui, width| {
         if held {
             ui.disable();

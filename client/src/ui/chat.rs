@@ -123,7 +123,7 @@ pub fn ui_chat(
     let enter =
         keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::NumpadEnter);
     // Enter opens it, unless something else is being typed into.
-    let opened = !chat.open && enter && !ctx.wants_keyboard_input();
+    let opened = !chat.open && enter && !ctx.egui_wants_keyboard_input();
     if opened {
         chat.open = true;
     }
@@ -142,7 +142,7 @@ pub fn ui_chat(
     if lines.is_empty() && !chat.open {
         return;
     }
-    let layout = bar_layout(ctx.screen_rect(), &settings);
+    let layout = bar_layout(ctx.viewport_rect(), &settings);
     let chat = &mut *chat;
     let mut said = None;
     egui::Area::new(egui::Id::new("chat"))

@@ -54,7 +54,7 @@ pub fn ui_leader_select(
         return;
     };
     theme::paint_atlas_backdrop(ctx);
-    let screen_rect = ctx.screen_rect();
+    let screen_rect = ctx.viewport_rect();
 
     let empire = setup_data
         .selected_empire

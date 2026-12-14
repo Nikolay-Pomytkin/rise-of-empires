@@ -431,7 +431,7 @@ pub fn offer(ctx: &egui::Context, keyboard: &ButtonInput<KeyCode>) -> Option<boo
 /// A plaque in the middle of the screen over a shade that takes the
 /// pointer, with a main button and a second one. Returns which was clicked.
 fn plaque(ctx: &egui::Context, title: &str, text: &str, buttons: (&str, &str)) -> (bool, bool) {
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     egui::Area::new(egui::Id::new("tutorial_scrim"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)

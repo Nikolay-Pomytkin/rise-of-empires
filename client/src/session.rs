@@ -1242,7 +1242,7 @@ pub struct SessionPlugin;
 
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_non_send_resource(SimSession::default())
+        app.insert_non_send(SimSession::default())
             .init_resource::<MatchRoster>()
             .add_systems(OnEnter(GameState::InGame), begin_match)
             .add_systems(
@@ -1251,7 +1251,7 @@ impl Plugin for SessionPlugin {
                     // The session is not `Send`, so a run condition must not
                     // read it: conditions are checked off the main thread.
                     // `drive_sim` decides for itself what a pause means.
-                    in_state(GameState::InGame).or(in_state(GameState::Paused)),
+                    in_state(GameState::InGame).or_else(in_state(GameState::Paused)),
                 ),
             );
     }

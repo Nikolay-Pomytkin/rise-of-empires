@@ -9,7 +9,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
 use bevy::ecs::system::NonSend;
-use bevy_egui::EguiContexts;
+use bevy_egui::{EguiContexts, PrimaryEguiContext};
 
 use crate::game_state::GameState;
 use crate::presentation::MapExtents;
@@ -41,7 +41,9 @@ impl Plugin for CameraPlugin {
                     camera_edge_pan,
                     clamp_camera_to_bounds,
                 )
-                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+                    .run_if(
+                        in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                    ),
             );
     }
 }
@@ -120,13 +122,16 @@ fn setup_camera(mut commands: Commands) {
     // No multisampling (a camera's default is four samples a pixel, which
     // costs a multisampled target and a resolve every frame): sprites and
     // terrain have no hard edges for it to smooth, and what has cuts its own
-    // per pixel (`road.wgsl`, `land.wgsl`, `line.wgsl`).
+    // per pixel (`road.wesl`, `land.wesl`, `line.wesl`).
     commands.spawn((
         Camera2d,
         Msaa::Off,
         Transform::from_xyz(0.0, 0.0, 0.0),
         MainCamera,
         camera_state,
+        // The map camera, added later, draws into a picture. Egui stays on
+        // this window camera.
+        PrimaryEguiContext,
     ));
 
     bevy::log::info!("Camera spawned at (0, 0, 0)");
@@ -143,7 +148,7 @@ fn camera_pan(
     // Keys typed into a text field (the console) are not for the camera.
     if contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.wants_keyboard_input())
+        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input())
     {
         return;
     }
@@ -235,7 +240,7 @@ fn camera_edge_pan(
 
     let over_ui = contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.is_pointer_over_area() || ctx.is_using_pointer());
+        .is_ok_and(|ctx| crate::ui::pointer_over_ui(ctx) || ctx.egui_is_using_pointer());
     let margin = if over_ui {
         settings.edge_pan_margin_over_ui
     } else {

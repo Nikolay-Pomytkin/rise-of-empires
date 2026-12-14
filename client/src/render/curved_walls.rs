@@ -775,7 +775,7 @@ pub fn sync_curved_wall_network(
 }
 
 // ---------------------------------------------------------------------------
-// Bevy 0.17 material, mipmapped texture loader, and ribbon mesh builder
+// Bevy material, mipmapped texture loader, and ribbon mesh builder
 // ---------------------------------------------------------------------------
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -791,7 +791,7 @@ pub struct CurvedWallMaterial {
 
 impl Material2d for CurvedWallMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/curved_wall.wgsl".into()
+        "shaders/curved_wall.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {

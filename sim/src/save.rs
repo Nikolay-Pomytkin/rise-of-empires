@@ -18,7 +18,7 @@
 
 use std::any::TypeId;
 
-use bevy_ecs::component::Tick;
+use bevy_ecs::change_detection::Tick;
 use bevy_ecs::prelude::*;
 use bevy_ecs::world::{EntityRef, EntityWorldMut};
 use serde::{Deserialize, Serialize};

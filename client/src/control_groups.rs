@@ -262,7 +262,7 @@ fn group_keys(
     }
     if contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.wants_keyboard_input())
+        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input())
     {
         return;
     }

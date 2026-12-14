@@ -145,12 +145,12 @@ pub fn install_menu_fonts(mut contexts: EguiContexts, mut step: Local<u8>) {
 /// An area for a label shown over the map (the leader's plaque, the
 /// placement prompt): it takes no pointer input, so clicks, scrolls and the
 /// cursor go through it to the map beneath.
-pub fn map_label(id: impl std::hash::Hash) -> egui::Area {
+pub fn map_label(id: impl std::hash::Hash + std::fmt::Debug) -> egui::Area {
     egui::Area::new(egui::Id::new(id)).interactable(false)
 }
 
 fn apply_atlas_style(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
+    let mut style = (*ctx.style_of(ctx.theme())).clone();
     style.text_styles.insert(
         egui::TextStyle::Heading,
         FontId::new(17.0, display_family()),
@@ -200,7 +200,7 @@ fn apply_atlas_style(ctx: &egui::Context) {
         widget.fg_stroke = Stroke::new(1.0_f32, text);
         widget.corner_radius = radius;
     }
-    ctx.set_style(style);
+    ctx.set_style_of(ctx.theme(), style);
 }
 
 /// The display font, or the default proportional font until fonts finish
@@ -315,7 +315,7 @@ pub fn paint_diamond(painter: &Painter, center: Pos2, radius: f32, color: Color3
 /// lines radiating from two wind roses.
 pub fn paint_atlas_backdrop(ctx: &egui::Context) {
     let painter = ctx.layer_painter(egui::LayerId::background());
-    let rect = ctx.screen_rect();
+    let rect = ctx.viewport_rect();
     let center = rect.center();
 
     // Radial vignette as a triangle fan: lighter ink in the middle.
@@ -501,7 +501,7 @@ pub fn paint_heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 
 /// Darken whatever is behind a modal menu (used over the paused game).
 pub fn paint_modal_scrim(ctx: &egui::Context) {
-    let rect = ctx.screen_rect();
+    let rect = ctx.viewport_rect();
     egui::Area::new(egui::Id::new("atlas_scrim"))
         .fixed_pos(rect.min)
         .order(egui::Order::Middle)
@@ -876,6 +876,7 @@ fn resource_glyph(painter: &mut Pen, center: Pos2, resource: shared::ResourceTyp
                     radius: vec2(6.5, 2.4),
                     fill: palette::GOLD_COIN,
                     stroke: Stroke::new(0.8_f32, rim),
+                    angle: 0.0,
                 });
             }
             let top = c + vec2(2.5, -4.0);
@@ -1064,20 +1065,20 @@ mod tests {
             events: vec![egui::Event::PointerMoved(pointer)],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            apply_atlas_style(ctx);
-            map_label("label")
-                .anchor(Align2::CENTER_TOP, [0.0, 100.0])
-                .show(ctx, |ui| {
-                    ui.label("Placing Lumber Mill");
-                    ui.allocate_exact_size(vec2(300.0, 60.0), egui::Sense::hover());
-                });
-            egui::Area::new(egui::Id::new("panel"))
-                .fixed_pos(pos2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    ui.allocate_exact_size(vec2(200.0, 200.0), egui::Sense::click());
-                });
-        });
+        ctx.begin_pass(input);
+        apply_atlas_style(ctx);
+        map_label("label")
+            .anchor(Align2::CENTER_TOP, [0.0, 100.0])
+            .show(ctx, |ui| {
+                ui.label("Placing Lumber Mill");
+                ui.allocate_exact_size(vec2(300.0, 60.0), egui::Sense::hover());
+            });
+        egui::Area::new(egui::Id::new("panel"))
+            .fixed_pos(pos2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.allocate_exact_size(vec2(200.0, 200.0), egui::Sense::click());
+            });
+        ctx.end_pass().drop_without_applying_deltas();
     }
 
     #[test]
@@ -1087,27 +1088,30 @@ mod tests {
         for _ in 0..2 {
             frame(&ctx, pos2(720.0, 120.0));
         }
-        assert!(!ctx.is_pointer_over_area());
-        assert!(!ctx.wants_pointer_input());
+        assert!(!crate::ui::pointer_over_ui(&ctx));
+        assert!(!crate::ui::ui_wants_pointer(&ctx));
         // On an ordinary panel: the interface does.
         for _ in 0..2 {
             frame(&ctx, pos2(50.0, 50.0));
         }
-        assert!(ctx.is_pointer_over_area());
+        assert!(crate::ui::pointer_over_ui(&ctx));
     }
 
     #[test]
     fn interface_text_is_not_selectable() {
         let ctx = egui::Context::default();
         frame(&ctx, pos2(720.0, 120.0));
-        assert!(!ctx.style().interaction.selectable_labels);
+        assert!(!ctx.style_of(ctx.theme()).interaction.selectable_labels);
     }
 
     #[test]
     fn tooltips_come_up_soon() {
         let ctx = egui::Context::default();
         frame(&ctx, pos2(720.0, 120.0));
-        assert_eq!(ctx.style().interaction.tooltip_delay, TOOLTIP_DELAY);
+        assert_eq!(
+            ctx.style_of(ctx.theme()).interaction.tooltip_delay,
+            TOOLTIP_DELAY
+        );
         assert!(TOOLTIP_DELAY < 0.5);
     }
 }

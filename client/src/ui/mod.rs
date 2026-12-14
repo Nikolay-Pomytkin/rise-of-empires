@@ -83,6 +83,29 @@ use bevy_egui::EguiPrimaryContextPass;
 use crate::game_state::GameState;
 use crate::settings::{debug_enabled, settings_closed};
 
+/// Whether the pointer is over interface that takes clicks.
+///
+/// egui registers a full-screen background layer every pass, and counts the
+/// pointer as over the interface there unless a root `Ui` has claimed the
+/// empty space. This client draws with [`egui::Area`] and never builds that
+/// root. The background layer is the map: empty space, and labels that do
+/// not take the pointer ([`theme::map_label`]), let clicks through. A panel
+/// is a layer above that.
+pub fn pointer_over_ui(ctx: &bevy_egui::egui::Context) -> bool {
+    let Some(pos) = ctx.input(|input| input.pointer.interact_pos()) else {
+        return false;
+    };
+    ctx.layer_id_at(pos)
+        .is_some_and(|layer| layer.order != bevy_egui::egui::Order::Background)
+}
+
+/// The pointer is over interface, or egui is dragging one of its widgets.
+/// A button held down over the map still belongs to the map.
+pub fn ui_wants_pointer(ctx: &bevy_egui::egui::Context) -> bool {
+    ctx.egui_is_using_pointer()
+        || (pointer_over_ui(ctx) && !ctx.input(|input| input.pointer.any_down()))
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -94,7 +117,7 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 saves::ui_saves_menu
-                    .run_if(in_state(GameState::Paused).or(in_state(GameState::PlayMenu))),
+                    .run_if(in_state(GameState::Paused).or_else(in_state(GameState::PlayMenu))),
             )
             .add_systems(OnExit(GameState::Paused), saves::close_saves_menu)
             .add_systems(OnExit(GameState::PlayMenu), saves::close_saves_menu)
@@ -108,13 +131,14 @@ impl Plugin for UiPlugin {
                 Update,
                 watch_the_war
                     .after(crate::session::drive_sim)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
             .add_systems(OnEnter(GameState::MainMenu), reset_battle_news)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_match_end
-                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+                ui_match_end.run_if(
+                    in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                ),
             )
             .init_resource::<DevConsole>()
             // How fast a match is drawn, for the debug readout.
@@ -128,7 +152,7 @@ impl Plugin for UiPlugin {
                 event_log::track_events
                     .after(crate::session::drive_sim)
                     .after(crate::cities::update_city_names)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
             .add_systems(OnEnter(GameState::MainMenu), event_log::reset_event_log)
             .add_systems(OnEnter(GameState::MainMenu), loot_text::reset_loot_text)
@@ -157,7 +181,7 @@ impl Plugin for UiPlugin {
                 Update,
                 tracker::settle_pins
                     .after(watch_the_war)
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
             .add_systems(OnEnter(GameState::MainMenu), tracker::clear_pins)
             .add_systems(OnEnter(GameState::Multiplayer), tracker::clear_pins)
@@ -166,16 +190,18 @@ impl Plugin for UiPlugin {
             .init_resource::<Tips>()
             .add_systems(
                 Update,
-                tips::offer_tips
-                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+                tips::offer_tips.run_if(
+                    in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                ),
             )
             .add_systems(OnEnter(GameState::MainMenu), tips::reset_tips)
             .add_systems(OnEnter(GameState::Multiplayer), tips::reset_tips)
             .add_systems(OnEnter(GameState::GameSetup), tips::reset_tips)
             .add_systems(
                 EguiPrimaryContextPass,
-                tips::ui_tips
-                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+                tips::ui_tips.run_if(
+                    in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                ),
             )
             // The tutorial, in its own match.
             .init_resource::<Tutorial>()
@@ -201,7 +227,9 @@ impl Plugin for UiPlugin {
                 hints::watch_for_hints
                     .after(crate::session::drive_sim)
                     .after(watch_the_war)
-                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+                    .run_if(
+                        in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                    ),
             )
             .add_systems(OnEnter(GameState::MainMenu), hints::reset_hints)
             .add_systems(OnEnter(GameState::Multiplayer), hints::reset_hints)
@@ -211,7 +239,9 @@ impl Plugin for UiPlugin {
                 hints::ui_hints
                     .after(tracker::ui_tracker)
                     .after(goals_panel::ui_goals_panel)
-                    .run_if(in_state(GameState::InGame).and(crate::dev_capture::not_capturing)),
+                    .run_if(
+                        in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
+                    ),
             )
             .init_resource::<ChatBox>()
             .add_systems(OnExit(GameState::InGame), close_chat)
@@ -254,7 +284,7 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 replay_bar::ui_replay_bar
-                    .run_if(in_state(GameState::InGame).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
             )
             .add_systems(
                 EguiPrimaryContextPass,
@@ -271,15 +301,15 @@ impl Plugin for UiPlugin {
                 // its way in from another match: see `save_load`.)
                 ui_main_menu.run_if(
                     in_state(GameState::MainMenu)
-                        .and(settings_closed)
-                        .and(crate::save_load::not_loading)
-                        .and(profile_screen::not_heading_to_profile),
+                        .and_then(settings_closed)
+                        .and_then(crate::save_load::not_loading)
+                        .and_then(profile_screen::not_heading_to_profile),
                 ),
             )
             // Play menu (choose new game or load)
             .add_systems(
                 EguiPrimaryContextPass,
-                ui_play_menu.run_if(in_state(GameState::PlayMenu).and(saves_closed)),
+                ui_play_menu.run_if(in_state(GameState::PlayMenu).and_then(saves_closed)),
             )
             // Empire selection (in GameSetup state)
             .add_systems(
@@ -301,8 +331,8 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 ui_pause_menu.run_if(
                     in_state(GameState::Paused)
-                        .and(settings_closed)
-                        .and(saves_closed),
+                        .and_then(settings_closed)
+                        .and_then(saves_closed),
                 ),
             )
             // Settings, over the main menu or the pause menu.
@@ -310,7 +340,7 @@ impl Plugin for UiPlugin {
                 EguiPrimaryContextPass,
                 (theme::backdrop_behind_settings, ui_settings_menu)
                     .chain()
-                    .run_if(in_state(GameState::MainMenu).or(in_state(GameState::Paused))),
+                    .run_if(in_state(GameState::MainMenu).or_else(in_state(GameState::Paused))),
             )
             // In-game UI (in InGame or Paused state - so it shows behind pause menu)
             .add_systems(
@@ -339,8 +369,8 @@ impl Plugin for UiPlugin {
                 )
                     .run_if(
                         in_state(GameState::InGame)
-                            .or(in_state(GameState::Paused))
-                            .and(crate::dev_capture::hud_allowed),
+                            .or_else(in_state(GameState::Paused))
+                            .and_then(crate::dev_capture::hud_allowed),
                     ),
             )
             // Leaving full screen in the browser, over every screen.

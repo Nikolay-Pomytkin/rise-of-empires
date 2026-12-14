@@ -254,7 +254,7 @@ fn every_component_in_a_match_is_saved_or_made_again() {
     let mut with_ids = world.query_filtered::<Entity, With<crate::SimEntity>>();
     let entities: Vec<Entity> = with_ids.iter(world).collect();
     for entity in entities {
-        for info in world.inspect_entity(entity).expect("it is there") {
+        for (_id, info) in world.inspect_entity(entity).expect("it is there") {
             let kind = info.type_id().expect("a Rust type");
             assert!(
                 known.contains(&kind),

@@ -33,7 +33,7 @@ pub fn ui_empire_select(
         return;
     };
     theme::paint_atlas_backdrop(ctx);
-    let screen_rect = ctx.screen_rect();
+    let screen_rect = ctx.viewport_rect();
 
     let window = egui::Window::new("Choose Your Empire")
         .collapsible(false)

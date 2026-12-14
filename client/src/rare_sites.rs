@@ -251,7 +251,7 @@ pub fn ui_rare_site_tooltip(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    if ctx.is_pointer_over_area() {
+    if crate::ui::pointer_over_ui(ctx) {
         return;
     }
     let revealed = info.rare_revealed(&player.current_age.0, site.rare);

@@ -25,5 +25,9 @@ bevy_app = { workspace = true }
 bevy_ecs = { workspace = true }
 bevy_log = { workspace = true }
 
+# rand's `os_rng` uses getrandom. The browser build needs its JS backend.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
 [lints]
 workspace = true

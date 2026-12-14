@@ -855,7 +855,7 @@ pub fn ui_match_end(
     });
     theme::paint_modal_scrim(ctx);
     // Nothing behind the screen takes a click.
-    let screen = ctx.screen_rect();
+    let screen = ctx.viewport_rect();
     egui::Area::new(egui::Id::new("match_end_shield"))
         .fixed_pos(screen.min)
         .order(egui::Order::Middle)
@@ -1066,12 +1066,10 @@ mod tests {
             .init_resource::<crate::session::MatchRoster>()
             .init_resource::<SelectionState>()
             .init_resource::<BattleNews>()
-            .insert_non_send_resource(SimSession::default())
+            .insert_non_send(SimSession::default())
             .add_systems(Update, watch_the_war);
         let see = |app: &mut App, tick: u64, players: &[(PlayerId, PlayerStatus)]| {
-            app.world_mut()
-                .non_send_resource_mut::<SimSession>()
-                .current = Some(world(tick, players));
+            app.world_mut().non_send_mut::<SimSession>().current = Some(world(tick, players));
             app.update();
             let news = app.world().resource::<BattleNews>();
             (news.ending, news.ending_shown())
@@ -1416,7 +1414,7 @@ mod tests {
             .init_resource::<crate::session::MatchRoster>()
             .init_resource::<SelectionState>()
             .init_resource::<BattleNews>()
-            .insert_non_send_resource(SimSession::default())
+            .insert_non_send(SimSession::default())
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
                 1000 / FRAMES_A_SECOND,
             )))
@@ -1427,9 +1425,7 @@ mod tests {
             tick += 1;
             let mut snapshot = world(tick, &[(ME, Playing), (RIVAL, Playing)]);
             snapshot.entities = entities;
-            app.world_mut()
-                .non_send_resource_mut::<SimSession>()
-                .current = Some(snapshot);
+            app.world_mut().non_send_mut::<SimSession>().current = Some(snapshot);
             app.update();
         };
         let alarm = |app: &App| {

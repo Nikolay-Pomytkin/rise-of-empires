@@ -213,7 +213,7 @@ pub fn ui_bar_tab(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let tab = bar_layout(ctx.screen_rect(), &settings).tab;
+    let tab = bar_layout(ctx.viewport_rect(), &settings).tab;
     let seconds = session.tick() / u64::from(session.tick_rate.max(1));
     let paused = *state.get() == GameState::Paused;
     egui::Area::new(egui::Id::new("bar_tab"))
@@ -281,11 +281,11 @@ mod tests {
             events: vec![egui::Event::PointerMoved(pointer)],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            show_panel(ctx, "panel", section, |ui, width| {
-                ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::click());
-            });
+        ctx.begin_pass(input);
+        show_panel(ctx, "panel", section, |ui, width| {
+            ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::click());
         });
+        ctx.end_pass().drop_without_applying_deltas();
     }
 
     #[test]
@@ -295,10 +295,10 @@ mod tests {
         for pointer in [pos2(420.0, 885.0), pos2(3.0, 720.0), pos2(200.0, 730.0)] {
             frame(&ctx, pointer, section);
             frame(&ctx, pointer, section);
-            assert!(ctx.is_pointer_over_area(), "{pointer:?}");
+            assert!(crate::ui::pointer_over_ui(&ctx), "{pointer:?}");
         }
         frame(&ctx, pos2(700.0, 400.0), section);
-        assert!(!ctx.is_pointer_over_area());
+        assert!(!crate::ui::pointer_over_ui(&ctx));
     }
 
     #[test]

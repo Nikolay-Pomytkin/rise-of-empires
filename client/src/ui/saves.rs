@@ -203,7 +203,7 @@ pub fn ui_saves_menu(
     // they are laid out, a frame behind.
     let around_id = egui::Id::new("saves_menu_around_list");
     let around: f32 = ctx.data(|data| data.get_temp(around_id)).unwrap_or(300.0);
-    let room = (ctx.screen_rect().height() - around).max(MIN_LIST_HEIGHT);
+    let room = (ctx.viewport_rect().height() - around).max(MIN_LIST_HEIGHT);
 
     egui::Area::new(egui::Id::new("saves_menu"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))

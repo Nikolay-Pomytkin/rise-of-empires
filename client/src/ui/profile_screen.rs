@@ -371,7 +371,7 @@ pub fn ui_profile_screen(
         empires: empires.as_deref(),
         ages: &ages,
     };
-    let screen_rect = ctx.screen_rect();
+    let screen_rect = ctx.viewport_rect();
     let width = (screen_rect.width() - 60.0).clamp(320.0, WIDEST);
     let height = (screen_rect.height() - 60.0).max(300.0);
     let inner = width - 2.0 * MARGIN;

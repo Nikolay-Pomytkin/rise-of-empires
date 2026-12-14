@@ -61,7 +61,7 @@ pub fn toggle_goals_panel(
     }
     let typing = contexts
         .ctx_mut()
-        .is_ok_and(|ctx| ctx.wants_keyboard_input());
+        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input());
     let any = session
         .info
         .as_ref()
@@ -133,7 +133,7 @@ pub fn ui_goals_panel(
                 // A scroll bar of its own room, never over the Pin labels.
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
                 egui::ScrollArea::vertical()
-                    .max_height(ui.ctx().screen_rect().height() * 0.6)
+                    .max_height(ui.ctx().viewport_rect().height() * 0.6)
                     .show(ui, |ui| {
                         for goal in info.goals() {
                             ui.add_space(6.0);

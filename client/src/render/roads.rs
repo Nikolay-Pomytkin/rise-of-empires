@@ -16,7 +16,7 @@
 //! with no grass between. The map is
 //! split into chunks like the terrain, one mesh each: a lattice of points a
 //! quarter of a tile apart, each carrying its signed distance to the road's
-//! edge, which `road.wgsl` cuts per pixel and lines with a shoulder: a
+//! edge, which `road.wesl` cuts per pixel and lines with a shoulder: a
 //! track's edge soft and ragged ([`EDGES`]), paving's sharp. A chunk is one mesh per era present in it (each lattice cell
 //! belongs to the era of the tile it lies in, so the edges stay continuous
 //! where two eras meet). Only the chunks whose roads, buildings or eras
@@ -65,7 +65,7 @@ const UNDER_WALL: f32 = 0.06;
 /// How many eras there are (`MatchInfo::era_of` runs from 1 to this).
 const ERAS: u8 = 4;
 
-/// The look `road.wgsl` gives a road of each era (index era - 1): (signed
+/// The look `road.wesl` gives a road of each era (index era - 1): (signed
 /// range in tiles, the width of the shoulder inside its edge in tiles, how
 /// much darker the shoulder is, how strong the dark line just outside the
 /// edge is). A negative darkness lightens the shoulder instead: the pale
@@ -77,7 +77,7 @@ const LOOKS: [Vec4; ERAS as usize] = [
     Vec4::new(SIGNED_RANGE, 0.05, -0.8, 0.45),
 ];
 
-/// How each era's road meets the grass in `road.wgsl` (index era - 1): (how
+/// How each era's road meets the grass in `road.wesl` (index era - 1): (how
 /// far either side of its edge it fades, in tiles; how far the noise in the
 /// texture's alpha moves its edge in and out, in tiles; unused; unused).
 /// Sand and gravel spill into the grass along a soft, ragged line, asphalt's
@@ -109,7 +109,7 @@ pub struct RoadMaterial {
 
 impl Material2d for RoadMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/road.wgsl".into()
+        "shaders/road.wesl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -739,7 +739,7 @@ fn chunk_mesh(
 }
 
 /// How far inside a road's edge a point is (tiles, negative outside), as
-/// the vertex alpha `road.wgsl` reads back.
+/// the vertex alpha `road.wesl` reads back.
 fn encode(inside: f32) -> f32 {
     (0.5 + inside / (2.0 * SIGNED_RANGE)).clamp(0.0, 1.0)
 }
@@ -851,7 +851,7 @@ fn road_texels(size: usize, era: u8) -> Vec<u8> {
 /// Light a height field with an albedo and a shadow factor per texel, from
 /// the top of the screen, into sRGB bytes. `relief` is how strongly slopes
 /// catch the light; `edge` (0 to 1) is written to the alpha, where
-/// `road.wgsl` reads how far a soft edge wavers (0.5: not at all).
+/// `road.wesl` reads how far a soft edge wavers (0.5: not at all).
 fn lit_texels(
     size: usize,
     height: &[f32],

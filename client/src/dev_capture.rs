@@ -4,9 +4,11 @@
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 mod imp {
+    use bevy::camera::RenderTarget;
     use bevy::ecs::system::NonSendMut;
     use bevy::prelude::*;
     use bevy::render::view::screenshot::{save_to_disk, Capturing, Screenshot};
+    use bevy::window::PrimaryWindow;
     use shared::walls::{snap_to_border, wall_plan, TileGround, WallGround};
     use shared::{
         AgeId, BuildingType, EntityId, EntitySnapshot, EntityType, GateUpgrade, MapKind, Occupant,
@@ -19,6 +21,7 @@ mod imp {
     /// After art and terrain are up, wait this many frames (~1s) before the shot.
     const CAPTURE_WAIT_FRAMES: u32 = 60;
 
+    use crate::camera::MainCamera;
     use crate::fog::FogOfWar;
     use crate::game_state::{GameSetupData, GameState};
     use crate::iso::grid_to_screen;
@@ -40,6 +43,11 @@ mod imp {
         pub window_size: Option<(u32, u32)>,
         shot_index: usize,
         awaiting_save: bool,
+        /// Off-screen target the shot is read from. The window swap chain is
+        /// not required, so a capture still has pixels when the window is
+        /// occluded.
+        capture_target: Option<Handle<Image>>,
+        capture_scale: f32,
         phase: Phase,
         settle_frames: u32,
         late_promoted: bool,
@@ -71,8 +79,55 @@ mod imp {
                     )
                         .run_if(in_state(GameState::InGame))
                         .run_if(resource_exists::<DevCapture>),
-                );
+                )
+                .add_systems(Update, point_camera_at_capture_target);
         }
+    }
+
+    /// Draw the capture into an image instead of the window.
+    ///
+    /// Bevy only copies a window screenshot when that window has a swap-chain
+    /// texture. A window that is occluded never gets one, and the saved image
+    /// is then all zeros. An image target is copied on its own.
+    fn point_camera_at_capture_target(
+        mut capture: Option<ResMut<DevCapture>>,
+        windows: Query<&Window, With<PrimaryWindow>>,
+        mut images: ResMut<Assets<Image>>,
+        mut camera: Query<&mut RenderTarget, With<MainCamera>>,
+    ) {
+        let Some(capture) = capture.as_mut() else {
+            return;
+        };
+        if capture.capture_target.is_some() {
+            return;
+        }
+        let Ok(window) = windows.single() else {
+            return;
+        };
+        let width = window.physical_width();
+        let height = window.physical_height();
+        if width == 0 || height == 0 {
+            return;
+        }
+        let mut image = Image::new_target_texture(
+            width,
+            height,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
+        image.data = None;
+        image.copy_on_resize = false;
+        let handle = images.add(image);
+        let scale = window.scale_factor();
+        let Ok(mut target) = camera.single_mut() else {
+            return;
+        };
+        *target = RenderTarget::Image(bevy::camera::ImageRenderTarget {
+            handle: handle.clone(),
+            scale_factor: scale,
+        });
+        capture.capture_target = Some(handle);
+        capture.capture_scale = scale;
     }
 
     pub fn not_capturing(capture: Option<Res<DevCapture>>) -> bool {
@@ -186,6 +241,8 @@ mod imp {
                 window_size,
                 shot_index: 0,
                 awaiting_save: false,
+                capture_target: None,
+                capture_scale: 1.0,
                 phase: Phase::WaitingArt,
                 settle_frames: 0,
                 late_promoted: false,
@@ -1507,8 +1564,19 @@ mod imp {
             }
         }
         let path = capture.shots[capture.shot_index].1.clone();
+        let Some(target) = capture.capture_target.clone() else {
+            return;
+        };
+        // The screenshot target has to be the same render target the camera
+        // uses, including scale. `Screenshot::image` always uses scale 1,
+        // which would miss a retina camera and copy an untouched texture.
         commands
-            .spawn(Screenshot::primary_window())
+            .spawn(Screenshot(RenderTarget::Image(
+                bevy::camera::ImageRenderTarget {
+                    handle: target,
+                    scale_factor: capture.capture_scale,
+                },
+            )))
             .observe(save_to_disk(path));
         capture.awaiting_save = true;
     }
