@@ -223,7 +223,7 @@ plan "${pushed[@]}" RELEASE_BEFORE="$first"
 expect "a push that leaves the version alone releases nothing" "version=0.1.0" "build=false" "publish=false"
 
 # A bump.
-sed -i 's/^version = "0.1.0"/version = "0.2.0"/' Cargo.toml
+perl -pi -e 's/^version = "0.1.0"/version = "0.2.0"/' Cargo.toml
 git_as_tester commit --quiet -am "Version 0.2.0"
 git_as_tester push --quiet origin main
 plan "${pushed[@]}" RELEASE_BEFORE="$second"
@@ -281,10 +281,10 @@ expect "a version that goes back is not released" "version=0.1.0" "build=false" 
 git_as_tester reset --quiet --hard HEAD~1
 
 # Numbers, not text: 0.10.0 comes after 0.9.0.
-sed -i 's/^version = "0.2.0"/version = "0.9.0"/' Cargo.toml
+perl -pi -e 's/^version = "0.2.0"/version = "0.9.0"/' Cargo.toml
 git_as_tester commit --quiet -am "Version 0.9.0"
 nine=$(git rev-parse HEAD)
-sed -i 's/^version = "0.9.0"/version = "0.10.0"/' Cargo.toml
+perl -pi -e 's/^version = "0.9.0"/version = "0.10.0"/' Cargo.toml
 git_as_tester commit --quiet -am "Version 0.10.0"
 plan "${pushed[@]}" RELEASE_BEFORE="$nine"
 expect "0.10.0 is later than 0.9.0" "version=0.10.0" "build=true" "publish=true"
