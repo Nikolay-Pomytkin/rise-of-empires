@@ -1625,13 +1625,9 @@ fn spawn_visual(
             &sprite.layers.team,
             sprite.anchor,
         );
-        if entity.entity_type == EntityType::Building(BuildingType::University)
-            && art
-                .and_then(|art| art.sprite("university_asian"))
-                .is_some_and(|university| std::ptr::eq(university, sprite))
-        {
+        if entity.entity_type == EntityType::Building(BuildingType::University) {
             commands.entity(root).with_child((
-                Classroom,
+                Classroom(sprite.layers.base.id()),
                 Sprite::default(),
                 Anchor::CENTER,
                 Transform::from_xyz(0., 0., 0.00002),
@@ -1883,7 +1879,7 @@ fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
 /// Decorative children of completed universities. They inherit fog and
 /// never become selectable units. The simulation keeps the scholars inside.
 #[derive(Component)]
-struct Classroom;
+struct Classroom(AssetId<Image>);
 
 fn classroom_layer(building: &EntitySnapshot) -> Option<&'static str> {
     if building.construction.is_some() {
@@ -1898,7 +1894,13 @@ fn seat_scholars(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     roots: Query<(&SimVisual, &Sprite), Without<Classroom>>,
-    mut classes: Query<(&ChildOf, &mut Sprite, &mut Anchor, &mut Visibility), With<Classroom>>,
+    mut classes: Query<(
+        &Classroom,
+        &ChildOf,
+        &mut Sprite,
+        &mut Anchor,
+        &mut Visibility,
+    )>,
 ) {
     if classes.is_empty() {
         return;
@@ -1906,14 +1908,12 @@ fn seat_scholars(
     let (Some(world), Some(art)) = (&session.current, art) else {
         return;
     };
-    for (parent, mut sprite, mut anchor, mut visibility) in &mut classes {
+    for (class, parent, mut sprite, mut anchor, mut visibility) in &mut classes {
         let look = (|| {
             let (visual, root) = roots.get(parent.parent()).ok()?;
             // The comparison scene can switch to the original building or
             // to black silhouettes without replacing the parent entity.
-            if root.image != art.sprite("university_asian")?.layers.base
-                || root.color == Color::BLACK
-            {
+            if root.image.id() != class.0 || root.color == Color::BLACK {
                 return None;
             }
             let i = world

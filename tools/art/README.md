@@ -15,6 +15,24 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 See [Unit review](../../docs/miniatures.md) for the full roster, in-game controls and browser packing checks.
 
+## Rebuild the building sets
+
+The [building catalogue](../../docs/miniatures.md#review-the-building-sets) compares all packed looks. Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `wonders`, `walls`, `sites` or `district`. The district group contains the six original river-city designs and their reader layers. Use a separate raw folder per group and finish one packing pass before starting the next, since they all update the same manifest.
+
+```bash
+set -e
+group=medieval
+names=($(python3 tools/art/buildings.py "$group"))
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py \
+  -- "target/architecture/$group" "${names[@]}"
+python3 tools/art/post.py "target/architecture/$group" --only "${names[@]}"
+python3 tools/art/building_review.py target/buildings.html --check
+```
+
+The model registry applies the quarter builders after resolving inherited looks. Each builder receives a manifest key and a callable for the original local model. Some lots use that model as a starting point for new structures, others replace it. The same builder supplies the portrait. `TOPS` and `PORTRAIT_FRAMING` can adjust the two cameras independently. Model a dock with water toward +X, then let the registry rotate the entire assembly. Keep the six seasonal farm frames together for a common crop. All university models use `medieval_asian.BENCHES` at a seat height of 0.289 tiles.
+
+`building_finish.py` sets the architecture's daylight, material variation and grain at bake time. `landmarks.py` adds details to each wonder. The curved wall strips use the same materials in even light. When changing wall materials, also run the two commands listed in `blender/bake_wall_strips.py`.
+
 ## Review the medieval district
 
 Use the [district comparison](../../docs/miniatures.md#compare-the-medieval-asian-district) to compare the six models in `blender/medieval_asian.py` with the previous art. Rebuild their map sprites and portraits together from the repository root.

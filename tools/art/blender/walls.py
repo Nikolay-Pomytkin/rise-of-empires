@@ -453,6 +453,9 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True, run_half=GATEHOUSE
     further, and their faces are flush with the arch so neither hides it."""
     m = _mats()
     run = _Run(axis, at)
+    import building_finish
+
+    building_finish.gate_lights(run, TOWER_FRONT, 0)
     rng = random.Random(seed + 11)
     stone, dressed = m["wall_stone"], m["wall_dressed"]
     core = tint(stone, 0.62)

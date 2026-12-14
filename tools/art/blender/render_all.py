@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
 import army  # noqa: E402
+import building_finish  # noqa: E402
 import caravan  # noqa: E402
 import doodads  # noqa: E402
 import siege  # noqa: E402
@@ -759,11 +760,108 @@ for _key, (_rig, *_settings) in UNITS.items():
         PORTRAITS[_key] = (_unit_portrait(_base, _actor), *PORTRAITS[_key][1:])
 
 
+# Install one builder for both cameras, after era and culture inheritance.
+# Each port is dressed facing the sea (+X), then turned as a complete scene.
+def _register_quarters():
+    import quarter_ancient
+    import quarter_late
+    import quarter_medieval
+    import sanctuaries
+
+    stages = [f"farm_{stage}" for stage in (*fields.STAGES, fields.PIGS) if stage != "ripe"]
+    for age, module in (
+        ("", quarter_medieval),
+        ("ancient", quarter_ancient),
+        ("industrial", quarter_late),
+        ("modern", quarter_late),
+    ):
+        for culture in ("", "_mediterranean", "_asian"):
+            suffix = culture + (f"_{age}" if age else "")
+            if module is quarter_late:
+                # Unlike the shared workshops, places of worship keep local
+                # traditions through both later eras.
+                def temple(c=culture, modern=age == "modern"):
+                    sanctuaries.build(c[1:] or "european", modern)
+                    building_finish.finish(bpy.context.scene)
+
+                name = "temple" + suffix
+                height = 4.6 if culture == "_asian" else 4.23 if not culture else 3.68
+                STATIC[name] = (temple, (-1.61, -1.61, 0), (1.61, 1.61, height), True)
+                PORTRAITS[name] = (temple, (0, 0, height * 0.425), height + 0.874, 21, True)
+            for kind in (*CULTURE_BUILDINGS, "university", *stages):
+                name = kind + suffix
+                if name not in STATIC or (module is quarter_late and kind == "temple"):
+                    continue
+                if suffix == "_asian" and kind in quarter_medieval.KEEP:
+                    continue
+                original, lo, hi, team = STATIC[name]
+                top = max(hi[2], getattr(module, "TOPS", {}).get(name, 0))
+                hi = (*hi[:2], top)
+
+                def model(m=module, n=name, b=original):
+                    m.build(n, b)
+                    building_finish.finish(bpy.context.scene)
+
+                STATIC[name] = (model, lo, hi, team)
+                if name in PORTRAITS:
+                    _, aim, width, elevation, tint = PORTRAITS[name]
+                    aim, width = getattr(module, "PORTRAIT_FRAMING", {}).get(name, (aim, width))
+                    PORTRAITS[name] = (model, aim, width, elevation, tint)
+
+            name = "dockyard" + suffix
+            if name not in PORTRAITS:
+                continue
+            local_name = "dockyard" + culture
+            base = _era_attr(ERA_MODULES[age], local_name) if age else getattr(models, local_name)
+
+            def dock(m=module, n=name, b=base):
+                m.build(n, b)
+                building_finish.finish(bpy.context.scene)
+
+            def harbour(build=dock):
+                build()
+                models.portrait_water(1.5)
+
+            for turn, degrees in DOCK_TURNS.items():
+                key = f"dockyard_{turn}{suffix}"
+                _, lo, hi, team = STATIC[key]
+                top = max(hi[2], getattr(module, "TOPS", {}).get(name, 0))
+                STATIC[key] = (lambda b=dock, d=degrees: models.rotated(b, d), lo, (*hi[:2], top), team)
+            _, aim, width, elevation, tint = PORTRAITS[name]
+            aim, width = getattr(module, "PORTRAIT_FRAMING", {}).get(name, (aim, width))
+            PORTRAITS[name] = (harbour, aim, width, elevation, tint)
+
+
+_register_quarters()
+
+
+def _building_pass(scene, name):
+    if name in WONDERS:
+        import landmarks
+
+        landmarks.dress(name)
+    if (
+        name in WONDERS
+        or name.startswith(("gate_small_", "wall_post", "scaffold_", "merchant_camp"))
+        or name
+        in {
+            "gate",
+            "wall",
+            "gate_industrial",
+            "wall_industrial",
+            "gate_modern",
+            "wall_modern",
+        }
+    ):
+        building_finish.finish(scene)
+
+
 def render_static(out, name, meta):
     builder, lo, hi, team = STATIC[name]
     scene = kit.reset_scene()
     engine = scene.render.engine
     builder()
+    _building_pass(scene, name)
     shadow = name not in NO_SHADOW
     ground = kit.shadow_ground() if shadow else None
     anchor, size = kit.frame_bounds(scene, lo, hi, SUPERSAMPLE, DENSITY)
@@ -881,6 +979,7 @@ def render_portraits(out, meta, names=None):
         scene = kit.reset_scene()
         engine = scene.render.engine
         builder()
+        _building_pass(scene, name)
         if (name in UNITS and name not in ("scout", "merchant")) or name in ERA_CITIZENS or name.startswith("scholar"):
             unit_finish.finish(scene)
         if name in WATER_PORTRAITS:

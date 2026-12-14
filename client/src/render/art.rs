@@ -540,8 +540,8 @@ impl Catalog {
             match group {
                 Group::Always => catalog.always.push((name, def)),
                 Group::Culture(_) | Group::Shared => {
-                    // A classroom is attached to one specific building look.
-                    // It must never fall back across eras on its own.
+                    // Seated groups share all universities' bench coordinates.
+                    // They follow the university, not ordinary culture fallback.
                     if !CLASSROOMS.contains(&name.as_str()) {
                         bases.insert(base_of(&name, eras).to_owned());
                     }
@@ -786,7 +786,8 @@ fn looks(name: &str, culture: Culture, era: Option<&str>, own: &HashSet<String>)
 }
 
 /// One cropped overlay for each nonzero scholar count. The empty
-/// benches are part of the building itself.
+/// benches are part of the building itself. The files keep the suffix of
+/// the original river-city study, but every college uses the same layout.
 pub(crate) const CLASSROOMS: [&str; 6] = [
     "university_class_1_asian",
     "university_class_2_asian",
@@ -813,16 +814,19 @@ fn wanted_looks(
                 .into_iter()
                 .find(|name| has(name));
             if let Some(name) = best {
-                let drawn_by = wanted.entry(name).or_default();
-                if !drawn_by.contains(&culture) {
-                    drawn_by.push(culture);
+                let mut include = |name: String| {
+                    let drawn_by = wanted.entry(name).or_default();
+                    if !drawn_by.contains(&culture) {
+                        drawn_by.push(culture);
+                    }
+                };
+                include(name);
+                if base == "university" {
+                    for layer in CLASSROOMS.into_iter().filter(|name| has(name)) {
+                        include(layer.to_owned());
+                    }
                 }
             }
-        }
-    }
-    if let Some(cultures) = wanted.get("university_asian").cloned() {
-        for name in CLASSROOMS.into_iter().filter(|name| has(name)) {
-            wanted.insert(name.to_owned(), cultures.clone());
         }
     }
     wanted
@@ -3221,7 +3225,37 @@ mod tests {
     }
 
     #[test]
-    fn classroom_layers_only_load_with_the_matching_university() {
+    fn temples_keep_their_culture_through_every_age() {
+        let keys = era_keys();
+        let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
+        for culture in Culture::ALL {
+            for era in 1..=4 {
+                let wanted = wanted_looks(
+                    &catalog.bases,
+                    &[(culture, era)],
+                    &keys,
+                    &catalog.own_era_looks,
+                    |name| catalog.looks.contains_key(name),
+                );
+                let mut expected = cultured("temple", culture);
+                if let Some(age) = era_key(&keys, era) {
+                    expected.push('_');
+                    expected.push_str(age);
+                }
+                assert_eq!(wanted[&expected], [culture]);
+                assert_eq!(
+                    wanted
+                        .keys()
+                        .filter(|name| name.starts_with("temple"))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_university_uses_the_same_seated_groups() {
         let keys = era_keys();
         let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
         let university = sim::GameData::embedded()
@@ -3233,6 +3267,24 @@ mod tests {
             university.work_inside().unwrap().slots as usize,
             CLASSROOMS.len()
         );
+        let empty = wanted_looks(&catalog.bases, &[], &keys, &catalog.own_era_looks, |name| {
+            catalog.looks.contains_key(name)
+        });
+        assert!(empty.is_empty());
+        let mixed = wanted_looks(
+            &catalog.bases,
+            &[
+                (Culture::Asian, 2),
+                (Culture::European, 1),
+                (Culture::Asian, 3),
+            ],
+            &keys,
+            &catalog.own_era_looks,
+            |name| catalog.looks.contains_key(name),
+        );
+        for layer in CLASSROOMS {
+            assert_eq!(mixed[layer], [Culture::Asian, Culture::European]);
+        }
         for culture in Culture::ALL {
             for era in 1..=4 {
                 let wanted = wanted_looks(
@@ -3244,8 +3296,8 @@ mod tests {
                 );
                 for layer in CLASSROOMS {
                     assert_eq!(
-                        wanted.contains_key(layer),
-                        culture == Culture::Asian && era == 2,
+                        wanted.get(layer).map(Vec::as_slice),
+                        Some([culture].as_slice()),
                         "{layer}, {culture:?}, era {era}"
                     );
                 }

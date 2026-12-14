@@ -1,4 +1,4 @@
-# Unit review
+# Unit and building review
 
 The roster covers 53 animated looks across four eras. The scholar appears in three cultural portraits. A look is one set of map sheets, so the same unit type can have several looks. The 41 training emblems identify unit tiers across cultures.
 
@@ -53,17 +53,37 @@ Land travel uses one clip per look. Citizens jog, the laden merchant walks, hors
 
 The movement values in `assets/data/units.roe` apply to new units and to existing units when a save is restored. A fixed trip now takes one third longer in the absence of other changes. Caravans earn the same gold per delivery and make fewer deliveries. Previous command recordings can diverge under the new rules. Multiplayer follows the simulation built into the match server.
 
+## Review the building sets
+
+On a PR preview, open `/play/buildings.html`. For a local copy run the following from the repository root with Python and Pillow installed.
+
+```sh
+python3 tools/art/building_review.py target/buildings.html --check
+```
+
+Open `target/buildings.html` in place. Choose a set, then use **Compare** to see one building across cultures and eras. **All buildings** returns to the set. Select a building to enlarge it and use the arrow keys to step through. The catalogue uses the actual map and HUD layers. The backgrounds, shadow cutoff and team tint approximate the game. **Game scale** uses a common zoom within each view. A building with no portrait stays in map view.
+
+Fields have six stages including the pig pen. Docks turn through four shore orientations. Each gate alignment has five upgrade levels. Temples have a distinct model for every era and culture. The Industrial and Modern sets share their other era models across cultures. Choosing a temple also changes the owner of the matching Bevy district. Oil wells and refineries use their culture's model wherever they appear.
+
+Use **Open district in Bevy** on the preview site for a live scene with ordinary building footprints. You can also append any suffix below to `/play/?miniatures=district-` or run `cargo run -p client --locked -- --miniatures=district-european`, substituting the desired suffix.
+
+- Antiquity supports `european-ancient`, `mediterranean-ancient` and `asian-ancient`.
+- Medieval supports `european`, `mediterranean` and `asian`.
+- The later sets use `industrial` and `modern` for European districts. Prefix either with `asian-` or `mediterranean-` to see those temples.
+
+These are staged looks. Some buildings appear earlier than you can construct them in a match. Use **K** to change the number of seated scholars, **V** for silhouettes and **H** to hide the controls. The six seated readers are shared across the university models. In a match the number of occupied seats comes from the university's current workers.
+
 ## Compare the medieval Asian district
 
 Run `cargo run -p client --locked -- --miniatures=district` from the repository root or open `/play/?miniatures=district` on a built site. This is a scripted scene with normal terrain, roads and unit animation. The walkers follow a figure eight using their unit speeds. Two citizens work beside the barracks. The scene needs no account or match orders.
 
 Press **Space** to pause, then **B** to switch between the new buildings and the originals without moving the camera. **V** isolates the silhouettes on a light background. It hides units and trees and cuts out soft cast shadows. **B** also works in that view. Pan with **WASD**, zoom with the wheel, reset with **F** and hide the controls with **H**.
 
-The university starts full. Press **K** or click **Scholars** in the new colour view to empty the benches and then add one reader at a time, even when paused. This only sets the count in the review scene. In a match the medieval Asian university shows one seated reader per scholar inside, up to six. Scholars in training or still on the way back have no seat yet.
+The university starts full. Press **K** or click **Scholars** in the new colour view to empty the benches and then add one reader at a time, even when paused. This only sets the count in the review scene. In a match every university shows one seated reader per scholar inside, up to six. Scholars in training or still on the way back have no seat yet.
 
 From left to right, the back row holds the temple, town center and library. The front row holds the barracks, stable and university. Try identifying the buildings at normal zoom with **V** before studying the details up close.
 
-Regular matches use the original four-tile footprint and the single gold-roofed hall from this art pass. The three settlement stages below are exclusive to the district. Only this comparison loads the original sprite pairs under `client/assets/review/river/`. They and their original anchors come from `86b2de5`. Keep them fixed when rebuilding the new looks.
+In regular matches the medieval East Asian town center uses the single gold-roofed hall and the normal 4×4 footprint. The three settlement stages below are exclusive to the district. Only this comparison loads the original sprite pairs under `client/assets/review/river/`. They and their original anchors come from `86b2de5`. Keep them fixed when rebuilding the new looks.
 
 ### Try city growth
 

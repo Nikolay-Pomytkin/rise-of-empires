@@ -28,6 +28,7 @@ enum View {
 #[derive(Resource)]
 pub(super) struct Street {
     view: View,
+    quarter: Option<district::Quarter>,
     hidden: bool,
     resting: bool,
     original: bool,
@@ -60,7 +61,11 @@ impl Street {
     }
 
     fn parse(arg: &str) -> Option<Self> {
+        let quarter = arg
+            .strip_prefix("miniatures=district-")
+            .and_then(district::Quarter::parse);
         let view = match arg {
+            _ if quarter.is_some() => View::District,
             "miniatures" => View::Street,
             "miniatures=crowd" => View::Crowd,
             "miniatures=people" => View::People,
@@ -69,6 +74,7 @@ impl Street {
         };
         Some(Self {
             view,
+            quarter,
             hidden: false,
             resting: false,
             original: false,
@@ -143,8 +149,11 @@ fn setup(
     camera.edge_pan_enabled = false;
     camera.min_zoom = 0.2;
     *home = CameraHome::default();
-    setup.select_empire(shared::EmpireId::new("chinese"));
-    setup.select_leader(shared::LeaderId::new("qin_shi_huang"));
+    let (empire, leader) = street
+        .quarter
+        .map_or(("chinese", "qin_shi_huang"), |q| (q.empire, q.leader));
+    setup.select_empire(shared::EmpireId::new(empire));
+    setup.select_leader(shared::LeaderId::new(leader));
     setup.map = MapKind::Open;
     setup.seed = DEV_CAPTURE_SEED;
     setup.ai_opponents = 0;
@@ -157,7 +166,9 @@ fn setup(
     session.seed = setup.seed;
     session.started = true;
     // With no previous snapshot, presentation samples this frame directly.
-    if street.view == View::District {
+    if let Some(quarter) = street.quarter {
+        session.show(quarter.scene(), false);
+    } else if street.view == View::District {
         session
             .info
             .as_mut()
@@ -427,9 +438,15 @@ fn keys(
             KeyCode::KeyR => street.resting = !street.resting,
             KeyCode::KeyL => toggle_slow(&mut time),
             KeyCode::KeyH => street.hidden = !street.hidden,
-            KeyCode::KeyB if street.view == View::District => street.original = !street.original,
+            KeyCode::KeyB if street.view == View::District && street.quarter.is_none() => {
+                street.original = !street.original
+            }
             KeyCode::KeyV if street.view == View::District => street.outlines = !street.outlines,
-            KeyCode::KeyC if street.view == View::District && !street.original => {
+            KeyCode::KeyC
+                if street.view == View::District
+                    && street.quarter.is_none()
+                    && !street.original =>
+            {
                 street.city.cycle()
             }
             KeyCode::KeyK
@@ -479,7 +496,10 @@ fn controls(
                             } else {
                                 "B  Show old"
                             };
-                            if theme::atlas_button(ui, art, egui::vec2(102., 32.), true).clicked() {
+                            if street.quarter.is_none()
+                                && theme::atlas_button(ui, art, egui::vec2(102., 32.), true)
+                                    .clicked()
+                            {
                                 street.original = !street.original;
                             }
                             let view = if street.outlines {
@@ -519,14 +539,17 @@ fn controls(
                             street.reset_view = true;
                         }
                     });
-                    if street.view == View::District && !street.original {
+                    if street.view == View::District && street.quarter.is_none() && !street.original
+                    {
                         street.city.controls(ui);
                     }
                     ui.horizontal_wrapped(|ui| {
                         let label = if loading.0 {
                             "Loading art".to_owned()
                         } else {
-                            if street.view == View::District {
+                            if let Some(q) = street.quarter {
+                                q.title
+                            } else if street.view == View::District {
                                 if street.original {
                                     "Original district"
                                 } else {

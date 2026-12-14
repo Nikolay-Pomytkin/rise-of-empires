@@ -304,6 +304,9 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True):
     to a post's width; the copings that overhang start above the spans."""
     m = _mats()
     run = _Run(axis, at)
+    import building_finish
+
+    building_finish.gate_lights(run, TOWER_FRONT, 2)
     g, d, p, f = POST_HALF, GATE_HALF, PASSAGE, FACADE
     ti, to, tf = TOWER_IN, TOWER_OUT, TOWER_FRONT
     conc, dark = m["pillar"], m["beam"]

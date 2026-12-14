@@ -1,4 +1,4 @@
-//! Medieval Chinese building study. Only installed for --miniatures=district.
+//! Scripted building comparisons, installed only for district previews.
 use super::*;
 use crate::overlays::{sync_team_layers, TeamLayer};
 use crate::presentation::{sync_presentation, SimVisual};
@@ -6,6 +6,57 @@ use bevy::sprite::{Anchor, SpriteAlphaMode};
 use std::collections::{HashMap, HashSet};
 
 use BuildingType::{Barracks, Library, Stable, Temple, TownCenter, University};
+
+/// A normal 4×4 centre, with the same six lots and camera across art sets.
+/// The unsuffixed district is the separate, interactive 5×5 city study.
+#[derive(Clone, Copy)]
+pub(super) struct Quarter {
+    pub title: &'static str,
+    pub empire: &'static str,
+    pub leader: &'static str,
+    age: &'static str,
+}
+
+impl Quarter {
+    pub(super) fn parse(key: &str) -> Option<Self> {
+        let (culture, era) = match key {
+            "industrial" | "modern" => ("european", key),
+            _ => key.split_once('-').unwrap_or((key, "medieval")),
+        };
+        let (empire, leader) = match culture {
+            "european" => ("french", "louis_xiv"),
+            "mediterranean" => ("romans", "julius_caesar"),
+            "asian" => ("chinese", "qin_shi_huang"),
+            _ => return None,
+        };
+        let (title, age) = match era {
+            "ancient" => ("Antiquity", "ancient_age"),
+            "medieval" => ("Medieval", "medieval_age"),
+            "industrial" => ("Industrial", "industrial_age"),
+            "modern" => ("Modern", "modern_age"),
+            _ => return None,
+        };
+        Some(Self {
+            title,
+            empire,
+            leader,
+            age,
+        })
+    }
+
+    pub(super) fn scene(self) -> WorldSnapshot {
+        let mut world = scene();
+        let player = &mut world.players[0];
+        *player = scene_player(player.id, self.age);
+        if self.age != "ancient_age" {
+            player.researched_techs.push("scout_2".into());
+        }
+        // A four-tile footprint has a half-tile centre.
+        world.entities[0].position[0] += 0.5;
+        world.entities[0].position[2] += 0.5;
+        world
+    }
+}
 
 pub(super) const CITY_SIDE: u32 = 5;
 
@@ -283,8 +334,13 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-fn setup(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(StudyArt(render::district_sprites(&assets)));
+fn setup(mut commands: Commands, assets: Res<AssetServer>, street: Res<Street>) {
+    let art = if street.quarter.is_none() {
+        render::district_sprites(&assets)
+    } else {
+        HashMap::new()
+    };
+    commands.insert_resource(StudyArt(art));
     commands.spawn((
         Paper,
         Sprite::from_color(Color::srgb_u8(241, 230, 202), Vec2::splat(40000.)),
@@ -331,20 +387,29 @@ fn compare(
             }
             continue;
         };
-        let name = format!("{}_asian", render::building_art(kind));
-        let Some(look) = (if street.original {
-            study.0.get(&name)
-        } else if kind == TownCenter {
-            study.0.get(street.city.sprite())
+        // Leave the match renderer in charge of normal culture and era
+        // resolution. Only the original study replaces the underlying art.
+        let replacement = if street.quarter.is_some() {
+            None
         } else {
-            art.sprite(&name)
-        }) else {
-            continue;
+            let name = format!("{}_asian", render::building_art(kind));
+            if street.original {
+                study.0.get(&name)
+            } else if kind == TownCenter {
+                study.0.get(street.city.sprite())
+            } else {
+                art.sprite(&name)
+            }
         };
+        if let Some(look) = replacement {
+            if sprite.image != look.layers.base {
+                sprite.image = look.layers.base.clone();
+                sprite.custom_size = Some(look.size);
+                *anchor = look.anchor;
+            }
+        }
         let color = if ink { Color::BLACK } else { Color::WHITE };
-        if sprite.image != look.layers.base || sprite.color != color {
-            sprite.image = look.layers.base.clone();
-            sprite.custom_size = Some(look.size);
+        if sprite.color != color {
             sprite.color = color;
             // Cast shadows have alpha <= 0.45 in the art pipeline.
             sprite.alpha_mode = if ink {
@@ -352,13 +417,12 @@ fn compare(
             } else {
                 SpriteAlphaMode::Blend
             };
-            *anchor = look.anchor;
         }
         if let Some(children) = children {
             for child in children.iter() {
                 if let Ok((mut team, mut visible)) = teams.get_mut(child) {
                     visible.set_if_neq(hidden);
-                    if let Some(image) = &look.layers.team {
+                    if let Some(image) = replacement.and_then(|look| look.layers.team.as_ref()) {
                         if team.image != *image {
                             team.image = image.clone();
                         }
@@ -372,6 +436,45 @@ fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn districts_show_the_requested_era_on_normal_lots() {
+        assert!(Street::parse("miniatures=district")
+            .unwrap()
+            .quarter
+            .is_none());
+        assert!(Street::parse("miniatures=district-unknown").is_none());
+        for (suffix, era) in [
+            ("european-ancient", 1),
+            ("asian-ancient", 1),
+            ("mediterranean-ancient", 1),
+            ("european", 2),
+            ("mediterranean", 2),
+            ("asian", 2),
+            ("industrial", 3),
+            ("mediterranean-industrial", 3),
+            ("asian-industrial", 3),
+            ("modern", 4),
+            ("mediterranean-modern", 4),
+            ("asian-modern", 4),
+        ] {
+            let quarter = Street::parse(&format!("miniatures=district-{suffix}"))
+                .unwrap()
+                .quarter
+                .unwrap();
+            let mut setup = GameSetupData::default();
+            setup.select_empire(shared::EmpireId::new(quarter.empire));
+            setup.select_leader(shared::LeaderId::new(quarter.leader));
+            let mut info =
+                MatchInfo::new(DEV_CAPTURE_SEED, &setup.skirmish_setup(), (vec![], vec![]));
+            let world = quarter.scene();
+            info.observe(&world);
+            assert_eq!(info.era_of(Some(PlayerId::PLAYER_1)), era, "{suffix}");
+            assert_eq!(info.buildings()[&(3, 3)].half, 2.0);
+            assert_eq!(world.entities[0].position[0], 3.5);
+            assert_eq!(world.entities[0].position[2], 3.5);
+        }
+    }
 
     #[test]
     fn city_growth_needs_both_age_and_diversity() {
