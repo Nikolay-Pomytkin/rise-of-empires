@@ -34,7 +34,7 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 - `cargo test --workspace`
 - CI also runs `cargo fmt --all -- --check`, `cargo build -p client`, and `scripts/build-site.sh`, and checks the landing page, the wiki, and the shipped site. Cloudflare Pages takes no file over 25 MiB; CI checks every file, and checks the game module's digests, part lengths, reassembly, and loader. The browser build is compiled for speed (`[profile.release]` in `Cargo.toml`). Budget up to 400 MB for the compressed web bundle and all assets a player downloads during a match, and up to 10 GB for the installed native app including its bundled assets. See `docs/packaging.md`.
 - No warnings: CI builds with Rust 1.100.1 (pinned in `.github/workflows/ci.yml` and `release.yml`; bump both, and `scripts/lint.sh`, together) and `RUSTFLAGS=-D warnings`, and the workspace denies `future_incompatible` lints (`[workspace.lints]` in `Cargo.toml`, which every crate takes), so a warning fails CI. `bash scripts/lint.sh` runs the same check locally, natively and for the browser; `--fix` first applies the compiler's own suggestions. A float literal passed where egui takes `impl Into<f32>` (`Stroke::new`, `CornerRadius::same`…) needs its type: `1.5_f32`.
-- On a push to `main`, once all of that passes, CI deploys `client/dist` to Cloudflare Pages (the `deploy-site` job). Cloudflare builds only the previews of other branches itself; see `docs/packaging.md`.
+- On a push to `main`, once all of that passes, CI deploys `client/dist` to Cloudflare Pages (the `deploy-site` job). Cloudflare normally builds branch previews. For the opt-in CI preview when Pages times out, see `docs/packaging.md`.
 
 ## Best practices
 

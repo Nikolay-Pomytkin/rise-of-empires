@@ -87,7 +87,7 @@ Only the newest commit on `main` is deployed. A run that finds `main` has moved 
 
 Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `scripts/build-site.sh`. The Pages build image supplies Node.js.
 
-On other branches and pull requests, GitHub Actions only builds and checks the site and uploads it as a `wasm-build` artifact. It does not deploy them.
+GitHub Actions also checks the site and saves the `wasm-build` artifact on pull requests. If the Pages git build keeps timing out, the repository owner can prefix the subject of a commit on an open, same-repository PR with `[CF-Pages-Skip] [preview] ` followed by the description. The [first tag skips the Pages git build](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/#skipping-a-build-via-a-commit-message). With both tags, the `preview-site` job uploads the checked artifact to `https://pr-<number>.rise-of-empires.pages.dev/` after both CI jobs pass, provided that commit is still the open PR's head. The next ordinary push resumes the usual branch preview. Production still deploys only from `main`.
 
 ## Sim exports
 
