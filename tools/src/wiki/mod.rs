@@ -286,12 +286,11 @@ pub(crate) fn seconds(ticks: u32) -> String {
     }
 }
 
-/// How many town centers the city limit allows before any research: "one
-/// town center", "3 town centers".
+/// How many cities the player can found before researching Civic.
 pub(crate) fn base_city_limit() -> String {
     match shared::BASE_CITY_LIMIT {
-        1 => "one town center".to_owned(),
-        n => format!("{n} town centers"),
+        1 => "one city".to_owned(),
+        n => format!("{n} cities"),
     }
 }
 

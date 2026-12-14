@@ -1368,8 +1368,8 @@ mod tests {
     fn smoothed_default_claim_ring_stays_closed_and_adds_face_on_gates() {
         let map = GameMap::generate(MapKind::Open, 1, 50);
         let me = PlayerId(1);
-        // Real Town Centers have an even (4x4) footprint, so their Claim centre
-        // lies on half-integer coordinates (no 1-tile cardinal spikes).
+        // A city may be placed on half tiles. This case avoids 1-tile
+        // cardinal spikes at the edge of its claim.
         let claims = [Claim::new(1, me, 0.5, 0.5)];
         assert_eq!(claims[0].radius, crate::BORDER_RADIUS);
         let territory = Territory::compute(map.half(), &claims);

@@ -540,7 +540,11 @@ impl Catalog {
             match group {
                 Group::Always => catalog.always.push((name, def)),
                 Group::Culture(_) | Group::Shared => {
-                    bases.insert(base_of(&name, eras).to_owned());
+                    // Seated groups share all universities' bench coordinates.
+                    // They follow the university, not ordinary culture fallback.
+                    if !CLASSROOMS.contains(&name.as_str()) {
+                        bases.insert(base_of(&name, eras).to_owned());
+                    }
                     catalog.looks.insert(name, def);
                 }
                 Group::Biome(biome) => catalog
@@ -781,6 +785,18 @@ fn looks(name: &str, culture: Culture, era: Option<&str>, own: &HashSet<String>)
     names
 }
 
+/// One cropped overlay for each nonzero scholar count. The empty
+/// benches are part of the building itself. The files keep the suffix of
+/// the original river-city study, but every college uses the same layout.
+pub(crate) const CLASSROOMS: [&str; 6] = [
+    "university_class_1_asian",
+    "university_class_2_asian",
+    "university_class_3_asian",
+    "university_class_4_asian",
+    "university_class_5_asian",
+    "university_class_6_asian",
+];
+
 /// For each manifest name in `has` drawn in one of `pairs` (a culture and an
 /// era, from 1; `keys` say what each era adds to a name), the cultures that
 /// draw it: for each of `bases`, the best look of each pair ([`looks`]).
@@ -794,13 +810,26 @@ fn wanted_looks(
     let mut wanted: BTreeMap<String, Vec<Culture>> = BTreeMap::new();
     for &(culture, era) in pairs {
         for base in bases {
+            // Do not load a future medieval city as an ancient fallback.
+            if base == crate::cities::CitySize::Large.art() && era_key(keys, era) == Some("ancient")
+            {
+                continue;
+            }
             let best = looks(base, culture, era_key(keys, era), own)
                 .into_iter()
                 .find(|name| has(name));
             if let Some(name) = best {
-                let drawn_by = wanted.entry(name).or_default();
-                if !drawn_by.contains(&culture) {
-                    drawn_by.push(culture);
+                let mut include = |name: String| {
+                    let drawn_by = wanted.entry(name).or_default();
+                    if !drawn_by.contains(&culture) {
+                        drawn_by.push(culture);
+                    }
+                };
+                include(name);
+                if base == "university" {
+                    for layer in CLASSROOMS.into_iter().filter(|name| has(name)) {
+                        include(layer.to_owned());
+                    }
                 }
             }
         }
@@ -1346,6 +1375,10 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Oil) => "oil_seep",
             EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
         };
+        self.cultured_portrait(name, culture, era)
+    }
+
+    pub fn cultured_portrait(&self, name: &str, culture: Culture, era: u8) -> Option<Layered> {
         looks(
             name,
             culture,
@@ -1439,7 +1472,7 @@ fn unit_art(unit: UnitType) -> Option<&'static str> {
 /// Sprite and portrait name for a building type.
 pub fn building_art(building: BuildingType) -> &'static str {
     match building {
-        BuildingType::TownCenter => "town_center",
+        BuildingType::TownCenter => crate::cities::CitySize::Small.art(),
         BuildingType::Barracks => "barracks",
         BuildingType::Farm => "farm",
         BuildingType::LumberCamp => "lumber_camp",
@@ -3167,6 +3200,132 @@ mod tests {
         assert_eq!(apart["barracks"], [European]);
         assert!(!apart.contains_key("barracks_asian"));
         assert_eq!(apart.len(), 4);
+    }
+
+    #[test]
+    fn each_city_size_has_a_matching_map_and_selection_look_in_its_age() {
+        use crate::cities::CitySize::*;
+        let keys = era_keys();
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
+        for culture in Culture::ALL {
+            for era in 1..=4 {
+                let wanted = wanted_looks(
+                    &catalog.bases,
+                    &[(culture, era)],
+                    &keys,
+                    &catalog.own_era_looks,
+                    |name| catalog.looks.contains_key(name),
+                );
+                let mut city_count = 0;
+                for size in [Small, Large, Major].into_iter().take(usize::from(era)) {
+                    let mut expected = if era < 3 {
+                        cultured(size.art(), culture)
+                    } else {
+                        size.art().to_owned()
+                    };
+                    if let Some(key) = era_key(&keys, era) {
+                        expected.push('_');
+                        expected.push_str(key);
+                    }
+                    assert!(wanted.contains_key(&expected), "{expected}");
+                    assert!(manifest.portraits.contains_key(&expected), "{expected}");
+                    assert!(
+                        manifest.sprites[&expected].path.contains("{layer}"),
+                        "{expected}"
+                    );
+                    city_count += 1;
+                }
+                assert_eq!(
+                    wanted
+                        .keys()
+                        .filter(|n| n.starts_with("town_center"))
+                        .count(),
+                    city_count
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn temples_keep_their_culture_through_every_age() {
+        let keys = era_keys();
+        let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
+        for culture in Culture::ALL {
+            for era in 1..=4 {
+                let wanted = wanted_looks(
+                    &catalog.bases,
+                    &[(culture, era)],
+                    &keys,
+                    &catalog.own_era_looks,
+                    |name| catalog.looks.contains_key(name),
+                );
+                let mut expected = cultured("temple", culture);
+                if let Some(age) = era_key(&keys, era) {
+                    expected.push('_');
+                    expected.push_str(age);
+                }
+                assert_eq!(wanted[&expected], [culture]);
+                assert_eq!(
+                    wanted
+                        .keys()
+                        .filter(|name| name.starts_with("temple"))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_university_uses_the_same_seated_groups() {
+        let keys = era_keys();
+        let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
+        let university = sim::GameData::embedded()
+            .building_defs
+            .for_type(BuildingType::University)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            university.work_inside().unwrap().slots as usize,
+            CLASSROOMS.len()
+        );
+        let empty = wanted_looks(&catalog.bases, &[], &keys, &catalog.own_era_looks, |name| {
+            catalog.looks.contains_key(name)
+        });
+        assert!(empty.is_empty());
+        let mixed = wanted_looks(
+            &catalog.bases,
+            &[
+                (Culture::Asian, 2),
+                (Culture::European, 1),
+                (Culture::Asian, 3),
+            ],
+            &keys,
+            &catalog.own_era_looks,
+            |name| catalog.looks.contains_key(name),
+        );
+        for layer in CLASSROOMS {
+            assert_eq!(mixed[layer], [Culture::Asian, Culture::European]);
+        }
+        for culture in Culture::ALL {
+            for era in 1..=4 {
+                let wanted = wanted_looks(
+                    &catalog.bases,
+                    &[(culture, era)],
+                    &keys,
+                    &catalog.own_era_looks,
+                    |name| catalog.looks.contains_key(name),
+                );
+                for layer in CLASSROOMS {
+                    assert_eq!(
+                        wanted.get(layer).map(Vec::as_slice),
+                        Some([culture].as_slice()),
+                        "{layer}, {culture:?}, era {era}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -10,9 +10,7 @@ The turntable samples 16 headings with one pose per heading. Each frame holds fo
 
 The front row shows the Asian, European and Mediterranean citizens, the scout and the merchant from left to right. The builders by the barracks use the saw and hammer.
 
-Run `cargo run --locked -p client -- --miniatures=people` or open `/play/?miniatures=people` in the web build. The [street controls](miniatures.md) apply. Try **R** to let the travellers stop and start again and **L** for quarter speed. **Space** freezes a pose. Two builders keep working during a rest. Follow the merchant's stick and a citizen's feet through the turn. The scout can overtake the other figures.
-
-The street stages a snapshot with three players and uses the game’s asset loading, tier selection, movement speeds and sprite playback. The route ignores collisions and the scene accepts no orders. For a repeatable pair of stills at normal and close zoom, run
+For a repeatable pair of stills at normal and close zoom, run
 
 ```sh
 cargo run --locked -p client -- --dev-capture medieval_people target/people.png 1280x720
@@ -35,7 +33,7 @@ subjects=(citizen citizen_asian citizen_mediterranean scout merchant
 blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py -- target/people-game "${subjects[@]}"
 python3 tools/art/post.py target/people-game --only "${subjects[@]}"
 python3 -m unittest discover -s tools/art -p 'test_miniature*.py'
-cargo test --locked -p client miniatures::
+cargo test --locked -p client presentation::
 cargo test --locked -p client render::art::tests::
 ```
 

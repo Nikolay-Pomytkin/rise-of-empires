@@ -875,7 +875,7 @@ mod tests {
     fn town_center(id: u64, x: f32, z: f32) -> RoadSite {
         RoadSite {
             town_center: true,
-            ..site(id, x, z, 4)
+            ..site(id, x, z, 5)
         }
     }
 
@@ -1274,8 +1274,7 @@ mod tests {
     fn roads_are_found_by_grid_position() {
         let map = open_map();
         let (roads, _) = roads(&map, &[town_center(1, 0.0, 0.0)], &[]);
-        // A town center (four tiles square) centred on a tile covers the
-        // five tiles its edges overlap, -2..=2: the ring is at -3 and 3.
+        // A five-tile city covers -2..=2. Its ring is at -3 and 3.
         assert!(roads.road_at(-3.2, 0.0));
         assert!(roads.road_at(3.4, 1.0));
         assert!(!roads.road_at(2.4, 1.0));

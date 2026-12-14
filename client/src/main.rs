@@ -24,7 +24,6 @@ mod history;
 mod http;
 mod input;
 mod iso;
-mod miniatures;
 mod net;
 mod overlays;
 mod pacing;
@@ -118,13 +117,6 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.07, 0.1, 0.12)))
         .add_plugins(EguiPlugin::default())
         .add_systems(Startup, load_game_data);
-    // An opt-in visual study. Use the game renderer without starting the
-    // menus, account, telemetry, networking, saves or simulation.
-    if let Some(mode) = miniatures::requested() {
-        miniatures::install(&mut app, mode);
-        app.run();
-        return;
-    }
     app.add_plugins(GameStatePlugin)
         .add_plugins((
             CameraPlugin,

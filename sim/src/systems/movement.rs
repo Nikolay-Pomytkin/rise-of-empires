@@ -324,6 +324,16 @@ pub fn separation_system(
         pos.x = x;
         pos.z = z;
 
+        // Two workers rounding the same city corner can brush past
+        // each other just short of their separate work spots. Let the
+        // normal arrival check settle them there. Commuters can already
+        // pass stationary workers (see separation_pushes).
+        if task
+            .as_ref()
+            .is_some_and(|t| matches!(t.task, Task::Work { .. }))
+        {
+            continue;
+        }
         // Crowded out of its destination: close enough.
         let Some(target) = target.filter(|t| t.stop_on_arrival) else {
             continue;

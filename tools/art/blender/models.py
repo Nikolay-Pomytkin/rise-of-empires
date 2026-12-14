@@ -3324,38 +3324,9 @@ def town_center_mediterranean():
 
 
 def town_center_asian():
-    """A two-storey lacquered hall on a railed stone platform under curved
-    tile roofs, with lanterns, a drum, banners and a pine."""
-    m = BM()
-    dirt_patch(2.0, 2.0, seed=32)
-    _platform(m, 0, 0, 3.1, 3.1, 0.3, seed=32)
-    for k in range(3):
-        box((1.1 - k * 0.1, 0.36 - k * 0.12, 0.1), (0, -1.68 + k * 0.06, 0.05 + k * 0.1), m["cut_stone"])
-    _path(m, [(0.0, -1.85), (0.0, -1.98)], seed=32, r=0.1)
-    _railing(m, (-1.5, -1.5), (-0.6, -1.5), z=0.3)
-    _railing(m, (0.6, -1.5), (1.5, -1.5), z=0.3)
-    _railing(m, (-1.5, -1.5), (-1.5, 1.5), z=0.3)
+    import medieval_asian
 
-    _asian_walls(m, 0, 0.1, 2.2, 1.8, 0.3, 1.2, bays_front=3, bays_left=3, door_bay=1, lit=((True, 0), (False, 1)))
-    tiled_pagoda(2.4, 2.0, 0.55, (0, 0.1, 1.2), m["tile_dark"], overhang=0.35, flare=0.24, ridge=0.5, trim=m["team"], seed=32)
-    _asian_walls(m, 0, 0.1, 1.4, 1.1, 1.45, 2.02, bays_front=3, bays_left=2, lit=((True, 1),))
-    tiled_pagoda(1.5, 1.2, 0.5, (0, 0.1, 2.02), m["tile_dark"], overhang=0.3, flare=0.2, ridge=0.35, trim=m["lacquer"], seed=33)
-    for x in (-0.37, 0.37):
-        sphere(0.05, (x, 0.1, 2.62), m["gold"], subdiv=2)
-    for (x, y) in ((-1.2, -0.95), (1.2, -0.95), (-1.35, 0.6)):
-        cylinder(0.004, 0.14, (x, y, 1.12), m["iron"], verts=4)
-        _paper_lantern(m, x, y, 0.98)
-
-    # The forecourt.
-    _stone_lantern(m, -0.75, -1.78)
-    _stone_lantern(m, 0.75, -1.78)
-    _taiko(m, 1.75, -0.6, rot=math.radians(90))
-    _pine(m, -1.72, -1.05, seed=32)
-    _rice_bales(m, -1.75, 0.5, rot=math.radians(90))
-    _bamboo_fence(m, (1.85, -0.1), (1.85, 1.3))
-    _bamboo_fence(m, (-1.85, 1.0), (-1.85, 1.85))
-    _nobori(m, -1.78, -1.78, 1.7)
-    _nobori(m, 1.78, -1.78, 1.7)
+    medieval_asian.town_center()
 
 
 def _pine(m, x, y, s=1.0, seed=0):
@@ -3412,39 +3383,9 @@ def barracks_mediterranean():
 
 
 def barracks_asian():
-    """A timber hall on a stone base under a curved roof: a lattice front,
-    a rack of spears, a straw practice post, a drum and banners."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=34)
-    _platform(m, 0, 0, 2.6, 1.9, 0.24, seed=34)
-    for k in range(2):
-        box((0.8 - k * 0.1, 0.24 - k * 0.1, 0.12), (0, -1.05 + k * 0.05, 0.06 + k * 0.12), m["cut_stone"])
-    _asian_walls(m, 0, 0.05, 2.2, 1.4, 0.24, 0.95, bays_front=3, bays_left=2, door_bay=1, lit=((True, 0),))
-    tiled_pagoda(2.2, 1.4, 0.45, (0, 0.05, 0.95), m["tile_dark"], overhang=0.3, flare=0.2, ridge=0.6, trim=m["team"], seed=34)
-    _paper_lantern(m, -1.2, -0.75, 0.78)
-    cylinder(0.004, 0.12, (-1.2, -0.75, 0.9), m["iron"], verts=4)
-    # Rack of spears and halberds on the left.
-    root = _root(-1.42, -0.05, 0.0, -math.pi / 2)
-    for dx in (-0.4, 0.4):
-        box((0.05, 0.05, 0.6), (dx, 0, 0.3), m["lacquer"], parent=root)
-    box((0.9, 0.05, 0.05), (0, 0, 0.58), m["lacquer"], parent=root)
-    box((0.9, 0.06, 0.04), (0, 0.04, 0.15), m["lacquer"], parent=root)
-    for k in range(6):
-        dx = -0.34 + k * 0.136
-        cylinder(0.012, 1.1, (dx, 0.03, 0.56), m["bamboo"], verts=6, rot=(math.radians(-6), 0, 0), parent=root)
-        box((0.02, 0.03, 0.14), (dx, -0.03, 1.13), m["metal"], parent=root)
-    # Straw practice post and an archery butt.
-    cylinder(0.035, 0.7, (0.75, -1.15, 0.35), m["timber"], verts=8)
-    straw = cylinder(0.07, 0.36, (0.75, -1.15, 0.5), m["straw"], verts=10)
-    lumpy(straw, strength=0.01, size=0.03, seed=3)
-    for z in (0.38, 0.62):
-        ring(0.072, 0.01, (0.75, -1.15, z), m["rope"], segments=10)
-    _archery_target(m, 1.5, -0.7, rot=math.radians(-55))
-    _taiko(m, -0.75, -1.2, rot=0.2)
-    _rice_bales(m, 1.5, 0.35, rot=math.radians(90))
-    _nobori(m, 1.25, -1.05)
-    _nobori(m, -1.4, 0.9)
-    _stone_lantern(m, -0.4, -1.3, s=0.8)
+    import medieval_asian
+
+    medieval_asian.barracks()
 
 
 # Stables ---------------------------------------------------------------------
@@ -3693,54 +3634,9 @@ def stable_mediterranean():
 
 
 def stable_asian():
-    """A timber stable on a stone base under a curved tile roof with team
-    eaves: stalls with team half doors and a horse looking out, a paddock
-    fenced in bamboo with a horse and a trough, straw bales, banners and a
-    stone lantern."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=43)
-    x0, x1, y0, y1 = -1.3, 1.3, -0.05, 1.1
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    z0, H = 0.16, 0.8
-    _platform(m, cx, cy, x1 - x0 + 0.14, y1 - y0 + 0.14, z0, seed=43)
-    box((x1 - x0, y1 - y0, H - z0), (cx, cy, (z0 + H) / 2), m["wood"])
-    front, left = Wall("-y", y0), Wall("-x", x0)
-    for wall, a, b in ((front, x0, x1), (left, y0, y1)):
-        n = int((b - a) / 0.11)
-        for k in range(n + 1):
-            wall.box(a + (b - a) * k / n, (z0 + H) / 2, 0.018, H - z0, 0.01, tint(m["timber"], 1.2), bevel=False)
-        wall.box((a + b) / 2, H - 0.06, b - a + 0.08, 0.06, 0.05, m["lacquer"], out=0.02)  # tie beam
-        wall.box((a + b) / 2, z0 + 0.03, b - a + 0.06, 0.06, 0.05, m["wood"])
-    for wall, us in ((front, (x0, -0.645, 0.0, 0.645, x1)), (left, (y0, cy, y1))):
-        for u in us:
-            p = wall.pt(u, 0.0, 0.035)
-            cylinder(0.045, H - z0, (p[0], p[1], (z0 + H) / 2), m["lacquer"], verts=10)
-            box((0.09, 0.09, 0.04), (p[0], p[1], H - 0.02), m["wood"])
-    stalls = (-0.97, -0.32, 0.32, 0.97)
-    for i, u in enumerate(stalls):
-        _stall_door(m, front, u, w=0.32, h=0.52, z0=z0, open_top=i != 2, frame="lacquer")
-    _horse_peek(front, stalls[1], z0 + 0.44, "chestnut", turn=-0.2)
-    _shoji(m, left, 0.35, 0.8, z0 + 0.2, H - 0.12, cols=3, rows=3)
-    tiled_pagoda(x1 - x0, y1 - y0, 0.3, (cx, cy, H), m["tile_dark"], overhang=0.2, flare=0.12, ridge=1.6, trim=m["team"], seed=43)
-    for x in (-1.0, 0.0, 1.0):
-        cylinder(0.004, 0.1, (x, y0 - 0.22, H - 0.06), m["iron"], verts=4)
-        _paper_lantern(m, x, y0 - 0.22, H - 0.16, r=0.05)
-    # A paddock fenced in bamboo, a horse and a trough.
-    _bamboo_fence(m, (-1.45, -1.45), (0.36, -1.45))
-    _bamboo_fence(m, (-1.45, -1.45), (-1.45, -0.32))
-    _bamboo_fence(m, (0.36, -1.45), (0.36, -0.95))
-    _bamboo_fence(m, (-1.45, -0.32), (-0.8, -0.32))
-    _paddock_horse(-0.65, -0.9, math.radians(35), "bay", t=0.1, graze=True)
-    _trough(m, -1.27, -0.7, rot=math.pi / 2, length=0.44)
-    _bucket(m, -1.2, -1.2)
-    # The yard: straw bales, a saddle, banners and a stone lantern.
-    _rice_bales(m, 1.15, -0.45, rot=math.pi / 2)
-    _hay_pile(m, 0.05, -1.15, r=0.15, seed=43)
-    _saddle_rack(m, 0.7, -0.55, rot=0.15)
-    _nobori(m, 0.62, -1.3, 1.5)
-    _nobori(m, -1.42, 0.95, 1.5)
-    _stone_lantern(m, 1.2, -1.15, s=0.85)
-    _pine(m, 1.45, 0.5, seed=43)
+    import medieval_asian
+
+    medieval_asian.stable()
 
 
 def _siege_engine(kind, x, y, rot, s=0.85, built=True):
@@ -4158,35 +4054,9 @@ def library_mediterranean():
 
 
 def library_asian():
-    """A three-tier pagoda on a railed platform: lattice walls, curved
-    tile roofs, a gilt spire, lanterns, a scroll rack and a pine."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=42)
-    _platform(m, 0, 0, 2.4, 2.4, 0.28, seed=42)
-    for k in range(2):
-        box((0.7 - k * 0.1, 0.24 - k * 0.1, 0.14), (0, -1.3 + k * 0.05, 0.07 + k * 0.14), m["cut_stone"])
-    _railing(m, (-1.15, -1.15), (-0.35, -1.15), z=0.28)
-    _railing(m, (0.35, -1.15), (1.15, -1.15), z=0.28)
-    _railing(m, (-1.15, -1.15), (-1.15, 1.15), z=0.28)
-    _asian_walls(m, 0, 0, 1.5, 1.5, 0.28, 1.0, bays_front=3, bays_left=3, door_bay=1, lit=((False, 1),))
-    tiled_pagoda(1.6, 1.6, 0.4, (0, 0, 1.0), m["tile_dark"], overhang=0.32, flare=0.22, ridge=0.05, trim=m["team"], seed=42)
-    _asian_walls(m, 0, 0, 1.1, 1.1, 1.12, 1.52, bays_front=2, bays_left=2, lit=((True, 0),))
-    tiled_pagoda(1.2, 1.2, 0.34, (0, 0, 1.52), m["tile_dark"], overhang=0.28, flare=0.18, ridge=0.05, trim=m["lacquer"], seed=43)
-    _asian_walls(m, 0, 0, 0.75, 0.75, 1.6, 1.96, bays_front=1, bays_left=1)
-    tiled_pagoda(0.85, 0.85, 0.3, (0, 0, 1.96), m["tile_dark"], overhang=0.24, flare=0.15, ridge=0.04, trim=m["team"], seed=44)
-    cylinder(0.035, 0.5, (0, 0, 2.45), m["gold"], verts=8)
-    for k in range(5):
-        cylinder(0.075 - k * 0.01, 0.025, (0, 0, 2.32 + k * 0.07), m["gold"], verts=12)
-    sphere(0.045, (0, 0, 2.72), m["gold"], subdiv=2)
-    for (x, y) in ((-0.95, -0.95), (0.95, -0.95), (-0.95, 0.95)):
-        cylinder(0.004, 0.12, (x, y, 0.95), m["iron"], verts=4)
-        _paper_lantern(m, x, y, 0.82)
-    _scroll_rack(m, Wall("-x", -0.78), 0.3, z0=0.28, w=0.3, h=0.42)
-    _stone_lantern(m, -0.6, -1.35)
-    _stone_lantern(m, 0.6, -1.35)
-    _pine(m, -1.32, -1.0, s=0.9, seed=42)
-    _bamboo_fence(m, (1.4, -0.4), (1.4, 1.3))
-    _nobori(m, -1.35, 0.6, 1.5)
+    import medieval_asian
+
+    medieval_asian.library()
 
 
 
@@ -6036,100 +5906,9 @@ def _paifang(m, x, y, w=0.62, h=0.78, rot=0.0):
 
 
 def university_asian():
-    """An academy: a lecture hall and a library hall on stone platforms
-    under curved roofs, round a gravel court with a lotus pond, a bronze
-    censer, bamboo and a pine, entered through a memorial gateway. A brick
-    observatory terrace in the back corner carries bronze instruments."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=91)
-    gravel = paint("gravel", (0.78, 0.74, 0.64), (0.62, 0.58, 0.48), scale=30)
-    box((1.75, 1.75, 0.025), (-0.5, -0.5, 0.012), gravel)
-    for k in range(9):  # raked lines
-        box((1.6, 0.01, 0.028), (-0.5, -1.3 + k * 0.1, 0.014), tint(gravel, 0.85), bevel=False)
-    box((0.24, 1.7, 0.04), (-0.48, -0.5, 0.02), m["cut_stone"])  # the walk to the hall
+    import medieval_asian
 
-    # Lecture hall along the back.
-    _platform(m, -0.45, 0.9, 1.8, 0.95, 0.24, seed=91)
-    for k in range(2):
-        box((0.5 - k * 0.08, 0.2 - k * 0.08, 0.12), (-0.48, 0.36 + k * 0.06, 0.06 + k * 0.12), m["cut_stone"])
-    front_a, left_a = _asian_walls(m, -0.45, 0.92, 1.56, 0.74, 0.24, 1.0, bays_front=3, bays_left=2, door_bay=1, lit=((True, 0), (True, 2), (False, 0)))
-    tiled_pagoda(1.62, 0.8, 0.46, (-0.45, 0.92, 1.0), m["tile_dark"], overhang=0.3, flare=0.22, ridge=0.7, trim=m["team"], seed=91)
-    _plaque(m, front_a, -0.48, 0.92, w=0.34, out=0.05)
-    for x in (-1.15, 0.22):
-        cylinder(0.004, 0.1, (x, 0.5, 0.95), m["iron"], verts=4)
-        _paper_lantern(m, x, 0.5, 0.83)
-
-    # Library hall down the side, its gable end on the court.
-    _platform(m, 0.9, -0.45, 0.95, 1.8, 0.24, seed=92)
-    front_b, left_b = _asian_walls(m, 0.92, -0.45, 0.74, 1.56, 0.24, 1.0, bays_front=1, bays_left=3, door_bay=0, lit=((False, 0), (False, 2)))
-    roof_b = _root(0.92, -0.45, 1.0, math.radians(90))
-    tiled_pagoda(1.62, 0.8, 0.46, (0, 0, 0), m["tile_dark"], overhang=0.3, flare=0.22, ridge=0.7, trim=m["team"], seed=92, parent=roof_b)
-    _plaque(m, front_b, 0.92, 0.9, w=0.26, out=0.05)
-    for k in range(2):
-        box((0.36 - k * 0.06, 0.18 - k * 0.06, 0.12), (0.92, -1.42 + k * 0.05, 0.06 + k * 0.12), m["cut_stone"])
-
-    # Observatory terrace of grey brick, crenellated, with an armillary
-    # sphere on a dragon stand and a celestial globe in a cradle.
-    tx, ty, half = 0.95, 0.95, 0.42
-    brick = paint("grey_brick", (0.58, 0.56, 0.54), (0.42, 0.41, 0.4), scale=9)
-    box((2 * half, 2 * half, 1.62), (tx, ty, 0.81), tint(brick, 0.7))
-    for side in ("-x", "-y"):
-        masonry(Wall(side, (tx if side == "-x" else ty) - half), (ty if side == "-x" else tx) - half, (ty if side == "-x" else tx) + half, 0.9, 1.56, brick, block=(0.16, 0.07), proud=0.008, gap=0.01, seed=93, shade=0.07)
-    box((2 * half + 0.06, 2 * half + 0.06, 0.06), (tx, ty, 1.6), m["stone"])
-    for k in range(6):
-        for side in (-1, 1):
-            u = -half + 0.07 + k * (2 * half - 0.14) / 5
-            box((0.09, 0.06, 0.1), (tx + u, ty + side * half, 1.68), brick)
-            box((0.06, 0.09, 0.1), (tx + side * half, ty + u, 1.68), brick)
-    bronze = m["copper"]
-    ax, ay = tx - 0.12, ty - 0.1
-    for k in range(4):  # the stand's curving legs
-        a = math.pi / 4 + k * math.pi / 2
-        mb = MeshBuilder("dragon_leg")
-        mb.tube([(ax + 0.16 * math.cos(a), ay + 0.16 * math.sin(a), 1.63), (ax + 0.12 * math.cos(a), ay + 0.12 * math.sin(a), 1.8), (ax + 0.05 * math.cos(a), ay + 0.05 * math.sin(a), 1.88)], 0.018, bronze, radius_end=0.012)
-        mb.finish()
-    ring(0.12, 0.014, (ax, ay, 1.7), bronze, segments=16)
-    _armillary(m, ax, ay, 2.06, r=0.19, mat=bronze)
-    gx, gy = tx + 0.2, ty + 0.18
-    box((0.14, 0.04, 0.12), (gx, gy, 1.69), bronze)
-    ring(0.11, 0.012, (gx, gy, 1.84), bronze, rot=(math.radians(90), 0, math.radians(30)), segments=20)
-    sphere(0.1, (gx, gy, 1.84), paint("star_globe", (0.18, 0.22, 0.36), (0.1, 0.12, 0.22), scale=5), subdiv=3)
-    for k in range(6):
-        a = k * 1.1
-        sphere(0.012, (gx + 0.095 * math.cos(a), gy + 0.095 * math.sin(a) * 0.5, 1.84 + 0.05 * math.sin(a * 2)), m["gold"], subdiv=1)
-
-    # The court: a lotus pond, the censer, a reading table, a pine and
-    # bamboo, stone lanterns.
-    px, py = -0.95, -0.75
-    cylinder(0.3, 0.05, (px, py, 0.025), m["cut_stone"], verts=24).scale = (1.0, 0.75, 1.0)
-    cylinder(0.26, 0.052, (px, py, 0.027), m["water"], verts=24).scale = (1.0, 0.72, 1.0)
-    for k, (dx, dy) in enumerate(((-0.1, 0.05), (0.08, -0.06), (0.12, 0.08), (-0.05, -0.1))):
-        cylinder(0.045, 0.006, (px + dx, py + dy, 0.056), m["leaf"], verts=10)
-        if k % 2 == 0:
-            sphere(0.022, (px + dx, py + dy, 0.075), paint("lotus", (0.96, 0.7, 0.78), (0.8, 0.48, 0.58), scale=8), scale=(1, 1, 0.8), subdiv=1)
-    _ding(m, -0.48, -0.3, s=1.1)
-    box((0.32, 0.22, 0.04), (-1.0, -0.05, 0.26), m["stone"])
-    box((0.08, 0.08, 0.24), (-1.0, -0.05, 0.12), m["stone"])
-    for dx in (-0.22, 0.22):
-        cylinder(0.06, 0.16, (-1.0 + dx, -0.05, 0.08), m["stone"], verts=10)
-    box((0.07, 0.05, 0.02), (-1.08, -0.08, 0.29), m["coal"])
-    cylinder(0.02, 0.18, (-0.95, -0.02, 0.3), m["paper"], verts=8, rot=(0, math.radians(90), 0.3))
-    _book_stack(m, -0.92, -0.1, z=0.28, n=2, seed=9)
-    _pine(m, -1.15, 0.2, s=1.1, seed=91)
-    _bamboo_clump(m, 0.15, -1.15, seed=92)
-    _stone_lantern(m, -0.75, -1.15, s=0.9)
-    _stone_lantern(m, -0.2, -1.15, s=0.9)
-    # Low white walls with dark tile caps, and the gateway.
-    for a, b in (((-1.42, -1.42), (-0.82, -1.42)), ((-0.14, -1.42), (0.42, -1.42)), ((-1.42, -1.42), (-1.42, 0.42))):
-        ln = math.hypot(b[0] - a[0], b[1] - a[1])
-        ang = math.atan2(b[1] - a[1], b[0] - a[0])
-        root = _root((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.0, ang)
-        box((ln, 0.1, 0.26), (0, 0, 0.13), m["plaster"], parent=root)
-        box((ln + 0.02, 0.12, 0.04), (0, 0, 0.03), m["stone"], parent=root)
-        tiled_gable(ln, 0.1, 0.05, (0, 0, 0.26), m["tile_dark"], style="pagoda", overhang=0.04, thickness=0.02, seed=94, parent=root)
-    _paifang(m, -0.48, -1.42, w=0.6, h=0.82)
-    _nobori(m, -0.9, -1.3, 1.2)
-    _nobori(m, -0.06, -1.3, 1.2)
+    medieval_asian.university()
 
 
 # Dockyards -------------------------------------------------------------------
@@ -7522,56 +7301,9 @@ def temple_mediterranean():
 
 
 def temple_asian():
-    """A temple hall on a high stone platform: lacquered posts and paper
-    screens under a double roof of curved tiles, its eaves trimmed in team
-    colour, a gilt finial on the ridge and lanterns hung from the eaves;
-    stairs up the front, a bronze censer, stone lanterns and a roofed gate."""
-    m = BM()
-    dirt_patch(1.5, 1.5, seed=97)
-    hx, hy = 0.12, 0.32
-    PH = 0.36
-    _platform(m, hx, hy, 2.3, 1.95, PH, seed=97)
-    # Stairs up the front.
-    sy = hy - 1.95 / 2
-    for k in range(3):
-        box((0.62, 0.36 - k * 0.12, PH / 3 * (k + 1)), (hx, sy - 0.18 + k * 0.06, PH / 6 * (k + 1)), m["cut_stone"])
-    for s in (-1, 1):
-        box((0.06, 0.38, PH + 0.08), (hx + s * 0.34, sy - 0.17, (PH + 0.08) / 2), m["stone"], rot=(0.0, 0, 0))
-    _railing(m, (hx - 1.1, sy + 0.08), (hx - 0.4, sy + 0.08), z=PH)
-    _railing(m, (hx + 0.4, sy + 0.08), (hx + 1.1, sy + 0.08), z=PH)
-    _railing(m, (hx - 1.1, sy + 0.08), (hx - 1.1, hy + 0.9), z=PH)
-    # The hall, five bays across, its middle one the doors.
-    W, D = 1.66, 1.2
-    Z1 = PH + 0.84
-    _asian_walls(m, hx, hy + 0.08, W, D, PH, Z1, bays_front=5, bays_left=3, door_bay=2, lit=((True, 1), (True, 3), (False, 1)))
-    _plaque(m, Wall("-y", hy + 0.08 - D / 2), hx, Z1 - 0.18, w=0.3, h=0.1, out=0.03)
-    # The lower roof all round, and an upper storey under the main roof.
-    tiled_pagoda(W, D, 0.34, (hx, hy + 0.08, Z1), m["tile_dark"], overhang=0.34, flare=0.2, ridge=W * 0.3, sag=0.1, trim=m["team"], seed=97)
-    U0, U1 = Z1 + 0.22, Z1 + 0.6
-    _asian_walls(m, hx, hy + 0.1, 1.16, 0.74, U0 - 0.06, U1, bays_front=3, bays_left=2, lit=((True, 1),))
-    tiled_pagoda(1.16, 0.74, 0.5, (hx, hy + 0.1, U1), m["tile_dark"], overhang=0.36, flare=0.24, ridge=0.6, sag=0.12, trim=m["team"], seed=98)
-    # A gilt finial on the middle of the ridge.
-    fz = U1 + 0.5 + 0.06
-    cylinder(0.06, 0.06, (hx, hy + 0.1, fz), m["gold"], verts=12)
-    for k in range(4):
-        cylinder(0.055 - k * 0.01, 0.022, (hx, hy + 0.1, fz + 0.06 + k * 0.05), m["gold"], verts=12)
-    sphere(0.045, (hx, hy + 0.1, fz + 0.28), m["gold"], subdiv=2)
-    cylinder(0.012, 0.12, (hx, hy + 0.1, fz + 0.37), m["gold"], verts=6)
-    # Lanterns hung from the lower eave's corners.
-    for (x, y) in ((hx - W / 2 - 0.2, hy + 0.08 - D / 2 - 0.2), (hx + W / 2 + 0.2, hy + 0.08 - D / 2 - 0.2), (hx - W / 2 - 0.2, hy + 0.08 + D / 2 + 0.2)):
-        cylinder(0.004, 0.14, (x, y, Z1 - 0.05), m["iron"], verts=4)
-        _paper_lantern(m, x, y, Z1 - 0.18, r=0.055)
-    # The courtyard: a bronze censer, stone lanterns and a roofed gate.
-    _ding(m, hx, -1.0, s=0.75)
-    _stone_lantern(m, hx - 0.62, -1.18, s=0.9)
-    _stone_lantern(m, hx + 0.62, -1.18, s=0.9)
-    _path(m, [(hx, -1.48), (hx, -1.2)], seed=97, r=0.1)
-    _paifang(m, hx, -1.38, w=0.56, h=0.64)
-    _pine(m, -1.25, -1.2, s=0.85, seed=97)
-    _pine(m, 1.3, 1.2, s=0.8, seed=98)
-    _nobori(m, -1.38, 0.2, 1.4)
-    _nobori(m, -1.38, -0.5, 1.4)
-    _bamboo_fence(m, (1.42, -0.9), (1.42, 0.6))
+    import medieval_asian
+
+    medieval_asian.temple()
 
 
 # Fish ------------------------------------------------------------------------

@@ -68,7 +68,14 @@ fn roads_appear_once_a_building_finishes() {
     let (mut runtime, layout) = rich_runtime(12345);
     let (sx, sz) = layout.start;
     // From the start, a ring of road round the town center.
-    let town_ring = ring(4, sx, sz);
+    let town_ring = ring(
+        runtime
+            .building_def(BuildingType::TownCenter)
+            .unwrap()
+            .footprint,
+        sx,
+        sz,
+    );
     let open = open_tiles(&runtime);
     let town_road: Vec<(i32, i32)> = town_ring.iter().copied().filter(|&t| open(t)).collect();
     assert!(town_road.len() >= town_ring.len() / 2);

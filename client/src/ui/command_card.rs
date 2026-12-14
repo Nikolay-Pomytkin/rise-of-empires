@@ -1226,8 +1226,7 @@ fn choose_card(
         return Card::Note {
             title: "Trade".to_owned(),
             lines: vec![
-                "Right click your market or town center in another city to trade with it."
-                    .to_owned(),
+                "Right click another city or its market to trade with it.".to_owned(),
                 "Each trip pays gold, more the farther apart the cities are.".to_owned(),
                 "Any other order ends their trading.".to_owned(),
             ],
@@ -1315,7 +1314,7 @@ fn choose_card(
             _ if def.exchange => "Every player trades at the same prices.".to_owned(),
             _ if def.trains.iter().any(|&unit| trades(session, unit)) => {
                 "A caravan sets out at once for your farthest city. Select caravans and right \
-                 click your market or town center in another city to trade with it: they are \
+                 click another city or its market to trade with it: they are \
                  paid gold at each end, more the farther apart the cities are."
                     .to_owned()
             }
@@ -1347,7 +1346,7 @@ fn choose_card(
                         .map_or(0, |owner| info.modifiers(owner, snapshot).city_range_bonus)
                         as f32;
                 vec![format!(
-                    "While it stands, this city's town center shoots at enemies within {range:.0} tiles of its walls. Religion reaches further; taxation pays gold for your land."
+                    "While it stands, this city shoots at enemies within {range:.0} tiles of its walls. Religion reaches further; taxation pays gold for your land."
                 )]
             }
             (Some(boost), Some(info)) => {

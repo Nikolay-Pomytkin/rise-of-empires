@@ -374,6 +374,9 @@ def gate(axis="x", at=(0.0, 0.0), seed=0, tier=0, wings=True, run_half=GATEHOUSE
     start above the spans."""
     m = _mats()
     run = _Run(axis, at)
+    import building_finish
+
+    building_finish.gate_lights(run, TOWER_FRONT, 1)
     brick, dressing = m["brick"], m["dressing"]
     g, d, p, f = POST_HALF, GATE_HALF, PASSAGE, FACADE
     ti, to, tf = TOWER_IN, TOWER_OUT, TOWER_FRONT

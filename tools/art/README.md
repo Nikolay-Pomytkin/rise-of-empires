@@ -13,7 +13,27 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 ## Review units
 
-See [Unit review](../../docs/miniatures.md) for the full roster, in-game controls and browser packing checks.
+See [Unit review](../../docs/miniatures.md) for the full roster, in-game checks and browser packing checks.
+
+## Rebuild the building sets
+
+Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 15 combinations of architecture and size. Their shared 5×5 construction scaffold belongs to `sites`.
+
+```bash
+set -e
+group=medieval
+names=($(python3 tools/art/buildings.py "$group"))
+blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/render_all.py \
+  -- "target/architecture/$group" "${names[@]}"
+python3 tools/art/post.py "target/architecture/$group" --only "${names[@]}"
+python3 tools/art/check_buildings.py client/assets
+```
+
+The model registry applies the quarter builders after resolving inherited looks. Each builder receives a manifest key and a callable for the original local model. Some lots use that model as a starting point for new structures, others replace it. The same builder supplies the portrait. `TOPS` and `PORTRAIT_FRAMING` can adjust the two cameras independently. Model a dock with water toward +X, then let the registry rotate the entire assembly. Keep the six seasonal farm frames together for a common crop. All university models use `medieval_asian.BENCHES` at a seat height of 0.289 tiles.
+
+`building_finish.py` sets the architecture's daylight, material variation and grain at bake time. `landmarks.py` adds details to each wonder. The curved wall strips use the same materials in even light. When changing wall materials, also run the two commands listed in `blender/bake_wall_strips.py`.
+
+Each university class is a transparent group of seated readers rendered at the same ground origin as the building. Rebuild all six groups when moving the benches. The empty benches belong to the main sprite. The university workplace supplies the count during a match.
 
 ## Run it
 
