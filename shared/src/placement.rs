@@ -86,7 +86,7 @@ impl BuildingType {
     /// Lower-case plural for messages ("farms", "libraries").
     pub fn plural(self) -> &'static str {
         match self {
-            BuildingType::TownCenter => "town centers",
+            BuildingType::TownCenter => "cities",
             BuildingType::Barracks => "barracks",
             BuildingType::Farm => "farms",
             BuildingType::LumberCamp => "lumber camps",
@@ -130,7 +130,7 @@ impl BuildingType {
     /// Lower-case name for messages ("farm", "lumber mill").
     pub fn noun(self) -> &'static str {
         match self {
-            BuildingType::TownCenter => "town center",
+            BuildingType::TownCenter => "city",
             BuildingType::Barracks => "barracks",
             BuildingType::Farm => "farm",
             BuildingType::LumberCamp => "lumber camp",

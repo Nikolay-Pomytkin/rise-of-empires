@@ -994,10 +994,10 @@ fn units_cannot_slip_diagonally_between_corner_touching_wall_pieces() {
     let bx = sx.round() as i32 + 10;
     let bz = sz.round() as i32;
     let wall = runtime.building_def(BuildingType::Wall).unwrap().clone();
-    // Build a diamond enclosure (radius 14, > CLOSED_SPACE_CELLS = 1024 cells
+    // Build a diamond enclosure (radius 16, > CLOSED_SPACE_CELLS = 1024 cells
     // inside so `hemmed_in` escape never triggers) whose four sides are pure
     // diagonal corner-touching wall pieces (zero shared edges).
-    let r = 14i32;
+    let r = 16i32;
     for k in 0..r {
         for (tx, tz) in [
             (bx + k, bz - r + k),
@@ -1019,7 +1019,7 @@ fn units_cannot_slip_diagonally_between_corner_touching_wall_pieces() {
         ));
     }
     let mut outside_rivals = Vec::new();
-    for (ox, oz) in [(8.5, 8.5), (-8.5, 8.5), (8.5, -8.5), (-8.5, -8.5)] {
+    for (ox, oz) in [(9.5, 9.5), (-9.5, 9.5), (9.5, -9.5), (-9.5, -9.5)] {
         outside_rivals.push(spawn_citizen(
             &mut runtime,
             RIVAL,

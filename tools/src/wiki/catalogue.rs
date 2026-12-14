@@ -262,7 +262,7 @@ fn unit_article(data: &Data, unit: UnitType) -> Page {
     }
     if def.trades {
         notes.push(
-            "Walks between two of your markets or town centers in different cities, and is paid gold at each: the farther apart they are, the more. A new one sets out by itself for your farthest city; right click your market or town center in another city to send it there. See <a href=\"economy.html#trade\">Trade</a>."
+            "Walks between two cities or their markets, and is paid gold at each: the farther apart they are, the more. A new one sets out by itself for your farthest city; right click another city or its market to send it there. See <a href=\"economy.html#trade\">Trade</a>."
                 .to_owned(),
         );
     }
@@ -619,6 +619,7 @@ fn storage_line(bundle: &shared::ResourceBundle) -> String {
 fn building_notes(data: &Data, building: BuildingType) -> Vec<String> {
     match building {
         BuildingType::TownCenter => vec![
+            "From the Medieval Age, five distinct local building types make a Large City. From the Industrial Age, nine make a Major City. All sizes use the same lot.".to_owned(),
             format!(
                 "Founds a city. Its borders reach {} tiles and its city {} tiles (see <a href=\"economy.html#borders\">Borders and cities</a>).",
                 tiles(shared::BORDER_RADIUS),
@@ -1560,7 +1561,7 @@ fn empires_index(data: &Data) -> Page {
     }
     body.push_str("</tbody></table></div>\n");
 
-    body.push_str("<h2 id=\"cultures\">Cultures</h2>\n<p>Empires of one culture share their buildings' and citizens' look.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Culture</th><th>Empires</th><th>Town center</th></tr></thead>\n<tbody>\n");
+    body.push_str("<h2 id=\"cultures\">Cultures</h2>\n<p>Empires of one culture share their buildings' and citizens' look.</p>\n<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Culture</th><th>Empires</th><th>Small City</th></tr></thead>\n<tbody>\n");
     for culture in Culture::ALL {
         let members: Vec<String> = data
             .empires

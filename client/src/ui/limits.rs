@@ -141,7 +141,7 @@ pub fn ui_limits_panel(
                             } else {
                                 line(
                                     ui,
-                                    "Citizens found a city by building a town center anywhere inside your borders.",
+                                    "Citizens can found a Small City on a clear 5×5 lot inside your borders.",
                                 );
                             }
                         });

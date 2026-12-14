@@ -10,8 +10,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Stroke};
 use shared::{
-    CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, PlayerId, QueueKind,
-    ResourceType, UnitType,
+    CitizenActivity, EntityId, EntitySnapshot, EntityType, GameCommand, QueueKind, ResourceType,
+    UnitType,
 };
 
 use super::theme::{self, palette};
@@ -73,7 +73,14 @@ pub fn ui_selection_panel(
                 (_, Some(info)) => info.era_of(entity.owner),
                 _ => 1,
             };
-            let layers = art.as_ref()?.portrait(shown, culture, era)?;
+            let art = art.as_ref()?;
+            let layers = if shown == EntityType::Building(shared::BuildingType::TownCenter) {
+                let size = session.info.as_ref()?.city_size(entity.id, entity.owner);
+                art.cultured_portrait(size.art(), culture, era)
+                    .or_else(|| art.portrait(shown, culture, era))?
+            } else {
+                art.portrait(shown, culture, era)?
+            };
             Some(theme::Portrait::register(
                 &mut contexts,
                 &layers,
@@ -96,8 +103,18 @@ pub fn ui_selection_panel(
         _ => None,
     };
     let me = selection.active_player;
-    // One of the player's own scholars, out of its university.
+    // Growth for our cities, or instructions for an unseated scholar.
     let note = match selected.as_slice() {
+        [one]
+            if one.owner == Some(me)
+                && one.entity_type == EntityType::Building(shared::BuildingType::TownCenter)
+                && one.construction.is_none() =>
+        {
+            session.info.as_ref().map(|info| {
+                info.city_size(one.id, one.owner)
+                    .progress(info.city_types(one.id))
+            })
+        }
         [one] if one.owner == Some(me) => back_inside_note(&session, one),
         _ => None,
     };
@@ -134,7 +151,13 @@ pub fn ui_selection_panel(
             .unwrap_or_else(|| id.to_owned())
     };
     // A unit by its owner's tier ("Pikeman"), a building by its name.
-    let thing_name = |kind: EntityType, owner: Option<PlayerId>| -> String {
+    let thing_name = |kind: EntityType, entity: &EntitySnapshot| -> String {
+        if let (EntityType::Building(shared::BuildingType::TownCenter), Some(info)) =
+            (kind, &session.info)
+        {
+            return info.city_size(entity.id, entity.owner).name().to_owned();
+        }
+        let owner = entity.owner;
         session
             .info
             .as_ref()
@@ -266,7 +289,7 @@ struct Names<'a> {
     /// Research, by id: "Classical Age", "Militia Drill".
     tech: &'a dyn Fn(&str) -> String,
     /// A unit, by its owner's tier, or a building.
-    thing: &'a dyn Fn(EntityType, Option<PlayerId>) -> String,
+    thing: &'a dyn Fn(EntityType, &EntitySnapshot) -> String,
 }
 
 /// Lines under a single selection's name, where they apply.
@@ -325,7 +348,7 @@ fn single(
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
     let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
-    let kind = (names.thing)(shown_as(entity), entity.owner);
+    let kind = (names.thing)(shown_as(entity), entity);
     paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
 
     let painter = ui.painter();
@@ -343,7 +366,7 @@ fn single(
     // city's, a citizen who is a scholar.
     let is_a = match (lines.city_name, entity.vocation) {
         (Some(_), _) => Some(kind.clone()),
-        (None, Some(_)) => Some((names.thing)(entity.entity_type, entity.owner)),
+        (None, Some(_)) => Some((names.thing)(entity.entity_type, entity)),
         (None, None) => None,
     };
     let id = match is_a {
@@ -712,7 +735,7 @@ fn grid(
         let (row, col) = (index / columns, index % columns);
         let min = area.min + vec2(col as f32 * (SMALL + GAP), row as f32 * (cell.y + GAP));
         let rect = Rect::from_min_size(min, vec2(SMALL, SMALL));
-        let kind = (names.thing)(shown_as(entity), entity.owner);
+        let kind = (names.thing)(shown_as(entity), entity);
         let response = ui
             .interact(
                 rect,
@@ -823,7 +846,7 @@ fn status_line(entity: &EntitySnapshot, names: &Names) -> Option<String> {
             let doing = match &first.kind {
                 QueueKind::Unit(unit) => format!(
                     "Training {}",
-                    (names.thing)(EntityType::Unit(*unit), entity.owner)
+                    (names.thing)(EntityType::Unit(*unit), entity)
                 ),
                 QueueKind::Research(id) => format!("Researching {}", (names.tech)(id)),
             };
@@ -923,7 +946,7 @@ fn kind_label(kind: EntityType) -> &'static str {
         EntityType::Unit(UnitType::Trebuchet) => "Trebuchet",
         EntityType::Unit(UnitType::Caravan) => "Caravan",
         EntityType::Unit(UnitType::Merchant) => "Merchant",
-        EntityType::Building(shared::BuildingType::TownCenter) => "Town Center",
+        EntityType::Building(shared::BuildingType::TownCenter) => "Small City",
         EntityType::Building(shared::BuildingType::Barracks) => "Barracks",
         EntityType::Building(shared::BuildingType::Farm) => "Farm",
         EntityType::Building(shared::BuildingType::LumberCamp) => "Lumber Camp",
@@ -979,7 +1002,7 @@ mod tests {
             id: EntityId::new(7),
             entity_type: kind,
             position: [0.0; 3],
-            owner: Some(PlayerId::PLAYER_1),
+            owner: Some(shared::PlayerId::PLAYER_1),
             health: Some((10, 25)),
             selected_by: Vec::new(),
             citizen: None,
@@ -1004,7 +1027,7 @@ mod tests {
         format!("<{id}>")
     }
 
-    fn thing(kind: EntityType, _: Option<PlayerId>) -> String {
+    fn thing(kind: EntityType, _: &EntitySnapshot) -> String {
         kind_label(kind).to_owned()
     }
 

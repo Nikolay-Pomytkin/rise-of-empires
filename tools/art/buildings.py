@@ -18,12 +18,11 @@ WONDERS = {
         (MANIFEST.parents[3] / "assets/data/buildings.roe").read_text(),
     )
 }
-DISTRICT = {f"{name}_asian" for name in ("town_center", "temple", "barracks", "stable", "library", "university")}
 
 
 def batch(name):
-    if name in DISTRICT or name.startswith("university_class_"):
-        return "district"
+    if name.startswith("town_center"):
+        return "cities"
     if name.startswith(("gate_small_", "wall_post")):
         return "walls"
     if name.startswith(("merchant_camp", "scaffold_")):

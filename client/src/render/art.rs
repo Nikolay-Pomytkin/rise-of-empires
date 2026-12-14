@@ -810,6 +810,11 @@ fn wanted_looks(
     let mut wanted: BTreeMap<String, Vec<Culture>> = BTreeMap::new();
     for &(culture, era) in pairs {
         for base in bases {
+            // Do not load a future medieval city as an ancient fallback.
+            if base == crate::cities::CitySize::Large.art() && era_key(keys, era) == Some("ancient")
+            {
+                continue;
+            }
             let best = looks(base, culture, era_key(keys, era), own)
                 .into_iter()
                 .find(|name| has(name));
@@ -1370,6 +1375,10 @@ impl ArtAssets {
             EntityType::ResourceNode(ResourceType::Oil) => "oil_seep",
             EntityType::ResourceNode(ResourceType::Gold | ResourceType::Knowledge) => return None,
         };
+        self.cultured_portrait(name, culture, era)
+    }
+
+    pub fn cultured_portrait(&self, name: &str, culture: Culture, era: u8) -> Option<Layered> {
         looks(
             name,
             culture,
@@ -1463,7 +1472,7 @@ fn unit_art(unit: UnitType) -> Option<&'static str> {
 /// Sprite and portrait name for a building type.
 pub fn building_art(building: BuildingType) -> &'static str {
     match building {
-        BuildingType::TownCenter => "town_center",
+        BuildingType::TownCenter => crate::cities::CitySize::Small.art(),
         BuildingType::Barracks => "barracks",
         BuildingType::Farm => "farm",
         BuildingType::LumberCamp => "lumber_camp",
@@ -2279,26 +2288,6 @@ fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: K
     }
 }
 
-fn district_defs() -> HashMap<String, SpriteDef> {
-    ron::from_str(include_str!("../../assets/review/river/before.roe"))
-        .expect("district comparison manifest")
-}
-
-fn city_studies() -> HashMap<String, SpriteDef> {
-    ron::from_str(include_str!("../../assets/review/river/cities.roe"))
-        .expect("district city stages")
-}
-
-/// Only the opt-in district review requests these images. Keep the same
-/// loader and retained base pixels as normal buildings for unit occlusion.
-pub(crate) fn district_sprites(asset_server: &AssetServer) -> HashMap<String, ArtSprite> {
-    district_defs()
-        .into_iter()
-        .chain(city_studies())
-        .map(|(key, def)| (key, sprite_art(asset_server, &def, 3.0)))
-        .collect()
-}
-
 fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
     let density = def.density.unwrap_or(density);
     ArtSprite {
@@ -2647,20 +2636,9 @@ mod tests {
         let all = |(base, team, silhouette): (String, Option<String>, Option<String>)| {
             std::iter::once(base).chain(team).chain(silhouette)
         };
-        let original = district_defs();
-        let cities = city_studies();
-        for tier in ["small", "large", "major"] {
-            assert!(cities.contains_key(&format!("city_{tier}_asian")));
-        }
-        assert_eq!(original.len(), 6);
-        assert!(original
-            .keys()
-            .all(|name| manifest.sprites.contains_key(name)));
         let mut paths: Vec<String> = manifest
             .sprites
             .values()
-            .chain(original.values())
-            .chain(cities.values())
             .flat_map(|def| all(layer_paths(&def.path, false)))
             .collect();
         for citizen in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {
@@ -3222,6 +3200,51 @@ mod tests {
         assert_eq!(apart["barracks"], [European]);
         assert!(!apart.contains_key("barracks_asian"));
         assert_eq!(apart.len(), 4);
+    }
+
+    #[test]
+    fn each_city_size_has_a_matching_map_and_selection_look_in_its_age() {
+        use crate::cities::CitySize::*;
+        let keys = era_keys();
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
+        for culture in Culture::ALL {
+            for era in 1..=4 {
+                let wanted = wanted_looks(
+                    &catalog.bases,
+                    &[(culture, era)],
+                    &keys,
+                    &catalog.own_era_looks,
+                    |name| catalog.looks.contains_key(name),
+                );
+                let mut city_count = 0;
+                for size in [Small, Large, Major].into_iter().take(usize::from(era)) {
+                    let mut expected = if era < 3 {
+                        cultured(size.art(), culture)
+                    } else {
+                        size.art().to_owned()
+                    };
+                    if let Some(key) = era_key(&keys, era) {
+                        expected.push('_');
+                        expected.push_str(key);
+                    }
+                    assert!(wanted.contains_key(&expected), "{expected}");
+                    assert!(manifest.portraits.contains_key(&expected), "{expected}");
+                    assert!(
+                        manifest.sprites[&expected].path.contains("{layer}"),
+                        "{expected}"
+                    );
+                    city_count += 1;
+                }
+                assert_eq!(
+                    wanted
+                        .keys()
+                        .filter(|n| n.starts_with("town_center"))
+                        .count(),
+                    city_count
+                );
+            }
+        }
     }
 
     #[test]

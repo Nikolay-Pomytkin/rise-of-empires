@@ -205,7 +205,7 @@ fn main_page(data: &Data) -> Page {
             shared::MAX_PLAYERS,
             shared::MAX_AI_OPPONENTS
         ),
-        "Town centers are captured, never destroyed.".to_owned(),
+        "Cities are captured, never destroyed.".to_owned(),
     ];
     body.push_str("<h2 id=\"glance\">At a glance</h2>\n");
     body.push_str(&list(&facts));
@@ -343,15 +343,16 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"borders\">Borders and cities</h2>\n");
     body.push_str(&list(&[
         format!(
-            "Each {} claims the land within {} tiles. Civic research pushes that out.",
-            name_of(data, BuildingType::TownCenter),
+            "Each city claims the land within {} tiles. Civic research pushes that out.",
             tiles(shared::BORDER_RADIUS)
         ),
         format!(
-            "Its city is the disc {} tiles out. {} must have their centre in a city.",
+            "Its district extends {} tiles from the centre. {} must have their centre in a city.",
             tiles(shared::CITY_RADIUS),
             city_buildings(data)
         ),
+        "Every city starts as a Small City on a 5×5 lot. From the Medieval Age, five distinct building types make it a Large City. From the Industrial Age, nine make it a Major City.".to_owned(),
+        "Only finished, settled buildings in the city count. The city itself, walls and gates do not count. A building in overlapping districts belongs to the nearest city of its owner. A city shrinks if it loses enough types. Its footprint and bonuses stay the same.".to_owned(),
         format!(
             "At most {} at first, and one more per level of <a href=\"technologies.html#civic\">Civic</a> research at a library.",
             super::base_city_limit()
@@ -419,7 +420,7 @@ fn economy(data: &Data) -> Page {
         .collect();
     let _ = writeln!(
         body,
-        "<p>Each town center stores {}. {} add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
+        "<p>Each city stores {}. {} add their own, and <a href=\"technologies.html#commerce\">Commerce</a> research and every <a href=\"technologies.html#ages\">age</a> add to every resource. Income past the limit is lost; refunds are paid in full.</p>",
         cost(&town_center.storage),
         capitalised(&and_list(&stores))
     );
@@ -448,18 +449,17 @@ fn economy(data: &Data) -> Page {
     body.push_str("<h2 id=\"roads\">Roads</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Roads lay themselves: a ring round every finished building, a way from each building in your borders to your nearest town center, and a trade road between two cities once a caravan has made the trip. Units on foot and horseback move {}% faster on them. Roads never block anything.</p>",
+        "<p>Roads lay themselves: a ring round every finished building, a way from each building in your borders to your nearest city, and a trade road between two cities once a caravan has made the trip. Units on foot and horseback move {}% faster on them. Roads never block anything.</p>",
         sim::systems::ROAD_SPEED_PERCENT - 100
     );
 
     body.push_str("<h2 id=\"trade\">Trade</h2>\n");
     let _ = writeln!(
         body,
-        "<p>Gold comes from {boat}s at fish sites, from {caravan}s and from <a href=\"combat.html#temples\">taxes</a>. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and {town}s) in different cities and is paid gold each time it arrives at one, unless it was last paid in that same city: a new caravan's first pay is at the far end, and going between a city's market and its town center pays nothing.</p>",
+        "<p>Gold comes from {boat}s at fish sites, from {caravan}s and from <a href=\"combat.html#temples\">taxes</a>. A {market} trains caravans, from the {age}, one per city. A caravan walks between two of your trade posts (markets and cities) in different cities and is paid gold each time it arrives at one, unless it was last paid in that same city: a new caravan's first pay is at the far end, and going between a city and its own market pays nothing.</p>",
         boat = unit_of(data, UnitType::FishingBoat),
         caravan = unit_of(data, UnitType::Caravan),
         market = name_of(data, BuildingType::Market),
-        town = name_of(data, BuildingType::TownCenter),
         age = data
             .building(BuildingType::Market)
             .required_age
@@ -487,7 +487,7 @@ fn economy(data: &Data) -> Page {
             })
         ),
         "The first time a caravan arrives at the far end of its route, a trade road is laid between the two, close to the straight line between them, and caravans walk it from then on, faster than over open ground. It lasts as long as both ends stand. Roads stay on land, so cities across water get none.".to_owned(),
-        "A new caravan sets out by itself for your farthest city. Select caravans and right click your market or town center in another city to send them there; any other order ends their trading.".to_owned(),
+        "A new caravan sets out by itself for your farthest city. Select caravans and right click another city or its market to send them there; any other order ends their trading.".to_owned(),
         "If one end of its route is lost, a caravan trades with your nearest other city instead, or stops if there is none. Caravans never fight.".to_owned(),
         "With a dockyard, caravans row across water by themselves, so cities on other islands trade too. Without one, a caravan trades only with cities on its own land.".to_owned(),
         "What trade brings in counts in your income, like work, and storage limits it.".to_owned(),
@@ -672,7 +672,7 @@ fn combat(data: &Data) -> Page {
 
     body.push_str("<h2 id=\"buildings\">Buildings</h2>\n");
     body.push_str(&list(&[
-        "A building brought to nothing is gone, with whatever it was training, except a town center (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
+        "A building brought to nothing is gone, with whatever it was training, except a city (below). A finished <a href=\"wonders.html\">wonder</a> can't be attacked at all.".to_owned(),
         "Right click a damaged building of yours with citizens to repair it, free, at the pace of construction.".to_owned(),
         format!(
             "Loot: whoever strikes the last blow on a rival's building takes {}% of its price, as far as their storage has room. A foundation yields that share of what was built of it, so a site just laid yields next to nothing.",
@@ -759,14 +759,13 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"temples\">Temples</h2>\n");
     let temple = data.building(BuildingType::Temple);
     let mut temple_lines = vec![format!(
-        "From the {}, one per city. While a finished {} stands in a city, its {} shoots at the nearest enemy unit within reach of its walls.",
+        "From the {}, one per city. While a finished {} stands in a city, the city shoots at the nearest enemy unit within reach of its walls.",
         temple
             .required_age
             .as_deref()
             .and_then(|age| data.game.tech_tree.get_age(age))
             .map_or("Classical Age", |age| age.name.as_str()),
         name_of(data, BuildingType::Temple),
-        name_of(data, BuildingType::TownCenter)
     )];
     if let Some(attack) = temple.arms_city {
         temple_lines.push(format!(
@@ -778,7 +777,7 @@ fn combat(data: &Data) -> Page {
         ));
     }
     temple_lines.push(
-        "<a href=\"technologies.html#religion\">Religion</a>, researched at a temple, pushes every temple's border further, lets the town centers they arm shoot further, and gives every town center more hit points.".to_owned(),
+        "<a href=\"technologies.html#religion\">Religion</a>, researched at a temple, pushes every temple's border further, lets the cities they arm shoot further, and gives every city more hit points.".to_owned(),
     );
     temple_lines.push(format!(
         "<a href=\"technologies.html#taxation\">Taxation</a>, also at a temple, pays gold every minute for the land inside your borders: at 100%, a gold for every {} land tiles, so a wider border pays more.",
@@ -789,10 +788,7 @@ fn combat(data: &Data) -> Page {
     body.push_str("<h2 id=\"capture\">Capturing cities</h2>\n");
     let assimilation = sim::ASSIMILATION_SECONDS;
     body.push_str(&list(&[
-        format!(
-            "A finished {} brought to nothing passes to whoever struck the last blow, at a third of its health.",
-            name_of(data, BuildingType::TownCenter)
-        ),
+        "A finished city brought to nothing passes to whoever struck the last blow, at a third of its health.".to_owned(),
         "The buildings in its city go with it, and the units inside them. What they were training is refunded to the old owner. The borders follow.".to_owned(),
         format!(
             "It then assimilates for {}: it trains and researches nothing and can't be repaired, and the old owner can still take it back.",
@@ -860,7 +856,7 @@ fn victory() -> Page {
     }
     body.push_str("</tbody></table></div>\n");
     body.push_str("<p>A player who is out loses their remaining cities to whoever took the last one, and everything else of theirs is removed.</p>\n");
-    body.push_str("<h2 id=\"resign\">Resigning</h2>\n<p><b>Resign</b> on the pause menu gives the match up, after asking. You are out as if conquered, but with no conqueror nobody inherits your empire: your units and buildings are removed and your land is free again. A finished <a href=\"wonders.html\">wonder</a> is the one exception, since the world never loses one: it goes to the rival whose town center is nearest. You can watch the rest of the match, and in your history it counts as a defeat. Computer opponents never resign.</p>\n");
+    body.push_str("<h2 id=\"resign\">Resigning</h2>\n<p><b>Resign</b> on the pause menu gives the match up, after asking. You are out as if conquered, but with no conqueror nobody inherits your empire: your units and buildings are removed and your land is free again. A finished <a href=\"wonders.html\">wonder</a> is the one exception, since the world never loses one: it goes to the rival whose city is nearest. You can watch the rest of the match, and in your history it counts as a defeat. Computer opponents never resign.</p>\n");
 
     body.push_str("<h2 id=\"score\">Score</h2>\n<p>Shown in the empires panel. Hover a row for the breakdown.</p>\n<div class=\"table-wrap\"><table class=\"stats compact\">\n<tbody>\n");
     for (what, points) in [
@@ -1048,7 +1044,7 @@ fn controls(data: &Data) -> Page {
         ("Drag", "Box select your units, never buildings. If the box holds both the army (soldiers, warships and scouts) and others (citizens, fishing boats, caravans), it takes whichever there are more of, the army on a tie"),
         ("<kbd>Shift</kbd> + drag", "Add the units in the box to the selection"),
         ("<kbd>Shift</kbd> + click", "Add to the selection"),
-        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or town center with caravans, trade with it. On a rare resource with merchants, camp at it"),
+        ("Right click", "Move. On a rival's unit or building, attack. On your building, build, work or repair; soldiers go into your castle. On a fish site with fishing boats, fish. On your market or city with caravans, trade with it. On a rare resource with merchants, camp at it"),
         ("Right drag", "Line the selection up in a formation where you pressed, facing the way you drag: hand-to-hand foot soldiers in front, then archers, then riders and vehicles, then siege engines and civilians. Rings on the ground show where each will stand"),
         ("Right click, building selected", rally.as_str()),
         ("Wheel", "Zoom"),
@@ -1077,7 +1073,7 @@ fn controls(data: &Data) -> Page {
 
     body.push_str("<h2 id=\"training\">Training</h2>\n");
     body.push_str(&keys(&[
-        ("<kbd>C</kbd>", "Citizen (town center)"),
+        ("<kbd>C</kbd>", "Citizen (city)"),
         ("<kbd>I</kbd> <kbd>H</kbd>", "Infantry, archer (barracks)"),
         (
             "<kbd>V</kbd> <kbd>M</kbd>",

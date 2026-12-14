@@ -242,6 +242,76 @@ fn world_digest(world: &World) -> u64 {
     h.finish()
 }
 
+/// An older city can grow in place only if the extra half tile on each
+/// side is free. Never silently move or destroy a neighbouring building,
+/// or let the server and presentation disagree on the city's walls.
+fn upgrade_city(
+    world: &World,
+    saved: &SavedMatch,
+    city: &mut SavedEntity,
+) -> Result<(), RestoreError> {
+    let Some(building) = city
+        .building
+        .as_mut()
+        .filter(|b| b.building_type == BuildingType::TownCenter)
+    else {
+        return Ok(());
+    };
+    let defs = &world.resource::<crate::GameData>().building_defs;
+    let size = defs
+        .for_type(BuildingType::TownCenter)
+        .expect("city definition")
+        .footprint;
+    if building.footprint == size {
+        return Ok(());
+    }
+    let pos = city
+        .position
+        .as_ref()
+        .ok_or_else(|| RestoreError::Damaged("city without a position".to_owned()))?;
+    let map = &world.resource::<WorldMap>().0;
+    let overlaps = |x, z, side| shared::squares_overlap(pos.x, pos.z, size, x, z, side);
+    if shared::footprint_tiles(size, pos.x, pos.z).any(|(x, z)| !map.is_land(x as f32, z as f32))
+        || saved
+            .entities
+            .iter()
+            .filter(|other| other.id != city.id)
+            .any(|other| {
+                let (Some(b), Some(at)) = (&other.building, &other.position) else {
+                    return false;
+                };
+                overlaps(
+                    at.x,
+                    at.z,
+                    if b.building_type == BuildingType::TownCenter {
+                        size
+                    } else {
+                        b.footprint
+                    },
+                )
+            })
+        || world.resource::<MapNodes>().all().iter().any(|node| {
+            overlaps(
+                node.position[0],
+                node.position[2],
+                node.resource.footprint(),
+            )
+        })
+        || world
+            .resource::<MapRares>()
+            .all()
+            .iter()
+            .any(|site| overlaps(site.position[0], site.position[2], shared::SITE_SIZE))
+    {
+        return Err(RestoreError::OtherWorld);
+    }
+    building.footprint = size;
+    if city.spawn_point.is_some() {
+        city.spawn_point = Some(SpawnPoint::in_front(size));
+    }
+    Ok(())
+}
+
 /// The units and buildings: everything with an id that isn't placed with
 /// the map.
 type Dynamic = (With<SimEntity>, Without<ResourceNode>, Without<RareSite>);
@@ -329,6 +399,7 @@ impl SimRuntime {
             // Base speed is cached in saves. Use the current tier's value
             // so existing units travel at the same pace as new recruits.
             let mut restored = saved_entity.clone();
+            upgrade_city(world, saved, &mut restored)?;
             if let Some(unit) = &mut restored.unit {
                 let defs = &world.resource::<crate::GameData>().unit_defs;
                 if let Some(def) = defs.for_tier(unit.unit_type, unit.tier) {

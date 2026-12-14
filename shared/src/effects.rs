@@ -142,8 +142,8 @@ impl Effect {
                 range,
                 hp_percent,
             } => format!(
-                "Temples push borders {border} more {}, the town centers they arm shoot \
-                 {range} more {}, and town centers have +{hp_percent}% hit points",
+                "Temples push borders {border} more {}, the cities they arm shoot \
+                 {range} more {}, and cities have +{hp_percent}% hit points",
                 tiles(*border),
                 tiles(*range)
             ),

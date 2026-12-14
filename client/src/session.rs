@@ -16,6 +16,7 @@ use shared::{
 };
 use sim::EmpireData;
 
+use crate::cities::CitySize;
 use crate::game_state::{GameSetupData, GameState};
 
 pub const DEFAULT_TICK_RATE: u32 = 20;
@@ -51,6 +52,8 @@ pub struct MatchInfo {
     rares: Vec<shared::MapRare>,
     data: sim::GameData,
     territory: Territory,
+    /// Local building types, counted once per snapshot for all cities.
+    city_types: BTreeMap<EntityId, BTreeSet<BuildingType>>,
     roads: RoadNetwork,
     /// Every tile a building stands on (even in part), finished or not, as
     /// of the same snapshot as `roads`, with that building's walls. And a
@@ -107,6 +110,7 @@ fn checked(requirements: &[shared::Requirement], holdings: &shared::Holdings) ->
 #[derive(Debug, Clone, Default)]
 struct Looks {
     era: u8,
+    largest_city: CitySize,
     tiers: BTreeMap<UnitType, u8>,
 }
 
@@ -130,6 +134,7 @@ impl MatchInfo {
         rares.sort_unstable_by_key(|site| site.id);
         Self {
             territory: Territory::compute(map.half(), &[]),
+            city_types: BTreeMap::new(),
             roads: RoadNetwork::default(),
             buildings: BTreeMap::new(),
             buildings_digest: 0,
@@ -145,19 +150,6 @@ impl MatchInfo {
             setup: setup.clone(),
             looks: BTreeMap::new(),
         }
-    }
-
-    /// District study only. Use a private copy of the building definition so
-    /// roads wrap the full lot. Call before observing the first snapshot.
-    pub(crate) fn set_study_city_footprint(&mut self, tiles: u32) {
-        debug_assert!(self.road_print.is_none());
-        self.data
-            .building_defs
-            .buildings
-            .iter_mut()
-            .find(|def| def.building_type == BuildingType::TownCenter)
-            .expect("town center definition")
-            .footprint = tiles;
     }
 
     /// The setup the match was started from: its map, its opponents, its
@@ -288,6 +280,18 @@ impl MatchInfo {
         self.looks
             .iter()
             .map(|(player, looks)| (*player, looks.era.max(1)))
+    }
+
+    pub fn city_types(&self, id: EntityId) -> usize {
+        self.city_types.get(&id).map_or(0, BTreeSet::len)
+    }
+
+    pub fn city_size(&self, id: EntityId, owner: Option<PlayerId>) -> CitySize {
+        owner
+            .and_then(|id| self.looks.get(&id))
+            .map_or(CitySize::Small, |looks| {
+                looks.largest_city.with_types(self.city_types(id))
+            })
     }
 
     /// What a unit or building of `owner`'s is called: a unit by its tier
@@ -495,6 +499,7 @@ impl MatchInfo {
             .iter()
             .map(|player| {
                 let looks = Looks {
+                    largest_city: CitySize::unlocked(&self.data.tech_tree, &player.current_age.0),
                     era: self.data.tech_tree.era_of(&player.current_age.0),
                     tiers: mods
                         .get(&player.id)
@@ -515,6 +520,31 @@ impl MatchInfo {
             sim::systems::snapshot_claims(&snapshot.entities, &self.data, reach);
         if claims != self.territory.claims() {
             self.territory = Territory::compute(self.map.half(), &claims);
+        }
+        // Count finished, settled neighbours only. Use the same ownership,
+        // radius and tie break as the city's economic bonuses. Rebuild on
+        // capture/settling as well as construction, even if roads didn't change.
+        self.city_types.clear();
+        for piece in &snapshot.entities {
+            let (EntityType::Building(kind), Some(owner)) = (piece.entity_type, piece.owner) else {
+                continue;
+            };
+            if kind == BuildingType::TownCenter
+                || kind.is_wall()
+                || piece.construction.is_some()
+                || piece.assimilating.is_some()
+            {
+                continue;
+            }
+            if let Some(city) = self
+                .territory
+                .city_at(owner, piece.position[0], piece.position[2])
+            {
+                self.city_types
+                    .entry(EntityId(city.id))
+                    .or_default()
+                    .insert(kind);
+            }
         }
         self.lay_roads(snapshot);
     }
@@ -1332,7 +1362,7 @@ pub fn begin_match(
         record.begin(&session, None, false, console.changes);
         let opponents = computer_players(&skirmish);
         *roster = if capture.scene == "medieval_people" {
-            crate::miniatures::people_roster()
+            crate::dev_capture::people_roster()
         } else {
             MatchRoster::build(setup.player_setup.as_ref(), &opponents, empires)
         };
@@ -1475,12 +1505,89 @@ mod tests {
     }
 
     #[test]
+    fn city_growth_tracks_age_and_distinct_settled_neighbours_on_each_snapshot() {
+        use crate::dev_capture::{scene_piece, scene_player};
+        use BuildingType::*;
+        use CitySize::*;
+        let mut info = MatchInfo::new(
+            DEFAULT_SEED,
+            &SkirmishSetup {
+                map: shared::MapKind::Open,
+                ..default()
+            },
+            Default::default(),
+        );
+        let me = PlayerId(1);
+        let rival = PlayerId(2);
+        let mut world = WorldSnapshot::new(1);
+        world.players = vec![
+            scene_player(me, "classical_age"),
+            scene_player(rival, "ancient_age"),
+        ];
+        let piece = |id, owner, kind, x, z| {
+            scene_piece(EntityId(id), owner, EntityType::Building(kind), x, z)
+        };
+        world.entities = vec![
+            piece(1, me, TownCenter, 0., 0.),
+            piece(2, me, TownCenter, 20., 0.),
+            piece(3, me, Farm, -5., 0.),
+            piece(4, me, Farm, 5., 0.),
+            piece(5, me, Barracks, 0., 5.),
+            piece(6, me, Market, 0., -5.),
+            piece(7, me, Library, -5., 5.),
+            piece(8, me, Wall, -6., 9.),
+            piece(9, me, Gate, -5., 9.),
+            piece(10, rival, LumberCamp, -5., -5.),
+            piece(11, me, Mine, -16., 0.),      // outside both
+            piece(12, me, University, 12., 0.), // closer to the second city
+            piece(13, me, Temple, 10., 5.),     // equally close, older city wins
+        ];
+        let size = |info: &mut MatchInfo, world: &WorldSnapshot| {
+            info.observe(world);
+            info.city_size(EntityId(1), world.entities[0].owner)
+        };
+        world.entities[12].construction = Some(0.9);
+        assert_eq!(size(&mut info, &world), Small);
+        assert_eq!(info.city_types(EntityId(1)), 4);
+        assert_eq!(info.city_types(EntityId(2)), 1);
+        assert_eq!(info.buildings().get(&(-2, -2)).unwrap().half, 2.5);
+        world.entities[12].construction = None;
+        assert_eq!(size(&mut info, &world), Small);
+        assert_eq!(info.city_types(EntityId(1)), 5);
+        world.players[0].current_age = shared::AgeId::new("medieval_age");
+        assert_eq!(size(&mut info, &world), Large);
+        world.entities[12].assimilating = Some(10);
+        assert_eq!(size(&mut info, &world), Small);
+        world.entities[12].assimilating = None;
+        let earlier = world.clone();
+        world.entities.extend([
+            piece(14, me, Stable, 5., -5.),
+            piece(15, me, Granary, 5., 5.),
+            piece(16, me, Smelter, 0., -9.),
+            piece(17, me, Castle, -9., -4.),
+        ]);
+        world.players[0].current_age = shared::AgeId::new("enlightenment_age");
+        assert_eq!(size(&mut info, &world), Large);
+        assert_eq!(info.city_types(EntityId(1)), 9);
+        world.players[0].current_age = shared::AgeId::new("industrial_age");
+        assert_eq!(size(&mut info, &world), Major);
+        world.entities.pop();
+        assert_eq!(size(&mut info, &world), Large);
+        world.entities[0].owner = Some(rival);
+        assert_eq!(size(&mut info, &world), Small);
+        assert_eq!(info.city_types(EntityId(1)), 1);
+        assert_eq!(size(&mut info, &earlier), Large);
+        assert_eq!(info.city_types(EntityId(1)), 5);
+    }
+
+    #[test]
     fn units_with_tiers_look_their_tier_and_the_rest_their_owners_era() {
         let mut info = MatchInfo::new(DEFAULT_SEED, &SkirmishSetup::default(), Default::default());
         let me = PlayerId::PLAYER_1;
         info.looks.insert(
             me,
             Looks {
+                largest_city: CitySize::Major,
                 era: 4,
                 tiers: BTreeMap::from([(UnitType::Infantry, 3)]),
             },

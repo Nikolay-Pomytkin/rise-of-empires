@@ -34,7 +34,7 @@ pub fn ui_resources_panel(
 
     let resources = &player.resources;
     // The buildings that raise each resource's storage, for the tooltip:
-    // "Granary +300, Town Center +500".
+    // "Granary +300, City +500".
     let storehouses = |resource: ResourceType| -> String {
         let Some(info) = session.info.as_ref() else {
             return String::new();
@@ -48,7 +48,14 @@ pub fn ui_resources_panel(
         defs.sort_by_key(|def| def.building_type == BuildingType::TownCenter);
         let mut parts: Vec<String> = defs
             .iter()
-            .map(|def| format!("{} +{}", def.name, def.storage.get(resource)))
+            .map(|def| {
+                let name = if def.building_type == BuildingType::TownCenter {
+                    "City"
+                } else {
+                    &def.name
+                };
+                format!("{name} +{}", def.storage.get(resource))
+            })
             .collect();
         parts.push("Commerce research".to_owned());
         parts.join(", ")

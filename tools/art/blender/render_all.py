@@ -111,6 +111,7 @@ STATIC = {
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),
+    "scaffold_5": (lambda: models.scaffold(5), (-2.75, -2.75, 0), (2.6, 2.6, 3.15), False),
     "scaffold_6": (lambda: models.scaffold(6), (-3.25, -3.25, 0), (3.1, 3.1, 3.75), False),
     # A merchant camped beside a rare site (merchant.py): a stall about a
     # tile across, one look for every culture and era.
@@ -832,7 +833,29 @@ def _register_quarters():
             PORTRAITS[name] = (harbour, aim, width, elevation, tint)
 
 
+def _register_cities():
+    import cities
+
+    # Each hall remains the focal point as the surrounding blocks fill in.
+    cultures = ("", "_mediterranean", "_asian")
+    stages = {s + "_ancient": 1 for s in cultures}
+    stages.update({s: 2 for s in cultures})
+    stages.update({"_industrial": 3, "_modern": 3})
+    for suffix, count in stages.items():
+        hall = STATIC["town_center" + suffix][0]
+        for level, stage in enumerate(("", "_large", "_major")[:count]):
+            name = "town_center" + stage + suffix
+
+            def model(b=hall, s=suffix, i=level):
+                cities.build(b, s, i)
+
+            height = (3.0, 3.64, 4.75)[level]
+            STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
+            PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
+
+
 _register_quarters()
+_register_cities()
 
 
 def _building_pass(scene, name):
@@ -1010,17 +1033,6 @@ def main():
             meta = json.load(f)
     meta["_config"] = {"supersample": SUPERSAMPLE, "density": DENSITY}
 
-    # The 5x5 city study has its own manifest, outside match assets.
-    if "district_cities" in only:
-        import medieval_city
-
-        for level, (tier, height) in enumerate((("small", 2.15), ("large", 2.96), ("major", 4.37))):
-            name = f"city_{tier}_asian"
-            STATIC[name] = (
-                lambda i=level: medieval_city.city(i),
-                (-2.67, -2.67, 0), (2.67, 2.67, height), True,
-            )
-            only.add(name)
     for name in STATIC:
         if not only or name in only:
             started = time.time()

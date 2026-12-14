@@ -83,7 +83,9 @@ RARE_SITES = tuple(
 # radius covers anything baked onto the ground (dirt patches), so selection
 # rings drawn under the sprite stay visible around it.
 ASSETS_CFG = {
-    "town_center": ("buildings", 6, 0.0, 2.0),
+    "town_center": ("buildings", 6, 0.0, 2.5),
+    "town_center_large": ("buildings", 6, 0.0, 2.5),
+    "town_center_major": ("buildings", 6, 0.0, 2.5),
     "barracks": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
     "siege_factory": ("buildings", 6, 0.0, 1.75),
@@ -119,6 +121,7 @@ ASSETS_CFG = {
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
+    "scaffold_5": ("buildings", 3, 0.0, 2.5),
     "scaffold_6": ("buildings", 3, 0.0, 3.0),
     # A merchant's camp beside a rare site: one look for every culture.
     "merchant_camp": ("buildings", 5, 0.0, 0.6),
@@ -221,6 +224,7 @@ CULTURES = ("mediterranean", "asian")
 for _culture in CULTURES:
     for _building in (
         "town_center",
+        "town_center_large",
         "barracks",
         "stable",
         "siege_factory",

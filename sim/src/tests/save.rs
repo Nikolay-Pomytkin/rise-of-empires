@@ -402,3 +402,37 @@ fn a_saved_unit_uses_the_current_speed_of_its_tier() {
         .unwrap();
     assert_eq!(citizen.move_speed, speed);
 }
+
+#[test]
+fn an_old_city_expands_only_into_free_ground() {
+    let (mut runtime, _) =
+        SimRuntime::start_match(TICK_RATE, 5, &setup(MapKind::Open, 1, AiDifficulty::Easy));
+    let mut saved = runtime.save().unwrap();
+    let city = saved
+        .entities
+        .iter_mut()
+        .find(|e| e.town_center.is_some())
+        .unwrap();
+    let id = city.id;
+    city.building.as_mut().unwrap().footprint = 4;
+    city.spawn_point = Some(crate::components::SpawnPoint::in_front(4));
+    let at = city.position.as_ref().unwrap();
+    let (x, z) = (at.x, at.z);
+    let mut restored = SimRuntime::restore(&through_a_file(&saved)).unwrap();
+    let again = restored.save().unwrap();
+    let city = again.entities.iter().find(|e| e.id == id).unwrap();
+    assert_eq!(city.building.as_ref().unwrap().footprint, 5);
+    assert_eq!(city.spawn_point.as_ref().unwrap().offset_x, -3.1);
+    let other = saved
+        .entities
+        .iter_mut()
+        .find(|e| e.town_center.is_some() && e.id != id)
+        .unwrap();
+    let pos = other.position.as_mut().unwrap();
+    pos.x = x + 4.5;
+    pos.z = z;
+    assert!(matches!(
+        SimRuntime::restore(&saved),
+        Err(RestoreError::OtherWorld)
+    ));
+}

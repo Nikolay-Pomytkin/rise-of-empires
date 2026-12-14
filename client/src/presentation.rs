@@ -173,9 +173,8 @@ struct VisualLink {
     /// A merchant drawn as its camp: drawn again when it packs up or sets
     /// up.
     camped: bool,
-    /// Gate still sprite drawn (`gate_small_{x,z,ew}` and `_w{1..4}`): drawn
-    /// again when its curve orientation or fitting changes.
-    gate_sprite: Option<&'static str>,
+    /// Gates change orientation and fitting. Cities grow within an era.
+    building_variant: Option<&'static str>,
     building_view: Option<BuildingView>,
 }
 
@@ -629,6 +628,14 @@ pub fn sync_presentation(
             let fitted = !e.gate_upgrades.is_empty();
             crate::render::gate_tower_art(kind, tier, fitted)
         };
+        let building_variant = match entity.entity_type {
+            EntityType::Building(BuildingType::Gate) => Some(gate_name_for(entity)),
+            EntityType::Building(BuildingType::TownCenter) => session
+                .info
+                .as_ref()
+                .map(|info| info.city_size(entity.id, entity.owner).art()),
+            _ => None,
+        };
         let redraw = |link: &VisualLink| {
             link.owner != entity.owner
                 || link.kind != entity.entity_type
@@ -638,9 +645,7 @@ pub fn sync_presentation(
                         art.loaded_cultures().contains(&cultures.of(entity.owner))
                     }))
                 || new_look(link)
-                || link
-                    .gate_sprite
-                    .is_some_and(|drawn| drawn != gate_name_for(entity))
+                || link.building_variant != building_variant
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
@@ -703,17 +708,13 @@ pub fn sync_presentation(
                 .map_or(shared::Biome::Temperate, |info| {
                     info.map().biome_at(current_grid.x, current_grid.y)
                 });
-            // A dockyard turns its jetty toward the water, and a gate
-            // across its wall (`PlusX` for a wall along x, `PlusZ` along z).
+            // A dockyard turns its jetty toward the water.
             let waterside = match (entity.entity_type, session.info.as_ref(), tiles) {
                 (EntityType::Building(BuildingType::Dockyard), Some(info), Some(tiles)) => {
                     shared::coast_side(info.map(), tiles, current_grid.x, current_grid.y)
                 }
-                (EntityType::Building(BuildingType::Gate), ..) => Some(shared::Side::PlusX),
                 _ => None,
             };
-            let gate_still = matches!(entity.entity_type, EntityType::Building(BuildingType::Gate))
-                .then(|| gate_name_for(entity));
             let link = spawn_visual(
                 &mut commands,
                 art.as_deref(),
@@ -726,7 +727,7 @@ pub fn sync_presentation(
                 biome,
                 waterside,
                 era,
-                gate_still,
+                building_variant,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -1445,7 +1446,7 @@ fn spawn_visual(
     biome: shared::Biome,
     waterside: Option<shared::Side>,
     era: u8,
-    gate_still: Option<&'static str>,
+    building_variant: Option<&'static str>,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1482,8 +1483,10 @@ fn spawn_visual(
         (EntityType::Building(BuildingType::Dockyard), Some(side)) => {
             art.dockyard(side, culture, era)
         }
-        (EntityType::Building(BuildingType::Gate), Some(_side)) => {
-            art.cultured_sprite(gate_still?, culture, era)
+        (EntityType::Building(BuildingType::Gate | BuildingType::TownCenter), _) => {
+            building_variant
+                .and_then(|name| art.cultured_sprite(name, culture, era))
+                .or_else(|| art.for_entity(entity.entity_type, entity.id, culture, biome, era))
         }
         (EntityType::Building(BuildingType::Wall), _) => {
             art.cultured_sprite("wall_post", culture, era)
@@ -1627,7 +1630,7 @@ fn spawn_visual(
         );
         if entity.entity_type == EntityType::Building(BuildingType::University) {
             commands.entity(root).with_child((
-                Classroom(sprite.layers.base.id()),
+                Classroom,
                 Sprite::default(),
                 Anchor::CENTER,
                 Transform::from_xyz(0., 0., 0.00002),
@@ -1775,7 +1778,7 @@ fn spawn_visual(
             entity.entity_type,
             EntityType::Unit(_) | EntityType::Building(_)
         ),
-        gate_sprite: gate_still,
+        building_variant,
         building_view: None,
     }
 }
@@ -1879,7 +1882,7 @@ fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
 /// Decorative children of completed universities. They inherit fog and
 /// never become selectable units. The simulation keeps the scholars inside.
 #[derive(Component)]
-struct Classroom(AssetId<Image>);
+struct Classroom;
 
 fn classroom_layer(building: &EntitySnapshot) -> Option<&'static str> {
     if building.construction.is_some() {
@@ -1893,14 +1896,8 @@ fn classroom_layer(building: &EntitySnapshot) -> Option<&'static str> {
 fn seat_scholars(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
-    roots: Query<(&SimVisual, &Sprite), Without<Classroom>>,
-    mut classes: Query<(
-        &Classroom,
-        &ChildOf,
-        &mut Sprite,
-        &mut Anchor,
-        &mut Visibility,
-    )>,
+    roots: Query<&SimVisual>,
+    mut classes: Query<(&ChildOf, &mut Sprite, &mut Anchor, &mut Visibility), With<Classroom>>,
 ) {
     if classes.is_empty() {
         return;
@@ -1908,14 +1905,9 @@ fn seat_scholars(
     let (Some(world), Some(art)) = (&session.current, art) else {
         return;
     };
-    for (class, parent, mut sprite, mut anchor, mut visibility) in &mut classes {
+    for (parent, mut sprite, mut anchor, mut visibility) in &mut classes {
         let look = (|| {
-            let (visual, root) = roots.get(parent.parent()).ok()?;
-            // The comparison scene can switch to the original building or
-            // to black silhouettes without replacing the parent entity.
-            if root.image.id() != class.0 || root.color == Color::BLACK {
-                return None;
-            }
+            let visual = roots.get(parent.parent()).ok()?;
             let i = world
                 .entities
                 .binary_search_by_key(&visual.sim_id.0, |e| e.id.0)
@@ -2013,7 +2005,7 @@ pub(crate) fn depth(grid: Vec2) -> f32 {
 fn footprint_px(kind: EntityType) -> f32 {
     match kind {
         EntityType::Unit(_) => 40.0,
-        EntityType::Building(BuildingType::TownCenter) => 200.0,
+        EntityType::Building(BuildingType::TownCenter) => 250.0,
         EntityType::Building(_) => 140.0,
         EntityType::ResourceNode(ResourceType::Wood) => 56.0,
         EntityType::ResourceNode(ResourceType::Food) => 60.0,
