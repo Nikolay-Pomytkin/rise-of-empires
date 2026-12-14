@@ -12,6 +12,7 @@ import citizen_study
 import kit
 import medieval_people as people
 import medieval_yards
+import people_finish
 from miniature_citizen import CitizenAsian
 from stride_study import Runner
 
@@ -31,10 +32,10 @@ def verify(actor):
             t = i / 64
             rig.pose("walk", t)
             bpy.context.view_layer.update()
-            hand = rig.wrists[0].matrix_world.translation
+            hand = rig.wrists[0].matrix_world @ rig.PALM
             tip = rig.staff.matrix_world.translation.copy()
             axis = rig.staff.matrix_world.to_3x3().col[2]
-            if (hand - tip - axis * .803).length > .001:
+            if (hand - tip - axis * rig.GRIP_HEIGHT).length > .001:
                 raise ValueError("The hand slipped off the walking stick")
             u = (t + .5) % 1
             if u < rig.STAFF_DOWN:
@@ -51,7 +52,7 @@ def render(out, name, actor, proof):
     rig = actor()
     medieval_yards.workshop()
     citizen_study.lighting(scene)
-    scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = .53
+    people_finish.finish(scene, rig)
 
     def shoot(label, azimuth, elevation, height, anim, phase):
         rig.root.rotation_euler.z = math.radians(225 - azimuth)

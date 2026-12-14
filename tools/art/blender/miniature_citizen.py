@@ -83,6 +83,7 @@ class CitizenAsian(Citizen):
     NECK = 1.15
 
     CULTURE = "asian"
+    GROUNDED = False
 
     def __init__(self):
         self.bindings = []
@@ -362,8 +363,12 @@ class CitizenAsian(Citizen):
                 planted = True
                 pivot = self._contact_local(q)
                 contact = matrix @ Vector((pivot[0], 0, pivot[1]))
+                if abs(contact.z) > .0001:
+                    raise ValueError(f"Raised support foot at phase {t}")
                 contact.x += q * self.GROUND
                 points.setdefault((foot, pivot), []).append(contact)
+            if self.GROUNDED and not planted:
+                raise ValueError(f"Unsupported step at phase {t}")
             if sample % 20 == 0 and not planted:
                 airborne += 1
 
@@ -374,7 +379,8 @@ class CitizenAsian(Citizen):
         print(f"{samples} poses, {airborne}/{self.WALK_FRAMES} airborne frames, "
               f"minimum knee bend {minimum_knee:.4f} radians, lowest sole {minimum_z:.6f}")
         print("Contact drift in grid tiles (travel, lateral, vertical)", drift)
-        if minimum_z < -0.0001 or minimum_knee < 0.2 or not 0 < airborne < self.WALK_FRAMES:
+        invalid_flight = not self.GROUNDED and not 0 < airborne < self.WALK_FRAMES
+        if minimum_z < -0.0001 or minimum_knee < 0.2 or invalid_flight:
             raise ValueError("Check ground contact, knee extension and flight")
         if max(drift) > 0.001:
             raise ValueError("The planted foot slides or lifts")

@@ -2,10 +2,11 @@
 
 import math
 
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 import citizen_sculpt as sculpt
 import merchant
+import people_finish
 from citizen_sculpt import _dye, _loft, _pleats, _stroke
 from kit import MeshBuilder, box, cylinder, empty, ring, sphere
 from miniature_citizen import _cycle, _hermite
@@ -85,7 +86,11 @@ class European(Runner):
         # follow their respective thighs independently as the body twists.
         inv = self.body.matrix_basis.inverted()
         for leg in self.legs:
-            centre = inv @ leg.matrix_basis @ Vector((0, 0, -.115))
+            thigh = inv @ leg.matrix_basis
+            centre = thigh @ Vector((0, 0, -.115))
+            # Raise the leading edge along the thigh normal when a high
+            # knee would otherwise push through the front of the coat.
+            forward = thigh.to_3x3().col[0]
             for mesh, rest in self.skirt:
                 for index, p in rest:
                     v = mesh.vertices[index].co
@@ -94,6 +99,13 @@ class European(Runner):
                     rr = ((v.y - centre.y) / .098)**2 + ((v.z - centre.z) / .145)**2
                     if rr < 1:
                         v.x = max(v.x, centre.x + .109 * math.sqrt(1 - rr))
+                    if forward.z > .35 and p.x > .03:
+                        side = (v.y - centre.y) / .098
+                        if abs(side) < 1:
+                            surface = .093 * math.sqrt(1 - side*side)
+                            gap = surface - forward.dot(v - centre)
+                            if gap > 0:
+                                v += forward * gap
                 mesh.update()
 
     def _head(self, m):
@@ -116,10 +128,12 @@ class European(Runner):
         sculpt.wardrobe(self)
         self.skin = _dye(type(self).__name__ + "_skin", *self.SKIN, 5)
         self.ink = _dye("harness", (.162, .062, .028), (.043, .016, .008))
+        self.edge = _dye("welt", (.405, .19, .066), (.156, .067, .027))
         self.gold = _dye("honey", (.99, .602, .136), (.53, .212, .028))
         self.cream = _dye("flax", (.94, .81, .59), (.67, .46, .28), 14)
         self.rust = _dye("clay", (.56, .105, .044), (.241, .032, .01))
         self._tailor()
+        people_finish.belt(self)
         b = self.body
         w = self.WIDTH
         _loft("belt", b, self.ink, ((.744, .109*w, .132*w, .012),
@@ -129,11 +143,23 @@ class European(Runner):
 
     def _tunic(self, cloth, border, drop):
         w = self.WIDTH
-        rows = [(z - drop * max(0, (.75 - z) / .125), rx*w, ry*w, x)
-                for z, rx, ry, x in sculpt._JACKET]
+        # Extra cross sections above the cinch let the fabric gather
+        # diagonally over the belt and release again over the ribs.
+        levels = sorted({z for z, *_ in sculpt._JACKET} | {.795+i*.008 for i in range(22)})
+        rows = []
+        for z in levels:
+            rx, ry, x = sculpt._profile(sculpt._JACKET, z)
+            rows.append((z - drop * max(0, (.75 - z) / .125), rx*w, ry*w, x))
+
+        def folds(x, y, z, a):
+            x, y, z = _pleats(x, y, z, a)
+            pull = z - .855 + .034*math.sin(a-.9) + .017*math.cos(3*a)
+            amplitude = .008 * math.exp(-((z-.858)/.079)**2)
+            crease = amplitude * (math.cos(92*pull) + .32*math.cos(185*pull))
+            return x + crease*math.cos(a), y + crease*math.sin(a), z
         # Use a single skin for the band and coat so stretching the
         # garment over a knee can never separate the two edges.
-        coat = _loft("fitted tunic", self.body, cloth, rows, _pleats, 40)
+        coat = _loft("fitted tunic", self.body, cloth, rows, folds, 40)
         mesh = coat.data
         mesh.materials.append(border)
         for face in mesh.polygons:
@@ -154,8 +180,16 @@ class European(Runner):
                 _stroke(ties, self.gold, [(.136, .018*side, 1.022 - .024*i),
                                           (.137, -.018*side, .999 - .024*i)], .003)
         ties.finish(parent=self.body)
-        sphere(.058, (.086, -.11, .706), self.ink, scale=(.72, 1, 1.19), parent=self.body)
-        sphere(.011, (.126, -.126, .721), self.gold, parent=self.body)
+        pouch = empty("belt pouch", (.093, -.106, .706), parent=self.body)
+        pouch.rotation_euler.z = -.66
+        _loft("leather pouch", pouch, self.ink, (
+            (-.055, .024, .040, .002), (-.047, .038, .056, 0),
+            (.013, .039, .061, 0), (.044, .022, .051, 0)))
+        _loft("flap", pouch, self.edge, (
+            (.001, .042, .061, .002), (.028, .039, .063, .002), (.047, .022, .052, 0)),
+            lambda x,y,z,a: (x, y, z - .016*max(0,math.cos(a))**3))
+        box((.009, .020, .047), (.044, 0, .001), self.ink, parent=pouch)
+        sphere(.007, (.05, 0, -.012), self.gold, parent=pouch)
 
 
 class Mediterranean(European):
@@ -254,7 +288,8 @@ class Scout(European):
                     edge.append((x, y, z))
                 panels.append(edge + [(x+.009, y, z) for x, y, z in reversed(edge)])
             cloth.loft(panels, material, smooth=True)
-        cloth.finish(parent=self.cape)
+        cloth_mesh = cloth.finish(parent=self.cape).data
+        self.cloth = cloth_mesh, [v.co.copy() for v in cloth_mesh.vertices]
         for side in (-1, 1):
             _strap(self, side)
         box((.126, .201, .245), (-.244, 0, .96), self.ink, parent=self.body)
@@ -272,6 +307,16 @@ class Scout(European):
 
     def pose(self, anim, t):
         super().pose(anim, t)
+        # A wave travels from the shoulders to the hem. Use the same
+        # continuous function across all three material strips.
+        mesh, rest = self.cloth
+        for v, p in zip(mesh.vertices, rest):
+            length = max(0, -p.z/.566)
+            phase = math.tau*t - 3.7*length + 4*p.y
+            amp = length**2 * (1 if anim == "walk" else .16)
+            v.co = p + Vector((.048*amp*math.sin(phase), .012*amp*math.cos(phase),
+                               .024*amp*math.sin(phase*2)))
+        mesh.update()
         if anim == "walk":
             self.cape.rotation_euler = (.098*math.sin(math.tau*t), .44 + .11*math.sin(2*math.tau*t-.8),
                                         .15*math.sin(math.tau*t-.4))
@@ -287,12 +332,26 @@ class Merchant(European):
     SHOULDER_Y = .17
     HEAD_SCALE = (1.06, 1.13, 1.03)
     SKIN = ((.674, .30, .14), (.34, .124, .067))
-    STRIDE_TILES = 1.86
+    STRIDE_TILES = 1.68
     GROUND = STRIDE_TILES / Runner.MODEL_SCALE
     WALK_FPS = Runner.WALK_FRAMES * 2 / STRIDE_TILES
-    STANCE = .374
-    LAND = .304
-    STAFF_DOWN = .36
+    STANCE = .508
+    LAND = .375
+    STAFF_DOWN = .415
+    GRIP_HEIGHT = .803
+    PALM = Vector((0, .014, -.021))
+    GROUNDED = True
+    LAT_AMP = .021
+
+    def _hip_x(self, q):
+        return .027 * math.cos(math.tau * q)
+
+    def _foot_pitch(self, u):
+        if u < .18:
+            return _hermite(.21, 0, -.31, 0, u/.18)
+        if u < .58:
+            return 0
+        return _hermite(0, -1.19, 0, -1.35, (u-.58)/.42)
 
     def _dress(self, head, hair):
         grey = _dye("pepper", (.31, .23, .183), (.095, .068, .042))
@@ -303,8 +362,29 @@ class Merchant(European):
     def _tailor(self):
         self._tunic(self.rust, self.gold, .051)
         self.trouser = self.ink
+        _loft("standing collar", self.body, self.ink, (
+            (1.102, .105, .132, -.005), (1.134, .079, .086, 0), (1.157, .070, .073, .003)))
+        placket = MeshBuilder("bound coat opening")
+        for y, mat, width in ((0, self.ink, .017), (-.014, self.gold, .0025), (.014, self.gold, .0025)):
+            path = []
+            for i in range(35):
+                z = .787 + i*.010
+                radius, _, centre = sculpt._profile(sculpt._JACKET, z)
+                path.append((centre + radius*self.WIDTH + .006, y, z))
+            _stroke(placket, mat, path, width)
+        for z in (.924, .992, 1.060):
+            r, _, cx = sculpt._profile(sculpt._JACKET, z)
+            x = cx + r*self.WIDTH + .012
+            _stroke(placket, self.edge, [(x-.011, -.045, z), (x+.014, 0, z),
+                                         (x-.011, .045, z)], .006)
+            sphere(.009, (x+.012, 0, z), self.gold, parent=self.body)
+        placket.finish(parent=self.body)
         m = merchant.mats()
-        self.pack, self.kettle = merchant.pack(m, self.body, (-.188, 0, .614))
+        m["frame"] = _dye("walnut", (.275, .132, .051), (.124, .048, .017))
+        m["wood"] = _dye("cedar", (.425, .196, .055), (.167, .068, .023))
+        self.pack, self.kettle = merchant.pack(m, self.body, (-.166, 0, .614))
+        people_finish.cargo(self, m)
+        self.pack.scale = (.93, .94, .92)
         for side in (-1, 1):
             _strap(self, side)
         self.staff = empty("walking stick", parent=self.root)
@@ -314,27 +394,29 @@ class Merchant(European):
         sphere(.026, (0, 0, 1.51), self.ink, parent=self.staff)
 
     def _hip_height(self, t):
-        return _cycle(t*2, (.542, .559, .593, .613, .606, .583, .554, .536))
+        return _cycle(t*2, (.521, .535, .570, .590, .596, .592, .566, .535))
 
     def _leg_angles(self, q):
         if q <= self.STANCE:
             return self._stance_angles(q)
-        # A low recovery under the pack. Match the velocities of the tips
-        # at toe-off and landing so the foot does not stop in the air.
+        # Let the heel rise quickly off the toe, then pass close to the
+        # road under the pack. Avoid overreaching behind the planted foot.
         duration = 1 - self.STANCE
         u = (q - self.STANCE) / duration
         x0, z0, p0 = self._stance_ankle(self.STANCE)
         x1, z1, p1 = self._stance_ankle(0)
         dx = -self.GROUND * duration
-        x = _hermite(x0, x1, dx, dx, u)
-        z = _hermite(z0, z1, .51, -.63, u)
-        pitch = _hermite(p0, p1, -.50, -.45, u)
+        x = _hermite(x0, x1, -.09, dx * .74, u)
+        z = _hermite(z0, z1, .41, -.38, u) - .064 * math.sin(math.pi*u)**2
+        pitch = _hermite(p0, p1, -.62, -.51, u)
         rise = self._hip_height(q) + self._hip_drop(q) - z
         thigh, knee = self._leg_to(x - self._hip_x(q), -math.hypot(rise, self._ankle_offset(q)))
         return thigh, knee, pitch
 
     def _trunk(self, t):
-        return .035*math.sin(math.tau*t), .187 + .028*math.cos(2*math.tau*t), .052*math.sin(math.tau*t)
+        step = math.tau * t
+        return (.056 * math.sin(step + .38), .238 + .018 * math.sin(2*step - .40),
+                -.088 * math.cos(step + .12))
 
     def _run_arm(self, i, q, side, body):
         pass  # Both arms are solved against the load and walking stick below.
@@ -347,7 +429,7 @@ class Merchant(European):
             return
         u = (t + .5) % 1
         down = self.STAFF_DOWN
-        reach = .482
+        reach = .553
         if not moving:
             self._stand(.632, .14, .04*math.sin(math.tau*t), feet=(-.08, .11))
             x, lift = .366, 0
@@ -357,16 +439,29 @@ class Merchant(European):
             w = (u - down) / (1 - down)
             dx = -self.GROUND*(1-down)
             x = _hermite(reach - self.GROUND*down, reach, dx, dx, w)
-            lift = .098*math.sin(math.pi*w)**2
+            lift = .053*math.sin(math.pi*w)**2
         tip = Vector((x, -.278, lift))
         # A fixed point on the staff, including while lifting its tip.
-        direction = Vector((.29 + .18*(x-.23), -.243, .793 + .55*lift)) - tip
+        direction = Vector((.312 + .27*(x-.23), -.243, .793 + .55*lift)) - tip
         merchant._aim(self.staff, tip, direction)
-        grip = tip + direction.normalized() * .803
-        self._hold(0, self.body.matrix_basis.inverted() @ grip, Vector((-.44, -.28, -1)))
+        axis = direction.normalized()
+        grip = tip + axis * self.GRIP_HEIGHT
+        # The aperture through the curled fingers runs across the palm.
+        # Align that axis with the shaft, keeping the thumb on top.
+        toward_elbow = Vector((-1, .06, 0))
+        y = toward_elbow.cross(axis).normalized()
+        basis = Matrix((axis, y, axis.cross(y))).transposed()
+        inv = self.body.matrix_basis.inverted()
+        forearm = self._hold(0, inv @ (grip - basis @ self.PALM), Vector((-.44, -.28, -1)))
+        self.wrists[0].rotation_euler = (forearm.inverted().to_matrix() @ inv.to_3x3() @ basis).to_euler()
         self._hold(1, Vector((.155, .102, .922)), Vector((-.20, .51, -1)))
         amplitude = 1 if moving else .22
-        self.pack.rotation_euler.y = -.085 - amplitude*.034*math.cos(2*math.tau*t-.42)
+        # Delay the pack relative to shoulder lift. Its bottom bears on
+        # the belt, limiting the swing of the heavier lower chest.
+        self.pack.location.z = .621 - amplitude*.012*math.sin(2*math.tau*t - .56)
+        self.pack.rotation_euler = (-amplitude*.024*math.sin(math.tau*t-.56),
+                                    -.064 - amplitude*.026*math.sin(2*math.tau*t-.97),
+                                    amplitude*.043*math.cos(math.tau*t-.57))
         self.kettle.rotation_euler = (amplitude*.19*math.sin(math.tau*t), amplitude*.13*math.sin(2*math.tau*t+.65), 0)
         for closed, relaxed in self.hands:
             closed.hide_render, relaxed.hide_render = False, True
@@ -383,3 +478,4 @@ class Merchant(European):
         self.arms[index].rotation_euler = arm.to_euler()
         forearm = (line - upper).to_track_quat("-Z", "X" if index else "Y")
         self.elbows[index].rotation_euler = (arm.inverted() @ forearm).to_euler()
+        return forearm

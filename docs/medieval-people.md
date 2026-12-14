@@ -16,6 +16,19 @@ python3 tools/art/people_review.py target/people target/people.html docs/medieva
 
 Open `target/people.html` directly. The file embeds the images and needs no server. Omit the last argument to keep the checked-in animation unchanged. For a quick costume check replace `all` in the second command with `scout merchant proof`. The other subjects are `control`, `asian`, `european` and `mediterranean`. Rebuild all six subjects before packing a complete review.
 
+### Optional side-by-side comparison
+
+To include **Before / after**, give the packer a separate directory of original study renders from commit `aba72ea`. Keep the two sets separate when rendering. To generate the original set from Git history without changing the checkout, run
+
+```sh
+mkdir -p target/first-study
+git archive aba72ea tools/art/blender | tar -x -C target/first-study
+blender -b --factory-startup --python-exit-code 1 -P target/first-study/tools/art/blender/people_study.py -- target/first-study/raw all
+python3 tools/art/people_review.py target/people target/people.html --previous target/first-study/raw
+```
+
+This view plays the two merchant versions at 2.8 tiles/s. They start on the same heel strike, then separate because their stride distances differ. Use the view menu to inspect each costume with the same camera and cycle phase. The comparison includes the change in studio lighting. The client lighting is unchanged.
+
 ## What to inspect
 
 - **Compare runs** holds clothing, body, speed and stride constant. Switch between side, approach and rear. Try quarter speed or pause and scrub. Watch the left hand at its highest point, the upper body's rotation, and the heel recovering beneath the hip.
@@ -27,9 +40,9 @@ Open `target/people.html` directly. The file embeds the images and needs no serv
 | --- | ---: | ---: | --- |
 | Citizens | 3.5 | 2.25 | Shared work jog |
 | Scout | 5.5 | 3.30 | Forward lean, quick contact, longer flight |
-| Merchant | 2.8 | 1.86 | Short flight, staff planted with the opposite foot |
+| Merchant | 2.8 | 1.68 | Continuous foot support, stick planted with the opposite foot |
 
-The merchant still has brief flight under the load. The long hems and the shoulder straps need inspection at extreme angles. Arrival switches clips on the plant without a bespoke braking animation. The turntable tests silhouettes and does not simulate steering.
+The merchant takes 200 steps per minute to maintain game speed with the shorter stride. The two feet briefly share the load. Check whether the quicker cadence reads as hurried. The pack settles after the shoulders, and the stick runs through the opening in the curled fingers. The long hems and the shoulder straps need inspection at extreme angles. Arrival switches clips on the plant without a bespoke braking animation. The turntable tests silhouettes and does not simulate steering.
 
 ## Motion source and checks
 
@@ -38,6 +51,6 @@ The control keeps the current authored curves. The new performance uses [CMU Mot
 > The data used in this project was obtained from mocap.cs.cmu.edu.
 > The database was created with funding from NSF EIA-0196217.
 
-The Blender check evaluates 320 poses per performance, including between sampled frames. It rejects ground penetration, knee extension below the bend threshold and more than 0.001 tile of drift at a planted heel, ball or toe. It also checks citizen mesh repeatability after changing actions, plus the merchant's hand and stick tip over 64 samples. Those checks cannot judge how natural a performance looks.
+The Blender check evaluates 320 poses per performance, including between sampled frames. It rejects ground penetration, knee extension below the bend threshold and more than 0.001 tile of drift at a planted heel, ball or toe. It also checks citizen mesh repeatability after changing actions, plus the merchant's hand and stick tip over 64 samples. Every merchant pose must have a pivot on the ground. The other runners must have a flight phase. Those checks cannot judge how natural a performance looks.
 
 Before replacing match assets, review the turn, stops, clothing intersections and team colours. Production work still needs complete directional action sheets, portraits, training icon review, and native and WebGL2 checks. No game manifest or runtime asset changes are required for this study.

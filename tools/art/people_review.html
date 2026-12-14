@@ -19,6 +19,7 @@ p {font-size:13px;opacity:.8;margin:4px 0}
 @media(max-width:520px){button,select{padding:5px;font-size:12px} #legend{font-size:9px}}
 </style>
 <nav aria-label="Study" id="modes">
+<button value="revision" hidden aria-pressed="false">Before / after</button>
 <button value="cast" aria-pressed="true">Five figures</button>
 <button value="compare" aria-pressed="false">Compare runs</button>
 <button value="street" aria-pressed="false">Street</button>
@@ -40,7 +41,9 @@ const get = id => document.getElementById(id);
 const ctx = get("stage").getContext("2d");
 const names = ["asian","european","mediterranean","scout","merchant"];
 const roles = ["Asian","European","Mediterranean","Scout","Merchant"];
-const speed = [3.5,3.5,3.5,5.5,2.8], stride = [2.25,2.25,2.25,3.30,1.86];
+const speed = [3.5,3.5,3.5,5.5,2.8], stride = [2.25,2.25,2.25,3.30,1.68];
+const formerStride=1.86;
+const merchantViews=["Side","Approach","Rear","Map"];
 const views = ["Side","Approach","Rear","Map","Turn","Idle","Work"];
 const art = {};
 for (const [key,urls] of Object.entries(embedded)) {
@@ -62,6 +65,11 @@ function setMode(next) {
   mode=next;
   for(const b of get("modes").children) b.setAttribute("aria-pressed",b.value===mode);
   const street=mode==="street", close=mode==="close", pair=mode==="compare";
+  if(mode==="revision"){
+    options(view,[...merchantViews,...roles.map(r=>r+" outfit")],"Side");
+    revisionLabels();
+    return;
+  }
   options(view,street?["Crowd","Arrival","Work site"]:close?["Standing","Mid-stride"]:views,
           street?"Crowd":close?"Standing":pair?"Side":"Approach");
   options(tone,street?["Day","Dusk"]:["Colour","Monochrome","Silhouette"],street?"Day":"Colour");
@@ -75,8 +83,23 @@ function setMode(next) {
     "Three citizens, a scout and a merchant. Turn shows one heading per pose. Work shows the citizens building.";
   for(const id of ["play","seek","rate"])get(id).disabled=close;
 }
+function revisionLabels(){
+  const outfit=view.selectedIndex>=merchantViews.length;
+  tone.hidden=false;
+  if(outfit)options(tone,["Standing","Mid-stride"],"Standing");
+  else options(tone,["Colour","Monochrome","Silhouette"],"Colour");
+  for(const id of ["play","seek","rate"])get(id).disabled=outfit;
+  const label=outfit?roles[view.selectedIndex-merchantViews.length]+" · costume":"Merchant · 2.8 tiles/s";
+  get("legend").innerHTML=["First pass","Revised"].map((a,i)=>
+    "<span>"+a+"<small>"+label+(outfit?"":" · "+(i?stride[4]:formerStride)+" tiles/stride")+"</small></span>").join("");
+  get("note").textContent=outfit?"Same camera and point in the cycle. Compare the cloth, hardware and studio lighting.":
+    "Watch the feet, palm and pack at ¼×. Choose an outfit from the view menu for stills.";
+}
 for (const button of get("modes").children)button.onclick=()=>setMode(button.value);
-view.onchange=()=>{if(view.value==="Arrival")time=4.5};
+view.onchange=()=>{
+  if(view.value==="Arrival")time=4.5;
+  if(mode==="revision")revisionLabels();
+};
 function pause(value) {
   paused=value;
   get("play").textContent=paused?"Play":"Pause";
@@ -120,7 +143,7 @@ function secondTeam(name,image){
 function person(name,index,clip,t,x,y,h,red=false){
   if(clip===6 && index>2)clip=5;
   const count=clip>4?8:16;
-  const phase=clip===5?t/2:clip===6?t:clip===4?t/2.4:t*speed[index]/stride[index];
+  const phase=clip===5?t/2:clip===6?t:clip===4?t/2.4:t*speed[index]/(name==="former"?formerStride:stride[index]);
   const frame=Math.floor(modulo(phase,1)*count);
   const row=clip===6?11:clip*2+Math.floor(frame/8);
   const tilt=[5,9,13,30,30,30,30][clip]*Math.PI/180;
@@ -139,11 +162,19 @@ function studio(){
   const bg=ctx.createLinearGradient(0,0,0,520);
   bg.addColorStop(0,"#c7baa5"); bg.addColorStop(.69,"#efe7d8");bg.addColorStop(1,"#dfd3bc");
   ctx.fillStyle=bg;ctx.fillRect(0,0,1440,520);
-  const pair=mode==="compare";
-  const group=pair?["control","asian"]:names;
+  const revision=mode==="revision";
+  const pair=mode==="compare" || revision;
+  const outfit=view.selectedIndex-merchantViews.length;
+  const group=revision?["former","merchant"]:pair?["control","asian"]:names;
   group.forEach((name,i)=>{
     const x=(i+.5)*1440/group.length;
-    if(mode==="close"){
+    const actor=revision?4:i;
+    if(revision&&outfit>=0){
+      const garment=names[outfit];
+      const still=i?art[garment][2+tone.selectedIndex]:art["old_"+garment][tone.selectedIndex];
+      shadow(x,465,115);
+      ctx.drawImage(still,x-195,-6,390,520);
+    }else if(mode==="close"){
       shadow(x,464,110);
       ctx.drawImage(art[name][2+view.selectedIndex],x-195,-6,390,520);
     }else{
@@ -152,11 +183,11 @@ function studio(){
         const grid=h/1.9/.85;
         ctx.fillStyle="#82624380";
         for(let j=0;j<5;j++){
-          const tick=modulo(j*grid/2+time*3.5*grid,grid*2.5);
+          const tick=modulo(j*grid/2+time*speed[actor]*grid,grid*2.5);
           if(tick<636)ctx.fillRect(x-318+tick,466,3,12);
         }
       }
-      person(name,i,views.indexOf(view.value),time,x,pair?466:439,h);
+      person(name,actor,views.indexOf(view.value),time,x,pair?466:439,h);
     }
   });
 }
@@ -175,6 +206,8 @@ function street(){
       ctx.drawImage(team,dx,dy,w,h);
     }]);
   }
+  // The map camera sees the 67.5 degree heading foreshortened.
+  const pixelsPerTile=146/1.90/.85*Math.sin(67.5*Math.PI/180);
   const work=view.value==="Work site";
   if(view.value==="Arrival"){
     // Reach the site on plant frame zero. Pause travel distance while
@@ -183,7 +216,7 @@ function street(){
       const s=modulo(time,12)-5.5;
       const walking=s<0 || s>=2;
       const elapsed=s<0?s:Math.max(0,s-2);
-      const distance=elapsed*speed[i]*90.51;
+      const distance=elapsed*speed[i]*pixelsPerTile;
       const x=182+i*267-distance;
       const y=386+distance*.2071;
       items.push([y,()=>person(names[i],i,walking?3:6,walking?elapsed:s,x,y,146,i%2===1)]);
@@ -192,7 +225,7 @@ function street(){
   for(let j=0;j<(view.value==="Arrival"?0:work?10:32);j++){
     const i=j%5, t=time+j*.379;
     const worker=work&&j<5;
-    const distance=modulo(t*speed[i]*90.51,1680);
+    const distance=modulo(t*speed[i]*pixelsPerTile,1680);
     const x=worker?184+j*268:1560-distance;
     const y=worker?433:10+modulo(j*97,262)+distance*.2071;
     items.push([y,()=>person(names[i],i,worker?6:3,t,x,y,146,j%2===1)]);
@@ -213,7 +246,8 @@ function paint(now){
   if(mode==="street")street();else studio();
   requestAnimationFrame(paint);
 }
-setMode("cast");
+get("modes").firstElementChild.hidden=!art.former;
+setMode(art.former?"revision":"cast");
 pause(paused);
 requestAnimationFrame(paint);
 </script>
