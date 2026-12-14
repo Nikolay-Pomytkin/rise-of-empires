@@ -1,4 +1,4 @@
-"""Manifest fields for the Asian citizen's walk. No Blender."""
+"""Selective unit packing and movement metadata. No Blender."""
 
 import json
 import os
@@ -54,6 +54,30 @@ class ManifestTests(unittest.TestCase):
                             y = row * h + (h - 16) // 2 + row
                             expected = round(post.SILHOUETTE_FILL * 255) if layer == "silhouette" else 255
                             self.assertEqual(img.getpixel((x, y))[3], expected, (layer, row, frame))
+
+    def test_partial_bake_can_replace_the_default_citizen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "data").mkdir()
+            out = root / "data/art.roe"
+            other = '    citizens: {\n        "asian": (kept),\n    },\n'
+            out.write_text('    citizen: (\n        old,\n    ),\n' + other)
+            config = {"density": 3, "supersample": 1}
+            info = {"directions": 8, "anchor": [8, 5], "animations": {"idle": 1}}
+            (root / "meta.json").write_text(json.dumps({"citizen": info, "_config": config}))
+            (root / "citizen").mkdir()
+            img = Image.new("RGBA", (16, 16), (255, 255, 255, 255))
+            for row in range(8):
+                for suffix in ("", "_mask"):
+                    img.save(root / "citizen" / f"idle_{row}_0{suffix}.png")
+            args = ["post.py", str(root), "--only", "citizen"]
+            with patch.object(post, "ASSETS", tmp), patch.object(sys, "argv", args):
+                post.main()
+            text = out.read_text()
+            self.assertIn('sheet: "sprites/units/citizen_{anim}_{layer}.png"', text)
+            self.assertNotIn("old,", text)
+            self.assertTrue(text.endswith(other))
+            self.assertTrue((root / "sprites/units/citizen_idle_base.png").is_file())
 
     def test_numbers_keep_a_decimal(self):
         self.assertEqual(post.fmt_num(12), "12.0")

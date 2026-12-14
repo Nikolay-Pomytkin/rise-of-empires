@@ -767,6 +767,7 @@ def main():
             for name in [*(f"citizen_{culture}" for culture in CULTURES), *citizen_looks]
             if name in only
         }
+        default = citizen_sheets(raw, "citizen", meta["citizen"], ss, density) if "citizen" in only else None
         wanted = {n.split(":", 1)[1] for n in only if n.startswith("portrait:")}
         # A raw folder of only units or buildings has no portraits at all.
         rendered = meta.get("portraits", {}).get("subjects", {})
@@ -775,7 +776,7 @@ def main():
         if missing:
             sys.exit(f"no raw portraits for {sorted(missing)}")
         portraits = portrait_images(raw, {"subjects": subjects}, ss)
-        update_manifest(manifest_sprites, units, portraits, citizens)
+        update_manifest(manifest_sprites, units, portraits, citizens, default)
         if "doodads" in only:
             update_doodads(doodad_atlases(raw, meta))
         return
@@ -1624,7 +1625,7 @@ def sprite_line(name, path, size, anchor, footprint, *rest):
     )
 
 
-def update_manifest(sprites, units, portraits, citizens=None):
+def update_manifest(sprites, units, portraits, citizens=None, default_citizen=None):
     """Replace or add these entries in the art.roe already written, and
     leave everything else in it alone (`--only`). `citizens` are citizen
     looks other than the European, by what their name adds to `citizen`."""
@@ -1650,6 +1651,13 @@ def update_manifest(sprites, units, portraits, citizens=None):
             if lines[at].endswith("("):
                 stop = next(i for i in range(at + 1, end) if lines[i] == "        ),") + 1
             lines[at:stop] = new
+
+    if default_citizen is not None:
+        # The European citizen has its own top-level block, outside the
+        # culture variants. Use the same formatter as a full rebuild.
+        start = lines.index("    citizen: (") + 1
+        stop = lines.index("    ),", start)
+        lines[start:stop] = citizen_block(default_citizen, 8)
 
     replace_lines("    sprites: {", [(entry[0], [sprite_line(*entry)]) for entry in sprites])
     replace_lines(
