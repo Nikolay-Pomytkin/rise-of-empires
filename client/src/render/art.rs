@@ -2255,6 +2255,20 @@ fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: K
     }
 }
 
+fn district_defs() -> HashMap<String, SpriteDef> {
+    ron::from_str(include_str!("../../assets/review/river/before.roe"))
+        .expect("district comparison manifest")
+}
+
+/// Only the opt-in district review requests the old images. Keep the same
+/// loader and retained base pixels as normal buildings for unit occlusion.
+pub(crate) fn district_baseline(asset_server: &AssetServer) -> HashMap<String, ArtSprite> {
+    district_defs()
+        .into_iter()
+        .map(|(key, def)| (key, sprite_art(asset_server, &def, 3.0)))
+        .collect()
+}
+
 fn sprite_art(asset_server: &AssetServer, def: &SpriteDef, density: f32) -> ArtSprite {
     let density = def.density.unwrap_or(density);
     ArtSprite {
@@ -2603,9 +2617,15 @@ mod tests {
         let all = |(base, team, silhouette): (String, Option<String>, Option<String>)| {
             std::iter::once(base).chain(team).chain(silhouette)
         };
+        let original = district_defs();
+        assert_eq!(original.len(), 6);
+        assert!(original
+            .keys()
+            .all(|name| manifest.sprites.contains_key(name)));
         let mut paths: Vec<String> = manifest
             .sprites
             .values()
+            .chain(original.values())
             .flat_map(|def| all(layer_paths(&def.path, false)))
             .collect();
         for citizen in std::iter::once(&manifest.citizen).chain(manifest.citizens.values()) {

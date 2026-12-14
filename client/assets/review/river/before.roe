@@ -1,0 +1,9 @@
+// Original six sprites and anchors at 86b2de5, loaded only for the district comparison.
+{
+    "town_center_asian": (path: "review/river/town_center_asian_{layer}.png", size: (861, 575), anchor: (384.20, 193.60), footprint: 678.8, pick: Some((28, 23, 730, 572))),
+    "barracks_asian": (path: "review/river/barracks_asian_{layer}.png", size: (625, 422), anchor: (287.60, 144.80), footprint: 594.0, pick: Some((38, 38, 528, 419))),
+    "stable_asian": (path: "review/river/stable_asian_{layer}.png", size: (594, 408), anchor: (288.80, 144.40), footprint: 594.0, pick: Some((7, 7, 538, 406))),
+    "library_asian": (path: "review/river/library_asian_{layer}.png", size: (623, 475), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((54, 31, 522, 472))),
+    "university_asian": (path: "review/river/university_asian_{layer}.png", size: (728, 497), anchor: (313.20, 144.60), footprint: 509.1, pick: Some((0, 7, 628, 495))),
+    "temple_asian": (path: "review/river/temple_asian_{layer}.png", size: (592, 508), anchor: (288.20, 144.60), footprint: 509.1, pick: Some((46, 27, 512, 505))),
+}

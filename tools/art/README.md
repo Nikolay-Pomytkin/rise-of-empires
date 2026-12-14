@@ -15,6 +15,20 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 See [Unit review](../../docs/miniatures.md) for the full roster, in-game controls and browser packing checks.
 
+## Review the medieval district
+
+Use the [district comparison](../../docs/miniatures.md#compare-the-medieval-asian-district) to compare the six models in `blender/medieval_asian.py` with the previous art. Rebuild their map sprites and portraits together from the repository root.
+
+```bash
+names=()
+for building in town_center temple library barracks stable university; do
+  names+=("${building}_asian" "portrait:${building}_asian")
+done
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python-exit-code 1 \
+  -P tools/art/blender/render_all.py -- target/district/raw "${names[@]}"
+python3 tools/art/post.py target/district/raw --only "${names[@]}"
+```
+
 ## Run it
 
 From the repo root:

@@ -52,3 +52,13 @@ For the original five studies and the motion source see [Medieval people](mediev
 Land travel uses one clip per look. Citizens jog, the laden merchant walks, horses trot and vehicles roll. Walking and sailing use 16 headings. Work, rowing, idle and attacks use eight. The atlas limit remains 2048 pixels per side. The packer can lower the density of a movement clip independently of the others. The largest models therefore lose some fine detail when magnified.
 
 The movement values in `assets/data/units.roe` apply to new units and to existing units when a save is restored. A fixed trip now takes one third longer in the absence of other changes. Caravans earn the same gold per delivery and make fewer deliveries. Previous command recordings can diverge under the new rules. Multiplayer follows the simulation built into the match server.
+
+## Compare the medieval Asian district
+
+Run `cargo run -p client --locked -- --miniatures=district` from the repository root or open `/play/?miniatures=district` on a built site. This is a scripted scene with normal terrain, roads and unit animation. The walkers follow a figure eight using their unit speeds. Two citizens work beside the barracks. The scene needs no account or match orders.
+
+Press **Space** to pause, then **B** to switch between the new buildings and the originals without moving the camera. **V** isolates the silhouettes on a light background. It hides units and trees and cuts out soft cast shadows. **B** also works in that view. Pan with **WASD**, zoom with the wheel, reset with **F** and hide the controls with **H**.
+
+From left to right, the back row holds the temple, town center and library. The front row holds the barracks, stable and university. Try identifying the buildings at normal zoom with **V** before studying the details up close.
+
+The six new looks and portraits also appear in regular matches. Only this comparison loads the original sprite pairs under `client/assets/review/river/`. They and their original anchors come from `86b2de5`. Keep them fixed when rebuilding the new looks.

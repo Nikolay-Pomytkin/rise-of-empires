@@ -710,6 +710,21 @@ for _era, _modules in ERA_MODULES.items():
             )
 
 
+# Bounds and portrait framing for the medieval river city only. Apply these
+# after other eras have inherited the default bounds and camera.
+for _name, (_top, _aim, _width) in {
+    "town_center_asian": (3.45, 1.34, 5.53),
+    "library_asian": (2.92, 1.10, 4.44),
+    "university_asian": (2.85, 1.00, 4.52),
+    "barracks_asian": (2.41, 0.79, 4.16),
+    "stable_asian": (2.12, 0.76, 4.46),
+    "temple_asian": (4.78, 2.14, 5.61),
+}.items():
+    _builder = STATIC[_name][0]
+    _radius = 2.12 if _name == "town_center_asian" else 1.63
+    STATIC[_name] = (_builder, (-_radius, -_radius, 0), (_radius, _radius, _top), True)
+    PORTRAITS[_name] = (_builder, (0, 0, _aim), _width, 21, True)
+
 # Fit the same actor for the map and the HUD, after era-specific choices
 # of clothes, props and camera framing have been resolved.
 for _key, _rig in ERA_CITIZENS.items():

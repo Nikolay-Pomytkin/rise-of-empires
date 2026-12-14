@@ -1,6 +1,8 @@
 //! A standalone, presentation-only street. Launch with --miniatures or
 //! /play/?miniatures. No account, persistent settings, tick driver or orders.
 
+mod district;
+
 use bevy::ecs::system::NonSendMut;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
@@ -20,6 +22,7 @@ enum View {
     Street,
     Crowd,
     People,
+    District,
 }
 
 #[derive(Resource)]
@@ -27,6 +30,8 @@ pub(super) struct Street {
     view: View,
     hidden: bool,
     resting: bool,
+    original: bool,
+    outlines: bool,
     reset_view: bool,
     elapsed: f64,
 }
@@ -53,12 +58,15 @@ impl Street {
             "miniatures" => View::Street,
             "miniatures=crowd" => View::Crowd,
             "miniatures=people" => View::People,
+            "miniatures=district" => View::District,
             _ => return None,
         };
         Some(Self {
             view,
             hidden: false,
             resting: false,
+            original: false,
+            outlines: false,
             reset_view: true,
             elapsed: 0.0,
         })
@@ -66,6 +74,9 @@ impl Street {
 }
 
 pub(super) fn install(app: &mut App, street: Street) {
+    if street.view == View::District {
+        district::install(app);
+    }
     app.init_state::<GameState>()
         .add_plugins((
             crate::CameraPlugin,
@@ -138,7 +149,9 @@ fn setup(
     session.seed = setup.seed;
     session.started = true;
     // With no previous snapshot, presentation samples this frame directly.
-    if street.view == View::People {
+    if street.view == View::District {
+        session.show(district::scene(), false);
+    } else if street.view == View::People {
         *roster = people_roster();
         session.show(people_scene(), false);
     } else {
@@ -316,7 +329,9 @@ fn animate(
     street.elapsed += time.delta_secs_f64();
     let session = &mut *session;
     if let (Some(world), Some(info)) = (&mut session.current, &session.info) {
-        if street.view == View::People {
+        if street.view == View::District {
+            district::animate(world, info, street.elapsed);
+        } else if street.view == View::People {
             move_people(world, info, street.elapsed);
         } else {
             let speed = info
@@ -343,14 +358,20 @@ fn frame_street(
         return;
     };
     street.reset_view = false;
-    let span = if street.view == View::Crowd {
+    let span = if street.view == View::District {
+        960.
+    } else if street.view == View::Crowd {
         1820.
     } else {
         640.
     };
     let zoom = (span / win.width().min(win.height() * 2.)).clamp(0.24, 3.);
     position.translation.x = 0.;
-    position.translation.y = 10. - 18. * zoom;
+    position.translation.y = if street.view == View::District {
+        50. - 40. * zoom
+    } else {
+        10. - 18. * zoom
+    };
     state.zoom = zoom;
     if let Projection::Orthographic(ortho) = &mut *projection {
         ortho.scale = zoom;
@@ -384,6 +405,8 @@ fn keys(
             KeyCode::KeyR => street.resting = !street.resting,
             KeyCode::KeyL => toggle_slow(&mut time),
             KeyCode::KeyH => street.hidden = !street.hidden,
+            KeyCode::KeyB if street.view == View::District => street.original = !street.original,
+            KeyCode::KeyV if street.view == View::District => street.outlines = !street.outlines,
             KeyCode::KeyF => street.reset_view = true,
             _ => {}
         }
@@ -414,17 +437,37 @@ fn controls(
                         if theme::atlas_button(ui, pause, egui::vec2(86., 32.), true).clicked() {
                             toggle_pause(&mut time);
                         }
-                        let rest = if street.resting { "R  Run" } else { "R  Rest" };
-                        if theme::atlas_button(ui, rest, egui::vec2(78., 32.), true).clicked() {
-                            street.resting = !street.resting;
-                        }
-                        let rate = if time.relative_speed() == 1. {
-                            "Slow"
+                        if street.view == View::District {
+                            let art = if street.original {
+                                "B  Show new"
+                            } else {
+                                "B  Show old"
+                            };
+                            if theme::atlas_button(ui, art, egui::vec2(102., 32.), true).clicked() {
+                                street.original = !street.original;
+                            }
+                            let view = if street.outlines {
+                                "V  Colour"
+                            } else {
+                                "V  Silhouettes"
+                            };
+                            if theme::atlas_button(ui, view, egui::vec2(120., 32.), true).clicked()
+                            {
+                                street.outlines = !street.outlines;
+                            }
                         } else {
-                            "1x"
-                        };
-                        if theme::atlas_button(ui, rate, egui::vec2(76., 32.), true).clicked() {
-                            toggle_slow(&mut time);
+                            let rest = if street.resting { "R  Run" } else { "R  Rest" };
+                            if theme::atlas_button(ui, rest, egui::vec2(78., 32.), true).clicked() {
+                                street.resting = !street.resting;
+                            }
+                            let rate = if time.relative_speed() == 1. {
+                                "Slow"
+                            } else {
+                                "1x"
+                            };
+                            if theme::atlas_button(ui, rate, egui::vec2(76., 32.), true).clicked() {
+                                toggle_slow(&mut time);
+                            }
                         }
                         if theme::atlas_button(ui, "Recenter", egui::vec2(98., 32.), true).clicked()
                         {
@@ -435,7 +478,13 @@ fn controls(
                         let label = if loading.0 {
                             "Loading art".to_owned()
                         } else {
-                            if street.view == View::People {
+                            if street.view == View::District {
+                                if street.original {
+                                    "Original district"
+                                } else {
+                                    "New district"
+                                }
+                            } else if street.view == View::People {
                                 "Medieval units"
                             } else {
                                 "Medieval China"
@@ -445,7 +494,14 @@ fn controls(
                         ui.colored_label(theme::palette::GOLD_BRIGHT, label);
                         if !narrow {
                             const HELP: &str = "  WASD  Pan   Scroll  Zoom   L  Slow   H  Hide";
-                            ui.colored_label(theme::palette::PARCHMENT, HELP);
+                            ui.colored_label(
+                                theme::palette::PARCHMENT,
+                                if street.view == View::District {
+                                    "  WASD  Pan   Scroll  Zoom   H  Hide"
+                                } else {
+                                    HELP
+                                },
+                            );
                         }
                     });
                 });
