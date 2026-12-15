@@ -47,6 +47,9 @@ pub struct LandMaterial {
     /// a tinted stand-in).
     #[uniform(6)]
     pub look: Vec4,
+    /// The water material's current field. Alpha reaches onto the bank.
+    #[texture(7)]
+    pub currents: Handle<Image>,
 }
 
 impl Material2d for LandMaterial {
@@ -167,6 +170,7 @@ mod tests {
                 params: Vec4::ZERO,
                 ground: default(),
                 coast: default(),
+                currents: default(),
                 wander: Vec4::ZERO,
                 look,
             })

@@ -12,8 +12,8 @@ fn position_of(snapshot: &WorldSnapshot, id: EntityId) -> [f32; 3] {
         .unwrap_or_else(|| panic!("missing entity {}", id.0))
 }
 
-fn run_move(seed: u64) -> (WorldSnapshot, EntityId) {
-    let mut runtime = SimRuntime::init(20, seed);
+fn run_move(seed: u64, map: MapKind) -> (WorldSnapshot, EntityId) {
+    let mut runtime = SimRuntime::init_with_map(20, seed, map);
     let layout = runtime.bootstrap_skirmish();
     let citizen = layout.citizens[0];
     let start = {
@@ -27,7 +27,6 @@ fn run_move(seed: u64) -> (WorldSnapshot, EntityId) {
         0,
         GameCommand::Move {
             entities: vec![citizen],
-            // West, over open ground (the start's mountain is to the east).
             target_x: start[0] - 10.0,
             target_z: start[2],
             facing: None,
@@ -81,9 +80,12 @@ fn init_steps_advance_one_tick_at_a_time() {
 
 #[test]
 fn move_command_changes_position() {
-    let (snapshot, citizen) = run_move(7);
+    // A fixed, clear westward lane, independent of the starting grove.
+    let (snapshot, citizen) = run_move(7, MapKind::Open);
     let pos = position_of(&snapshot, citizen);
-    let (sx, sz) = SimRuntime::init(20, 7).bootstrap_skirmish().start;
+    let (sx, sz) = SimRuntime::init_with_map(20, 7, MapKind::Open)
+        .bootstrap_skirmish()
+        .start;
     // Forty ticks at 20 Hz, on open ground without road bonuses.
     let expected_x = sx - 3.0 - 40.0 * 2.625 / 20.0;
     assert!((pos[0] - expected_x).abs() < 0.01, "position {pos:?}");
@@ -141,8 +143,8 @@ fn later_sequence_wins_when_enqueued_first() {
 
 #[test]
 fn identical_seeded_reruns_match() {
-    let (first, _) = run_move(99);
-    let (second, _) = run_move(99);
+    let (first, _) = run_move(99, MapKind::default());
+    let (second, _) = run_move(99, MapKind::default());
     assert_eq!(first.compute_hash(), second.compute_hash());
     assert_eq!(
         ron::ser::to_string(&first).unwrap(),
@@ -160,7 +162,7 @@ fn different_seeds_still_share_move_math() {
     for _ in 0..40 {
         idle.step();
     }
-    let (moved, _) = run_move(99);
+    let (moved, _) = run_move(99, MapKind::default());
     assert_ne!(
         idle.get_snapshot().unwrap().compute_hash(),
         moved.compute_hash()

@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use shared::{Biome, GameMap, Terrain};
 
 use super::super::{DoodadArt, DoodadItem};
-use super::{roll, smoothstep, value_noise, CoastField, Placement};
+use super::{bank, roll, smoothstep, value_noise, CoastField, Placement, Surface};
 
 // tools/art/blender/tideline.py bakes three rock groups, two shingle
 // drifts and three rush beds per climate, with transparent cell margins.
@@ -28,6 +28,13 @@ pub(super) fn atlas(server: &AssetServer) -> DoodadArt {
     }
 }
 
+pub(super) fn gradient(coast: &CoastField, x: i32, z: i32) -> Vec2 {
+    Vec2::new(
+        coast.tile(x + 1, z) - coast.tile(x - 1, z),
+        coast.tile(x, z + 1) - coast.tile(x, z - 1),
+    ) * 0.5
+}
+
 pub(super) fn candidate(
     map: &GameMap,
     coast: &CoastField,
@@ -48,7 +55,15 @@ pub(super) fn candidate(
         return None;
     }
     let patch = value_noise(x as f32 / 5.0, z as f32 / 5.0, 37);
-    if roll(x, z, 101) >= 0.07 + 0.55 * smoothstep(0.32, 0.68, patch) {
+    let bank = map.kind() == shared::MapKind::Riverlands && bank::freshwater(map, x, z);
+    let density = smoothstep(0.32, 0.68, patch);
+    // Fewer anchors on rivers. Each gets a little fringe of its own.
+    let chance = if bank {
+        0.035 + 0.31 * density
+    } else {
+        0.07 + 0.55 * density
+    };
+    if roll(x, z, 101) >= chance {
         return None;
     }
 
@@ -63,6 +78,8 @@ pub(super) fn candidate(
     let shelter = smoothstep(0.38, 0.63, surroundings);
     let biome = map.biome(x, z);
     let rushes = match biome {
+        Biome::Temperate if bank => 0.46 + 0.48 * shelter,
+        _ if bank => 0.27 + 0.46 * shelter,
         Biome::Temperate => 0.08 + 0.78 * shelter,
         Biome::Winter => 0.04 + 0.22 * shelter,
         Biome::Desert => 0.02 + 0.14 * shelter,
@@ -70,6 +87,8 @@ pub(super) fn candidate(
     let offset = roll(x, z, 102);
     let (start, count, target) = if roll(x, z, 103) < rushes {
         (5, 3, 0.49 + 0.09 * offset)
+    } else if bank {
+        (1, 4, 0.50 + 0.10 * offset)
     } else if roll(x, z, 104) < 0.36 {
         (3, 2, 0.55 + 0.09 * offset)
     } else {
@@ -79,10 +98,7 @@ pub(super) fn candidate(
 
     // A step along the gradient puts each foot at its tide level. Jitter
     // along the tangent breaks up ranks without moving them into deep water.
-    let gradient = Vec2::new(
-        coast.tile(x + 1, z) - coast.tile(x - 1, z),
-        coast.tile(x, z + 1) - coast.tile(x, z - 1),
-    ) * 0.5;
+    let gradient = gradient(coast, x, z);
     let slope = gradient.length();
     // A thin spit can be so smoothed away that the beach would be
     // further than the next tile. Leave these gaps open.
@@ -96,8 +112,16 @@ pub(super) fn candidate(
     Some(Placement {
         grid,
         biome,
-        shore: true,
+        surface: if bank {
+            Surface::Riverbank
+        } else {
+            Surface::Coast
+        },
         item: biome as usize * COLUMNS + column,
-        scale: 0.76 + 0.46 * roll(x, z, 107),
+        scale: if bank {
+            1.05 + 0.53 * roll(x, z, 107)
+        } else {
+            0.76 + 0.46 * roll(x, z, 107)
+        },
     })
 }

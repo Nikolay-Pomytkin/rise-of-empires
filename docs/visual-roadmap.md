@@ -56,14 +56,19 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 - [x] Give open water, harbours and shorelines distinct colour, light and motion.
 - [x] Shape winter snow into drifts with patches of exposed meadow.
 - [x] Rebuild temperate and winter mountain ranges and space inland details at least three tiles apart.
-- [ ] Add variety to the shapes of inland forests.
+- [x] Vary grove shapes and the positions of starting forests and mountain ranges.
+- [x] Give rivers damp banks, gravel bars and reed beds that fade into the coast.
 - [ ] Explore seasonal atmosphere, including rain and snowfall.
 
 ### Inland landscapes
 
-[First thaw](landscape/first-thaw.webp) and [temperate foothills](landscape/temperate.webp) show the new ridges in the native client at the same zoom. Snow recedes around exposed rock and tree roots. The forest floor darkens near trunks and loose stones gather at the foot of the slopes. Resource locations, walkable ground and shoreline details stay the same.
+[First thaw](landscape/first-thaw.webp) and [temperate foothills](landscape/temperate.webp) show the ridges in the native client at the same zoom. Snow recedes around exposed rock and tree roots. The forest floor darkens near trunks and loose stones gather at the foot of the slopes.
+
+Groves now curve around small clearings and break into uneven groups. Compare an Inland opening with [a Waterside start on Twin Bays](landscape/twin-bays.webp) using seed 7 and four players. With fog on, look for one foothill just inside the solid border. Scouting should reveal five more peaks beyond it. Check for room to build a nine-worker lumber camp near the capital, a twelve-worker mine inside the outer border and a dockyard on a Waterside start. The tutorial keeps its familiar landmarks.
 
 ### Water and coastlines
+
+Follow the current from [the confluence on Riverlands](landscape/confluence.webp) to the sea. Upstream, reeds grow in clumps beside shallow gravel shelves. The banks turn sandy as the current fades into the bay. Those details reuse the coastal sprite sheet and river texture. They leave every water tile navigable.
 
 [Watch two fishing boats pass the pier](coastlines.webp) in a staged native capture at 20 ticks per second. The boat heading into the shallows stops. Watch its wake disperse while the other boat sails on. The sea catches more light on the sunward faces of the waves. Foam runs up the beach and the sand stays dark briefly as the water retreats.
 
