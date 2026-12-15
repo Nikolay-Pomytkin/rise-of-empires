@@ -1,15 +1,17 @@
 //! The build menu's icons: a painted emblem per building, the same for every
-//! player, culture and era (`assets/sprites/build_icons/`), loaded at
-//! startup. A building without one is shown by its portrait instead.
+//! player, culture and era (`assets/sprites/build_icons/`), requested on first use in
+//! the browser. A building without one is shown by its portrait instead.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
 use shared::BuildingType;
 
+use crate::render::{art_entry, ArtEntry};
+
 /// Each building's icon, for those that have one.
 #[derive(Resource, Default)]
-pub struct BuildIcons(pub HashMap<BuildingType, Handle<Image>>);
+pub struct BuildIcons(pub HashMap<BuildingType, ArtEntry<Handle<Image>>>);
 
 /// The icon's file in `sprites/build_icons/`, without `.png`; `None` for a
 /// building that has none (shown by its portrait): the gate, which is laid
@@ -62,9 +64,10 @@ pub fn load_build_icons(mut commands: Commands, server: Res<AssetServer>) {
         .iter()
         .filter_map(|&building| {
             let name = file_name(building)?;
+            let server = server.clone();
             Some((
                 building,
-                server.load(format!("sprites/build_icons/{name}.png")),
+                art_entry(move || server.load(format!("sprites/build_icons/{name}.png"))),
             ))
         })
         .collect();

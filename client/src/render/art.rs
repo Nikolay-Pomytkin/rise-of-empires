@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::LazyLock;
 
 use bevy::asset::{LoadState, RenderAssetUsages, UntypedAssetId};
 use bevy::ecs::system::NonSend;
@@ -399,9 +400,33 @@ impl TerrainArt {
     }
 }
 
-/// The art, as the client has it loaded. Only what every screen may need
-/// (scaffolding, fish, portraits) loads at startup. The rest loads when a
-/// match needs it:
+/// Keep HUD images and off-screen scenery out of the browser's initial
+/// request queue. Reading the entry starts Bevy's usual asynchronous load
+/// once. Desktop keeps its existing prefetch behaviour.
+pub(crate) type ArtEntry<T> = LazyLock<T, Box<dyn FnOnce() -> T + Send + Sync>>;
+
+pub(crate) fn art_entry<T>(load: impl FnOnce() -> T + Send + Sync + 'static) -> ArtEntry<T> {
+    let entry: ArtEntry<T> = LazyLock::new(Box::new(load));
+    if !cfg!(target_arch = "wasm32") {
+        LazyLock::force(&entry);
+    }
+    entry
+}
+
+fn portrait_entry(server: &AssetServer, path: &str) -> ArtEntry<Layered> {
+    let server = server.clone();
+    let path = path.to_owned();
+    art_entry(move || load_layers(&server, &path, false, Kept::All))
+}
+
+fn sprite_entry(server: &AssetServer, def: &SpriteDef, density: f32) -> ArtEntry<ArtSprite> {
+    let server = server.clone();
+    let def = def.clone();
+    art_entry(move || sprite_art(&server, &def, density))
+}
+
+/// Art available to the client. On the web, common sprites and HUD
+/// portraits are requested when first drawn. Match-specific art includes
 /// - each culture's buildings and citizens, while a match has a player of
 ///   that culture ([`load_match_cultures`]);
 /// - terrain, trees and peaks, for the climates on the match's map
@@ -412,7 +437,9 @@ impl TerrainArt {
 ///   them.
 #[derive(Resource)]
 pub struct ArtAssets {
-    sprites: HashMap<String, ArtSprite>,
+    sprites: HashMap<String, ArtEntry<ArtSprite>>,
+    /// Building looks to prefetch after the starting city and map arrive.
+    after_opening: Vec<String>,
     /// Citizen sheets loaded, by manifest name (`citizen_asian`,
     /// `citizen_industrial`): what the loaded cultures wear in the eras in
     /// play.
@@ -420,7 +447,7 @@ pub struct ArtAssets {
     /// Other animated units, by manifest name, as they are needed.
     units: HashMap<String, CitizenArt>,
     pub terrain: TerrainArt,
-    portraits: HashMap<String, Layered>,
+    portraits: HashMap<String, ArtEntry<Layered>>,
     /// Everything in the manifest, by when it loads.
     catalog: Catalog,
     density: f32,
@@ -900,6 +927,7 @@ impl ArtAssets {
         &mut self,
         pairs: &[(Culture, u8)],
         unit_eras: &[u8],
+        opening: bool,
         asset_server: &AssetServer,
         layouts: &mut Assets<TextureAtlasLayout>,
     ) -> bool {
@@ -953,7 +981,9 @@ impl ArtAssets {
             .collect();
         for name in unwanted {
             if let Some(sprite) = self.sprites.remove(&name) {
-                dropped.extend(sprite.layers.ids());
+                if let Some(loaded) = LazyLock::get(&sprite) {
+                    dropped.extend(loaded.layers.ids());
+                }
             }
         }
         self.citizens.retain(|name, art| {
@@ -973,11 +1003,16 @@ impl ArtAssets {
 
         // Load what is missing. A match waits for what its cultures draw,
         // looks every culture shares included.
+        self.after_opening.clear();
         for (name, drawn_by) in sprites {
             let sprite = self
                 .sprites
                 .entry(name.clone())
-                .or_insert_with(|| sprite_art(asset_server, &catalog.looks[&name], self.density));
+                .or_insert_with(|| sprite_entry(asset_server, &catalog.looks[&name], self.density));
+            if opening && base_of(&name, &self.era_keys) != building_art(BuildingType::TownCenter) {
+                self.after_opening.push(name);
+                continue;
+            }
             let images: Vec<UntypedAssetId> = sprite.layers.ids().collect();
             for culture in drawn_by {
                 self.pending
@@ -1009,12 +1044,7 @@ impl ArtAssets {
         }
         for name in portraits {
             if !self.portraits.contains_key(&name) {
-                let layers = load_layers(
-                    asset_server,
-                    &catalog.era_portraits[&name],
-                    false,
-                    Kept::All,
-                );
+                let layers = portrait_entry(asset_server, &catalog.era_portraits[&name]);
                 self.portraits.insert(name, layers);
             }
         }
@@ -1070,7 +1100,7 @@ impl ArtAssets {
             };
             let mut images = Vec::new();
             for (name, def) in &defs.sprites {
-                let sprite = sprite_art(asset_server, def, self.density);
+                let sprite = sprite_entry(asset_server, def, self.density);
                 images.extend(sprite.layers.ids());
                 self.sprites.insert(name.clone(), sprite);
             }
@@ -1096,18 +1126,39 @@ impl ArtAssets {
     /// match up for ever). Other cultures (rivals met during the match),
     /// units and wonders are not waited for.
     pub fn match_art_ready(&mut self, asset_server: &AssetServer, waited_for: &[Culture]) -> bool {
+        let waiting = |id| {
+            !matches!(
+                asset_server.load_state(id),
+                LoadState::Loaded | LoadState::Failed(_)
+            )
+        };
         for images in self.pending.values_mut() {
-            images.retain(|&id| {
-                !matches!(
-                    asset_server.load_state(id),
-                    LoadState::Loaded | LoadState::Failed(_)
-                )
-            });
+            images.retain(|&id| waiting(id));
         }
-        self.pending.iter().all(|(group, images)| {
+        let ready = self.pending.iter().all(|(group, images)| {
             images.is_empty()
                 || matches!(group, Group::Culture(culture) if !waited_for.contains(culture))
-        })
+        });
+        if ready {
+            // Keep bandwidth available for the next command. Prefetch in
+            // manifest name order, independently of enemies under fog.
+            // Placement can request any building ahead of this queue.
+            let mut in_flight = 0;
+            self.after_opening.retain(|name| {
+                if in_flight >= 3 {
+                    return true;
+                }
+                let Some(sprite) = self.sprites.get(name) else {
+                    return false;
+                };
+                if sprite.layers.ids().any(waiting) {
+                    in_flight += 1;
+                    return true;
+                }
+                false
+            });
+        }
+        ready
     }
 
     /// Load what `needs` asks for that isn't loaded, and let go of units and
@@ -1130,7 +1181,8 @@ impl ArtAssets {
                     let art = citizen_art(asset_server, layouts, def, self.density);
                     self.units.insert(name.clone(), art);
                 } else if let Some(def) = self.catalog.wonders.get(&name) {
-                    let sprite = sprite_art(asset_server, def, self.density);
+                    let sprite = sprite_entry(asset_server, def, self.density);
+                    LazyLock::force(&sprite);
                     self.sprites.insert(name.clone(), sprite);
                 }
                 changed = true;
@@ -1184,6 +1236,9 @@ impl ArtAssets {
         })
         .collect();
         for (name, sprite) in &self.sprites {
+            let Some(sprite) = LazyLock::get(sprite) else {
+                continue;
+            };
             let row = match self.catalog.groups.get(name) {
                 Some(Group::Culture(_)) => 0,
                 Some(Group::Shared) => 1,
@@ -1229,10 +1284,16 @@ impl ArtAssets {
             },
             ArtMemory {
                 label: "Portraits",
-                images: self.portraits.values().map(|p| p.ids().count()).sum(),
+                images: self
+                    .portraits
+                    .values()
+                    .filter_map(LazyLock::get)
+                    .map(|p| p.ids().count())
+                    .sum(),
                 bytes: self
                     .portraits
                     .values()
+                    .filter_map(LazyLock::get)
                     .flat_map(|p| std::iter::once(&p.base).chain(&p.team))
                     .map(arrived)
                     .sum(),
@@ -1243,7 +1304,7 @@ impl ArtAssets {
     }
 
     pub fn sprite(&self, name: &str) -> Option<&ArtSprite> {
-        self.sprites.get(name)
+        self.sprites.get(name).map(LazyLock::force)
     }
 
     /// Citizens in a culture's dress in an era (from 1), if it is loaded:
@@ -1319,9 +1380,9 @@ impl ArtAssets {
         };
         match kind {
             EntityType::ResourceNode(ResourceType::Wood | ResourceType::Stone) => {
-                biome_variant(&self.sprites, name, biome)
+                biome_variant(&self.sprites, name, biome).map(LazyLock::force)
             }
-            _ => self.sprites.get(name),
+            _ => self.sprite(name),
         }
     }
 
@@ -1335,12 +1396,12 @@ impl ArtAssets {
             &self.catalog.own_era_looks,
         )
         .iter()
-        .find_map(|name| self.sprites.get(name))
+        .find_map(|name| self.sprite(name))
     }
 
     /// Construction scaffolding for a building of `footprint` tiles.
     pub fn scaffold(&self, footprint: u32) -> Option<&ArtSprite> {
-        self.sprites.get(&format!(
+        self.sprite(&format!(
             "scaffold_{}",
             footprint.clamp(2, shared::MAX_FOOTPRINT)
         ))
@@ -1386,7 +1447,7 @@ impl ArtAssets {
             &self.catalog.own_era_looks,
         )
         .iter()
-        .find_map(|name| self.portraits.get(name))
+        .find_map(|name| self.portraits.get(name).map(LazyLock::force))
         .cloned()
     }
 
@@ -1822,26 +1883,19 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         .portraits
         .iter()
         .filter(|(name, _)| era_of_name(name, &era_keys).is_none())
-        .map(|(name, path)| {
-            (
-                name.clone(),
-                load_layers(&asset_server, path, false, Kept::All),
-            )
-        })
+        .map(|(name, path)| (name.clone(), portrait_entry(&asset_server, path)))
         .collect();
     let catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
-    let sprites: HashMap<String, ArtSprite> = catalog
+    let sprites: HashMap<_, _> = catalog
         .always
         .iter()
-        .map(|(name, def)| (name.clone(), sprite_art(&asset_server, def, density)))
+        .map(|(name, def)| (name.clone(), sprite_entry(&asset_server, def, density)))
         .collect();
 
-    info!(
-        "Loaded art manifest: {} sprites now, the rest as matches need it",
-        sprites.len()
-    );
-    commands.insert_resource(ArtAssets {
+    info!("Loaded art manifest: {} shared sprites", sprites.len());
+    let mut art = ArtAssets {
         sprites,
+        after_opening: Vec::new(),
         citizens: HashMap::new(),
         units: HashMap::new(),
         terrain: TerrainArt {
@@ -1860,7 +1914,13 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         eras: Vec::new(),
         unit_eras: Vec::new(),
         era_keys,
-    });
+    };
+    // Every map uses the temperate set, including fallback textures.
+    // Let it arrive while the player chooses a match.
+    if cfg!(target_arch = "wasm32") {
+        art.load_biomes(&[], &asset_server);
+    }
+    commands.insert_resource(art);
 }
 
 /// What each era's art adds to a name, from the tech tree (era 1 first).
@@ -1904,6 +1964,7 @@ pub(super) fn prepare_portrait_masks(
         if !art
             .portraits
             .values()
+            .filter_map(LazyLock::get)
             .any(|layers| layers.team.as_ref().is_some_and(|mask| mask.id() == *id))
         {
             continue;
@@ -1936,6 +1997,9 @@ fn premultiply_mask(rgba: &mut [u8]) {
 
 /// A terrain texture, sampled so it repeats across the map.
 fn load_terrain(asset_server: &AssetServer, path: &str) -> Handle<Image> {
+    let path = path.to_owned();
+    #[cfg(target_arch = "wasm32")]
+    let path = crate::web_assets::world_image(path);
     asset_server
         .load_builder()
         .with_settings(|settings: &mut ImageLoaderSettings| {
@@ -1945,7 +2009,7 @@ fn load_terrain(asset_server: &AssetServer, path: &str) -> Handle<Image> {
                 ..ImageSamplerDescriptor::linear()
             });
         })
-        .load(path.to_owned())
+        .load(path)
 }
 
 /// Whether the match's art is still arriving. A match the client runs
@@ -1961,6 +2025,12 @@ pub struct MatchArtLoading(pub bool);
 pub fn reset_art_loading(mut loading: ResMut<MatchArtLoading>, art: Option<ResMut<ArtAssets>>) {
     loading.0 = false;
     if let Some(mut art) = art {
+        // A different match can have the same culture and era but start
+        // with a whole city from a save. Recheck its required images.
+        if !art.after_opening.is_empty() {
+            art.after_opening.clear();
+            art.pairs.clear();
+        }
         if !art.on_demand.is_empty() {
             art.let_go_of_needs();
         }
@@ -2114,10 +2184,21 @@ pub fn load_match_cultures(
         .info
         .as_ref()
         .map_or_else(Vec::new, |info| info.unit_eras().into_iter().collect());
-    if art
-        .bypass_change_detection()
-        .load_looks(&pairs, &unit_eras, &asset_server, &mut layouts)
-    {
+    // A fresh base has only its small city. Restores, joined matches and
+    // scenarios with other structures need their complete set right away.
+    let opening = cfg!(target_arch = "wasm32")
+        && snapshot.tick == 0
+        && snapshot.entities.iter().all(|e| match e.entity_type {
+            EntityType::Building(kind) => kind == BuildingType::TownCenter,
+            _ => true,
+        });
+    if art.bypass_change_detection().load_looks(
+        &pairs,
+        &unit_eras,
+        opening,
+        &asset_server,
+        &mut layouts,
+    ) {
         art.set_changed();
     }
     // Only bookkeeping: nothing drawn changes, so don't mark the art changed.
@@ -2270,6 +2351,8 @@ enum Kept {
 fn load_layers(asset_server: &AssetServer, path: &str, silhouette: bool, kept: Kept) -> Layered {
     let (base, team, outline) = layer_paths(path, silhouette);
     let load = |path: String, keep: bool| -> Handle<Image> {
+        #[cfg(target_arch = "wasm32")]
+        let path = crate::web_assets::world_image(path);
         if keep {
             asset_server.load(path)
         } else {
@@ -2369,6 +2452,82 @@ fn citizen_art(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn art_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .add_systems(Startup, load_art_assets);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn an_image_arrival_does_not_request_unused_portraits() {
+        let mut app = art_app();
+        app.add_systems(Update, prepare_portrait_masks);
+        let world = app.world_mut();
+        let mut art = world.resource_mut::<ArtAssets>();
+        art.portraits.clear();
+        art.portraits.insert(
+            "unused".into(),
+            LazyLock::new(Box::new(|| {
+                panic!("unexpected request for unused portrait")
+            })),
+        );
+        world.write_message(AssetEvent::<Image>::LoadedWithDependencies {
+            id: AssetId::default(),
+        });
+        app.update();
+    }
+
+    #[test]
+    fn opening_waits_for_the_city_and_citizens_but_a_restore_waits_for_all_buildings() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = art_app();
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let mut layouts = Assets::<TextureAtlasLayout>::default();
+        let mut art = world.remove_resource::<ArtAssets>().unwrap();
+        for culture in Culture::ALL {
+            let pairs = [(culture, 1)];
+            art.load_looks(&pairs, &[1], true, &server, &mut layouts);
+            let pending = &art.pending[&Group::Culture(culture)];
+            let city = format!("{}_ancient", cultured("town_center", culture));
+            assert!(art.sprites[&city]
+                .layers
+                .ids()
+                .all(|id| pending.contains(&id)));
+            assert!(!art.citizens.is_empty());
+            for citizen in art.citizens.values() {
+                for sheet in citizen.anims.values() {
+                    assert!(sheet.layers.ids().all(|id| pending.contains(&id)));
+                }
+            }
+            let deferred = art.after_opening.clone();
+            assert!(deferred.contains(&format!("{}_ancient", cultured("barracks", culture))));
+            for name in &deferred {
+                assert!(art.sprites[name]
+                    .layers
+                    .ids()
+                    .all(|id| !pending.contains(&id)));
+            }
+            // Leaving during prefetch invalidates the cached pair list.
+            world.insert_resource(art);
+            world.init_resource::<MatchArtLoading>();
+            world.run_system_once(reset_art_loading).unwrap();
+            art = world.remove_resource::<ArtAssets>().unwrap();
+            assert!(art.load_looks(&pairs, &[1], false, &server, &mut layouts));
+            assert!(art.after_opening.is_empty());
+            let pending = &art.pending[&Group::Culture(culture)];
+            for name in &deferred {
+                assert!(art.sprites[name]
+                    .layers
+                    .ids()
+                    .all(|id| pending.contains(&id)));
+            }
+        }
+    }
 
     #[test]
     fn lighting_covers_the_world_buildings_and_biomes() {

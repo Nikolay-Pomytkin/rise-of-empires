@@ -44,3 +44,26 @@
 
 /wiki/*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.github.com https://server.rise-of-empires.com; form-action 'self'
+
+# The game fetches these files with a content hash. Keep the HTML and
+# unversioned wiki portraits outside these rules.
+/play/client-*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/terrain/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/resources/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/buildings/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sprites/units/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/sunlight/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/play/assets/activity/*
+  Cache-Control: public, max-age=31536000, immutable

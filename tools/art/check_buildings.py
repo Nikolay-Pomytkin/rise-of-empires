@@ -16,10 +16,12 @@ def check(assets):
     def check_image(path, expected):
         for layer in ("base", "team") if "{layer}" in path else ("base",):
             file = assets / path.replace("{layer}", layer)
+            if file.with_suffix(".webp").is_file():
+                file = file.with_suffix(".webp")
             if (file, expected) in checked:
                 continue
             with Image.open(file) as image:
-                if image.size != expected or not image.getchannel("A").getbbox():
+                if image.size != expected or not image.convert("RGBA").getchannel("A").getbbox():
                     raise ValueError(f"{file} should be a nonempty {expected} image")
             checked.add((file, expected))
 
