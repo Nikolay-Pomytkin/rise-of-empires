@@ -124,7 +124,10 @@ fn roads_appear_once_a_building_finishes() {
 
 #[test]
 fn a_citizen_covers_more_ground_on_a_road() {
-    let (mut runtime, layout) = rich_runtime(12345);
+    // Keep both parallel runs clear of the changing coast and deposits.
+    let mut runtime = SimRuntime::init_with_map(20, 12345, MapKind::Open);
+    let layout = runtime.bootstrap_skirmish();
+    runtime.capture_snapshot();
     let (sx, sz) = layout.start;
     // A barracks at the edge of the city, for a ring of road.
     let away = |x: i32, z: i32| (x as f32 - sx).powi(2) + (z as f32 - sz).powi(2) >= 49.0;
