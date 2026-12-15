@@ -80,6 +80,7 @@ features = [
     "keyboard",
     "mouse",
     "webgl2",
+    "webp",
     "png",
     "default_font",
 ]

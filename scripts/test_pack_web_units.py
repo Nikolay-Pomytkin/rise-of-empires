@@ -8,6 +8,30 @@ from pathlib import Path
 from PIL import Image
 
 encode = runpy.run_path(str(Path(__file__).with_name("pack-web-units.py")))["encode"]
+pack = runpy.run_path(str(Path(__file__).with_name("pack-web-world.py")))["pack"]
+
+
+class TestBrowserWorld(unittest.TestCase):
+    def test_full_size_coverage_and_exact_team_colours(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Image.new("RGBA", (256, 7))
+            for x in range(256):
+                for y in range(7):
+                    image.putpixel((x, y), (x, 40 * y, 255 - x, x))
+            for layer in ("base", "team"):
+                src = Path(tmp) / f"city_{layer}.png"
+                dest = src.with_suffix(".webp")
+                image.save(src)
+                original = src.read_bytes()
+                pack(src, dest)
+                self.assertEqual(src.read_bytes(), original)
+                with Image.open(dest) as packed:
+                    self.assertEqual(packed.format, "WEBP")
+                    self.assertEqual(packed.size, image.size)
+                    decoded = packed.convert("RGBA")
+                    self.assertEqual(decoded.getchannel("A").tobytes(), image.getchannel("A").tobytes())
+                    if layer == "team":
+                        self.assertEqual(decoded.tobytes(), image.tobytes())
 
 
 class TestBrowserSheets(unittest.TestCase):

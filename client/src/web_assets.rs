@@ -17,6 +17,26 @@
 #[cfg(target_arch = "wasm32")]
 static ASSET_VERSIONS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/asset_versions.rs"));
 
+/// Resolve a world texture to its shipped format before Bevy chooses
+/// a decoder. A plain Trunk build only has PNGs.
+fn packed_path(versions: &[(&str, &str)], path: String) -> String {
+    if let Some(stem) = path.strip_suffix(".png") {
+        let packed = format!("{stem}.webp");
+        if versions
+            .binary_search_by_key(&packed.as_str(), |(name, _)| *name)
+            .is_ok()
+        {
+            return packed;
+        }
+    }
+    path
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn world_image(path: String) -> String {
+    packed_path(ASSET_VERSIONS, path)
+}
+
 /// `asset` (a path under `assets/`, with forward slashes) as it is fetched:
 /// with its version from `versions`, or unchanged if it has none.
 fn versioned(versions: &[(&str, &str)], asset: &str) -> String {
@@ -98,6 +118,19 @@ pub use reader::register;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn world_textures_use_the_shipped_format_and_its_hash() {
+        let versions = [("sprites/terrain/sand.webp", "abc")];
+        let path = "sprites/terrain/sand.png";
+        assert_eq!(packed_path(&[], path.into()), path);
+        let packed = packed_path(&versions, path.into());
+        assert_eq!(
+            versioned(&versions, &packed),
+            "sprites/terrain/sand.webp?v=abc"
+        );
+        assert_eq!(packed_path(&versions, "fish.png".into()), "fish.png");
+    }
 
     #[test]
     fn an_asset_is_fetched_with_its_version() {
