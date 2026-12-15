@@ -1,6 +1,5 @@
-// A land layer (sand or grass): its texture times the vertex colour (the
-// ground tint, and the biome's weight in alpha), faded out where the coast
-// field says it gives way: sand to the water, grass to the sand. The field
+// A land layer (sand or grass) with the biome's weight in vertex alpha.
+// The coast field fades sand into water and grass into sand. The field
 // (one texel per tile, linearly filtered) is the land/water layout blurred
 // over a few tiles, so the cut-off it draws is a smooth curve, not the
 // tiles' staircase. The grass's edge wanders with smooth noise, so the strip
@@ -32,7 +31,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // of its broad wander, in tiles; its fine raggedness; wave seconds for sand)
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> wander: vec4<f32>;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
-// 1 for sand, 0 for grass; lighting enabled; biome)
+// 1 for sand, 0 for grass; lighting enabled; biome or -1 for a stand-in)
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> look: vec4<f32>;
 
 // The second sample's scale, and how big the patches are in which it shows,
@@ -86,9 +85,11 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // Mostly one sample or the other: an even mix of the two would look
     // washed out.
     let pick = smoothstep(0.4, 0.6, patches) * look.x;
-    var color = mix(first, second, pick);
+    let surface = mix(first, second, pick);
+    var vertex = vec4(1.0);
 @if(VERTEX_COLORS)
-    color = color * mesh.color;
+    vertex = mesh.color;
+    var color = surface * vertex;
     let side = 2.0 * params.y + 1.0;
     let field = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side);
     let land = field.r;
@@ -105,17 +106,65 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     }
     let broad = 0.7 * value_noise(grid / wander.y) + 0.3 * value_noise(grid / (wander.y * 0.37) + vec2(17.0, 5.0));
     let fine = value_noise(grid / 0.55 + vec2(3.0, 41.0));
-    // Keep the colour anchored to the terrain in world space. Preserve
-    // the texture's detail within a continuous range of wet and dry hues.
-    if look.z > 0.5 && look.w < 0.5 {
-        let shade = dot(color.rgb,vec3(0.24,0.66,0.10));
-        let dry = smoothstep(0.26,0.74,0.58*broad+0.31*patches+0.11*fine);
-        let blade = 1.0+0.155*(fine-0.5);
-        let meadow = mix(vec3(0.46,1.015,0.48),vec3(1.08,1.28,0.38),dry);
+    // Temperate and winter grass stores forest proximity, brightness
+    // and rock proximity in vertex RGB. Sand, dunes and stand-ins use tint.
+    if look.y == 0.0 && look.w == 1.0 {
+        // First thaw. Ground RGB encodes drift relief, cover and grain.
+        // Set the melt line in world space, away from the texture repeat.
+        let bowl = value_noise((grid + vec2(19., -4.)) / 11.);
+        let drift = mix(first, second, (0.23 + pick * 0.51) * look.x);
+        let grain = mix(first.b, second.b, 0.24 * look.x);
+        let rock = smoothstep(0.05, 0.94, vertex.b + (fine-0.5)*0.21 + (drift.g-0.5)*0.44);
+        let woods = smoothstep(0.035, 0.98, vertex.r);
+        let lee = 0.50 + (broad-0.50)*0.29 + (patches-0.50)*0.21 + (bowl-0.5)*0.20
+                + (drift.r-0.5)*0.69 - 0.18*rock - 0.16*woods;
+        let ice = mix(vec3(0.42,0.55,0.731), vec3(0.878,0.902,0.931), smoothstep(0.015,0.987,lee));
+        let crust = ice * (0.93 + 0.07*vertex.g + 0.089*(grain-0.5));
+
+        // Exposed meadow gives way to scree near peaks, with a narrow
+        // band of wet ground where either meets the remaining snow.
+        let depth = 0.45*(broad-0.5) + 0.25*(patches-0.5) + 0.58*(bowl-0.5)
+                  + 0.255*(drift.g-0.5) + 0.07*(fine-0.5) + 0.038*(grain-0.5)
+                  - 0.028*rock - 0.19*woods;
+        let thaw = -0.165;
+        let cover = smoothstep(thaw-0.022, thaw+0.05, depth);
+        let turf = mix(vec3(0.097,0.079,0.043), vec3(0.475,0.36,0.169), grain);
+        let shale = mix(vec3(0.071,0.088,0.114), vec3(0.38,0.36,0.34), grain);
+        let silt = mix(turf, shale, min(1.,rock*1.5)) * (0.81 + 0.43*fine);
+        let seam = smoothstep(thaw-0.064, thaw-0.01, depth);
+        let ground = mix(silt, silt*vec3(0.56,0.60,0.69) + vec3(0.015,0.02,0.040), seam);
+        let snowfield = mix(ground, crust, cover);
+        let shadow = (1.-woods*0.30-rock*0.19) * mix(vec3(1.), vec3(0.82,0.91,1.), woods);
+        color = vec4(snowfield * shadow, color.a);
+    } else if look.y == 0.0 && look.w == 0.0 {
+        var grass = surface.rgb * vertex.g;
+        if look.z > 0.5 {
+            let shade = dot(grass,vec3(0.24,0.66,0.10));
+            let dry = smoothstep(0.26,0.74,0.58*broad+0.31*patches+0.11*fine);
+            let blade = 1.0+0.155*(fine-0.5);
+            let meadow = mix(vec3(0.46,1.015,0.48),vec3(1.08,1.28,0.38),dry);
+            grass = mix(grass, shade*meadow*1.44*blade, 0.82);
+        }
+        let tone = dot(grass, vec3(0.24,0.66,0.10));
+        let turf = grass*vec3(1.12,1.11,0.96) + tone*vec3(0.08,0.044,0.033);
+        let sward = smoothstep(0.21,0.8,0.36*broad+0.51*patches+0.13*fine);
+        let tint = mix(vec3(0.86,0.96,1.04), vec3(1.31,1.17,0.88), sward);
+        let edge = (broad-0.5)*0.31 + (fine-0.5)*0.23;
+        let woods = smoothstep(0.04,1.,vertex.r+edge);
+        let shadow = mix(vec3(1.),vec3(0.48,0.67,0.56),woods);
+        let dry = smoothstep(0.15,0.89,vertex.b+edge);
+        var base = mix(turf*tint, turf*vec3(1.44,1.14,0.87), dry);
+        if vertex.b > 0.0 {
+            let grit = value_noise(grid / 0.084 + vec2(11.,21.));
+            let stones = smoothstep(0.55,1.09,vertex.b+1.55*edge+0.36*(grit-0.5)+0.33*(first.g-second.g));
+            let shale = (0.49+0.36*fine+0.60*grit)*vec3(0.126,0.121,0.084)*(0.66+3.6*tone);
+            base = mix(base, shale, stones*0.86);
+        }
+        color = vec4(base * shadow, color.a);
+    } else if look.z > 0.5 && look.w == 0.0 {
         let bank = mix(vec3(0.78,0.86,0.94),vec3(1.025,1.0,0.93),fine);
-        let natural = mix(shade*meadow*1.44*blade, color.rgb*bank, look.y);
-        color = vec4(mix(color.rgb,natural,0.82),color.a);
-    } else if look.z > 0.5 && look.w > 1.5 {
+        color = vec4(mix(color.rgb, color.rgb*bank, 0.82), color.a);
+    } else if look.z > 0.5 && look.w == 2.0 {
         // Windblown limestone over ochre. Keep the dune ridges, with paler
         // deposits near the high-water mark and warm darker hollows inland.
         let deposit = smoothstep(0.17,0.83,0.50*patches+0.37*broad+0.13*fine);
@@ -124,13 +173,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let dune = color.rgb*limestone+chalk;
         let strand = color.rgb*vec3(1.04,1.1,1.18)+0.06*(1.0-wet);
         color = vec4(mix(dune,strand,look.y),color.a);
-    } else if look.z > 0.5 {
-        // Blue hollows and a warmer crust in the open snow. The shoreline
-        // keeps its darker wet edge where the snow thins to gravel.
-        let drift = smoothstep(0.2,0.82,0.56*broad+0.31*patches+0.13*fine);
-        let frost = mix(vec3(0.68,0.81,0.98),vec3(1.07,1.03,0.98),drift);
+    } else if look.z > 0.5 && look.w == 1.0 {
         let shore = mix(vec3(0.81,0.9,0.99),vec3(0.61,0.77,0.93),wet);
-        color = vec4(color.rgb*mix(frost,shore,look.y),color.a);
+        color = vec4(color.rgb * shore, color.a);
     }
     let wash_edge = (fine-0.5)*0.037 + (broad-0.5)*0.032 + wash;
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z

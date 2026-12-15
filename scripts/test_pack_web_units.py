@@ -12,6 +12,19 @@ pack = runpy.run_path(str(Path(__file__).with_name("pack-web-world.py")))["pack"
 
 
 class TestBrowserWorld(unittest.TestCase):
+    def test_snow_and_wave_channels_are_lossless(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            terrain = Path(tmp) / "terrain"
+            terrain.mkdir()
+            for name, mode in (("grass_winter", "RGB"), ("water", "RGBA")):
+                src = terrain / f"{name}.png"
+                dest = src.with_suffix(".webp")
+                image = Image.frombytes(mode, (16, 16), bytes(range(256)) * len(mode))
+                image.save(src)
+                pack(src, dest)
+                with Image.open(dest) as packed:
+                    self.assertEqual(packed.convert(mode).tobytes(), image.tobytes())
+
     def test_full_size_coverage_and_exact_team_colours(self):
         with tempfile.TemporaryDirectory() as tmp:
             image = Image.new("RGBA", (256, 7))

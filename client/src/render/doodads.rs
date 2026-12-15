@@ -6,17 +6,16 @@
 //! They are presentation only, and the sim knows nothing of them. Where
 //! they lie is worked out from the map alone ([`placements`]), with a hash
 //! of each tile, so every player sees the same ones, and so does a replay.
-//! A tile gets one now and then, more often in patches, so they gather in
-//! clumps rather than sprinkle evenly. On beaches, a separate set of rocks
-//! and rushes follows the waterline. Both sets avoid trees, peaks, oil
-//! seeps and rare sites.
+//! Inland patches leave at least three tiles between details, including
+//! across chunk and climate boundaries. On beaches, a separate set of
+//! rocks and rushes follows the waterline. Both sets avoid trees, peaks,
+//! oil seeps and rare sites.
 //!
 //! They lie flat on the ground, under roads, fields and everything standing
 //! ([`super::layers::DOODADS`]), and are low enough that nothing needs to
 //! be sorted against them: a building's ground pad covers what is under it,
-//! a road what it crosses. Like the terrain they are one mesh per chunk of
-//! the map and atlas, tinted like the ground under them, so tens of
-//! thousands cost a few hundred draws, and Bevy skips chunks off screen.
+//! a road what it crosses. Each chunk uses one mesh per atlas, tinted like
+//! the ground under it. Bevy skips chunks off screen.
 //! The scenery setting hides them ([`super::Scenery`]).
 
 use bevy::asset::RenderAssetUsages;
@@ -33,11 +32,12 @@ mod shore;
 
 /// Chunk side, in tiles, as for the terrain.
 const CHUNK: i32 = 32;
-/// How likely a tile is to get a detail: everywhere, and on top of that in
-/// the patches where they gather ([`PATCH_TILES`] across).
+/// Candidate probabilities before thinning, with a bonus in patches.
 const SPARSE: f32 = 0.04;
 const CLUMPED: f32 = 0.3;
 const PATCH_TILES: f32 = 6.0;
+/// Minimum distance between the jittered centres of two inland details.
+const INLAND_GAP: f32 = 3.0;
 /// Only well inland: the coast field (how much of the land around is land)
 /// at least this, which keeps them off beaches.
 const INLAND: f32 = 0.8;
@@ -111,6 +111,11 @@ pub fn placements(
         }
     }
     let blocked_at = |x: i32, z: i32| blocked[(z + half) as usize * side + (x + half) as usize];
+    // One inland detail per three-tile cell. Pad by one cell on each side
+    // so we can always check the eight neighbours, even at the map edge.
+    let offset = ((half as f32 + JITTER) / INLAND_GAP).ceil() as i32 + 1;
+    let stride = (2 * offset + 1) as usize;
+    let mut occupied: Vec<Option<Vec2>> = vec![None; stride * stride];
     let mut out = Vec::new();
     for z in -half..=half {
         for x in -half..=half {
@@ -127,6 +132,10 @@ pub fn placements(
                 {
                     out.push(p);
                 }
+                continue;
+            }
+            // Halve the candidate pool independently of the patch pattern.
+            if roll(x, z, 57) > 0.5 {
                 continue;
             }
             let patch = value_noise(x as f32 / PATCH_TILES, z as f32 / PATCH_TILES, 21);
@@ -149,10 +158,26 @@ pub fn placements(
             if count == 0 {
                 continue;
             }
-            let item = ((roll(x, z, 3) * count as f32) as usize).min(count - 1);
             let jitter = Vec2::new(roll(x, z, 4), roll(x, z, 5)) * 2.0 - 1.0;
+            let grid = Vec2::new(x as f32, z as f32) + jitter * JITTER;
+            let cell = (grid / INLAND_GAP).floor().as_ivec2() + IVec2::splat(offset);
+            let index = cell.y as usize * stride + cell.x as usize;
+            if occupied[index].is_some()
+                || [index - stride, index, index + stride]
+                    .into_iter()
+                    .any(|i| {
+                        occupied[i - 1..=i + 1]
+                            .iter()
+                            .flatten()
+                            .any(|&other| grid.distance_squared(other) < INLAND_GAP * INLAND_GAP)
+                    })
+            {
+                continue;
+            }
+            occupied[index] = Some(grid);
+            let item = ((roll(x, z, 3) * count as f32) as usize).min(count - 1);
             out.push(Placement {
-                grid: Vec2::new(x as f32, z as f32) + jitter * JITTER,
+                grid,
                 biome,
                 shore: false,
                 item,
@@ -389,21 +414,66 @@ mod tests {
         let all = place(&map, &[], [8, 8, 8]);
         let spot = all[all.len() / 2].grid;
         let kept = place(&map, &[(spot, 2.2)], [8, 8, 8]);
-        assert!(kept.len() < all.len());
+        // Clearing a spot can free a nearby candidate to take its place.
+        assert!(!kept.iter().any(|p| p.grid == spot));
         assert!(kept
             .iter()
             .all(|p| p.grid.distance(spot) > 2.2 - JITTER * 2.0));
     }
 
     #[test]
-    fn they_are_sparse() {
+    fn inland_spacing_preserves_every_shore_candidate() {
         let map = map();
-        let land = (-map.half()..=map.half())
-            .flat_map(|z| (-map.half()..=map.half()).map(move |x| (x, z)))
-            .filter(|&(x, z)| map.terrain(x, z) == shared::Terrain::Land)
-            .count();
-        let count = place(&map, &[], [8, 8, 8]).len();
-        // A tenth to a fifth of the land, give or take.
-        assert!(count * 25 > land && count * 4 < land, "{count} of {land}");
+        let coast = CoastField::new(&map);
+        let mut expected = Vec::new();
+        for z in -map.half()..=map.half() {
+            for x in -map.half()..=map.half() {
+                let land = coast.tile(x, z);
+                if land < INLAND {
+                    expected.extend(shore::candidate(&map, &coast, x, z, land));
+                }
+            }
+        }
+        let actual = place(&map, &[], [8; 3]);
+        assert!(!expected.is_empty());
+        assert!(actual.into_iter().filter(|p| p.shore).eq(expected));
+    }
+
+    #[test]
+    fn inland_details_keep_three_tiles_apart_across_the_whole_map() {
+        let map = GameMap::generate(MapKind::Open, 7, 64);
+        let details = place(&map, &[], [8; 3]);
+        // About three percent of the open ground has a detail.
+        let land = (2 * map.half() as usize + 1).pow(2);
+        assert!((land / 50..land / 25).contains(&details.len()));
+        for (i, p) in details.iter().enumerate() {
+            for q in &details[..i] {
+                assert!(p.grid.distance_squared(q.grid) >= 9.0, "{p:?}, {q:?}");
+                assert_ne!((p.grid / 3.0).floor(), (q.grid / 3.0).floor());
+            }
+        }
+    }
+
+    #[test]
+    fn open_ground_keeps_the_reviewed_subset_at_the_origin() {
+        let map = GameMap::generate(MapKind::Open, 7, 64);
+        let tiles: Vec<_> = place(&map, &[], [8; 3])
+            .into_iter()
+            .map(|p| p.grid.round().as_ivec2())
+            .filter(|tile| tile.abs().max_element() <= 10)
+            .map(|tile| (tile.x, tile.y))
+            .collect();
+        assert_eq!(
+            tiles,
+            [
+                (3, -10),
+                (-7, -4),
+                (8, 3),
+                (-7, 4),
+                (10, 5),
+                (1, 6),
+                (6, 10)
+            ]
+        );
     }
 }

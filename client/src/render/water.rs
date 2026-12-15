@@ -43,7 +43,8 @@ pub struct LandMaterial {
     #[uniform(5)]
     pub wander: Vec4,
     /// (1 with the scenery setting on, else 0; how much the waves wet this
-    /// layer: 1 for sand, 0 for grass; lighting enabled; biome).
+    /// layer: 1 for sand, 0 for grass; lighting enabled; biome or -1 for
+    /// a tinted stand-in).
     #[uniform(6)]
     pub look: Vec4,
 }
