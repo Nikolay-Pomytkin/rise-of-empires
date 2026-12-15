@@ -154,7 +154,9 @@ def _wavy_flag(m, x, y, z_top, w=0.42, h=0.26, amp=0.035, droop=0.025, n=12, pha
         bot = top - h + droop * 0.4 * u * u
         rings.append([(x + off - t, yy, top), (x + off + t, yy, top), (x + off + t, yy, bot), (x + off - t, yy, bot)])
     mb.loft(rings, m["team"], smooth=True)
-    return mb.finish()
+    cloth = mb.finish()
+    cloth["wind_panel"] = (*rings[0][0], *rings[-1][0], h)
+    return cloth
 
 
 def _flagstaff(m, x, y, z0=0.0, h=1.6, w=0.42, fh=0.27, base=True):

@@ -350,7 +350,8 @@ def _flag(m, x, y, z, pole=0.42, w=0.3, h=0.18):
     cylinder(0.014, pole, (x, y, z + pole / 2), m["cast_iron"], verts=8)
     sphere(0.024, (x, y, z + pole + 0.015), m["brass"], subdiv=1)
     fz = z + pole - h / 2 - 0.03
-    box((0.02, w, h), (x, y + 0.012 + w / 2, fz), m["team"])
+    cloth = box((0.02, w, h), (x, y + 0.012 + w / 2, fz), m["team"])
+    cloth["wind_panel"] = (0., -w / 2, h / 2, 0., w / 2, h / 2, h)
 
 
 def _barrow(m, x, y, rot=0.0, load=None, seed=0):

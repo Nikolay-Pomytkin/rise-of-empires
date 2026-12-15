@@ -1,4 +1,4 @@
-//! Dev-only: capture fixed wall/gate scenes to PNG and exit (native debug).
+//! Dev-only: capture a fixed scene to PNG and exit (native debug).
 //!
 //!   `roe_client --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
 
@@ -379,6 +379,84 @@ fn people_scene() -> shared::WorldSnapshot {
     world
 }
 
+/// Same footprint and owner, with just the construction progress changing.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn worksites() -> shared::WorldSnapshot {
+    use shared::BuildingType;
+    let owner = PlayerId::PLAYER_1;
+    let mut world = shared::WorldSnapshot::new(100);
+    world.players.push(scene_player(owner, "medieval_age"));
+    for (i, (x, z, progress)) in [
+        (-9., 7., Some(0.12)),
+        (-4., 2., Some(0.42)),
+        (1., -3., Some(0.76)),
+        (6., -8., None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut piece = scene_piece(
+            EntityId(i as u64 + 1),
+            owner,
+            EntityType::Building(BuildingType::Barracks),
+            x,
+            z,
+        );
+        piece.construction = progress;
+        world.entities.push(piece);
+    }
+    world
+}
+
+/// The camera sees both types of motion, with citizens for scale.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn breeze() -> shared::WorldSnapshot {
+    use shared::{BuildingType, ResourceType, UnitType};
+    let owner = PlayerId::PLAYER_1;
+    let tick = std::env::var("ROE_CAPTURE_TICK")
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let mut world = shared::WorldSnapshot::new(tick);
+    world.players.push(scene_player(owner, "medieval_age"));
+    world.players[0].capital = Some(EntityId(1));
+    for (id, kind, x, z) in [
+        (1, BuildingType::TownCenter, -5., 3.),
+        (2, BuildingType::Barracks, 0., -2.),
+    ] {
+        world.entities.push(scene_piece(
+            EntityId(id),
+            owner,
+            EntityType::Building(kind),
+            x,
+            z,
+        ));
+    }
+    for (i, (x, z)) in [(-5., -4.), (-3., -4.), (-2., -7.)].into_iter().enumerate() {
+        let mut citizen = scene_piece(
+            EntityId(10 + i as u64),
+            owner,
+            EntityType::Unit(UnitType::Citizen),
+            x,
+            z,
+        );
+        citizen.facing = Some([0., 1.]);
+        world.entities.push(citizen);
+    }
+    // Ids 1000, 1001 and 1002 select tree_1, tree_2 and tree_0.
+    for (i, (x, z)) in [(0., -6.), (2., -5.), (4., -5.)].into_iter().enumerate() {
+        world.entities.push(
+            shared::MapNode {
+                id: EntityId(1000 + i as u64),
+                resource: ResourceType::Wood,
+                position: [x, 0., z],
+            }
+            .entity(),
+        );
+    }
+    world
+}
+
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 mod imp {
     use bevy::camera::RenderTarget;
@@ -401,7 +479,7 @@ mod imp {
     use crate::camera::MainCamera;
     use crate::fog::FogOfWar;
     use crate::game_state::{GameSetupData, GameState};
-    use crate::iso::grid_to_screen;
+    use crate::iso::{grid_to_screen, screen_to_grid};
     use crate::render::{ArtAssets, MatchArtLoading};
     use crate::session::SimSession;
 
@@ -523,6 +601,9 @@ mod imp {
             .unwrap_or("capture");
         let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("png");
         let parent = output.parent().unwrap_or(std::path::Path::new("."));
+        if matches!(scene, "worksites" | "breeze") {
+            return vec![(1.0, output.to_path_buf())];
+        }
         if scene == "team_colors" {
             return vec![
                 (1.6, parent.join(format!("{stem}_far.{ext}"))),
@@ -623,7 +704,14 @@ mod imp {
             }
             let scene = args.next()?;
             let output: std::path::PathBuf = args.next()?.into();
-            let window_size = args.next().and_then(parse_window_size);
+            let window_size = args
+                .next()
+                .and_then(parse_window_size)
+                .or(match scene.as_str() {
+                    "worksites" => Some((1300, 318)),
+                    "breeze" => Some((920, 370)),
+                    _ => None,
+                });
             Some(Self {
                 scene: scene.clone(),
                 shots: capture_shots(&scene, &output),
@@ -660,11 +748,21 @@ mod imp {
                 win.resolution.set(w as f32, h as f32);
             }
         }
-        setup.selected_empire = Some(shared::EmpireId("romans".to_string()));
-        setup.selected_leader = Some(shared::LeaderId("julius_caesar".to_string()));
+        // Romans are Mediterranean. These two reviews need the plain
+        // European medieval sprites.
+        let european = capture
+            .as_ref()
+            .is_some_and(|cfg| matches!(cfg.scene.as_str(), "worksites" | "breeze"));
+        let (empire, leader) = if european {
+            ("french", "louis_xiv")
+        } else {
+            ("romans", "julius_caesar")
+        };
+        setup.selected_empire = Some(shared::EmpireId(empire.to_string()));
+        setup.selected_leader = Some(shared::LeaderId(leader.to_string()));
         setup.player_setup = Some(shared::PlayerSetup::new(
-            shared::EmpireId("romans".to_string()),
-            shared::LeaderId("julius_caesar".to_string()),
+            shared::EmpireId(empire.to_string()),
+            shared::LeaderId(leader.to_string()),
         ));
         setup.ai_opponents = if capture
             .as_ref()
@@ -739,6 +837,12 @@ mod imp {
         }
         if name == "medieval_people" {
             return super::people_scene();
+        }
+        if name == "worksites" {
+            return super::worksites();
+        }
+        if name == "breeze" {
+            return super::breeze();
         }
         let mut snapshot = WorldSnapshot::new(100);
         snapshot.players = players_for_scene(name);
@@ -1851,9 +1955,19 @@ mod imp {
             } else {
                 (-1.0, -1.0)
             }
+        } else if scene == "worksites" {
+            // Ground points sit low-left of the scaffold sprites.
+            framed_focus(-32., 0.)
+        } else if scene == "breeze" {
+            framed_focus(-32., -12.)
         } else {
             wall_centroid(entities)
         }
+    }
+
+    fn framed_focus(screen_x: f32, screen_y: f32) -> (f32, f32) {
+        let grid = screen_to_grid(Vec2::new(screen_x, screen_y));
+        (grid.x, grid.y)
     }
 
     fn dev_capture_tick(
@@ -1908,7 +2022,13 @@ mod imp {
             // Unit sheets load after the terrain. The army needs them.
             capture.settle_frames = if matches!(
                 capture.scene.as_str(),
-                "army_afloat" | "medieval_people" | "courtyard" | "waterfront" | "team_colors"
+                "army_afloat"
+                    | "medieval_people"
+                    | "courtyard"
+                    | "waterfront"
+                    | "team_colors"
+                    | "worksites"
+                    | "breeze"
             ) {
                 CAPTURE_WAIT_FRAMES * 3
             } else {
@@ -2086,6 +2206,8 @@ mod imp {
             "team_colors",
             "courtyard",
             "medieval_people",
+            "worksites",
+            "breeze",
         ];
 
         #[test]

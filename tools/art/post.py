@@ -118,6 +118,11 @@ ASSETS_CFG = {
     "university": ("buildings", 6, 0.0, 1.5),
     "market": ("buildings", 6, 0.0, 1.5),
     "temple": ("buildings", 6, 0.0, 1.5),
+    **{
+        f"scaffold_{stage}_{n}": ("buildings", 3, 0.0, n / 2)
+        for stage in ("foundation", "frame")
+        for n in range(2, 7)
+    },
     "scaffold_2": ("buildings", 3, 0.0, 1.0),
     "scaffold_3": ("buildings", 3, 0.0, 1.5),
     "scaffold_4": ("buildings", 3, 0.0, 2.0),
@@ -180,6 +185,8 @@ SPRITE_DENSITY = {
     name: 2.0
     for name in (
         "scaffold_6",
+        "scaffold_foundation_6",
+        "scaffold_frame_6",
         "hanging_gardens",
         "great_library",
         "colossus",

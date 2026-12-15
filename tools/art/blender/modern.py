@@ -105,7 +105,8 @@ def flagpole(m, x, y, h=1.2, w=0.36, fh=0.22):
     cylinder(0.04, 0.05, (x, y, 0.025), m["concrete"], verts=10)
     cylinder(0.014, h, (x, y, h / 2), m["mullion"], verts=8, radius_top=0.01)
     sphere(0.018, (x, y, h + 0.01), m["gold"], subdiv=1)
-    box((0.012, w, fh), (x, y + w / 2 + 0.01, h - fh / 2 - 0.03), m["team"], bevel=False)
+    cloth = box((0.012, w, fh), (x, y + w / 2 + 0.01, h - fh / 2 - 0.03), m["team"], bevel=False)
+    cloth["wind_panel"] = (0., -w / 2, fh / 2, 0., w / 2, fh / 2, fh)
 
 
 def street_light(m, x, y, h=0.9, turn=0.0):
