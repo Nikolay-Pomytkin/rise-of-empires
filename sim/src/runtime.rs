@@ -73,18 +73,25 @@ impl SimRuntime {
 
     /// Initialize the runtime on a specific kind of map.
     pub fn init_with_map(tick_rate: u32, rng_seed: u64, map: MapKind) -> Self {
-        Self::init_for_players(tick_rate, rng_seed, map, 2)
+        Self::init_for_players(tick_rate, rng_seed, map, 2, shared::Opening::Waterside)
     }
 
     /// Initialize the runtime on a map with a start position for each of
     /// `players` players.
-    fn init_for_players(tick_rate: u32, rng_seed: u64, map: MapKind, players: u8) -> Self {
+    fn init_for_players(
+        tick_rate: u32,
+        rng_seed: u64,
+        map: MapKind,
+        players: u8,
+        opening: shared::Opening,
+    ) -> Self {
         let mut app = App::new();
         app.add_plugins(SimPlugin {
             tick_rate,
             rng_seed,
             map,
             players,
+            opening,
         });
 
         Self {
@@ -167,7 +174,8 @@ impl SimRuntime {
     ) -> (Self, Vec<SkirmishLayout>) {
         let players = setup.player_count();
         let humans = usize::from(setup.human_count());
-        let mut runtime = Self::init_for_players(tick_rate, rng_seed, setup.map, players);
+        let mut runtime =
+            Self::init_for_players(tick_rate, rng_seed, setup.map, players, setup.opening);
 
         // A match always seats two players, even when the second has no
         // base, so commands stamped for player 2 have somewhere to land.

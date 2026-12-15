@@ -1893,7 +1893,14 @@ impl<'a> Turn<'a> {
             .own_buildings()
             .any(|b| b.building_type == BuildingType::TownCenter && b.under_construction);
         let limit = self.modifiers().city_limit() as usize;
-        let wants_a_city = self.profile.expands && !growing && towns < self.towns_wanted();
+        // Even an opponent that normally stays in one city needs a way off
+        // its island. Buy the same charter as a human and settle toward a
+        // real port before spending that charter on an inland trading city.
+        let needs_port =
+            self.rules.map.opening() == shared::Opening::Inland && self.needs_a_dockyard();
+        let expand_to_sea = needs_port && !growing && !self.coast_in_reach();
+        let wants_a_city =
+            (self.profile.expands || expand_to_sea) && !growing && towns < self.towns_wanted();
         let may_found = wants_a_city && towns < limit;
         // A profile that looks ahead founds its next city a few soldiers
         // early, if it can pay for it now; otherwise it carries on with its
@@ -2859,7 +2866,15 @@ impl<'a> Turn<'a> {
         {
             return false;
         }
-        let Some(site) = self.find_far_site(def).or_else(|| self.find_site(def)) else {
+        let coastal = self.rules.map.opening() == shared::Opening::Inland
+            && self.needs_a_dockyard()
+            && !self.coast_in_reach();
+        let Some(site) = coastal
+            .then(|| self.port_city_site(def))
+            .flatten()
+            .or_else(|| self.find_far_site(def))
+            .or_else(|| self.find_site(def))
+        else {
             return false;
         };
         let Some(builder) = self.take_builder() else {
@@ -3810,6 +3825,85 @@ impl<'a> Turn<'a> {
     /// [`Self::find_site`], limited to the city of `town` if one is given.
     fn find_site_in(&self, def: &BuildingDef, city: Option<&BuildingView>) -> Option<(i32, i32)> {
         self.find_site_among(def, city, &site_offsets(), |_| true)
+    }
+
+    /// Search outward from the capital for a usable harbour, then check
+    /// that an actual 5×5 foundation inside today's border can claim it.
+    /// Only run when we have the charter and the price of the city in hand.
+    fn port_city_site(&self, city: &BuildingDef) -> Option<(i32, i32)> {
+        let home = self.towns().next()?;
+        let dock = self.def(BuildingType::Dockyard)?;
+        let map = self.rules.map;
+        let reach = 2 * BORDER_RADIUS as i32;
+        let nearby =
+            self.occupants(|x, z| shared::distance(home.x, home.z, x, z) < (reach + 8) as f32);
+        let mut ports = Vec::new();
+        for dz in -reach..=reach {
+            for dx in -reach..=reach {
+                let (x, z) = (home.x as i32 + dx, home.z as i32 + dz);
+                if dx * dx + dz * dz > reach * reach
+                    || map.terrain(x, z) == shared::Terrain::Water
+                    || ![(2, 0), (-2, 0), (0, 2), (0, -2)]
+                        .iter()
+                        .any(|(i, j)| map.terrain(x + i, z + j) == shared::Terrain::Water)
+                {
+                    continue;
+                }
+                let (x, z) = (x as f32, z as f32);
+                if !shared::footprint_tiles(dock.footprint, x, z).all(|(i, j)| {
+                    map.terrain(i, j) == shared::Terrain::Land
+                        && self
+                            .rules
+                            .territory
+                            .owner(i, j)
+                            .is_none_or(|p| p == self.player)
+                }) || shared::coast_side(map, dock.footprint, x, z).is_none()
+                    || nearby
+                        .iter()
+                        .any(|o| shared::squares_overlap(x, z, dock.footprint, o.x, o.z, o.size))
+                {
+                    continue;
+                }
+                ports.push((x, z));
+            }
+        }
+        let mut offsets = site_offsets();
+        offsets.reverse();
+        let regions = self.rules.regions?;
+        let land = regions.at(home.x, home.z);
+        for (dx, dz) in offsets {
+            let (x, z) = (home.x as i32 + dx, home.z as i32 + dz);
+            if dx * dx + dz * dz > SITE_REACH * SITE_REACH || regions.at(x as f32, z as f32) != land
+            {
+                continue;
+            }
+            if ports.iter().any(|&(px, pz)| {
+                let dx = (x as f32 - px).abs() + dock.footprint as f32 / 2.;
+                let dz = (z as f32 - pz).abs() + dock.footprint as f32 / 2.;
+                dx * dx + dz * dz <= BORDER_RADIUS * BORDER_RADIUS
+                    && !shared::squares_overlap(
+                        x as f32,
+                        z as f32,
+                        city.footprint,
+                        px,
+                        pz,
+                        dock.footprint,
+                    )
+            }) && check_site(
+                map,
+                self.rules.territory,
+                self.player,
+                city,
+                tile_grid_step(x),
+                tile_grid_step(z),
+                &nearby,
+            )
+            .is_ok()
+            {
+                return Some((x, z));
+            }
+        }
+        None
     }
 
     /// The clear site for `def` farthest from the capital, on its land, from

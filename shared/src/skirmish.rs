@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::empires::Ruler;
-use crate::map::MapKind;
+use crate::map::{MapKind, Opening};
 
 /// Most computer opponents one match can hold. With the human player that
 /// makes eight empires.
@@ -133,6 +133,8 @@ impl VictoryCondition {
 pub struct SkirmishSetup {
     #[serde(default)]
     pub map: MapKind,
+    #[serde(default)]
+    pub opening: Opening,
     /// Computer opponents, at most [`MAX_AI_OPPONENTS`]. They take the
     /// player ids after the humans: 2 and up in a single-player skirmish.
     #[serde(default)]
@@ -180,6 +182,7 @@ impl SkirmishSetup {
     pub fn against_ai(ai_opponents: u8, difficulty: AiDifficulty) -> Self {
         Self {
             map: MapKind::default(),
+            opening: Opening::Waterside,
             ai_opponents,
             difficulty,
             extra_humans: 0,
@@ -294,6 +297,7 @@ mod tests {
         // A replay written before there were any plays with them.
         let old: SkirmishSetup = ron::from_str("(map: Islands, ai_opponents: 2)").unwrap();
         assert!(old.requirements);
+        assert_eq!(old.opening, Opening::Waterside);
         let off: SkirmishSetup = ron::from_str("(requirements: false)").unwrap();
         assert!(!off.requirements);
     }

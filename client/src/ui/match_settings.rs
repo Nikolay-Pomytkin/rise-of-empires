@@ -8,7 +8,9 @@ use bevy_egui::{egui, EguiContexts};
 use egui::{pos2, vec2, Align2, FontId};
 use std::collections::HashMap;
 
-use shared::{AiDifficulty, Biome, GameMap, MapKind, Terrain, VictoryCondition, MAX_AI_OPPONENTS};
+use shared::{
+    AiDifficulty, Biome, GameMap, MapKind, Opening, Terrain, VictoryCondition, MAX_AI_OPPONENTS,
+};
 
 use super::theme::{self, palette};
 use crate::game_state::{GameSetupData, GameState, SetupState};
@@ -20,16 +22,18 @@ const CHIP_GAP: f32 = 10.0;
 const SWATCH_SIZE: egui::Vec2 = egui::vec2(46.0, 46.0);
 const CARD_SIZE: egui::Vec2 = egui::vec2(210.0, 118.0);
 const CARD_GAP: f32 = 20.0;
-const MAP_CARD_SIZE: egui::Vec2 = egui::vec2(210.0, 196.0);
+/// Three choices across in both the solo setup and the narrower lobby.
+const MAP_CHIP: egui::Vec2 = egui::vec2(136.0, 36.0);
+const MAP_ROW: f32 = 3.0 * MAP_CHIP.x + 2.0 * CHIP_GAP;
 /// Side of a map preview's diamond, corner to corner, in points.
-const PREVIEW_SIZE: f32 = 104.0;
-/// Map tiles per preview texel.
-const PREVIEW_STRIDE: i32 = 4;
+const PREVIEW_SIZE: f32 = CONTENT_WIDTH - MAP_ROW - CARD_GAP;
+/// Two tiles per texel to keep narrow tributaries visible in the preview.
+const PREVIEW_STRIDE: i32 = 2;
 
-/// A map's preview: its picture, its starts, and its half-extent in tiles.
-type Preview = (egui::TextureHandle, Vec<(f32, f32)>, f32);
-/// Previews by match seed, map and player count.
-type Previews = HashMap<(u64, MapKind, u8), Preview>;
+/// The selected landscape and the starting cities in player order.
+type Preview = (egui::TextureHandle, Vec<(f32, f32)>);
+/// At most one texture per layout for the current seed, player count and opening.
+type Previews = HashMap<(u64, MapKind, u8, Opening), Preview>;
 /// Width of the widest row (the difficulty cards), which sets the window's.
 const CONTENT_WIDTH: f32 = 3.0 * CARD_SIZE.x + 2.0 * CARD_GAP;
 /// Space between the victory cards: there are more of them than fit the
@@ -171,17 +175,33 @@ fn choices(ui: &mut egui::Ui, setup_data: &mut GameSetupData, previews: &mut Pre
         );
         ui.add_space(22.0);
 
-        section_label(ui, "Map");
-        ui.add_space(12.0);
-        let players = setup_data.ai_opponents.min(MAX_AI_OPPONENTS) + 1;
-        let colors = match_colors(setup_data.color);
         centred_row(ui, CONTENT_WIDTH, CARD_GAP, |ui| {
-            for kind in MapKind::CHOICES {
-                let preview = preview_texture(ui.ctx(), previews, setup_data.seed, kind, players);
-                let selected = setup_data.map == kind;
-                if map_card(ui, kind, &preview, &colors, selected).clicked() {
-                    setup_data.map = kind;
-                }
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(PREVIEW_SIZE, PREVIEW_SIZE), egui::Sense::hover());
+            ui.vertical_centered(|ui| {
+                ui.set_width(MAP_ROW);
+                section_label(ui, "Map");
+                ui.add_space(6.0);
+                map_choices(ui, &mut setup_data.map, true);
+                ui.add_space(4.0);
+                caption(ui, setup_data.map.describe());
+                ui.add_space(10.0);
+                section_label(ui, "Opening");
+                ui.add_space(6.0);
+                opening_choices(ui, &mut setup_data.opening, true);
+                ui.add_space(4.0);
+                caption(ui, setup_data.opening.describe());
+            });
+            // The choice made in this frame is already reflected in the picture.
+            if ui.is_rect_visible(rect) {
+                let (texture, starts) = preview_texture(ui.ctx(), previews, setup_data);
+                super::minimap::paint_preview(
+                    ui.painter(),
+                    rect,
+                    texture.id(),
+                    starts,
+                    &match_colors(setup_data.color),
+                );
             }
         });
         ui.add_space(22.0);
@@ -361,43 +381,73 @@ fn count_chip(ui: &mut egui::Ui, count: u8, selected: bool) -> egui::Response {
         .on_hover_text(opponents_caption(count))
 }
 
-/// The map the match will be played on, as a small picture: the same seed
-/// and player count the sim will use, so it is the real map. Made once per
-/// seed, map and player count; previews of earlier matches' maps are
-/// dropped.
-fn preview_texture(
+/// Use the same controls in a hosted match. Guests can read the descriptions.
+pub(super) fn map_choices(ui: &mut egui::Ui, selected: &mut MapKind, enabled: bool) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = CHIP_GAP;
+        for row in MapKind::CHOICES.chunks(3) {
+            centred_row(ui, MAP_ROW, CHIP_GAP, |ui| {
+                for &map in row {
+                    if theme::text_chip(ui, map.label(), *selected == map, enabled, MAP_CHIP)
+                        .on_hover_text(map.describe())
+                        .clicked()
+                    {
+                        *selected = map;
+                    }
+                }
+            });
+        }
+    });
+}
+
+pub(super) fn opening_choices(ui: &mut egui::Ui, selected: &mut Opening, enabled: bool) {
+    centred_row(ui, MAP_ROW, CHIP_GAP, |ui| {
+        for opening in Opening::ALL {
+            if theme::text_chip(ui, opening.label(), *selected == opening, enabled, MAP_CHIP)
+                .on_hover_text(opening.describe())
+                .clicked()
+            {
+                *selected = opening;
+            }
+        }
+    });
+}
+
+/// Generate only the selected map. Random resolves once for the whole match,
+/// so toggling to that same explicit opening can reuse its texture and starts.
+fn preview_texture<'a>(
     ctx: &egui::Context,
-    previews: &mut Previews,
-    seed: u64,
-    kind: MapKind,
-    players: u8,
-) -> Preview {
-    previews.retain(|(made_for, ..), _| *made_for == seed);
+    previews: &'a mut Previews,
+    setup: &GameSetupData,
+) -> &'a Preview {
+    let (seed, kind) = (setup.match_seed(), setup.map);
+    let players = setup.ai_opponents.min(MAX_AI_OPPONENTS) + 1;
+    let opening = setup.opening.resolve(seed);
+    previews.retain(|&(s, _, p, o), _| (s, p, o) == (seed, players, opening));
     previews
-        .entry((seed, kind, players))
+        .entry((seed, kind, players, opening))
         .or_insert_with(|| {
-            let map = GameMap::generate_for_players(
+            let map = GameMap::generate_with_opening(
                 kind,
                 seed,
                 sim::WORLD_HALF_EXTENT as i32,
                 usize::from(players),
+                opening,
             );
             let texture = ctx.load_texture(
-                format!("map_preview_{seed}_{kind:?}_{players}"),
+                format!("map_preview_{seed}_{kind:?}_{players}_{opening:?}"),
                 preview_image(&map),
                 egui::TextureOptions::LINEAR,
             );
-            // A solo map still has a second start (for later); mark only
-            // the players'.
+            // A solo map still has a spare start. Only mark actual players.
             let starts = map
                 .starts()
                 .iter()
                 .take(usize::from(players))
                 .copied()
                 .collect();
-            (texture, starts, map.half() as f32)
+            (texture, starts)
         })
-        .clone()
 }
 
 /// Preview colours of the sea, a coast and inland in a biome.
@@ -441,94 +491,6 @@ fn preview_image(map: &GameMap) -> egui::ColorImage {
         }
     }
     egui::ColorImage::new([side, side], pixels)
-}
-
-/// A card for one map: its name, a picture of the real map as a diamond
-/// (as the minimap shows it) with every start marked, and a line about it.
-fn map_card(
-    ui: &mut egui::Ui,
-    kind: MapKind,
-    (texture, starts, half): &Preview,
-    colors: &[u8; 8],
-    selected: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(MAP_CARD_SIZE, egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        theme::paint_card(painter, rect, response.hovered(), selected);
-        let inner = rect.shrink(12.0);
-        let name_color = if selected {
-            palette::GOLD_BRIGHT
-        } else {
-            palette::PARCHMENT
-        };
-        let name = theme::display_galley(ui, kind.label(), 18.0, 1.2, name_color);
-        let name_height = name.size().y;
-        painter.galley(
-            pos2(inner.center().x - name.size().x / 2.0, inner.top()),
-            name,
-            name_color,
-        );
-
-        // Grid x - z runs east on screen, x + z north; the map is a diamond.
-        let radius = PREVIEW_SIZE / 2.0;
-        let centre = pos2(inner.center().x, inner.top() + name_height + 8.0 + radius);
-        let corners = [
-            centre + vec2(0.0, radius),  // grid (-, -)
-            centre + vec2(radius, 0.0),  // grid (+, -)
-            centre + vec2(0.0, -radius), // grid (+, +)
-            centre + vec2(-radius, 0.0), // grid (-, +)
-        ];
-        let uvs = [
-            pos2(0.0, 0.0),
-            pos2(1.0, 0.0),
-            pos2(1.0, 1.0),
-            pos2(0.0, 1.0),
-        ];
-        let mut mesh = egui::epaint::Mesh::with_texture(texture.id());
-        for (pos, uv) in corners.into_iter().zip(uvs) {
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos,
-                uv,
-                color: egui::Color32::WHITE,
-            });
-        }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        painter.add(egui::Shape::mesh(mesh));
-        painter.add(egui::Shape::closed_line(
-            corners.to_vec(),
-            egui::Stroke::new(1.0_f32, palette::GOLD_DIM),
-        ));
-        // Starts, in the colours the players will wear: you are player 1.
-        let scale = radius / (2.0 * half);
-        for (i, (x, z)) in starts.iter().enumerate() {
-            let at = centre + vec2((x - z) * scale, -(x + z) * scale);
-            let [r, g, b] = TEAM_RGB[usize::from(colors[i.min(colors.len() - 1)])];
-            theme::paint_diamond(painter, at, 4.5, palette::INK_DEEP);
-            theme::paint_diamond(painter, at, 3.2, egui::Color32::from_rgb(r, g, b));
-        }
-
-        let text_color = palette::PARCHMENT_DIM;
-        let mut job = egui::text::LayoutJob::single_section(
-            kind.describe().to_owned(),
-            egui::TextFormat {
-                font_id: FontId::proportional(12.0),
-                color: text_color,
-                ..Default::default()
-            },
-        );
-        job.wrap.max_width = inner.width();
-        job.wrap.max_rows = 2;
-        job.halign = egui::Align::Center;
-        let description = painter.layout_job(job);
-        painter.galley(
-            pos2(inner.center().x, inner.bottom() - description.size().y),
-            description,
-            text_color,
-        );
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A card for one difficulty level. Dimmed while there is nobody to face.
@@ -650,5 +612,37 @@ mod tests {
         assert!(opponents_caption(0).starts_with("No rivals"));
         assert_eq!(opponents_caption(1), "You will face 1 rival empire");
         assert_eq!(opponents_caption(7), "You will face 7 rival empires");
+    }
+
+    #[test]
+    fn preview_marks_the_real_starts_and_reuses_only_matching_maps() {
+        let ctx = egui::Context::default();
+        let mut previews = Previews::default();
+        let mut data = GameSetupData {
+            seed: 43,
+            map: MapKind::Riverlands,
+            ai_opponents: 3,
+            ..Default::default()
+        };
+        let (runtime, _) =
+            sim::SimRuntime::start_skirmish(20, data.match_seed(), &data.skirmish_setup());
+        let (texture, starts) = preview_texture(&ctx, &mut previews, &data);
+        assert_eq!(starts, runtime.map().starts());
+        let id = texture.id();
+        data.opening = data.opening.resolve(data.seed);
+        assert_eq!(preview_texture(&ctx, &mut previews, &data).0.id(), id);
+        data.opening = if data.opening == Opening::Inland {
+            Opening::Waterside
+        } else {
+            Opening::Inland
+        };
+        assert_ne!(
+            preview_texture(&ctx, &mut previews, &data).1,
+            runtime.map().starts()
+        );
+        assert_eq!(previews.len(), 1);
+        data.ai_opponents = 0;
+        assert_eq!(preview_texture(&ctx, &mut previews, &data).1.len(), 1);
+        assert_eq!(previews.len(), 1);
     }
 }

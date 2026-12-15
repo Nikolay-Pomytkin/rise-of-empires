@@ -786,6 +786,8 @@ mod imp {
         } else {
             MapKind::Open
         };
+        // Fixed reference shots predate the opening selector.
+        setup.opening = shared::Opening::Waterside;
         setup.seed = DEV_CAPTURE_SEED;
         settings.scenery = std::env::var_os("ROE_SCENERY").is_some();
         next.set(GameState::InGame);

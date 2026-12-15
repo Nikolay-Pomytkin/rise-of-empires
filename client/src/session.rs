@@ -124,11 +124,12 @@ impl MatchInfo {
         setup: &SkirmishSetup,
         (mut nodes, mut rares): (Vec<MapNode>, Vec<shared::MapRare>),
     ) -> Self {
-        let map = GameMap::generate_for_players(
+        let map = GameMap::generate_with_opening(
             setup.map,
             seed,
             sim::WORLD_HALF_EXTENT as i32,
             usize::from(setup.player_count()),
+            setup.opening,
         );
         nodes.sort_unstable_by_key(|node| node.id);
         rares.sort_unstable_by_key(|site| site.id);
