@@ -21,11 +21,13 @@ This gives the world moving light without tracing every building's geometry each
 | --- | --- |
 | Buildings and terrain | 279 building maps and 18 tree and mountain maps cover all three biomes. Ground shaders vary grass, sand, snow and wet shorelines. |
 | Local lights | Paper screens, glass, lanterns and furnaces emit light where the model exposes them. Modern electric lights are cooler and steadier than flames. |
-| Water | Dockyards use a reflected view baked from below the pier. The shader breaks it into ripples. Moving hulls create wakes from their displayed direction and speed. |
+| Water | Waves catch sunlight and break over shallow water. Ripples scatter the baked reflections of dockyards and their lamps. Hulls displace water as they move and the trail bends through turns. |
 | Occupied buildings | Each occupied university seat gets an independently timed reader. The original still stays visible until the matching sheet loads. |
 | Player identification | Visible team markings retain colour through the evening grade. Scenery and fog can still cover them. |
 | Fog of war | A single quad reads the same visibility texture as the minimap. Clouds drift on match time. Atlas uses a compass rose, graticule and engraved lines along the exploration frontier. Shroud uses one still noise sample. |
 | Move confirmation | Two sprites per click show the centre and either a ripple or four compass points. They last 0.55 seconds, including for orders into fog. |
+
+The [coast field](../client/src/render/terrain.rs) packs land coverage, depth, exposure to open water and seabed variation into one linear RGBA texture at one texel per tile. The GPU samples it once in each terrain pass. The [water](../client/assets/shaders/water.wesl) and [beach](../client/assets/shaders/land.wesl) shaders use the same wave phase, so a crest meets the wet sand on the same match tick. Narrow inlets have less foam. The CPU places small clusters of reeds and stone once when it builds the terrain. [Watch the harbour in motion](coastlines.webp).
 
 The map and clouds draw from a shared 256×256 procedural texture. Their patterns contain no information about hidden geography. Exploration and current sight have separate channels. Only tiles newly explored at the frontier stamp the decorative distance field. Loading a save or changing replay perspectives resets it. Test the initial camera with much of the screen covered as well as a busy late game. Compare the three styles at a fixed resolution before allowing automatic resolution changes.
 

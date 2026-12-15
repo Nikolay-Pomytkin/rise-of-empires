@@ -1,15 +1,6 @@
-// Moving water: the ripple texture drawn twice, drifting different ways at
-// different scales, so the ripples seem to roll and change; glints where
-// both copies crest together; then the terrain's per-vertex colour (the
-// biome's depth tint, and its fade at the coast).
-//
-// With the scenery setting on, surf: lines of foam roll in toward the shore
-// through the last stretch of water before it (read from the coast field,
-// the land/water layout blurred over a few tiles), broken up by the ripples
-// and by noise so they come and go along the coast, and a thin froth stays
-// where the water meets the sand.
+// Short wind waves crossing a larger moving swell. The seabed stays
+// in grid coordinates. Only the water above it moves.
 import bevy_sprite_render::mesh2d::vertex_output::VertexOutput;
-import bevy_sprite_render::mesh2d::view_bindings::globals;
 import bevy_sprite_render::mesh2d::view_bindings::view;
 @if(TONEMAP_IN_SHADER)
 import bevy_core_pipeline::tonemapping;
@@ -18,98 +9,102 @@ import bevy_render::color_operations::linear_to_srgb;
 @if(OKLAB_OUTPUT)
 import bevy_render::color_operations::linear_rgb_to_oklab;
 
+// Slope in two axes, refracted light, density of foam. Linear data.
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var ripples: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripples_sampler: sampler;
-// (texture repeat in tiles, the map's half side in tiles, 1 with the scenery
-// setting on else 0, lighting enabled)
+// Texture span, map half side, scenery, depth range.
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
+// Match seconds, amount of daylight, horizontal sun direction, biome.
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> tide: vec4<f32>;
 
-// The coast field's value where the surf begins out at sea, and at the
-// waterline (sand starts to show at 0.44 and covers the water by 0.56).
-const SURF_FROM: f32 = 0.22;
-const SHORE: f32 = 0.5;
-// Lines of surf across the band, and how fast they come in.
-const SURF_LINES: f32 = 3.0;
-const SURF_SPEED: f32 = 0.35;
-const FOAM: vec3<f32> = vec3(0.94, 0.97, 0.96);
-
-// A hash of a lattice point, in [0, 1].
-fn hash(p: vec2<i32>) -> f32 {
-    var h = (u32(p.x) * 0x8da6b343u) ^ (u32(p.y) * 0xd8163841u);
-    h = h ^ (h >> 13u);
-    h = h * 0x5bd1e995u;
-    h = h ^ (h >> 15u);
-    return f32(h & 0xffffu) / 65535.0;
-}
-
-// Smooth value noise in [0, 1], one lattice cell per unit.
-fn value_noise(p: vec2<f32>) -> f32 {
-    let cell = floor(p);
-    let f = p - cell;
-    let t = f * f * (3.0 - 2.0 * f);
-    let c = vec2<i32>(cell);
-    let top = mix(hash(c), hash(c + vec2(1, 0)), t.x);
-    let bottom = mix(hash(c + vec2(0, 1)), hash(c + vec2(1, 1)), t.x);
-    return mix(top, bottom, t.y);
+// Match land.wesl. The incoming crest hits the waterline on a whole
+// cycle. Swash reaches furthest up the beach a quarter cycle later.
+fn arrival(grid: vec2<f32>, banks: f32, t: f32) -> f32 {
+    return t * (71.0/256.0) + 1.18*banks + dot(grid, vec2(0.046, -0.023));
 }
 
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
-    let t = globals.time;
-    let a = textureSample(ripples, ripples_sampler, mesh.uv + vec2(t * 0.0045, t * 0.003));
-    let b = textureSample(ripples, ripples_sampler, mesh.uv * 1.37 + vec2(-t * 0.0035, t * 0.005));
-    var color = vec4((a.rgb + b.rgb) * 0.5, 1.0);
-    // Sun glints: only where both crests meet, so they come and go.
-    let crest = min(a.r, b.r);
-    color = vec4(color.rgb + vec3(0.35) * smoothstep(0.94, 0.995, crest), 1.0);
-@if(VERTEX_COLORS)
-    color = color * mesh.color;
-
-    // The terrain's uv is grid position over the texture's repeat.
     let grid = mesh.uv * params.x;
-    let side = 2.0 * params.y + 1.0;
-    let land = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side).r;
-    // 0 out at sea where the surf begins, 1 at the waterline.
-    let near = clamp((land - SURF_FROM) / (SHORE - SURF_FROM), 0.0, 1.0);
-    // Lines of surf: crests that move toward the shore. Noise shifts them
-    // along the coast so they don't run as rings round an island.
-    let wobble = value_noise(grid / 4.0 + vec2(11.0, 3.0));
-    let phase = fract(near * SURF_LINES - t * SURF_SPEED + wobble * 1.7);
-    let line = smoothstep(0.82, 0.93, phase) * (1.0 - smoothstep(0.93, 1.0, phase));
-    // Strongest close in, and broken into lengths that come and go.
-    let lengths = smoothstep(0.35, 0.7, value_noise(grid / 2.5 + vec2(t * 0.05, 5.0)));
-    let rolling = line * near * near * lengths * smoothstep(0.35, 0.75, (a.r + b.r) * 0.5);
-    // Froth at the waterline itself, which never quite goes.
-    let froth = smoothstep(0.38, 0.46, land) * (0.55 + 0.45 * b.r);
-    var foam = clamp(max(rolling * 0.8, froth * 0.75), 0.0, 1.0) * params.z;
-    if params.w > 0.5 {
-        // The shoals and dark channels stay fixed to the seabed. Moving
-        // ripples and intermittent sun glints remain independent above them.
-        let contour = smoothstep(0.08,0.84,mesh.color.g+0.3*(wobble-0.5));
-        let shoal = max(contour,smoothstep(0.0,0.36,land+0.18*(wobble-0.5)));
-        let bed = mix(vec3(0.80,0.96,0.91),vec3(1.08,1.12,0.92),wobble);
-        let palette = color.rgb*mix(vec3(0.52,1.01,0.86),vec3(0.64,0.49,0.58),shoal);
-        let sea = palette*bed + vec3(0.009,0.021,0.033);
-        let sparkle = smoothstep(0.77,0.96,crest)*smoothstep(0.34,0.69,wobble);
-        // A broken edge to the foam. Calm stretches expose the wet sand.
-        let broken = smoothstep(0.36,0.85,0.35*a.r+0.3*b.r+0.35*lengths);
-        foam = froth*(0.18+0.68*broken)*params.z;
-        // Short swashes, broken up at a smaller scale than the dune or
-        // seabed noise. Keep the extra work inside the surf band.
-        var lip = 0.0;
-        if near > 0.0 && params.z > 0.5 {
-            let chop = value_noise(grid*2.35 + vec2(0.23*t,-0.16*t));
-            let run = fract(phase + 0.38*chop + (a.r-b.r)*0.17);
-            let curl = smoothstep(0.46,0.84,run)*(1.0-smoothstep(0.84,1.0,run));
-            lip = curl*near*broken*smoothstep(0.34,0.77,chop);
-            foam = min(1.0,foam*(0.50+0.73*chop));
-        }
-        let ripple = (a.r+b.r-1.0)*0.086;
-        color = vec4(sea*(1.0+ripple)+vec3(0.38,0.37,0.29)*sparkle+lip*vec3(0.22),color.a);
+    let field = textureSample(coast, coast_sampler, (grid+vec2(params.y+0.5))/(2.0*params.y+1.0));
+    // Foreshorten the waves in the same direction as the isometric ground.
+    let uv = vec2(mesh.uv.x-mesh.uv.y, mesh.uv.x+mesh.uv.y)*0.707107;
+    // Suppress subpixel flicker at strategic zoom.
+    let pixel = max(fwidth(grid.x), fwidth(grid.y));
+    let detail = 1.-smoothstep(0.066,0.20,pixel);
+    let cycles = tide.x / 256.0;
+    let swell = textureSample(ripples, ripples_sampler, uv + cycles*vec2(2.,-5.));
+    let chop = textureSample(ripples, ripples_sampler,
+        vec2(1.31*uv.x-0.64*uv.y, 0.64*uv.x+1.31*uv.y) + cycles*vec2(-3.,7.));
+    let slope = (swell.rg-0.5) + 0.64*detail*(chop.rg-0.5);
+    let shoal = 1.0 - smoothstep(0.0, 0.69, field.g);
+    let banks = field.a;
+    let ledge = banks - 0.5;
+    let open_sea = smoothstep(0.29, 0.61, field.b);
+    let sun = tide.z;
+    let day = tide.y;
+    var albedo = vec4(1.0);
+@if(VERTEX_COLORS)
+    albedo = mesh.color;
+    // Warm sand shows through an aquamarine shelf. Straits stay darker
+    // and calmer than open coasts. The cold biome has a slate bottom.
+    var grit = banks;
+    if shoal > 0.0 && params.z > 0.5 {
+        // An independent, fixed projection keeps the sandbars from sliding
+        // with the waves. This texture has a single level on WebGL2.
+        let grain = textureSampleLevel(ripples, ripples_sampler, uv*0.56, 0.);
+        grit = smoothstep(0.16,0.86,banks+0.59*(grain.a-0.5));
     }
-    color = vec4(mix(color.rgb, FOAM, foam), color.a);
+    let beach = smoothstep(0.019,0.53,field.r+0.072*shoal*(grit-0.5));
+    let cool = select(0.0,1.0,tide.w == 1.0);
+    let sand = mix(vec3(0.52,0.68,0.49), vec3(0.40,0.54,0.54), cool);
+    let depth = smoothstep(0.05,0.91,field.g-0.36*ledge);
+    let reef = vec3(0.018,0.33,0.32) * (0.8 + 0.2*open_sea);
+    let shelf = mix(albedo.rgb,reef,mix(0.48,0.15,cool)*(1.0-depth));
+    var sea = mix(shelf,sand,beach*(0.46+0.31*grit));
+    sea *= (1.+ledge*(0.46+0.48*shoal)) * (0.9+0.1*open_sea);
+
+    // Reflect a strip of sky, and light only the facets facing the sun.
+    let face = 0.78*slope.y + 0.48*sun*slope.x;
+    let horizon = smoothstep(-0.07,0.38,face);
+    let sky = vec3(0.066,0.141,0.175) * (0.50+day*0.50);
+    sea = sea*(0.924+0.30*face) + sky*horizon*(0.57-0.21*shoal)*(0.82+0.36*banks);
+    if params.z > 0.5 {
+        let line = abs(slope.x - sun*0.16);
+        let sparkle = smoothstep(0.29,0.48,face) * (1.-smoothstep(0.018,0.125,line));
+        let gleam = mix(vec3(0.36,0.56,0.77),vec3(1.,0.97,0.81),day);
+        sea += gleam * detail * sparkle * (0.16+0.41*day) * (0.40+0.60*open_sea);
+
+        if shoal > 0.0 {
+            // A parcel of water refracts the crossing patterns. The light
+            // fades out before the seabed drops out of sight.
+            let focus = swell.b*chop.b + 0.24*(swell.b+chop.b);
+            sea += vec3(0.14,0.24,0.21) * focus * shoal * (0.3+grit) * day;
+        }
+        if field.g < 0.48 {
+            let phase = arrival(grid,banks,tide.x);
+            let wash = 0.023*sin(6.2831853*phase);
+            let push = (0.5-field.r+wash) * 3.65;
+            let distance = mix(push,params.w*field.g-0.5,smoothstep(0.65,1.6,push));
+            // Broken, curling fronts. The strongest break is about half
+            // a tile offshore. Aerated water trails off behind the lip.
+            let lace = 0.6*swell.a + 0.4*chop.a;
+            let crest = fract(phase + distance*0.81 + 0.31*(lace-0.5) + 0.06*slope.x + 0.5)-0.5;
+            let lip = smoothstep(-0.070,0.002,crest) * (1.-smoothstep(0.002,0.077,crest));
+            let froth = smoothstep(-0.028,0.08,crest)*(1.-smoothstep(0.08,0.38,crest));
+            let breaks = smoothstep(0.0,0.32,distance)*(1.-smoothstep(0.42,1.58,distance));
+            let wind = 0.28 + 0.72*open_sea;
+            let foam = (lip*0.86+froth*0.41)*smoothstep(0.29,0.66,lace)*breaks*wind;
+            let hem = (1.-smoothstep(0.008,0.16,abs(push + 0.22*(lace-0.5))))
+                * (0.29+0.63*smoothstep(0.29,0.72,lace));
+            let green = smoothstep(-0.20,-0.084,crest)*(1.-smoothstep(-0.08,0.0,crest));
+            sea += vec3(0.012,0.082,0.067) * green * breaks * wind;
+            sea = mix(sea,vec3(0.79,1.0,1.0),max(foam,hem));
+        }
+    }
+    var color = vec4(max(sea,vec3(0.0)),albedo.a);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
 @if(SRGB_OUTPUT)

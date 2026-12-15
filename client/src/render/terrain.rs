@@ -9,9 +9,8 @@
 //! Coasts are smooth curves, not the tiles' staircase: [`CoastField`] blurs
 //! the land/water layout over a few tiles, and the land layers are cut
 //! against it per pixel (`render::LandMaterial`): sand from just inside the
-//! coast, grass a tile or two further in. Water is one near-white texture
-//! tinted per vertex by how far it is from land, so shallows fade smoothly
-//! into deep sea.
+//! coast, grass a tile or two further in. The water shader lights a
+//! depth-tinted mesh with moving waves over a fixed seabed.
 //!
 //! Biomes (temperate, winter, desert; [`shared::Biome`]) blend into each
 //! other over a few tiles. [`BiomeField`] blurs which biome each tile is in
@@ -19,7 +18,7 @@
 //! every biome present there, drawn one over another with vertex alpha from
 //! those weights ([`biome_opacity`]). A biome whose texture the art manifest
 //! doesn't have yet borrows a temperate texture close in colour, tinted
-//! ([`stand_in`]): snow is the pale water texture, dunes are the sand.
+//! ([`stand_in`]). Both snow and dunes can use sand.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -74,27 +73,34 @@ const BIOME_Z: f32 = 0.002;
 pub(super) const REFLECTION_Z: f32 = layers::GROUND - 0.014;
 pub(super) const WAKE_Z: f32 = layers::GROUND - 0.012;
 
-/// Water colours in a biome, multiplied with the water texture: the
-/// shallows, then the open sea.
+/// Water colours before lighting, from the shallows to the open sea.
 fn water_depths(biome: Biome) -> (Color, Color) {
     match biome {
-        Biome::Temperate => (Color::srgb(0.62, 0.9, 0.86), Color::srgb(0.2, 0.36, 0.58)),
+        Biome::Temperate => (
+            Color::srgb(0.25, 0.69, 0.67),
+            Color::srgb(0.066, 0.245, 0.383),
+        ),
         // Colder and darker.
-        Biome::Winter => (Color::srgb(0.6, 0.77, 0.84), Color::srgb(0.13, 0.22, 0.38)),
+        Biome::Winter => (
+            Color::srgb(0.38, 0.61, 0.69),
+            Color::srgb(0.066, 0.164, 0.289),
+        ),
         // Turquoise, but soft enough to sit beside pale sand.
-        Biome::Desert => (Color::srgb(0.47, 0.84, 0.79), Color::srgb(0.08, 0.41, 0.53)),
+        Biome::Desert => (
+            Color::srgb(0.135, 0.76, 0.726),
+            Color::srgb(0.026, 0.284, 0.438),
+        ),
     }
 }
 
 /// How `layer` looks in `biome` while the art has no texture of its own for
 /// it: the temperate layer whose texture stands in, and a linear colour to
-/// multiply it by. Snow is the near-white water texture; dunes and cold
-/// shores are the sand. Water is the same texture everywhere, tinted by
-/// depth per biome ([`water_depths`]).
+/// multiply it by. Frost, dunes and cold shores use sand. Every biome
+/// shares one wave texture and has its own palette ([`water_depths`]).
 pub fn stand_in(layer: TerrainLayer, biome: Biome) -> (TerrainLayer, [f32; 3]) {
     match (layer, biome) {
-        // Snow, faintly blue.
-        (TerrainLayer::Grass, Biome::Winter) => (TerrainLayer::Water, [1.08, 1.07, 1.04]),
+        // Pale gravel. The wave texture contains slopes, not colour.
+        (TerrainLayer::Grass, Biome::Winter) => (TerrainLayer::Sand, [1.02, 1.26, 1.68]),
         // A cold, grey shore.
         (TerrainLayer::Sand, Biome::Winter) => (TerrainLayer::Sand, [0.9, 1.15, 2.2]),
         // Warm dunes.
@@ -184,14 +190,34 @@ impl CoastField {
             / 4.0
     }
 
-    /// The field as a one-channel texture, one texel per tile (row by z),
-    /// filtered linearly, for `land.wesl`.
-    pub fn image(&self) -> Image {
-        let data: Vec<u8> = self
-            .land
-            .iter()
-            .map(|&v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
-            .collect();
+    /// Reuse a single linearly filtered lookup per fragment for both
+    /// passes. R = coast coverage, G = depth, B = exposure, A = fixed
+    /// seabed variation. No neighbouring texture taps during play.
+    fn image(&self, depths: &DepthField) -> Image {
+        let mut data = Vec::with_capacity(self.land.len() * 4);
+        for (i, &coverage) in self.land.iter().enumerate() {
+            let x = (i % self.side) as i32 - self.half;
+            let z = (i / self.side) as i32 - self.half;
+            let depth = depths.tile(x, z);
+            // The same stretch of water has larger breakers on a headland
+            // than inside a cove. Sample open water around the shore once.
+            let exposure = if coverage > 0.99 {
+                0.
+            } else if depth >= 1. {
+                1.
+            } else {
+                self.exposure(x, z)
+            };
+            let banks = if coverage > 0.99 {
+                0.5
+            } else {
+                0.64 * value_noise(x as f32 / 5.4, z as f32 / 5.4, 31)
+                    + 0.36 * value_noise(x as f32 / 2.25, z as f32 / 2.25, 41)
+            };
+            data.extend(
+                [coverage, depth, exposure, banks].map(|v| (v.clamp(0., 1.) * 255.).round() as u8),
+            );
+        }
         let mut image = Image::new(
             Extent3d {
                 width: self.side as u32,
@@ -200,11 +226,19 @@ impl CoastField {
             },
             TextureDimension::D2,
             data,
-            TextureFormat::R8Unorm,
+            TextureFormat::Rgba8Unorm,
             RenderAssetUsages::RENDER_WORLD,
         );
         image.sampler = ImageSampler::linear();
         image
+    }
+
+    fn exposure(&self, x: i32, z: i32) -> f32 {
+        let mut open = 0.;
+        for (dx, dz) in [(6, 0), (5, 3), (3, 5), (0, 6), (-3, 5), (-5, 3)] {
+            open += 2. - self.tile(x + dx, z + dz) - self.tile(x - dx, z - dz);
+        }
+        open / 12.
     }
 }
 
@@ -238,7 +272,7 @@ fn shows(land: f32, shows: (f32, f32)) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Distance from each tile to the nearest land, in tiles (Chebyshev),
+/// Distance from each tile to the nearest land, in tiles (octile),
 /// capped at [`DEPTH_TILES`]. Land is 0. Row-major by z, then x.
 pub struct DepthField {
     half: i32,
@@ -250,41 +284,44 @@ impl DepthField {
     pub fn new(map: &GameMap) -> Self {
         let half = map.half();
         let side = (half * 2 + 1) as usize;
-        let cap = DEPTH_TILES as u8;
-        let mut depth: Vec<u8> = (0..side * side)
+        let mut depth: Vec<f32> = (0..side * side)
             .map(|i| {
                 let (x, z) = ((i % side) as i32 - half, (i / side) as i32 - half);
                 if map.terrain(x, z) == Terrain::Land {
-                    0
+                    0.
                 } else {
-                    cap
+                    DEPTH_TILES
                 }
             })
             .collect();
-        // Grow outward from the coast one ring per pass.
-        for ring in 1..cap {
-            let previous = depth.clone();
-            for row in 0..side {
-                for col in 0..side {
-                    let i = row * side + col;
-                    if previous[i] <= ring {
-                        continue;
+        // Two chamfer sweeps instead of cloning the map for every ring.
+        // Accounting for diagonal distance avoids square shelves around
+        // small islands. Reversal lets both scans use the same neighbours.
+        for _ in 0..2 {
+            for i in 0..depth.len() {
+                if depth[i] == 0. {
+                    continue;
+                }
+                let mut d = depth[i];
+                let col = i % side;
+                if col > 0 {
+                    d = d.min(depth[i - 1] + 1.);
+                }
+                if i >= side {
+                    let above = i - side;
+                    d = d.min(depth[above] + 1.);
+                    if col > 0 {
+                        d = d.min(depth[above - 1] + std::f32::consts::SQRT_2);
                     }
-                    let near = (row.saturating_sub(1)..=(row + 1).min(side - 1)).any(|r| {
-                        (col.saturating_sub(1)..=(col + 1).min(side - 1))
-                            .any(|c| previous[r * side + c] == ring - 1)
-                    });
-                    if near {
-                        depth[i] = ring;
+                    if col + 1 < side {
+                        d = d.min(depth[above + 1] + std::f32::consts::SQRT_2);
                     }
                 }
+                depth[i] = d;
             }
+            depth.reverse();
         }
-        Self {
-            half,
-            side,
-            depth: depth.into_iter().map(f32::from).collect(),
-        }
+        Self { half, side, depth }
     }
 
     fn at(&self, x: i32, z: i32) -> f32 {
@@ -479,7 +516,8 @@ pub fn spawn_terrain_chunks(
         images,
     } = assets;
     let coast = CoastField::new(map);
-    let coast_image = images.add(coast.image());
+    let depth = DepthField::new(map);
+    let coast_image = images.add(coast.image(&depth));
     let looks: Vec<[Look; 3]> = TerrainLayer::ALL
         .iter()
         .map(|&layer| {
@@ -497,7 +535,13 @@ pub fn spawn_terrain_chunks(
                         TerrainLayer::Water => {
                             LookMaterial::Water(water_materials.add(super::WaterMaterial {
                                 ripples: texture,
-                                params: Vec4::new(art.terrain.tiles, map.half() as f32, on, 0.0),
+                                tide: Vec4::new(0., 1., 0., biome as u8 as f32),
+                                params: Vec4::new(
+                                    art.terrain.tiles,
+                                    map.half() as f32,
+                                    on,
+                                    DEPTH_TILES,
+                                ),
                                 coast: coast_image.clone(),
                             }))
                         }
@@ -545,7 +589,6 @@ pub fn spawn_terrain_chunks(
         })
         .collect();
 
-    let depth = DepthField::new(map);
     let biomes = BiomeField::new(map);
     // Water runs under the whole coast so fading land never shows a gap.
     let wet = |x: i32, z: i32| layer_of(map, x, z) != TerrainLayer::Grass;
@@ -599,7 +642,8 @@ pub fn spawn_terrain_chunks(
                 // As far toward the shore as the grass's edge can wander.
                 let reach = match layer {
                     TerrainLayer::Grass => GRASS_WANDER + GRASS_RAGGED,
-                    _ => 0.0,
+                    TerrainLayer::Sand => 0.06,
+                    TerrainLayer::Water => 0.,
                 };
                 // Vertex alpha: with art, the land material cuts the coast
                 // per pixel; without, the coast is cut at the corners.
@@ -758,6 +802,68 @@ mod tests {
         assert_eq!(depth.at(64, 64), DEPTH_TILES);
     }
 
+    #[test]
+    fn depth_matches_nearest_land_including_diagonals_and_map_edges() {
+        let map = GameMap::generate(MapKind::Islands, 8123, 64);
+        let depth = DepthField::new(&map);
+        let h = map.half();
+        let reach = DEPTH_TILES as i32;
+        let mut diagonal = false;
+        for z in (-h..=h).step_by(2) {
+            for x in (-h..=h).step_by(2) {
+                let mut expected = DEPTH_TILES;
+                for tz in (z - reach).max(-h)..=(z + reach).min(h) {
+                    for tx in (x - reach).max(-h)..=(x + reach).min(h) {
+                        if map.terrain(tx, tz) == Terrain::Land {
+                            let (dx, dz) = ((x - tx).abs(), (z - tz).abs());
+                            let travel = dx.min(dz) as f32 * std::f32::consts::SQRT_2
+                                + (dx - dz).abs() as f32;
+                            expected = expected.min(travel);
+                        }
+                    }
+                }
+                diagonal |= expected.fract() > 0.;
+                assert!((expected - depth.at(x, z)).abs() < 1e-5, "tile ({x},{z})");
+            }
+        }
+        assert!(diagonal);
+    }
+
+    #[test]
+    fn coast_texels_separate_open_sea_from_sheltered_water_at_the_same_depth() {
+        // Compare an isolated patch of beach and a narrow inlet with
+        // the same local coverage and depth.
+        let side = 17;
+        let depths = DepthField {
+            half: 8,
+            side,
+            depth: vec![1.; side * side],
+        };
+        let mut coast = CoastField {
+            half: 8,
+            side,
+            land: vec![0.; side * side],
+        };
+        let middle = (side * side) / 2;
+        let packed = |field: &CoastField| -> [u8; 4] {
+            let image = field.image(&depths);
+            assert_eq!(image.texture_descriptor.format, TextureFormat::Rgba8Unorm);
+            image.data.unwrap()[middle * 4..middle * 4 + 4]
+                .try_into()
+                .unwrap()
+        };
+        coast.land[middle] = 0.46;
+        let open = packed(&coast);
+        coast.land.fill(1.);
+        for row in coast.land.chunks_exact_mut(side) {
+            row[7..=9].fill(0.);
+        }
+        coast.land[middle] = 0.46;
+        let sheltered = packed(&coast);
+        assert_eq!(&open[..3], &[117, 36, 255]);
+        assert_eq!(sheltered, [open[0], open[1], 43, open[3]]);
+    }
+
     /// A small map with more than one biome.
     fn mixed_map() -> GameMap {
         (0..64)
@@ -856,9 +962,9 @@ mod tests {
         for layer in TerrainLayer::ALL {
             assert_eq!(stand_in(layer, Biome::Temperate), (layer, [1.0; 3]));
         }
-        // Snow is the pale water texture, a little brighter; dunes are sand.
+        // Snow and dunes can both fall back to tinted sand.
         let (snow, tint) = stand_in(TerrainLayer::Grass, Biome::Winter);
-        assert_eq!(snow, TerrainLayer::Water);
+        assert_eq!(snow, TerrainLayer::Sand);
         assert!(tint.iter().all(|&c| c >= 1.0));
         assert_eq!(
             stand_in(TerrainLayer::Grass, Biome::Desert).0,

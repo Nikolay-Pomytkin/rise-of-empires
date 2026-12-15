@@ -13,7 +13,6 @@
 // - Sand is darker in a band just above the waterline, which swells and
 //   ebbs as the waves wash in.
 import bevy_sprite_render::mesh2d::vertex_output::VertexOutput;
-import bevy_sprite_render::mesh2d::view_bindings::globals;
 import bevy_sprite_render::mesh2d::view_bindings::view;
 @if(TONEMAP_IN_SHADER)
 import bevy_core_pipeline::tonemapping;
@@ -30,7 +29,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
 // (how far the cut-off wanders either way, in coast-field units; the size
-// of its broad wander, in tiles; how far its fine raggedness reaches; unused)
+// of its broad wander, in tiles; its fine raggedness; wave seconds for sand)
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> wander: vec4<f32>;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
 // 1 for sand, 0 for grass; lighting enabled; biome)
@@ -42,7 +41,7 @@ const SECOND_SCALE: f32 = 0.77;
 const PATCH_TILES: f32 = 7.0;
 // How much darker wet sand is, and where the wet band ends inland (in
 // coast-field units; the waterline is near 0.5).
-const WET_DARKEN: f32 = 0.28;
+const WET_DARKEN: f32 = 0.34;
 const WET_REACH: f32 = 0.6;
 
 // A hash of a lattice point, in [0, 1].
@@ -70,6 +69,11 @@ fn turn(p: vec2<f32>) -> vec2<f32> {
     return vec2(0.799 * p.x - 0.602 * p.y, 0.602 * p.x + 0.799 * p.y);
 }
 
+// Match water.wesl. The crest reaches the sand on a whole cycle.
+fn arrival(grid: vec2<f32>, banks: f32, t: f32) -> f32 {
+    return t * (71.0/256.0) + 1.18*banks + dot(grid, vec2(0.046, -0.023));
+}
+
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // The terrain's uv is grid position over the texture's repeat.
@@ -86,12 +90,19 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
 @if(VERTEX_COLORS)
     color = color * mesh.color;
     let side = 2.0 * params.y + 1.0;
-    let land = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side).r;
-    // Wet sand: the band above the waterline reaches a little further when
-    // a wave washes in, at times that differ along the shore.
-    let wash = 0.012 * sin(globals.time * 0.9 + value_noise(grid / 3.0) * 6.283);
-    let wet = (1.0 - smoothstep(0.5, WET_REACH + wash, land)) * look.x * look.y;
-    color = vec4(color.rgb * (1.0 - WET_DARKEN * wet), color.a);
+    let field = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side);
+    let land = field.r;
+    var wet = 0.0;
+    var wash = 0.0;
+    if look.x*look.y > 0.5 && land < 0.73 {
+        let phase = arrival(grid,field.a,wander.w);
+        wash = 0.023*sin(6.2831853*phase);
+        // A thin skin of water darkens the beach. The higher wet mark
+        // trails the crest while the water below it is drawing back.
+        let lag = 0.016*sin(6.2831853*(phase-0.18));
+        wet = 1.0-smoothstep(0.512,WET_REACH+lag,land);
+        color = vec4(color.rgb * (1.0-WET_DARKEN*wet),color.a);
+    }
     let broad = 0.7 * value_noise(grid / wander.y) + 0.3 * value_noise(grid / (wander.y * 0.37) + vec2(17.0, 5.0));
     let fine = value_noise(grid / 0.55 + vec2(3.0, 41.0));
     // Keep the colour anchored to the terrain in world space. Preserve
@@ -121,9 +132,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let shore = mix(vec3(0.81,0.9,0.99),vec3(0.61,0.77,0.93),wet);
         color = vec4(color.rgb*mix(frost,shore,look.y),color.a);
     }
-    let wash_edge = (fine-0.5)*0.041 + (broad-0.5)*0.047 + wash;
+    let wash_edge = (fine-0.5)*0.037 + (broad-0.5)*0.032 + wash;
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z
-              + look.z*look.y*wash_edge;
+              + look.x*look.y*wash_edge;
     color.a = color.a * smoothstep(params.z + shift, params.w + shift, land);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
