@@ -1105,7 +1105,8 @@ impl ArtAssets {
                 self.sprites.insert(name.clone(), sprite);
             }
             for (name, path) in &defs.terrain {
-                let image = load_terrain(asset_server, path);
+                let image =
+                    load_terrain(asset_server, path, name.split('_').next() == Some("water"));
                 images.push(image.id().untyped());
                 self.terrain.images.insert(name.clone(), image);
             }
@@ -1996,13 +1997,14 @@ fn premultiply_mask(rgba: &mut [u8]) {
 }
 
 /// A terrain texture, sampled so it repeats across the map.
-fn load_terrain(asset_server: &AssetServer, path: &str) -> Handle<Image> {
+fn load_terrain(asset_server: &AssetServer, path: &str, wave_data: bool) -> Handle<Image> {
     let path = path.to_owned();
     #[cfg(target_arch = "wasm32")]
     let path = crate::web_assets::world_image(path);
     asset_server
         .load_builder()
-        .with_settings(|settings: &mut ImageLoaderSettings| {
+        .with_settings(move |settings: &mut ImageLoaderSettings| {
+            settings.is_srgb = !wave_data;
             settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                 address_mode_u: ImageAddressMode::Repeat,
                 address_mode_v: ImageAddressMode::Repeat,

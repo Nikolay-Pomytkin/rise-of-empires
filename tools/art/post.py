@@ -1394,38 +1394,40 @@ def sand_texture(rng):
 
 
 def water_texture(rng):
-    """Light, nearly neutral water: soft interfering ripples, slightly
-    darker deep pools and bright glints on the crests. The client tints it
-    per vertex: pale turquoise near the shore, deep blue offshore."""
-    n = TERRAIN_TILES * TEXELS_PER_TILE
-    tile = TEXELS_PER_TILE
-    big = tileable_noise(n, 2.0, rng)
-    strokes = stroke_noise(n, rng, math.radians(-12), length=13)
-    # Ripples: a few wave trains with whole cycles across the texture.
-    yy, xx = np.mgrid[0:n, 0:n] / n
-    wobble = tileable_noise(n, 2.4, rng) - 0.5
-    waves = np.zeros((n, n))
-    for kx, ky, amp in ((8, 30, 1.0), (-7, 25, 0.7), (15, 22, 0.5), (3, 43, 0.35)):
-        waves += amp * np.sin(2 * math.pi * (kx * xx + ky * yy + 1.6 * wobble) + rng.uniform(0, 2 * math.pi))
-    waves = (waves - waves.min()) / (waves.max() - waves.min())
-    depth = band_noise(n, rng, 1.5 * tile, 5.0 * tile)
-    v = 0.3 * big + 0.3 * strokes + 0.4 * waves - 0.2 * (depth - 0.5)
-    v = np.clip((v - 0.05) / 0.95, 0, 1)
-    rgb = palette_map(
-        v,
-        [
-            (0.0, (0.68, 0.79, 0.86)),
-            (0.45, (0.82, 0.9, 0.94)),
-            (0.8, (0.93, 0.97, 0.99)),
-            (1.0, (0.98, 0.99, 1.0)),
-        ],
-    )
-    painted = paint_tileable(rgb, saturation=1.0)
-    # Glints: the sharpest crests, only where a sparkle mask allows.
-    sparkle = band_noise(n, rng, 0.3 * tile, 1.2 * tile)
-    glint = smoothstep(0.8, 0.93, waves) * smoothstep(0.55, 0.78, sparkle)
-    painted[..., :3] = painted[..., :3] * (1 - 0.85 * glint[..., None]) + 0.85 * glint[..., None]
-    return painted
+    """Seamless linear data, not albedo. RG are slopes of the wind-driven
+    surface, B is a caustic, A is the density of churned foam. The shader
+    crosses two swells and drifts the smaller capillary waves separately."""
+    n = 384
+    # Each frequency is a whole number of wind waves across the repeating
+    # tile. A broad directional spread breaks long crests into short facets.
+    k = np.fft.fftfreq(n) * n
+    spectrum = np.fft.fft2(rng.standard_normal((n, n)))
+    wave = np.hypot(k[None, :] * 2.5, k[:, None])
+    envelope = np.exp(-0.5 * ((wave - 21.) / 9.) ** 2)
+    envelope += 0.15 * np.exp(-0.5 * ((wave - 44.) / 14.) ** 2)
+    sea = np.fft.ifft2(spectrum * envelope).real
+
+    def slope(field, axis):
+        delta = np.roll(field, -1, axis) - np.roll(field, 1, axis)
+        return delta / delta.std()
+
+    # Trace sunlight through a periodic surface into a shallow pool.
+    # Count rays per texel, then soften the concentrated ridges over one
+    # pixel. Oversampling avoids pinholes where the rays spread apart.
+    size = 4 * n
+    swell = band_noise(size, rng, size / 20, size / 6)
+    y, x = np.indices((size, size))
+    xx = np.floor(x / 4 - 5.2 * slope(swell, 1)).astype(int) % n
+    yy = np.floor(y / 4 - 5.2 * slope(swell, 0)).astype(int) % n
+    light = np.bincount((yy * n + xx).ravel(), minlength=n*n).reshape(n, n) / 16.
+    for axis in (0, 1):
+        light = 0.6 * light + 0.2 * (np.roll(light, 1, axis) + np.roll(light, -1, axis))
+    caustic = 1 - np.exp(-0.52 * np.maximum(light - 0.63, 0))
+    bubbles = band_noise(n, rng, 3, 15)
+    holes = band_noise(n, rng, 12, 52)
+    foam = 0.52 * holes + 0.34 * bubbles + 0.14 * tileable_noise(n, 1.2, rng)
+    return np.stack((0.5 + 0.16 * slope(sea, 1), 0.5 + 0.16 * slope(sea, 0),
+                     caustic, 0.5 + 1.9 * (foam - foam.mean())), axis=-1)
 
 
 # Terrain layers, in manifest order. Each gets its own atlas with the same layout.
@@ -1453,8 +1455,7 @@ def terrain_textures():
     }
     for name in TERRAIN_LAYERS:
         write_png(textures[name], os.path.join(ASSETS, "sprites", "terrain", f"{name}.png"))
-    n = textures["grass"].shape[0]
-    print(f"[post] terrain: {', '.join(TERRAIN_LAYERS)}; {n}x{n}, repeats every {TERRAIN_TILES} tiles")
+    print(f"[post] terrain: {', '.join(TERRAIN_LAYERS)}; repeats every {TERRAIN_TILES} tiles")
     return {"tiles": TERRAIN_TILES}
 
 

@@ -107,6 +107,11 @@ pub(crate) struct CitizenVisual {
 }
 
 impl CitizenVisual {
+    /// Heading of the displayed row in radians, including a passenger's boat.
+    pub(crate) fn displayed_heading(&self) -> f32 {
+        locomotion::heading_from_index(self.direction, self.bins)
+    }
+
     /// The sheets for this unit, while its culture's art is loaded.
     fn looks<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::CitizenArt> {
         art.unit(self.kind, self.culture, self.era)
@@ -434,6 +439,7 @@ fn spawn_terrain(
         spawn_doodads(
             &mut commands,
             DoodadAssets {
+                asset_server: &asset_server,
                 meshes: &mut meshes,
                 materials: &mut materials,
             },
