@@ -468,14 +468,15 @@ fn scholars_work_inside_their_university_for_knowledge() {
     }
 
     // Six places: the seventh scholar is refused.
-    for i in 0..5 {
+    for i in 0..7 {
         queue(&mut runtime, 10 + i, university, UnitType::Scholar);
     }
-    step(&mut runtime, 5 * 80 + 5);
-    for i in 0..2 {
-        queue(&mut runtime, 20 + i, university, UnitType::Scholar);
-    }
-    step(&mut runtime, 2 * 80 + 5);
+    let queue = entity(&runtime, university)
+        .production_queue
+        .as_ref()
+        .unwrap();
+    assert_eq!(queue.items.len(), 6);
+    step(&mut runtime, 6 * 80 + 5);
     let scholars = units_of(&runtime, UnitType::Scholar);
     assert_eq!(scholars.len(), 6);
     assert!(scholars.iter().all(|s| s.inside == Some(university)));
@@ -598,14 +599,10 @@ fn university_with_scholars(
     count: u64,
 ) -> (EntityId, Vec<EntityId>) {
     let (_, university) = finish_at_nearest_site(runtime, layout, BuildingType::University);
-    // Five at a time: the most a queue holds.
-    for batch in 0..count.div_ceil(5) {
-        let now = (count - batch * 5).min(5);
-        for i in 0..now {
-            queue(runtime, 10 + batch * 5 + i, university, UnitType::Scholar);
-        }
-        step(runtime, now as u32 * 80 + 5);
+    for i in 0..count {
+        queue(runtime, 10 + i, university, UnitType::Scholar);
     }
+    step(runtime, count as u32 * 80 + 5);
     let scholars: Vec<EntityId> = units_of(runtime, UnitType::Scholar)
         .iter()
         .map(|s| s.id)

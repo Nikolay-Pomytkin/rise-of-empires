@@ -248,6 +248,57 @@ fn queued_citizen_is_paid_for_and_spawns() {
 }
 
 #[test]
+fn only_replays_with_the_old_opening_hash_keep_five_slot_training_queues() {
+    use crate::components::ProductionQueue;
+
+    let setup = SkirmishSetup::default();
+    let (mut original, _) = SimRuntime::start_match(20, 7, &setup);
+    original.capture_snapshot();
+    let current = original.get_snapshot().unwrap().compute_hash();
+    let world = original.world_mut();
+    for mut queue in world.query::<&mut ProductionQueue>().iter_mut(world) {
+        queue.max_size = 5;
+    }
+    original.capture_snapshot();
+    let old = original.get_snapshot().unwrap().compute_hash();
+    assert_ne!(old, current);
+
+    for (hash, slots) in [(old, 5), (current, 10)] {
+        let (mut replay, matches) = SimRuntime::start_replay(20, 7, &setup, Some(hash));
+        assert!(matches);
+        assert_eq!(replay.get_snapshot().unwrap().compute_hash(), hash);
+        // Check later additions too, including trainers with upgrades.
+        for kind in BuildingType::ALL {
+            let def = replay.building_def(kind).unwrap().clone();
+            if def.trains.is_empty() && !def.researches {
+                continue;
+            }
+            let id = super::spawn_finished(&mut replay, &def, PlayerId::PLAYER_1, (0., 0.));
+            let entity = replay.sim_world_mut().get_bevy_entity(id).unwrap();
+            let queue = replay.world_mut().get::<ProductionQueue>(entity).unwrap();
+            let expected = if def.trains.is_empty() { 5 } else { slots };
+            assert_eq!(queue.max_size, expected, "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_city_queues_ten_units_and_does_not_charge_for_an_eleventh() {
+    let (mut runtime, layout) = super::economy::rich_runtime(12345);
+    let city = layout.town_center;
+    let food = player_one(runtime.get_snapshot().unwrap()).resources.food;
+    runtime.enqueue_commands((0..11).map(|i| queue_citizen(1, i, city)).collect());
+    runtime.step();
+    let snapshot = runtime.get_snapshot().unwrap();
+    assert_eq!(queue_len(snapshot, city), 10);
+    // The first citizen is 50 food and each subsequent citizen costs one more.
+    assert_eq!(
+        food - player_one(snapshot).resources.food,
+        (50..60).sum::<u32>()
+    );
+}
+
+#[test]
 fn queue_unit_respects_population_cap() {
     let mut runtime = SimRuntime::init(20, 12345);
     let layout = runtime.bootstrap_skirmish();

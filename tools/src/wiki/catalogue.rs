@@ -1286,7 +1286,8 @@ fn technologies(data: &Data) -> Page {
     );
     let _ = writeln!(
         body,
-        "<p>A building researches one thing at a time and queues up to {} orders. Your buildings of one kind share their research: what you order at one goes to whichever has the shortest queue, and one with nothing to do takes what is waiting in another. So with two libraries, two things are researched at once.</p>",
+        "<p>A building works on one order at a time. Research-only buildings hold up to {} orders. Buildings that train units hold up to {} orders, including the active order and any upgrades. Research goes to the building of that kind with the shortest queue, and an idle building takes research waiting in another. Two libraries can research two things at once.</p>",
+        number_word(shared::RESEARCH_QUEUE_SIZE),
         number_word(shared::PRODUCTION_QUEUE_SIZE)
     );
 

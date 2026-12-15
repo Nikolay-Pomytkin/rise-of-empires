@@ -114,6 +114,8 @@ Only ships fight on the water. A land unit rowing strikes nothing and doesn't st
 
 ### Economy
 
+Buildings that train units can queue up to 10 orders, including the one in progress. Upgrades share those slots. Research-only buildings hold five orders. Population limits and available scholar seats still apply.
+
 Citizens build everything and work in what they build:
 
 - **Building:** select citizens, pick a type of building from the command bar (Civilian, Military or Wonders), then a building of that type (hover a picture for its name, what it does and its cost; Back or Esc returns to the types), and click the map. That lays a foundation and pays its cost, and the selected citizens build it, faster with more builders: some kneel and saw planks, sawdust falling, others hammer at a trestle.

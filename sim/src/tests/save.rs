@@ -380,6 +380,34 @@ fn every_kind_of_value_survives_the_file() {
 }
 
 #[test]
+fn saved_training_queues_use_the_current_capacity_without_losing_progress() {
+    let (mut runtime, base) =
+        SimRuntime::start_skirmish(TICK_RATE, 5, &setup(MapKind::Open, 1, AiDifficulty::Easy));
+    runtime.enqueue_commands(vec![StampedCommand::new(
+        1,
+        PlayerId::PLAYER_1,
+        0,
+        GameCommand::QueueUnit {
+            building: base.town_center,
+            unit_type: UnitType::Citizen,
+        },
+    )]);
+    runtime.step();
+    let mut saved = runtime.save().unwrap();
+    let city = saved
+        .entities
+        .iter_mut()
+        .find(|e| e.id == base.town_center.0)
+        .unwrap();
+    let queue = city.queue.as_mut().unwrap();
+    assert_eq!(queue.max_size, 10);
+    assert_eq!(queue.items.len(), 1);
+    queue.max_size = 5;
+    let restored = SimRuntime::restore(&through_a_file(&saved)).unwrap();
+    assert_eq!(hash(&runtime), hash(&restored));
+}
+
+#[test]
 fn a_saved_unit_uses_the_current_speed_of_its_tier() {
     let (mut runtime, _) =
         SimRuntime::start_match(TICK_RATE, 5, &setup(MapKind::Open, 1, AiDifficulty::Easy));

@@ -189,8 +189,10 @@ pub enum PlayerStatus {
     Won,
 }
 
-/// Most items a building's production queue holds.
-pub const PRODUCTION_QUEUE_SIZE: usize = 5;
+/// Total orders at a unit trainer, including the active order and any upgrades.
+pub const PRODUCTION_QUEUE_SIZE: usize = 10;
+/// Buildings that only research keep their shorter queue.
+pub const RESEARCH_QUEUE_SIZE: usize = 5;
 
 /// Snapshot of a single entity
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

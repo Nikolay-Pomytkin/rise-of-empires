@@ -24,7 +24,7 @@ use egui::{vec2, Align2, Color32, FontId, Stroke};
 use shared::{
     BuildingCategory, BuildingDef, BuildingType, EntityId, EntitySnapshot, EntityType, GameCommand,
     GateUpgrade, PlayerId, PlayerSnapshot, QueueKind, ResourceBundle, ResourceType, Stance, TechId,
-    UnitType, WorldSnapshot,
+    UnitType, WorldSnapshot, PRODUCTION_QUEUE_SIZE, RESEARCH_QUEUE_SIZE,
 };
 
 use super::cost;
@@ -32,8 +32,6 @@ use super::theme::{self, palette};
 use crate::input::{Armed, BuildingPlacementState, SelectionState};
 use crate::render::ArtAssets;
 use crate::session::SimSession;
-
-use shared::PRODUCTION_QUEUE_SIZE as QUEUE_SIZE;
 
 /// Population of every unit queued in `player`'s buildings: the sim counts
 /// it against the cap when queueing.
@@ -400,7 +398,7 @@ fn train_hotkey(unit: UnitType) -> Option<(KeyCode, &'static str)> {
 /// unit that works inside the building: (places taken, counting those in
 /// training; places in all).
 fn train_blocker(queued: usize, places: Option<(u32, u32)>, room: bool) -> Option<String> {
-    if queued >= QUEUE_SIZE {
+    if queued >= PRODUCTION_QUEUE_SIZE {
         return Some("Queue full".to_owned());
     }
     if let Some((taken, slots)) = places.filter(|(taken, slots)| taken >= slots) {
@@ -874,7 +872,7 @@ pub fn ui_command_card(
                         ui.vertical(|ui| {
                             ui.set_width(upgrades_width);
                             heading(ui, "Upgrades", upgrades_width);
-                            let queue_full = research_full(&snapshot, me, *here);
+                            let queue_full = research_full(&snapshot, me, *here, PRODUCTION_QUEUE_SIZE);
                             let rows = research_rows(
                                 &session,
                                 &snapshot,
@@ -920,7 +918,7 @@ pub fn ui_command_card(
                     "Upgrades"
                 };
                 heading(ui, title, width);
-                let queue_full = research_full(&snapshot, me, *building_type);
+                let queue_full = research_full(&snapshot, me, *building_type, RESEARCH_QUEUE_SIZE);
                 let rows = research_rows(
                     &session,
                     &snapshot,
@@ -2193,14 +2191,19 @@ const SIDE_GAP: f32 = 8.0;
 /// this kind: research goes to whichever of them, finished and settled,
 /// has the shortest queue (the sim's `research`), so only when every one
 /// is full.
-fn research_full(snapshot: &WorldSnapshot, player: PlayerId, kind: BuildingType) -> bool {
+fn research_full(
+    snapshot: &WorldSnapshot,
+    player: PlayerId,
+    kind: BuildingType,
+    capacity: usize,
+) -> bool {
     !snapshot
         .entities
         .iter()
         .filter(|e| e.owner == Some(player) && e.entity_type == EntityType::Building(kind))
         .filter(|e| e.construction.is_none() && e.assimilating.is_none())
         .filter_map(|e| e.production_queue.as_ref())
-        .any(|queue| queue.items.len() < QUEUE_SIZE)
+        .any(|queue| queue.items.len() < capacity)
 }
 
 /// Width of the research table's row labels.
@@ -3227,7 +3230,8 @@ mod tests {
 
     #[test]
     fn research_has_room_while_any_of_the_players_buildings_of_the_kind_does() {
-        use super::{research_full, QUEUE_SIZE};
+        use super::research_full;
+        use shared::RESEARCH_QUEUE_SIZE as QUEUE_SIZE;
         use shared::{
             EntityId, EntitySnapshot, EntityType, PlayerId, ProductionQueueState, QueueItem,
             QueueKind, WorldSnapshot,
@@ -3258,7 +3262,7 @@ mod tests {
         let full = |entities: Vec<EntitySnapshot>| {
             let mut snapshot = WorldSnapshot::new(1);
             snapshot.entities = entities;
-            research_full(&snapshot, ME, BuildingType::Library)
+            research_full(&snapshot, ME, BuildingType::Library, QUEUE_SIZE)
         };
         assert!(full(vec![library(1, QUEUE_SIZE)]));
         assert!(!full(vec![library(1, QUEUE_SIZE - 1)]));
@@ -3305,10 +3309,8 @@ mod tests {
             train_blocker(0, None, false).as_deref(),
             Some("Population cap reached")
         );
-        assert_eq!(
-            train_blocker(QUEUE_SIZE, None, true).as_deref(),
-            Some("Queue full")
-        );
+        assert_eq!(train_blocker(9, None, true), None);
+        assert_eq!(train_blocker(10, None, true).as_deref(), Some("Queue full"));
         // A university with five scholars inside and one in training.
         assert_eq!(train_blocker(1, Some((5, 6)), true), None);
         assert_eq!(
