@@ -68,6 +68,15 @@ fn a_restored_match_runs_on_as_the_saved_one_would_have() {
 }
 
 #[test]
+fn riverlands_keeps_the_same_random_opening_on_restore() {
+    let mut game = setup(MapKind::Riverlands, 2, AiDifficulty::Easy);
+    game.opening = shared::Opening::Random;
+    let (runtime, _) = SimRuntime::start_match(TICK_RATE, 7, &game);
+    assert_eq!(runtime.map().opening(), game.opening.resolve(7));
+    carried_on_from(runtime, &[120], 20);
+}
+
+#[test]
 fn a_match_across_the_sea_is_restored_too() {
     // Islands: fishing boats, dockyards, units rowing across the sea
     // loading and landing.

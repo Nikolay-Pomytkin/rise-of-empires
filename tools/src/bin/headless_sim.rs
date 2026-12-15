@@ -3,7 +3,8 @@
 //! Initializes `SimRuntime`, optionally loads stamped commands, and steps.
 //!
 //! `headless_sim <ticks> <seed> [commands.ron] [--ai <count>] [--difficulty <easy|medium|hard>]
-//! [--map <islands|east-west|north-south|open>]
+//! [--map <islands|east-west|north-south|riverlands|inland-sea|twin-bays|open>]
+//! [--opening <inland|waterside|random>]
 //! [--victory <capital|conquest|territory|wonders>] [--no-requirements] [--no-goals] [--ages]`
 //!
 //! `--no-requirements` plays without what buildings require (a wonder's
@@ -17,14 +18,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use shared::{
-    AiDifficulty, CitizenActivity, EntityType, MapKind, SkirmishSetup, VictoryCondition,
+    AiDifficulty, CitizenActivity, EntityType, MapKind, Opening, SkirmishSetup, VictoryCondition,
     MAX_AI_OPPONENTS,
 };
 use tools::simulate_skirmish;
 
-/// Split `--ai`, `--difficulty`, `--map`, `--victory`, `--no-requirements`
-/// and `--no-goals` out of the arguments, leaving the positional ones in
-/// place.
+/// Extract the match settings, leaving the positional arguments in place.
 fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     let mut setup = SkirmishSetup::default();
     let mut take = |flag: &str| -> Result<Option<String>, String> {
@@ -52,7 +51,12 @@ fn parse_setup(args: &mut Vec<String>) -> Result<SkirmishSetup, String> {
     }
     if let Some(value) = take("--map")? {
         setup.map = MapKind::parse(&value).ok_or(format!(
-            "--map takes islands, east-west, north-south or open, got {value}"
+            "--map takes islands, east-west, north-south, riverlands, inland-sea, twin-bays or open, got {value}"
+        ))?;
+    }
+    if let Some(value) = take("--opening")? {
+        setup.opening = Opening::parse(&value).ok_or(format!(
+            "--opening takes inland, waterside or random, got {value}"
         ))?;
     }
     if let Some(value) = take("--victory")? {
@@ -147,6 +151,15 @@ fn main() -> ExitCode {
     println!("============================");
     println!("Ticks: {ticks}");
     println!("Seed: {seed}");
+    println!("Map: {}", setup.map.label());
+    if setup.map != MapKind::Open {
+        let opening = setup.opening.resolve(seed).label();
+        if setup.opening == Opening::Random {
+            println!("Opening: Random ({opening})");
+        } else {
+            println!("Opening: {opening}");
+        }
+    }
     if setup.ai_count() > 0 {
         println!(
             "Computer opponents: {} ({})",
@@ -306,5 +319,45 @@ fn main() -> ExitCode {
             eprintln!("Simulation failed: {err}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_keeps_the_map_and_positional_arguments() {
+        for (name, map) in [
+            ("riverlands", MapKind::Riverlands),
+            ("inland-sea", MapKind::InlandSea),
+            ("twin-bays", MapKind::TwinBays),
+        ] {
+            for opening in Opening::ALL {
+                let mut args = [
+                    "run",
+                    "50",
+                    "--opening",
+                    opening.label(),
+                    "17",
+                    "--map",
+                    name,
+                    "orders.ron",
+                ]
+                .map(String::from)
+                .to_vec();
+                let setup = parse_setup(&mut args).unwrap();
+                assert_eq!((setup.map, setup.opening), (map, opening));
+                assert_eq!(args, ["run", "50", "17", "orders.ron"]);
+            }
+        }
+    }
+
+    #[test]
+    fn opening_must_have_a_known_value() {
+        let mut args = vec![String::from("--opening")];
+        assert!(parse_setup(&mut args).is_err());
+        args.push(String::from("anywhere"));
+        assert!(parse_setup(&mut args).is_err());
     }
 }

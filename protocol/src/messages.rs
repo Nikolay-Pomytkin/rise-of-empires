@@ -85,7 +85,7 @@ pub enum ServerMessage {
     /// [`ServerMessage::Keyframe`] follows.
     ///
     /// The map is not sent: it is
-    /// `GameMap::generate_for_players(setup.map, seed, ..)` for
+    /// `GameMap::generate_with_opening(setup.map, seed, .., setup.opening)` for
     /// `setup.player_count()` players.
     MatchStarted {
         seed: u64,
@@ -185,6 +185,7 @@ mod tests {
             public: true,
             settings: LobbySettings {
                 map: MapKind::default(),
+                opening: shared::Opening::Inland,
                 ai_opponents: 3,
                 difficulty: AiDifficulty::Hard,
                 victory: VictoryCondition::Territory,
@@ -328,6 +329,7 @@ mod tests {
                 humans: 2,
                 ai_opponents: 1,
                 map: MapKind::default(),
+                opening: shared::Opening::Inland,
             }]),
             ServerMessage::LobbyState {
                 lobby,

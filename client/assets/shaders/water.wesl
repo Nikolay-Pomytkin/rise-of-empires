@@ -19,6 +19,9 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // Match seconds, amount of daylight, horizontal sun direction, biome.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> tide: vec4<f32>;
 
+// Signed downstream (RG) and current strength (B).
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var currents: texture_2d<f32>;
+
 // Match land.wesl. The incoming crest hits the waterline on a whole
 // cycle. Swash reaches furthest up the beach a quarter cycle later.
 fn arrival(grid: vec2<f32>, banks: f32, t: f32) -> f32 {
@@ -28,7 +31,12 @@ fn arrival(grid: vec2<f32>, banks: f32, t: f32) -> f32 {
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let grid = mesh.uv * params.x;
-    let field = textureSample(coast, coast_sampler, (grid+vec2(params.y+0.5))/(2.0*params.y+1.0));
+    let tile_uv = (grid+vec2(params.y+0.5))/(2.0*params.y+1.0);
+    let field = textureSample(coast, coast_sampler, tile_uv);
+    var river = vec4(0.);
+    if textureDimensions(currents).x > 1u {
+        river = textureSampleLevel(currents, coast_sampler, tile_uv, 0.);
+    }
     // Foreshorten the waves in the same direction as the isometric ground.
     let uv = vec2(mesh.uv.x-mesh.uv.y, mesh.uv.x+mesh.uv.y)*0.707107;
     // Suppress subpixel flicker at strategic zoom.
@@ -101,8 +109,25 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
                 * (0.29+0.63*smoothstep(0.29,0.72,lace));
             let green = smoothstep(-0.20,-0.084,crest)*(1.-smoothstep(-0.08,0.0,crest));
             sea += vec3(0.012,0.082,0.067) * green * breaks * wind;
-            sea = mix(sea,vec3(0.79,1.0,1.0),max(foam,hem));
+            sea = mix(sea,vec3(0.79,1.0,1.0),max(foam,hem)*(1.-river.b));
         }
+    }
+    if river.b > 0.0 {
+        // Deep green through the centre, with quieter shallows on the banks.
+        var stream = mix(sea,vec3(0.028,0.165,0.165),0.42*(1.-beach));
+        if params.z > 0.5 {
+            // Two half-staggered passes reset when invisible, so the water
+            // follows turns without stretching indefinitely or popping.
+            let flow = (river.rg*255.-128.)/127.;
+            let drift = vec2(flow.x-flow.y,flow.x+flow.y)*0.707107*(3.0/params.x);
+            let phase = fract(cycles*64.);
+            let a = textureSampleLevel(ripples,ripples_sampler,uv-drift*phase,0.);
+            let b = textureSampleLevel(ripples,ripples_sampler,uv-drift*fract(phase+0.5),0.);
+            let current = mix(a,b,abs(2.*phase-1.));
+            let white = smoothstep(0.59,0.86,current.a+0.18*(current.g-0.5));
+            stream += vec3(0.65,0.85,0.86)*(0.055*(current.b-0.5)+white*(0.16+0.1*shoal))*(0.35+0.65*detail);
+        }
+        sea = mix(sea,stream,river.b);
     }
     var color = vec4(max(sea,vec3(0.0)),albedo.a);
 @if(TONEMAP_IN_SHADER)

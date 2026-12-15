@@ -545,6 +545,43 @@ pub fn paint_card(painter: &Painter, rect: Rect, hovered: bool, selected: bool) 
     }
 }
 
+/// A card with a word or a number on it, as wide as the text needs. When
+/// not `enabled` it only shows the choice.
+pub(super) fn text_chip(
+    ui: &mut egui::Ui,
+    text: &str,
+    selected: bool,
+    enabled: bool,
+    min_size: egui::Vec2,
+) -> egui::Response {
+    let color = if selected {
+        GOLD_BRIGHT
+    } else if enabled {
+        PARCHMENT
+    } else {
+        PARCHMENT_DIM
+    };
+    let font_size = (min_size.y * 0.375).round();
+    let galley = display_galley(ui, text, font_size, 0.5, color);
+    let size = egui::vec2((galley.size().x + 22.0).max(min_size.x), min_size.y);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        paint_card(ui.painter(), rect, enabled && response.hovered(), selected);
+        ui.painter()
+            .galley(rect.center() - galley.size() * 0.5, galley, color);
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 /// Frame for the full-screen setup windows (empire and leader select).
 pub fn window_frame() -> egui::Frame {
     plaque_frame().inner_margin(egui::Margin::same(30))

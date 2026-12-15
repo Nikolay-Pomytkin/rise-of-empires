@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use shared::{AiDifficulty, BuildingType, Domain, MapKind, UnitType, VictoryCondition};
+use shared::{AiDifficulty, BuildingType, Domain, MapKind, Opening, UnitType, VictoryCondition};
 
 use super::{
     building_page, cost, esc, seconds, tiles, unit_page, Data, Page, Wiki, SECTIONS,
@@ -135,7 +135,7 @@ fn blurb(file: &str) -> &'static str {
         "goals.html" => "What to work toward in a match, and what reaching it pays",
         "combat.html" => "Damage, counters, siege and capturing cities",
         "victory.html" => "Capital, Conquest, Territory and Wonders, and the score",
-        "maps.html" => "Islands, East–West, North–South, climates and starts",
+        "maps.html" => "Six layouts, river navigation, starting cities and climates",
         "units.html" => "Every unit's cost and stats, and who beats whom",
         "buildings.html" => "Every building, what it does and where it goes, and the wonders",
         "technologies.html" => "The eight ages, every research line and the unit upgrades",
@@ -890,47 +890,59 @@ fn victory() -> Page {
 fn maps(data: &Data) -> Page {
     let side = 2 * sim::WORLD_HALF_EXTENT as u32 + 1;
     let mut body = format!(
-        "<p>Every match is a new {side} × {side} tile map from the match seed. Each map card on the match settings screen previews the real map with every start marked.</p>\n"
+        "<p>Every match has a {side} × {side} tile map generated from the match seed. In solo setup, the preview shows the selected map with each empire’s starting city marked in its colour.</p>\n"
     );
     body.push_str("<div class=\"table-wrap\"><table class=\"stats\">\n<thead><tr><th>Map</th><th>Layout</th></tr></thead>\n<tbody>\n");
     for kind in MapKind::CHOICES {
-        let extra = match kind {
-            MapKind::Islands => " The default.",
-            MapKind::EastWest | MapKind::NorthSouth => " Players alternate sides.",
-            MapKind::Open => "",
+        let layout = match kind {
+            MapKind::Islands => "Each empire has an island of its own. This is the default map.",
+            MapKind::EastWest => "A channel separates the western and eastern continents. Players alternate sides.",
+            MapKind::NorthSouth => "A channel separates the northern and southern continents. Players alternate sides.",
+            MapKind::Riverlands => "Two tributaries join and flow to the sea. Ships can sail upriver from the coast. Land units can walk around the sources or row across after you build a dockyard.",
+            MapKind::InlandSea => "A continuous ring of land surrounds a central sea dotted with islands. March around the shore or take a ship across.",
+            MapKind::TwinBays => "Two bays cut into opposite coasts. The land bridge between them gives armies a short route across the mainland.",
+            MapKind::Open => "Open land.",
         };
         let _ = writeln!(
             body,
-            "<tr><td class=\"name\">{}</td><td>{}.{extra}</td></tr>",
+            "<tr><td class=\"name\">{}</td><td>{}</td></tr>",
             esc(kind.label()),
-            esc(kind.describe())
+            esc(layout)
         );
     }
     body.push_str("</tbody></table></div>\n");
 
-    body.push_str("<h2 id=\"starts\">Starts</h2>\n");
+    body.push_str("<h2 id=\"starts\">Starting cities</h2>\n<p>Choose an opening on any map, including Islands. In multiplayer the host chooses for everyone. Random is the default.</p>\n");
+    body.push_str(&list(&Opening::ALL.map(|opening| {
+        format!(
+            "<strong>{}</strong> — {}",
+            esc(opening.label()),
+            esc(opening.describe())
+        )
+    })));
+    body.push_str("<p>On Islands, East–West and North–South, plan how to reach the sea even if you start inland. You’ll need a dockyard to cross the water.</p>\n");
     body.push_str(&list(&[
         format!(
-            "Every start has a forest of {} trees and a mountain of {} peaks nearby, and a shore inside its borders, so a dockyard fits from the start.",
+            "Every start has a forest of {} trees and a mountain of {} peaks nearby.",
             data.start.forest, data.start.peaks
         ),
         "Starts are placed at random, at least 50 tiles apart.".to_owned(),
         "Elsewhere, forests have 4 to 16 trees and mountains 3 to 9 peaks.".to_owned(),
-        "Fish sites are scattered through the water, thickest along the coasts, with a few off every start.".to_owned(),
+        "Fish are most plentiful along the coasts.".to_owned(),
     ]));
 
     body.push_str("<h2 id=\"climate\">Climate</h2>\n<p>Each map has temperate grassland, snow and desert, laid out from the seed. Temperate land always lies between snow and desert, and on an islands map each island is one climate. Climate is only looks: it never changes land, water, starts or resources.</p>\n");
 
     let _ = writeln!(
         body,
-        "<h2 id=\"fog\">Fog of war</h2>\n<p>Ground you have never seen is black. Ground you have seen, and your own territory, stays dimmed: terrain and resources show, enemy units and buildings don't. Scouts are the quick way to uncover it. Whoever holds the {} sees the whole map, and once they lose it, all of it stays explored.</p>",
+        "<h2 id=\"fog\">Fog of war</h2>\n<p>Fog hides unexplored ground. Explored land outside your sight appears dimmed. You can still see terrain and resources there, while enemy units and buildings stay hidden. Scouts are the quick way to uncover it. Whoever holds the {} sees the whole map, and once they lose it, all of it stays explored.</p>",
         name_of(data, BuildingType::Cosmodrome)
     );
     Page {
         body,
         ..Page::new(
             "Maps",
-            "Rise of Empires maps: Islands, East–West and North–South, starts, climate and fog.",
+            "Explore all six Rise of Empires maps, Riverlands navigation, Inland and Waterside openings, climate and fog.",
         )
     }
 }

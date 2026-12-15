@@ -38,6 +38,8 @@
 //!
 //! [`ROAD_SPEED_PERCENT`]: crate::systems::ROAD_SPEED_PERCENT
 
+mod coasts;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
@@ -1269,7 +1271,8 @@ impl Scratch {
 ///
 /// A path is the cheapest there is, unless the walk is longer than
 /// [`LONG_WALK`]: then it costs at most [`LONG_WALK_WEIGHT`] percent of the
-/// cheapest.
+/// cheapest. On the regional maps, detours over twice the direct distance
+/// can use an additional factor of 1.25 while turning around the coast.
 ///
 /// What it knows of each cell is kept in arrays ([`Scratch`]) rather than
 /// hash maps: a long walk expands thousands of cells, and an army ordered
@@ -1349,12 +1352,22 @@ fn run_search(
     // How far from the goal a cell is, roads aside.
     let distance = |cell: Cell| octile(cell, goal, STRAIGHT, DIAGONAL);
     let estimate = Estimate::new(roads.reach(), goal);
-    let weight = if distance(start) > LONG_WALK {
-        LONG_WALK_WEIGHT
+    let guide = coasts::Guide::new(map, roads, walker.domain, start, goal);
+    let detour = guide.as_ref().map_or(0, |g| g.bound(start, false));
+    let long = distance(start).max(detour) > LONG_WALK;
+    let weight = if long { LONG_WALK_WEIGHT } else { 100 };
+    // Across a deep inlet the direct estimate points at the far bank
+    // while the terrain estimate points upstream. Keep the latter in
+    // charge through the turn. Cap the extra weight at 25% of the bound.
+    let turn = if long && detour > distance(start) * 2 {
+        guide.as_ref().map_or(0, coasts::Guide::end_distance)
     } else {
-        100
+        0
     };
-    let estimate = |cell: Cell| estimate.from(cell) * weight / 100;
+    let estimate = |cell: Cell| {
+        let via = guide.as_ref().map_or(0, |g| g.bound(cell, long));
+        estimate.from(cell).max(via + turn.min(via / 4)) * weight / 100
+    };
     let start_at = s.index(start).expect("the start is covered");
     s.touch(start_at);
     s.cost[start_at] = 0;
@@ -1575,6 +1588,54 @@ mod tests {
                 "{at:?} -> {next:?}"
             );
             at = next;
+        }
+    }
+
+    #[test]
+    fn ships_sail_into_riverlands_and_only_boats_cross_the_channel() {
+        let obstacles = Obstacles::default();
+        let roads = Roads::default();
+        let ship = Walker::default().on(Domain::Sea);
+        for seed in [1, 7, 23, 99] {
+            let map = GameMap::generate(MapKind::Riverlands, seed, 256);
+            // Centre of a single, undivided reach below the confluence.
+            let z = 50;
+            let channel: Vec<_> = (-256..=256)
+                .filter(|&x| map.river(x, z).flow != [0, 0])
+                .collect();
+            let x = channel[channel.len() / 2];
+            let goal = cell_of(x as f32, z as f32);
+            let route =
+                find_path(&map, &obstacles, &roads, &ship, cell_of(0., 240.), goal).unwrap();
+            assert_eq!(route.last(), Some(&goal), "ship stopped short, seed {seed}");
+            let left = ((channel[0] - 1) as f32, z as f32);
+            let right = ((channel.last().unwrap() + 1) as f32, z as f32);
+            let across =
+                |domain| clear_line(&map, &obstacles, &Walker::default().on(domain), left, right);
+            assert!(!across(Domain::Land));
+            assert!(across(Domain::Amphibious));
+            let land_goal = cell_of(right.0, right.1);
+            let walk = find_path(
+                &map,
+                &obstacles,
+                &roads,
+                &Walker::default(),
+                cell_of(left.0, left.1),
+                land_goal,
+            )
+            .unwrap();
+            assert_eq!(
+                walk.last(),
+                Some(&land_goal),
+                "walk stopped short, seed {seed}"
+            );
+            assert!(walk
+                .iter()
+                .all(|&cell| cell_free(&map, &obstacles, &Walker::default(), cell)));
+            assert!(
+                walk.iter().any(|&(_, z)| z < -250),
+                "walk must pass the sources"
+            );
         }
     }
 

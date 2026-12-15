@@ -4,8 +4,8 @@
 
 use bevy::prelude::*;
 use shared::{
-    AiDifficulty, EmpireId, LeaderId, MapKind, PlayerSetup, SkirmishSetup, VictoryCondition,
-    MAX_AI_OPPONENTS,
+    AiDifficulty, EmpireId, LeaderId, MapKind, Opening, PlayerSetup, SkirmishSetup,
+    VictoryCondition, MAX_AI_OPPONENTS,
 };
 
 /// Main game states
@@ -49,6 +49,8 @@ pub struct GameSetupData {
     pub difficulty: AiDifficulty,
     /// The kind of map to generate.
     pub map: MapKind,
+    /// Where starting cities sit relative to the water, for every empire.
+    pub opening: Opening,
     /// The player's colour, an index into `render::TEAM_RGB`.
     pub color: u8,
     /// How the match is won.
@@ -84,6 +86,7 @@ impl Default for GameSetupData {
             ai_opponents: 1,
             difficulty: AiDifficulty::default(),
             map: MapKind::default(),
+            opening: Opening::Random,
             color: 0,
             victory: VictoryCondition::default(),
             requirements: true,
@@ -116,6 +119,7 @@ impl GameSetupData {
         });
         SkirmishSetup {
             map: self.map,
+            opening: self.opening,
             victory: self.victory,
             requirements: self.requirements,
             goals: self.goals,
@@ -326,6 +330,23 @@ mod tests {
     }
 
     #[test]
+    fn every_map_uses_the_chosen_opening_without_rerolling_the_seed() {
+        let mut data = GameSetupData::default();
+        assert_eq!(data.map, MapKind::Islands);
+        assert_eq!(data.opening, Opening::Random);
+        let seed = data.match_seed();
+        for map in MapKind::CHOICES {
+            data.map = map;
+            for opening in Opening::ALL {
+                data.opening = opening;
+                let setup = data.skirmish_setup();
+                assert_eq!((setup.map, setup.opening), (map, opening));
+                assert_eq!(data.match_seed(), seed);
+            }
+        }
+    }
+
+    #[test]
     fn the_tutorial_is_its_own_match_and_ends_with_it() {
         let empires = sim::load_empire_data();
         let mut data = GameSetupData::default();
@@ -400,12 +421,18 @@ mod tests {
         setup.select_leader(LeaderId::new("julius_caesar"));
         setup.ai_opponents = 5;
         setup.difficulty = AiDifficulty::Hard;
+        setup.map = MapKind::Riverlands;
+        setup.opening = Opening::Inland;
         setup.reset();
 
         assert!(!setup.is_ready());
         assert_eq!(
             setup.skirmish_setup(),
-            SkirmishSetup::against_ai(5, AiDifficulty::Hard)
+            SkirmishSetup {
+                map: MapKind::Riverlands,
+                opening: Opening::Inland,
+                ..SkirmishSetup::against_ai(5, AiDifficulty::Hard)
+            }
         );
         // A count past the limit never reaches the sim.
         setup.ai_opponents = 99;

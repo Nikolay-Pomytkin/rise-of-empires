@@ -16,8 +16,8 @@
 //! setup the server sends. So a change to how a map is generated or to
 //! where the scenario puts resources is a change of version too: a client
 //! built before it would draw a different world from the one the server
-//! plays. Building footprints are also local to each end. Version 38
-//! keeps clients drawing 4×4 cities out of matches with 5×5 lots.
+//! plays. Building footprints are also local to each end. Version 39
+//! adds selectable capital openings, three layouts and navigable rivers.
 //! The same goes for the empires in the data: computer opponents
 //! are dealt theirs from the list each end has compiled in, so an empire
 //! or a leader added, removed or renamed is a change of version.
@@ -46,7 +46,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Version of the wire format. A server refuses a client whose version
 /// differs from its own.
-pub const PROTOCOL_VERSION: u16 = 38;
+pub const PROTOCOL_VERSION: u16 = 39;
 
 /// The game's version this crate was built from: the server's record of a
 /// match says which build played it.

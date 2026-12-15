@@ -98,15 +98,20 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 - **Control groups**: Ctrl and a number key (⌘ on a Mac works too) makes what you have selected of your own that number's group; the number alone selects the group again, and pressed twice quickly also brings the camera to it. Shift and the number adds the group to the selection; Ctrl, Shift and the number adds the selection to the group. Each group with anyone in it has a tab beside the clock, with its number and how many it holds, lit while it is selected: click it to select the group, twice to go there. Units in a castle stay in their group and are selected again once they are out; the dead drop out. Groups last for the match.
 - **Minimap**: click or drag to move the camera, right click to move the selection. While a notice says you are under attack, a red ring pulses on it where the fighting is
 
-Matches are played on a generated 513 × 513 tile map, chosen on the match settings screen (each card previews the real map, with every start marked):
+Choose a 513 × 513 tile map in match settings. The preview shows the generated terrain and starting cities for the selected map, opening and player count.
 
-- **Islands** (the default): one large island for each empire, with sea between them.
-- **East–West**: two great lands, west and east, split by a wide channel running up the screen. Players alternate sides.
-- **North–South**: the same, split by a channel running across the screen.
+- **Islands** gives each empire its own island. This is the default map.
+- **East–West** places empires on alternate sides of a wide channel between two continents.
+- **North–South** turns the channel to run across the screen.
+- **Riverlands** has two tributaries that meet and flow into the sea. Ships can sail upriver. Armies can march around the sources or row across once their empire has a dockyard.
+- **Inland Sea** has an island-dotted sea surrounded by a continuous ring of land.
+- **Twin Bays** leaves a central land bridge between two deep inlets.
+
+The host chooses one opening for everyone on any map. **Random** uses the match seed to choose **Inland** 70% of the time and **Waterside** 30% of the time. Waterside puts water inside the first city's borders. Inland leaves room to grow before reaching water. On Islands, East–West and North–South, research Civic at a library and found your next city towards a coast so you can build a dockyard.
 
 Each map also has its climate, drawn from the match seed: wide stretches of temperate grassland, snowy winter and desert dunes, with their seas colder or more turquoise to match. Temperate land always lies between snow and desert, and on an islands map each island is all one climate. Climate is only looks: it never changes the land, the water, the starts or the resources.
 
-The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak three tiles across); every start has a forest of 12 and a mountain of 6 nearby. Each player's start is placed at random (from the match seed) within their island, or within their share of their land, always at least 50 tiles from any other start, with dry land 14 tiles all round and a shore 15 or 16 tiles away in one direction, so a dockyard fits inside the starting borders. Fish sites are scattered through the water, thickest along the coasts, with a few off every start's nearest shore.
+The land has forests of 4 to 16 trees and mountains of 3 to 9 peaks (each peak three tiles across); every start has a forest of 12 and a mountain of 6 nearby. Starting cities have at least 14 dry tiles around them and are spaced at least 50 tiles apart. Fish are most plentiful near the coast.
 
 Units find their way around buildings, trees, mountains and lakes (they cross farms). On a road, citizens, soldiers and scouts walk half as fast again, and they take a road when it is only a little out of their way. Without a dockyard they walk on land only: a unit ordered across the sea walks to the nearest shore and stops. Once a player has a finished dockyard, every land unit crosses water, each rowing a little boat of its own. Fishing boats and both kinds of warship sail the water only.
 

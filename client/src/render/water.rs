@@ -77,6 +77,9 @@ pub struct WaterMaterial {
     /// Match seconds, daylight, sun direction along the horizon, biome.
     #[uniform(5)]
     pub tide: Vec4,
+    /// Current direction and strength in tile space.
+    #[texture(6)]
+    pub currents: Handle<Image>,
 }
 
 impl Material2d for WaterMaterial {
@@ -154,6 +157,7 @@ mod tests {
         let sea = water.add(WaterMaterial {
             params: Vec4::ZERO,
             ripples: default(),
+            currents: default(),
             coast: default(),
             tide: Vec4::W * 2.,
         });
