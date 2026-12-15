@@ -243,12 +243,13 @@ pub fn ui_minimap(
             }
             paint_crest(&painter, d);
             paint_frame(&painter, d);
-            paint_map_layer(&painter, d, texture);
+            paint_map_layer(&painter, d, texture, Color32::WHITE);
             if let Some(roads) = road_texture {
-                paint_map_layer(&painter, d, roads);
+                paint_map_layer(&painter, d, roads, Color32::WHITE);
             }
             if let Some(overlay) = fog_overlay {
-                paint_map_layer(&painter, d, overlay);
+                // Only alpha carries minimap fog. RGB is the world shader's data.
+                paint_map_layer(&painter, d, overlay, Color32::BLACK);
             }
             if let Some(info) = session.info.as_ref() {
                 paint_borders(
@@ -413,7 +414,7 @@ fn paint_frame(painter: &egui::Painter, d: Diamond) {
 }
 
 /// A map-sized texture (terrain, or the fog over it) laid on the diamond.
-fn paint_map_layer(painter: &egui::Painter, d: Diamond, texture: egui::TextureId) {
+fn paint_map_layer(painter: &egui::Painter, d: Diamond, texture: egui::TextureId, tint: Color32) {
     // Texture u runs along grid x, v along grid z. The corners, in the order
     // `Diamond::corners` returns them, are grid (-,-), (+,-), (+,+), (-,+).
     let corners = d.corners(0.0);
@@ -428,7 +429,7 @@ fn paint_map_layer(painter: &egui::Painter, d: Diamond, texture: egui::TextureId
         mesh.vertices.push(egui::epaint::Vertex {
             pos,
             uv,
-            color: Color32::WHITE,
+            color: tint,
         });
     }
     mesh.add_triangle(0, 1, 2);

@@ -1633,6 +1633,11 @@ fn spawn_visual(
             &sprite.layers.team,
             sprite.anchor,
         );
+        if matches!(entity.entity_type, EntityType::Building(_)) {
+            if let Some(activity) = crate::render::activity::Activity::for_sprite(&root_sprite) {
+                commands.entity(root).insert(activity);
+            }
+        }
         if entity.entity_type == EntityType::Building(BuildingType::University) {
             commands.entity(root).with_child((
                 Classroom(0),

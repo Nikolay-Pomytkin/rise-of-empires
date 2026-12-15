@@ -578,9 +578,12 @@ def lumber_mill(p):
         u = x + side * 0.088
         for radius, thick, mat in ((0.448, 0.036, "pine"), (0.337, 0.018, "wood")):
             kit.ring(radius, thick, (u, y, z), p.mat[mat], rot=(0, pi / 2, 0), segments=32)
+        start = len(p.mesh.bm.verts)
         for i in range(10):
             a = i * pi / 5
             p.rod((u, y, z), (u, y + 0.446 * cos(a), z + 0.446 * sin(a)), 0.023, "wood")
+        p.mesh.mark_part("mill_rotor", start)
+    start = len(p.mesh.bm.verts)
     for i in range(16):
         a = i * pi / 8
         p.mesh.box(
@@ -589,6 +592,7 @@ def lumber_mill(p):
             p.mat["reed" if p.culture is han else "wood"],
             (a, 0, 0),
         )
+    p.mesh.mark_part("mill_rotor", start)
     p.rod((-0.849, y, z), (0.04, y, z), 0.071, "beam")
     p.rod((-0.856, y, z), (-0.799, y, z), 0.098, "gilt")
     for k in range(25):

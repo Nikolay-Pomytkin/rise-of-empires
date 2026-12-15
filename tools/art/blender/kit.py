@@ -603,6 +603,13 @@ class MeshBuilder:
         self.mats.append(mat)
         return len(self.mats) - 1
 
+    def mark_part(self, name, start):
+        """Tag vertices since start for articulated renders. No change to the static mesh."""
+        layer = self.bm.verts.layers.int.get(name) or self.bm.verts.layers.int.new(name)
+        self.bm.verts.ensure_lookup_table()
+        for i in range(start, len(self.bm.verts)):
+            self.bm.verts[i][layer] = 1
+
     def _face(self, verts, idx, smooth):
         face = self.bm.faces.new(verts)
         face.material_index = idx
