@@ -6,7 +6,9 @@ use egui::{vec2, Color32};
 
 use super::theme::{self, palette};
 use crate::save_load::AUTOSAVE_MINUTES;
-use crate::settings::{FrameLimit, HealthBars, RenderScale, Settings, SettingsMenu};
+use crate::settings::{
+    FogStyle, FrameLimit, HealthBars, MarkerStyle, RenderScale, Settings, SettingsMenu,
+};
 
 const WIDTH: f32 = 460.0;
 const LABEL_WIDTH: f32 = 170.0;
@@ -116,14 +118,35 @@ pub fn ui_settings_menu(
                                 }
                             }
                         });
-                        // Ground details, surf, colour grade (`render::Scenery`).
-                        row(ui, "Ground details and effects", |ui| {
+                        // Ground details, surf, building activity and colour grade.
+                        row(ui, "Scenery and building effects", |ui| {
                             on_off(ui, &mut edited.scenery)
                         });
                         row(ui, "Day and night cycle", |ui| {
                             on_off(ui, &mut edited.day_night_cycle)
                         });
                         note(ui, "Switch off for steady afternoon light.");
+                        row(ui, "Fog of war", |ui| {
+                            for (style, label) in [
+                                (FogStyle::Clouds, "Clouds"),
+                                (FogStyle::Atlas, "Atlas"),
+                                (FogStyle::Shroud, "Shroud"),
+                            ] {
+                                if choice(ui, label, edited.fog_style == style) {
+                                    edited.fog_style = style;
+                                }
+                            }
+                        });
+                        row(ui, "Move marker", |ui| {
+                            for (style, label) in [
+                                (MarkerStyle::Compass, "Compass"),
+                                (MarkerStyle::Ripple, "Ripple"),
+                            ] {
+                                if choice(ui, label, edited.move_marker == style) {
+                                    edited.move_marker = style;
+                                }
+                            }
+                        });
                         row(ui, "Tips at match start", |ui| {
                             on_off(ui, &mut edited.show_tips)
                         });

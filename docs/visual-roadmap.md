@@ -1,0 +1,82 @@
+# Visual overhaul roadmap
+
+**In review are living settlements, fog of war and move markers.** Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
+
+## Merged
+
+- [x] [Units and movement](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/153) — updated anatomy, animations, movement speed and team colours. See the [unit review](miniatures.md).
+- [x] [Buildings and city growth](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/154) — distinct building silhouettes and three city sizes on 5×5 lots.
+- [x] [Day and night](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/155) — moving sun, shadows, local lights, reflections and animated scholars. See the [native captures and lighting notes](district-light.md).
+
+## 1. Living settlements
+
+Use the occupied university benches as a model. Tie activity to existing game state wherever possible so players can tell when a building is busy.
+
+- [x] Animate horses grazing and shifting around stable paddocks.
+- [x] Turn waterwheels, vary furnace glow and add smoke to chimneys.
+- [x] Bring markets to life with vendors, customers and moving awnings.
+- [x] Show training activity at barracks while units are in production.
+- [ ] Give flags, banners and vegetation a common wind direction with varied timing.
+- [ ] Show construction progress through distinct visual stages.
+
+[Watch the district in motion](living-settlements.webp). The 37 building looks include seven stables, six mills, eight smelters, eight markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
+
+## 2. Late-era cultural identity
+
+Industrial and Modern temples already retain their cultural identity. Extend that distinction to the European, Mediterranean and Asian versions of the following buildings through the Information Age.
+
+- [ ] Small, Large and Major Cities
+- [ ] Markets
+- [ ] Libraries
+- [ ] Universities
+
+Compare each set side by side at gameplay zoom. Keep the building's function recognizable across cultures and check that portraits, lighting and occupied seats still match the architecture.
+
+## 3. Terrain and environment
+
+- [ ] Blend roads, courtyards and surrounding terrain more naturally.
+- [ ] Break up repeated square foundations with entrance paths and worn ground.
+- [ ] Add variety to forests, rocks, grass and shorelines.
+- [ ] Explore seasonal atmosphere, including rain and snowfall.
+
+## 4. Visual feedback and polish
+
+- [ ] Refine construction and destruction animations.
+- [ ] Make impact effects more expressive.
+- [x] Offer Clouds, Atlas and Shroud in the same match and compare move feedback with Ripple and Compass.
+- [ ] Improve selection and other command indicators.
+- [ ] Smooth out camera movement and zoom transitions.
+
+### Compare the options in Settings
+
+These native captures use the same staged scouting route. Kyoto and the far end have current sight. The darker ground connecting them has been explored. The thin gold line marks the national border. The minimap and visibility rules stay the same in all three shots.
+
+**Clouds** follow the match clock and pause with it. [Watch the drift at four times normal speed](fog/cloud-motion.webp).
+
+![Blue-grey clouds at the edge of a scouted coast](fog/clouds.webp)
+
+**Atlas** draws an engraved frontier and compass rose on paper. The grid and compass are decorative and reveal nothing about unseen terrain.
+
+![A chart around the same scouting route](fog/atlas.webp)
+
+**Shroud** keeps the background still and dark with a warm fade at the frontier.
+
+![A dark shroud around the same scouting route](fog/shroud.webp)
+
+The **Move marker** comparison shows **Ripple** on the left and **Compass** on the right at normal speed. The centre stays at the destination while the outer marks move. Both fade after 0.55 seconds. In a match only the selected style plays.
+
+![An expanding gold ring and four converging compass points](fog/move-markers.webp)
+
+## 5. Interface
+
+- [ ] Bring menus and technology screens into the same visual style as the world.
+- [ ] Update the HUD, minimap and portraits while preserving readability.
+
+## WebGL2 checks alongside the art work
+
+See [How the game renders and what to test next](rendering-overview.md) for the current 2.5D pipeline, the cost of lighting and the proposed WebGPU comparison.
+
+- [ ] Record a baseline before adding settlement animations. Use a crowded late-game city, a dense forest and a fleet. Repeat the same camera path and resolution with lighting off, steady afternoon light and the moving sun.
+- [ ] Compare median and 95th-percentile frame times, missed frames and peak graphics memory where measurable. Repeat with automatic resolution scaling.
+- [ ] Test team colours, silhouettes, selection rings and health bars at dusk and at night while units move through fog, gates and trees.
+- [ ] Measure actual compressed transfers from a cold start through a full match, then repeat with a warm cache. Keep the [packaging budgets](packaging.md) of 400 MB of compressed web downloads and 10 GB per installed native application.

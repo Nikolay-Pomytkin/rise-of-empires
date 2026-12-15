@@ -15,6 +15,20 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 See [Unit review](../../docs/miniatures.md) for the full roster, in-game checks and browser packing checks.
 
+## Building activity
+
+The map keeps the original building sprite and its pick bounds. Blender moves the horse rig, tagged wheel vertices, cloth and people in the actual lot so the fences, eaves and shadows cover them correctly. The packer keeps a soft mask around the full range of motion, with two transparent texels around each animation cell. The furnace glow and plume sheets are shared across eras.
+
+Run from the repository root. Keep the raw directory until you have packed every look.
+
+```bash
+blender -b --factory-startup -t 3 --python-exit-code 1 -P tools/art/blender/activity.py -- target/activity
+python3 tools/art/pack_activity.py target/activity
+cargo test --locked -p client render::activity
+```
+
+For a retake, append individual look names such as `stable_asian` to the Blender command. Use the same raw directory and repack. The sheets and `clips.json` in `client/assets/activity` are generated together. The client reads the manifest at compile time. It advances clips on the match clock, requests sheets on first sight and uses the original art when scenery is off.
+
 ## Rebuild the building sets
 
 Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 15 combinations of architecture and size. Their shared 5×5 construction scaffold belongs to `sites`.
