@@ -30,8 +30,8 @@ pub enum FogStyle {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum MarkerStyle {
     #[default]
-    Ripple,
     Compass,
+    Ripple,
 }
 
 /// When unit and building health bars are drawn.
@@ -526,7 +526,7 @@ mod tests {
             scenery: false,
             day_night_cycle: false,
             fog_style: FogStyle::Atlas,
-            move_marker: MarkerStyle::Compass,
+            move_marker: MarkerStyle::Ripple,
             autosave: false,
             share_usage: false,
             install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
@@ -563,7 +563,7 @@ mod tests {
         // Or before the ground details: they are on.
         assert!(settings.scenery);
         assert_eq!(settings.fog_style, FogStyle::Clouds);
-        assert_eq!(settings.move_marker, MarkerStyle::Ripple);
+        assert_eq!(settings.move_marker, MarkerStyle::Compass);
         // One written by hand comes back as it was written.
         let unlimited = Settings::parse("(frame_limit: Display, map_resolution: Fast)").unwrap();
         assert_eq!(unlimited.frame_limit, FrameLimit::Display);

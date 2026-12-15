@@ -139,8 +139,8 @@ pub fn ui_settings_menu(
                         });
                         row(ui, "Move marker", |ui| {
                             for (style, label) in [
-                                (MarkerStyle::Ripple, "Ripple"),
                                 (MarkerStyle::Compass, "Compass"),
+                                (MarkerStyle::Ripple, "Ripple"),
                             ] {
                                 if choice(ui, label, edited.move_marker == style) {
                                     edited.move_marker = style;
