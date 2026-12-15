@@ -486,7 +486,8 @@ fn a_scout_rounds_a_shore_corner_without_stepping_into_water() {
 #[test]
 fn a_soldier_ordered_to_another_island_walks_to_the_water_on_the_way_there() {
     let (mut runtime, army, across) = an_army_and_another_island();
-    let runner = army[0];
+    // Start in a file with a clear line past the capital's foothill.
+    let runner = army[6];
     let from = place(&mut runtime, runner);
     send(&mut runtime, ME, &[runner], across);
     runtime.step();

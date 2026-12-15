@@ -96,7 +96,7 @@ pub fn spawn_skirmish(world: &mut World) -> SkirmishLayout {
 /// water (spawned last, so everything else keeps its ids).
 ///
 /// Every base is the same: a finished town center, three citizens, and a
-/// forest and a mountain inside the starting borders. Players must
+/// forest inside its borders and a mountain straddling the edge. Players must
 /// already exist on [`SimWorld`], and the map should have a start for each
 /// of them ([`shared::GameMap::generate_for_players`]).
 pub fn spawn_bases(world: &mut World, players: &[PlayerId]) -> Vec<SkirmishLayout> {
@@ -226,6 +226,13 @@ fn scatter_wilds(world: &mut World, map: &GameMap) {
     let mut rng = SplitMix(map.terrain_digest() ^ 0x5eed_f0e5_7000);
     let half = map.half();
     let starts = map.starts().to_vec();
+    let starting_peaks: Vec<_> = world
+        .resource::<crate::world::MapNodes>()
+        .all()
+        .iter()
+        .filter(|n| n.resource == ResourceType::Stone)
+        .map(|n| (n.position[0], n.position[2]))
+        .collect();
     let mut z = -half + SCATTER_STEP / 2;
     while z < half {
         let mut x = -half + SCATTER_STEP / 2;
@@ -245,13 +252,30 @@ fn scatter_wilds(world: &mut World, map: &GameMap) {
             let dry = [(0.0, 0.0), (5.0, 0.0), (-5.0, 0.0), (0.0, 5.0), (0.0, -5.0)]
                 .iter()
                 .all(|&(dx, dz)| map.is_land(cx + dx, cz + dz));
-            if !clear || !dry {
+            if !clear || !dry || roll >= 70 {
                 continue;
             }
-            if roll < 55 {
-                spawn_forest(world, map, (cx, cz), trees, &mut rng);
-            } else if roll < 70 {
+            let mountain = roll >= 55;
+            // Leave five tiles for a wild stand and five for the miners.
+            // Also keep unrelated peaks outside the initial border.
+            let near_mine = starting_peaks
+                .iter()
+                .any(|&(x, z)| shared::distance(cx, cz, x, z) < 10.);
+            let near_capital = mountain
+                && starts
+                    .iter()
+                    .any(|&(x, z)| shared::distance(cx, cz, x, z) < shared::BORDER_RADIUS + 6.);
+            if map.kind() != shared::MapKind::Open && (near_mine || near_capital) {
+                // Consume the same draws so distant stands don't move.
+                if mountain {
+                    mountain_offsets(&mut rng, peaks);
+                } else {
+                    forest_offsets(&mut rng, trees);
+                }
+            } else if mountain {
                 spawn_mountain(world, map, (cx, cz), peaks, &mut rng);
+            } else {
+                spawn_forest(world, map, (cx, cz), trees, &mut rng);
             }
         }
         z += SCATTER_STEP;

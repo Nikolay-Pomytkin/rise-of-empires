@@ -64,7 +64,7 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 
 [First thaw](landscape/first-thaw.webp) and [temperate foothills](landscape/temperate.webp) show the ridges in the native client at the same zoom. Snow recedes around exposed rock and tree roots. The forest floor darkens near trunks and loose stones gather at the foot of the slopes.
 
-Groves now curve around small clearings and break into uneven groups. Compare an Inland opening with [a Waterside start on Twin Bays](landscape/twin-bays.webp) using seed 7 and four players. Each capital should have room for a nine-worker lumber camp and a twelve-worker mine. Check that the peaks leave the city entrance visible and that a Waterside start has room for a dockyard. The tutorial keeps its familiar landmarks.
+Groves now curve around small clearings and break into uneven groups. Compare an Inland opening with [a Waterside start on Twin Bays](landscape/twin-bays.webp) using seed 7 and four players. With fog on, look for one foothill just inside the solid border. Scouting should reveal five more peaks beyond it. Check for room to build a nine-worker lumber camp near the capital, a twelve-worker mine inside the outer border and a dockyard on a Waterside start. The tutorial keeps its familiar landmarks.
 
 ### Water and coastlines
 

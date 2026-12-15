@@ -1,14 +1,14 @@
-//! A grove and a quarry for each capital, at different bearings but at
-//! comparable distances and with room to employ a full crew inside the city.
+//! A grove near each capital and a ridge straddling the outer border.
+//! Both must have room for a fully staffed workplace on the town side.
 
 use super::{
-    forest_offsets, mountain_offsets, spawn_forest, spawn_mountain, spawn_resource, GameData,
-    SplitMix, START_FOREST, START_MOUNTAIN,
+    forest_offsets, spawn_forest, spawn_mountain, spawn_resource, GameData, SplitMix, START_FOREST,
+    START_MOUNTAIN,
 };
 use bevy_ecs::world::World;
 use shared::{
     claim_nodes, distance, footprint_tiles, squares_overlap, BuildingDef, BuildingType, EntityId,
-    GameMap, MapKind, Placement, ResourceType, Terrain,
+    GameMap, MapKind, Placement, ResourceType, Terrain, BORDER_RADIUS,
 };
 
 type Point = (f32, f32);
@@ -44,8 +44,7 @@ pub(super) fn resources(
     )
 }
 
-/// Sixteen bearings without trigonometry. The centres stay between 10.5
-/// and 10.8 tiles out, whether the deposit lies on an axis or a diagonal.
+/// Sixteen bearings without trigonometry. Groves use this distance as is.
 fn bearing(i: usize) -> Point {
     let (x, z) = [(10.5, 0.), (10., 4.), (7.5, 7.5), (4., 10.)][i % 4];
     match i / 4 {
@@ -54,6 +53,32 @@ fn bearing(i: usize) -> Point {
         2 => (-x, -z),
         _ => (z, -x),
     }
+}
+
+/// Lay one foothill just inside the explored tiles and the rest of the
+/// range across the boundary. Stagger the back row to leave a valley
+/// for the mine on the home side. Mirror and jitter each range.
+fn ridge(start: Point, direction: Point, rng: &mut SplitMix) -> Vec<Point> {
+    let len = distance(0., 0., direction.0, direction.1);
+    let (ux, uz) = (direction.0 / len, direction.1 / len);
+    let side = if rng.next() & 1 == 0 { 1. } else { -1. };
+    let mut jitter = || (rng.next() % 1001) as f32 / 1000. - 0.5;
+    // Depth from the border and distance along it, in tiles.
+    let rows: [Point; START_MOUNTAIN] = [
+        (-1.40, -3.70),
+        (1.80, -1.70),
+        (1.95, 1.35),
+        (1.50, 4.45),
+        (3.55, -3.70),
+        (3.95, -0.10),
+    ];
+    rows.into_iter()
+        .map(|(depth, along)| {
+            let r = BORDER_RADIUS + depth + 0.6 * jitter();
+            let t = side * (along + 0.9 * jitter());
+            (start.0 + r * ux - t * uz, start.1 + r * uz + t * ux)
+        })
+        .collect()
 }
 
 fn choose(
@@ -71,10 +96,6 @@ fn choose(
     };
     let first = (rng.next() % 16) as usize;
     let mut fallback = (first, Vec::new());
-    // A 3×3 building fits flush against each face of the starting 5×5.
-    // The corner of its exclusion zone for a peak is (7,3), just under
-    // 7.625 tiles away. Keep citizens and the first few roads clear too.
-    let inner = if quarry { 7.625 } else { 7.25 };
     // Step by five so a failed coastal candidate tries a different shore.
     for attempt in 0..64 {
         let i = (first + 5 * attempt) % 16;
@@ -83,43 +104,51 @@ fn choose(
             continue;
         }
         let (dx, dz) = bearing(i);
-        // Don't hide the city behind tall peaks in the foreground.
-        if quarry && dx + dz < 0.0 && (dx - dz).abs() < 6.0 {
+        // Avoid projecting the near side of a tall ridge over the approach
+        // to the capital at the bottom of the isometric view.
+        if quarry && dx + dz < 0. && (dx - dz).abs() < 6. {
             continue;
         }
-        let (cx, cz) = (start.0 + dx, start.1 + dz);
         let mut nodes = if quarry {
-            mountain_offsets(rng, START_MOUNTAIN)
+            ridge(start, (dx, dz), rng)
         } else {
-            forest_offsets(rng, START_FOREST)
+            let mut trees = forest_offsets(rng, START_FOREST);
+            let n = trees.len() as f32;
+            let x = start.0 + dx - trees.iter().map(|p| p.0).sum::<f32>() / n;
+            let z = start.1 + dz - trees.iter().map(|p| p.1).sum::<f32>() / n;
+            for p in &mut trees {
+                *p = (p.0 + x, p.1 + z);
+            }
+            trees
         };
-        // Recenter the actual stand, so a lopsided cluster doesn't change
-        // the distance a player has to walk.
-        let n = nodes.len() as f32;
-        let x = cx - nodes.iter().map(|p| p.0).sum::<f32>() / n;
-        let z = cz - nodes.iter().map(|p| p.1).sum::<f32>() / n;
-        for p in &mut nodes {
-            *p = (p.0 + x, p.1 + z);
-        }
         let dry = |&(x, z): &Point, margin: u32| {
             footprint_tiles(resource.footprint() + margin * 2, x, z)
                 .all(|(tx, tz)| map.terrain(tx, tz) == Terrain::Land)
         };
         let size = nodes.len();
         nodes.retain(|p| {
-            // Even an off-centre range can have a peak directly in front
-            // of the city. In the isometric view the tallest peak reaches
-            // ten half-tile steps up, and the city apron needs four more.
-            let (dx, dz) = (p.0 - start.0, p.1 - start.1);
-            if quarry && (dx - dz).abs() < 5.0 && (-14.0..0.0).contains(&(dx + dz)) {
-                return false;
-            }
-            (inner..=14.75).contains(&distance(start.0, start.1, p.0, p.1)) && dry(p, 0)
+            let d = distance(start.0, start.1, p.0, p.1);
+            let clear = if quarry {
+                // Two capitals placed fifty tiles apart can otherwise
+                // share peaks, or obstruct the other player's mine.
+                map.starts().iter().all(|&other| {
+                    other == start || distance(other.0, other.1, p.0, p.1) > BORDER_RADIUS + 7.
+                })
+            } else {
+                (7.25..=14.75).contains(&d)
+            };
+            clear && dry(p, 0)
         });
         // Leave three more tiles of dry land by every node so that
         // the deposits never use up a shoreline suited to a dockyard.
         let room = nodes.len() == size && nodes.iter().all(|p| dry(p, 3));
-        let works = nodes.len() == size && full_crew(map, start, (cx, cz), workplace, &nodes);
+        let scale = if quarry {
+            (BORDER_RADIUS - 2.) / distance(0., 0., dx, dz)
+        } else {
+            1.
+        };
+        let site = (start.0 + dx * scale, start.1 + dz * scale);
+        let works = nodes.len() == size && full_crew(map, start, site, workplace, &nodes);
         if room && works {
             return (i, nodes);
         }
@@ -155,11 +184,21 @@ fn full_crew(
         .enumerate()
         .map(|(i, &(x, z))| (EntityId(i as u64), x, z));
     let count = nodes.len().min(work.slots as usize);
-    for dx in -5..=5 {
-        for dz in -5..=5 {
+    let quarry = resource == ResourceType::Stone;
+    let reach = if quarry { 2 } else { 5 };
+    for dx in -reach..=reach {
+        for dz in -reach..=reach {
             let x = centre.0.round() + dx as f32;
             let z = centre.1.round() + dz as f32;
-            if !(5.5..=10.5).contains(&distance(start.0, start.1, x, z))
+            let valid = if quarry {
+                footprint_tiles(workplace.footprint, x, z).all(|(u, v)| {
+                    distance(start.0, start.1, u as f32, v as f32) <= BORDER_RADIUS
+                        && map.terrain(u, v) == Terrain::Land
+                })
+            } else {
+                (5.5..=10.5).contains(&distance(start.0, start.1, x, z))
+            };
+            if !valid
                 || nodes.iter().any(|&(a, b)| {
                     squares_overlap(x, z, workplace.footprint, a, b, resource.footprint())
                 })
@@ -212,15 +251,16 @@ mod tests {
                     assert!((4..=12).contains(&a.abs_diff(b)));
                     assert_eq!(peaks.len(), START_MOUNTAIN);
                     assert_eq!(trees.len(), START_FOREST);
-                    for &(x, z) in &peaks {
-                        let (dx, dz) = (x - start.0, z - start.1);
-                        assert!((dx - dz).abs() >= 5. || !(-14.0..0.0).contains(&(dx + dz)));
-                    }
+                    let radius = |&(x, z): &Point| distance(start.0, start.1, x, z);
+                    assert!(
+                        (BORDER_RADIUS - 2.0..=BORDER_RADIUS - 0.5).contains(&radius(&peaks[0]))
+                    );
+                    assert!(peaks[1..].iter().all(|p| radius(p) > BORDER_RADIUS + 1.));
+                    assert!(trees.iter().all(|p| (7.25..=14.75).contains(&radius(p))));
                     for (nodes, kind) in
                         [(&peaks, ResourceType::Stone), (&trees, ResourceType::Wood)]
                     {
                         for &(x, z) in nodes {
-                            assert!((7.25..=14.75).contains(&distance(start.0, start.1, x, z)));
                             assert!(footprint_tiles(kind.footprint() + 6, x, z)
                                 .all(|(u, v)| map.terrain(u, v) == Terrain::Land));
                         }

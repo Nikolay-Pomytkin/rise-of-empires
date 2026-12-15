@@ -118,6 +118,14 @@ fn occupants(runtime: &SimRuntime) -> Vec<Occupant> {
                 claimed: claimed.contains(&e.id),
             })
         })
+        .chain(runtime.rares().iter().map(|site| Occupant {
+            x: site.position[0],
+            z: site.position[2],
+            size: SITE_SIZE,
+            kind: OccupantKind::Rare,
+            owner: None,
+            claimed: false,
+        }))
         .collect()
 }
 
@@ -208,9 +216,25 @@ fn every_opening_has_room_to_work_the_starting_resources() {
                         .filter(|n| ids.contains(&n.id))
                         .map(|n| (n.id, n.position[0], n.position[2]))
                         .collect();
-                    let works = sites(12).any(|(x, z)| {
+                    let mine = kind == BuildingType::Mine;
+                    if mine {
+                        assert_eq!(nodes.len(), 6);
+                        // Initial territory includes only the foothill.
+                        let owned = runtime
+                            .nodes()
+                            .iter()
+                            .filter(|n| {
+                                n.resource == ResourceType::Stone
+                                    && runtime.territory().owner_at(n.position[0], n.position[2])
+                                        == Some(me)
+                            })
+                            .map(|n| n.id)
+                            .collect::<Vec<_>>();
+                        assert_eq!(owned, [layout.stone[0]], "{map:?} {opening:?} {me:?}");
+                    }
+                    let works = sites(BORDER_RADIUS as i32).any(|(x, z)| {
                         let (a, b) = (x as f32, z as f32);
-                        if runtime.territory().city_at(me, a, b).is_none()
+                        if (!mine && runtime.territory().city_at(me, a, b).is_none())
                             || nodes
                                 .iter()
                                 .filter(|&&(_, u, v)| distance(u, v, a, b) <= radius)
@@ -496,7 +520,7 @@ fn a_mine_works_every_peak_with_two_quarrymen() {
         .filter(|node| layout.stone.contains(&node.id))
         .map(|node| (node.id, node.position[0], node.position[2]))
         .collect();
-    // The start's mountain: a cluster of 2x2 peaks.
+    // The six peaks sit across the capital's outer border.
     assert_eq!(peaks.len(), 6);
     let reach = |x: i32, z: i32| {
         peaks
@@ -508,6 +532,9 @@ fn a_mine_works_every_peak_with_two_quarrymen() {
     let site = find_site(&runtime, &layout, BuildingType::Mine, |x, z| {
         reach(x, z) == peaks.len()
     });
+    let (x, z) = (site.0 as f32, site.1 as f32);
+    assert_eq!(runtime.territory().owner_at(x, z), Some(ME));
+    assert!(runtime.territory().city_at(ME, x, z).is_none());
     runtime.enqueue_commands(vec![command(
         1,
         0,
@@ -519,6 +546,13 @@ fn a_mine_works_every_peak_with_two_quarrymen() {
     // Every peak, two quarrymen to each.
     assert_eq!(workplace.nodes.len(), peaks.len());
     assert_eq!(workplace.slots as usize, 2 * peaks.len());
+
+    // Workers can walk out to the peaks and gather beyond the border.
+    step(&mut runtime, 600);
+    assert_eq!(workplace_of(&runtime, mine).workers, 3);
+    set_stock(&mut runtime, ResourceType::Stone, 0);
+    step(&mut runtime, 100);
+    assert!(resources(&runtime).stone > 0);
 
     // Every peak is taken: a second mine at this mountain is refused.
     let def = runtime.building_def(BuildingType::Mine).unwrap();
@@ -1391,7 +1425,10 @@ pub(super) fn me(runtime: &SimRuntime) -> &PlayerSnapshot {
 
 #[test]
 fn a_smelter_boosts_the_mines_in_its_city() {
-    let (mut runtime, layout) = rich_runtime(12345);
+    // Open keeps a mountain near the town, inside the smelter's radius.
+    let mut runtime = SimRuntime::init_with_map(20, 12345, MapKind::Open);
+    let layout = runtime.bootstrap_skirmish();
+    runtime.capture_snapshot();
     let (site, mine) = finish_at_nearest_site(&mut runtime, &layout, BuildingType::Mine);
     runtime.enqueue_commands(vec![command(
         1,
