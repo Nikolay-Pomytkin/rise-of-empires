@@ -1190,38 +1190,66 @@ TEMPERATE_GRASS = [
     (0.88, (0.34, 0.43, 0.16)),
     (1.0, (0.45, 0.5, 0.24)),
 ]
-WINTER_GRASS = [
-    (0.0, (0.2, 0.25, 0.14)),
-    (0.4, (0.3, 0.36, 0.21)),
-    (0.75, (0.4, 0.45, 0.29)),
-    (1.0, (0.5, 0.53, 0.38)),
-]
 
 
 def snow_ground(rng):
-    """Winter grassland: snow lying in the grass, deep in drifts and thin
-    elsewhere, where the blades poke through, with greener ground showing in
-    patches of every size. Kept soft: the client draws the map small, and
-    hard dark specks on white would shimmer."""
-    n = TERRAIN_TILES * TEXELS_PER_TILE
-    tile = TEXELS_PER_TILE
-    grass = grass_ground(rng, WINTER_GRASS, lush=(0.2, 0.26, 0.15), dry=(0.48, 0.46, 0.36))[..., :3]
-    # Snow depth, varying at several scales.
-    broad = band_noise(n, rng, 1.5 * tile, 6.0 * tile)
-    drifts = band_noise(n, rng, 0.4 * tile, 1.5 * tile)
-    fine = tileable_noise(n, 1.3, rng)
-    depth = 0.45 * broad + 0.35 * drifts + 0.2 * fine
-    # Blade tips stand up through shallow snow.
-    tips = blades(n, rng)
-    cover = smoothstep(0.0, 0.22, depth - 0.37 - 0.18 * tips)[..., None]
-    # Snow: bright, with soft blue shading in the hollows of the drifts.
-    shade = tileable_noise(n, 1.8, rng)
-    snow = palette_map(
-        0.6 * shade + 0.4 * drifts,
-        [(0.0, (0.72, 0.77, 0.86)), (0.5, (0.85, 0.88, 0.93)), (1.0, (0.94, 0.95, 0.97))],
+    """Drift relief, snow cover and straw grain for land.wesl, in RGB.
+
+    Each field wraps at the tile boundary, including the displacement and
+    the derivatives. The shader sets the snow line at world scale so the
+    bare patches do not repeat every twelve tiles.
+    """
+    n = TERRAIN_TILES * 64
+    freq = np.fft.fftfreq(n) * n / TERRAIN_TILES
+
+    def normalize(a):
+        return (a - a.mean()) / a.std()
+
+    def noise(along, across, angle=-0.68):
+        # Directional band-pass noise, measured in tiles along/across the wind.
+        u = freq[None, :] * math.cos(angle) + freq[:, None] * math.sin(angle)
+        v = freq[:, None] * math.cos(angle) - freq[None, :] * math.sin(angle)
+        r2 = (u * along) ** 2 + (v * across) ** 2
+        band = (1 - np.exp(-8 * r2)) * np.exp(-0.85 * r2)
+        spectrum = np.fft.fft2(rng.standard_normal((n, n)))
+        return normalize(np.fft.ifft2(spectrum * band).real)
+
+    def warp(field, x, y):
+        i, j = np.floor(x).astype(int), np.floor(y).astype(int)
+        tx, ty = x - i, y - j
+        i0, i1 = i % n, (i + 1) % n
+        j0, j1 = j % n, (j + 1) % n
+        top = (1 - tx) * field[j0, i0] + tx * field[j0, i1]
+        bottom = (1 - tx) * field[j1, i0] + tx * field[j1, i1]
+        return (1 - ty) * top + ty * bottom
+
+    y, x = np.indices((n, n))
+    dx = 21 * noise(5.2, 3.6) + 4 * noise(1.3, 0.9)
+    dy = 20 * noise(6, 3.5) + 3.9 * noise(1.5, 0.96)
+    bank = warp(noise(6.2, 3.9), x + dx, y + dy)
+    combs = warp(noise(2.8, 0.87), x + dx, y + dy)
+    ridge = normalize(0.9 * bank + 0.19 * combs)
+    height = 0.64 * ridge + 0.34 * np.tanh((ridge - 0.49) * 2.7)
+    slope = normalize(
+        np.roll(height, 1, 0) - np.roll(height, -1, 0)
+        + 0.82 * (np.roll(height, 1, 1) - np.roll(height, -1, 1))
     )
-    rgb = grass * (1 - cover) + snow * cover
-    return paint_tileable(rgb)
+    drift = warp(noise(1.17, 0.21), x + 10 * noise(3.2, 1.3), y + 7 * noise(4, 1.46))
+    grain = noise(0.14, 0.087)
+    rough = noise(0.55, 0.29)
+    fine = noise(0.059, 0.049)
+    ripples = warp(noise(0.81, 0.12), x + 0.21 * dx, y + 0.21 * dy)
+    facet = normalize(
+        0.38 * bank + 0.11 * combs + 0.22 * slope + 0.09 * drift
+        + 0.039 * ripples + 0.083 * grain + 0.043 * fine
+    )
+    cover = normalize(0.70 * bank + 0.44 * noise(4.5, 3.5) + 0.17 * rough + 0.1 * grain + 0.074 * fine)
+    straw = normalize(
+        0.43 * noise(0.63, 0.42) + 0.57 * grain + 0.37 * fine + 0.21 * noise(0.35, 0.07, 1.2)
+    )
+    linear = np.clip(0.5 + np.stack((facet * 0.148, cover * 0.165, straw * 0.191), axis=-1), 0, 1)
+    # The land sampler decodes sRGB into the original linear values.
+    return np.where(linear < 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
 
 
 def frozen_shore(rng):
@@ -1455,7 +1483,7 @@ def terrain_textures():
         "grass": grass_ground(np.random.default_rng(20261130), TEMPERATE_GRASS),
         "sand": sand_texture(np.random.default_rng(20261201)),
         "water": water_texture(np.random.default_rng(20261202)),
-        "grass_winter": snow_ground(np.random.default_rng(20261203)),
+        "grass_winter": snow_ground(np.random.default_rng(910024)),
         "sand_winter": frozen_shore(np.random.default_rng(20261204)),
         "grass_desert": desert_ground(np.random.default_rng(20261205)),
         "sand_desert": desert_shore(np.random.default_rng(20261206)),
