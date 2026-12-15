@@ -20,7 +20,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ground: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var ground_sampler: sampler;
 // (how far either side of the edge it fades, in tiles, 0 for a sharp edge;
-// how far the texture's alpha moves the edge in or out, in tiles; study enabled;
+// how far the texture's alpha moves the edge in or out, in tiles; lighting enabled;
 // unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> edge: vec4<f32>;
 

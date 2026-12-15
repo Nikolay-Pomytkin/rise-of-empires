@@ -1,16 +1,30 @@
 //! Replace the occupancy still only when the alternate sheet is ready.
 //! The vanilla classroom system remains in charge of occupancy and fog.
 
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageLoaderSettings;
 use bevy::prelude::*;
 
-use super::StudySun;
+use super::Sunlight;
 use crate::iso::grid_to_screen;
 use crate::presentation::{Classroom, SimVisual};
 
 const POSES: usize = 48;
 const COLUMNS: usize = 18;
 const SEATS: usize = super::super::CLASSROOMS.len();
-const SHEETS: [(&str, &str); 2] = [
+const SHEETS: [(&str, &str); 8] = [
+    ("university_ancient", "sunlight/readers_ancient.png"),
+    (
+        "university_asian_ancient",
+        "sunlight/readers_asian_ancient.png",
+    ),
+    (
+        "university_mediterranean_ancient",
+        "sunlight/readers_mediterranean_ancient.png",
+    ),
+    ("university", "sunlight/readers_european.png"),
+    ("university_industrial", "sunlight/readers_industrial.png"),
+    ("university_modern", "sunlight/readers_modern.png"),
     ("university_asian", "sunlight/readers.png"),
     (
         "university_mediterranean",
@@ -43,7 +57,7 @@ pub(super) struct Readers(Vec<Entity>);
 #[allow(clippy::too_many_arguments)]
 pub(super) fn study(
     mut commands: Commands,
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     time: Res<Time>,
     server: Res<AssetServer>,
     mut sheets: Local<[Option<Handle<Image>>; SHEETS.len()]>,
@@ -57,20 +71,34 @@ pub(super) fn study(
     )>,
     mut pupils: Query<&mut Sprite, (Without<Classroom>, Without<SimVisual>)>,
 ) {
-    if classes.is_empty() || (!sun.enabled && sheets.iter().all(Option::is_none)) {
+    if classes.is_empty() {
+        *sheets = default();
         return;
     }
+    if !sun.enabled && sheets.iter().all(Option::is_none) {
+        return;
+    }
+    let mut used = [false; SHEETS.len()];
     for (entity, parent, class, mut still, previous) in &mut classes {
         let Ok((building, root)) = buildings.get(parent.parent()) else {
             continue;
         };
         // Match the actual building art, even after a capture or age change.
-        // Unmodelled universities keep their regular occupancy sprite.
         let handle = (sun.enabled && class.0 > 0 && building.revealed)
             .then(|| super::lot(root))
             .flatten()
             .and_then(|(key, _)| SHEETS.iter().position(|(name, _)| *name == key))
-            .map(|i| &*sheets[i].get_or_insert_with(|| server.load(SHEETS[i].1)))
+            .map(|i| {
+                used[i] = true;
+                &*sheets[i].get_or_insert_with(|| {
+                    server
+                        .load_builder()
+                        .with_settings(|settings: &mut ImageLoaderSettings| {
+                            settings.asset_usage = RenderAssetUsages::RENDER_WORLD
+                        })
+                        .load(SHEETS[i].1)
+                })
+            })
             .filter(|image| server.is_loaded_with_dependencies(*image));
         let Some(image) = handle else {
             if let Some(mut old) = previous {
@@ -125,6 +153,11 @@ pub(super) fn study(
             commands.entity(entity).insert(new);
         }
     }
+    for (sheet, active) in sheets.iter_mut().zip(used) {
+        if !active {
+            *sheet = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -135,6 +168,15 @@ mod tests {
     #[test]
     fn reader_sheets_match_the_registered_universities_and_seat_grid() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        for name in super::super::frames()
+            .keys()
+            .filter(|n| n.starts_with("university"))
+        {
+            assert!(
+                SHEETS.iter().any(|(key, _)| *key == name),
+                "missing readers for {name}"
+            );
+        }
         for (key, path) in SHEETS {
             assert!(super::super::frames().contains_key(key));
             let mut header = [0; 26];

@@ -1,7 +1,8 @@
-//! Opt-in study of light on a sprite world. There is no list of lights in
+//! Daylight and lamps on a sprite world. There is no list of lights in
 //! the fullscreen shader. Instances of each artwork share materials for
 //! ground, surfaces and, at docks, reflections. Depth and fog follow the
 //! existing root, so the glow vanishes when its sprite does.
+mod clock;
 mod readers;
 mod wake;
 
@@ -18,11 +19,14 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use bevy::sprite_render::{Material2dKey, Material2dPipeline};
-use shared::{EntityType, ResourceType, UnitType};
+use shared::{EntityType, UnitType};
+
+use clock::set_hour;
+pub use clock::Sunlight;
 
 use super::{GradeMaterial, LandMaterial, RoadMaterial, WaterMaterial};
 use crate::overlays::{Silhouette, TeamLayer};
-use crate::presentation::{CitizenVisual, SelectionRing, SimVisual};
+use crate::presentation::{CitizenVisual, Scaffold, SelectionRing, SimVisual};
 
 pub struct SunlightPlugin;
 impl Plugin for SunlightPlugin {
@@ -31,9 +35,14 @@ impl Plugin for SunlightPlugin {
             Material2dPlugin::<Relief>::default(),
             SpriteMaterialPlugin::<PreserveColor>::default(),
         ))
-        .init_resource::<StudySun>()
+        .init_resource::<Sunlight>()
         .init_resource::<LotAtlas>()
-        .add_systems(Update, set_hour.before(super::apply_render_scale))
+        .add_systems(
+            Update,
+            set_hour
+                .after(crate::session::drive_sim)
+                .before(super::apply_render_scale),
+        )
         .add_systems(
             Update,
             protect_colors
@@ -43,52 +52,16 @@ impl Plugin for SunlightPlugin {
         .add_systems(PostUpdate, readers::study)
         .add_systems(
             PostUpdate,
-            (attach, unit_contacts, wake::update, illuminate, show_lots).chain(),
+            (
+                detach_changed,
+                attach,
+                unit_contacts,
+                wake::update,
+                illuminate,
+                show_lots,
+            )
+                .chain(),
         );
-    }
-}
-
-#[derive(Resource)]
-pub struct StudySun {
-    pub enabled: bool,
-    pub hour: f32,
-    pub lamps: bool,
-    cycle: bool,
-}
-
-impl Default for StudySun {
-    fn default() -> Self {
-        let h = std::env::var("ROE_HOUR")
-            .ok()
-            .and_then(|s| s.parse::<f32>().ok())
-            .filter(|x| x.is_finite());
-        Self {
-            enabled: h.is_some(),
-            hour: h.unwrap_or(16.8).rem_euclid(24.),
-            lamps: std::env::var_os("ROE_NO_LAMPS").is_none(),
-            cycle: false,
-        }
-    }
-}
-
-fn set_hour(keys: Res<ButtonInput<KeyCode>>, time: Res<Time>, mut sun: ResMut<StudySun>) {
-    if keys.just_pressed(KeyCode::F6) {
-        sun.enabled = !sun.enabled;
-    }
-    if keys.just_pressed(KeyCode::F7) {
-        sun.enabled = true;
-        sun.cycle = false;
-        sun.hour = (sun.hour + 1.).rem_euclid(24.);
-    }
-    if keys.just_pressed(KeyCode::F8) {
-        sun.enabled = true;
-        sun.cycle = !sun.cycle;
-    }
-    if keys.just_pressed(KeyCode::F9) {
-        sun.lamps = !sun.lamps;
-    }
-    if sun.enabled && sun.cycle {
-        sun.hour = (sun.hour + time.delta_secs() * 0.4).rem_euclid(24.);
     }
 }
 
@@ -140,7 +113,7 @@ type Marking = Or<(
 
 fn protect_colors(
     mut commands: Commands,
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     mut materials: ResMut<Assets<PreserveColor>>,
     mut handle: Local<Option<Handle<PreserveColor>>>,
     mut markings: Query<
@@ -195,6 +168,7 @@ impl From<&Relief> for SurfacePass {
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(SurfacePass)]
 struct Relief {
+    electric: bool,
     #[uniform(0)]
     light: Vec4,
     #[texture(1)]
@@ -228,7 +202,9 @@ struct LotAtlas {
     quad: Option<Handle<Mesh>>,
     incense: Option<Handle<Relief>>,
     contacts: HashMap<Contact, (Handle<Mesh>, Handle<Relief>)>,
-    lots: HashMap<String, Vec<Handle<Relief>>>,
+    // Only live instances own strong handles. Let the previous age's maps
+    // leave GPU memory when the last matching structure is removed.
+    lots: HashMap<String, Vec<AssetId<Relief>>>,
 }
 
 // Modes of sunlight.wesl. A quay has a fourth texture row
@@ -248,9 +224,8 @@ fn passes(key: &str) -> &'static [f32] {
     }
 }
 
-// Registration is measured by the baker. Every subject has the same
-// screen-to-world density but a different tight frame around its shadow.
-fn frames() -> &'static HashMap<String, [f32; 4]> {
+// The baker measures a tight world-space frame around each moving shadow.
+pub(super) fn frames() -> &'static HashMap<String, [f32; 4]> {
     static FRAMES: std::sync::OnceLock<HashMap<String, [f32; 4]>> = std::sync::OnceLock::new();
     FRAMES.get_or_init(|| {
         serde_json::from_str(include_str!("../../assets/sunlight/frames.json"))
@@ -298,7 +273,7 @@ struct ContactMark(Contact, Entity);
 // simulation entity and animation root from road to boat and back.
 fn unit_contacts(
     mut commands: Commands,
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     mut atlas: ResMut<LotAtlas>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Relief>>,
@@ -353,6 +328,7 @@ fn unit_contacts(
             (
                 meshes.add(Rectangle::new(width, height)),
                 materials.add(Relief {
+                    electric: false,
                     light: Vec4::new(0., 0., 0., mode),
                     maps: Handle::default(),
                 }),
@@ -376,32 +352,62 @@ fn unit_contacts(
 }
 
 #[derive(Component)]
-struct LitLot;
+struct LitLot(AssetId<Image>);
+
+#[derive(Component)]
+struct LotLayer;
+
+// Crops swap artwork in place. Wall ribbons replace opaque posts and
+// scaffolds disappear when construction ends. Keep all other children.
+fn detach_changed(
+    mut commands: Commands,
+    lots: Query<
+        (Entity, &LitLot, &Sprite, &Visibility, &Children),
+        Or<(Changed<Sprite>, Changed<Visibility>)>,
+    >,
+    layers: Query<(), With<LotLayer>>,
+) {
+    for (root, lot, sprite, visibility, children) in &lots {
+        if sprite.image.id() == lot.0
+            && sprite.color.alpha() >= 0.999
+            && *visibility != Visibility::Hidden
+        {
+            continue;
+        }
+        for child in children.iter() {
+            if layers.contains(child) {
+                commands.entity(child).despawn();
+            }
+        }
+        commands.entity(root).remove::<LitLot>();
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn attach(
     mut commands: Commands,
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     server: Res<AssetServer>,
     mut atlas: ResMut<LotAtlas>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Relief>>,
     lots: Query<
-        (Entity, &SimVisual, &Sprite, &Transform),
-        (Without<LitLot>, Without<CitizenVisual>),
+        (Entity, Option<&SimVisual>, &Sprite, &Transform, &Visibility),
+        (
+            Without<LitLot>,
+            Without<CitizenVisual>,
+            Or<(With<SimVisual>, With<Scaffold>)>,
+        ),
     >,
 ) {
     if !sun.enabled {
         return;
     }
-    for (root, visual, sprite, transform) in &lots {
-        if !visual.revealed || sprite.color.alpha() < 0.999 {
-            continue;
-        }
-        if !matches!(
-            visual.kind,
-            EntityType::Building(_) | EntityType::ResourceNode(ResourceType::Wood)
-        ) {
+    for (root, visual, sprite, transform, visibility) in &lots {
+        if *visibility == Visibility::Hidden
+            || visual.is_some_and(|v| !v.revealed)
+            || sprite.color.alpha() < 0.999
+        {
             continue;
         }
         let Some((key, [x, y, w, h])) = lot(sprite) else {
@@ -416,13 +422,19 @@ fn attach(
                 .incense
                 .get_or_insert_with(|| {
                     materials.add(Relief {
+                        electric: false,
                         maps: Handle::default(),
                         light: Vec4::new(0., 0., 0., -4.),
                     })
                 })
                 .clone()
         });
-        let layers = atlas.lots.entry(key.to_owned()).or_insert_with(|| {
+        let cached = atlas.lots.get(key).and_then(|ids| {
+            ids.iter()
+                .map(|&id| materials.get_strong_handle(id))
+                .collect::<Option<Vec<_>>>()
+        });
+        let layers = cached.unwrap_or_else(|| {
             let maps = server
                 .load_builder()
                 .with_settings(|settings: &mut ImageLoaderSettings| {
@@ -431,25 +443,33 @@ fn attach(
                     settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
                 })
                 .load(format!("sunlight/{key}.png"));
-            passes(key)
+            let electric = key.ends_with("_modern")
+                || matches!(key, "cosmodrome" | "hadron_collider" | "hoover_dam");
+            let layers: Vec<_> = passes(key)
                 .iter()
                 .map(|&mode| {
                     materials.add(Relief {
+                        electric,
                         maps: maps.clone(),
                         light: Vec4::new(0., 0., 0., mode),
                     })
                 })
-                .collect()
+                .collect();
+            atlas
+                .lots
+                .insert(key.to_owned(), layers.iter().map(Handle::id).collect());
+            layers
         });
         commands
             .entity(root)
-            .insert(LitLot)
+            .insert(LitLot(sprite.image.id()))
             .with_children(|children| {
                 if let Some(handle) = incense {
                     // Project the tips of the sticks in medieval_asian.temple.
                     let altar = crate::iso::grid_to_screen(-0.95, -1.02);
                     let base = altar + Vec2::Y * (0.47 * 39.192);
                     children.spawn((
+                        LotLayer,
                         Mesh2d(quad.clone()),
                         MeshMaterial2d(handle),
                         Transform::from_translation((base + Vec2::new(12., 32.)).extend(0.000024))
@@ -465,6 +485,7 @@ fn attach(
                         .zip([0.7 - depth, 0.000016, super::terrain::REFLECTION_Z - depth])
                 {
                     children.spawn((
+                        LotLayer,
                         Mesh2d(quad.clone()),
                         MeshMaterial2d(handle.clone()),
                         Transform::from_xyz(x, y, z).with_scale(Vec3::new(w, h, 1.)),
@@ -477,7 +498,7 @@ fn attach(
 // Update existing uniforms only on a clock change, including materials
 // created late when a new terrain chunk or district comes into view.
 fn illuminate(
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     mut land: ResMut<Assets<LandMaterial>>,
     mut water: ResMut<Assets<WaterMaterial>>,
     mut roads: ResMut<Assets<RoadMaterial>>,
@@ -517,11 +538,22 @@ fn illuminate(
     );
     update!(roads, edge, m, Vec4::new(m.edge.x, m.edge.y, on, m.edge.w));
     update!(grades, params, m, Vec4::new(m.params.x, hour, on, 0.));
-    update!(relief, light, m, Vec4::new(hour, on, lamps, m.light.w));
+    // Light kind for the shader: 0 off, 1 flame, 2 electric.
+    update!(
+        relief,
+        light,
+        m,
+        Vec4::new(
+            hour,
+            on,
+            lamps * if m.electric { 2. } else { 1. },
+            m.light.w
+        )
+    );
 }
 
 fn show_lots(
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     mut drawn: Local<bool>,
     mut layers: Query<&mut Visibility, With<MeshMaterial2d<Relief>>>,
 ) {
@@ -545,11 +577,10 @@ mod tests {
     #[test]
     fn only_markings_get_protection_and_the_switch_restores_the_sprite() {
         let mut app = App::new();
-        app.insert_resource(StudySun {
+        app.insert_resource(Sunlight {
             enabled: false,
             hour: 21.,
             lamps: true,
-            cycle: false,
         })
         .init_resource::<Assets<PreserveColor>>()
         .add_systems(Update, protect_colors);
@@ -574,7 +605,7 @@ mod tests {
         };
         app.update();
         assert!(!protected(&app, mask));
-        app.world_mut().resource_mut::<StudySun>().enabled = true;
+        app.world_mut().resource_mut::<Sunlight>().enabled = true;
         app.update();
         assert!(protected(&app, mask) && protected(&app, selected));
         assert!(!protected(&app, body));
@@ -588,7 +619,7 @@ mod tests {
             .id();
         app.update();
         assert!(protected(&app, new_owner));
-        app.world_mut().resource_mut::<StudySun>().enabled = false;
+        app.world_mut().resource_mut::<Sunlight>().enabled = false;
         app.update();
         for e in [mask, selected, new_owner] {
             assert!(!protected(&app, e));
@@ -605,6 +636,34 @@ mod tests {
         }
         assert_eq!(contact(FishingBoat, true), Some(Contact::Hull));
         assert_eq!(contact(HeavyWarship, true), Some(Contact::Ship));
+    }
+
+    #[test]
+    fn a_crop_swap_a_faded_post_or_hidden_scaffold_drops_only_its_light() {
+        let mut app = App::new();
+        app.add_systems(Update, detach_changed);
+        for case in 0..3 {
+            let sprite = Sprite::default();
+            let id = sprite.image.id();
+            let root = app.world_mut().spawn((sprite, LitLot(id))).id();
+            let light = app.world_mut().spawn((LotLayer, ChildOf(root))).id();
+            let mask = app.world_mut().spawn(ChildOf(root)).id();
+            app.update();
+            assert!(app.world().get::<LotLayer>(light).is_some());
+            let world = app.world_mut();
+            match case {
+                0 => {
+                    world.get_mut::<Sprite>(root).unwrap().image =
+                        Assets::<Image>::default().reserve_handle()
+                }
+                1 => world.get_mut::<Sprite>(root).unwrap().color = Color::NONE,
+                _ => *world.get_mut::<Visibility>(root).unwrap() = Visibility::Hidden,
+            };
+            app.update();
+            assert!(app.world().get::<LitLot>(root).is_none());
+            assert!(app.world().get_entity(light).is_err());
+            assert_eq!(app.world().get::<ChildOf>(mask).unwrap().parent(), root);
+        }
     }
 
     #[test]
@@ -633,10 +692,22 @@ mod tests {
                 (0.375, 1.)
             } else if name.starts_with("dockyard_") {
                 (0.75, 4.)
+            } else if ["mountain_", "farm", "scaffold_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+                || shared::BuildingType::WONDERS
+                    .iter()
+                    .any(|&b| super::super::building_art(b) == name)
+            {
+                (0.5, 3.)
             } else {
                 (0.75, 3.)
             };
             assert_eq!(width, 2 * (w * density).round() as u32, "{name}");
+            assert!(
+                width.max(height) <= 2048,
+                "{name} exceeds the texture budget"
+            );
             assert_eq!(height, (h * density * rows).round() as u32, "{name}");
         }
     }

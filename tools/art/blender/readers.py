@@ -20,6 +20,16 @@ from medieval_asian import BENCHES, SEATS, Lot
 POSES, COLS = 48, 18
 WIDTH, HEIGHT, OFFSET, DENSITY = 40, 48, 18, 2.0
 ROWS = len(SEATS) * POSES // COLS
+COSTUMES = {
+    "asian": ("silk", "chalk", "silk") * 2,
+    "mediterranean": ("indigo", "chalk", "madder", "chalk", "indigo", "silk"),
+    "european": ("madder", "indigo", "cap", "indigo", "madder", "cap"),
+    "asian_ancient": ("ochre", "indigo", "canvas", "silk", "madder", "canvas"),
+    "mediterranean_ancient": ("canvas", "chalk", "chalk") * 2,
+    "ancient": ("silk", "madder", "ochre", "indigo", "silk", "canvas"),
+    "industrial": ("cap", "indigo", "indigo") * 2,
+    "modern": ("indigo", "madder", "chalk", "ochre", "cap", "silk"),
+}
 
 
 def ease(a, b, x):
@@ -27,7 +37,7 @@ def ease(a, b, x):
     return t * t * (3.0 - 2.0 * t)
 
 
-def pose(p, i, f, port):
+def pose(p, i, f, look):
     row, seat = SEATS[i]
     # Invert the game's projection at the point under the reader's hips.
     slot = i * POSES + f
@@ -62,18 +72,24 @@ def pose(p, i, f, port):
         )
 
     # Underskirt over the knees. A sash fixes the robe to the waist.
-    robe = "chalk" if i % 3 == 1 else "silk"
-    if port:
-        robe = ("indigo", "chalk", "madder", "chalk", "indigo", "silk")[i]
-    cloth(
-        [
-            (0.064, 0.23, 0.14, 0.072),
-            (0.30, 0.203, 0.133, 0.089),
-            (0.374, 0.163, 0.128, 0.080),
-            (0.399, 0.14, 0.105, 0.048),
-        ],
-        robe,
-    )
+    robe = COSTUMES[look][i]
+    tailored = look in ("industrial", "modern")
+    book = tailored or look in ("mediterranean", "european")
+    if tailored:
+        for s in (-1, 1):
+            knee = at(s * 0.082, 0.227, 0.33)
+            p.rod(at(s * 0.082, 0, 0.326), knee, 0.075, "indigo", 0.067)
+            p.rod(knee, at(s * 0.078, 0.205, 0.065), 0.065, "indigo", 0.042)
+    else:
+        cloth(
+            [
+                (0.064, 0.23, 0.14, 0.072),
+                (0.30, 0.203, 0.133, 0.089),
+                (0.374, 0.163, 0.128, 0.080),
+                (0.399, 0.14, 0.105, 0.048),
+            ],
+            robe,
+        )
     cloth(
         [
             (0.274, 0.071, 0.15, 0.171),
@@ -86,7 +102,18 @@ def pose(p, i, f, port):
         ],
         robe,
     )
-    cloth([(0.416, 0.019, 0.124, 0.097), (0.463, lean * 0.37, 0.126, 0.094)], "jade")
+    if tailored:
+        cloth(
+            [
+                (0.592 + bent * 0.44, lean, 0.137, 0.096),
+                (0.65 + bent * 0.44, lean, 0.068, 0.066),
+            ],
+            "chalk",
+        )
+    else:
+        cloth(
+            [(0.416, 0.019, 0.124, 0.097), (0.463, lean * 0.37, 0.126, 0.094)], "jade"
+        )
     neck = 0.723 + bent - 0.035 * nod
     head = lean + 0.054 - 0.061 * attend
     p.rod(at(0, lean, 0.59), at(0, head, neck), 0.054, "skin")
@@ -107,7 +134,7 @@ def pose(p, i, f, port):
         "cap",
     )
     tilt = -0.43 + 0.51 * attend - 0.26 * nod
-    if port:
+    if look == "mediterranean":
         # Folded linen cap, narrow contrasting band and a shoulder mantle.
         linen = "chalk" if i % 3 != 1 else "madder"
         cloth(
@@ -138,7 +165,7 @@ def pose(p, i, f, port):
             ],
             linen,
         )
-    else:
+    elif look == "asian":
         for dz, w, d, h in [(0.064, 0.207, 0.196, 0.058), (0.126, 0.163, 0.14, 0.078)]:
             p.mesh.box(
                 at(0, head - sin(tilt) * dz, neck + cos(tilt) * dz),
@@ -146,10 +173,91 @@ def pose(p, i, f, port):
                 p.mat["cap"],
                 (tilt, 0, yaw + turn),
             )
+    elif look == "industrial":
+        p.mesh.box(
+            at(0, head - 0.105 * sin(tilt), neck + 0.105 * cos(tilt)),
+            (0.272, 0.272, 0.024),
+            p.mat["cap"],
+            (tilt, 0, yaw + turn),
+        )
+        p.rod(
+            at(0.118, head, neck + 0.108),
+            at(0.127, head - 0.04, neck - 0.02),
+            0.011,
+            "ochre",
+            0.018,
+        )
+    elif look == "modern":
+        if i % 2:
+            p.rod(
+                at(0, head - 0.093, neck + 0.038),
+                at(0.035 * sin(turn), head - 0.136, neck - 0.108),
+                0.054,
+                "cap",
+                0.031,
+            )
+    elif look == "asian_ancient":
+        p.rod(
+            at(0, head - 0.05, neck + 0.063),
+            at(0, head - 0.035, neck + 0.159),
+            0.053,
+            "cap",
+            0.037,
+        )
+        p.rod(
+            at(-0.072, head - 0.04, neck + 0.102),
+            at(0.083, head - 0.04, neck + 0.116),
+            0.012,
+            "ochre",
+        )
+    elif look == "european":
+        # A folded hood, the point hanging down between the shoulder blades.
+        lining = "ochre" if i % 2 else "chalk"
+        cloth(
+            [
+                (0.505 + bent, lean - 0.04, 0.164, 0.115),
+                (0.59 + bent, lean - 0.014, 0.196, 0.124),
+                (0.65 + bent, lean, 0.105, 0.087),
+            ],
+            lining,
+        )
+        p.rod(
+            at(0, lean - 0.11, 0.586 + bent), at(0, -0.102, 0.405), 0.092, robe, 0.017
+        )
+        cloth(
+            [
+                (neck + 0.014, head, 0.106, 0.108),
+                (neck + 0.092, head, 0.115, 0.11),
+                (neck + 0.136, head - 0.02, 0.046, 0.056),
+            ],
+            robe,
+        )
+    else:
+        # A mantle fastened over one shoulder. Laurel in the southern court.
+        fold = (
+            ("madder", "indigo", "silk")[i % 3]
+            if look == "mediterranean_ancient"
+            else "canvas"
+        )
+        p.rod(
+            at(-0.114, lean, 0.576 + bent * 0.4),
+            at(0.112, lean * 0.53 - 0.086, 0.456),
+            0.065,
+            fold,
+            0.036,
+        )
+        if look == "mediterranean_ancient":
+            cloth(
+                [
+                    (neck + 0.022, head - 0.018, 0.106, 0.112),
+                    (neck + 0.053, head - 0.012, 0.109, 0.114),
+                ],
+                "jade",
+            )
     lift = 0.524 + 0.061 * read - 0.084 * straighten
     reach = 0.314 - 0.047 * read
     # Elbow and sleeve follow the roll in each hand. The far edge is higher.
-    if port:
+    if book:
         # Twin leaves on a leather spine. The right leaf crosses the
         # gutter at the end of the reading gesture, below the eyes.
         p.mesh.box(
@@ -175,7 +283,7 @@ def pose(p, i, f, port):
         )
     for sign in (-1, 1):
         p.rod(at(sign * 0.078, 0.21, 0.067), at(sign * 0.078, 0.32, 0.06), 0.04, "cap")
-        if not port:
+        if look == "asian":
             p.rod(
                 at(sign * 0.07, head - 0.08, neck + 0.06),
                 at(sign * 0.065 + turn * 0.05, lean - 0.119, neck - 0.143),
@@ -185,7 +293,7 @@ def pose(p, i, f, port):
         elbow = at(sign * 0.175, 0.084 + lean * 0.55, 0.436 - 0.022 * straighten)
         wrist = at(sign * 0.142, reach - 0.044, lift - 0.024)
         hand = at(sign * 0.138, reach, lift)
-        if port and sign == 1:
+        if book and sign == 1:
             # Pinch the right corner, guide it past vertical, then let go.
             pinch = ease(0.62, 0.68, t) - ease(0.78, 0.89, t)
             follow = min(turn_angle, 1.9)
@@ -201,7 +309,7 @@ def pose(p, i, f, port):
         p.rod(at(sign * 0.116, lean, 0.569), elbow, 0.067, robe, 0.078)
         p.rod(elbow, wrist, 0.084, robe, 0.05)
         p.rod(wrist, hand, 0.04, "skin", 0.03)
-        if not port:
+        if not book:
             p.rod(
                 at(sign * 0.15, reach - 0.078, lift - 0.039),
                 at(sign * 0.15, reach + 0.078, lift + 0.039),
@@ -210,13 +318,14 @@ def pose(p, i, f, port):
             )
 
 
-def bake(out, port):
+def bake(out, look):
     out.mkdir(parents=True, exist_ok=True)
     w, h = WIDTH * COLS, HEIGHT * ROWS
     scene = kit.reset_scene((int(w * DENSITY), int(h * DENSITY)))
     scene.camera.location = -kit.CAM_FWD * 60.0
     scene.camera.data.ortho_scale = max(w, h) / kit.PX_PER_UNIT
     scene.eevee.taa_render_samples = 24
+    scene.render.image_settings.compression = 80
     for i in range(len(SEATS)):
         p = Lot(87, half=None)
         p.mat.update(
@@ -224,15 +333,16 @@ def bake(out, port):
             silk=kit.paint("robe", (0.238, 0.49, 0.465)),
             cap=kit.paint("cap", (0.023, 0.019, 0.022)),
         )
-        if port:
-            p.mat.update(
-                indigo=kit.paint("indigo", (0.045, 0.095, 0.212)),
-                madder=kit.paint("madder", (0.504, 0.058, 0.034)),
-            )
+        p.mat.update(
+            indigo=kit.paint("indigo", (0.045, 0.095, 0.212)),
+            madder=kit.paint("madder", (0.504, 0.058, 0.034)),
+        )
         for f in range(POSES):
-            pose(p, i, f, port)
+            pose(p, i, f, look)
         p.finish()
-    kit.render_to(str(out / ("readers_mediterranean.png" if port else "readers.png")))
+    kit.render_to(
+        str(out / ("readers.png" if look == "asian" else f"readers_{look}.png"))
+    )
     positions = [
         [round(BENCHES[row][0] + seat * 0.598, 4), BENCHES[row][1]]
         for row, seat in SEATS
@@ -242,7 +352,5 @@ def bake(out, port):
 
 if __name__ == "__main__":
     dest, *names = sys.argv[sys.argv.index("--") + 1 :]
-    for culture in names or ["asian", "mediterranean"]:
-        if culture not in ("asian", "mediterranean"):
-            raise ValueError(culture)
-        bake(Path(dest).resolve(), culture == "mediterranean")
+    for look in names or COSTUMES:
+        bake(Path(dest).resolve(), look)

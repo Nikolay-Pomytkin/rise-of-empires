@@ -25,7 +25,8 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let hour = light.x;
     let afternoon = clamp((hour-6.0)/12.0, 0.0, 1.0);
     let day = smoothstep(5.40, 8.25, 12.0-abs(hour-12.0));
-    let lamps = light.z * (1.0 - smoothstep(4.45, 7.8, 12.0-abs(hour-12.0)));
+    let electric = light.z > 1.5;
+    let lamps = min(light.z,1.0) * (1.0 - smoothstep(4.45, 7.8, 12.0-abs(hour-12.0)));
     let uv = clamp(mesh.uv,vec2(0.002),vec2(0.998));
     var color = vec4(0.0);
     if light.w < -3.5 {
@@ -98,7 +99,8 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let ink = water.b*(0.52+0.10*wave);
         let gold = min(0.92,water.a*lamps*2.2*smoothstep(-0.6,1.1,slope));
         let a = ink*(1.0-gold)+gold;
-        color = vec4(mix(reflection,vec3(1.0,0.47,0.082),gold/max(0.001,a)),a);
+        let glint = select(vec3(1.0,0.47,0.082),vec3(0.61,0.84,1.0),electric);
+        color = vec4(mix(reflection,glint,gold/max(0.001,a)),a);
     } else if light.w<0.5 || light.w==2.0 {
         var q = uv * vec2(0.5, 1.0/3.0) + vec2(0.0, 2.0/3.0);
         if light.w < -0.5 {
@@ -112,7 +114,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let shade = dot(a,vec4(weight(t),weight(t-1.0),weight(t-2.0),weight(t-3.0)))
                  + dot(b.rgb,vec3(weight(t-4.0),weight(t-5.0),weight(t-6.0)));
         let contact = b.a;
-        let darkness = 0.38*contact + (1.0-0.38*contact)*shade*(0.10+day*0.48);
+        // Only contact shadows remain after dark. A directional shadow would
+        // jump from west to east when the hour wraps through midnight.
+        let darkness = 0.38*contact + (1.0-0.38*contact)*shade*day*0.58;
         color = vec4(0.012,0.019,0.035,darkness);
     } else {
         let height = select(2.0/3.0,0.5,light.w==3.0);
@@ -129,11 +133,13 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         // Lanterns share their local falloff. Subtle variation at two
         // rates is restricted to the indirect light, never the team mask.
         let flutter = 0.99+0.026*sin(3.1*globals.time+uv.x*41.0)+0.014*sin(7.2*globals.time+uv.y*27.0);
-        let halo = min(0.76,tex.b*lamps*1.44*flutter);
+        let halo = min(0.76,tex.b*lamps*select(1.44*flutter,1.15,electric));
         let fire = lamps*smoothstep(0.0,0.75,emission);
-        let lamp = mix(vec3(0.94,0.25,0.041),vec3(1.0,0.83,0.43),pow(emission,2.0));
+        let flame = mix(vec3(0.94,0.25,0.041),vec3(1.0,0.83,0.43),pow(emission,2.0));
+        let lamp = select(flame,mix(vec3(0.48,0.74,1.0),vec3(1.0,0.93,0.72),emission),electric);
+        let spill = select(vec3(1.0,0.276,0.039),vec3(0.56,0.76,1.0),electric);
         let alpha = occlusion+rim+halo+fire;
-        let composite = (cool*occlusion + honey*rim + vec3(1.0,0.276,0.039)*halo + lamp*fire) / max(0.0001,alpha);
+        let composite = (cool*occlusion + honey*rim + spill*halo + lamp*fire) / max(0.0001,alpha);
         color = vec4(composite, min(1.0,alpha));
     }
     color.a *= light.y;

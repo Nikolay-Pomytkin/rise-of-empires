@@ -21,7 +21,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var ripples: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripples_sampler: sampler;
 // (texture repeat in tiles, the map's half side in tiles, 1 with the scenery
-// setting on else 0, study enabled)
+// setting on else 0, lighting enabled)
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;

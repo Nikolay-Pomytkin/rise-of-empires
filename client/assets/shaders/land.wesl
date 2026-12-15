@@ -33,7 +33,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // of its broad wander, in tiles; how far its fine raggedness reaches; unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> wander: vec4<f32>;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
-// 1 for sand, 0 for grass; study enabled; biome)
+// 1 for sand, 0 for grass; lighting enabled; biome)
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> look: vec4<f32>;
 
 // The second sample's scale, and how big the patches are in which it shows,
@@ -113,6 +113,13 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let dune = color.rgb*limestone+chalk;
         let strand = color.rgb*vec3(1.04,1.1,1.18)+0.06*(1.0-wet);
         color = vec4(mix(dune,strand,look.y),color.a);
+    } else if look.z > 0.5 {
+        // Blue hollows and a warmer crust in the open snow. The shoreline
+        // keeps its darker wet edge where the snow thins to gravel.
+        let drift = smoothstep(0.2,0.82,0.56*broad+0.31*patches+0.13*fine);
+        let frost = mix(vec3(0.68,0.81,0.98),vec3(1.07,1.03,0.98),drift);
+        let shore = mix(vec3(0.81,0.9,0.99),vec3(0.61,0.77,0.93),wet);
+        color = vec4(color.rgb*mix(frost,shore,look.y),color.a);
     }
     let wash_edge = (fine-0.5)*0.041 + (broad-0.5)*0.047 + wash;
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z

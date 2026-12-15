@@ -3,7 +3,7 @@
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
-use super::{SimVisual, StudySun};
+use super::{SimVisual, Sunlight};
 use crate::iso::screen_to_grid;
 use crate::presentation::locomotion::{classify_travel, Travel};
 
@@ -45,7 +45,7 @@ impl Wake {
 }
 
 pub(super) fn update(
-    sun: Res<StudySun>,
+    sun: Res<Sunlight>,
     time: Res<Time>,
     units: Query<(&SimVisual, &Transform)>,
     mut marks: Query<(&ChildOf, &mut Wake, &mut MeshTag)>,

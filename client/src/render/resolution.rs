@@ -101,7 +101,7 @@ fn shows(projection: &Projection, view: Vec2, scale: f32) -> bool {
 /// it).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_render_scale(
-    sun: Res<super::sunlight::StudySun>,
+    sun: Res<super::sunlight::Sunlight>,
     mut commands: Commands,
     (settings, auto): (Res<Settings>, Res<AutoScale>),
     state: Res<State<GameState>>,

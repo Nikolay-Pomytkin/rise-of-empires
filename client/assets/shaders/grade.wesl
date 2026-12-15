@@ -12,7 +12,7 @@ import bevy_render::color_operations::linear_to_srgb;
 @if(OKLAB_OUTPUT)
 import bevy_render::color_operations::linear_rgb_to_oklab;
 
-// (scenery, hour, study enabled, unused)
+// (scenery, hour, lighting enabled, unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var picture_sampler: sampler;
