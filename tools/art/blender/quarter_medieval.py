@@ -1013,7 +1013,9 @@ def lumber_mill(p):
     """Overshot water wheel, stone mill race and a board coming off the table."""
     m = models.BM()
     models._mill_race(m, -0.649, -0.97, 0.968, 0.398)
+    start = len(p.mesh.bm.verts)
     wheel(p, -0.647, -0.028, 0.631, 0.504, True, True)
+    p.mesh.mark_part("mill_rotor", start)
     p.rod((-0.669, -0.028, 0.631), (0.366, -0.028, 0.631), 0.064, "beam")
     for x in (-0.838, -0.459):
         p.block(x, 0.756, 0.055, 0.066, 0.087, 1.185, "frame")
@@ -1321,6 +1323,7 @@ def stall(p, x, y, w, side, produce):
     def cloth(u, t, dz):
         return at(u, 0.33 - 0.729 * t, 1.059 - 0.188 * t - 0.091 * sin(pi * t) + 0.081 * (2 * u / w) ** 2 + dz)
 
+    start = len(p.mesh.bm.verts)
     n = 9
     for i in range(n):
         u, v = w * (i / n - 0.5), w * ((i + 1) / n - 0.5)
@@ -1349,6 +1352,8 @@ def stall(p, x, y, w, side, produce):
                 ],
                 p.mat[mat],
             )
+    if not produce:
+        p.mesh.mark_part("linen", start)
     plank(0, -0.061, 0.039, w * 0.923, 0.395, 0.264, "pine")
     plank(0, -0.069, 0.304, w * 0.972, 0.436, 0.045, "wood")
     for i in range(3):

@@ -226,7 +226,7 @@ pub struct Settings {
     /// The most frames a second a match is drawn at.
     pub frame_limit: FrameLimit,
     /// Small details scattered over the ground, the ground textures' second
-    /// sample that hides their repeat, surf along the coasts, and the
+    /// sample that hides their repeat, surf, building activity and the
     /// map's colour grade and darkened corners (`render::Scenery`). Off
     /// draws the map plainer and a little faster.
     pub scenery: bool,

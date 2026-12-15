@@ -268,7 +268,9 @@ Fog of war covers the map. Your units and buildings see around them (`sight` in 
 
 Units behind a building, tree or mountain show through as an outline in their empire's colour.
 
-**Day and night** follow match time. Each ten-minute cycle starts in the morning and gives you eight minutes of daylight, thirty seconds of dusk, a minute of night and thirty seconds of dawn. Shadows move as the sun crosses the map. Lamps come on at dusk and occupied universities show scholars reading. Switch off **Day and night cycle** in Settings to keep the afternoon light. Switch off **Ground details and effects** as well for the simplest rendering. Both preferences are local and can change during a match.
+**Day and night** follow match time. Each ten-minute cycle starts in the morning and gives you eight minutes of daylight, thirty seconds of dusk, a minute of night and thirty seconds of dawn. Shadows move as the sun crosses the map. Lamps come on at dusk and occupied universities show scholars reading. Switch off **Day and night cycle** in Settings to keep the afternoon light.
+
+**Scenery and building effects** brings activity to completed buildings. Horses graze, waterwheels turn and traders show their wares. A drill in your barracks means a unit is in training. You can turn these effects off independently of the day cycle. Turn both off for the simplest rendering. Both preferences are local and can change during a match.
 
 **Settings** (from the main menu or the pause menu) cover edge scrolling, scroll speed, health bars, interface size, the size of each part of the bottom bar (commands, minimap, selection), the debug readout, usage reports and match history (see below) and, on desktop, fullscreen. They save straight away: to `settings.ron` in the user's config folder (`rise-rts/`) on desktop, and to `localStorage` in the browser.
 

@@ -116,8 +116,8 @@ pub fn ui_settings_menu(
                                 }
                             }
                         });
-                        // Ground details, surf, colour grade (`render::Scenery`).
-                        row(ui, "Ground details and effects", |ui| {
+                        // Ground details, surf, building activity and colour grade.
+                        row(ui, "Scenery and building effects", |ui| {
                             on_off(ui, &mut edited.scenery)
                         });
                         row(ui, "Day and night cycle", |ui| {

@@ -4,6 +4,7 @@
 //! art (see `tools/art/`), builds the terrain and road meshes, and draws the
 //! placement ghost.
 
+pub(crate) mod activity;
 mod art;
 mod auto_scale;
 mod borders;
@@ -71,6 +72,12 @@ impl Plugin for RenderPlugin {
         .init_resource::<curved_walls::DrawnCurvedWalls>()
         .init_resource::<walls::WallGhosts>()
         .add_systems(Update, art::prepare_portrait_masks)
+        .add_systems(
+            PostUpdate,
+            activity::animate
+                .before(bevy::transform::TransformSystems::Propagate)
+                .run_if(in_state(GameState::InGame).or_else(in_state(GameState::Paused))),
+        )
         // Out of a match, nothing is waited for, and its units and
         // wonders are let go (a culture's art stays loaded, for a next
         // match that has it).

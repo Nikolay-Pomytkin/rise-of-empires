@@ -690,7 +690,12 @@ def stable():
         horse.pose("idle", t)
         horse.neck.rotation_euler = (0, 0.3, 0)
         tie = (rx + 0.01, y + 0.03, 0.28)
-        horse.place_reins(hands=[Vector(tie), Vector((tie[0], tie[1] - 0.06, tie[2]))])
+        ends = [Vector(tie), Vector((tie[0], tie[1] - 0.06, tie[2]))]
+        horse.place_reins(hands=ends)
+        for side, rein, end in zip((-1, 1), horse.reins, ends):
+            rein["hitch"] = end
+            rein["poll"] = horse.head
+            rein["side"] = side
     _iron_trough(m, 0.0, -0.32, length=0.56)
     _pump(m, 0.38, -0.32, rot=math.pi)
     mdl._bucket(m, -0.38, -0.3)
