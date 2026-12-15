@@ -1,6 +1,6 @@
 # Visual overhaul roadmap
 
-**Next up is living settlements, alongside WebGL2 performance testing.** Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
+**In review are living settlements, fog of war and move markers.** Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
 
 ## Merged
 
@@ -12,12 +12,14 @@
 
 Use the occupied university benches as a model. Tie activity to existing game state wherever possible so players can tell when a building is busy.
 
-- [ ] Animate horses grazing and shifting around stable paddocks.
-- [ ] Turn waterwheels, vary furnace glow and add smoke to chimneys.
-- [ ] Bring markets to life with vendors, customers and moving awnings.
-- [ ] Show training activity at barracks while units are in production.
+- [x] Animate horses grazing and shifting around stable paddocks.
+- [x] Turn waterwheels, vary furnace glow and add smoke to chimneys.
+- [x] Bring markets to life with vendors, customers and moving awnings.
+- [x] Show training activity at barracks while units are in production.
 - [ ] Give flags, banners and vegetation a common wind direction with varied timing.
 - [ ] Show construction progress through distinct visual stages.
+
+[Watch the district in motion](living-settlements.webp). The 37 building looks include seven stables, six mills, eight smelters, eight markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
 
 ## 2. Late-era cultural identity
 
@@ -41,8 +43,29 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 
 - [ ] Refine construction and destruction animations.
 - [ ] Make impact effects more expressive.
-- [ ] Improve selection, movement and command indicators.
+- [x] Offer Clouds, Atlas and Shroud in the same match and compare move feedback with Ripple and Compass.
+- [ ] Improve selection and other command indicators.
 - [ ] Smooth out camera movement and zoom transitions.
+
+### Compare the options in Settings
+
+These native captures use the same staged scouting route. Kyoto and the far end have current sight. The darker ground connecting them has been explored. The thin gold line marks the national border. The minimap and visibility rules stay the same in all three shots.
+
+**Clouds** follow the match clock and pause with it. [Watch the drift at four times normal speed](fog/cloud-motion.webp).
+
+![Blue-grey clouds at the edge of a scouted coast](fog/clouds.webp)
+
+**Atlas** draws an engraved frontier and compass rose on paper. The grid and compass are decorative and reveal nothing about unseen terrain.
+
+![A chart around the same scouting route](fog/atlas.webp)
+
+**Shroud** keeps the background still and dark with a warm fade at the frontier.
+
+![A dark shroud around the same scouting route](fog/shroud.webp)
+
+The **Move marker** comparison shows **Ripple** on the left and **Compass** on the right at normal speed. The centre stays at the destination while the outer marks move. Both fade after 0.55 seconds. In a match only the selected style plays.
+
+![An expanding gold ring and four converging compass points](fog/move-markers.webp)
 
 ## 5. Interface
 

@@ -17,6 +17,23 @@ const BASE_PAN_SPEED: f32 = 900.0;
 #[cfg(target_arch = "wasm32")]
 const STORAGE_KEY: &str = "rise-rts.settings";
 
+/// The treatment of unseen land. All styles share a visibility mask.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum FogStyle {
+    #[default]
+    Clouds,
+    Atlas,
+    Shroud,
+}
+
+/// Ground feedback on issuing a move order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum MarkerStyle {
+    #[default]
+    Ripple,
+    Compass,
+}
+
 /// When unit and building health bars are drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum HealthBars {
@@ -232,6 +249,8 @@ pub struct Settings {
     pub scenery: bool,
     /// Follow the match clock from morning to night. Off keeps afternoon light.
     pub day_night_cycle: bool,
+    pub fog_style: FogStyle,
+    pub move_marker: MarkerStyle,
     /// Write a single-player match into the quick save every few minutes
     /// (`save_load::autosave`).
     pub autosave: bool,
@@ -272,6 +291,8 @@ impl Default for Settings {
             frame_limit: FrameLimit::Sixty,
             scenery: true,
             day_night_cycle: true,
+            fog_style: FogStyle::default(),
+            move_marker: MarkerStyle::default(),
             autosave: true,
             share_usage: true,
             install_id: None,
@@ -504,6 +525,8 @@ mod tests {
             frame_limit: FrameLimit::Thirty,
             scenery: false,
             day_night_cycle: false,
+            fog_style: FogStyle::Atlas,
+            move_marker: MarkerStyle::Compass,
             autosave: false,
             share_usage: false,
             install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
@@ -539,6 +562,8 @@ mod tests {
         assert_eq!(settings.frame_limit.fps(), Some(60));
         // Or before the ground details: they are on.
         assert!(settings.scenery);
+        assert_eq!(settings.fog_style, FogStyle::Clouds);
+        assert_eq!(settings.move_marker, MarkerStyle::Ripple);
         // One written by hand comes back as it was written.
         let unlimited = Settings::parse("(frame_limit: Display, map_resolution: Fast)").unwrap();
         assert_eq!(unlimited.frame_limit, FrameLimit::Display);

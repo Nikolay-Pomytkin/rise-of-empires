@@ -14,8 +14,8 @@
 //! just whether it was, so what has been explored keeps the same soft edge.
 //!
 //! It is drawn with its own shader ([`FogMaterial`], `assets/shaders/fog.wesl`):
-//! land never seen is dark parchment with a ragged edge, and explored land
-//! out of sight is dimmed.
+//! unexplored land is covered by clouds, a map or a shroud. Explored land
+//! out of sight is dimmed. All three use the same information.
 //!
 //! The fog is presentation, like the rest of the client: every client runs the
 //! whole deterministic sim, so the fog only decides what this player is shown.
@@ -24,7 +24,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::NonSend;
-use bevy::image::ImageSampler;
+use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
@@ -35,8 +35,9 @@ use shared::{EntityType, PlayerId, WorldSnapshot};
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
-use crate::render::layers;
+use crate::render::{features, fractal, layers};
 use crate::session::SimSession;
+use crate::settings::{FogStyle, Settings};
 
 /// Fog darkness over explored tiles that nothing currently sees.
 const EXPLORED_SHADE: f32 = 0.5;
@@ -112,13 +113,16 @@ pub struct FogLayer;
 /// What the fog overlay is drawn with (`assets/shaders/fog.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct FogMaterial {
-    /// (tiles along a side of the fog texture, unused, unused, unused).
+    /// Map side in tiles, style, match time in seconds, unused.
     #[uniform(0)]
     pub params: Vec4,
     /// [`FogOfWar::image`].
     #[texture(1)]
     #[sampler(2)]
     pub fog: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub weather: Handle<Image>,
 }
 
 impl Material2d for FogMaterial {
@@ -378,19 +382,95 @@ impl FogOfWar {
         changed
     }
 
-    /// Write fog opacity into the overlay texture for the given tile area.
-    fn paint(&self, image: &mut Image, area: (usize, usize, usize, usize)) {
+    /// Red and green keep memory separate from live sight. Alpha is the
+    /// minimap's original dimming. Blue shades the opaque side of the edge.
+    fn paint(&self, image: &mut Image, area: (usize, usize, usize, usize), reset: bool) {
         let Some(data) = image.data.as_mut() else {
             return;
         };
+        // On a replay seek or player switch the previous player's coast
+        // must disappear, including where the new player has no viewers.
+        if reset {
+            data.fill(0);
+        }
         let (c0, r0, c1, r1) = area;
         for row in r0..=r1 {
             for col in c0..=c1 {
                 let i = row * self.side + col;
+                let known = (self.explored[i] * 255.0).round() as u8;
+                // Exploration only grows between resets. Stamp each new
+                // frontier tile once, even if it leaves sight immediately.
+                if known >= 128 && data[i * 4] < 128 && self.on_frontier(i, col) {
+                    mark_edge(data, self.side, col, row);
+                }
+                data[i * 4] = known;
+                data[i * 4 + 1] = (self.sight[i] * 255.0).round() as u8;
                 data[i * 4 + 3] = (self.shade(i) * 255.0).round() as u8;
             }
         }
     }
+
+    fn on_frontier(&self, i: usize, col: usize) -> bool {
+        (col > 0 && self.explored[i - 1] < 0.5)
+            || (col + 1 < self.side && self.explored[i + 1] < 0.5)
+            || (i >= self.side && self.explored[i - self.side] < 0.5)
+            || (i + self.side < self.explored.len() && self.explored[i + self.side] < 0.5)
+    }
+}
+
+/// Distance to the nearest known tile, fading to zero over twelve tiles.
+/// It never affects opacity, the minimap or knowledge. No map-wide blur.
+fn mark_edge(data: &mut [u8], side: usize, x: usize, y: usize) {
+    const R: usize = 12;
+    for row in y.saturating_sub(R)..=(y + R).min(side - 1) {
+        for col in x.saturating_sub(R)..=(x + R).min(side - 1) {
+            let d2 = row.abs_diff(y).pow(2) + col.abs_diff(x).pow(2);
+            if d2 < R * R {
+                let proximity = (255.0 * (1.0 - (d2 as f32).sqrt() / R as f32)).round() as u8;
+                let channel = &mut data[(row * side + col) * 4 + 2];
+                *channel = (*channel).max(proximity);
+            }
+        }
+    }
+}
+
+/// One small seamless tile per match. Reuse the road texture generator so
+/// rolling clouds and engraved lines need no per-pixel fractal noise loop.
+fn weather_tile() -> Image {
+    const N: usize = 256;
+    let mut texels = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            let u = x as f32;
+            let v = y as f32;
+            let noise = |cells, octaves, seed| {
+                (fractal(u, v, N, cells, octaves, seed) * 255.0).round() as u8
+            };
+            texels.extend([
+                noise(5, 5, 923),
+                noise(7, 4, 237),
+                ((1.0 - features(u, v, N, 7, 401).0).clamp(0.0, 1.0) * 255.0).round() as u8,
+                noise(95, 2, 83),
+            ]);
+        }
+    }
+    let mut tile = Image::new(
+        Extent3d {
+            width: N as u32,
+            height: N as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        texels,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    tile.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    tile
 }
 
 fn union(
@@ -409,8 +489,7 @@ pub fn spawn_fog(
     half: i32,
 ) {
     let side = (half * 2 + 1) as u32;
-    // Black everywhere; the alpha channel carries the fog. One texel per
-    // tile, filtered linearly so sight edges come out soft.
+    // One linearly filtered texel per tile. Start completely obscured.
     let mut image = Image::new_fill(
         Extent3d {
             width: side,
@@ -445,6 +524,7 @@ pub fn spawn_fog(
     let material = materials.add(FogMaterial {
         params: Vec4::new(side as f32, 0.0, 0.0, 0.0),
         fog: image.clone(),
+        weather: images.add(weather_tile()),
     });
     commands.spawn((
         FogLayer,
@@ -488,6 +568,7 @@ fn update_fog(
     fog: Option<ResMut<FogOfWar>>,
     session: NonSend<SimSession>,
     selection: Res<SelectionState>,
+    settings: Res<Settings>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
@@ -509,13 +590,26 @@ fn update_fog(
         });
     }
     let toggled = fog.revealed() != fog.shown_revealed;
+    // Mutating the material also rebinds the image when its contents
+    // change. A style change must work even while the match is paused.
+    if new_tick || toggled || settings.is_changed() {
+        if let Some(mut mat) = materials.get_mut(&fog.material) {
+            mat.params.y = match settings.fog_style {
+                FogStyle::Clouds => 0.0,
+                FogStyle::Atlas => 1.0,
+                FogStyle::Shroud => 2.0,
+            };
+            mat.params.z = snapshot.tick as f32 / session.tick_rate.max(1) as f32;
+        }
+    }
     if !new_tick && !toggled {
         return;
     }
     // A saved match carried on: the map the player had explored is still
     // explored. Asked of the sim once, when the fog is new; after that the
     // fog goes by the snapshots, as in any match.
-    let remembered = fog.last_tick.is_none() && (session.loaded || session.watching());
+    let reset = fog.last_tick.is_none();
+    let remembered = reset && (session.loaded || session.watching());
     if remembered {
         if let Some(runtime) = session.runtime.as_ref() {
             let player = selection.active_player;
@@ -531,7 +625,7 @@ fn update_fog(
         .as_ref()
         .is_some_and(|info| fog.explore_territory(info.territory(), selection.active_player));
     let everything_explored = fog.reveals_map && fog.explore_everything();
-    let area = if toggled || remembered || borders_explored || everything_explored {
+    let area = if toggled || reset || borders_explored || everything_explored {
         fog.shown_revealed = fog.revealed();
         Some((0, 0, fog.side - 1, fog.side - 1))
     } else {
@@ -541,12 +635,7 @@ fn update_fog(
         return;
     };
     if let Some(mut image) = images.get_mut(&fog.image) {
-        fog.paint(&mut image, area);
-        // Rebind the new texture contents. A mutable borrow is what marks
-        // the material modified.
-        if let Some(material) = materials.get_mut(&fog.material) {
-            let _ = material.into_inner();
-        }
+        fog.paint(&mut image, area, reset);
     }
 }
 
@@ -611,6 +700,56 @@ mod tests {
 
     fn fog(half: i32) -> FogOfWar {
         FogOfWar::new(half, Handle::default(), Handle::default())
+    }
+
+    #[test]
+    fn live_sight_and_memory_share_one_mask_without_exposing_the_frontier() {
+        let mut fog = fog(20);
+        let all = (0, 0, 40, 40);
+        let mut image = Image::new_fill(
+            Extent3d {
+                width: 41,
+                height: 41,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[0, 0, 0, 255],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::MAIN_WORLD,
+        );
+        let pixel = |image: &Image, x: usize| -> [u8; 4] {
+            let offset = (20 * 41 + x) * 4;
+            image.data.as_ref().unwrap()[offset..offset + 4]
+                .try_into()
+                .unwrap()
+        };
+        fog.restamp(&[(Vec2::ZERO, 4.0)]);
+        fog.paint(&mut image, all, true);
+        let [known, live, _, alpha] = pixel(&image, 20);
+        assert_eq!((known, live, alpha), (255, 255, 0));
+        let [known, live, near, alpha] = pixel(&image, 28);
+        assert!(near > 0);
+        assert_eq!((known, live, alpha), (0, 0, 255));
+        assert_eq!(pixel(&image, 40), [0, 0, 0, 255]);
+
+        let changed = fog.restamp(&[(Vec2::new(-20., 0.), 4.)]).unwrap();
+        fog.paint(&mut image, changed, false);
+        let [known, live, _, alpha] = pixel(&image, 20);
+        assert_eq!((known, live, alpha), (255, 0, 128));
+        assert_eq!(pixel(&image, 0)[3], 0);
+        assert_eq!(pixel(&image, 28), [0, 0, near, 255]);
+
+        fog.reveal_all = true;
+        fog.paint(&mut image, all, false);
+        assert_eq!(pixel(&image, 28), [0, 0, near, 0]);
+        fog.reveal_all = false;
+        fog.forget();
+        fog.paint(&mut image, all, true);
+        assert!(image
+            .data
+            .unwrap()
+            .chunks_exact(4)
+            .all(|p| p == [0, 0, 0, 255]));
     }
 
     #[test]

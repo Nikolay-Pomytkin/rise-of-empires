@@ -795,7 +795,7 @@ fn wrapped_noise(x: f32, z: f32, period: i32, seed: u32) -> f32 {
 
 /// Fractal noise in about [0, 1] that repeats across a texture of `size`
 /// texels, from `cells` lattice cells across up, an octave at a time.
-fn fractal(u: f32, v: f32, size: usize, cells: i32, octaves: u32, seed: u32) -> f32 {
+pub(crate) fn fractal(u: f32, v: f32, size: usize, cells: i32, octaves: u32, seed: u32) -> f32 {
     let mut total = 0.0;
     let mut weight = 0.0;
     let mut amplitude = 1.0;
@@ -813,7 +813,13 @@ fn fractal(u: f32, v: f32, size: usize, cells: i32, octaves: u32, seed: u32) -> 
 /// The nearest feature point of a jittered grid of `cells` cells across a
 /// texture of `size` texels, wrapping round: (distance in cells, the
 /// distance to the second nearest, and the cell the nearest is in).
-fn features(u: f32, v: f32, size: usize, cells: i32, seed: u32) -> (f32, f32, (i32, i32)) {
+pub(crate) fn features(
+    u: f32,
+    v: f32,
+    size: usize,
+    cells: i32,
+    seed: u32,
+) -> (f32, f32, (i32, i32)) {
     let scale = cells as f32 / size as f32;
     let (gx, gz) = (u * scale, v * scale);
     let (cx, cz) = (gx.floor() as i32, gz.floor() as i32);

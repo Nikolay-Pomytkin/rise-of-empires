@@ -24,6 +24,10 @@ This gives the world moving light without tracing every building's geometry each
 | Water | Dockyards use a reflected view baked from below the pier. The shader breaks it into ripples. Moving hulls create wakes from their displayed direction and speed. |
 | Occupied buildings | Each occupied university seat gets an independently timed reader. The original still stays visible until the matching sheet loads. |
 | Player identification | Visible team markings retain colour through the evening grade. Scenery and fog can still cover them. |
+| Fog of war | A single quad reads the same visibility texture as the minimap. Clouds drift on match time. Atlas uses a compass rose, graticule and engraved lines along the exploration frontier. Shroud uses one still noise sample. |
+| Move confirmation | Two sprites per click show the centre and either a ripple or four compass points. They last 0.55 seconds, including for orders into fog. |
+
+The map and clouds draw from a shared 256×256 procedural texture. Their patterns contain no information about hidden geography. Exploration and current sight have separate channels. Only tiles newly explored at the frontier stamp the decorative distance field. Loading a save or changing replay perspectives resets it. Test the initial camera with much of the screen covered as well as a busy late game. Compare the three styles at a fixed resolution before allowing automatic resolution changes.
 
 See [native captures, settings and bake instructions](district-light.md) for examples.
 
