@@ -11,17 +11,20 @@ from PIL import Image
 def pack(path, dest):
     with Image.open(path) as source:
         image = source.convert("RGBA")
-    # The team shader reads brightness. Preserve those values exactly.
-    mask = path.stem.endswith("_team")
-    image.save(dest, format="WEBP", quality=94, lossless=mask, exact=True)
+    # Team brightness and the four independent wave channels are data.
+    # A lossy WebP would smear channels together during colour conversion.
+    data = path.stem.endswith("_team") or (
+        path.parent.name == "terrain" and path.stem.partition("_")[0] == "water"
+    )
+    image.save(dest, format="WEBP", quality=94, lossless=data, exact=True)
     # Cutouts and contact shadows also determine which unit is occluded.
     with Image.open(dest) as compressed:
         decoded = compressed.convert("RGBA")
         if (decoded.size != image.size or
                 decoded.getchannel("A").tobytes() != image.getchannel("A").tobytes()):
             raise ValueError(f"Changed dimensions or coverage of {path}")
-        if mask and decoded.tobytes() != image.tobytes():
-            raise ValueError(f"Changed team colours in {path}")
+        if data and decoded.tobytes() != image.tobytes():
+            raise ValueError(f"Changed texture data in {path}")
     return path.stat().st_size, dest.stat().st_size
 
 

@@ -7,15 +7,15 @@
 //! they lie is worked out from the map alone ([`placements`]), with a hash
 //! of each tile, so every player sees the same ones, and so does a replay.
 //! A tile gets one now and then, more often in patches, so they gather in
-//! clumps rather than sprinkle evenly. None lie by the shore, nor where a
-//! tree, a peak, an oil seep or a rare site stands, since those never move
-//! or go.
+//! clumps rather than sprinkle evenly. On beaches, a separate set of rocks
+//! and rushes follows the waterline. Both sets avoid trees, peaks, oil
+//! seeps and rare sites.
 //!
 //! They lie flat on the ground, under roads, fields and everything standing
 //! ([`super::layers::DOODADS`]), and are low enough that nothing needs to
 //! be sorted against them: a building's ground pad covers what is under it,
 //! a road what it crosses. Like the terrain they are one mesh per chunk of
-//! the map and climate, tinted like the ground under them, so tens of
+//! the map and atlas, tinted like the ground under them, so tens of
 //! thousands cost a few hundred draws, and Bevy skips chunks off screen.
 //! The scenery setting hides them ([`super::Scenery`]).
 
@@ -28,6 +28,8 @@ use shared::{Biome, GameMap, ResourceType};
 use super::terrain::{ground_tint, lattice, value_noise, BiomeField, CoastField, TerrainChunk};
 use super::{layers, TerrainArt};
 use crate::iso::grid_to_screen;
+
+mod shore;
 
 /// Chunk side, in tiles, as for the terrain.
 const CHUNK: i32 = 32;
@@ -55,7 +57,9 @@ pub struct Placement {
     /// Where it meets the ground, in grid coordinates.
     pub grid: Vec2,
     pub biome: Biome,
-    /// Which of its climate's details it is.
+    /// Whether this is on the shared shoreline sheet or the climate's inland sheet.
+    pub shore: bool,
+    /// Index on that sheet.
     pub item: usize,
     /// Its size, as a multiple of the art's.
     pub scale: f32,
@@ -106,12 +110,23 @@ pub fn placements(
             }
         }
     }
+    let blocked_at = |x: i32, z: i32| blocked[(z + half) as usize * side + (x + half) as usize];
     let mut out = Vec::new();
     for z in -half..=half {
         for x in -half..=half {
-            if blocked[(z + half) as usize * side + (x + half) as usize]
-                || coast.tile(x, z) < INLAND
-            {
+            if blocked_at(x, z) {
+                continue;
+            }
+            let land = coast.tile(x, z);
+            if land < INLAND {
+                let Some(p) = shore::candidate(map, coast, x, z, land) else {
+                    continue;
+                };
+                if items[p.biome as usize] > 0
+                    && !blocked_at(p.grid.x.round() as i32, p.grid.y.round() as i32)
+                {
+                    out.push(p);
+                }
                 continue;
             }
             let patch = value_noise(x as f32 / PATCH_TILES, z as f32 / PATCH_TILES, 21);
@@ -139,6 +154,7 @@ pub fn placements(
             out.push(Placement {
                 grid: Vec2::new(x as f32, z as f32) + jitter * JITTER,
                 biome,
+                shore: false,
                 item,
                 scale: SCALE.0 + (SCALE.1 - SCALE.0) * roll(x, z, 6),
             });
@@ -154,6 +170,7 @@ fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
 
 /// What a match's details are drawn with.
 pub struct DoodadAssets<'a> {
+    pub asset_server: &'a AssetServer,
     pub meshes: &'a mut Assets<Mesh>,
     pub materials: &'a mut Assets<ColorMaterial>,
 }
@@ -182,10 +199,19 @@ pub fn spawn_doodads(
         yb.total_cmp(&ya)
     });
 
-    let materials: Vec<Option<Handle<ColorMaterial>>> = Biome::ALL
+    // All three shore palettes share a single small sheet. No request on
+    // all-land maps, or where no shoreline detail could be placed.
+    let shore = all
         .iter()
-        .map(|biome| {
-            art.doodads.get(biome).map(|doodads| {
+        .any(|p| p.shore)
+        .then(|| shore::atlas(assets.asset_server));
+    let mut sheets = Biome::ALL.map(|b| art.doodads.get(&b)).to_vec();
+    let shore_index = sheets.len();
+    sheets.push(shore.as_ref());
+    let materials: Vec<Option<Handle<ColorMaterial>>> = sheets
+        .iter()
+        .map(|sheet| {
+            sheet.map(|doodads| {
                 assets.materials.add(ColorMaterial {
                     texture: Some(doodads.image.clone()),
                     alpha_mode: AlphaMode2d::Blend,
@@ -195,13 +221,18 @@ pub fn spawn_doodads(
         })
         .collect();
 
-    // By chunk and climate.
+    // By chunk and atlas.
     let half = map.half();
     let chunks_across = ((2 * half + 1) + CHUNK - 1) / CHUNK;
     let chunk_of = |p: &Placement| {
         let col = ((p.grid.x.round() as i32 + half) / CHUNK).clamp(0, chunks_across - 1);
         let row = ((p.grid.y.round() as i32 + half) / CHUNK).clamp(0, chunks_across - 1);
-        ((row * chunks_across + col) as usize, p.biome as usize)
+        let sheet = if p.shore {
+            shore_index
+        } else {
+            p.biome as usize
+        };
+        ((row * chunks_across + col) as usize, sheet)
     };
     let mut groups: std::collections::BTreeMap<(usize, usize), Vec<&Placement>> =
         Default::default();
@@ -214,10 +245,8 @@ pub fn spawn_doodads(
     } else {
         Visibility::Hidden
     };
-    for ((_, biome), group) in groups {
-        let (Some(material), Some(doodads)) =
-            (&materials[biome], art.doodads.get(&Biome::ALL[biome]))
-        else {
+    for ((_, sheet), group) in groups {
+        let (Some(material), Some(doodads)) = (&materials[sheet], sheets[sheet]) else {
             continue;
         };
         let mut positions = Vec::with_capacity(group.len() * 4);
@@ -294,11 +323,11 @@ mod tests {
     }
 
     #[test]
-    fn details_lie_well_inland_and_name_an_item_their_climate_has() {
+    fn inland_details_avoid_beaches_and_name_an_item_their_climate_has() {
         let map = map();
         let coast = CoastField::new(&map);
         let items = [8, 3, 5];
-        for p in place(&map, &[], items) {
+        for p in place(&map, &[], items).iter().filter(|p| !p.shore) {
             let (x, z) = (p.grid.x.round() as i32, p.grid.y.round() as i32);
             assert!(coast.tile(x, z) >= INLAND, "{p:?}");
             assert!(p.item < items[p.biome as usize], "{p:?}");
@@ -311,6 +340,47 @@ mod tests {
         let map = map();
         let none = place(&map, &[], [0, 0, 0]);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn blurred_edges_on_open_maps_get_no_shore_details() {
+        let open = GameMap::generate(MapKind::Open, 7, 64);
+        let all = place(&open, &[], [8; 3]);
+        assert!(!all.is_empty());
+        assert!(all.iter().all(|p| !p.shore));
+    }
+
+    #[test]
+    fn shore_details_follow_the_filtered_waterline_across_layouts() {
+        let mut seen = [false; shore::COLUMNS * Biome::ALL.len()];
+        for seed in [0, 1, 2, 3, 7, 10] {
+            for kind in MapKind::CHOICES {
+                let map = GameMap::generate(kind, seed, 96);
+                let coast = CoastField::new(&map);
+                let details = placements(&map, &coast, &BiomeField::new(&map), &[], [8; 3]);
+                for p in details.iter().filter(|p| p.shore) {
+                    assert_eq!(p.item / shore::COLUMNS, p.biome as usize);
+                    seen[p.item] = true;
+                    // Bilinear filtering at the foot, as sampled by the beach shader.
+                    let (x, z) = (p.grid.x.floor() as i32, p.grid.y.floor() as i32);
+                    let t = p.grid - p.grid.floor();
+                    let row = |z| coast.tile(x, z) * (1.0 - t.x) + coast.tile(x + 1, z) * t.x;
+                    let land = row(z) * (1.0 - t.y) + row(z + 1) * t.y;
+                    assert!((0.43..=0.70).contains(&land), "{p:?} at {land}");
+                }
+            }
+        }
+        assert!(seen.into_iter().all(|found| found), "{seen:?}");
+    }
+
+    #[test]
+    fn a_resource_on_the_beach_keeps_its_clearance() {
+        let map = map();
+        let all = place(&map, &[], [8; 3]);
+        let at = all.iter().find(|p| p.shore).unwrap().grid;
+        let radius = node_clearance(ResourceType::Stone);
+        let kept = place(&map, &[(at, radius)], [8; 3]);
+        assert!(kept.iter().all(|p| p.grid.distance(at) > radius));
     }
 
     #[test]

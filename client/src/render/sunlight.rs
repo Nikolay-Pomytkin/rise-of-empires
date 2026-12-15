@@ -24,7 +24,7 @@ use shared::{EntityType, UnitType};
 use clock::set_hour;
 pub use clock::Sunlight;
 
-use super::{GradeMaterial, LandMaterial, RoadMaterial, WaterMaterial};
+use super::{GradeMaterial, LandMaterial, RoadMaterial};
 use crate::overlays::{Silhouette, TeamLayer};
 use crate::presentation::{CitizenVisual, Scaffold, SelectionRing, SimVisual};
 
@@ -56,9 +56,11 @@ impl Plugin for SunlightPlugin {
                 detach_changed,
                 attach,
                 unit_contacts,
-                wake::update,
                 illuminate,
                 show_lots,
+                // The broad wake quad can still intersect the view when the
+                // hull leaves it. Read this frame's visibility after culling.
+                wake::update.after(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
             )
                 .chain(),
         );
@@ -171,6 +173,10 @@ struct Relief {
     electric: bool,
     #[uniform(0)]
     light: Vec4,
+    // Share the existing uniform block. Only the two boat materials and
+    // quay reflections use the match clock, so other lots stay unchanged.
+    #[uniform(0)]
+    water_phase: f32,
     #[texture(1)]
     #[sampler(2)]
     maps: Handle<Image>,
@@ -209,6 +215,8 @@ struct LotAtlas {
 
 // Modes of sunlight.wesl. A quay has a fourth texture row
 // for reflection rays. It is drawn between water and sand, under the boats.
+const HULL: f32 = -3.;
+const SHIP: f32 = -3.25;
 const SURFACE: f32 = 1.;
 const QUAY_GROUND: f32 = 2.;
 const QUAY_SURFACE: f32 = 3.;
@@ -322,14 +330,17 @@ fn unit_contacts(
         let (quad, material) = atlas.contacts.entry(mark).or_insert_with(|| {
             let (width, height, mode) = match mark {
                 Contact::Foot => (84., 40., -2.),
-                Contact::Hull => (126., 63., -3.),
-                Contact::Ship => (231., 115.5, -3.),
+                // Keep the plane's 2:1 projection. A little space aft of the
+                // original baked curl lets a second, softer crest disperse.
+                Contact::Hull => (160., 80., HULL),
+                Contact::Ship => (282., 141., SHIP),
             };
             (
                 meshes.add(Rectangle::new(width, height)),
                 materials.add(Relief {
                     electric: false,
                     light: Vec4::new(0., 0., 0., mode),
+                    water_phase: 0.,
                     maps: Handle::default(),
                 }),
             )
@@ -425,6 +436,7 @@ fn attach(
                         electric: false,
                         maps: Handle::default(),
                         light: Vec4::new(0., 0., 0., -4.),
+                        water_phase: 0.,
                     })
                 })
                 .clone()
@@ -452,6 +464,7 @@ fn attach(
                         electric,
                         maps: maps.clone(),
                         light: Vec4::new(0., 0., 0., mode),
+                        water_phase: 0.,
                     })
                 })
                 .collect();
@@ -498,9 +511,9 @@ fn attach(
 // Update existing uniforms only on a clock change, including materials
 // created late when a new terrain chunk or district comes into view.
 fn illuminate(
+    session: NonSend<crate::session::SimSession>,
     sun: Res<Sunlight>,
     mut land: ResMut<Assets<LandMaterial>>,
-    mut water: ResMut<Assets<WaterMaterial>>,
     mut roads: ResMut<Assets<RoadMaterial>>,
     mut grades: ResMut<Assets<GradeMaterial>>,
     mut relief: ResMut<Assets<Relief>>,
@@ -530,14 +543,22 @@ fn illuminate(
         }};
     }
     update!(land, look, m, Vec4::new(m.look.x, m.look.y, on, m.look.w));
-    update!(
-        water,
-        params,
-        m,
-        Vec4::new(m.params.x, m.params.y, m.params.z, on)
-    );
     update!(roads, edge, m, Vec4::new(m.edge.x, m.edge.y, on, m.edge.w));
     update!(grades, params, m, Vec4::new(m.params.x, hour, on, 0.));
+    // WESL uses integer harmonics of one turn every 256 seconds. As with
+    // the surf, pausing or seeking leaves the same pattern at a given tick.
+    let phase = super::water::water_time(session.tick(), session.tick_rate)
+        * (std::f32::consts::TAU / 256.);
+    update!(
+        relief,
+        water_phase,
+        m,
+        if matches!(m.light.w, HULL | SHIP | REFLECTION) {
+            phase
+        } else {
+            0.
+        }
+    );
     // Light kind for the shader: 0 off, 1 flame, 2 electric.
     update!(
         relief,

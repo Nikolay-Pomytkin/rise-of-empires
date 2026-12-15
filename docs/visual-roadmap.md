@@ -36,8 +36,20 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 
 - [ ] Blend roads, courtyards and surrounding terrain more naturally.
 - [ ] Break up repeated square foundations with entrance paths and worn ground.
-- [ ] Add variety to forests, rocks, grass and shorelines.
+- [x] Give open water, harbours and shorelines distinct colour, light and motion.
+- [ ] Add variety to inland forests, rocks and grass.
 - [ ] Explore seasonal atmosphere, including rain and snowfall.
+
+### Water and coastlines
+
+[Watch two fishing boats pass the pier](coastlines.webp) in a staged native capture at 20 ticks per second. The boat heading into the shallows stops. Watch its wake disperse while the other boat sails on. The sea catches more light on the sunward faces of the waves. Foam runs up the beach and the sand stays dark briefly as the water retreats.
+
+For stills, run these commands from the repository root. The first shows a desert harbour and the second shows a temperate coast at gameplay zoom. Set `ROE_HOUR=22` to check the lamp reflection. Omit `ROE_SCENERY` to compare the cheaper surface without surf, seabed light patterns or shore details.
+
+```bash
+ROE_SCENERY=1 ROE_HOUR=14.7 cargo run -p client -- --dev-capture waterfront target/harbour.png 1152x738
+ROE_SCENERY=1 ROE_HOUR=13.5 cargo run -p client -- --dev-capture army_afloat target/bay.png 1152x738
+```
 
 ## 4. Visual feedback and polish
 

@@ -35,7 +35,7 @@ fn hour_at(tick: u64, tick_rate: u32) -> f32 {
 #[derive(Resource, Default, PartialEq, Debug)]
 pub struct Sunlight {
     pub enabled: bool,
-    pub(super) hour: f32,
+    pub(in crate::render) hour: f32,
     pub(super) lamps: bool,
 }
 
