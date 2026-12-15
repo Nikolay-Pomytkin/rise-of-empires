@@ -19,7 +19,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // Match seconds, amount of daylight, horizontal sun direction, biome.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> tide: vec4<f32>;
 
-// Signed downstream (RG) and current strength (B).
+// Downstream direction (RG), current strength (B), extended bank mask (A).
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var currents: texture_2d<f32>;
 
 // Match land.wesl. The incoming crest hits the waterline on a whole
@@ -109,12 +109,17 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
                 * (0.29+0.63*smoothstep(0.29,0.72,lace));
             let green = smoothstep(-0.20,-0.084,crest)*(1.-smoothstep(-0.08,0.0,crest));
             sea += vec3(0.012,0.082,0.067) * green * breaks * wind;
-            sea = mix(sea,vec3(0.79,1.0,1.0),max(foam,hem)*(1.-river.b));
+            sea = mix(sea,vec3(0.79,1.0,1.0),max(foam,hem)*(1.-river.a));
         }
     }
-    if river.b > 0.0 {
-        // Deep green through the centre, with quieter shallows on the banks.
-        var stream = mix(sea,vec3(0.028,0.165,0.165),0.42*(1.-beach));
+    if river.a > 0.0 {
+        // A dark channel opening into olive shallows over fine gravel.
+        // Leave the open bay's turquoise shelf visible through the mouth.
+        let edge = smoothstep(0.025,0.5,field.r + (grit-0.5)*0.12);
+        let gravel = mix(vec3(0.055,0.082,0.042),vec3(0.225,0.212,0.109),grit);
+        let pool = mix(vec3(0.015,0.078,0.089),vec3(0.032,0.168,0.143),shoal);
+        var stream = mix(sea*vec3(0.79,0.77,0.60),pool,0.48);
+        stream = mix(stream,gravel,edge*0.79);
         if params.z > 0.5 {
             // Two half-staggered passes reset when invisible, so the water
             // follows turns without stretching indefinitely or popping.
@@ -124,10 +129,11 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
             let a = textureSampleLevel(ripples,ripples_sampler,uv-drift*phase,0.);
             let b = textureSampleLevel(ripples,ripples_sampler,uv-drift*fract(phase+0.5),0.);
             let current = mix(a,b,abs(2.*phase-1.));
-            let white = smoothstep(0.59,0.86,current.a+0.18*(current.g-0.5));
-            stream += vec3(0.65,0.85,0.86)*(0.055*(current.b-0.5)+white*(0.16+0.1*shoal))*(0.35+0.65*detail);
+            let white = smoothstep(0.65,0.88,current.a+0.18*(current.g-0.5));
+            stream += vec3(0.65,0.85,0.86)*(0.045*(current.b-0.5)+white*0.11)
+                *(0.35+0.65*detail)*river.b*(1.-edge*0.79);
         }
-        sea = mix(sea,stream,river.b);
+        sea = mix(sea,stream,river.a);
     }
     var color = vec4(max(sea,vec3(0.0)),albedo.a);
 @if(TONEMAP_IN_SHADER)

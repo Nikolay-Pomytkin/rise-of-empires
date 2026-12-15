@@ -33,6 +33,8 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 // (1 with the scenery setting on, else 0; how much the waves wet this layer:
 // 1 for sand, 0 for grass; lighting enabled; biome or -1 for a stand-in)
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> look: vec4<f32>;
+// Riverbank influence, shared with the water pass.
+@group(constants::MATERIAL_BIND_GROUP) @binding(7) var currents: texture_2d<f32>;
 
 // The second sample's scale, and how big the patches are in which it shows,
 // in tiles. It is also turned by about 37 degrees ([`turn`]).
@@ -91,16 +93,21 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     vertex = mesh.color;
     var color = surface * vertex;
     let side = 2.0 * params.y + 1.0;
-    let field = textureSample(coast, coast_sampler, (grid + vec2(params.y + 0.5)) / side);
+    let tile_uv = (grid + vec2(params.y + 0.5)) / side;
+    let field = textureSample(coast, coast_sampler, tile_uv);
     let land = field.r;
+    var river = 0.;
+    if textureDimensions(currents).x > 1u && land < 1. {
+        river = textureSampleLevel(currents, coast_sampler, tile_uv, 0.).a;
+    }
     var wet = 0.0;
     var wash = 0.0;
     if look.x*look.y > 0.5 && land < 0.73 {
         let phase = arrival(grid,field.a,wander.w);
-        wash = 0.023*sin(6.2831853*phase);
+        wash = 0.023*sin(6.2831853*phase)*(1.-river);
         // A thin skin of water darkens the beach. The higher wet mark
         // trails the crest while the water below it is drawing back.
-        let lag = 0.016*sin(6.2831853*(phase-0.18));
+        let lag = 0.016*sin(6.2831853*(phase-0.18))*(1.-river);
         wet = 1.0-smoothstep(0.512,WET_REACH+lag,land);
         color = vec4(color.rgb * (1.0-WET_DARKEN*wet),color.a);
     }
@@ -177,9 +184,27 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let shore = mix(vec3(0.81,0.9,0.99),vec3(0.61,0.77,0.93),wet);
         color = vec4(color.rgb * shore, color.a);
     }
+    if river > 0. {
+        // Broken ribbons of gravel between damp soil and the water.
+        // The tide dies away upstream. Only the meadow edge wanders.
+        let bars = smoothstep(0.29,0.78,field.a*0.48+fine*0.23+patches*0.29);
+        let margin = river * (1.-smoothstep(0.66,0.99,land+0.08*(fine-0.5)));
+        if look.y > 0.5 {
+            let grain = value_noise(grid * 5.6) - 0.5;
+            let grit = clamp(surface.r*0.8+0.38*fine+0.47*grain,0.,1.);
+            let silt = mix(vec3(0.069,0.049,0.023),vec3(0.29,0.222,0.103),grit);
+            let gravel = mix(vec3(0.11,0.104,0.084),vec3(0.44,0.388,0.276),grit);
+            let soil = mix(silt,gravel,bars)*(0.49+0.54*smoothstep(0.525,0.61,land+grain*0.073));
+            color = vec4(mix(color.rgb,soil,river*0.91),color.a);
+        } else {
+            let moss = mix(vec3(0.47,0.77,0.48),vec3(0.88,1.09,0.65),fine);
+            let bank = select(moss, vec3(0.77,0.84,0.87), look.w == 1.);
+            color = vec4(color.rgb*mix(vec3(1.),bank,margin),color.a);
+        }
+    }
     let wash_edge = (fine-0.5)*0.037 + (broad-0.5)*0.032 + wash;
     let shift = (broad - 0.5) * 2.0 * wander.x + (fine - 0.5) * 2.0 * wander.z
-              + look.x*look.y*wash_edge;
+              + look.x*look.y*wash_edge + river*(1.-look.y)*((fine-0.55)*0.085+(field.a-0.5)*0.13);
     color.a = color.a * smoothstep(params.z + shift, params.w + shift, land);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);

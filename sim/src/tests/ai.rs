@@ -167,7 +167,31 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
         let mut runtime = start(1, difficulty);
         let snapshot = run(&mut runtime, ticks);
         let me = PlayerId(2);
-        let has = |kind| count(&snapshot, me, EntityType::Building(kind));
+        // A second city may now be earning its own improvements. Require
+        // one of each in the capital and never two of a kind in any city.
+        let capital = player(&snapshot, me).capital.unwrap();
+        let has = |kind| {
+            let mut cities = std::collections::BTreeSet::new();
+            for e in snapshot
+                .entities
+                .iter()
+                .filter(|e| e.owner == Some(me) && e.entity_type == EntityType::Building(kind))
+            {
+                let city = runtime
+                    .territory()
+                    .city_at(me, e.position[0], e.position[2])
+                    .unwrap();
+                assert!(
+                    cities.insert(city.id),
+                    "second {kind:?} in city {}",
+                    city.id
+                );
+            }
+            if difficulty == AiDifficulty::Easy {
+                assert!(cities.is_empty());
+            }
+            cities.contains(&capital.0)
+        };
         // (granaries, lumber mills, boost on each finished farm and lumber
         // camp: a foundation has none yet, and it may be laying farms for
         // the Hanging Gardens)
@@ -201,7 +225,7 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
         researched.contains(&"commerce_1".to_owned()),
         "{researched:?}"
     );
-    assert_eq!((granaries, mills), (1, 1));
+    assert!(granaries && mills);
     assert!(!boosts.is_empty());
     for (kind, boost) in &boosts {
         assert!([25, 50].contains(boost), "{kind:?} {boost}");
@@ -215,7 +239,7 @@ fn opponents_improve_their_city_and_easy_ones_do_not() {
     // An easy one builds none and researches no upgrades for them (it does
     // research at its library, to go up the ages).
     let (granaries, mills, boosts, researched) = boosted(AiDifficulty::Easy, 24000);
-    assert_eq!((granaries, mills), (0, 0));
+    assert!(!granaries && !mills);
     assert!(boosts.iter().all(|(_, boost)| *boost == 0));
     assert!(
         researched

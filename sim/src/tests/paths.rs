@@ -457,6 +457,33 @@ fn an_army_ordered_to_another_island_sets_off_at_once_and_stops_at_the_water() {
 }
 
 #[test]
+fn a_scout_rounds_a_shore_corner_without_stepping_into_water() {
+    // The path runs along x = -130.5. From just left of that line the
+    // first diagonal step used to hit water and cancel the entire order.
+    let mut runtime = SimRuntime::init_with_map(TICK_RATE, 12345, MapKind::Islands);
+    runtime.bootstrap_skirmish();
+    let from = (-130.52422, -106.53658);
+    let to = (-141., -95.);
+    assert!(runtime.map().is_land(from.0, from.1));
+    assert!(!runtime.map().is_land(from.0, -106.33));
+    let scout = spawn_unit_at(&mut runtime, UnitType::Scout, ME, from);
+    send(&mut runtime, ME, &[scout], to);
+    let mut last = from;
+    let stride = runtime.unit_def(UnitType::Scout).unwrap().speed / TICK_RATE as f32;
+    for _ in 0..160 {
+        runtime.step();
+        let (x, z) = place(&mut runtime, scout);
+        assert!(runtime.map().is_land(x, z));
+        assert!(shared::distance(last.0, last.1, x, z) <= stride + 0.0001);
+        last = (x, z);
+    }
+    assert!(
+        shared::distance(last.0, last.1, to.0, to.1) < 0.1,
+        "{last:?}"
+    );
+}
+
+#[test]
 fn a_soldier_ordered_to_another_island_walks_to_the_water_on_the_way_there() {
     let (mut runtime, army, across) = an_army_and_another_island();
     let runner = army[0];

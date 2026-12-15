@@ -144,8 +144,9 @@ pub fn layer_of(map: &GameMap, x: i32, z: i32) -> TerrainLayer {
     TerrainLayer::Grass
 }
 
-/// Linear, premultiplied flow at tile centres. The coast sampler interpolates
-/// it across bends. A single texel lets other maps bypass the shader lookup.
+/// Flow direction (RG), current strength (B) and riverbank influence (A).
+/// The coast sampler interpolates across bends. A single texel lets other
+/// maps bypass the shader lookup.
 fn current_image(map: &GameMap) -> Image {
     let half = if map.kind() == shared::MapKind::Riverlands {
         map.half()
@@ -153,20 +154,32 @@ fn current_image(map: &GameMap) -> Image {
         0
     };
     let side = (2 * half + 1) as u32;
-    let mut data = Vec::with_capacity((side * side * 4) as usize);
+    let mut data = vec![0u8; (side * side * 4) as usize];
+    let index = |x: i32, z: i32| ((z + half) as usize * side as usize + (x + half) as usize) * 4;
     for z in -half..=half {
+        // Let the current dissipate as the channel fans into the bay.
+        let downstream = (z + half) as f32 / (side - 1).max(1) as f32;
+        let strength = ((1. - shows(downstream, (0.69, 0.82))) * 255.).round() as u8;
         for x in -half..=half {
             let tile = map.river(x, z);
             let [u, v] = tile.flow.map(|d| (i16::from(d) + 128) as u8);
-            // Let the current dissipate as the channel fans into the bay.
-            // Use the same north-to-south coordinates as the river generator.
-            let downstream = (z + half) as f32 / (side - 1).max(1) as f32;
-            let strength = if tile.flow == [0, 0] {
-                0.
-            } else {
-                1. - shows(downstream, (0.69, 0.82))
-            };
-            data.extend([u, v, (strength * 255.).round() as u8, 255]);
+            let i = index(x, z);
+            data[i] = u;
+            data[i + 1] = v;
+            if tile.flow == [0, 0] || strength == 0 {
+                continue;
+            }
+            data[i + 2] = strength;
+            // Reach past the smoothed waterline onto dry ground. Never
+            // propagate the flow itself or accumulate at the confluence.
+            for bank_z in (z - 4).max(-half)..=(z + 4).min(half) {
+                for bank_x in (x - 4).max(-half)..=(x + 4).min(half) {
+                    let d2 = (bank_x - x).pow(2) + (bank_z - z).pow(2);
+                    let bank = 1. - shows(d2 as f32, (4., 20.));
+                    let a = &mut data[index(bank_x, bank_z) + 3];
+                    *a = (*a).max((bank * f32::from(strength)).round() as u8);
+                }
+            }
         }
     }
     Image::new(
@@ -662,6 +675,7 @@ pub fn spawn_terrain_chunks(
                                 params: Vec4::new(art.terrain.tiles, map.half() as f32, from, to),
                                 ground: texture,
                                 coast: coast_image.clone(),
+                                currents: currents.clone(),
                                 wander,
                                 look: Vec4::new(
                                     on,
@@ -899,10 +913,19 @@ mod tests {
         let image = current_image(&map);
         let pixels = image.data.as_ref().unwrap();
         let mut flowing = 0;
+        let mut banks = 0;
         for (i, pixel) in pixels.chunks_exact(4).enumerate() {
             let x = (i % 513) as i32 - 256;
             let z = (i / 513) as i32 - 256;
+            if pixel[3] != 0 && map.terrain(x, z) == Terrain::Land {
+                assert_eq!(&pixel[..3], &[128, 128, 0]);
+                assert!((-4..=4).any(|dz| (-4..=4).any(|dx| {
+                    dx * dx + dz * dz < 20 && map.river(x + dx, z + dz).flow != [0, 0]
+                })));
+                banks += 1;
+            }
             if pixel[2] != 0 {
+                assert!(pixel[3] >= pixel[2]);
                 flowing += 1;
                 assert_eq!(layer_of(&map, x, z), TerrainLayer::Water);
                 assert_eq!(
@@ -916,8 +939,9 @@ mod tests {
             }
         }
         assert!(flowing > 1000);
+        assert!(banks > 500);
         let still = current_image(&GameMap::generate(MapKind::Open, 7, 64));
-        assert_eq!(still.data.unwrap(), [128, 128, 0, 255]);
+        assert_eq!(still.data.unwrap(), [128, 128, 0, 0]);
     }
 
     #[test]

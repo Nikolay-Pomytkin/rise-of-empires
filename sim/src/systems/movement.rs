@@ -147,9 +147,27 @@ pub fn movement_system(
             )
         };
 
-        // Units go only where their domain allows: a land unit whose owner
-        // has no dockyard, ordered across water, stops at the shore.
-        if !domain.allows(&map.0, next_x, next_z) {
+        // A waypoint can run exactly along a bank. Starting a fraction of
+        // a tile off that line, a straight step can clip the water before
+        // reaching it. Align with the waypoint on one axis first, within
+        // this tick's budget and subject to the usual collision check.
+        // A direct order across water still stops at the shore.
+        let can_align = waypoint.is_some() && !arrives;
+        let (next_x, next_z, vx, vz) = if domain.allows(&map.0, next_x, next_z) {
+            (next_x, next_z, dx / distance * speed, dz / distance * speed)
+        } else if can_align
+            && dx != 0.
+            && dx.abs() <= move_distance
+            && domain.allows(&map.0, goal_x, pos.z)
+        {
+            (goal_x, pos.z, dx / dt, 0.)
+        } else if can_align
+            && dz != 0.
+            && dz.abs() <= move_distance
+            && domain.allows(&map.0, pos.x, goal_z)
+        {
+            (pos.x, goal_z, 0., dz / dt)
+        } else {
             // One that waits for its path keeps its order: the way round
             // the water is still to be planned.
             if !waits {
@@ -159,7 +177,7 @@ pub fn movement_system(
                 **vel = Velocity::zero();
             }
             continue;
-        }
+        };
         let mut walker = Walker::new(&obstacles, task.and_then(|t| t.building()), pos.x, pos.z)
             .on(domain)
             .of(owner.player_id);
@@ -186,8 +204,8 @@ pub fn movement_system(
             }
         } else if let Some(vel) = velocity.as_mut() {
             // Velocity for interpolation.
-            vel.x = dx / distance * speed;
-            vel.z = dz / distance * speed;
+            vel.x = vx;
+            vel.z = vz;
         }
     }
 }

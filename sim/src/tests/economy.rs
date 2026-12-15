@@ -160,6 +160,104 @@ pub(super) fn step(runtime: &mut SimRuntime, ticks: u32) {
 }
 
 #[test]
+fn every_opening_has_room_to_work_the_starting_resources() {
+    // Include the other resources, the capital and the finished border.
+    // A spot that works in an isolated grove might be occupied in a match.
+    for map in MapKind::CHOICES {
+        for opening in [Opening::Inland, Opening::Waterside] {
+            let setup = SkirmishSetup {
+                map,
+                opening,
+                ai_opponents: 3,
+                ..Default::default()
+            };
+            let (mut runtime, layouts) = SimRuntime::start_match(20, 7, &setup);
+            runtime.capture_snapshot();
+            let all = occupants(&runtime);
+            for layout in layouts {
+                let (sx, sz) = layout.start;
+                let me = layout.player;
+                let nearby: Vec<_> = all
+                    .iter()
+                    .copied()
+                    .filter(|o| distance(sx, sz, o.x, o.z) < 30.)
+                    .collect();
+                let solids = solid_nodes(&nearby);
+                let can_place = |def: &BuildingDef, x: i32, z: i32| {
+                    check_tile(runtime.map(), runtime.territory(), me, def, x, z, &nearby).is_ok()
+                };
+                let sites = |r: i32| {
+                    (-r..=r)
+                        .flat_map(move |i| (-r..=r).map(move |j| (sx as i32 + i, sz as i32 + j)))
+                };
+                for (kind, ids, slots) in [
+                    (BuildingType::LumberCamp, &layout.forest, 9),
+                    (BuildingType::Mine, &layout.stone, 12),
+                ] {
+                    let def = runtime.building_def(kind).unwrap();
+                    let Placement::NearResource {
+                        resource, radius, ..
+                    } = def.placement
+                    else {
+                        panic!("expected a workplace");
+                    };
+                    let spec = def.work.unwrap();
+                    let nodes: Vec<_> = runtime
+                        .nodes()
+                        .iter()
+                        .filter(|n| ids.contains(&n.id))
+                        .map(|n| (n.id, n.position[0], n.position[2]))
+                        .collect();
+                    let works = sites(12).any(|(x, z)| {
+                        let (a, b) = (x as f32, z as f32);
+                        if runtime.territory().city_at(me, a, b).is_none()
+                            || nodes
+                                .iter()
+                                .filter(|&&(_, u, v)| distance(u, v, a, b) <= radius)
+                                .count()
+                                * (spec.workers_per_node as usize)
+                                < slots
+                            || !can_place(def, x, z)
+                        {
+                            return false;
+                        }
+                        let claims = claim_nodes(
+                            runtime.map(),
+                            (a, b),
+                            radius,
+                            spec.slots,
+                            nodes.iter().copied(),
+                            resource.solid_half(),
+                            &solids,
+                            spec.workers_per_node,
+                        );
+                        NodeClaim::spots(&claims).count() == slots
+                    });
+                    assert!(
+                        works,
+                        "{map:?} {opening:?} {me:?} cannot fully staff {kind:?}"
+                    );
+                }
+                if opening == Opening::Waterside {
+                    let dock = runtime.building_def(BuildingType::Dockyard).unwrap();
+                    assert!(
+                        sites(22).any(|(x, z)| coast_side(
+                            runtime.map(),
+                            dock.footprint,
+                            x as f32,
+                            z as f32
+                        )
+                        .is_some()
+                            && can_place(dock, x, z)),
+                        "{map:?} {me:?} cannot build a dock"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn five_tile_city_lots_are_clear_at_start_and_reserve_the_entire_site() {
     for map in [
         MapKind::Open,
@@ -357,7 +455,11 @@ fn lumber_camps_need_a_forest_and_cut_wood() {
     };
     let site = find_site(&runtime, &layout, BuildingType::LumberCamp, near_forest);
     let far = find_site(&runtime, &layout, BuildingType::Farm, |x, z| {
-        !near_forest(x, z)
+        // Even a single outlying tree is enough to found a camp.
+        runtime.nodes().iter().all(|node| {
+            node.resource != ResourceType::Wood
+                || distance(node.position[0], node.position[2], x as f32, z as f32) > 6.0
+        })
     });
     runtime.enqueue_commands(vec![
         command(
@@ -872,37 +974,15 @@ fn a_city_holds_six_farms_and_city_buildings_stay_in_the_city() {
     );
     // A library inside the borders but outside the city is refused too; a
     // barracks may stand anywhere inside them.
-    let (sx, sz) = (layout.start.0, layout.start.1);
-    let far = |x: i32, z: i32| {
+    let before = resources(&runtime);
+    // A dry patch can still be occupied by a grove or rock. Find an
+    // otherwise legal building site before checking the city restriction.
+    let wilds = find_site(&runtime, &layout, BuildingType::Barracks, |x, z| {
         runtime
             .territory()
             .city_at(ME, x as f32, z as f32)
             .is_none()
-            && runtime.territory().owner(x, z) == Some(ME)
-    };
-    let before = resources(&runtime);
-    // Dry ground just past the city's edge, inside the national borders.
-    let dry = |x: i32, z: i32| {
-        (-2..=2)
-            .all(|dz| (-2..=2).all(|dx| runtime.map().is_land((x + dx) as f32, (z + dz) as f32)))
-    };
-    let reach = CITY_RADIUS as i32;
-    let wilds = (reach + 1..reach + 6)
-        .flat_map(|r| {
-            [
-                (0, 1),
-                (1, 0),
-                (0, -1),
-                (-1, 0),
-                (1, 1),
-                (-1, -1),
-                (1, -1),
-                (-1, 1),
-            ]
-            .map(|(dx, dz)| (sx as i32 + dx * r, sz as i32 + dz * r))
-        })
-        .find(|&(x, z)| far(x, z) && dry(x, z))
-        .expect("dry ground between the city and the border");
+    });
     let site_check = |building: BuildingType| {
         let def = runtime.building_def(building).unwrap().clone();
         check_tile(
