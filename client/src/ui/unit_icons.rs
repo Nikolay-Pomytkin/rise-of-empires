@@ -1,7 +1,7 @@
 //! The units' icons: a painted picture per unit and tier (a Hoplite, then a
 //! Pikeman…), the same for every player and culture
-//! (`assets/sprites/unit_icons/`), loaded at startup. Each is named after its
-//! tier's name in `units.roe`. A unit without one is shown by its portrait
+//! (`assets/sprites/unit_icons/`), requested on first use in the browser.
+//! Each is named after its tier's name in `units.roe`. A unit without one is shown by its portrait
 //! instead.
 
 use std::collections::HashMap;
@@ -9,9 +9,11 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use shared::UnitType;
 
+use crate::render::{art_entry, ArtEntry};
+
 /// Each unit tier's icon, for those that have one: (unit, tier).
 #[derive(Resource, Default)]
-pub struct UnitIcons(pub HashMap<(UnitType, u8), Handle<Image>>);
+pub struct UnitIcons(pub HashMap<(UnitType, u8), ArtEntry<Handle<Image>>>);
 
 /// The icon's file in `sprites/unit_icons/`, without `.png`: the tier's
 /// name in snake case ("Machine Gunner" is `machine_gunner`).
@@ -34,7 +36,8 @@ pub fn load_unit_icons(mut commands: Commands, server: Res<AssetServer>) {
         .into_iter()
         .map(|(unit, tier, name)| {
             let path = format!("sprites/unit_icons/{}.png", file_name(&name));
-            ((unit, tier), server.load(path))
+            let server = server.clone();
+            ((unit, tier), art_entry(move || server.load(path)))
         })
         .collect();
     commands.insert_resource(UnitIcons(icons));

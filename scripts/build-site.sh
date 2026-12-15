@@ -18,13 +18,14 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 node -e 'const major = Number(process.versions.node.split(".")[0]); if (!(major >= 20)) { console.error("Node.js 20+ is required, found " + process.versions.node); process.exit(1); }'
 
-# Only the production web copy uses palettes. Hash those exact bytes in
-# the client and ship them under the same logical names as the RGBA sheets.
+# Stage the exact textures the browser will fetch before hashing them in
+# client/build.rs. Native and plain Trunk builds use the original PNGs.
 mkdir -p target
-ROE_WEB_UNITS="$(mktemp -d "$PWD/target/web-units.XXXXXXXX")"
-export ROE_WEB_UNITS
-trap 'rm -rf "$ROE_WEB_UNITS"' EXIT
-python3 scripts/pack-web-units.py client/assets/sprites/units "$ROE_WEB_UNITS"
+ROE_WEB_SPRITES="$(mktemp -d "$PWD/target/web-sprites.XXXXXXXX")"
+export ROE_WEB_SPRITES
+trap 'rm -rf "$ROE_WEB_SPRITES"' EXIT
+python3 scripts/pack-web-units.py client/assets/sprites/units "$ROE_WEB_SPRITES/units"
+python3 scripts/pack-web-world.py client/assets/sprites "$ROE_WEB_SPRITES"
 
 rm -rf client/dist
 (
@@ -32,7 +33,11 @@ rm -rf client/dist
   # Trunk treats NO_COLOR=1 as an invalid color setting.
   env -u NO_COLOR trunk build --release --public-url /play/ --dist dist/play
 )
-cp "$ROE_WEB_UNITS"/*.png client/dist/play/assets/sprites/units/
+for group in terrain resources buildings units; do
+  dest="client/dist/play/assets/sprites/$group"
+  rm -f "$dest"/*.png
+  cp "$ROE_WEB_SPRITES/$group/"* "$dest/"
+done
 cp -R site/. client/dist/
 cargo run --quiet -p tools --bin wiki -- client/dist/wiki
 

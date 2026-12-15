@@ -12,8 +12,8 @@ fn main() {
     // so they also need no rebuild when an asset changes.
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         println!("cargo:rerun-if-changed=assets");
-        println!("cargo:rerun-if-env-changed=ROE_WEB_UNITS");
-        let web_units = env::var_os("ROE_WEB_UNITS").map(PathBuf::from);
+        println!("cargo:rerun-if-env-changed=ROE_WEB_SPRITES");
+        let web_sprites = env::var_os("ROE_WEB_SPRITES").map(PathBuf::from);
         let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
         let mut files = Vec::new();
         collect(&root, &mut files);
@@ -21,17 +21,29 @@ fn main() {
             .iter()
             .map(|file| {
                 let relative = file.strip_prefix(&root).unwrap();
-                let name = relative
+                let mut name = relative
                     .components()
                     .map(|part| part.as_os_str().to_str().expect("a UTF-8 asset name"))
                     .collect::<Vec<_>>()
                     .join("/");
-                // A plain trunk build serves the original sheets. In a
-                // production site the packaging script stages indexed PNGs.
-                let staged = web_units.as_ref().and_then(|dir| {
-                    name.strip_prefix("sprites/units/")
-                        .filter(|path| path.ends_with(".png"))
-                        .map(|path| dir.join(path))
+                // Production stages full-size WebP scenery and indexed PNG
+                // units. Hash the bytes and names shipped by build-site.sh.
+                let staged = web_sprites.as_ref().and_then(|root| {
+                    let sprite = name.strip_prefix("sprites/")?;
+                    let (group, _) = sprite.split_once('/')?;
+                    if !sprite.ends_with(".png") {
+                        return None;
+                    }
+                    let file = root.join(sprite);
+                    match group {
+                        "units" => Some(file),
+                        "terrain" | "resources" | "buildings" => {
+                            name.truncate(name.len() - 3);
+                            name.push_str("webp");
+                            Some(file.with_extension("webp"))
+                        }
+                        _ => None,
+                    }
                 });
                 let file = staged.as_ref().unwrap_or(file);
                 let bytes =

@@ -434,36 +434,68 @@ pub fn ui_command_card(
     let wanted = focus.and_then(|focus| focus.building());
     let wanted_category =
         wanted.and_then(|building| Some(session.info.as_ref()?.building_def(building)?.category));
-    // Every unit tier's painted icon, the same for everyone: on the
-    // training tiles and the upgrades' tooltips.
-    let tier_pictures: HashMap<(UnitType, u8), theme::Portrait> = unit_pictures
-        .0
-        .iter()
-        .map(|(&key, image)| {
-            let base = contexts.add_image(EguiTextureHandle::Strong(image.clone()));
-            (key, theme::Portrait { base, team: None })
-        })
-        .collect();
+    let Some(snapshot) = session.current.clone() else {
+        return;
+    };
+    let me = selection.active_player;
+    let Some(player) = snapshot.players.iter().find(|p| p.id == me).cloned() else {
+        return;
+    };
+    let card = choose_card(&snapshot, &selection, &session, input.armed);
+    // Register only the pictures this card can show. Registering a
+    // texture also starts its download in the browser.
+    let (training, research) = match &card {
+        Card::Train {
+            units, upgrades, ..
+        } => (units.as_slice(), *upgrades),
+        Card::Research { building_type, .. } => (&[][..], Some(*building_type)),
+        _ => (&[][..], None),
+    };
+    let mut tier_pictures = HashMap::new();
+    if let Some(info) = &session.info {
+        let mut register = |key| {
+            if let Some(image) = unit_pictures.0.get(&key) {
+                let base = contexts.add_image(EguiTextureHandle::Strong(Handle::clone(image)));
+                tier_pictures.insert(key, theme::Portrait { base, team: None });
+            }
+        };
+        for &unit in training {
+            register((unit, info.tier_of(Some(me), unit)));
+        }
+        if let Some(here) = research {
+            for tech in info
+                .tech_tree()
+                .techs
+                .iter()
+                .filter(|t| t.researched_at == here)
+            {
+                for effect in &tech.effects {
+                    if let shared::Effect::UnitUpgrade { unit, tier } = effect {
+                        register((*unit, *tier));
+                    }
+                }
+            }
+        }
+    }
     // Units to train: each one's icon for the player's tier of it, or else
     // its portrait in the player's own look (and their tier's) and colour.
-    let me = Some(selection.active_player);
-    let unit_icons: HashMap<UnitType, theme::Portrait> = UnitType::ALL
+    let unit_icons: HashMap<UnitType, theme::Portrait> = training
         .iter()
         .filter_map(|&unit| {
             let painted = session
                 .info
                 .as_ref()
-                .and_then(|info| tier_pictures.get(&(unit, info.tier_of(me, unit))));
+                .and_then(|info| tier_pictures.get(&(unit, info.tier_of(Some(me), unit))));
             if let Some(&picture) = painted {
                 return Some((unit, picture));
             }
             let tier = session
                 .info
                 .as_ref()
-                .map_or(1, |info| info.look_era(me, unit));
-            let layers = art
-                .as_ref()?
-                .portrait(EntityType::Unit(unit), cultures.of(me), tier)?;
+                .map_or(1, |info| info.look_era(Some(me), unit));
+            let layers =
+                art.as_ref()?
+                    .portrait(EntityType::Unit(unit), cultures.of(Some(me)), tier)?;
             Some((
                 unit,
                 theme::Portrait::register(&mut contexts, &layers, Some(selection.active_player)),
@@ -476,11 +508,23 @@ pub fn ui_command_card(
     let icons: HashMap<BuildingType, theme::Portrait> = BUILD_MENU
         .iter()
         .filter_map(|&building| {
+            if !matches!(card, Card::Build) {
+                return None;
+            }
+            let info = session.info.as_ref()?;
+            let category = info.building_def(building)?.category;
+            let visible = match placement.category {
+                Some(page) => category == page,
+                None => building == category_art(category),
+            };
+            if !visible {
+                return None;
+            }
             if let Some(image) = build_icons.0.get(&building) {
-                let base = contexts.add_image(EguiTextureHandle::Strong(image.clone()));
+                let base = contexts.add_image(EguiTextureHandle::Strong(Handle::clone(image)));
                 return Some((building, theme::Portrait { base, team: None }));
             }
-            let era = session.info.as_ref().map_or(1, |info| info.era_of(me));
+            let era = info.era_of(Some(me));
             let layers = art.as_ref()?.portrait(
                 EntityType::Building(building),
                 shared::Culture::European,
@@ -496,14 +540,6 @@ pub fn ui_command_card(
         return;
     };
     let well = super::bar_layout(ctx.viewport_rect(), &settings).commands;
-    let Some(snapshot) = session.current.clone() else {
-        return;
-    };
-    let me = selection.active_player;
-    let Some(player) = snapshot.players.iter().find(|p| p.id == me).cloned() else {
-        return;
-    };
-    let card = choose_card(&snapshot, &selection, &session, input.armed);
     // Leaving the citizens' build menu cancels placement and starts the
     // menu over.
     if !matches!(card, Card::Build) && (placement.placing.is_some() || placement.category.is_some())
