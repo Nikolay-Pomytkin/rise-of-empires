@@ -53,8 +53,14 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 - [ ] Blend roads, courtyards and surrounding terrain more naturally.
 - [ ] Break up repeated square foundations with entrance paths and worn ground.
 - [x] Give open water, harbours and shorelines distinct colour, light and motion.
-- [ ] Add variety to inland forests, rocks and grass.
+- [x] Shape winter snow into drifts with patches of exposed meadow.
+- [x] Rebuild temperate and winter mountain ranges and space inland details at least three tiles apart.
+- [ ] Add variety to the shapes of inland forests.
 - [ ] Explore seasonal atmosphere, including rain and snowfall.
+
+### Inland landscapes
+
+[First thaw](landscape/first-thaw.webp) and [temperate foothills](landscape/temperate.webp) show the new ridges in the native client at the same zoom. Snow recedes around exposed rock and tree roots. The forest floor darkens near trunks and loose stones gather at the foot of the slopes. Resource locations, walkable ground and shoreline details stay the same.
 
 ### Water and coastlines
 

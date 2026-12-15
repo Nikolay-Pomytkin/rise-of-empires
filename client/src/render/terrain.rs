@@ -26,7 +26,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite_render::AlphaMode2d;
-use shared::{Biome, GameMap, Terrain};
+use shared::{Biome, GameMap, MapNode, ResourceType, Terrain};
 
 use super::{layers, ArtAssets, TerrainLayer};
 use crate::iso::grid_to_screen;
@@ -475,6 +475,56 @@ struct Look {
     material: LookMaterial,
     /// Multiplies the vertex colour: a stand-in's tint, otherwise white.
     tint: [f32; 3],
+    /// The meadow and snow shaders use red and blue for tree and rock proximity.
+    cover: bool,
+}
+
+/// Temporary per-corner weights for the forest floor and the foot of a ridge.
+/// Stamp each static node once, taking the strongest influence of each kind.
+/// Adjacent chunks then agree at every shared vertex without another texture.
+struct GroundCover {
+    half: i32,
+    side: usize,
+    weights: Vec<Vec2>,
+}
+
+impl GroundCover {
+    fn new(half: i32, nodes: &[MapNode]) -> Self {
+        let side = (2 * half + 2) as usize;
+        let mut weights = vec![Vec2::ZERO; side * side];
+        for node in nodes {
+            let (radius, channel) = match node.resource {
+                ResourceType::Wood => (3.0, 0),
+                ResourceType::Stone => (5.5, 1),
+                _ => continue,
+            };
+            let [x, _, z] = node.position;
+            // Corner (0, 0) in this buffer is half a tile beyond the first centre.
+            let centre = Vec2::new(x, z) + Vec2::splat(half as f32 + 0.5);
+            let lo = (centre - radius).ceil().max(Vec2::ZERO).as_uvec2();
+            let hi = (centre + radius)
+                .floor()
+                .as_uvec2()
+                .min(UVec2::splat(side as u32 - 1));
+            for row in lo.y..=hi.y {
+                for col in lo.x..=hi.x {
+                    let d = centre.distance(Vec2::new(col as f32, row as f32)) / radius;
+                    let weight = 1. - smooth(((d - 0.13) / 0.87).clamp(0., 1.));
+                    let at = &mut weights[row as usize * side + col as usize][channel];
+                    *at = at.max(weight);
+                }
+            }
+        }
+        Self {
+            half,
+            side,
+            weights,
+        }
+    }
+
+    fn corner(&self, x: i32, z: i32) -> Vec2 {
+        self.weights[(z + self.half) as usize * self.side + (x + self.half) as usize]
+    }
 }
 
 /// With art, land draws with the coast-cut land material and water with the
@@ -506,6 +556,7 @@ pub fn spawn_terrain_chunks(
     assets: TerrainAssets,
     art: Option<&ArtAssets>,
     map: &GameMap,
+    nodes: &[MapNode],
     scenery: bool,
 ) -> usize {
     let TerrainAssets {
@@ -518,12 +569,23 @@ pub fn spawn_terrain_chunks(
     let coast = CoastField::new(map);
     let depth = DepthField::new(map);
     let coast_image = images.add(coast.image(&depth));
+    let cover = GroundCover::new(map.half(), nodes);
     let looks: Vec<[Look; 3]> = TerrainLayer::ALL
         .iter()
         .map(|&layer| {
             Biome::ALL.map(|biome| match art {
                 Some(art) => {
-                    let (texture, tint) = match art.terrain.biome_image(layer, biome) {
+                    let own = art.terrain.biome_image(layer, biome);
+                    // A stand-in is always ordinary colour, even on a snow mesh.
+                    let shading = if own.is_some() {
+                        biome as u8 as f32
+                    } else {
+                        -1.
+                    };
+                    let use_cover = own.is_some()
+                        && layer == TerrainLayer::Grass
+                        && matches!(biome, Biome::Temperate | Biome::Winter);
+                    let (texture, tint) = match own {
                         Some(own) => (own, [1.0; 3]),
                         None => {
                             let (source, tint) = stand_in(layer, biome);
@@ -569,12 +631,16 @@ pub fn spawn_terrain_chunks(
                                         0.0
                                     },
                                     0.0,
-                                    biome as u8 as f32,
+                                    shading,
                                 ),
                             }))
                         }
                     };
-                    Look { material, tint }
+                    Look {
+                        material,
+                        tint,
+                        cover: use_cover,
+                    }
                 }
                 // Plain colours if the art manifest failed to load.
                 None => Look {
@@ -584,6 +650,7 @@ pub fn spawn_terrain_chunks(
                         ..default()
                     })),
                     tint: [1.0; 3],
+                    cover: false,
                 },
             })
         })
@@ -694,6 +761,11 @@ pub fn spawn_terrain_chunks(
                         .map(|(i, &grid)| {
                             let [r, g, b] = match layer {
                                 TerrainLayer::Water => water_color(biome, depth.sample(grid)),
+                                TerrainLayer::Grass if look.cover => {
+                                    let (cx, cz) = corners[i];
+                                    let weights = cover.corner(cx, cz);
+                                    [weights.x, ground_tint(grid)[1], weights.y]
+                                }
                                 _ => ground_tint(grid),
                             };
                             let [tr, tg, tb] = look.tint;
@@ -780,6 +852,32 @@ pub(super) fn lattice(x: i32, z: i32, seed: u32) -> f32 {
 mod tests {
     use super::*;
     use shared::MapKind;
+
+    #[test]
+    fn ground_cover_is_local_and_independent_of_node_order() {
+        let node = |resource, x, z| MapNode {
+            id: shared::EntityId(1),
+            resource,
+            position: [x, 0., z],
+        };
+        let mut nodes = [
+            node(ResourceType::Wood, -0.5, -0.5),
+            node(ResourceType::Wood, 0.5, -0.5),
+            node(ResourceType::Stone, -0.5, -0.5),
+            node(ResourceType::Wood, -8., -8.),
+            node(ResourceType::Stone, 8., 8.),
+        ];
+        let field = GroundCover::new(8, &nodes);
+        assert_eq!(field.corner(0, 0), Vec2::ONE);
+        assert_eq!(field.corner(1, 0).x, 1.);
+        assert_eq!(field.corner(0, 3).x, 0.);
+        assert!(field.corner(0, 3).y > 0.);
+        assert_eq!(field.corner(0, 6), Vec2::ZERO);
+        assert!(field.corner(-8, -8).x > 0.);
+        assert!(field.corner(9, 9).y > 0.);
+        nodes.reverse();
+        assert_eq!(field.weights, GroundCover::new(8, &nodes).weights);
+    }
 
     #[test]
     fn coast_is_sand_and_depth_grows_offshore() {

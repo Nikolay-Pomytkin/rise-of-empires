@@ -419,7 +419,7 @@ PORTRAITS = {
     "lumber_mill": (models.lumber_mill, (0, 0, 0.5), 2.4, 22, True),
     "smelter": (models.smelter, (0, 0, 0.6), 2.4, 22, True),
     "stone_quarry": (models.stone_quarry, (0, 0, 0.42), 2.4, 22, False),
-    "mountain": (lambda: terra.mountain(0), (0, 0, 2.4), 6.8, 12, False),
+    "mountain": (lambda: terra.mountain(0), (0, 0, 1.65), 5.0, 12, False),
     "fish": (models.fish, (0.05, -0.03, 0.13), 1.3, 26, False),
     "university": (models.university, (0.1, 0.1, 1.3), 4.3, 18, True),
     "university_mediterranean": (models.university_mediterranean, (0.1, 0.1, 1.3), 4.3, 18, True),

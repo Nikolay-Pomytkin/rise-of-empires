@@ -422,6 +422,7 @@ fn spawn_terrain(
         },
         art.as_deref(),
         map,
+        info.nodes(),
         settings.scenery,
     );
     // Ground details keep clear of what never moves: trees, peaks, seeps

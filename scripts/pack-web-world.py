@@ -11,10 +11,11 @@ from PIL import Image
 def pack(path, dest):
     with Image.open(path) as source:
         image = source.convert("RGBA")
-    # Team brightness and the four independent wave channels are data.
+    # The team masks, waves and winter ground carry independent data channels.
     # A lossy WebP would smear channels together during colour conversion.
     data = path.stem.endswith("_team") or (
-        path.parent.name == "terrain" and path.stem.partition("_")[0] == "water"
+        path.parent.name == "terrain"
+        and (path.stem.partition("_")[0] == "water" or path.stem == "grass_winter")
     )
     image.save(dest, format="WEBP", quality=94, lossless=data, exact=True)
     # Cutouts and contact shadows also determine which unit is occluded.
