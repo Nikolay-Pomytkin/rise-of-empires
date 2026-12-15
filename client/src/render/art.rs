@@ -476,11 +476,25 @@ pub struct ArtAssets {
     unit_eras: Vec<u8>,
 }
 
+/// Avoid formatting the keys every frame while a stage is arriving.
+fn scaffold_keys(footprint: u32) -> [&'static str; 3] {
+    const KEYS: [[&str; 3]; shared::MAX_FOOTPRINT as usize - 1] = [
+        ["scaffold_foundation_2", "scaffold_frame_2", "scaffold_2"],
+        ["scaffold_foundation_3", "scaffold_frame_3", "scaffold_3"],
+        ["scaffold_foundation_4", "scaffold_frame_4", "scaffold_4"],
+        ["scaffold_foundation_5", "scaffold_frame_5", "scaffold_5"],
+        ["scaffold_foundation_6", "scaffold_frame_6", "scaffold_6"],
+    ];
+    KEYS[(footprint.clamp(2, shared::MAX_FOOTPRINT) - 2) as usize]
+}
+
 /// When a piece of art loads.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Group {
     /// At startup, for good.
     Always,
+    /// When construction is visible, even on desktop.
+    Worksite,
     /// With a match that has a player of this culture, in the eras whose
     /// look it is.
     Culture(Culture),
@@ -500,6 +514,8 @@ enum Group {
 struct Catalog {
     /// Sprites that load at startup.
     always: Vec<(String, SpriteDef)>,
+    /// One set of stages per footprint, shared by every era and culture.
+    worksites: Vec<(String, SpriteDef)>,
     /// Sprites with a look per culture or per era (buildings, a farm's
     /// stages, dockyards), by manifest name: they load as the cultures and
     /// eras in a match draw them.
@@ -566,6 +582,7 @@ impl Catalog {
             catalog.groups.insert(name.clone(), group);
             match group {
                 Group::Always => catalog.always.push((name, def)),
+                Group::Worksite => catalog.worksites.push((name, def)),
                 Group::Culture(_) | Group::Shared => {
                     // Seated groups share all universities' bench coordinates.
                     // They follow the university, not ordinary culture fallback.
@@ -679,6 +696,9 @@ fn group_of(
     eras: &[Option<String>],
     own: &HashSet<String>,
 ) -> Group {
+    if name.starts_with("scaffold_") {
+        return Group::Worksite;
+    }
     if wonders.contains(&without_era(name, eras)) {
         return Group::Wonder;
     }
@@ -1400,12 +1420,22 @@ impl ArtAssets {
         .find_map(|name| self.sprite(name))
     }
 
-    /// Construction scaffolding for a building of `footprint` tiles.
-    pub fn scaffold(&self, footprint: u32) -> Option<&ArtSprite> {
-        self.sprite(&format!(
-            "scaffold_{}",
-            footprint.clamp(2, shared::MAX_FOOTPRINT)
-        ))
+    /// The site's foundation, frame and full scaffold, in that order.
+    /// Looking up a layer starts its download only if requested. A late
+    /// image can then fall back to an earlier one already in memory.
+    pub(crate) fn scaffold(
+        &self,
+        footprint: u32,
+        stage: usize,
+        request: bool,
+    ) -> Option<&ArtSprite> {
+        let key = scaffold_keys(footprint)[stage];
+        let entry = self.sprites.get(key)?;
+        if request {
+            Some(LazyLock::force(entry))
+        } else {
+            LazyLock::get(entry)
+        }
     }
 
     /// HUD portrait for an entity, if one exists: draw its base, then its
@@ -1886,12 +1916,19 @@ pub fn load_art_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         .filter(|(name, _)| era_of_name(name, &era_keys).is_none())
         .map(|(name, path)| (name.clone(), portrait_entry(&asset_server, path)))
         .collect();
-    let catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
-    let sprites: HashMap<_, _> = catalog
+    let mut catalog = Catalog::new(manifest, &wonder_names(), &era_keys);
+    let mut sprites: HashMap<_, _> = catalog
         .always
         .iter()
         .map(|(name, def)| (name.clone(), sprite_entry(&asset_server, def, density)))
         .collect();
+    // A completed starting city and any construction hidden by fog
+    // need no site images. Ask for them only from ArtAssets::scaffold.
+    for (name, def) in catalog.worksites.drain(..) {
+        let server = asset_server.clone();
+        let load = move || sprite_art(&server, &def, density);
+        sprites.insert(name, LazyLock::new(Box::new(load)));
+    }
 
     info!("Loaded art manifest: {} shared sprites", sprites.len());
     let mut art = ArtAssets {
@@ -2664,14 +2701,13 @@ mod tests {
                 );
             }
         }
-        // Wonders (6 tiles) go up inside their own size of scaffold.
-        let data = sim::GameData::embedded();
-        for def in &data.building_defs.buildings {
-            let name = format!("scaffold_{}", def.footprint.clamp(2, shared::MAX_FOOTPRINT));
-            assert!(
-                manifest.sprites.contains_key(&name),
-                "missing sprite {name}"
-            );
+        // Every site from a small field to a six-tile wonder has all
+        // three stages. A stage is shared across eras and cultures.
+        for n in 2..=shared::MAX_FOOTPRINT {
+            for key in scaffold_keys(n) {
+                let stage = &manifest.sprites[key];
+                assert_eq!(stage.path, format!("sprites/buildings/{key}.png"));
+            }
         }
         for name in [
             "tree_0",
@@ -2682,9 +2718,6 @@ mod tests {
             "mountain_2",
             "selection_ring",
             "selection_square",
-            "scaffold_2",
-            "scaffold_3",
-            "scaffold_4",
             "fish",
         ] {
             assert!(manifest.sprites.contains_key(name), "missing sprite {name}");
@@ -3086,7 +3119,9 @@ mod tests {
         assert_eq!(group("tree_0"), Group::Biome(Biome::Temperate));
         assert_eq!(group("tree_1_winter"), Group::Biome(Biome::Winter));
         assert_eq!(group("mountain_2_desert"), Group::Biome(Biome::Desert));
-        assert_eq!(group("scaffold_3"), Group::Always);
+        for key in (2..=shared::MAX_FOOTPRINT).flat_map(scaffold_keys) {
+            assert_eq!(group(key), Group::Worksite);
+        }
         assert_eq!(group("fish"), Group::Always);
 
         let catalog = Catalog::new(manifest, &wonders, &era_keys());

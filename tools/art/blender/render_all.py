@@ -26,6 +26,7 @@ import bpy  # noqa: E402
 import army  # noqa: E402
 import building_finish  # noqa: E402
 import caravan  # noqa: E402
+import construction  # noqa: E402
 import doodads  # noqa: E402
 import siege  # noqa: E402
 import fields  # noqa: E402
@@ -108,6 +109,16 @@ STATIC = {
     "university_asian": (models.university_asian, (-1.6, -1.6, 0), (1.6, 1.6, 2.6), True),
     "market": (models.market, (-1.6, -1.6, 0), (1.6, 1.6, 2.7), True),
     "temple": (models.temple, (-1.6, -1.6, 0), (1.6, 1.6, 3.4), True),
+    **{
+        f"scaffold_{stage}_{n}": (
+            lambda n=n, stage=stage: construction.site(n, framed=stage == "frame"),
+            (-n / 2 - 0.4, -n / 2 - 0.4, 0),
+            (n / 2 + 0.1, n / 2 + 0.1, n * 0.27 + 0.35),
+            False,
+        )
+        for stage in ("foundation", "frame")
+        for n in range(2, 7)
+    },
     "scaffold_2": (lambda: models.scaffold(2), (-1.25, -1.25, 0), (1.1, 1.1, 1.35), False),
     "scaffold_3": (lambda: models.scaffold(3), (-1.75, -1.75, 0), (1.6, 1.6, 1.95), False),
     "scaffold_4": (lambda: models.scaffold(4), (-2.25, -2.25, 0), (2.1, 2.1, 2.55), False),

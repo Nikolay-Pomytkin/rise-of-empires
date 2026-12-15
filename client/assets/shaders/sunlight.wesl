@@ -195,6 +195,11 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         let composite = (cool*occlusion + honey*rim + spill*halo + lamp*fire) / max(0.0001,alpha);
         color = vec4(composite, min(1.0,alpha));
     }
+    // The worksite's wood and its projected shadow fade in step.
+    // Hulls use the tag for direction, so keep their path separate.
+    if light.w >= 0.0 {
+        color.a *= 1.0 - f32(get_tag(mesh.instance_index)) / 255.0;
+    }
     color.a *= light.y;
     if color.a<0.002 {discard;}
 @if(TONEMAP_IN_SHADER)

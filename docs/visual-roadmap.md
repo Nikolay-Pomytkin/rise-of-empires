@@ -1,12 +1,13 @@
 # Visual overhaul roadmap
 
-**In review are living settlements, fog of war and move markers.** Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
+Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
 
 ## Merged
 
 - [x] [Units and movement](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/153) — updated anatomy, animations, movement speed and team colours. See the [unit review](miniatures.md).
 - [x] [Buildings and city growth](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/154) — distinct building silhouettes and three city sizes on 5×5 lots.
 - [x] [Day and night](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/155) — moving sun, shadows, local lights, reflections and animated scholars. See the [native captures and lighting notes](district-light.md).
+- [x] [Settlement activity, fog of war and move orders](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/156) — occupied buildings, cloud cover at the frontier and compass feedback.
 
 ## 1. Living settlements
 
@@ -16,10 +17,25 @@ Use the occupied university benches as a model. Tie activity to existing game st
 - [x] Turn waterwheels, vary furnace glow and add smoke to chimneys.
 - [x] Bring markets to life with vendors, customers and moving awnings.
 - [x] Show training activity at barracks while units are in production.
-- [ ] Give flags, banners and vegetation a common wind direction with varied timing.
-- [ ] Show construction progress through distinct visual stages.
+- [x] Carry gusts through freestanding flags, banners and tree canopies.
+- [x] Show construction progress through distinct visual stages.
 
 [Watch the district in motion](living-settlements.webp). The 37 building looks include seven stables, six mills, eight smelters, eight markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
+
+### Wind and construction
+
+[Watch the flags and trees](settlement-wind.webp) in a native client capture at 20 ticks per second. Look at the free corners of the fabric and the treetops. The poles and tree roots stay put. The same gust moves along the street, while each flag ripples on its own timing. Scenery controls the wind. Pausing holds the pose.
+
+[Watch a barracks go up](construction.webp) in an accelerated native capture. The foundation gives way to a timber frame around 25% and full scaffolding around 55%. The scaffold and its shadow fade together from 72%. The surrounding road appears on completion. These stages show actual progress with Scenery on or off. Walls and gates keep their own construction treatment.
+
+To inspect both at normal gameplay zoom, run from the repository root in a debug build.
+
+```bash
+ROE_SCENERY=1 ROE_HOUR=14.7 ROE_CAPTURE_TICK=17 cargo run -p client -- --dev-capture breeze target/breeze.png
+ROE_SCENERY=1 ROE_HOUR=14.7 cargo run -p client -- --dev-capture worksites target/worksites.png
+```
+
+The second view compares four barracks at 12%, 42%, 76% and completion. Omit `ROE_SCENERY` for a still comparison or set `ROE_HOUR=22` to check the team colours after dark.
 
 ## 2. Late-era cultural identity
 
