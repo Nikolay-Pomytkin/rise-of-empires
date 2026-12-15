@@ -655,3 +655,26 @@ fn a_hard_opponent_left_in_peace_wins_a_wonders_match_by_its_wonders() {
     }
     panic!("no win in two hours: {most} wonders at most");
 }
+
+#[test]
+fn even_easy_can_settle_a_port_from_an_inland_start() {
+    for map in [MapKind::Islands, MapKind::EastWest, MapKind::NorthSouth] {
+        let setup = SkirmishSetup {
+            map,
+            opening: Opening::Inland,
+            ..SkirmishSetup::against_ai(1, AiDifficulty::Easy)
+        };
+        let mut runtime = SimRuntime::start_skirmish(20, 7, &setup).0;
+        let ai = PlayerId(2);
+        let mut reached = false;
+        for _ in 0..30 {
+            let snapshot = run(&mut runtime, 1200);
+            if count(&snapshot, ai, EntityType::Building(BuildingType::Dockyard)) > 0 {
+                assert_eq!(count(&snapshot, ai, TOWN_CENTER), 2);
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{map:?}: no port after 30 minutes");
+    }
+}

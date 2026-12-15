@@ -144,6 +144,44 @@ pub fn layer_of(map: &GameMap, x: i32, z: i32) -> TerrainLayer {
     TerrainLayer::Grass
 }
 
+/// Linear, premultiplied flow at tile centres. The coast sampler interpolates
+/// it across bends. A single texel lets other maps bypass the shader lookup.
+fn current_image(map: &GameMap) -> Image {
+    let half = if map.kind() == shared::MapKind::Riverlands {
+        map.half()
+    } else {
+        0
+    };
+    let side = (2 * half + 1) as u32;
+    let mut data = Vec::with_capacity((side * side * 4) as usize);
+    for z in -half..=half {
+        for x in -half..=half {
+            let tile = map.river(x, z);
+            let [u, v] = tile.flow.map(|d| (i16::from(d) + 128) as u8);
+            // Let the current dissipate as the channel fans into the bay.
+            // Use the same north-to-south coordinates as the river generator.
+            let downstream = (z + half) as f32 / (side - 1).max(1) as f32;
+            let strength = if tile.flow == [0, 0] {
+                0.
+            } else {
+                1. - shows(downstream, (0.69, 0.82))
+            };
+            data.extend([u, v, (strength * 255.).round() as u8, 255]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
 /// How much of the land round each tile is land: 1 for land, 0 for water,
 /// blurred over a few tiles ([`COAST_BLUR`]). Off the map is water. Read
 /// with linear filtering between tile centres and cut at a threshold, it
@@ -569,6 +607,7 @@ pub fn spawn_terrain_chunks(
     let coast = CoastField::new(map);
     let depth = DepthField::new(map);
     let coast_image = images.add(coast.image(&depth));
+    let currents = images.add(current_image(map));
     let cover = GroundCover::new(map.half(), nodes);
     let looks: Vec<[Look; 3]> = TerrainLayer::ALL
         .iter()
@@ -597,6 +636,7 @@ pub fn spawn_terrain_chunks(
                         TerrainLayer::Water => {
                             LookMaterial::Water(water_materials.add(super::WaterMaterial {
                                 ripples: texture,
+                                currents: currents.clone(),
                                 tide: Vec4::new(0., 1., 0., biome as u8 as f32),
                                 params: Vec4::new(
                                     art.terrain.tiles,
@@ -852,6 +892,33 @@ pub(super) fn lattice(x: i32, z: i32, seed: u32) -> f32 {
 mod tests {
     use super::*;
     use shared::MapKind;
+
+    #[test]
+    fn current_texture_follows_the_river_and_fades_out_at_sea() {
+        let map = GameMap::generate(MapKind::Riverlands, 7, 256);
+        let image = current_image(&map);
+        let pixels = image.data.as_ref().unwrap();
+        let mut flowing = 0;
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            let x = (i % 513) as i32 - 256;
+            let z = (i / 513) as i32 - 256;
+            if pixel[2] != 0 {
+                flowing += 1;
+                assert_eq!(layer_of(&map, x, z), TerrainLayer::Water);
+                assert_eq!(
+                    map.river(x, z).flow,
+                    [
+                        (i16::from(pixel[0]) - 128) as i8,
+                        (i16::from(pixel[1]) - 128) as i8
+                    ]
+                );
+                assert!(z < 166);
+            }
+        }
+        assert!(flowing > 1000);
+        let still = current_image(&GameMap::generate(MapKind::Open, 7, 64));
+        assert_eq!(still.data.unwrap(), [128, 128, 0, 255]);
+    }
 
     #[test]
     fn ground_cover_is_local_and_independent_of_node_order() {

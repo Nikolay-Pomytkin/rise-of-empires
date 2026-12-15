@@ -599,6 +599,8 @@ mod tests {
                 name: "Test game".to_owned(),
                 public: false,
                 settings: protocol::LobbySettings {
+                    map: shared::MapKind::Riverlands,
+                    opening: shared::Opening::Inland,
                     ai_opponents: 1,
                     ..Default::default()
                 },
@@ -626,6 +628,10 @@ mod tests {
         });
         let world = app.world();
         assert!(session(world).remote);
+        let map = session(world).info.as_ref().unwrap().map();
+        assert_eq!(map.kind(), shared::MapKind::Riverlands);
+        assert_eq!(map.opening(), shared::Opening::Inland);
+        let digest = map.digest();
         assert_eq!(session(world).player, PlayerId::PLAYER_1);
         let roster = world.resource::<MatchRoster>();
         assert_eq!(roster.seats.len(), 2);
@@ -691,6 +697,11 @@ mod tests {
         assert_eq!(
             *app.world().resource::<State<GameState>>().get(),
             GameState::InGame
+        );
+
+        assert_eq!(
+            session(app.world()).info.as_ref().unwrap().map().digest(),
+            digest
         );
 
         // Leaving the lobby leaves the match.

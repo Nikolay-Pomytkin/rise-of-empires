@@ -1,7 +1,7 @@
 //! Lobbies: where players gather before a match.
 
 use serde::{Deserialize, Serialize};
-use shared::{AiDifficulty, EmpireId, LeaderId, MapKind, PlayerId, VictoryCondition};
+use shared::{AiDifficulty, EmpireId, LeaderId, MapKind, Opening, PlayerId, VictoryCondition};
 
 /// Most characters in a player's or a lobby's name. Servers trim longer ones.
 pub const MAX_NAME_CHARS: usize = 24;
@@ -51,6 +51,7 @@ impl std::fmt::Debug for SessionToken {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LobbySettings {
     pub map: MapKind,
+    pub opening: Opening,
     /// Computer opponents. The server lowers it to the seats left free.
     pub ai_opponents: u8,
     /// Difficulty of every computer opponent.
@@ -69,6 +70,7 @@ impl Default for LobbySettings {
     fn default() -> Self {
         Self {
             map: MapKind::default(),
+            opening: Opening::Random,
             ai_opponents: 0,
             difficulty: AiDifficulty::default(),
             victory: VictoryCondition::default(),
@@ -158,6 +160,7 @@ pub struct LobbySummary {
     pub humans: u8,
     pub ai_opponents: u8,
     pub map: MapKind,
+    pub opening: Opening,
 }
 
 #[cfg(test)]

@@ -76,6 +76,60 @@ impl Biome {
     }
 }
 
+mod openings;
+mod regions;
+
+/// Where the first cities are founded. Old saved setups always started by water.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Opening {
+    Inland,
+    #[default]
+    Waterside,
+    Random,
+}
+
+impl Opening {
+    pub const ALL: [Self; 3] = [Self::Inland, Self::Waterside, Self::Random];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Inland => "Inland",
+            Self::Waterside => "Waterside",
+            Self::Random => "Random",
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Inland => "Start away from water. Expand to the coast to build a dockyard.",
+            Self::Waterside => "Start with water inside your first city's borders.",
+            Self::Random => "One roll for everyone. 70% Inland, 30% Waterside.",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|opening| opening.label().eq_ignore_ascii_case(text.trim()))
+    }
+
+    /// Roll once per match, independently of the terrain generator's RNG.
+    pub fn resolve(self, seed: u64) -> Self {
+        match self {
+            Self::Random if Rng(seed ^ 0x6f70_656e_696e_6773).next() % 10 < 7 => Self::Inland,
+            Self::Random => Self::Waterside,
+            opening => opening,
+        }
+    }
+}
+
+/// Flow of the water at this tile. Affects rendering only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RiverTile {
+    /// Downstream (x,z), in signed normalized bytes. Zero away from the river.
+    pub flow: [i8; 2],
+}
+
 /// Map layouts the generator knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum MapKind {
@@ -92,11 +146,21 @@ pub enum MapKind {
     NorthSouth,
     /// Land everywhere. Useful for tests and sandbox play.
     Open,
+    Riverlands,
+    InlandSea,
+    TwinBays,
 }
 
 impl MapKind {
     /// The maps a player can pick for a match.
-    pub const CHOICES: [MapKind; 3] = [MapKind::Islands, MapKind::EastWest, MapKind::NorthSouth];
+    pub const CHOICES: [Self; 6] = [
+        Self::Islands,
+        Self::EastWest,
+        Self::NorthSouth,
+        Self::Riverlands,
+        Self::InlandSea,
+        Self::TwinBays,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -104,6 +168,9 @@ impl MapKind {
             MapKind::EastWest => "East–West",
             MapKind::NorthSouth => "North–South",
             MapKind::Open => "Open Land",
+            Self::Riverlands => "Riverlands",
+            Self::InlandSea => "Inland Sea",
+            Self::TwinBays => "Twin Bays",
         }
     }
 
@@ -117,8 +184,9 @@ impl MapKind {
                 .collect()
         };
         let wanted = squash(text);
-        [Self::Islands, Self::EastWest, Self::NorthSouth, Self::Open]
+        Self::CHOICES
             .into_iter()
+            .chain([Self::Open])
             .find(|kind| squash(&format!("{kind:?}")) == wanted || squash(kind.label()) == wanted)
     }
 
@@ -129,6 +197,11 @@ impl MapKind {
             MapKind::EastWest => "Two great lands, west and east, split by a channel",
             MapKind::NorthSouth => "Two great lands, north and south, split by a channel",
             MapKind::Open => "Land everywhere",
+            Self::Riverlands => {
+                "Two tributaries join a winding river that ships can enter from the sea."
+            }
+            Self::InlandSea => "A central sea with islands, ringed by continuous land.",
+            Self::TwinBays => "Two bays cut deep into the land, leaving a narrow bridge.",
         }
     }
 }
@@ -254,11 +327,16 @@ pub const MAX_STARTS: usize = 8;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameMap {
     kind: MapKind,
+    #[serde(default)]
+    opening: Opening,
     /// Tiles run from `-half` to `half` on both axes.
     half: i32,
     side: usize,
     /// Row-major by z, then x.
     tiles: Vec<Terrain>,
+    /// Only Riverlands needs a current field.
+    #[serde(default)]
+    river: Vec<RiverTile>,
     /// Player start positions (grid x, z), on land, one per player in
     /// player order.
     starts: Vec<(f32, f32)>,
@@ -282,25 +360,52 @@ impl GameMap {
     /// (between two and [`MAX_STARTS`]). The layout depends on the number of
     /// players: an islands map has one island each.
     pub fn generate_for_players(kind: MapKind, seed: u64, half: i32, players: usize) -> Self {
+        Self::generate_with_opening(kind, seed, half, players, Opening::Waterside)
+    }
+
+    pub fn generate_with_opening(
+        kind: MapKind,
+        seed: u64,
+        half: i32,
+        players: usize,
+        opening: Opening,
+    ) -> Self {
+        let opening = opening.resolve(seed);
         let half = half.max(1);
         let side = (half * 2 + 1) as usize;
         let players = players.clamp(MIN_STARTS, MAX_STARTS);
+        let mut river = Vec::new();
         let (tiles, starts) = match kind {
             MapKind::Open => (vec![Terrain::Land; side * side], open_starts(half, players)),
             MapKind::Islands => islands(seed, half, players),
             MapKind::EastWest => split(seed, half, players, Split::EastWest),
             MapKind::NorthSouth => split(seed, half, players, Split::NorthSouth),
+            MapKind::Riverlands | MapKind::InlandSea | MapKind::TwinBays => {
+                let (tiles, currents) = regions::generate(kind, seed, half);
+                river = currents;
+                (tiles, Vec::new())
+            }
         };
         let mut map = Self {
             kind,
+            opening: if kind == MapKind::Open {
+                Opening::Waterside
+            } else {
+                opening
+            },
             half,
             side,
             tiles,
+            river,
             starts,
             biomes: Vec::new(),
             terrain_digest: 0,
             digest: 0,
         };
+        // Preserve the original coast placements (and replay hashes) for old setups.
+        if kind != MapKind::Open && (map.starts.is_empty() || opening == Opening::Inland) {
+            map.starts = openings::starts(&map, seed, players, opening);
+        }
         // Climate comes last and reads only the finished land and water, so
         // it never moves a coast or a start; and resources are placed from
         // the terrain's fingerprint, which leaves it out.
@@ -318,6 +423,11 @@ impl GameMap {
         for tile in &self.tiles {
             h.u8(*tile as u8);
         }
+        if self.opening == Opening::Inland {
+            // Inland opponents plan an expansion towards the sea. Preserve
+            // hashes for all maps generated before openings were selectable.
+            h.u8(1);
+        }
         for (x, z) in &self.starts {
             h.f32(*x);
             h.f32(*z);
@@ -327,6 +437,11 @@ impl GameMap {
             h.u8(*biome as u8);
         }
         (terrain, h.finish())
+    }
+
+    /// Resolved at generation, so opponents can plan their first expansion.
+    pub fn opening(&self) -> Opening {
+        self.opening
     }
 
     pub fn kind(&self) -> MapKind {
@@ -348,6 +463,16 @@ impl GameMap {
         let col = (x + self.half) as usize;
         let row = (z + self.half) as usize;
         self.tiles[row * self.side + col]
+    }
+
+    pub fn river(&self, x: i32, z: i32) -> RiverTile {
+        if self.river.is_empty()
+            || x.unsigned_abs() > self.half as u32
+            || z.unsigned_abs() > self.half as u32
+        {
+            return RiverTile::default();
+        }
+        self.river[(z + self.half) as usize * self.side + (x + self.half) as usize]
     }
 
     /// Climate of the tile at integer grid coordinates. Off the map, that of
@@ -474,10 +599,14 @@ impl GameMap {
     /// The map's separate stretches of dry land: which one each land tile
     /// is on.
     pub fn land_regions(&self) -> LandRegions {
+        self.regions(Terrain::Land)
+    }
+
+    fn regions(&self, terrain: Terrain) -> LandRegions {
         let mut regions = vec![0u32; self.tiles.len()];
         let mut count = 0;
         for start in 0..self.tiles.len() {
-            if regions[start] != 0 || self.tiles[start] != Terrain::Land {
+            if regions[start] != 0 || self.tiles[start] != terrain {
                 continue;
             }
             count += 1;
@@ -493,7 +622,7 @@ impl GameMap {
                     (col + 1 < self.side).then(|| i + 1),
                 ];
                 for j in neighbours.into_iter().flatten() {
-                    if regions[j] == 0 && self.tiles[j] == Terrain::Land {
+                    if regions[j] == 0 && self.tiles[j] == terrain {
                         regions[j] = count;
                         stack.push(j);
                     }
@@ -1308,9 +1437,11 @@ mod tests {
         }
         GameMap {
             kind: MapKind::Open,
+            opening: Opening::Waterside,
             half,
             side,
             tiles,
+            river: Vec::new(),
             starts: Vec::new(),
             biomes: vec![Biome::Temperate; side * side],
             terrain_digest: 0,
@@ -1386,7 +1517,11 @@ mod tests {
                     let map = GameMap::generate_for_players(kind, seed, HALF, players);
                     let land = land_fraction(&map);
                     assert!(
-                        (0.25..0.8).contains(&land),
+                        if kind == MapKind::InlandSea {
+                            (0.65..0.90).contains(&land)
+                        } else {
+                            (0.25..0.8).contains(&land)
+                        },
                         "{kind:?}, {players} players, seed {seed}: land {land}"
                     );
                 }
@@ -1593,19 +1728,44 @@ mod tests {
     }
 
     #[test]
-    fn map_edge_is_ocean() {
+    fn only_the_inland_sea_is_enclosed() {
         for kind in MapKind::CHOICES {
             for players in [2, MAX_STARTS] {
                 let map = GameMap::generate_for_players(kind, 12345, HALF, players);
                 for i in -HALF..=HALF {
                     for (x, z) in [(i, HALF), (i, -HALF), (HALF, i), (-HALF, i)] {
-                        assert_eq!(map.terrain(x, z), Terrain::Water, "{kind:?} ({x}, {z})");
+                        let rim = if kind == MapKind::InlandSea {
+                            Terrain::Land
+                        } else {
+                            Terrain::Water
+                        };
+                        assert_eq!(map.terrain(x, z), rim, "{kind:?} ({x}, {z})");
                     }
                 }
             }
         }
         let map = GameMap::generate(MapKind::Islands, 12345, HALF);
         assert_eq!(map.terrain(HALF + 1, 0), Terrain::Water);
+    }
+
+    #[test]
+    fn random_is_one_reproducible_opening_for_the_whole_map() {
+        let inland = (0..1000)
+            .filter(|&seed| Opening::Random.resolve(seed) == Opening::Inland)
+            .count();
+        assert!((650..750).contains(&inland));
+        for kind in MapKind::CHOICES {
+            for seed in [1, 7, 99] {
+                let generate =
+                    |opening| GameMap::generate_with_opening(kind, seed, HALF, 4, opening);
+                let explicit = generate(Opening::Random.resolve(seed));
+                assert_eq!(generate(Opening::Random).digest(), explicit.digest());
+                assert_eq!(
+                    generate(Opening::Waterside).digest(),
+                    GameMap::generate_for_players(kind, seed, HALF, 4).digest()
+                );
+            }
+        }
     }
 
     #[test]

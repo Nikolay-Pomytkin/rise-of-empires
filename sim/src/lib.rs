@@ -61,6 +61,7 @@ pub struct SimPlugin {
     pub rng_seed: u64,
     /// Map layout to generate.
     pub map: shared::MapKind,
+    pub opening: shared::Opening,
     /// Start positions the map is generated with (at least two).
     pub players: u8,
 }
@@ -71,6 +72,7 @@ impl Default for SimPlugin {
             tick_rate: 20,
             rng_seed: 12345,
             map: shared::MapKind::default(),
+            opening: shared::Opening::default(),
             players: 2,
         }
     }
@@ -93,11 +95,12 @@ impl bevy_app::Plugin for SimPlugin {
             .insert_resource(Cheats::default())
             .insert_resource(Victory::default())
             .insert_resource(Requirements::default())
-            .insert_resource(WorldMap(shared::GameMap::generate_for_players(
+            .insert_resource(WorldMap(shared::GameMap::generate_with_opening(
                 self.map,
                 self.rng_seed,
                 WORLD_HALF_EXTENT as i32,
                 usize::from(self.players),
+                self.opening,
             )))
             .insert_resource(EntityIdGenerator::default())
             .insert_resource(world::MapNodes::default())
