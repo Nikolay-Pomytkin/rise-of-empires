@@ -21,7 +21,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var ripples: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ripples_sampler: sampler;
 // (texture repeat in tiles, the map's half side in tiles, 1 with the scenery
-// setting on else 0, unused)
+// setting on else 0, lighting enabled)
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var coast: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var coast_sampler: sampler;
@@ -83,7 +83,32 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let rolling = line * near * near * lengths * smoothstep(0.35, 0.75, (a.r + b.r) * 0.5);
     // Froth at the waterline itself, which never quite goes.
     let froth = smoothstep(0.38, 0.46, land) * (0.55 + 0.45 * b.r);
-    let foam = clamp(max(rolling * 0.8, froth * 0.75), 0.0, 1.0) * params.z;
+    var foam = clamp(max(rolling * 0.8, froth * 0.75), 0.0, 1.0) * params.z;
+    if params.w > 0.5 {
+        // The shoals and dark channels stay fixed to the seabed. Moving
+        // ripples and intermittent sun glints remain independent above them.
+        let contour = smoothstep(0.08,0.84,mesh.color.g+0.3*(wobble-0.5));
+        let shoal = max(contour,smoothstep(0.0,0.36,land+0.18*(wobble-0.5)));
+        let bed = mix(vec3(0.80,0.96,0.91),vec3(1.08,1.12,0.92),wobble);
+        let palette = color.rgb*mix(vec3(0.52,1.01,0.86),vec3(0.64,0.49,0.58),shoal);
+        let sea = palette*bed + vec3(0.009,0.021,0.033);
+        let sparkle = smoothstep(0.77,0.96,crest)*smoothstep(0.34,0.69,wobble);
+        // A broken edge to the foam. Calm stretches expose the wet sand.
+        let broken = smoothstep(0.36,0.85,0.35*a.r+0.3*b.r+0.35*lengths);
+        foam = froth*(0.18+0.68*broken)*params.z;
+        // Short swashes, broken up at a smaller scale than the dune or
+        // seabed noise. Keep the extra work inside the surf band.
+        var lip = 0.0;
+        if near > 0.0 && params.z > 0.5 {
+            let chop = value_noise(grid*2.35 + vec2(0.23*t,-0.16*t));
+            let run = fract(phase + 0.38*chop + (a.r-b.r)*0.17);
+            let curl = smoothstep(0.46,0.84,run)*(1.0-smoothstep(0.84,1.0,run));
+            lip = curl*near*broken*smoothstep(0.34,0.77,chop);
+            foam = min(1.0,foam*(0.50+0.73*chop));
+        }
+        let ripple = (a.r+b.r-1.0)*0.086;
+        color = vec4(sea*(1.0+ripple)+vec3(0.38,0.37,0.29)*sparkle+lip*vec3(0.22),color.a);
+    }
     color = vec4(mix(color.rgb, FOAM, foam), color.a);
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);

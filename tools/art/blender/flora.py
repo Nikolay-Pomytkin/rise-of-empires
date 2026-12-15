@@ -18,7 +18,7 @@ import random
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Vector
 
 import kit
 
@@ -100,7 +100,7 @@ def _snow_over(nt, color, amount):
 
 def leaves(name, color, dark, kind="broad", snow=0.0):
     """Leaf cards: each card's UV square holds a cluster of leaves (broad),
-    a spray of needles (needle) or a palm frond's leaflets (frond), cut out
+    or a spray of needles (needle), cut out
     by alpha. The per-card `tint` attribute darkens and varies each card."""
     mat = bpy.data.materials.get(name)
     if mat:
@@ -129,10 +129,6 @@ def leaves(name, color, dark, kind="broad", snow=0.0):
         shape.inputs["Scale"].default_value = (1.0, 2.6, 1.0)
         cells.inputs["Scale"].default_value = 2.6
         cutoff = 0.42
-    elif kind == "frond":
-        shape.inputs["Scale"].default_value = (1.0, 4.0, 1.0)
-        cells.inputs["Scale"].default_value = 2.2
-        cutoff = 0.4
     else:
         shape.inputs["Scale"].default_value = (1.0, 1.0, 1.0)
         cells.inputs["Scale"].default_value = 3.4
@@ -212,6 +208,9 @@ class Cards:
             centre + across + along,
             centre - across + along,
         ]
+        self.panel(corners, tint)
+
+    def panel(self, corners, tint):
         uvs = [(0, 0), (1, 0), (1, 1), (0, 1)]
         verts = [self.bm.verts.new(c) for c in corners]
         face = self.bm.faces.new(verts)
@@ -299,7 +298,6 @@ def roots(rng, trunk_r, mat, count=5, length=0.3):
 GREEN = ((0.16, 0.3, 0.07), (0.05, 0.13, 0.03))
 BIRCH_GREEN = ((0.26, 0.38, 0.09), (0.1, 0.2, 0.04))
 NEEDLES = ((0.07, 0.17, 0.08), (0.02, 0.07, 0.03))
-PALM_GREEN = ((0.22, 0.32, 0.08), (0.08, 0.14, 0.03))
 ACACIA_GREEN = ((0.2, 0.3, 0.08), (0.08, 0.13, 0.03))
 BARK = ((0.24, 0.17, 0.12), (0.09, 0.06, 0.04))
 
@@ -386,25 +384,60 @@ def snowy_pine(rng):
     conifer(rng, "snow_pine", height=2.7, width=0.5, droop=0.2, tiers=9, snow=1.0, sparse=0.8)
 
 
+def _palm_leaf():
+    """Solid folded blades. Tiny alpha-cut leaflets vanish at play zoom."""
+    mat = bpy.data.materials.get("date_leaf")
+    if mat:
+        return mat
+    mat = bpy.data.materials.new("date_leaf")
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    tint = nodes.new("ShaderNodeAttribute")
+    tint.attribute_name = "tint"
+    bsdf = nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = 0.65
+    mat.node_tree.links.new(tint.outputs["Color"], bsdf.inputs["Base Color"])
+    return mat
+
+
 def _frond(cards, rng, base, angle, length, rise, droop):
-    """A palm frond arching from `base`: along a curved spine, a panel of
-    leaflets either side, raised into a shallow V as real fronds are."""
+    """Curved central rib and two staggered ranks of tapered leaflets.
+
+    Short upright spears emerge in yellow-green, older outer ranks bend
+    under their weight and turn silver on their sun-facing edges.
+    """
     out = Vector((math.cos(angle), math.sin(angle), 0.0))
     side = Vector((-math.sin(angle), math.cos(angle), 0.0))
-    steps = 10
-    prev = Vector(base)
-    for k in range(1, steps + 1):
-        f = k / steps
-        p = Vector(base) + out * (length * f) + Vector((0, 0, rise * f - droop * f * f))
-        along = (p - prev).normalized()
-        mid = (p + prev) / 2
-        width = 0.24 * (1.0 - 0.6 * f) + 0.03
+    up = Vector((0, 0, 1))
+    wind = rng.uniform(-0.16, 0.16)
+    young = rise > 0.61
+    tone = Vector((0.31, 0.435, 0.074) if young else (0.092, 0.238, 0.079)) * rng.uniform(0.76, 1.16)
+    rib = (0.363, 0.306, 0.076)
+
+    def spine(t):
+        return base + out * (length * t) + side * (wind * t**2) + up * (rise * t - droop * t**2)
+
+    steps = 18
+    for k in range(steps):
+        f = (k + 0.5) / steps
+        a, b = spine(k / steps), spine((k + 1) / steps)
+        radius = side * (0.016 - 0.012 * f)
+        cards.panel((a - radius, b - radius, b + radius, a + radius), rib)
+        if k < 2:
+            continue
+        tangent = (b - a).normalized()
+        normal = tangent.cross(side).normalized()
+        width = (0.045 + 0.173 * math.sin(math.pi * f) ** 0.64) * (0.74 if young else 1.0)
         for s in (-1, 1):
-            # Each panel leans up from the spine and back toward the tip.
-            reach = (side * s + Vector((0, 0, 0.45)) + along * 0.35).normalized()
-            centre = mid + reach * width * 0.5
-            cards.card(centre, reach * width * 0.5, along * ((p - prev).length * 0.62), _tint(rng, 0.25 * f, spread=0.1))
-        prev = p
+            root = spine(f + 0.008 * s)
+            spread = width * rng.uniform(0.84, 1.11)
+            reach = spread * (side * s + tangent * (0.36 + 0.69 * f))
+            crest = root + reach * 0.51 + normal * (0.39 * spread)
+            tip = root + reach + normal * (spread * rng.uniform(0.04, 0.22)) - up * (0.068 * f)
+            half = tangent * rng.uniform(0.022, 0.035)
+            color = tone * rng.uniform(0.81, 1.15)
+            cards.panel((root - half, root + half, crest + half, crest - half), color)
+            cards.panel((crest - half, crest + half, tip + half * 0.16, tip - half * 0.16), color * 1.24)
 
 
 def palm(rng, base=(0.0, 0.0), height=2.3, lean=(0.15, -0.05), name="palm"):
@@ -420,20 +453,20 @@ def palm(rng, base=(0.0, 0.0), height=2.3, lean=(0.15, -0.05), name="palm"):
         limb(tuple(prev), p - prev, (p - prev).length + 0.02, 0.085 - 0.02 * f, 0.08 - 0.02 * f, trunk, verts=10)
         prev = p
     top = prev
-    cards = Cards(f"{name}_fronds", leaves(f"{name}_frond", *PALM_GREEN, kind="frond"))
-    count = 16
+    cards = Cards(f"{name}_fronds", _palm_leaf())
+    count = 21
     for i in range(count):
         a = math.tau * i / count + rng.uniform(-0.15, 0.15)
         # Young fronds stand up in the middle; old ones hang lower outside.
-        young = i % 3 == 0
+        young = i % 4 == 0
         _frond(
             cards,
             rng,
-            tuple(top),
+            top,
             a,
-            rng.uniform(0.55, 0.7) if young else rng.uniform(0.8, 1.0),
-            rng.uniform(0.45, 0.6) if young else rng.uniform(0.2, 0.35),
-            rng.uniform(0.35, 0.5) if young else rng.uniform(0.75, 1.0),
+            rng.uniform(0.36, 0.57) if young else rng.uniform(0.77, 1.03),
+            rng.uniform(0.66, 0.89) if young else rng.uniform(0.32, 0.59),
+            rng.uniform(0.32, 0.5) if young else rng.uniform(0.64, 1.19),
         )
     # Dates hanging under the crown.
     fruit = kit.paint("dates", (0.55, 0.3, 0.08), (0.35, 0.18, 0.05), scale=20)

@@ -47,7 +47,7 @@ pub fn scenery_flag(on: bool) -> f32 {
 /// (`assets/shaders/grade.wesl`).
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct GradeMaterial {
-    /// (1 to grade, else 0; unused; unused; unused).
+    /// (scenery enabled, hour, lighting enabled, unused).
     #[uniform(0)]
     pub params: Vec4,
     #[texture(1)]

@@ -230,6 +230,8 @@ pub struct Settings {
     /// map's colour grade and darkened corners (`render::Scenery`). Off
     /// draws the map plainer and a little faster.
     pub scenery: bool,
+    /// Follow the match clock from morning to night. Off keeps afternoon light.
+    pub day_night_cycle: bool,
     /// Write a single-player match into the quick save every few minutes
     /// (`save_load::autosave`).
     pub autosave: bool,
@@ -269,6 +271,7 @@ impl Default for Settings {
             auto_scale: None,
             frame_limit: FrameLimit::Sixty,
             scenery: true,
+            day_night_cycle: true,
             autosave: true,
             share_usage: true,
             install_id: None,
@@ -500,6 +503,7 @@ mod tests {
             auto_scale: Some(1.25),
             frame_limit: FrameLimit::Thirty,
             scenery: false,
+            day_night_cycle: false,
             autosave: false,
             share_usage: false,
             install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
@@ -543,6 +547,18 @@ mod tests {
         // And the Defaults button puts both back.
         assert_eq!(unlimited.defaults(), Settings::default());
         assert_eq!(Settings::parse("not ron"), None);
+    }
+
+    #[test]
+    fn the_day_night_cycle_is_on_for_new_and_existing_players() {
+        assert!(Settings::default().day_night_cycle);
+        let mut settings = Settings::parse("(scenery: false)").unwrap();
+        assert!(settings.day_night_cycle);
+        assert!(!settings.scenery);
+        settings.day_night_cycle = false;
+        let saved = Settings::parse(&settings.encode().unwrap()).unwrap();
+        assert!(!saved.day_night_cycle);
+        assert!(saved.defaults().day_night_cycle);
     }
 
     #[test]

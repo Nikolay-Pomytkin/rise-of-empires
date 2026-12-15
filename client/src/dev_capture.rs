@@ -8,11 +8,17 @@ use shared::{
 };
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
-pub(crate) fn people_roster() -> crate::session::MatchRoster {
+pub(crate) fn people_roster(scene: &str) -> crate::session::MatchRoster {
     use crate::session::{MatchRoster, Seat, SeatKind};
     use shared::Culture::*;
-    let seats = [Asian, European, Mediterranean]
-        .into_iter()
+    let cultures: &[shared::Culture] = if scene == "team_colors" {
+        &[Asian; 8]
+    } else {
+        &[Asian, European, Mediterranean]
+    };
+    let seats = cultures
+        .iter()
+        .copied()
         .enumerate()
         .map(|(i, culture)| Seat {
             player: PlayerId(i as u8 + 1),
@@ -87,6 +93,230 @@ pub(crate) fn scene_piece(
         merchant: None,
         gate_upgrades: Vec::new(),
     }
+}
+
+/// A fixed map for comparing the same lots, workers and colours at different hours.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn courtyard() -> shared::WorldSnapshot {
+    use shared::{BuildingType::*, ResourceType, UnitType};
+    let mut world = shared::WorldSnapshot::new(100);
+    let owner = PlayerId(1);
+    world.players.push(scene_player(owner, "medieval_age"));
+    world.players[0].capital = Some(EntityId(1));
+    for (i, (kind, x, z)) in [
+        (TownCenter, 2., 2.),
+        (Library, -3.5, 2.5),
+        (Temple, 2.5, -3.5),
+        (University, -3.5, -3.5),
+        (Stable, -8., 2.),
+        (Barracks, 2., -8.),
+        (Market, 7., 2.),
+        (Granary, 2., 7.),
+        (Farm, -8., -3.),
+        (Farm, -3., -8.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = scene_piece(
+            EntityId(i as u64 + 1),
+            owner,
+            EntityType::Building(kind),
+            x,
+            z,
+        );
+        if kind == University {
+            p.workplace = Some(shared::WorkplaceState {
+                resource: ResourceType::Knowledge,
+                workers: 5,
+                slots: 6,
+                city_boost: 0,
+                nodes: vec![],
+            });
+        }
+        world.entities.push(p);
+    }
+    for (i, (kind, x, z, dx, dz)) in [
+        (UnitType::Citizen, -1.30, 2.2, 1., 0.),
+        (UnitType::Citizen, -1.2, 1.3, 1., 0.),
+        (UnitType::Merchant, 0.85, -1.36, -1., 0.),
+        (UnitType::Citizen, -2.6, -1.32, 0., -1.),
+        (UnitType::Scout, -1.15, -3.1, 0., -1.),
+        (UnitType::Citizen, 4.35, -1.25, 0., -1.),
+        (UnitType::Citizen, 0.15, -4.4, 1., 0.),
+        (UnitType::Citizen, -5.75, 0.3, 0., 1.),
+        (UnitType::Citizen, -2.85, -5.9, 0., 1.),
+        (UnitType::Citizen, -4.9, -5.7, 0., 1.),
+        (UnitType::Citizen, 6.15, 0.08, -1., 0.),
+        (UnitType::Citizen, -4.1, -0.26, 0., 1.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = scene_piece(
+            EntityId(100 + i as u64),
+            owner,
+            EntityType::Unit(kind),
+            x,
+            z,
+        );
+        p.facing = Some([dx, dz]);
+        world.entities.push(p);
+    }
+    for (i, (x, z)) in [
+        (-6.5, 6.),
+        (-5.2, 7.4),
+        (-3.9, 6.),
+        (-2.2, 7.1),
+        (-7.7, 7.6),
+        (6., -4.5),
+        (7.8, -5.3),
+        (8.75, -3.4),
+        (7., -7.4),
+        (8.2, 7.4),
+        (6.25, 7.2),
+        (-9.3, -6.4),
+        (-9., -7.8),
+        (-6.6, -10.),
+        (-5.5, 10.),
+        (-9.6, 5.1),
+        (10., -5.4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.entities.push(
+            shared::MapNode {
+                id: EntityId(1000 + i as u64),
+                resource: ResourceType::Wood,
+                position: [x, 0., z],
+            }
+            .entity(),
+        );
+    }
+    world
+}
+
+/// Hold culture, pose and ground constant across all eight player tints.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn team_colors() -> shared::WorldSnapshot {
+    use shared::UnitType::*;
+    let mut world = shared::WorldSnapshot::new(100);
+    for id in 1..=8 {
+        let owner = PlayerId(id);
+        let mut player = scene_player(owner, "medieval_age");
+        player.researched_techs.push("scout_2".into());
+        world.players.push(player);
+        let col = (f32::from(id) - 4.5) * 0.98;
+        for (i, kind) in [Citizen, Scout, Cavalry].into_iter().enumerate() {
+            let row = (1. - i as f32) * 2.55 - 0.96;
+            let mut unit = scene_piece(
+                EntityId(10 * u64::from(id) + i as u64),
+                owner,
+                EntityType::Unit(kind),
+                row + col,
+                row - col,
+            );
+            unit.facing = Some([-1., -1.]);
+            world.entities.push(unit);
+        }
+    }
+    world
+}
+
+/// A real west-facing shoreline on the fixed five-player Islands map.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn waterfront() -> shared::WorldSnapshot {
+    use shared::{BuildingType::*, ResourceType, UnitType::*};
+    let mut world = shared::WorldSnapshot::new(100);
+    let owner = PlayerId::PLAYER_1;
+    world.players.push(scene_player(owner, "medieval_age"));
+    world.players[0].capital = Some(EntityId(1));
+    for (i, (kind, x, z)) in [
+        (TownCenter, 55., 31.),
+        (Dockyard, 50., 30.),
+        (Market, 50., 26.),
+        (Temple, 55., 26.),
+        (Library, 50., 35.),
+        (University, 55., 36.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut lot = scene_piece(
+            EntityId(i as u64 + 1),
+            owner,
+            EntityType::Building(kind),
+            x,
+            z,
+        );
+        if kind == University {
+            lot.workplace = Some(shared::WorkplaceState {
+                resource: ResourceType::Knowledge,
+                workers: 3,
+                slots: 6,
+                city_boost: 0,
+                nodes: vec![],
+            });
+        }
+        world.entities.push(lot);
+    }
+    for (i, (kind, x, z, dx, dz)) in [
+        (FishingBoat, 44.55, 30., 0., -1.),
+        (FishingBoat, 46.45, 34.6, 0., 1.),
+        (Merchant, 50.65, 32.08, 0., -1.),
+        (Citizen, 51.95, 33.6, 0., 1.),
+        (Citizen, 48.9, 27.85, -1., 0.),
+        (Citizen, 53.18, 28., 1., 0.),
+        (Citizen, 49.43, 31.9, 1., 0.),
+        (Citizen, 49.1, 32.45, -1., 0.),
+        (Scout, 54.6, 28., -1., 0.),
+        (Citizen, 53.3, 34.1, 1., 0.),
+        (Citizen, 48.93, 33.21, 0., -1.),
+        (Citizen, 48.18, 25.38, 0., 1.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut person = scene_piece(
+            EntityId(100 + i as u64),
+            owner,
+            EntityType::Unit(kind),
+            x,
+            z,
+        );
+        person.facing = Some([dx, dz]);
+        world.entities.push(person);
+    }
+    for (i, (x, z)) in [
+        (50., 37.6),
+        (50.9, 38.7),
+        (52.2, 38.),
+        (56.2, 38.3),
+        (58.7, 35.2),
+        (59., 32.5),
+        (59.3, 30.7),
+        (58.6, 29.),
+        (57.3, 24.1),
+        (52.4, 24.),
+        (50.2, 21.15),
+        (49.35, 22.3),
+        (51.7, 22.55),
+        (57.9, 23.7),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.entities.push(
+            shared::MapNode {
+                id: EntityId(1000 + i as u64),
+                resource: ResourceType::Wood,
+                position: [x, 0., z],
+            }
+            .entity(),
+        );
+    }
+    world
 }
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
@@ -293,6 +523,13 @@ mod imp {
             .unwrap_or("capture");
         let ext = output.extension().and_then(|s| s.to_str()).unwrap_or("png");
         let parent = output.parent().unwrap_or(std::path::Path::new("."));
+        if scene == "team_colors" {
+            return vec![
+                (1.6, parent.join(format!("{stem}_far.{ext}"))),
+                (1.0, output.to_path_buf()),
+                (0.46, parent.join(format!("{stem}_close.{ext}"))),
+            ];
+        }
         if scene.starts_with("wall_transitions_") {
             return vec![
                 (1.0, parent.join(format!("{stem}_build_normal.{ext}"))),
@@ -346,7 +583,11 @@ mod imp {
 
     /// Game default zoom, then a closer framing of the same scene.
     fn capture_zoom_pair(scene: &str) -> (f32, f32) {
-        if scene == "medieval_people" {
+        if scene == "courtyard" {
+            (0.76, 0.445)
+        } else if scene == "waterfront" {
+            (0.73, 0.405)
+        } else if scene == "medieval_people" {
             (1.0, 0.48)
         } else if scene.starts_with("gates_row") {
             (1.0, 0.52)
@@ -425,7 +666,14 @@ mod imp {
             shared::EmpireId("romans".to_string()),
             shared::LeaderId("julius_caesar".to_string()),
         ));
-        setup.ai_opponents = 4;
+        setup.ai_opponents = if capture
+            .as_ref()
+            .is_some_and(|cfg| cfg.scene == "team_colors")
+        {
+            7
+        } else {
+            4
+        };
         setup.tutorial = false;
         let islands_empire = capture
             .as_ref()
@@ -433,7 +681,7 @@ mod imp {
         setup.map = if islands_empire
             || capture
                 .as_ref()
-                .is_some_and(|cfg| cfg.scene == "army_afloat")
+                .is_some_and(|cfg| matches!(cfg.scene.as_str(), "army_afloat" | "waterfront"))
         {
             // Islands: a real shore. Open land has no water at all.
             MapKind::Islands
@@ -441,7 +689,7 @@ mod imp {
             MapKind::Open
         };
         setup.seed = DEV_CAPTURE_SEED;
-        settings.scenery = false;
+        settings.scenery = std::env::var_os("ROE_SCENERY").is_some();
         next.set(GameState::InGame);
     }
 
@@ -449,11 +697,25 @@ mod imp {
         capture: Option<Res<DevCapture>>,
         mut fog: Option<ResMut<FogOfWar>>,
         tips: ResMut<crate::ui::Tips>,
+        mut fields: Query<(
+            &crate::presentation::SimVisual,
+            &mut crate::crops::FarmCrops,
+        )>,
     ) {
         let Some(cfg) = capture else {
             return;
         };
         crate::ui::suppress_tips_for_capture(tips);
+        // Keep fields at two different stages while the snapshot is still.
+        if cfg.scene == "courtyard" {
+            for (root, mut field) in &mut fields {
+                field.progress = if root.sim_id == EntityId(9) {
+                    0.68
+                } else {
+                    0.49
+                };
+            }
+        }
         let fog_shot = cfg.scene.starts_with("wall_transitions_") && cfg.shot_index >= 6;
         if let Some(fog) = fog.as_mut() {
             fog.reveal_all = !fog_shot;
@@ -466,6 +728,15 @@ mod imp {
     }
 
     fn build_scene(name: &str, finished_wings: bool) -> WorldSnapshot {
+        if name == "courtyard" {
+            return super::courtyard();
+        }
+        if name == "waterfront" {
+            return super::waterfront();
+        }
+        if name == "team_colors" {
+            return super::team_colors();
+        }
         if name == "medieval_people" {
             return super::people_scene();
         }
@@ -1521,7 +1792,15 @@ mod imp {
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
         let close = shot_stem.ends_with("_close");
-        if scene == "medieval_people" {
+        if scene == "courtyard" {
+            (0.55, 0.55)
+        } else if scene == "waterfront" {
+            if close {
+                (50.25, 30.2)
+            } else {
+                (53.2, 30.4)
+            }
+        } else if matches!(scene, "medieval_people" | "team_colors") {
             (0., 0.)
         } else if is_real_empire_scene(scene) {
             empire_shot_focus(shot_stem, entities)
@@ -1627,12 +1906,14 @@ mod imp {
             }
             capture.phase = Phase::Settled;
             // Unit sheets load after the terrain. The army needs them.
-            capture.settle_frames =
-                if matches!(capture.scene.as_str(), "army_afloat" | "medieval_people") {
-                    CAPTURE_WAIT_FRAMES * 3
-                } else {
-                    CAPTURE_WAIT_FRAMES
-                };
+            capture.settle_frames = if matches!(
+                capture.scene.as_str(),
+                "army_afloat" | "medieval_people" | "courtyard" | "waterfront" | "team_colors"
+            ) {
+                CAPTURE_WAIT_FRAMES * 3
+            } else {
+                CAPTURE_WAIT_FRAMES
+            };
             return;
         }
         if capture.scene.starts_with("wall_transitions_") {
@@ -1728,6 +2009,40 @@ mod imp {
     mod tests {
         use super::*;
 
+        #[test]
+        fn waterfront_lots_and_boats_fit_the_island_and_light_maps() {
+            use shared::{Biome, GameMap, Side};
+            let map = GameMap::generate_for_players(
+                MapKind::Islands,
+                DEV_CAPTURE_SEED,
+                crate::iso::MAP_HALF,
+                5,
+            );
+            let scene = build_scene("waterfront", true);
+            for piece in scene.entities {
+                let [x, _, z] = piece.position;
+                assert_eq!(map.biome_at(x, z), Biome::Desert);
+                assert_eq!(
+                    map.is_land(x, z),
+                    piece.entity_type != EntityType::Unit(UnitType::FishingBoat),
+                    "{piece:?}"
+                );
+                if let EntityType::Building(kind) = piece.entity_type {
+                    let side = if kind == BuildingType::TownCenter {
+                        5
+                    } else {
+                        3
+                    };
+                    for (u, v) in shared::footprint_tiles(side, x, z) {
+                        assert!(map.is_land(u as f32, v as f32), "{kind:?} at {u},{v}");
+                    }
+                    if kind == BuildingType::Dockyard {
+                        assert_eq!(shared::coast_side(&map, side, x, z), Some(Side::MinusX));
+                    }
+                }
+            }
+        }
+
         const SCENES: &[&str] = &[
             "gates_row_x",
             "gates_row_z",
@@ -1767,6 +2082,9 @@ mod imp {
             "wall_transitions_industrial",
             "wall_transitions_modern",
             "army_afloat",
+            "waterfront",
+            "team_colors",
+            "courtyard",
             "medieval_people",
         ];
 

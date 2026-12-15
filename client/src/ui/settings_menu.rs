@@ -120,6 +120,10 @@ pub fn ui_settings_menu(
                         row(ui, "Ground details and effects", |ui| {
                             on_off(ui, &mut edited.scenery)
                         });
+                        row(ui, "Day and night cycle", |ui| {
+                            on_off(ui, &mut edited.day_night_cycle)
+                        });
+                        note(ui, "Switch off for steady afternoon light.");
                         row(ui, "Tips at match start", |ui| {
                             on_off(ui, &mut edited.show_tips)
                         });

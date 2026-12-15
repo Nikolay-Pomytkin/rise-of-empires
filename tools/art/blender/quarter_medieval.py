@@ -142,7 +142,15 @@ class Yard(river.Lot):
 
         if fill:
             pts = [(-r, 0), (r, 0)] + [arc(i) for i in range(13)]
-            self.mesh.loft([[at(u, v, t) for u, t in pts] for v in (-0.021, 0.014)], self.colour(fill))
+            pane = self.colour(fill)
+            if fill == "aqua":
+                # Same finish as the glazed tiles and jars, but only window
+                # glass should emit light in the separate evening bake.
+                if "window" not in self.mat:
+                    self.mat["window"] = pane.copy()
+                    self.mat["window"].name = "quarter_window"
+                pane = self.mat["window"]
+            self.mesh.loft([[at(u, v, t) for u, t in pts] for v in (-0.021, 0.014)], pane)
         for i in range(12):
             b = band * (1.24 if i in (5, 6) else 1)
             pts = (arc(i), arc(i + 1), arc(i + 1, b), arc(i, b))

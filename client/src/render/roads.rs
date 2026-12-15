@@ -104,7 +104,7 @@ pub struct RoadMaterial {
     #[sampler(2)]
     texture: Handle<Image>,
     #[uniform(3)]
-    edge: Vec4,
+    pub(super) edge: Vec4,
 }
 
 impl Material2d for RoadMaterial {

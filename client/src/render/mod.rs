@@ -20,6 +20,7 @@ mod rally;
 mod resolution;
 mod roads;
 mod scenery;
+pub mod sunlight;
 mod terrain;
 pub mod walls;
 mod water;
@@ -49,7 +50,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(SceneryPlugin);
+        app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin));
         app.add_plugins((
             WaterPlugin,
             RoadMaterialPlugin,
