@@ -396,10 +396,21 @@ impl SimRuntime {
                 return Err(damaged("two things with one id"));
             }
             let (new_task, new_target) = (saved_entity.new_task, saved_entity.new_target);
-            // Base speed is cached in saves. Use the current tier's value
-            // so existing units travel at the same pace as new recruits.
             let mut restored = saved_entity.clone();
             upgrade_city(world, saved, &mut restored)?;
+            // Older saves cached five slots even at unit trainers. Keep
+            // the current order, waiting items and rally point intact.
+            if let (Some(building), Some(queue)) = (&restored.building, &mut restored.queue) {
+                let defs = &world.resource::<crate::GameData>().building_defs;
+                if let Some(capacity) = defs
+                    .for_type(building.building_type)
+                    .and_then(|def| def.queue_capacity())
+                {
+                    queue.max_size = capacity;
+                }
+            }
+            // Base speed is cached in saves. Use the current tier's value
+            // so existing units travel at the same pace as new recruits.
             if let Some(unit) = &mut restored.unit {
                 let defs = &world.resource::<crate::GameData>().unit_defs;
                 if let Some(def) = defs.for_tier(unit.unit_type, unit.tier) {

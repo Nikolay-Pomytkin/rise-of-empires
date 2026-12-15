@@ -264,6 +264,15 @@ impl BuildingCategory {
 pub const WONDER_REVEAL_MARGIN: f32 = 2.0;
 
 impl BuildingDef {
+    /// Units and upgrades share a single queue at buildings that offer both.
+    pub fn queue_capacity(&self) -> Option<usize> {
+        if self.trains.is_empty() {
+            self.researches.then_some(crate::RESEARCH_QUEUE_SIZE)
+        } else {
+            Some(crate::PRODUCTION_QUEUE_SIZE)
+        }
+    }
+
     /// One of a kind in the world (see [`BuildingCategory::Wonder`]).
     pub fn is_wonder(&self) -> bool {
         self.category == BuildingCategory::Wonder
