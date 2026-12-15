@@ -145,16 +145,10 @@ impl SimSession {
     fn play_from_the_start(&mut self, mut playback: Playback, player: PlayerId) {
         let replay = &playback.replay;
         let tick_rate = replay.tick_rate.max(1);
-        let (mut runtime, _) = sim::SimRuntime::start_match(tick_rate, replay.seed, &replay.setup);
-        runtime.capture_snapshot();
+        let first = replay.hash_at(0);
+        let (runtime, same) =
+            sim::SimRuntime::start_replay(tick_rate, replay.seed, &replay.setup, first);
         let snapshot = runtime.get_snapshot().cloned();
-        // The world before the first tick says whether this build makes the
-        // world the match was played in.
-        let first = replay.hashes.first().filter(|first| first.tick == 0);
-        let same = match (&snapshot, first) {
-            (Some(snapshot), Some(first)) => snapshot.compute_hash() == first.hash,
-            _ => true,
-        };
         playback.broken = (!same).then_some(0);
         let placed = (runtime.nodes().to_vec(), runtime.rares().to_vec());
         let info = MatchInfo::new(replay.seed, &replay.setup, placed);

@@ -406,9 +406,9 @@ pub(crate) fn spawn_building(
     if !complete {
         entity_commands.insert(UnderConstruction::new(def.build_ticks));
     }
-    if !def.trains.is_empty() || def.researches {
+    if let Some(capacity) = def.queue_capacity() {
         entity_commands.insert((
-            ProductionQueue::new(shared::PRODUCTION_QUEUE_SIZE),
+            ProductionQueue::new(capacity),
             SpawnPoint::in_front(def.footprint),
         ));
     }

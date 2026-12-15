@@ -93,6 +93,51 @@ impl SimRuntime {
         }
     }
 
+    /// Start playback and check the recorded opening state. Queue capacity
+    /// contributes to the hash even when the starting cities are idle.
+    /// Only replay an old match with five slots if its entire hash matches.
+    pub fn start_replay(
+        tick_rate: u32,
+        seed: u64,
+        setup: &SkirmishSetup,
+        initial_hash: Option<u64>,
+    ) -> (Self, bool) {
+        use crate::components::ProductionQueue;
+
+        let (mut runtime, _) = Self::start_match(tick_rate, seed, setup);
+        runtime.capture_snapshot();
+        let Some(expected) = initial_hash else {
+            return (runtime, true);
+        };
+        let matches = |sim: &Self| {
+            sim.get_snapshot()
+                .is_some_and(|s| s.compute_hash() == expected)
+        };
+        if matches(&runtime) {
+            return (runtime, true);
+        }
+
+        // The old rule applies both to starting cities and buildings placed
+        // later. Keep it local to this replay, including after a rewind.
+        const OLD_CAPACITY: usize = 5;
+        let world = runtime.app.world_mut();
+        for mut queue in world.query::<&mut ProductionQueue>().iter_mut(world) {
+            queue.max_size = OLD_CAPACITY;
+        }
+        runtime.capture_snapshot();
+        if !matches(&runtime) {
+            return (runtime, false);
+        }
+        runtime.app.world_mut().add_observer(
+            |added: On<Add<ProductionQueue>>, mut queues: Query<&mut ProductionQueue>| {
+                if let Ok(mut queue) = queues.get_mut(added.entity) {
+                    queue.max_size = OLD_CAPACITY;
+                }
+            },
+        );
+        (runtime, true)
+    }
+
     /// Initialize the runtime and spawn a skirmish from `setup`: the human
     /// as player 1, then one computer opponent per extra player, each with a
     /// base at their own start position.
