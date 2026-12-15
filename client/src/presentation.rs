@@ -29,7 +29,10 @@ use crate::render::{
 };
 use crate::session::SimSession;
 
+mod construction;
 pub(crate) mod locomotion;
+
+use construction::{Site, Worksites};
 
 #[derive(Resource, Clone)]
 pub struct MapExtents {
@@ -153,8 +156,8 @@ struct VisualLink {
     root: Entity,
     ring: Entity,
     bar: Option<Entity>,
-    /// Scaffolding drawn in front of a building while it's being built.
-    scaffold: Option<Entity>,
+    /// Only visible, unfinished buildings have any active site layers.
+    site: Site,
     /// Height of the health bar above the ground point, in world px.
     bar_height: f32,
     /// A citizen's silhouette, shown when it is behind something.
@@ -543,16 +546,7 @@ pub fn sync_presentation(
     )>,
     mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
     mut health_bars: HealthBars,
-    mut scaffolds: Query<
-        (&mut Transform, &mut Visibility),
-        (
-            With<Scaffold>,
-            Without<SimVisual>,
-            Without<SelectionRing>,
-            Without<HealthBar>,
-            Without<HealthFill>,
-        ),
-    >,
+    mut worksites: Worksites,
 ) {
     let Some(current) = session.current.as_ref() else {
         return;
@@ -669,7 +663,8 @@ pub fn sync_presentation(
             && hud
                 .curved_network
                 .hide_wall_post(crate::render::walls::tile_of(entity));
-        if let Some(link) = map.entities.get_mut(&entity.id) {
+        let mut existing = map.entities.get_mut(&entity.id);
+        if let Some(link) = existing.as_deref_mut() {
             // A new era that looks the same: nothing to draw again. But only
             // once its looks are loaded: until then the new era looks like
             // the old one because its art isn't there yet (an `age` cheat,
@@ -681,7 +676,7 @@ pub fn sync_presentation(
             if matches!(entity.entity_type, EntityType::Building(_)) {
                 let view = BuildingView {
                     shown,
-                    construction: entity.construction,
+                    construction: entity.construction.filter(|_| revealed),
                     health: ratio,
                     revealed,
                     selected,
@@ -696,7 +691,37 @@ pub fn sync_presentation(
         }
         let screen = grid_to_screen(shown.x, shown.y);
         let z = object_depth(entity.entity_type, shown);
-        let Some(link) = map.entities.get(&entity.id).copied() else {
+        let mut body_alpha = 1.;
+        let mut site = Site::default();
+        if let EntityType::Building(kind) = entity.entity_type {
+            if kind.is_wall() {
+                // Preserve the wall and gate fade. Those pieces never
+                // take a scaffold and a hidden post still owns its ribbon.
+                body_alpha = if hide_post {
+                    0.
+                } else {
+                    entity.construction.map_or(1., |p| 0.3 + 0.5 * p)
+                };
+            } else {
+                if let Some(old) = existing.as_ref() {
+                    site = old.site;
+                }
+                let visible = entity.construction.filter(|_| revealed).and_then(|p| {
+                    let tiles = session.info.as_ref()?.building_def(kind)?.footprint;
+                    Some((p, tiles, art.as_deref()?))
+                });
+                let (alpha, waiting) =
+                    worksites.draw(&mut commands, &mut site, screen.extend(z), visible);
+                body_alpha = alpha;
+                if let Some(old) = existing.as_deref_mut() {
+                    old.site = site;
+                    if waiting {
+                        old.building_view = None;
+                    }
+                }
+            }
+        }
+        let Some(link) = existing else {
             let def = match entity.entity_type {
                 EntityType::Building(building) => session
                     .info
@@ -733,6 +758,9 @@ pub fn sync_presentation(
                 waterside,
                 era,
                 building_variant,
+                revealed,
+                body_alpha,
+                site,
             );
             let wonder_art = def
                 .filter(|def| def.is_wonder())
@@ -809,24 +837,14 @@ pub fn sync_presentation(
                     dt,
                 );
             }
-            // Unfinished buildings are faded, filling in as they go up.
             if matches!(entity.entity_type, EntityType::Building(_)) {
-                // A hidden post still owns its visible ribbon and pick box.
-                let alpha = if hide_post {
-                    0.0
-                } else {
-                    building_spawn_alpha(entity)
-                };
-                let color = sprite.color.to_srgba();
-                if (color.alpha - alpha).abs() > 0.004 {
-                    sprite.color = Color::srgba(color.red, color.green, color.blue, alpha);
+                if sprite.color.alpha() != body_alpha {
+                    sprite.color.set_alpha(body_alpha);
                 }
-            }
-        }
-        if let Some(scaffold) = link.scaffold {
-            if let Ok((mut transform, mut visibility)) = scaffolds.get_mut(scaffold) {
-                transform.translation = screen.extend(z + 0.0005);
-                visibility.set_if_neq(shown_if(revealed && entity.construction.is_some()));
+                let blocks = building_occludes(entity.entity_type, body_alpha);
+                if visual.occludes != blocks {
+                    visual.occludes = blocks;
+                }
             }
         }
         if let Ok((mut transform, mut visibility)) = rings.get_mut(link.ring) {
@@ -1429,15 +1447,6 @@ fn direction_index(v: Vec2, directions: usize) -> usize {
     locomotion::direction_index(v, directions)
 }
 
-/// Opacity for a building sprite at spawn (matches the per-frame construction fade).
-fn building_spawn_alpha(entity: &EntitySnapshot) -> f32 {
-    if matches!(entity.entity_type, EntityType::Building(_)) {
-        entity.construction.map_or(1.0, |p| 0.3 + 0.5 * p)
-    } else {
-        1.0
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn spawn_visual(
     commands: &mut Commands,
@@ -1452,6 +1461,9 @@ fn spawn_visual(
     waterside: Option<shared::Side>,
     era: u8,
     building_variant: Option<&'static str>,
+    revealed: bool,
+    body_alpha: f32,
+    site: Site,
 ) -> VisualLink {
     let mut footprint = footprint_px(entity.entity_type);
     let tint = team_tint(entity.owner);
@@ -1535,7 +1547,7 @@ fn spawn_visual(
                 SimVisual {
                     sim_id: entity.id,
                     kind: entity.entity_type,
-                    revealed: true,
+                    revealed,
                     // The body, not the whole frame (which has room for the
                     // axe swing); a boat, most of its frame.
                     pick: if walker {
@@ -1602,24 +1614,23 @@ fn spawn_visual(
         let top = sprite.top();
         footprint = sprite.footprint;
         let size = sprite.size;
-        let alpha = building_spawn_alpha(entity);
         let root_sprite = Sprite {
             image: sprite.layers.base.clone(),
             custom_size: Some(size),
-            color: Color::srgba(1.0, 1.0, 1.0, alpha),
+            color: Color::WHITE.with_alpha(body_alpha),
             ..default()
         };
         let spawned = commands.spawn((
             SimVisual {
                 sim_id: entity.id,
                 kind: entity.entity_type,
-                revealed: true,
+                revealed,
                 // The subject itself, not its shadow, when the art says
                 // where that is.
                 pick: sprite
                     .pick
                     .unwrap_or_else(|| sprite_pick_rect(sprite.size, sprite.anchor)),
-                occludes: occludes(entity.entity_type),
+                occludes: building_occludes(entity.entity_type, body_alpha),
             },
             root_sprite.clone(),
             sprite.anchor,
@@ -1676,12 +1687,12 @@ fn spawn_visual(
                 SimVisual {
                     sim_id: entity.id,
                     kind: entity.entity_type,
-                    revealed: true,
+                    revealed,
                     pick: sprite_pick_rect(size, Anchor::BOTTOM_CENTER),
                     occludes: false,
                 },
                 Sprite {
-                    color: placeholder_color(entity.owner),
+                    color: placeholder_color(entity.owner).with_alpha(body_alpha),
                     custom_size: Some(size),
                     ..default()
                 },
@@ -1740,36 +1751,11 @@ fn spawn_visual(
         )
     });
 
-    // A piece of wall goes up without scaffolding: it is too small for it.
-    let wall = matches!(entity.entity_type, EntityType::Building(b) if b.is_wall());
-    let scaffold = footprint_tiles
-        .filter(|_| !wall)
-        .and_then(|tiles| art.and_then(|art| art.scaffold(tiles)))
-        .map(|sprite| {
-            commands
-                .spawn((
-                    Scaffold,
-                    Sprite {
-                        image: sprite.layers.base.clone(),
-                        custom_size: Some(sprite.size),
-                        ..default()
-                    },
-                    sprite.anchor,
-                    Transform::from_translation(position + Vec3::Z * 0.0005),
-                    if entity.construction.is_some() {
-                        Visibility::Inherited
-                    } else {
-                        Visibility::Hidden
-                    },
-                ))
-                .id()
-        });
-
     VisualLink {
         root,
         ring,
         bar,
-        scaffold,
+        site,
         bar_height,
         silhouette,
         owner: entity.owner,
@@ -1878,8 +1864,12 @@ fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
         commands.entity(link.root).despawn();
     }
     commands.entity(link.ring).despawn();
-    if let Some(scaffold) = link.scaffold {
-        commands.entity(scaffold).despawn();
+    for layer in link.site.entities() {
+        if fade {
+            commands.entity(layer).insert(Fading { left: FADE_SECONDS });
+        } else {
+            commands.entity(layer).despawn();
+        }
     }
     if let Some(bar) = link.bar {
         commands.entity(bar).despawn();
@@ -1956,16 +1946,22 @@ pub(crate) fn fade_the_dead(
     mut layers: Query<&mut Sprite, Without<Fading>>,
 ) {
     for (entity, mut fade, mut sprite, children) in fading.iter_mut() {
+        let remaining = fade.left;
         fade.left -= time.delta_secs();
         if fade.left <= 0.0 {
             commands.entity(entity).despawn();
             continue;
         }
-        let alpha = fade.left / FADE_SECONDS;
-        sprite.color.set_alpha(alpha);
+        // A cancelled site may already be translucent. Fade each layer
+        // from its last opacity without flashing the finished building.
+        let ratio = fade.left / remaining;
+        let fade_layer = |sprite: &mut Sprite| {
+            sprite.color.set_alpha(sprite.color.alpha() * ratio);
+        };
+        fade_layer(&mut sprite);
         for child in children.into_iter().flatten() {
             if let Ok(mut layer) = layers.get_mut(*child) {
-                layer.color.set_alpha(alpha);
+                fade_layer(&mut layer);
             }
         }
     }
@@ -2044,6 +2040,13 @@ fn placeholder_color(owner: Option<PlayerId>) -> Color {
         }
         _ => Color::srgb(0.6, 0.6, 0.62),
     }
+}
+
+/// The silhouette test samples the finished sprite. Do not outline a
+/// unit through empty air above the foundation. Wall pieces keep their
+/// original rule even where an opaque wall ribbon replaces a hidden post.
+fn building_occludes(kind: EntityType, body_alpha: f32) -> bool {
+    occludes(kind) && (body_alpha >= 0.5 || matches!(kind, EntityType::Building(b) if b.is_wall()))
 }
 
 /// Whether something can stand in front of a unit and hide it, so the unit's

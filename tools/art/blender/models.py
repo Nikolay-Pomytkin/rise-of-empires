@@ -1960,7 +1960,9 @@ def _flag(m, x, y, z, pole=0.75, w=0.42, h=0.26):
     cylinder(0.02, pole, (x, y, z + pole / 2), m["wood"], verts=8)
     sphere(0.035, (x, y, z + pole + 0.02), m["gold"], subdiv=1)
     fz = z + pole - h / 2 - 0.04
-    box((0.03, w * 0.7, h), (x, y + 0.02 + w * 0.35, fz), m["team"])
+    cloth = box((0.03, w * 0.7, h), (x, y + 0.02 + w * 0.35, fz), m["team"])
+    # Include the two tips beyond the rectangular panel.
+    cloth["wind_panel"] = (0., -0.35 * w, h / 2, 0., 0.59 * w - 0.02, h / 2, h)
     for s in (-1, 1):
         box((0.03, w * 0.32, h * 0.42), (x, y + w * 0.78, fz + s * h * 0.27), m["team"], rot=(s * 0.25, 0, 0))
 

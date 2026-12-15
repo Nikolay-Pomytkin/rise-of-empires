@@ -25,6 +25,7 @@ pub mod sunlight;
 mod terrain;
 pub mod walls;
 mod water;
+mod wind;
 
 pub use art::*;
 pub use auto_scale::*;
@@ -51,7 +52,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin));
+        app.add_plugins((SceneryPlugin, sunlight::SunlightPlugin, wind::WindPlugin));
         app.add_plugins((
             WaterPlugin,
             RoadMaterialPlugin,

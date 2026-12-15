@@ -119,6 +119,9 @@ class Lot:
                 z + h - 0.09 - 0.59 * v - 0.052 * u + 0.066 * u**3 * sin(pi * v),
             )
 
+        # Keep the cloth separate from the rigid pole for wind.py. Each
+        # strip runs from the hoist to the fly in ten equal steps.
+        first = len(self.mesh.bm.verts)
         for i in range(10):
             for bottom, top in ((0, 0.07), (0.07, 0.82), (0.82, 0.87), (0.87, 1)):
                 col = "gilt" if bottom in (0, 0.82) else "team"
@@ -130,6 +133,7 @@ class Lot:
                     ],
                     self.mat[col],
                 )
+        self.mesh.mark_part("wind_cloth", first)
 
     def terrace(self, x, y, z, w, d, h):
         self.block(x, y, z, w - 0.04, d - 0.04, h - 0.02, "cobble")

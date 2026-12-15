@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
-use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::{MeshTag, MeshVertexBufferLayoutRef};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
     AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, RenderPipelineDescriptor,
@@ -68,7 +68,7 @@ impl Plugin for SunlightPlugin {
 // Keep normal RGB blending. In map alpha, 1 is ordinary scenery and 0
 // means a fully visible lamp or player marking. Each subsequent ordinary
 // sprite (including fog) covers the signal by its own opacity.
-fn preserve_color(desc: &mut RenderPipelineDescriptor) {
+pub(super) fn preserve_color(desc: &mut RenderPipelineDescriptor) {
     if let Some(target) = desc
         .fragment
         .as_mut()
@@ -89,7 +89,7 @@ fn preserve_color(desc: &mut RenderPipelineDescriptor) {
 // Extend the original Bevy sprite in place. It still uses its own atlas,
 // team tint, slicing, visibility and depth, with no additional draw.
 #[derive(Asset, Reflect, AsBindGroup, Clone)]
-struct PreserveColor {}
+pub(super) struct PreserveColor {}
 
 impl MaterialExtension2d for PreserveColor {
     fn specialize(
@@ -111,7 +111,7 @@ type Marking = Or<(
     With<super::HealthFill>,
 )>;
 
-fn protect_colors(
+pub(super) fn protect_colors(
     mut commands: Commands,
     sun: Res<Sunlight>,
     mut materials: ResMut<Assets<PreserveColor>>,
@@ -123,7 +123,7 @@ fn protect_colors(
             Has<SpriteMaterial<PreserveColor>>,
             Option<&mut Mesh2d>,
         ),
-        Marking,
+        (Marking, Without<SpriteMaterial<super::wind::Breeze>>),
     >,
 ) {
     if !sun.enabled && handle.is_none() {
@@ -345,7 +345,7 @@ fn unit_contacts(
         if mark != Contact::Foot {
             commands
                 .entity(child)
-                .insert((wake::Wake::default(), bevy::mesh::MeshTag::new(0)));
+                .insert((wake::Wake::default(), MeshTag::new(0)));
         }
         commands.entity(root).insert(ContactMark(mark, child));
     }
@@ -357,21 +357,45 @@ struct LitLot(AssetId<Image>);
 #[derive(Component)]
 struct LotLayer;
 
+// Send transparency (rather than opacity) so ordinary lots with the
+// default tag of zero still get full daylight. Each stage keeps sharing
+// its materials with other sites, even if they have different progress.
+fn site_fade(sprite: &Sprite) -> u32 {
+    ((1. - sprite.color.alpha()) * 255.).round() as u32
+}
+
 // Crops swap artwork in place. Wall ribbons replace opaque posts and
 // scaffolds disappear when construction ends. Keep all other children.
 fn detach_changed(
     mut commands: Commands,
     lots: Query<
-        (Entity, &LitLot, &Sprite, &Visibility, &Children),
+        (
+            Entity,
+            &LitLot,
+            &Sprite,
+            &Visibility,
+            &Children,
+            Has<Scaffold>,
+        ),
         Or<(Changed<Sprite>, Changed<Visibility>)>,
     >,
-    layers: Query<(), With<LotLayer>>,
+    mut layers: Query<Option<&mut MeshTag>, With<LotLayer>>,
 ) {
-    for (root, lot, sprite, visibility, children) in &lots {
+    for (root, lot, sprite, visibility, children, site) in &lots {
         if sprite.image.id() == lot.0
-            && sprite.color.alpha() >= 0.999
+            && (site || sprite.color.alpha() >= 0.999)
             && *visibility != Visibility::Hidden
         {
+            if site {
+                let fade = site_fade(sprite);
+                for child in children.iter() {
+                    if let Ok(Some(mut tag)) = layers.get_mut(child) {
+                        if tag.value != fade {
+                            tag.value = fade;
+                        }
+                    }
+                }
+            }
             continue;
         }
         for child in children.iter() {
@@ -406,7 +430,7 @@ fn attach(
     for (root, visual, sprite, transform, visibility) in &lots {
         if *visibility == Visibility::Hidden
             || visual.is_some_and(|v| !v.revealed)
-            || sprite.color.alpha() < 0.999
+            || (visual.is_some() && sprite.color.alpha() < 0.999)
         {
             continue;
         }
@@ -484,12 +508,15 @@ fn attach(
                         .iter()
                         .zip([0.7 - depth, 0.000016, super::terrain::REFLECTION_Z - depth])
                 {
-                    children.spawn((
+                    let mut layer = children.spawn((
                         LotLayer,
                         Mesh2d(quad.clone()),
                         MeshMaterial2d(handle.clone()),
                         Transform::from_xyz(x, y, z).with_scale(Vec3::new(w, h, 1.)),
                     ));
+                    if visual.is_none() {
+                        layer.insert(MeshTag::new(site_fade(sprite)));
+                    }
                 }
             });
     }
@@ -636,6 +663,31 @@ mod tests {
         }
         assert_eq!(contact(FishingBoat, true), Some(Contact::Hull));
         assert_eq!(contact(HeavyWarship, true), Some(Contact::Ship));
+    }
+
+    #[test]
+    fn overlapping_scaffolds_keep_their_shadows_through_the_fade() {
+        let mut app = App::new();
+        app.add_systems(Update, detach_changed);
+        let sprite = Sprite::default();
+        let id = sprite.image.id();
+        let root = app.world_mut().spawn((sprite, Scaffold, LitLot(id))).id();
+        let light = app
+            .world_mut()
+            .spawn((LotLayer, MeshTag::new(0), ChildOf(root)))
+            .id();
+        for (alpha, expected) in [(1., 0), (0.5, 128), (0.2, 204), (1., 0)] {
+            app.world_mut()
+                .get_mut::<Sprite>(root)
+                .unwrap()
+                .color
+                .set_alpha(alpha);
+            app.update();
+            assert_eq!(app.world().get::<MeshTag>(light).unwrap().value, expected);
+        }
+        *app.world_mut().get_mut::<Visibility>(root).unwrap() = Visibility::Hidden;
+        app.update();
+        assert!(app.world().get_entity(light).is_err());
     }
 
     #[test]
