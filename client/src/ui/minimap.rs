@@ -2,8 +2,8 @@
 //! bar, beside the commands.
 //!
 //! The map is square in grid space. The isometric camera shows it rotated
-//! 45° and squashed to half its height, so the minimap draws it the same
-//! way, a diamond twice as wide as it is tall: grid +x runs to the upper
+//! 45° and squashed to half its height. The minimap keeps the same
+//! orientation in an unsquashed diamond. Grid +x runs to the upper
 //! right and grid +z to the upper left, matching the world view.
 //!
 //! Left click or drag moves the camera. Right click orders the selection to
@@ -410,6 +410,31 @@ fn paint_frame(painter: &egui::Painter, d: Diamond) {
     ));
     for corner in d.corners(FRAME - 1.0) {
         theme::paint_diamond(painter, corner, 3.5, palette::GOLD);
+    }
+}
+
+/// Use the same projection for the setup screen’s landscape and city markers.
+pub(super) fn paint_preview(
+    painter: &egui::Painter,
+    rect: Rect,
+    texture: egui::TextureId,
+    starts: &[(f32, f32)],
+    colors: &[u8; shared::MAX_STARTS],
+) {
+    let d = Diamond {
+        center: rect.center(),
+        width: rect.width() - 12.0,
+    };
+    paint_map_layer(painter, d, texture, Color32::WHITE);
+    painter.add(Shape::closed_line(
+        d.corners(0.0).to_vec(),
+        Stroke::new(1.0_f32, palette::GOLD_DIM),
+    ));
+    for (&(x, z), &color) in starts.iter().zip(colors) {
+        let at = d.to_minimap(Vec2::new(x, z));
+        let [r, g, b] = crate::render::TEAM_RGB[usize::from(color)];
+        theme::paint_diamond(painter, at, 4.5, palette::INK_DEEP);
+        theme::paint_diamond(painter, at, 3.2, Color32::from_rgb(r, g, b));
     }
 }
 

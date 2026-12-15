@@ -389,6 +389,9 @@ pub fn map_label(map: MapKind) -> &'static str {
         MapKind::EastWest => "east_west",
         MapKind::NorthSouth => "north_south",
         MapKind::Open => "open",
+        MapKind::Riverlands => "riverlands",
+        MapKind::InlandSea => "inland_sea",
+        MapKind::TwinBays => "twin_bays",
     }
 }
 

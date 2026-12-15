@@ -14,7 +14,7 @@ use bevy_egui::{egui, EguiContexts};
 use protocol::{
     ClientMessage, LobbyCode, LobbyInfo, LobbySettings, LOBBY_CODE_CHARS, MAX_NAME_CHARS,
 };
-use shared::{AiDifficulty, MapKind, VictoryCondition, MAX_PLAYERS};
+use shared::{AiDifficulty, VictoryCondition, MAX_PLAYERS};
 use sim::EmpireData;
 
 use super::account_panel::{invite_to_sign_in, AccountPanel};
@@ -323,13 +323,16 @@ fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScree
                 ui.horizontal(|ui| {
                     ui.set_width(WIDTH);
                     ui.vertical(|ui| {
+                        ui.set_width(WIDTH - SMALL_BUTTON.x - 2.0 * GAP);
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(egui::RichText::new(&lobby.name).strong());
+                        caption(ui, &format!("Hosted by {}", lobby.host_name));
                         caption(
                             ui,
                             &format!(
-                                "Hosted by {} · {} · {}",
-                                lobby.host_name,
+                                "{} · {} · {}",
                                 lobby.map.label(),
+                                lobby.opening.label(),
                                 seats_caption(lobby.humans, lobby.ai_opponents)
                             ),
                         );
@@ -348,12 +351,41 @@ fn browser(ui: &mut egui::Ui, net: &mut NetClient, screen: &mut MultiplayerScree
     }
 }
 
-/// Step three: the lobby. Everyone picks their own colour and empire; the
-/// host picks the map and the computer opponents, and starts the match.
-/// Lines of chat the lobby shows at once; it scrolls back through the rest.
+/// Maximum visible height of the lobby’s scrollable chat history.
 const LOBBY_CHAT_HEIGHT: f32 = 96.0;
 
+/// Everyone chooses their own empire and colour. The host sets the match rules.
 fn lobby_view(
+    ui: &mut egui::Ui,
+    net: &mut NetClient,
+    lobby: &LobbyInfo,
+    empires: &EmpireData,
+    draft: &mut String,
+) {
+    // Keep Start and Leave within reach even in a full eight-player lobby.
+    egui::ScrollArea::vertical()
+        .id_salt("lobby_options")
+        .max_height((ui.ctx().viewport_rect().height() - 320.0).max(160.0))
+        .show(ui, |ui| {
+            ui.set_width(WIDTH);
+            lobby_options(ui, net, lobby, empires, draft);
+        });
+    ui.add_space(8.0);
+    ui.vertical_centered(|ui| {
+        if lobby.in_match {
+            caption(ui, "The match is under way");
+        } else if net.is_host() {
+            if theme::atlas_button_primary(ui, "Start Match", WIDE_BUTTON, true).clicked() {
+                net.notice = None;
+                net.send(ClientMessage::StartMatch);
+            }
+        } else {
+            caption(ui, "Only the host can change the match and start it");
+        }
+    });
+}
+
+fn lobby_options(
     ui: &mut egui::Ui,
     net: &mut NetClient,
     lobby: &LobbyInfo,
@@ -517,13 +549,7 @@ fn lobby_view(
     // The match, which only the host changes.
     ui.add_space(6.0);
     let mut settings = lobby.settings;
-    setting_row(ui, "Map", |ui| {
-        for map in MapKind::CHOICES {
-            if text_chip(ui, map.label(), settings.map == map, host).clicked() {
-                settings.map = map;
-            }
-        }
-    });
+    map_settings(ui, &mut settings, host);
     setting_row(ui, "Computers", |ui| {
         let free = MAX_PLAYERS.saturating_sub(lobby.seats.len() as u8);
         for count in 0..=free {
@@ -596,20 +622,6 @@ fn lobby_view(
     if host && settings != lobby.settings {
         net.send(ClientMessage::UpdateSettings(settings));
     }
-
-    ui.add_space(8.0);
-    ui.vertical_centered(|ui| {
-        if lobby.in_match {
-            caption(ui, "The match is under way");
-        } else if host {
-            if theme::atlas_button_primary(ui, "Start Match", WIDE_BUTTON, true).clicked() {
-                net.notice = None;
-                net.send(ClientMessage::StartMatch);
-            }
-        } else {
-            caption(ui, "Only the host can change the match and start it");
-        }
-    });
 }
 
 /// A small banner over the game while the connection is down.
@@ -687,6 +699,15 @@ fn field(ui: &mut egui::Ui, label: &str, text: &mut String, limit: usize, hint: 
     });
 }
 
+fn map_settings(ui: &mut egui::Ui, settings: &mut LobbySettings, host: bool) {
+    setting_row(ui, "Map", |ui| {
+        super::match_settings::map_choices(ui, &mut settings.map, host);
+    });
+    setting_row(ui, "Opening", |ui| {
+        super::match_settings::opening_choices(ui, &mut settings.opening, host);
+    });
+}
+
 /// A row of choices under a label in a fixed column.
 fn setting_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
@@ -726,39 +747,61 @@ fn chip(
     }
 }
 
-/// A card with a word or a number on it, as wide as the text needs. When
-/// not `enabled` it only shows the choice.
 fn text_chip(ui: &mut egui::Ui, text: &str, selected: bool, enabled: bool) -> egui::Response {
-    let color = if selected {
-        palette::GOLD_BRIGHT
-    } else if enabled {
-        palette::PARCHMENT
-    } else {
-        palette::PARCHMENT_DIM
-    };
-    let galley = theme::display_galley(ui, text, 15.0, 0.5, color);
-    let size = egui::vec2((galley.size().x + 22.0).max(CHIP.x), CHIP.y);
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(size, sense);
-    if ui.is_rect_visible(rect) {
-        theme::paint_card(ui.painter(), rect, enabled && response.hovered(), selected);
-        ui.painter()
-            .galley(rect.center() - galley.size() * 0.5, galley, color);
-    }
-    if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    }
+    theme::text_chip(ui, text, selected, enabled, CHIP)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_host_can_change_the_opening_and_the_map_stays_selected() {
+        let ctx = egui::Context::default();
+        let mut settings = LobbySettings {
+            map: shared::MapKind::TwinBays,
+            ..Default::default()
+        };
+        // Leftmost opening chip, under the two rows of maps.
+        let pos = egui::pos2(175.0, 107.0);
+        for host in [false, true] {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for event in [
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerMoved(pos),
+                button(true),
+                button(false),
+            ] {
+                ctx.begin_pass(egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                });
+                egui::Area::new(egui::Id::new("lobby_test"))
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(&ctx, |ui| {
+                        ui.set_width(WIDTH);
+                        ui.spacing_mut().item_spacing.y = GAP;
+                        map_settings(ui, &mut settings, host);
+                        assert!(ui.min_rect().width() <= WIDTH + 1.0);
+                    });
+                ctx.end_pass().drop_without_applying_deltas();
+            }
+            assert_eq!(settings.map, shared::MapKind::TwinBays);
+            assert_eq!(
+                settings.opening,
+                if host {
+                    shared::Opening::Inland
+                } else {
+                    shared::Opening::Random
+                }
+            );
+        }
+    }
 
     #[test]
     fn the_game_plays_on_its_own_server_unless_told_another() {

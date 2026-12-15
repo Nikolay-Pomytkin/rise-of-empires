@@ -52,6 +52,7 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 
 - [ ] Blend roads, courtyards and surrounding terrain more naturally.
 - [ ] Break up repeated square foundations with entrance paths and worn ground.
+- [x] Add Riverlands, Inland Sea and Twin Bays with Inland, Waterside and Random openings on all six layouts.
 - [x] Give open water, harbours and shorelines distinct colour, light and motion.
 - [x] Shape winter snow into drifts with patches of exposed meadow.
 - [x] Rebuild temperate and winter mountain ranges and space inland details at least three tiles apart.

@@ -15,8 +15,9 @@
 //! the game waits for one or learns how it went. Tests send nothing.
 
 use bevy::prelude::*;
+use protocol::history::map_label;
 use protocol::telemetry::{label, Event, Report, EVENTS_PATH, INSTALL_LEN, SESSION_LEN};
-use shared::{AiDifficulty, MapKind, PlayerStatus, VictoryCondition, WorldSnapshot};
+use shared::{AiDifficulty, PlayerStatus, VictoryCondition, WorldSnapshot};
 
 use crate::game_state::{random_u64, GameSetupData, GameState};
 use crate::net::DEFAULT_SERVER_URL;
@@ -291,15 +292,6 @@ impl Telemetry {
     }
 }
 
-fn map_label(map: MapKind) -> &'static str {
-    match map {
-        MapKind::Islands => "islands",
-        MapKind::EastWest => "east_west",
-        MapKind::NorthSouth => "north_south",
-        MapKind::Open => "open",
-    }
-}
-
 fn difficulty_label(difficulty: AiDifficulty) -> &'static str {
     match difficulty {
         AiDifficulty::Easy => "easy",
@@ -544,7 +536,7 @@ fn deliver(url: &str, reports: std::sync::mpsc::Receiver<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::{PlayerId, SkirmishSetup};
+    use shared::{MapKind, PlayerId, SkirmishSetup};
 
     fn snapshot(tick: u64, status: PlayerStatus) -> WorldSnapshot {
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(
