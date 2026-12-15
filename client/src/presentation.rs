@@ -29,7 +29,7 @@ use crate::render::{
 };
 use crate::session::SimSession;
 
-mod locomotion;
+pub(crate) mod locomotion;
 
 #[derive(Resource, Clone)]
 pub struct MapExtents {
@@ -110,6 +110,11 @@ impl CitizenVisual {
     /// The sheets for this unit, while its culture's art is loaded.
     fn looks<'a>(&self, art: &'a ArtAssets) -> Option<&'a crate::render::CitizenArt> {
         art.unit(self.kind, self.culture, self.era)
+    }
+
+    /// A land unit can switch to a rowboat without changing its unit type.
+    pub(crate) fn afloat(&self) -> bool {
+        watercraft(self.kind) || self.anim == CitizenAnim::Row
     }
 
     /// The sheet the unit is playing.
@@ -1630,7 +1635,7 @@ fn spawn_visual(
         );
         if entity.entity_type == EntityType::Building(BuildingType::University) {
             commands.entity(root).with_child((
-                Classroom,
+                Classroom(0),
                 Sprite::default(),
                 Anchor::CENTER,
                 Transform::from_xyz(0., 0., 0.00002),
@@ -1882,7 +1887,7 @@ fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
 /// Decorative children of completed universities. They inherit fog and
 /// never become selectable units. The simulation keeps the scholars inside.
 #[derive(Component)]
-struct Classroom;
+pub(crate) struct Classroom(pub(crate) usize);
 
 fn classroom_layer(building: &EntitySnapshot) -> Option<&'static str> {
     if building.construction.is_some() {
@@ -1897,7 +1902,13 @@ fn seat_scholars(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     roots: Query<&SimVisual>,
-    mut classes: Query<(&ChildOf, &mut Sprite, &mut Anchor, &mut Visibility), With<Classroom>>,
+    mut classes: Query<(
+        &ChildOf,
+        &mut Sprite,
+        &mut Anchor,
+        &mut Visibility,
+        &mut Classroom,
+    )>,
 ) {
     if classes.is_empty() {
         return;
@@ -1905,16 +1916,20 @@ fn seat_scholars(
     let (Some(world), Some(art)) = (&session.current, art) else {
         return;
     };
-    for (parent, mut sprite, mut anchor, mut visibility) in &mut classes {
+    for (parent, mut sprite, mut anchor, mut visibility, mut class) in &mut classes {
         let look = (|| {
             let visual = roots.get(parent.parent()).ok()?;
             let i = world
                 .entities
                 .binary_search_by_key(&visual.sim_id.0, |e| e.id.0)
                 .ok()?;
-            art.sprite(classroom_layer(&world.entities[i])?)
+            let building = &world.entities[i];
+            let layer = art.sprite(classroom_layer(building)?)?;
+            let work = building.workplace.as_ref()?;
+            Some((layer, work.workers.min(work.slots) as usize))
         })();
-        if let Some(look) = look {
+        if let Some((look, count)) = look {
+            class.0 = count;
             if sprite.image != look.layers.base {
                 sprite.image = look.layers.base.clone();
                 sprite.custom_size = Some(look.size);
@@ -1922,6 +1937,7 @@ fn seat_scholars(
             }
             visibility.set_if_neq(Visibility::Inherited);
         } else {
+            class.0 = 0;
             visibility.set_if_neq(Visibility::Hidden);
         }
     }

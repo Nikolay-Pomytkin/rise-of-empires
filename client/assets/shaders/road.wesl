@@ -20,7 +20,7 @@ import bevy_render::color_operations::linear_rgb_to_oklab;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var ground: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var ground_sampler: sampler;
 // (how far either side of the edge it fades, in tiles, 0 for a sharp edge;
-// how far the texture's alpha moves the edge in or out, in tiles; unused;
+// how far the texture's alpha moves the edge in or out, in tiles; lighting enabled;
 // unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> edge: vec4<f32>;
 
@@ -41,11 +41,15 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // A pixel's worth of distance, so a sharp edge is sharp at any zoom,
     // and a soft one never sharper.
     let aa = max(fwidth(inside), 0.0005);
-    let soft = max(edge.x, aa);
+    let unsealed = edge.z * smoothstep(0.04,0.08,edge.x);
+    let soft = max(edge.x + unsealed*0.105, aa);
     let on_road = smoothstep(-soft, soft, inside);
     let shoulder = 1.0 - smoothstep(look.y * 0.25, look.y, inside);
-    let road = texel.rgb * tint * (1.0 - look.z * shoulder);
-    let line = (1.0 - smoothstep(0.0, 0.05 + soft, -inside)) * look.w;
+    let original = texel.rgb*tint;
+    let luma = dot(original,vec3(0.26,0.61,0.13));
+    let dirt = vec3(1.21,0.995,0.72)*(luma*.64+0.102+0.030*(texel.a-0.5));
+    let road = mix(original,dirt,unsealed*.9)*(1.0-look.z*shoulder);
+    let line = (1.0 - smoothstep(0.0, 0.05 + soft, -inside)) * look.w * (1.0-0.72*unsealed);
     let edge_colour = vec3(0.12, 0.095, 0.065);
     let alpha = on_road + (1.0 - on_road) * line;
     var color = vec4(mix(edge_colour, road, on_road / max(alpha, 0.0001)), alpha);

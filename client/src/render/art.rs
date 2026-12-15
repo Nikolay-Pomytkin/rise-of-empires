@@ -2371,6 +2371,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lighting_covers_the_world_buildings_and_biomes() {
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
+        let names: std::collections::BTreeSet<_> = manifest
+            .sprites
+            .iter()
+            .filter(|(name, sprite)| {
+                (sprite.path.starts_with("sprites/buildings/")
+                    && !name.starts_with("university_class_"))
+                    || name.starts_with("tree_")
+                    || name.starts_with("mountain_")
+            })
+            .map(|(name, _)| name)
+            .collect();
+        let maps = super::super::sunlight::frames();
+        assert_eq!(names, maps.keys().collect());
+    }
+
+    #[test]
     fn portrait_mask_keeps_opaque_shading_and_clears_transparent_colour() {
         let mut rgba = [90, 90, 90, 0, 255, 255, 255, 128, 180, 180, 180, 255];
         premultiply_mask(&mut rgba);

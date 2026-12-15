@@ -12,7 +12,7 @@ import bevy_render::color_operations::linear_to_srgb;
 @if(OKLAB_OUTPUT)
 import bevy_render::color_operations::linear_rgb_to_oklab;
 
-// (1 to grade, else 0; unused; unused; unused)
+// (scenery, hour, lighting enabled, unused)
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> params: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var picture_sampler: sampler;
@@ -50,6 +50,27 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     graded = graded * (1.0 - VIGNETTE * smoothstep(VIGNETTE_FROM, 1.05, r));
 
     var color = vec4(mix(rgb, graded, params.x), sampled.a);
+    if params.z > 0.5 {
+        // World lighting only. The command panel is composed later by egui.
+        let altitude = 12.0-abs(params.y-12.0);
+        let daylight = smoothstep(4.50,8.5,altitude);
+        let twilight = smoothstep(4.0,6.3,altitude)*(1.0-smoothstep(6.3,10.7,altitude));
+        let night = 1.0-daylight;
+        let warmth = twilight * mix(0.68,1.0,smoothstep(6.0,17.0,params.y));
+        let key = mix(vec3(0.135,0.222,0.403),vec3(1.07,1.015,0.936),daylight)
+                  + vec3(0.38,0.026,-0.084)*warmth;
+        // Cool indirect light in the darks, softer contrast on a noon field.
+        let skylight = vec3(0.005,0.009,0.015)*(1.0+0.5*night);
+        let lift = skylight*(1.0-smoothstep(0.015,0.26,luma));
+        var lit = (rgb*0.94+0.06*luma)*key + lift;
+        // Coverage comes from the actual player markings and lit surfaces.
+        // A red tile and a red tunic can now receive different night light.
+        let visible = clamp(1.0-sampled.a,0.0,1.0);
+        let reserve = visible*(1.0-0.47*night);
+        lit = mix(lit, rgb, reserve*max(night,0.64*warmth));
+        let lens = 1.0 - 0.115*smoothstep(0.58,1.06,r);
+        color = vec4(max(lit,vec3(0.0))*lens,1.0);
+    }
 @if(TONEMAP_IN_SHADER)
     color = tonemapping::tone_mapping(color, view.color_grading);
 @if(SRGB_OUTPUT)
