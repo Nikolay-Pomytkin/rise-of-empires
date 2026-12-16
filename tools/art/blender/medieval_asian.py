@@ -9,8 +9,18 @@ from math import cos, pi, sin
 
 import bpy
 import kit
+import library_foundation
+import market_foundation
+import stable_foundation
 from kit import cylinder, ring, sphere
 from mathutils import Vector
+
+
+FOUNDATIONS = {
+    "library": library_foundation.build,
+    "market": market_foundation.build,
+    "stable": stable_foundation.build,
+}
 
 
 def palette():
@@ -81,9 +91,15 @@ class Lot:
                     self.rod((a, b, 0.011), tip, 0.009, "grass", 0.001)
                 self.block(x, y, 0.007, 0.054, 0.048, rng.uniform(0.021, 0.044), "cobble", rng.random() * pi)
 
-    def finish(self):
-        if self.half is not None:
+    def foundation(self, kind, era, culture):
+        """Choose the street edge once, before map and portrait cameras diverge."""
+        if kind in FOUNDATIONS:
+            FOUNDATIONS[kind](self, era, culture)
+        elif self.half is not None:
             self.verge()
+
+    def finish(self, kind=None):
+        self.foundation(kind, "medieval", "asian")
         obj = self.mesh.finish()
         kit.bevel_edges(obj, 0.004)
         scene = bpy.context.scene
@@ -411,10 +427,11 @@ def library():
     for i in range(12):
         p.block(-0.551 + i * 0.046, -0.224, 0.596, 0.013, 0.133 + (i % 3) * 0.023, 0.004, "ink")
     p.tree(-1.055, 0.088, 1.042, True, base=0.31)
-    p.rail(-1.099, -0.975, 0.304, 0, 0.808, 4, 0.193, "pine")
+    p.rail(-1.099, -1.063, 0.304, 0, 0.128, 1, 0.193, "pine")
+    p.rail(-1.099, -0.425, 0.304, 0, 0.258, 2, 0.193, "pine")
     p.rail(-0.118, -1.097, 0.304, 0.516, 0, 3, 0.193, "pine")
     p.flag(1.182, -1.184, 0.29, 1.219, 0.331)
-    p.finish()
+    p.finish("library")
 
 
 def temple():
@@ -612,7 +629,7 @@ def stable():
     for _ in range(220):
         x, y = p.rng.uniform(-1.31, 1.34), p.rng.uniform(-1.327, 0.26)
         p.block(x, y, 0.012, 0.068, 0.009, 0.008, "straw", p.rng.random() * pi)
-    p.finish()
+    p.finish("stable")
 
 
 def university():

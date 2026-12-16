@@ -37,13 +37,13 @@ TOPS = {
 PORTRAIT_FRAMING = {
     "university_industrial": ((0, 0, 1.19), 4.82),
     "university_modern": ((0, 0, 1.09), 4.65),
-    "library_industrial": ((0, 0.05, 1.32), 4.62),
+    "library_industrial": ((0, 0.05, 1.32), 4.83),
     "library_modern": ((0, 0.05, 0.94), 4.49),
     "market_industrial": ((0, 0, 1.06), 4.53),
     "market_modern": ((0, 0, 0.71), 4.34),
     "barracks_modern": ((0, 0, 0.68), 4.44),
     "stable_industrial": ((0, 0.04, 0.72), 4.59),
-    "stable_modern": ((0, 0.04, 0.51), 4.43),
+    "stable_modern": ((0, 0.04, 0.51), 4.73),
     "siege_factory_modern": ((0, 0, 0.74), 4.48),
     "farm_industrial": ((0, 0, 0.2), 4.39),
     "farm_modern": ((0, 0, 0.2), 4.39),
@@ -64,6 +64,7 @@ class Lot(medieval_asian.Lot):
 
     def __init__(self, steel):
         self.steel = steel
+        self.half = None  # The era models already supply the ground under each lot.
         self.rng = random.Random(420)
         self.mesh = kit.MeshBuilder("District")
         self.mat = m = modern.mats() if steel else industrial.mats()
@@ -1093,4 +1094,5 @@ def build(name, original):
         _farm(p, pigs=name.startswith("farm_pigs_"))
     else:
         _BUILDERS[kind](p)
+    p.foundation(kind, era, "shared")
     p.finish()

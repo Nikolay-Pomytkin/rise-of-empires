@@ -43,7 +43,7 @@ python3 tools/art/post.py "target/architecture/$group" --only "${names[@]}"
 python3 tools/art/check_buildings.py client/assets
 ```
 
-For changed worksites, rebuild the lighting maps for the same keys as the map sprites. For changes to flag geometry or lot orientation, regenerate the wind coordinates as well.
+For changed buildings or worksites, rebuild the lighting maps for the same keys as the map sprites. For changes to flag geometry or lot orientation, regenerate the wind coordinates as well.
 
 ```bash
 sites=($(python3 tools/art/buildings.py sites | grep '^scaffold_'))
@@ -54,6 +54,8 @@ blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/wind.py \
 ```
 
 `Lot.flag` tags the cloth vertices before the lot mesh is finished. A separate flag object can store `wind_panel` with its two top corners and drop in object-local coordinates. The exporter projects both styles from the game camera and tests for occlusion. Edge-on cloth and flags hidden by roofs stay still. Keep wall-mounted trim rigid. The game uses the same mesh for the base and team layer. The only per-instance animation input is the match clock.
+
+The street edge belongs to the building mesh. Libraries use dressed stone, markets use planted thresholds and stables use worn ground or a depot apron. `Lot.foundation` selects the builder before the mesh is finished. Lots without a custom edge keep their ordinary verge or their era model’s ground. Keep the walking surface at the same height as the existing actors. When changing the ground visible in an activity sheet, rebake that sheet with the building so that the moving parts still blend into the floor.
 
 The model registry applies the quarter builders after resolving inherited looks. Each builder receives a manifest key and a callable for the original local model. Some lots use that model as a starting point for new structures, others replace it. The same builder supplies the portrait. `TOPS` and `PORTRAIT_FRAMING` can adjust the two cameras independently. Model a dock with water toward +X, then let the registry rotate the entire assembly. Keep the six seasonal farm frames together for a common crop. All university models use `medieval_asian.BENCHES` at a seat height of 0.289 tiles.
 
