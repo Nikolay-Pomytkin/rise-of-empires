@@ -419,6 +419,20 @@ pub struct RoadNetwork {
 impl RoadNetwork {
     /// The roads on `map`, with these borders, buildings and resource nodes.
     pub fn compute(map: &GameMap, territory: &Territory, inputs: RoadInputs) -> Self {
+        Self::compute_with_routes(map, territory, inputs, |_, _| {})
+    }
+
+    /// Compute the same roads, reporting the tiles of each successful connection
+    /// as it is laid. A town route runs from the destination building's ring back
+    /// to the town center's ring, tagged with `Some(building_id)`. Trade routes
+    /// are tagged with `None`. Each route includes both endpoints and any reused
+    /// tiles. Laying the rings themselves makes no calls.
+    pub fn compute_with_routes(
+        map: &GameMap,
+        territory: &Territory,
+        inputs: RoadInputs,
+        mut visit: impl FnMut(Option<u64>, (i32, i32)),
+    ) -> Self {
         let grid = Grid::new(map.half());
         let footprints: Vec<Rect> = inputs.sites.iter().map(Rect::footprint).collect();
         let mut ground = Ground {
@@ -499,7 +513,14 @@ impl RoadNetwork {
                 }
             }
             if let Some((_, town_rect)) = nearest {
-                join(&mut ground, *town_rect, *rect, Style::TOWN);
+                join(
+                    &mut ground,
+                    *town_rect,
+                    *rect,
+                    Style::TOWN,
+                    Some(site.id),
+                    &mut visit,
+                );
             }
         }
 
@@ -514,7 +535,14 @@ impl RoadNetwork {
         };
         for &(a, b) in &inputs.trade {
             if let (Some(from), Some(to)) = (finished_rect(a), finished_rect(b)) {
-                join(&mut ground, from, to, Style::trade(from, to));
+                join(
+                    &mut ground,
+                    from,
+                    to,
+                    Style::trade(from, to),
+                    None,
+                    &mut visit,
+                );
             }
         }
 
@@ -743,7 +771,14 @@ impl Style {
 /// Lay the cheapest road from the ring round `from` to the ring round `to`,
 /// over open ground, within the style's margin of the two. Nothing is laid
 /// if there is no way.
-fn join(ground: &mut Ground, from: Rect, to: Rect, style: Style) {
+fn join(
+    ground: &mut Ground,
+    from: Rect,
+    to: Rect,
+    style: Style,
+    destination: Option<u64>,
+    visit: &mut impl FnMut(Option<u64>, (i32, i32)),
+) {
     let grid = ground.grid;
     let area = from.union(to).grow(1 + style.margin).clamp(grid.half);
     let width = area.width();
@@ -813,6 +848,7 @@ fn join(ground: &mut Ground, from: Rect, to: Rect, style: Style) {
                 if let Some(next) = after {
                     ground.join((x, z), next);
                 }
+                visit(destination, (x, z));
                 after = Some((x, z));
                 match came_from[at] {
                     u32::MAX => break,
@@ -928,6 +964,60 @@ mod tests {
             .ring()
             .filter(|&(x, z)| roads.is_road(x, z))
             .collect()
+    }
+
+    #[test]
+    fn each_destination_reports_the_whole_route_even_when_reused() {
+        let map = open_map();
+        // The two rings share their west corner at (13, 3). The first
+        // connection reaches it in a straight run and the second reuses it.
+        let sites = [
+            town_center(1, 0.0, 0.0),
+            site(2, 15.0, 5.0, 3),
+            site(3, 15.0, 1.0, 3),
+        ];
+        let (plain, territory) = roads(&map, &sites, &[]);
+        let mut trace = Vec::new();
+        let observed = RoadNetwork::compute_with_routes(
+            &map,
+            &territory,
+            RoadInputs::new(sites, []),
+            |id, tile| trace.push((id, tile)),
+        );
+        assert_eq!(observed, plain);
+        let expected: Vec<_> = [2, 3]
+            .into_iter()
+            .flat_map(|id| (3..=13).rev().map(move |x| (Some(id), (x, 3))))
+            .collect();
+        assert_eq!(trace, expected);
+    }
+
+    #[test]
+    fn trade_routes_report_both_ends_and_skip_unfinished_posts() {
+        let map = open_map();
+        let sites = [
+            town_center(1, -18.0, 0.0),
+            town_center(2, 18.0, 0.0),
+            RoadSite {
+                finished: false,
+                ..site(3, 0.0, 9.0, 3)
+            },
+        ];
+        let (_, territory) = roads(&map, &sites, &[]);
+        let inputs = RoadInputs::new(sites, []).with_trade_roads([(1, 2), (1, 3)]);
+        let plain = RoadNetwork::compute(&map, &territory, inputs.clone());
+        let mut trace = Vec::new();
+        let observed = RoadNetwork::compute_with_routes(&map, &territory, inputs, |id, tile| {
+            assert_eq!(id, None);
+            trace.push(tile);
+        });
+        assert_eq!(observed, plain);
+        assert!(ring_roads(&observed, &sites[1]).contains(trace.first().unwrap()));
+        assert!(ring_roads(&observed, &sites[0]).contains(trace.last().unwrap()));
+        assert!(trace.windows(2).all(|pair| {
+            let [(x, z), (nx, nz)] = [pair[0], pair[1]];
+            x.abs_diff(nx) + z.abs_diff(nz) == 1 && observed.joined(x.min(nx), z.min(nz), x != nx)
+        }));
     }
 
     #[test]
