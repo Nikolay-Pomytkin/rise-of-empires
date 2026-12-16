@@ -4,8 +4,8 @@
 //! `TEXTURE_TILES`), u along grid x and v along grid z. Stones meet on a
 //! bevel and a fine seam in the height. The parent's [`super::lit_texels`]
 //! lights that from screen-up, grid +x and +z. Alpha stays near a half: a
-//! little scuff noise, not enough to shove a soft edge. Era 4 is the parent's
-//! asphalt, so the two can share a texture.
+//! little scuff noise, not enough to shove a soft edge. Modern bitumen
+//! uses the same repeat, with subdued grain beneath the road markings.
 
 /// World tiles across the bitmap, on both axes. An integer count of courses
 /// and stones over these six tiles is what makes the bond seamless.
@@ -118,15 +118,43 @@ const PAVER: Profile = Profile {
     lift: [1.0, 1.0, 1.0],
 };
 
-/// sRGB RGBA, `size` texels square (`size * size * 4` bytes). Eras 1 to 3 are
-/// the streets below. Era 4 is [`super::asphalt_texels`].
+/// sRGB RGBA, `size` texels square (`size * size * 4` bytes).
 pub(super) fn texels(size: usize, era: u8) -> Vec<u8> {
     match era {
         1 => street(size, FLAGS, FLAG, 0.20, 81, sandstone),
         2 => street(size, SETTS, SETT, 0.10, 91, sett),
         3 => pavers(size),
-        _ => super::asphalt_texels(size),
+        _ => asphalt(size),
     }
+}
+
+/// Sunlit charcoal bitumen. Keep contrast mostly in broad patches of
+/// binder so individual chips never flash white as the camera moves.
+fn asphalt(size: usize) -> Vec<u8> {
+    let mut texels = Vec::with_capacity(size * size * 4);
+    for v in 0..size {
+        for u in 0..size {
+            let x = (u as f32 + 0.5) / size as f32;
+            let z = (v as f32 + 0.5) / size as f32;
+            let noise = |cells: i32, seed| {
+                super::wrapped_noise(x * cells as f32, z * cells as f32, cells, seed) - 0.5
+            };
+            let binder = noise(3, 311);
+            let patch = noise(8, 312);
+            let aggregate = noise(43, 313);
+            let dust = noise(19, 314);
+            let grain = super::hash01(u as i32, v as i32, 315) - 0.5;
+            // Short sealed cracks disappear into the surrounding material.
+            let line = 1.0 - super::smoothstep((noise(6, 316).abs() - 0.018) / 0.052);
+            let crack = line * super::smoothstep((patch - 0.08) / 0.24);
+            let tone = 7.0 * binder + 5.0 * patch + 7.0 * aggregate + 5.0 * dust + 4.0 * grain
+                - 6.0 * crack;
+            let rgb = [84.0 + 3.0 * binder, 87.0, 88.0 - 2.0 * binder];
+            texels.extend(rgb.map(|c| (c + tone).round() as u8));
+            texels.push((128.0 + 32.0 * patch).round() as u8);
+        }
+    }
+    texels
 }
 
 fn street(
@@ -452,8 +480,20 @@ mod tests {
     }
 
     #[test]
-    fn the_modern_street_is_the_parent_asphalt() {
-        assert_eq!(texels(32, 4), super::super::asphalt_texels(32));
+    fn modern_asphalt_keeps_the_aggregate_subtle() {
+        let tex = texels(256, 4);
+        let mean = mean_rgb(&tex);
+        for (c, target) in [84.0, 87.0, 88.0].into_iter().enumerate() {
+            assert!((mean[c] - target).abs() < 2.0, "{mean:?}");
+            let mut variance = 0.0;
+            for px in tex.chunks_exact(4) {
+                let diff = f32::from(px[c]) - mean[c];
+                assert!(diff.abs() < 16.0, "channel {c} outlier {px:?}");
+                variance += diff * diff;
+            }
+            let deviation = (variance / (256.0 * 256.0)).sqrt();
+            assert!((1.5..4.5).contains(&deviation), "{deviation}");
+        }
     }
 
     #[test]
@@ -562,10 +602,9 @@ mod tests {
 
     #[test]
     fn the_bitmap_repeats_on_both_axes() {
-        // A course joint lies on the repeat, so the wrapped step is a joint.
-        // It should match the strongest joint inside the tile, not the average
-        // step from stone face to stone face.
-        for era in 1..=3 {
+        // Compare with the strongest internal step because a course joint
+        // can fall directly on the repeat in the first three eras.
+        for era in 1..=4 {
             for size in [64_usize, 256] {
                 let tex = texels(size, era);
                 for horizontal in [true, false] {

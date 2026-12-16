@@ -68,10 +68,12 @@ Follow the street from the city to the temple on the right. Then follow the lane
 | --- | --- | --- |
 | [Antiquity](landscape/streets-antiquity.webp) | Sandstone slabs inset in earth | Worn earth with wheel tracks |
 | [Medieval](landscape/streets-medieval.webp) | Staggered stone setts and a pale kerb | Packed earth and grit |
-| [Industrial](landscape/streets-industrial.webp) | Herringbone brick with stone forecourts | Crushed gravel |
-| [Modern](landscape/streets-modern.webp) | Asphalt, sidewalks and broken lines on straight streets | Narrow unmarked asphalt with gravel shoulders |
+| [Industrial](landscape/streets-industrial.webp) | Continuous herringbone brick with slim stone edging | Crushed gravel |
+| [Modern](landscape/streets-modern.webp) | Asphalt, sidewalks, broken centre lines and marked crossings | Narrow unmarked asphalt with gravel shoulders |
 
 Major buildings get paving along their full route to the city. Farms, lumber camps, mines, oil wells and intercity trade use country lanes. On a shared stretch the paved street wins. The landowner sets the era, with Antiquity outside all borders.
+
+Industrial brick and Modern asphalt run through connected forecourts. Stone landings fill the space between the street and the buildings. Modern streets have broken lines on straight sections and crosswalks on selected junction approaches. Kerbs open where country lanes connect.
 
 A route can arrive behind a building. The surface follows the connected perimeter toward the camera-facing side, using the nearest reachable spot if the approach is blocked. This estimates the entrance from the footprint. The quieter sides fade into the terrain. All road tiles retain their normal speed bonus.
 
