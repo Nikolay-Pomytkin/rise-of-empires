@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Turn raw Blender renders into game-ready painterly sprites.
 
 Usage (from the repo root, after render_all.py):
