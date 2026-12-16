@@ -267,7 +267,7 @@ fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i
     let (roads, buildings) = (shape.roads, shape.buildings);
     let mut hashers: BTreeMap<(i32, i32), StateHasher> = BTreeMap::new();
     // Something at tile (x, z), described by `what`, shapes the chunks
-    // within four tiles of it (the approach to a T reads three links ahead).
+    // within four tiles of it, including the approaches to junctions.
     let add = |x: i32, z: i32, what: [u64; 3], hashers: &mut BTreeMap<(i32, i32), StateHasher>| {
         // The eras of the tile and those touching it, three bits each.
         let eras = (-1..=1)
@@ -357,15 +357,12 @@ struct Anchor {
     street: Option<StreetPoint>,
 }
 
-/// The kerb follows the connected carriageway independently of the
-/// distance to a wall, a sidewalk or the quieter side of a building.
+/// Paint on a connected paved tile, independent of nearby walls and paths.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct StreetPoint {
-    at: Vec2,
     /// -1 along Z, +1 along X, zero at a bend or junction.
     marking: f32,
     crossing: bool,
-    end: bool,
 }
 
 /// Whether `p` lies inside the convex quad `q` (its corners in order, either
@@ -383,16 +380,11 @@ fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
     !(pos && neg)
 }
 
-/// The shape roads are drawn in: within half a road's width of the lines
-/// joining the lines' points on neighbouring road tiles the network joins
-/// ([`RoadNetwork::joined`]: two rings that only lie side by side are not), and
-/// a block of four road tiles joined all round is filled between them. A road tile's point is its middle,
-/// or beside a building just under half a road's width from the building's
-/// wall, so a ring of road runs right along the wall; in the inside corner
-/// where two walls meet, that far from both, so the road turns the corner
-/// square and is paved right into it. The ground between two finished
-/// buildings whose walls face each other at most [`ALLEY`] apart is paved
-/// from one wall to the other.
+/// Streets and lanes follow straight links between the tile centres joined
+/// by [`RoadNetwork::joined`]. Ground along walls is sampled separately so
+/// landings can reach a doorway without moving the street. A block of four
+/// tiles joined all round fills its middle. Facing walls at most [`ALLEY`]
+/// apart also get a landing across the gap.
 pub struct RoadShape<'a> {
     pub roads: &'a RoadNetwork,
     pub buildings: &'a Buildings,
@@ -509,22 +501,6 @@ impl<'a> RoadShape<'a> {
         })
     }
 
-    // Pull a T toward a neighbouring bend within its own tile. When two
-    // Ts share a bend this smooths out the zigzag through the intersection.
-    fn junction_shift(&self, x: i32, z: i32, [e, w, n, s]: [bool; 4]) -> Vec2 {
-        let corner = |x, z| {
-            let [a, b, c, d] = self.paved_links(x, z);
-            a != b && c != d
-        };
-        if e && w && n != s {
-            Vec2::X * 0.5 * (i32::from(corner(x + 1, z)) - i32::from(corner(x - 1, z))) as f32
-        } else if n && s && e != w {
-            Vec2::Y * 0.5 * (i32::from(corner(x, z + 1)) - i32::from(corner(x, z - 1))) as f32
-        } else {
-            Vec2::ZERO
-        }
-    }
-
     fn street_point(&self, x: i32, z: i32, finish: Finish) -> Option<StreetPoint> {
         if !matches!(finish, Finish::Street | Finish::Court) {
             return None;
@@ -533,48 +509,20 @@ impl<'a> RoadShape<'a> {
         if !(e || w || n || s) {
             return None;
         }
-        let mut at = Vec2::new(x as f32, z as f32);
-        if e != w && n != s {
-            // Ease isolated right angles, retaining the exact centre of
-            // straight runs so their markings stay in register.
-            at += Vec2::new(if e { 0.25 } else { -0.25 }, if n { 0.25 } else { -0.25 });
-        }
         let marking = match (e, w, n, s) {
             (true, true, false, false) => 1.,
             (false, false, true, true) => -1.,
             _ => 0.,
         };
-        at += self.junction_shift(x, z, [e, w, n, s]);
-        if marking != 0. {
-            let (dx, dz) = if e { (1, 0) } else { (0, 1) };
-            for sign in [-1, 1] {
-                let (a, b) = (x + sign * dx, z + sign * dz);
-                let shift = self.junction_shift(a, b, self.paved_links(a, b));
-                // Ease the change over the first tile of the side street.
-                at += if e {
-                    Vec2::Y * shift.y
-                } else {
-                    Vec2::X * shift.x
-                } * 0.5;
-            }
-        }
         // One crosswalk per axis on a straight approach to a junction.
         // Pick the same side on every tile, including across chunk seams.
         let junction = |a, b| self.paved_links(a, b).into_iter().filter(|&ok| ok).count() >= 3;
         let crossing = (marking > 0. && junction(x + 1, z)) || (marking < 0. && junction(x, z - 1));
-        Some(StreetPoint {
-            at,
-            marking,
-            crossing,
-            end: e != w && !n && !s || n != s && !e && !w,
-        })
+        Some(StreetPoint { marking, crossing })
     }
 
-    /// Where the road's line crosses road tile (x, z): its middle, or beside
-    /// a building, just under half a road's width out from the nearest
-    /// wall. With a wall straight across on each axis (the inside corner of
-    /// an L of buildings), that far out from both, so the runs along the two
-    /// walls meet square rather than cutting across.
+    /// Ground under a road or yard reaches just under half a road's width
+    /// out from the nearest wall. In an inside corner it follows both walls.
     fn anchor(&self, x: i32, z: i32) -> Anchor {
         let centre = Vec2::new(x as f32, z as f32);
         let finish = self.finish(x, z);
@@ -583,8 +531,7 @@ impl<'a> RoadShape<'a> {
         let west = self.roads.joined(x - 1, z, true);
         let north = self.roads.joined(x, z, false);
         let south = self.roads.joined(x, z - 1, false);
-        // Preserve the lattice alignment of the original straight street
-        // along half-tile walls, including in the two early eras.
+        // Keep the wall-side fill on the vertex lattice along straight streets.
         let straight = (east && west && !north && !south) || (north && south && !east && !west);
         let out = if finish == Finish::Street && straight {
             1.0 / STEPS as f32
@@ -627,10 +574,12 @@ impl<'a> RoadShape<'a> {
             };
         }
         let at = match nearest {
+            // A diagonal corner of a nearby building should not drag the
+            // shoulder across the grass on either side of a straight run.
+            _ if finish != Finish::Yard && across == [None, None] => centre,
             Some((d, q)) if d > 1e-4 => q + (centre - q) / d * out,
-            // Round a turn within its road tile, keeping gateways and the
-            // snug fit along a building fixed.
-            None if east != west && north != south => {
+            // Keep soft bends on the dirt paths behind buildings.
+            None if finish == Finish::Yard && east != west && north != south => {
                 centre
                     + Vec2::new(
                         if east { 0.23 } else { -0.23 },
@@ -662,9 +611,10 @@ impl<'a> RoadShape<'a> {
                 }
                 let here = anchor_of(x, z);
                 let a = here.at;
+                let centre = Vec2::new(x as f32, z as f32);
                 best.add(p.distance(a) - half, here.finish);
                 if let Some(node) = here.street {
-                    best.paint(p, node);
+                    best.paint(p - centre, node);
                 }
                 if let Some(corner) = here.corner {
                     // Into the corner: from just under both walls out to the
@@ -681,30 +631,28 @@ impl<'a> RoadShape<'a> {
                 let east = self.roads.joined(x, z, true);
                 let north = self.roads.joined(x, z, false);
                 for (joined, tx, tz) in [(east, x + 1, z), (north, x, z + 1)] {
-                    if joined {
-                        let next = anchor_of(tx, tz);
-                        let d = segment_distance(p, a, next.at) - half;
-                        best.add(d, here.finish.min(next.finish));
-                        match (here.street, next.street) {
-                            (Some(first), Some(second)) => {
-                                let dist = segment_distance(p, first.at, second.at);
-                                // Narrow only the last tile of a cul-de-sac.
-                                let taper = match (first.end, second.end) {
-                                    (true, true) => 0.14,
-                                    (true, false) => 0.14 * smoothstep(1.3 - p.distance(first.at)),
-                                    (false, true) => 0.14 * smoothstep(1.3 - p.distance(second.at)),
-                                    (false, false) => 0.,
-                                };
-                                best.carriage = best.carriage.min(dist + taper);
-                            }
-                            (Some(street), None) if next.finish == Finish::Lane => {
-                                best.ramp(p, street.at, next.at)
-                            }
-                            (None, Some(street)) if here.finish == Finish::Lane => {
-                                best.ramp(p, street.at, here.at)
-                            }
-                            _ => {}
-                        }
+                    if !joined {
+                        continue;
+                    }
+                    let next = anchor_of(tx, tz);
+                    let finish = here.finish.min(next.finish);
+                    let end = Vec2::new(tx as f32, tz as f32);
+                    // Wall-side fill and paths behind a lot can hug the building.
+                    if finish == Finish::Yard || a != centre || next.at != end {
+                        best.add(segment_distance(p, a, next.at) - half, finish);
+                    }
+                    if finish == Finish::Yard {
+                        continue;
+                    }
+                    // Links only run east or north. Use the larger of the
+                    // two offsets so the strip has flat ends and square
+                    // corners at every width, even at a forecourt.
+                    let dist = (p - p.clamp(centre, end)).abs().max_element();
+                    best.add(dist - half, finish);
+                    if finish >= Finish::Court {
+                        best.carriage = best.carriage.min(dist);
+                    } else if here.street.is_some() || next.street.is_some() {
+                        best.ramp(dist);
                     }
                 }
                 if east
@@ -773,18 +721,17 @@ impl Sample {
 
     // Negative values drop the kerb at a real connection to a country
     // lane. Positive values are reserved for crosswalks.
-    fn ramp(&mut self, p: Vec2, street: Vec2, lane: Vec2) {
-        let d = segment_distance(p, street, lane);
+    fn ramp(&mut self, d: f32) {
         if d < 0.5 {
             self.crossing = self.crossing.min(-smoothstep((0.5 - d) * 5.0));
         }
     }
 
-    fn paint(&mut self, p: Vec2, node: StreetPoint) {
+    fn paint(&mut self, offset: Vec2, node: StreetPoint) {
         if node.marking == 0. {
             return;
         }
-        let delta = (p - node.at).abs();
+        let delta = offset.abs();
         let along = if node.marking > 0. { delta.x } else { delta.y };
         let across = if node.marking > 0. { delta.y } else { delta.x };
         if across <= 0.5 {
@@ -904,7 +851,18 @@ fn chunk_mesh(
             })
         });
         let [a, b, c, d] = ids;
-        indices.extend_from_slice(&[a, b, c, a, c, d]);
+        // A square corner changes slope along one diagonal. Split there
+        // so the two triangles agree on the corner in every orientation.
+        let [da, db, dc, dd] = if depth.iter().any(|s| s.carriage <= STREET_REACH) {
+            depth.map(|s| s.carriage)
+        } else {
+            depth.map(|s| s.edge)
+        };
+        if (db - dd).abs() > (da - dc).abs() {
+            indices.extend_from_slice(&[a, b, d, b, c, d]);
+        } else {
+            indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
     }
     if indices.is_empty() {
         return None;
@@ -1228,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn a_road_is_three_quarters_of_a_tile_wide_with_round_ends() {
+    fn the_unpaved_yard_layer_keeps_its_soft_ends() {
         let roads = line((0..10).map(|x| (x, 0)));
         let none = Buildings::new();
         let shape = RoadShape::new(&roads, &none, |_, _| false);
@@ -1495,6 +1453,72 @@ mod tests {
     }
 
     #[test]
+    fn paved_streets_hold_their_width_right_to_the_flat_end() {
+        // One end sits across a chunk boundary, the other turns through
+        // a forecourt. Check both sides all the way around the outside.
+        let roads = line((29..=32).map(|x| (x, 3)).chain((4..=6).map(|z| (29, z))));
+        let lots = Buildings::new();
+        let mut finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
+        finishes.insert((29, 3), Finish::Court);
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        let mut anchors = HashMap::new();
+        let mut dist = |x, z| shape.sample(Vec2::new(x, z), &mut anchors).carriage;
+        for quarter in -2..=2 {
+            let d = quarter as f32 * 0.25;
+            assert_eq!(dist(32.5, 3. + d), 0.5);
+            assert_eq!(dist(29. + d, 6.5), 0.5);
+        }
+        for quarter in -2..=14 {
+            let d = quarter as f32 * 0.25;
+            assert_eq!(dist(29. + d, 2.5), 0.5);
+            assert_eq!(dist(28.5, 3. + d), 0.5);
+        }
+        assert_eq!(dist(32.75, 3.), 0.75);
+        assert_eq!(dist(29., 6.75), 0.75);
+    }
+
+    #[test]
+    fn both_corners_of_a_flat_end_survive_triangulation_across_a_chunk_seam() {
+        let roads = line((27..CHUNK).map(|x| (x, 3)));
+        let lots = Buildings::new();
+        let finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        // The asphalt ends right at the seam. Both meshes must see the
+        // same width, and both outer corners need a diagonal along the
+        // crease in the distance field or one will look clipped.
+        let seam = CHUNK as f32 - 0.5;
+        for cx in 0..=1 {
+            let mesh = chunk_mesh(&shape, (cx, 0), |_| true).unwrap();
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("missing street positions");
+            };
+            let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("missing street distances");
+            };
+            let vertex = |x, z| {
+                let pos = grid_to_screen(x, z).extend(0.).to_array();
+                positions.iter().position(|&p| p == pos).unwrap()
+            };
+            let Some(Indices::U32(indices)) = mesh.indices() else {
+                panic!("missing triangles")
+            };
+            let dx = if cx == 0 { -0.25 } else { 0.25 };
+            for side in [-1., 1.] {
+                let corner = vertex(seam, 3. + side * 0.5);
+                let other = vertex(seam + dx, 3. + side * (0.5 + dx));
+                assert_eq!(uvs[corner][0], 0.5);
+                assert_eq!(uvs[other][0], 0.5 + dx);
+                assert!(indices
+                    .chunks_exact(3)
+                    .any(|t| t.contains(&(corner as u32)) && t.contains(&(other as u32))));
+            }
+        }
+    }
+
+    #[test]
     fn junction_approaches_get_crosswalks_and_lane_connections_get_kerb_cuts() {
         let roads = line(
             (-5..=5)
@@ -1502,7 +1526,8 @@ mod tests {
                 .chain((1..=4).map(|z| (0, z)))
                 .chain((-3..0).map(|z| (-3, z))),
         );
-        let lots = Buildings::new();
+        // The wall beside the lane used to pull its entrance sideways.
+        let lots = building(3, -5., -2.);
         let finishes: Streets = roads
             .tiles()
             .map(|t| {
@@ -1522,13 +1547,19 @@ mod tests {
         assert_eq!(sample(0., 0.).crossing, 0.);
         assert_eq!(sample(1., 0.).crossing, 0.);
         assert!(sample(-3., -0.6).crossing < 0.);
+        assert_eq!(sample(-2.625, -1.).edge, 0.);
+        assert_eq!(sample(-2.625, -2.).edge, 0.);
+        assert_eq!(
+            sample(-3.375, -0.625).crossing,
+            sample(-2.625, -0.625).crossing
+        );
         let lane = sample(-3., -2.);
         assert_eq!(lane.marking, 0.);
         assert!(lane.carriage > 1.);
     }
 
     #[test]
-    fn staggered_junctions_ease_towards_their_shared_bend() {
+    fn offset_junctions_keep_their_approaches_on_the_grid() {
         let roads = line(
             (-4..=0)
                 .map(|x| (x, 1))
@@ -1539,10 +1570,11 @@ mod tests {
         let lots = Buildings::new();
         let finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        let point = |x, z| shape.street_point(x, z, Finish::Street).unwrap().at;
-        assert_eq!(point(0, 1), Vec2::new(0., 0.5));
-        assert_eq!(point(1, 0), Vec2::new(0.5, 0.));
-        assert_eq!(point(-3, 1), Vec2::new(-3., 1.));
+        let dist = |x, z| shape.sample(Vec2::new(x, z), &mut HashMap::new()).carriage;
+        assert_eq!(dist(0., 1.), 0.);
+        assert_eq!(dist(1., 0.), 0.);
+        assert_eq!(dist(-0.5, 0.), 0.5);
+        assert_eq!(dist(0., -0.5), 0.5);
     }
 
     #[test]

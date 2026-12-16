@@ -59,7 +59,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
         lane = vec3(0.26, 0.242, 0.211) * (1.0 + grain * 2.9 + rut * 0.10 + wear * 0.10);
     }
     let rough = clamp(wear * 0.15 + grain * 0.21, -0.14, 0.14);
-    let verge = depth + rough * select(1.0, 0.54, era > 3.5)
+    let verge = depth + rough * select(1.0, 0.12, era > 3.5)
                         - select(0.045, -0.028, era > 3.5) - yard * 0.105;
     let feather = max(aa, 0.088 + 0.025 * edge.z + yard * 0.096);
     var lane_alpha = smoothstep(-feather, feather, verge);
@@ -77,7 +77,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let modern = era > 3.5;
     let walk_tint = select(vec3(0.47, 0.404, 0.31), vec3(0.435, 0.40, 0.335), modern);
     let walk = walk_tint * slab * (1.0 + grain * 0.42);
-    let paved_depth = depth + 0.065 + rough * 0.085 + (stone.a - 0.5) * 0.045;
+    let paved_depth = depth + 0.065;
     var street = walk;
     var stone_alpha = smoothstep(-aa, aa, paved_depth);
     if era > 1.5 && era < 2.5 {
