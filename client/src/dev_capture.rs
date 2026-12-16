@@ -1,6 +1,11 @@
 //! Dev-only: capture a fixed scene to PNG and exit (native debug).
 //!
 //!   `roe_client --dev-capture <scene> <output.png> [WIDTHxHEIGHT]`
+//!
+//! `streets` compares the same lots and farm approach on real terrain.
+//! ROE_ERA selects antiquity, medieval (default), industrial or modern.
+//! ROE_BIOME selects temperate (default), winter or desert. `streets_ai`
+//! instead freezes a real opponent's city at ROE_CAPTURE_TICK (default 4 min).
 
 #[cfg(any(test, all(not(target_arch = "wasm32"), debug_assertions)))]
 use shared::{
@@ -195,6 +200,126 @@ fn courtyard() -> shared::WorldSnapshot {
         );
     }
     world
+}
+
+/// The street study leaves all routes to the game's normal road solver.
+/// Put trees in MatchInfo so routes respect their footprints.
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+pub(crate) fn streets() -> (shared::WorldSnapshot, Vec<shared::MapNode>) {
+    let age = match std::env::var("ROE_ERA").as_deref() {
+        Ok("antiquity") => "classical_age",
+        Ok("industrial") => "industrial_age",
+        Ok("modern") => "modern_age",
+        _ => "medieval_age",
+    };
+    let biome = match std::env::var("ROE_BIOME").as_deref() {
+        Ok("winter") => shared::Biome::Winter,
+        Ok("desert") => shared::Biome::Desert,
+        _ => shared::Biome::Temperate,
+    };
+    street_lots(age, biome)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
+fn street_lots(age: &str, biome: shared::Biome) -> (shared::WorldSnapshot, Vec<shared::MapNode>) {
+    use shared::{Biome, BuildingType::*, ResourceType, UnitType::*};
+    // Interior patches of the fixed Open map, aligned to the same chunk seams.
+    let (ox, oz) = match biome {
+        Biome::Winter => (192., -192.),
+        Biome::Desert => (0., 192.),
+        Biome::Temperate => (0., 0.),
+    };
+    let mut world = shared::WorldSnapshot::new(100);
+    let owner = PlayerId::PLAYER_1;
+    world.players.push(scene_player(owner, age));
+    world.players[0].capital = Some(EntityId(1));
+    for (i, (kind, x, z)) in [
+        (TownCenter, 3., 3.),
+        (Market, -3., 3.),
+        (Stable, 3., -3.),
+        (Library, -1., -8.),
+        (Farm, -8., -1.),
+        (Granary, -3., 9.),
+        (Temple, 9., -3.),
+        // An offscreen trade partner gives the country lane room to run.
+        (TownCenter, -23., -13.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        world.entities.push(scene_piece(
+            EntityId(i as u64 + 1),
+            owner,
+            EntityType::Building(kind),
+            x + ox,
+            z + oz,
+        ));
+    }
+    world.players[0]
+        .trade_roads
+        .push((EntityId(1), EntityId(8)));
+    for (i, (kind, x, z)) in [
+        (Citizen, -1.75_f32, -0.82_f32),
+        (Merchant, -4.9, 0.12),
+        (Citizen, 1.96, -0.15),
+        (Citizen, 3.12, -4.99),
+        (Citizen, -4.49, 2.2),
+        (Citizen, 0.16, -3.3),
+        (Citizen, -2.45, 0.67),
+        (Citizen, 0.27, 2.25),
+        (Scout, -6.18, -4.25),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut person = scene_piece(
+            EntityId(100 + i as u64),
+            owner,
+            EntityType::Unit(kind),
+            x + ox,
+            z + oz,
+        );
+        person.facing = Some([-x.signum(), -z.signum()]);
+        world.entities.push(person);
+    }
+    let trees = [
+        (-7., 5.),
+        (-6.26, 6.2),
+        (-6.6, 3.88),
+        (-7.7, 2.5),
+        (-7.8, 4.34),
+        (-6.47, 8.8),
+        (-8., 7.3),
+        (-9., 3.5),
+        (-3.8, -6.6),
+        (-6.2, -7.9),
+        (-4.33, -8.32),
+        (-7.5, -7.4),
+        (-5.3, -9.),
+        (7.8, 3.4),
+        (8.48, 2.),
+        (10.23, 1.25),
+        (9.86, 4.45),
+        (9.62, 6.65),
+        (7.3, -7.45),
+        (8.04, -6.11),
+        (5.65, -7.01),
+        (5.27, -8.64),
+        (0., 8.),
+        (-1., 9.6),
+        (0.62, 10.1),
+        (3.25, 9.02),
+        (1.5, 8.27),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (x, z))| shared::MapNode {
+        id: EntityId(1000 + i as u64),
+        resource: ResourceType::Wood,
+        position: [x + ox, 0., z + oz],
+    })
+    .collect();
+    (world, trees)
 }
 
 /// Hold culture, pose and ground constant across all eight player tints.
@@ -664,7 +789,11 @@ mod imp {
 
     /// Game default zoom, then a closer framing of the same scene.
     fn capture_zoom_pair(scene: &str) -> (f32, f32) {
-        if scene == "courtyard" {
+        if scene == "streets" {
+            (0.78, 0.374)
+        } else if scene == "streets_ai" {
+            (1.34, 0.77)
+        } else if scene == "courtyard" {
             (0.76, 0.445)
         } else if scene == "waterfront" {
             (0.73, 0.405)
@@ -710,6 +839,7 @@ mod imp {
                 .or(match scene.as_str() {
                     "worksites" => Some((1300, 318)),
                     "breeze" => Some((920, 370)),
+                    "streets" | "streets_ai" => Some((1300, 790)),
                     _ => None,
                 });
             Some(Self {
@@ -748,11 +878,10 @@ mod imp {
                 win.resolution.set(w as f32, h as f32);
             }
         }
-        // Romans are Mediterranean. These two reviews need the plain
-        // European medieval sprites.
+        // Romans are Mediterranean. These reviews need European sprites.
         let european = capture
             .as_ref()
-            .is_some_and(|cfg| matches!(cfg.scene.as_str(), "worksites" | "breeze"));
+            .is_some_and(|cfg| matches!(cfg.scene.as_str(), "worksites" | "breeze" | "streets"));
         let (empire, leader) = if european {
             ("french", "louis_xiv")
         } else {
@@ -764,13 +893,13 @@ mod imp {
             shared::EmpireId(empire.to_string()),
             shared::LeaderId(leader.to_string()),
         ));
-        setup.ai_opponents = if capture
-            .as_ref()
-            .is_some_and(|cfg| cfg.scene == "team_colors")
-        {
-            7
-        } else {
-            4
+        setup.ai_opponents = match capture.as_ref().map(|cfg| cfg.scene.as_str()) {
+            Some("team_colors") => 7,
+            Some("streets_ai") => {
+                setup.difficulty = shared::AiDifficulty::Hard;
+                1
+            }
+            _ => 4,
         };
         setup.tutorial = false;
         let islands_empire = capture
@@ -807,7 +936,7 @@ mod imp {
         };
         crate::ui::suppress_tips_for_capture(tips);
         // Keep fields at two different stages while the snapshot is still.
-        if cfg.scene == "courtyard" {
+        if matches!(cfg.scene.as_str(), "courtyard" | "streets") {
             for (root, mut field) in &mut fields {
                 field.progress = if root.sim_id == EntityId(9) {
                     0.68
@@ -1859,15 +1988,19 @@ mod imp {
         );
     }
 
-    fn empire_shot_focus(shot_stem: &str, entities: &[EntitySnapshot]) -> (f32, f32) {
-        let tc = entities
+    fn town_focus(entities: &[EntitySnapshot], owner: PlayerId) -> (f32, f32) {
+        entities
             .iter()
             .find(|e| {
-                e.owner == Some(PlayerId::PLAYER_1)
+                e.owner == Some(owner)
                     && e.entity_type == EntityType::Building(BuildingType::TownCenter)
             })
             .map(|e| (e.position[0], e.position[2]))
-            .unwrap_or((0.0, 0.0));
+            .unwrap_or((0.0, 0.0))
+    }
+
+    fn empire_shot_focus(shot_stem: &str, entities: &[EntitySnapshot]) -> (f32, f32) {
+        let tc = town_focus(entities, PlayerId::PLAYER_1);
         let shot_base = shot_stem
             .strip_suffix("_2t")
             .or_else(|| shot_stem.strip_suffix("_3t"))
@@ -1898,7 +2031,17 @@ mod imp {
 
     fn scene_camera_focus(scene: &str, entities: &[EntitySnapshot], shot_stem: &str) -> (f32, f32) {
         let close = shot_stem.ends_with("_close");
-        if scene == "courtyard" {
+        if scene == "streets_ai" {
+            town_focus(entities, PlayerId::PLAYER_2)
+        } else if scene == "streets" {
+            // Town at (3, 3) in the study. The close shot follows the farm lane.
+            let (x, z) = town_focus(entities, PlayerId::PLAYER_1);
+            if close {
+                (x - 8.70, z - 4.72)
+            } else {
+                (x - 2.12, z - 2.12)
+            }
+        } else if scene == "courtyard" {
             (0.55, 0.55)
         } else if scene == "waterfront" {
             if close {
@@ -2030,6 +2173,8 @@ mod imp {
                     | "waterfront"
                     | "team_colors"
                     | "worksites"
+                    | "streets"
+                    | "streets_ai"
                     | "breeze"
             ) {
                 CAPTURE_WAIT_FRAMES * 3
@@ -2130,6 +2275,30 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn street_study_sits_in_each_biome_with_trees_off_the_roads() {
+            use shared::{AiDifficulty, Biome, SkirmishSetup};
+            let setup = SkirmishSetup {
+                map: MapKind::Open,
+                ..SkirmishSetup::against_ai(4, AiDifficulty::Medium)
+            };
+            for biome in Biome::ALL {
+                let (world, trees) = super::super::street_lots("medieval_age", biome);
+                let mut info =
+                    crate::session::MatchInfo::new(DEV_CAPTURE_SEED, &setup, (trees, vec![]));
+                info.observe(&world);
+                for e in world.entities {
+                    let [x, _, z] = e.position;
+                    assert_eq!(info.map().biome_at(x, z), biome);
+                }
+                assert!(info
+                    .roads()
+                    .tiles()
+                    .all(|tile| !info.node_tiles().contains(&tile)));
+                assert!(!info.roads().is_empty());
+            }
+        }
 
         #[test]
         fn waterfront_lots_and_boats_fit_the_island_and_light_maps() {
