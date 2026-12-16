@@ -1,26 +1,10 @@
-//! Roads on the ground, wherever the client has worked out there are roads
-//! (`MatchInfo::roads`, the same ones the sim walks units along).
-//!
-//! A road's surface is its owner's era (`MatchInfo::era_of` of the player
-//! whose border it lies in, era 1 on unclaimed land): a sandy track in
-//! Antiquity, gravel in the Middle Ages, brick paving in the Industrial era
-//! and asphalt in the Modern. The textures are painted here at startup,
-//! in Rust: a height field and a colour per texel, lit from the top of the
-//! screen, repeating every [`TEXTURE_TILES`] tiles. They are mapped in grid
-//! space like the terrain's, so they run on across tiles and chunks.
-//!
-//! A road is drawn narrower than the tiles it runs over ([`ROAD_WIDTH`]),
-//! with a clear edge ([`RoadShape`]): a band along the lines joining the
-//! middles of neighbouring road tiles, and beside a building, along a line
-//! just under half a road's width from its wall, so the road meets the wall
-//! with no grass between. The map is
-//! split into chunks like the terrain, one mesh each: a lattice of points a
-//! quarter of a tile apart, each carrying its signed distance to the road's
-//! edge, which `road.wesl` cuts per pixel and lines with a shoulder: a
-//! track's edge soft and ragged ([`EDGES`]), paving's sharp. A chunk is one mesh per era present in it (each lattice cell
-//! belongs to the era of the tile it lies in, so the edges stay continuous
-//! where two eras meet). Only the chunks whose roads, buildings or eras
-//! changed are rebuilt.
+//! One mesh per chunk and territorial era. World-space textures run across
+//! chunk boundaries. Each vertex carries the distance to the road edge,
+//! the mixture of paving and rural ground, how heavily the way is used,
+//! and the direction of any painted line. The shader blends these in one
+//! pass so neither a junction nor a courtyard stacks translucent decals.
+
+mod paving;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -35,8 +19,11 @@ use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
 use shared::{RoadNetwork, StateHasher};
 
 use super::layers;
-use crate::iso::grid_to_screen;
-use crate::session::{BuildingWalls, SimSession};
+use crate::iso::{grid_to_screen, TILE_H, TILE_W};
+use crate::session::{
+    streets::{Finish, Streets},
+    BuildingWalls, SimSession,
+};
 
 /// Chunk side, in tiles.
 const CHUNK: i32 = 32;
@@ -44,51 +31,21 @@ const CHUNK: i32 = 32;
 const TEXTURE_TILES: f32 = 6.0;
 /// Side of the road texture, in texels.
 const TEXTURE_SIZE: usize = 256;
-/// How wide a road is drawn, in tiles: a track across the grass, not a row
-/// of paved squares. Units still walk the whole road tile.
+/// Base width in tiles. The shader adds a kerb to paving and erodes
+/// unpaved edges. Units still walk the whole road tile.
 pub const ROAD_WIDTH: f32 = 0.75;
 /// Lattice points per tile, along each axis.
 const STEPS: i32 = 4;
 /// How far either way the signed distance a vertex carries reaches, in
 /// tiles.
 const SIGNED_RANGE: f32 = 1.0;
-/// How far past a road's edge its mesh reaches, for the line along it and a
-/// soft edge's fade (`EDGES`: its softness and raggedness together).
-const MARGIN: f32 = 0.2;
-/// How far a road's edge wavers either way, in tiles: enough that it isn't
-/// ruler-straight, not enough to blur it.
-const EDGE_WAVER: f32 = 0.025;
-/// How far a road ringing a building runs in under its wall, in tiles,
-/// where the building's sprite covers it, so no grass shows along the wall.
+/// Allow for the noise and feather of lanes and building landings.
+const MARGIN: f32 = 0.32;
+/// Largest street half-width (0.69 tiles in road.wesl) with room for
+/// antialiasing. Keep this independent of the landing along a wall.
+const STREET_REACH: f32 = 0.84;
 const UNDER_WALL: f32 = 0.06;
-
-/// How many eras there are (`MatchInfo::era_of` runs from 1 to this).
 const ERAS: u8 = 4;
-
-/// The look `road.wesl` gives a road of each era (index era - 1): (signed
-/// range in tiles, the width of the shoulder inside its edge in tiles, how
-/// much darker the shoulder is, how strong the dark line just outside the
-/// edge is). A negative darkness lightens the shoulder instead: the pale
-/// kerb of a paved or tarred road.
-const LOOKS: [Vec4; ERAS as usize] = [
-    Vec4::new(SIGNED_RANGE, 0.09, 0.06, 0.0),
-    Vec4::new(SIGNED_RANGE, 0.08, 0.14, 0.12),
-    Vec4::new(SIGNED_RANGE, 0.06, -0.45, 0.45),
-    Vec4::new(SIGNED_RANGE, 0.05, -0.8, 0.45),
-];
-
-/// How each era's road meets the grass in `road.wesl` (index era - 1): (how
-/// far either side of its edge it fades, in tiles; how far the noise in the
-/// texture's alpha moves its edge in and out, in tiles; unused; unused).
-/// Sand and gravel spill into the grass along a soft, ragged line, asphalt's
-/// edge is a little soft, and bricks are laid to a sharp one. Together they
-/// stay within `MARGIN`, where the mesh ends.
-const EDGES: [Vec4; ERAS as usize] = [
-    Vec4::new(0.11, 0.03, 0.0, 0.0),
-    Vec4::new(0.08, 0.025, 0.0, 0.0),
-    Vec4::ZERO,
-    Vec4::new(0.035, 0.008, 0.0, 0.0),
-];
 
 /// The era's index into per-era lists, clamped to the eras there are.
 fn era_index(era: u8) -> usize {
@@ -102,9 +59,12 @@ pub struct RoadMaterial {
     look: Vec4,
     #[texture(1)]
     #[sampler(2)]
-    texture: Handle<Image>,
+    track: Handle<Image>,
     #[uniform(3)]
     pub(super) edge: Vec4,
+    #[texture(4)]
+    #[sampler(5)]
+    paving: Handle<Image>,
 }
 
 impl Material2d for RoadMaterial {
@@ -141,7 +101,7 @@ pub struct RoadChunk;
 #[derive(Resource, Default)]
 pub struct DrawnRoads {
     /// The roads, buildings and claims (with the eras) drawn, by digest.
-    digest: Option<(u64, u64, u64, bool)>,
+    digest: Option<(u64, u64, u64)>,
     /// Per chunk and era: the fingerprint of what its mesh was built from,
     /// and the mesh's entity.
     chunks: BTreeMap<((i32, i32), u8), (u64, Entity)>,
@@ -154,28 +114,43 @@ pub fn setup_road_art(
     mut materials: ResMut<Assets<RoadMaterial>>,
 ) {
     let side = TEXTURE_SIZE as u32;
+    let mut upload = |texels| {
+        let mut image = Image::new(
+            Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            texels,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            address_mode_v: ImageAddressMode::Repeat,
+            ..ImageSamplerDescriptor::linear()
+        });
+        images.add(image)
+    };
+    let sand = upload(sand_texels(TEXTURE_SIZE));
+    let gravel = upload(gravel_texels(TEXTURE_SIZE));
     let materials = (1..=ERAS)
         .map(|era| {
-            let mut image = Image::new(
-                Extent3d {
-                    width: side,
-                    height: side,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                road_texels(TEXTURE_SIZE, era),
-                TextureFormat::Rgba8UnormSrgb,
-                RenderAssetUsages::RENDER_WORLD,
-            );
-            image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                address_mode_u: ImageAddressMode::Repeat,
-                address_mode_v: ImageAddressMode::Repeat,
-                ..ImageSamplerDescriptor::linear()
-            });
             materials.add(RoadMaterial {
-                look: LOOKS[era_index(era)],
-                texture: images.add(image),
-                edge: EDGES[era_index(era)],
+                look: Vec4::new(
+                    SIGNED_RANGE,
+                    ROAD_WIDTH * 0.5,
+                    TEXTURE_TILES,
+                    f32::from(era),
+                ),
+                track: if era == 1 {
+                    sand.clone()
+                } else {
+                    gravel.clone()
+                },
+                paving: upload(paving::texels(TEXTURE_SIZE, era)),
+                edge: Vec4::new(1.0 / TILE_W, 1.0 / TILE_H, 0., 0.),
             })
         })
         .collect();
@@ -217,14 +192,8 @@ pub fn update_roads(
     let (Some(info), Some(art)) = (session.info.as_ref(), art) else {
         return;
     };
-    let wall_alleys = false;
     let roads = info.roads();
-    let digest = (
-        roads.digest(),
-        info.buildings_digest(),
-        claims_digest(info),
-        true,
-    );
+    let digest = (roads.digest(), info.buildings_digest(), claims_digest(info));
     if drawn.digest == Some(digest) {
         return;
     }
@@ -233,7 +202,7 @@ pub fn update_roads(
 
     let (map, nodes) = (info.map(), info.node_tiles());
     let blocked = |x: i32, z: i32| !map.is_land(x as f32, z as f32) || nodes.contains(&(x, z));
-    let shape = RoadShape::new_with_wall_alleys(roads, buildings, blocked, wall_alleys);
+    let shape = RoadShape::with_streets(roads, buildings, blocked, &info.streets);
     let era = |x: i32, z: i32| era_at(info, x, z);
     let wanted = chunk_prints(&shape, &era);
     let gone: Vec<((i32, i32), u8)> = drawn
@@ -291,18 +260,14 @@ fn chunk_of(t: i32) -> i32 {
     t.div_euclid(CHUNK)
 }
 
-/// A fingerprint of what each chunk's mesh is built from: the road tiles in
-/// it and two tiles round it, and which of them are joined, which shape its
-/// edges, the building tiles
-/// beside them, which the roads hug, and the alleys paved between
-/// buildings. Each also takes in the era of the tiles round them (`era`, by
-/// tile), since that decides which mesh a cell is in and what it is drawn
-/// with.
+/// Hash each chunk's road links, finishes, buildings, alleys and territorial
+/// eras. Include the four-tile margin so reshaping a junction also updates
+/// approaches on the other side of a chunk boundary.
 fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i32, i32), u64> {
     let (roads, buildings) = (shape.roads, shape.buildings);
     let mut hashers: BTreeMap<(i32, i32), StateHasher> = BTreeMap::new();
     // Something at tile (x, z), described by `what`, shapes the chunks
-    // within two tiles of it.
+    // within four tiles of it, including the approaches to junctions.
     let add = |x: i32, z: i32, what: [u64; 3], hashers: &mut BTreeMap<(i32, i32), StateHasher>| {
         // The eras of the tile and those touching it, three bits each.
         let eras = (-1..=1)
@@ -310,8 +275,8 @@ fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i
             .fold(0u64, |all, (dx, dz)| {
                 all << 3 | u64::from(era(x + dx, z + dz).clamp(1, ERAS))
             });
-        let cxs: BTreeSet<i32> = [x - 2, x, x + 2].map(chunk_of).into();
-        let czs: BTreeSet<i32> = [z - 2, z, z + 2].map(chunk_of).into();
+        let cxs: BTreeSet<i32> = [x - 4, x, x + 4].map(chunk_of).into();
+        let czs: BTreeSet<i32> = [z - 4, z, z + 4].map(chunk_of).into();
         for &cz in &czs {
             for &cx in &cxs {
                 let h = hashers.entry((cx, cz)).or_default();
@@ -324,7 +289,7 @@ fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i
     };
     for (x, z) in roads.tiles() {
         let links = u64::from(roads.joined(x, z, true)) | u64::from(roads.joined(x, z, false)) << 1;
-        add(x, z, [0, links, 0], &mut hashers);
+        add(x, z, [0, links, shape.finish(x, z) as u64], &mut hashers);
     }
     // Only chunks with roads are drawn; a building counts where it does,
     // its walls and whether it is finished as well as where it stands.
@@ -332,7 +297,7 @@ fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i
         let near_road = (-2..=2).any(|dz| (-2..=2).any(|dx| roads.is_road(x + dx, z + dz)));
         if near_road {
             let what = [
-                1,
+                1 | ((walls.paved as u64) << 8) | ((walls.is_wall as u64) << 9),
                 u64::from(walls.x.to_bits()) << 32 | u64::from(walls.z.to_bits()),
                 u64::from(walls.half.to_bits()) << 1 | u64::from(walls.finished),
             ];
@@ -341,9 +306,9 @@ fn chunk_prints(shape: &RoadShape, era: &impl Fn(i32, i32) -> u8) -> BTreeMap<(i
     }
     // And each alley, wherever it reaches (it may have no road tile in it
     // at all).
-    for &(centre, half) in &shape.alleys {
+    for &(centre, half, paved) in &shape.alleys {
         let what = [
-            2,
+            2 | ((paved as u64) << 8),
             u64::from(centre.x.to_bits()) << 32 | u64::from(centre.y.to_bits()),
             u64::from(half.x.to_bits()) << 32 | u64::from(half.y.to_bits()),
         ];
@@ -388,6 +353,16 @@ struct Anchor {
     /// In an inside corner between two walls, where the walls meet: the
     /// road is paved from there out to `at`.
     corner: Option<Vec2>,
+    finish: Finish,
+    street: Option<StreetPoint>,
+}
+
+/// Paint on a connected paved tile, independent of nearby walls and paths.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StreetPoint {
+    /// -1 along Z, +1 along X, zero at a bend or junction.
+    marking: f32,
+    crossing: bool,
 }
 
 /// Whether `p` lies inside the convex quad `q` (its corners in order, either
@@ -405,21 +380,17 @@ fn inside_quad(p: Vec2, q: [Vec2; 4]) -> bool {
     !(pos && neg)
 }
 
-/// The shape roads are drawn in: within half a road's width of the lines
-/// joining the lines' points on neighbouring road tiles the network joins
-/// ([`RoadNetwork::joined`]: two rings that only lie side by side are not), and
-/// a block of four road tiles joined all round is filled between them. A road tile's point is its middle,
-/// or beside a building just under half a road's width from the building's
-/// wall, so a ring of road runs right along the wall; in the inside corner
-/// where two walls meet, that far from both, so the road turns the corner
-/// square and is paved right into it. The ground between two finished
-/// buildings whose walls face each other at most [`ALLEY`] apart is paved
-/// from one wall to the other.
+/// Streets and lanes follow straight links between the tile centres joined
+/// by [`RoadNetwork::joined`]. Ground along walls is sampled separately so
+/// landings can reach a doorway without moving the street. A block of four
+/// tiles joined all round fills its middle. Facing walls at most [`ALLEY`]
+/// apart also get a landing across the gap.
 pub struct RoadShape<'a> {
     pub roads: &'a RoadNetwork,
     pub buildings: &'a Buildings,
     /// Each alley, as its box's centre and half sides.
-    alleys: Vec<(Vec2, Vec2)>,
+    alleys: Vec<(Vec2, Vec2, bool)>,
+    streets: &'a Streets,
 }
 
 /// The alleys between buildings `a` and `b`: where a wall of `a` faces a
@@ -472,25 +443,30 @@ impl<'a> RoadShape<'a> {
         buildings: &'a Buildings,
         blocked: impl Fn(i32, i32) -> bool,
     ) -> Self {
-        Self::new_with_wall_alleys(roads, buildings, blocked, true)
+        static EMPTY: Streets = Streets::new();
+        Self::with_streets(roads, buildings, blocked, &EMPTY)
     }
 
-    pub fn new_with_wall_alleys(
+    fn with_streets(
         roads: &'a RoadNetwork,
         buildings: &'a Buildings,
         blocked: impl Fn(i32, i32) -> bool,
-        wall_alleys: bool,
+        streets: &'a Streets,
     ) -> Self {
         let mut finished: Vec<BuildingWalls> = Vec::new();
         for walls in buildings.values() {
-            if walls.finished && (wall_alleys || !walls.is_wall) && !finished.contains(walls) {
+            if walls.finished && !walls.is_wall && !finished.contains(walls) {
                 finished.push(*walls);
             }
         }
         let alleys = finished
             .iter()
-            .flat_map(|a| finished.iter().flat_map(move |b| alleys_between(a, b)))
-            .filter(|&(centre, half)| {
+            .flat_map(|a| {
+                finished.iter().flat_map(move |b| {
+                    alleys_between(a, b).map(move |(c, h)| (c, h, a.paved && b.paved))
+                })
+            })
+            .filter(|&(centre, half, _)| {
                 // The gap itself, not the strip just under each wall.
                 let inner = (half - Vec2::splat(UNDER_WALL + 0.01)).max(Vec2::ZERO);
                 !alley_tiles(centre, inner).any(|(x, z)| blocked(x, z))
@@ -500,6 +476,7 @@ impl<'a> RoadShape<'a> {
             roads,
             buildings,
             alleys,
+            streets,
         }
     }
 
@@ -510,30 +487,57 @@ impl<'a> RoadShape<'a> {
             .map(|walls| (Vec2::new(walls.x, walls.z), walls.half))
     }
 
-    /// Signed distance from `p` to the alleys between the finished
-    /// buildings: negative in one.
-    fn alley_distance(&self, p: Vec2) -> f32 {
-        let mut best = f32::MAX;
-        for &(centre, half) in &self.alleys {
-            // Only those near enough to matter: further than a tile, a
-            // road's edge is never in question.
-            let off = (p - centre).abs() - half;
-            if off.x > 1.0 || off.y > 1.0 {
-                continue;
-            }
-            best = best.min(box_distance(p, centre, half));
-        }
-        best
+    fn finish(&self, x: i32, z: i32) -> Finish {
+        self.streets.get(&(x, z)).copied().unwrap_or_default()
     }
 
-    /// Where the road's line crosses road tile (x, z): its middle, or beside
-    /// a building, just under half a road's width out from the nearest
-    /// wall. With a wall straight across on each axis (the inside corner of
-    /// an L of buildings), that far out from both, so the runs along the two
-    /// walls meet square rather than cutting across.
+    /// Only joined paved neighbours count. A worn path behind a lot
+    /// must not break the centre line of a street passing along its front.
+    fn paved_links(&self, x: i32, z: i32) -> [bool; 4] {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(dx, dz)| {
+            let (nx, nz) = (x + dx, z + dz);
+            self.roads.joined(x.min(nx), z.min(nz), dx != 0)
+                && matches!(self.finish(nx, nz), Finish::Court | Finish::Street)
+        })
+    }
+
+    fn street_point(&self, x: i32, z: i32, finish: Finish) -> Option<StreetPoint> {
+        if !matches!(finish, Finish::Street | Finish::Court) {
+            return None;
+        }
+        let [e, w, n, s] = self.paved_links(x, z);
+        if !(e || w || n || s) {
+            return None;
+        }
+        let marking = match (e, w, n, s) {
+            (true, true, false, false) => 1.,
+            (false, false, true, true) => -1.,
+            _ => 0.,
+        };
+        // One crosswalk per axis on a straight approach to a junction.
+        // Pick the same side on every tile, including across chunk seams.
+        let junction = |a, b| self.paved_links(a, b).into_iter().filter(|&ok| ok).count() >= 3;
+        let crossing = (marking > 0. && junction(x + 1, z)) || (marking < 0. && junction(x, z - 1));
+        Some(StreetPoint { marking, crossing })
+    }
+
+    /// Ground under a road or yard reaches just under half a road's width
+    /// out from the nearest wall. In an inside corner it follows both walls.
     fn anchor(&self, x: i32, z: i32) -> Anchor {
         let centre = Vec2::new(x as f32, z as f32);
-        let out = ROAD_WIDTH / 2.0 - UNDER_WALL;
+        let finish = self.finish(x, z);
+        let street = self.street_point(x, z, finish);
+        let east = self.roads.joined(x, z, true);
+        let west = self.roads.joined(x - 1, z, true);
+        let north = self.roads.joined(x, z, false);
+        let south = self.roads.joined(x, z - 1, false);
+        // Keep the wall-side fill on the vertex lattice along straight streets.
+        let straight = (east && west && !north && !south) || (north && south && !east && !west);
+        let out = if finish == Finish::Street && straight {
+            1.0 / STEPS as f32
+        } else {
+            ROAD_WIDTH / 2.0 - UNDER_WALL
+        };
         let mut nearest: Option<(f32, Vec2)> = None;
         // The nearest wall straight across on x and on z (the tile's middle
         // within the wall's span): its distance and where it is.
@@ -565,23 +569,43 @@ impl<'a> RoadShape<'a> {
             return Anchor {
                 at: corner + side * out,
                 corner: Some(corner),
+                finish,
+                street,
             };
         }
         let at = match nearest {
+            // A diagonal corner of a nearby building should not drag the
+            // shoulder across the grass on either side of a straight run.
+            _ if finish != Finish::Yard && across == [None, None] => centre,
             Some((d, q)) if d > 1e-4 => q + (centre - q) / d * out,
+            // Keep soft bends on the dirt paths behind buildings.
+            None if finish == Finish::Yard && east != west && north != south => {
+                centre
+                    + Vec2::new(
+                        if east { 0.23 } else { -0.23 },
+                        if north { 0.23 } else { -0.23 },
+                    )
+            }
             _ => centre,
         };
-        Anchor { at, corner: None }
+        Anchor {
+            at,
+            corner: None,
+            finish,
+            street,
+        }
     }
 
     /// Signed distance from grid point `p` to the road's edge, in tiles:
     /// negative on the road.
-    fn distance(&self, p: Vec2, anchors: &mut HashMap<(i32, i32), Anchor>) -> f32 {
+    fn sample(&self, p: Vec2, anchors: &mut HashMap<(i32, i32), Anchor>) -> Sample {
         let half = ROAD_WIDTH / 2.0;
         let (tx, tz) = (p.x.round() as i32, p.y.round() as i32);
         let mut anchor_of =
             |x: i32, z: i32| *anchors.entry((x, z)).or_insert_with(|| self.anchor(x, z));
-        let mut best = f32::MAX;
+        let mut best = Sample::default();
+        // Distances to perpendicular streets, excluding their end caps.
+        let mut sides = Vec2::splat(1.);
         for z in tz - 2..=tz + 2 {
             for x in tx - 2..=tx + 2 {
                 if !self.roads.is_road(x, z) {
@@ -589,23 +613,60 @@ impl<'a> RoadShape<'a> {
                 }
                 let here = anchor_of(x, z);
                 let a = here.at;
-                best = best.min(p.distance(a) - half);
+                let centre = Vec2::new(x as f32, z as f32);
+                best.add(p.distance(a) - half, here.finish);
+                if let Some(node) = here.street {
+                    best.paint(p - centre, node);
+                }
                 if let Some(corner) = here.corner {
                     // Into the corner: from just under both walls out to the
                     // line's point.
                     let reach = (a - corner).abs() / 2.0;
                     let centre = (a + corner) / 2.0;
-                    best = best.min(box_distance(p, centre, reach + Vec2::splat(UNDER_WALL)));
+                    best.add(
+                        box_distance(p, centre, reach + Vec2::splat(UNDER_WALL)),
+                        here.finish,
+                    );
                 }
                 // Only tiles the network joins: two rings that merely lie
                 // side by side stay two roads.
                 let east = self.roads.joined(x, z, true);
                 let north = self.roads.joined(x, z, false);
-                if east {
-                    best = best.min(segment_distance(p, a, anchor_of(x + 1, z).at) - half);
-                }
-                if north {
-                    best = best.min(segment_distance(p, a, anchor_of(x, z + 1).at) - half);
+                for (joined, tx, tz) in [(east, x + 1, z), (north, x, z + 1)] {
+                    if !joined {
+                        continue;
+                    }
+                    let next = anchor_of(tx, tz);
+                    let finish = here.finish.min(next.finish);
+                    let end = Vec2::new(tx as f32, tz as f32);
+                    // Wall-side fill and paths behind a lot can hug the building.
+                    if finish == Finish::Yard || a != centre || next.at != end {
+                        best.add(segment_distance(p, a, next.at) - half, finish);
+                    }
+                    if finish == Finish::Yard {
+                        continue;
+                    }
+                    // Expand a rectangular core to the finished width. This
+                    // keeps straights and the centre of each end flat, with
+                    // a short arc where they meet. The kerb follows the same
+                    // centre of curvature as the paving.
+                    let core = if finish == Finish::Lane { 0.25 } else { 0.34 };
+                    let off = (p - p.clamp(centre, end)).abs();
+                    let dist = if off.min_element() > core {
+                        core + (off - Vec2::splat(core)).length()
+                    } else {
+                        off.max_element()
+                    };
+                    best.add(dist - half, finish);
+                    if finish >= Finish::Court {
+                        best.carriage = best.carriage.min(dist);
+                        let along = if x == tx { 1 } else { 0 };
+                        if off[along] == 0. {
+                            sides[along] = sides[along].min(dist);
+                        }
+                    } else if here.street.is_some() || next.street.is_some() {
+                        best.ramp(dist);
+                    }
                 }
                 if east
                     && north
@@ -619,12 +680,101 @@ impl<'a> RoadShape<'a> {
                         anchor_of(x, z + 1).at,
                     ];
                     if inside_quad(p, quad) {
-                        best = best.min(-half);
+                        best.add(-half, here.finish);
                     }
                 }
             }
         }
-        best.min(self.alley_distance(p))
+        // Ease just the inside of a turn. Within one tile, two perpendicular
+        // sides can only overlap at a shared node. The quadratic smooth
+        // minimum adds at most 0.05 tile at the very corner.
+        if sides.max_element() < 1. {
+            const BLEND: f32 = 0.2;
+            let overlap = (BLEND - (sides.x - sides.y).abs()).max(0.);
+            let inside = sides.min_element() - overlap * overlap / (4. * BLEND);
+            best.carriage = best.carriage.min(inside.max(0.));
+        }
+        for &(centre, extent, paved) in &self.alleys {
+            let off = (p - centre).abs() - extent;
+            if off.max_element() < 1. {
+                best.add(
+                    box_distance(p, centre, extent),
+                    if paved { Finish::Court } else { Finish::Yard },
+                );
+            }
+        }
+        best
+    }
+}
+
+/// At a fork the stone can end gradually
+/// over the earth even when the outside edge stays straight.
+#[derive(Clone, Copy)]
+struct Sample {
+    edge: f32,
+    paving: f32,
+    traffic: f32,
+    carriage: f32,
+    marking: f32,
+    crossing: f32,
+}
+impl Default for Sample {
+    fn default() -> Self {
+        Self {
+            edge: 10.,
+            paving: 10.,
+            traffic: 10.,
+            carriage: 10.,
+            marking: 0.,
+            crossing: 0.,
+        }
+    }
+}
+impl Sample {
+    fn add(&mut self, d: f32, finish: Finish) {
+        self.edge = self.edge.min(d);
+        if matches!(finish, Finish::Street | Finish::Court) {
+            self.paving = self.paving.min(d);
+        }
+        if matches!(finish, Finish::Street | Finish::Lane) {
+            self.traffic = self.traffic.min(d);
+        }
+    }
+
+    // Negative values drop the kerb at a real connection to a country
+    // lane. Positive values are reserved for crosswalks.
+    fn ramp(&mut self, d: f32) {
+        if d < 0.5 {
+            self.crossing = self.crossing.min(-smoothstep((0.5 - d) * 5.0));
+        }
+    }
+
+    fn paint(&mut self, offset: Vec2, node: StreetPoint) {
+        if node.marking == 0. {
+            return;
+        }
+        let delta = offset.abs();
+        let along = if node.marking > 0. { delta.x } else { delta.y };
+        let across = if node.marking > 0. { delta.y } else { delta.x };
+        if across <= 0.5 {
+            let weight = smoothstep((1. - along) * 2.);
+            if weight > self.marking.abs() {
+                self.marking = weight * node.marking;
+            }
+            if node.crossing && along <= 0.25 && self.crossing >= 0. {
+                self.crossing = 1.;
+            }
+        }
+    }
+
+    fn channels(self) -> [f32; 4] {
+        let blend = |d: f32| smoothstep((0.51 - d) * 2.15);
+        [
+            blend(self.paving),
+            blend(self.traffic),
+            0.5 + self.marking * 0.5,
+            encode(-self.edge),
+        ]
     }
 }
 
@@ -674,7 +824,7 @@ fn chunk_mesh(
     // And the alleys, which may have no road tile in them: the whole box,
     // and a cell past it for its edge.
     let steps = STEPS as f32;
-    for &(centre, half) in &shape.alleys {
+    for &(centre, half, _) in &shape.alleys {
         let (lo, hi) = ((centre - half) * steps, (centre + half) * steps);
         for j in (lo.y.floor() as i32 - 1)..=(hi.y.ceil() as i32) {
             for i in (lo.x.floor() as i32 - 1)..=(hi.x.ceil() as i32) {
@@ -686,12 +836,11 @@ fn chunk_mesh(
     }
 
     let mut anchors = HashMap::new();
-    let mut inside_at: HashMap<(i32, i32), f32> = HashMap::new();
+    let mut inside_at: HashMap<(i32, i32), Sample> = HashMap::new();
     let mut inside = |i: i32, j: i32| {
         *inside_at.entry((i, j)).or_insert_with(|| {
             let p = Vec2::new(i as f32, j as f32) / STEPS as f32;
-            let waver = (smooth_noise(p.x * 2.3, p.y * 2.3, 9) - 0.5) * 2.0 * EDGE_WAVER;
-            -shape.distance(p, &mut anchors) + waver
+            shape.sample(p, &mut anchors)
         })
     };
     let mut index: HashMap<(i32, i32), u32> = HashMap::new();
@@ -705,21 +854,37 @@ fn chunk_mesh(
         }
         let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
         let depth = corners.map(|(ci, cj)| inside(ci, cj));
-        if depth.iter().all(|&d| d < -MARGIN) {
+        if depth
+            .iter()
+            .all(|s| s.edge > MARGIN && s.carriage > STREET_REACH)
+        {
             continue;
         }
         let ids = corners.map(|(ci, cj)| {
             *index.entry((ci, cj)).or_insert_with(|| {
                 let grid = Vec2::new(ci as f32, cj as f32) / STEPS as f32;
                 positions.push(grid_to_screen(grid.x, grid.y).extend(0.0).to_array());
-                uvs.push((grid / TEXTURE_TILES).to_array());
-                let [r, g, b] = road_tint(grid);
-                colors.push([r, g, b, encode(inside(ci, cj))]);
+                let sample = inside(ci, cj);
+                // The fragment already has world position for the repeating
+                // textures. Reuse UV for distance in tiles and crossing or curb cut.
+                uvs.push([sample.carriage.min(1.5), sample.crossing]);
+                colors.push(sample.channels());
                 (positions.len() - 1) as u32
             })
         });
         let [a, b, c, d] = ids;
-        indices.extend_from_slice(&[a, b, c, a, c, d]);
+        // Follow the bend along the diagonal with the larger change
+        // in distance so both ends have the same corner profile.
+        let [da, db, dc, dd] = if depth.iter().any(|s| s.carriage <= STREET_REACH) {
+            depth.map(|s| s.carriage)
+        } else {
+            depth.map(|s| s.edge)
+        };
+        if (db - dd).abs() > (da - dc).abs() {
+            indices.extend_from_slice(&[a, b, d, b, c, d]);
+        } else {
+            indices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
     }
     if indices.is_empty() {
         return None;
@@ -744,17 +909,6 @@ fn encode(inside: f32) -> f32 {
     (0.5 + inside / (2.0 * SIGNED_RANGE)).clamp(0.0, 1.0)
 }
 
-/// Vertex colour: broad patches of lighter and darker, drier and damper
-/// earth, so the texture's repeat doesn't show.
-fn road_tint(grid: Vec2) -> [f32; 3] {
-    let broad = smooth_noise(grid.x / 17.0, grid.y / 17.0, 21);
-    let fine = smooth_noise(grid.x / 5.0, grid.y / 5.0, 22);
-    let damp = smooth_noise(grid.x / 23.0, grid.y / 23.0, 23);
-    let light = 0.88 + 0.2 * (0.7 * broad + 0.3 * fine);
-    let warm = 0.08 * (damp - 0.5);
-    [light * (1.0 + warm), light, light * (1.0 - warm * 1.5)]
-}
-
 /// A hash of (x, z) and `seed`, in [0, 1).
 fn hash01(x: i32, z: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8da6_b343)
@@ -769,11 +923,6 @@ fn hash01(x: i32, z: i32, seed: u32) -> f32 {
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-/// Smooth value noise in [0, 1].
-fn smooth_noise(x: f32, z: f32, seed: u32) -> f32 {
-    wrapped_noise(x, z, i32::MAX, seed)
 }
 
 /// Smooth value noise in [0, 1] that repeats every `period` lattice cells.
@@ -839,19 +988,6 @@ pub(crate) fn features(
         }
     }
     nearest
-}
-
-/// The road texture of `era`, `size` texels square, as sRGB bytes (see the
-/// painters it picks from), its alpha the noise a soft edge wavers by
-/// (`EDGES`). Texture u runs along grid x and v along grid z, and the top of
-/// the screen is grid (+x, +z), so the light comes from (+u, +v).
-fn road_texels(size: usize, era: u8) -> Vec<u8> {
-    match era.clamp(1, ERAS) {
-        1 => sand_texels(size),
-        2 => gravel_texels(size),
-        3 => brick_texels(size),
-        _ => asphalt_texels(size),
-    }
 }
 
 /// Light a height field with an albedo and a shadow factor per texel, from
@@ -957,7 +1093,7 @@ fn sand_texels(size: usize) -> Vec<u8> {
     lit_texels(size, &height, &albedo, &hollow, 0.55, &edge)
 }
 
-/// Era 2, the Middle Ages: a gravel road. A bed of grey-brown grit packed
+/// Gravel for tracks and shoulders. A bed of grey-brown grit packed
 /// hard and almost covered in gravel of three sizes, the largest fewest,
 /// each stone its own tone of grey, buff or ochre, domed and with a little
 /// shadow at its foot; thinner and dustier in patches packed down by the
@@ -1031,122 +1167,6 @@ fn gravel_texels(size: usize) -> Vec<u8> {
     lit_texels(size, &height, &albedo, &hollow, 0.9, &edge)
 }
 
-/// Era 3, Industrial: brick paving in basket weave. Small red-brown bricks
-/// laid in pairs, each pair turned across its neighbours', in sand joints;
-/// each brick a little different in tone, a few burnt darker, their edges
-/// worn round. Laid to a sharp edge (`EDGES`).
-fn brick_texels(size: usize) -> Vec<u8> {
-    // Squares of two bricks across the texture (even, so the weave tiles).
-    const PAIRS: i32 = 28;
-    let sf = size as f32;
-    let cell = sf / PAIRS as f32;
-    // Joints and rounding in proportion to the brick.
-    let k = cell / 16.0;
-    let mut height = vec![0.0f32; size * size];
-    let mut albedo = vec![[0.0f32; 3]; size * size];
-    let mut hollow = vec![1.0f32; size * size];
-    for v in 0..size {
-        for u in 0..size {
-            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
-            let i = v * size + u;
-            let (cx, cz) = ((fu / cell).floor() as i32, (fv / cell).floor() as i32);
-            let (lx, lz) = (fu / cell - cx as f32, fv / cell - cz as f32);
-            // Which brick of the pair, and where in it (texels from its
-            // middle); the pair lies along u or along v by turns.
-            let along_u = (cx + cz).rem_euclid(2) == 0;
-            let (second, p, half) = if along_u {
-                (
-                    lz >= 0.5,
-                    Vec2::new((lx - 0.5) * cell, ((lz * 2.0).fract() - 0.5) * cell / 2.0),
-                    Vec2::new(cell / 2.0, cell / 4.0),
-                )
-            } else {
-                (
-                    lx >= 0.5,
-                    Vec2::new(((lx * 2.0).fract() - 0.5) * cell / 2.0, (lz - 0.5) * cell),
-                    Vec2::new(cell / 4.0, cell / 2.0),
-                )
-            };
-            let id = (
-                cx.rem_euclid(PAIRS) * 2 + i32::from(second),
-                cz.rem_euclid(PAIRS),
-            );
-            let radius = 1.2 * k;
-            let q = p.abs() - (half - Vec2::splat(0.9 * k + radius));
-            let d = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - radius;
-            let on = 1.0 - smoothstep((d + 0.4 * k) / k);
-            let grain = hash01(u as i32, v as i32, 511);
-            let mottle = fractal(fu, fv, size, 32, 2, 513);
-            let tone = 0.85 + 0.25 * hash01(id.0, id.1, 515) + 0.08 * (mottle - 0.5);
-            let brick = if hash01(id.0, id.1, 517) < 0.06 {
-                [0.4 * tone, 0.21 * tone, 0.15 * tone]
-            } else {
-                [0.52 * tone, 0.27 * tone, 0.18 * tone]
-            }
-            .map(|c| c + 0.03 * (grain - 0.5));
-            let joint = [0.5, 0.47, 0.41].map(|c| c * (0.85 + 0.15 * grain));
-            albedo[i] = std::array::from_fn(|c| joint[c] + (brick[c] - joint[c]) * on);
-            height[i] = 0.12 * smoothstep(-d / (3.0 * k)) + 0.01 * grain;
-            hollow[i] = 0.8 + 0.2 * on;
-        }
-    }
-    // Laid to a sharp edge: the alpha never moves it (`EDGES`).
-    lit_texels(
-        size,
-        &height,
-        &albedo,
-        &hollow,
-        0.8,
-        &vec![0.5; size * size],
-    )
-}
-
-/// Era 4, Modern: asphalt. Dark grey, speckled with fine aggregate, with a
-/// few paler and darker patches where it was laid or mended and some cracks.
-fn asphalt_texels(size: usize) -> Vec<u8> {
-    let mut height = vec![0.0f32; size * size];
-    let mut albedo = vec![[0.0f32; 3]; size * size];
-    let mut hollow = vec![1.0f32; size * size];
-    let mut edge = vec![0.5f32; size * size];
-    for v in 0..size {
-        for u in 0..size {
-            let (fu, fv) = (u as f32 + 0.5, v as f32 + 0.5);
-            edge[v * size + u] = edge_noise(fu, fv, size, 361);
-            let broad = fractal(fu, fv, size, 4, 3, 311);
-            let mid = fractal(fu, fv, size, 16, 3, 313);
-            let grain = hash01(u as i32, v as i32, 321);
-            let grain2 = hash01(u as i32 / 2, v as i32 / 2, 323);
-            // A mended patch: a different tone with a clean edge.
-            let patch = smoothstep((fractal(fu, fv, size, 3, 2, 331) - 0.6) / 0.03);
-            let base = 0.2 + 0.07 * broad + 0.03 * (mid - 0.5) + 0.03 * patch;
-            let mut tone = base + 0.07 * (grain - 0.5);
-            // Fine aggregate: pale and dark flecks.
-            if grain > 0.93 {
-                tone += 0.12 * (grain2 + 0.3);
-            } else if grain < 0.06 {
-                tone -= 0.06;
-            }
-            let mut crack = 0.0;
-            // Cracks: the borders between cells of a coarse, wobbling grid,
-            // only some of them, and only in places.
-            let wobble = (fractal(fu, fv, size, 32, 2, 341) - 0.5) * 0.25;
-            let (d1, d2, cell) = features(fu, fv, size, 5, 351);
-            let seam = d2 - d1 + wobble;
-            let present =
-                hash01(cell.0, cell.1, 353) < 0.4 && fractal(fu, fv, size, 4, 2, 355) > 0.5;
-            if present && seam < 0.012 {
-                crack = 1.0 - smoothstep(seam.max(0.0) / 0.012);
-            }
-            tone *= 1.0 - 0.4 * crack;
-            let tint = [1.0, 1.0, 1.04];
-            albedo[v * size + u] = tint.map(|t| tone * t);
-            height[v * size + u] = 0.06 * grain + 0.04 * mid - 0.15 * crack;
-            hollow[v * size + u] = 1.0 - 0.12 * crack;
-        }
-    }
-    lit_texels(size, &height, &albedo, &hollow, 0.5, &edge)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1157,7 +1177,7 @@ mod tests {
     }
 
     fn distance(shape: &RoadShape, x: f32, z: f32) -> f32 {
-        shape.distance(Vec2::new(x, z), &mut HashMap::new())
+        shape.sample(Vec2::new(x, z), &mut HashMap::new()).edge
     }
 
     /// The tiles a building of `size` centred on (x, z) stands on.
@@ -1168,6 +1188,7 @@ mod tests {
             half: size as f32 / 2.0,
             finished: true,
             is_wall: false,
+            paved: true,
         };
         shared::footprint_tiles(size, x, z)
             .map(|tile| (tile, walls))
@@ -1187,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn a_road_is_three_quarters_of_a_tile_wide_with_round_ends() {
+    fn the_unpaved_yard_layer_keeps_its_soft_ends() {
         let roads = line((0..10).map(|x| (x, 0)));
         let none = Buildings::new();
         let shape = RoadShape::new(&roads, &none, |_, _| false);
@@ -1403,6 +1424,226 @@ mod tests {
     }
 
     #[test]
+    fn paving_a_shared_lane_invalidates_both_sides_of_a_chunk_seam() {
+        let roads = line((-5..=5).map(|x| (x, 4)).chain([(100, 100)]));
+        let lots = Buildings::new();
+        let mut finishes: Streets = roads.tiles().map(|t| (t, Finish::Lane)).collect();
+        let prints = |finishes: &Streets| {
+            let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, finishes);
+            chunk_prints(&shape, &|_, _| 2)
+        };
+        let before = prints(&finishes);
+        finishes.insert((0, 4), Finish::Street);
+        let after = prints(&finishes);
+        for cx in [-1, 0] {
+            assert_ne!(before[&(cx, 0)], after[&(cx, 0)]);
+        }
+        assert_eq!(before[&(3, 3)], after[&(3, 3)]);
+    }
+
+    #[test]
+    fn a_forecourt_cannot_cut_the_carriageway_in_two() {
+        let roads = line((-4..=4).map(|x| (x, 0)));
+        let lots = Buildings::new();
+        let finishes: Streets = roads
+            .tiles()
+            .map(|t| {
+                (
+                    t,
+                    if t.0.abs() <= 2 {
+                        Finish::Court
+                    } else {
+                        Finish::Street
+                    },
+                )
+            })
+            .collect();
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        let mut anchors = HashMap::new();
+        // Include both transitions and the gaps between road tile centres.
+        for step in -12..=12 {
+            let x = step as f32 * 0.25;
+            let sample = shape.sample(Vec2::new(x, 0.), &mut anchors);
+            assert!(sample.carriage < 0.05, "gap at {x}");
+            assert_eq!(sample.marking, 1., "lost the line at {x}");
+        }
+        // The underlying apron is still available beside the carriageway.
+        assert_eq!(
+            shape.sample(Vec2::ZERO, &mut anchors).channels()[..2],
+            [1., 0.]
+        );
+    }
+
+    #[test]
+    fn paved_streets_hold_their_width_and_only_round_the_tips() {
+        // One end sits across a chunk boundary, the other turns through
+        // a forecourt. Check both sides all the way around the outside.
+        let roads = line((29..=32).map(|x| (x, 3)).chain((4..=6).map(|z| (29, z))));
+        let lots = Buildings::new();
+        let mut finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
+        finishes.insert((29, 3), Finish::Court);
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        let mut anchors = HashMap::new();
+        let mut dist = |x, z| shape.sample(Vec2::new(x, z), &mut anchors).carriage;
+        // The middle half tile of each end stays flat. At the corner
+        // the distance falls between a square (0.5) and a full cap (0.707).
+        for d in [-0.25, 0., 0.25] {
+            assert!((dist(32.5, 3. + d) - 0.5).abs() < 1e-5);
+            assert!((dist(29. + d, 6.5) - 0.5).abs() < 1e-5);
+        }
+        let tip = dist(32.5, 3.5);
+        assert!((0.53..0.60).contains(&tip), "{tip}");
+        for (x, z) in [(32.5, 2.5), (28.5, 6.5), (29.5, 6.5), (28.5, 2.5)] {
+            assert!((dist(x, z) - tip).abs() < 1e-5, "at ({x}, {z})");
+        }
+        for quarter in -1..=13 {
+            let d = quarter as f32 * 0.25;
+            assert_eq!(dist(29. + d, 2.5), 0.5);
+            assert_eq!(dist(28.5, 3. + d), 0.5);
+        }
+        // Inside the L, soften the join but leave the approach alone.
+        assert!((0.44..0.48).contains(&dist(29.5, 3.5)));
+        assert_eq!(dist(30., 3.5), 0.5);
+        assert_eq!(dist(32.75, 3.), 0.75);
+        assert_eq!(dist(29., 6.75), 0.75);
+    }
+
+    #[test]
+    fn both_corners_of_a_flat_end_survive_triangulation_across_a_chunk_seam() {
+        let roads = line((27..CHUNK).map(|x| (x, 3)));
+        let lots = Buildings::new();
+        let finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        // Both meshes must agree on the arc at the seam. Check that
+        // each triangle follows it in the same direction at both corners.
+        let seam = CHUNK as f32 - 0.5;
+        let mut seam_distance = None;
+        for cx in 0..=1 {
+            let mesh = chunk_mesh(&shape, (cx, 0), |_| true).unwrap();
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("missing street positions");
+            };
+            let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!("missing street distances");
+            };
+            let vertex = |x, z| {
+                let pos = grid_to_screen(x, z).extend(0.).to_array();
+                positions.iter().position(|&p| p == pos).unwrap()
+            };
+            let Some(Indices::U32(indices)) = mesh.indices() else {
+                panic!("missing triangles")
+            };
+            let dx = if cx == 0 { -0.25 } else { 0.25 };
+            for side in [-1., 1.] {
+                let corner = vertex(seam, 3. + side * 0.5);
+                let other = vertex(seam + dx, 3. + side * (0.5 + dx));
+                let dist = uvs[corner][0];
+                assert!((0.53..0.60).contains(&dist));
+                assert_eq!(dist, *seam_distance.get_or_insert(dist));
+                assert!((uvs[other][0] - dist) * dx > 0.);
+                assert!(indices
+                    .chunks_exact(3)
+                    .any(|t| t.contains(&(corner as u32)) && t.contains(&(other as u32))));
+            }
+        }
+    }
+
+    #[test]
+    fn junction_approaches_get_crosswalks_and_lane_connections_get_kerb_cuts() {
+        let roads = line(
+            (-5..=5)
+                .map(|x| (x, 0))
+                .chain((1..=4).map(|z| (0, z)))
+                .chain((-3..0).map(|z| (-3, z))),
+        );
+        // The wall beside the lane used to pull its entrance sideways.
+        let lots = building(3, -5., -2.);
+        let finishes: Streets = roads
+            .tiles()
+            .map(|t| {
+                (
+                    t,
+                    if t.1 < 0 {
+                        Finish::Lane
+                    } else {
+                        Finish::Street
+                    },
+                )
+            })
+            .collect();
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        let sample = |x, z| shape.sample(Vec2::new(x, z), &mut HashMap::new());
+        assert_eq!(sample(-1., 0.).crossing, 1.);
+        assert_eq!(sample(0., 0.).crossing, 0.);
+        assert_eq!(sample(1., 0.).crossing, 0.);
+        assert!(sample(-3., -0.6).crossing < 0.);
+        assert_eq!(sample(-2.625, -1.).edge, 0.);
+        assert_eq!(sample(-2.625, -2.).edge, 0.);
+        assert_eq!(
+            sample(-3.375, -0.625).crossing,
+            sample(-2.625, -0.625).crossing
+        );
+        let lane = sample(-3., -2.);
+        assert_eq!(lane.marking, 0.);
+        assert!(lane.carriage > 1.);
+    }
+
+    #[test]
+    fn offset_junctions_keep_their_approaches_on_the_grid() {
+        let roads = line(
+            (-4..=0)
+                .map(|x| (x, 1))
+                .chain((0..=4).map(|z| (0, z)))
+                .chain((1..=4).map(|x| (x, 0)))
+                .chain((-4..0).map(|z| (1, z))),
+        );
+        let lots = Buildings::new();
+        let finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        let dist = |x, z| shape.sample(Vec2::new(x, z), &mut HashMap::new()).carriage;
+        assert_eq!(dist(0., 1.), 0.);
+        assert_eq!(dist(1., 0.), 0.);
+        assert_eq!(dist(-0.5, 0.), 0.5);
+        assert_eq!(dist(0., -0.5), 0.5);
+    }
+
+    #[test]
+    fn paint_stays_on_straights_and_out_of_forks_and_country_lanes() {
+        let roads = line((-5..=5).map(|x| (x, 0)).chain((1..=5).map(|z| (0, z))));
+        let lots = Buildings::new();
+        let finishes: Streets = roads
+            .tiles()
+            .map(|t| {
+                (
+                    t,
+                    if t.0 < 0 {
+                        Finish::Lane
+                    } else {
+                        Finish::Street
+                    },
+                )
+            })
+            .collect();
+        let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
+        let channels = |x, z| {
+            shape
+                .sample(Vec2::new(x, z), &mut HashMap::new())
+                .channels()
+        };
+        // The axis is signed about 0.5. Sample halfway between anchors too.
+        assert_eq!(channels(3.5, 0.)[..3], [1., 1., 1.]);
+        assert_eq!(channels(0., 2.5)[..3], [1., 1., 0.]);
+        assert_eq!(channels(-2., 0.)[..3], [0., 1., 0.5]);
+        assert_eq!(channels(0., 0.)[..3], [1., 1., 0.5]);
+        let transition = channels(-0.75, 0.);
+        assert!(transition[0] > 0. && transition[0] < 1.);
+        assert_eq!(transition[1], 1.);
+    }
+
+    #[test]
     fn only_chunks_whose_roads_changed_are_rebuilt() {
         let none = Buildings::new();
         let a = line((0..5).map(|x| (x, 0)).chain([(100, 100)]));
@@ -1423,6 +1664,7 @@ mod tests {
             half: 0.5,
             finished: true,
             is_wall: false,
+            paved: true,
         };
         let beside: Buildings = [((2, 1), walls)].into();
         assert_ne!(prints(&a, &beside)[&(0, 0)], pa[&(0, 0)]);
@@ -1556,11 +1798,10 @@ mod tests {
     }
 
     #[test]
-    fn the_middle_ages_road_is_unchanged() {
-        // A checksum of the gravel road: changing it changes the look of
-        // the Middle Ages, where most of a match is played.
+    fn the_gravel_base_is_unchanged() {
+        // The rural mix uses the original gravel texture.
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for byte in road_texels(64, 2) {
+        for byte in gravel_texels(64) {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
@@ -1569,7 +1810,7 @@ mod tests {
 
     #[test]
     fn the_industrial_road_is_red_brick() {
-        let texels = road_texels(64, 3);
+        let texels = paving::texels(64, 3);
         let mut mean = [0.0f32; 3];
         for t in texels.chunks(4) {
             for c in 0..3 {
@@ -1581,71 +1822,17 @@ mod tests {
     }
 
     #[test]
-    fn tracks_fade_into_the_grass_and_bricks_meet_it_sharply() {
-        for era in 1..=ERAS {
-            let edge = EDGES[era_index(era)];
-            // A soft edge fades out, wavering, before the mesh ends.
-            assert!(edge.x + edge.y < MARGIN, "era {era}");
-            let alpha: Vec<u8> = road_texels(64, era).chunks(4).map(|t| t[3]).collect();
-            if era == 3 {
-                // Laid to a line: no fade, and nothing to move it.
-                assert_eq!(edge, Vec4::ZERO);
-                assert!(alpha.iter().all(|&a| a == 128), "era {era}");
-            } else {
-                assert!(edge.x > 0.0 && edge.y > 0.0, "era {era}");
-                // The edge wanders both ways.
-                let (lo, hi) = (alpha.iter().min().unwrap(), alpha.iter().max().unwrap());
-                assert!(*lo < 100 && *hi > 156, "era {era}: {lo}..{hi}");
-            }
+    fn country_textures_supply_noise_for_broken_edges() {
+        for texels in [sand_texels(64), gravel_texels(64)] {
+            let alpha: Vec<u8> = texels.chunks(4).map(|t| t[3]).collect();
+            assert!(alpha.iter().any(|&a| a < 100) && alpha.iter().any(|&a| a > 156));
         }
-        // Sand and gravel the softest.
-        assert!(EDGES[0].x > EDGES[3].x && EDGES[1].x > EDGES[3].x);
-    }
-
-    #[test]
-    fn every_era_has_its_own_seamless_surface() {
-        let size = 64;
-        let mean = |era: u8| {
-            let texels = road_texels(size, era);
-            assert_eq!(texels.len(), size * size * 4);
-            let pixel = |u: usize, v: usize| {
-                let i = (v * size + u) * 4;
-                [texels[i], texels[i + 1], texels[i + 2]].map(f32::from)
-            };
-            let step = |a: usize, b: usize| -> f32 {
-                (0..size)
-                    .map(|v| {
-                        let (p, q) = (pixel(a, v), pixel(b, v));
-                        (0..3).map(|c| (p[c] - q[c]).abs()).sum::<f32>()
-                    })
-                    .sum::<f32>()
-                    / size as f32
-            };
-            let seam = step(size - 1, 0);
-            let typical = (1..size).map(|u| step(u - 1, u)).sum::<f32>() / (size - 1) as f32;
-            assert!(
-                seam < typical * 2.0 + 1.0,
-                "era {era}: {seam} against {typical}"
-            );
-            texels
-                .chunks(4)
-                .map(|t| f32::from(t[0]) + f32::from(t[1]) + f32::from(t[2]))
-                .sum::<f32>()
-                / (3.0 * (size * size) as f32)
-        };
-        let means: Vec<f32> = (1..=ERAS).map(mean).collect();
-        // Sand is lighter than gravel, asphalt darker than all.
-        assert!(means[0] > means[1], "{means:?}");
-        assert!(means[3] < means[1] && means[3] < means[2], "{means:?}");
-        // A pale kerb for bricks and asphalt, a dark shoulder before.
-        assert!(LOOKS[0].z > 0.0 && LOOKS[1].z > 0.0);
-        assert!(LOOKS[2].z < 0.0 && LOOKS[3].z < 0.0);
     }
 
     #[test]
     fn the_texture_is_earthy_and_tiles_seamlessly() {
         let size = 64;
-        let texels = road_texels(size, 2);
+        let texels = gravel_texels(size);
         assert_eq!(texels.len(), size * size * 4);
         let pixel = |u: usize, v: usize| {
             let i = (v * size + u) * 4;

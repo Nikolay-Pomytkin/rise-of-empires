@@ -50,8 +50,8 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 
 ## 3. Terrain and environment
 
-- [ ] Blend roads, courtyards and surrounding terrain more naturally.
-- [ ] Break up repeated square foundations with entrance paths and worn ground.
+- [x] Blend roads, courtyards and surrounding terrain more naturally.
+- [x] Break up repeated square foundations with entrance paths and worn ground.
 - [x] Add Riverlands, Inland Sea and Twin Bays with Inland, Waterside and Random openings on all six layouts.
 - [x] Give open water, harbours and shorelines distinct colour, light and motion.
 - [x] Shape winter snow into drifts with patches of exposed meadow.
@@ -59,6 +59,36 @@ Compare each set side by side at gameplay zoom. Keep the building's function rec
 - [x] Vary grove shapes and the positions of starting forests and mountain ranges.
 - [x] Give rivers damp banks, gravel bars and reed beds that fade into the coast.
 - [ ] Explore seasonal atmosphere, including rain and snowfall.
+
+### Streets and country lanes
+
+Follow the street from the city to the temple on the right. Then follow the lane past the farm at the bottom left. The same lots and trade route appear in each native capture.
+
+| Era | In town | In the countryside |
+| --- | --- | --- |
+| [Antiquity](landscape/streets-antiquity.webp) | Sandstone slabs inset in earth | Worn earth with wheel tracks |
+| [Medieval](landscape/streets-medieval.webp) | Staggered stone setts and a pale kerb | Packed earth and grit |
+| [Industrial](landscape/streets-industrial.webp) | Continuous herringbone brick with slim stone edging | Crushed gravel |
+| [Modern](landscape/streets-modern.webp) | Asphalt, sidewalks, broken centre lines and marked crossings | Narrow unmarked asphalt with gravel shoulders |
+
+Major buildings get paving along their full route to the city. Farms, lumber camps, mines, oil wells and intercity trade use country lanes. On a shared stretch the paved street wins. The landowner sets the era, with Antiquity outside all borders.
+
+Roads follow the tile grid with straight sides and flat ends. A small radius softens the corners where the paving and kerb turn. The fill beside each building follows its walls independently. Dirt and gravel keep a softer edge.
+
+Industrial brick and Modern asphalt run through connected forecourts. Stone landings fill the space between the street and the buildings. Modern streets have broken lines on straight sections and crosswalks on selected junction approaches. Kerbs open where country lanes connect.
+
+A route can arrive behind a building. The surface follows the connected perimeter toward the camera-facing side, using the nearest reachable spot if the approach is blocked. This estimates the entrance from the footprint. The quieter sides fade into the terrain. All road tiles retain their normal speed bonus.
+
+#### Reproduce the captures
+
+Run a native debug build from the repository root. Each command saves an overview and a second image with `_close` in the filename.
+
+```sh
+ROE_SCENERY=1 ROE_HOUR=14.35 ROE_ERA=medieval cargo run -p client -- --dev-capture streets target/streets.png
+ROE_SCENERY=1 ROE_HOUR=14.35 cargo run -p client -- --dev-capture streets_ai target/streets-ai.png
+```
+
+For the first scene, set `ROE_ERA` to `antiquity`, `medieval`, `industrial` or `modern` and `ROE_BIOME` to `temperate`, `winter` or `desert`. Set `ROE_HOUR=22` to check night lighting. The second scene runs a Hard opponent for four minutes and freezes its town. Set `ROE_CAPTURE_TICK` to inspect another point in that match.
 
 ### Inland landscapes
 
