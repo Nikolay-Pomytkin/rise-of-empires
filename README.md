@@ -99,7 +99,8 @@ The apps aren't code-signed by a paid certificate yet: Windows SmartScreen and m
 
 ### Controls
 
-- **WASD / arrows**: pan
+- **WASD or arrow keys** pan the map. The camera accelerates briefly and stops quickly when you release the keys.
+- Use the **mouse wheel or trackpad** to zoom around the point under the cursor. Edge scrolling pauses during the zoom. Near the map boundary, the camera may reach its limit before it can keep that point in place.
 - **Mouse near a screen edge**: pan (faster the closer to the edge). The bottom bar covers the screen's bottom edge, so to pan down rest the mouse on the strip of map just above the bar: it starts after a moment, so the mouse can cross that strip on its way to the bar without moving the map. The bar itself pans nothing down
 - **The bottom bar**: commands at the left, the minimap beside them, and the selection filling the rest. A tab on its top edge has the pause button and the match clock. The building you are placing, and why a spot is refused, show under the leader's plaque at the top centre; the plaque also shows your empire and age.
 - **Control groups**: Ctrl and a number key (⌘ on a Mac works too) makes what you have selected of your own that number's group; the number alone selects the group again, and pressed twice quickly also brings the camera to it. Shift and the number adds the group to the selection; Ctrl, Shift and the number adds the selection to the group. Each group with anyone in it has a tab beside the clock, with its number and how many it holds, lit while it is selected: click it to select the group, twice to go there. Units in a castle stay in their group and are selected again once they are out; the dead drop out. Groups last for the match.
@@ -258,7 +259,6 @@ The warship bonuses of Elizabeth I, Yi Sun-sin and Peter I apply to both regular
   **Resign** on the pause menu gives the match up, after asking: you are out as if conquered, but with no conqueror nobody inherits your empire. Your units and buildings are removed and your land is free again, except a finished wonder, which goes to the rival whose city is nearest. You can watch on. Computer opponents never resign.
 
 Fog of war covers the map. Your units and buildings see around them (`sight` in `assets/data/units.roe` and `assets/data/buildings.roe`). Your own territory, and ground you have seen, stays explored: dimmed, showing terrain and resources but not enemy units or buildings. Ground you have never seen stays covered. In Settings, **Fog of war** switches between slow-moving **Clouds**, an engraved **Atlas** and a dark **Shroud**. Clouds follow the match clock. The two other styles are still. All three show the same ground and units. A finished wonder, anyone's, is always in sight, with the land right round it, and whoever holds the Cosmodrome sees the whole map. The fog's edges fade over a few tiles, following the circles of sight and your borders. Scouts are the quick way to uncover it. The debug readout (F3, or **Settings**) has a "Reveal map" switch.
-- **Mouse wheel**: zoom
 - **Left click**: select a unit or building. A rival's can be selected too, to look at
 - **Drag**: box select
 - **Shift + click**: add to the selection
