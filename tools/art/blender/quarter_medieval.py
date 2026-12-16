@@ -52,9 +52,8 @@ class Yard(river.Lot):
         m["frame"] = m["red" if self.east else "brick" if self.south else "pine"]
         m["cap"] = m["tile" if self.south else "roof" if self.east else "slate"]
 
-    def finish(self):
-        if self.half:
-            self.verge()
+    def finish(self, kind=None):
+        self.foundation(kind, "medieval", self.culture)
         kit.bevel_edges(self.mesh.finish(), 0.005)
 
     def turned(self, x, y, z, profile, mat, n=16, smooth=True):
@@ -373,7 +372,8 @@ def library(p):
     p.block(-0.358, -0.412, 0.578, 1.124, 0.493, 0.079, "line")
     book(p, -0.364, -0.414, 0.683, 0.681)
     p.jar(0.058, -0.567, 0.657, 0.057, "ink")
-    p.rail(-1.114, -1.061, 0.283, 0, 0.903, 5, 0.213, "pine")
+    p.rail(-1.114, -1.061, 0.283, 0, 0.139, 1, 0.213, "pine")
+    p.rail(-1.114, -0.422, 0.283, 0, 0.264, 2, 0.213, "pine")
     p.rail(-0.077, -1.115, 0.283, 0.507, 0, 3, 0.213, "pine")
     p.tree(-1.089, 0.153, 0.857, p.north, base=0.28)
 
@@ -1572,7 +1572,7 @@ def farm(p, stage):
 # seasonal field. The harbour stays inside the default rotated dock bounds.
 _BUILDINGS = {
     "town_center": (town_center, 2, 4.41, 1.695, 5.93),
-    "library": (library, 1.5, 3.23, 1.26, 4.55),
+    "library": (library, 1.5, 3.23, 1.26, 4.68),
     "university": (university, 1.5, 2.53, 0.96, 4.36),
     "temple": (temple, 1.5, 4.61, 1.958, 5.76),
     "barracks": (barracks, 1.5, 2.4, 0.875, 4.28),
@@ -1622,4 +1622,4 @@ def build(name, original):
         builder, half, *_ = _BUILDINGS[kind]
         p = Yard(culture, 133 + sum(map(ord, kind)), half)
         builder(p)
-    p.finish()
+    p.finish(kind)
