@@ -1179,18 +1179,24 @@ PORTRAIT_FRAMING = {
     for kind, aim, width in (
         ("library", 1.155, 4.53),
         ("market", 0.8, 4.52),
-        ("temple", 1.425, 4.472),
+        ("temple", 1.24, 4.67),
+        ("university", 0.90, 4.64),
         ("mine", 0.625, 2.593),
-        ("lumber_mill", 0.573, 2.667),
+        ("lumber_mill", 0.573, 2.843),
         ("granary", 0.631, 2.665),
-        ("smelter", 0.694, 2.576),
+        ("smelter", 0.694, 2.764),
         ("lumber_camp", 0.554, 2.643),
         ("siege_factory", 0.947, 4.264),
-        ("farm", 0.31, 4.158),
+        ("farm", 0.31, 4.436),
         ("stable", 0.68, 4.45),
     )
 }
-PORTRAIT_FRAMING.update({"dockyard" + suffix + "_ancient": ((0.786, -0.106, 0.636), 5.504) for suffix in CULTURES})
+# Leave air around the cantilevered roofs at the west edge of the yards.
+PORTRAIT_FRAMING["siege_factory_ancient"] = ((-0.044, 0.044, 0.947), 4.48)
+PORTRAIT_FRAMING["siege_factory_asian_ancient"] = ((-0.078, 0.078, 0.947), 4.62)
+PORTRAIT_FRAMING["temple_mediterranean_ancient"] = ((0, 0, 0.91), 4.47)
+PORTRAIT_FRAMING["university_asian_ancient"] = ((0, 0, 0.76), 4.64)
+PORTRAIT_FRAMING.update({"dockyard" + suffix + "_ancient": ((0.63, 0.05, 0.64), 5.8) for suffix in CULTURES})
 
 
 def build(name, original):

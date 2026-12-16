@@ -732,7 +732,7 @@ for _name, (_top, _aim, _width) in {
     "university_asian": (2.85, 1.00, 4.52),
     "barracks_asian": (2.41, 0.79, 4.16),
     "stable_asian": (2.12, 0.76, 4.66),
-    "temple_asian": (4.78, 2.14, 5.61),
+    "temple_asian": (4.78, 1.96, 6.04),
 }.items():
     _builder = STATIC[_name][0]
     _radius = 2.12 if _name == "town_center_asian" else 1.63
@@ -799,7 +799,8 @@ def _register_quarters():
                 name = "temple" + suffix
                 height = 4.6 if culture == "_asian" else 4.23 if not culture else 3.68
                 STATIC[name] = (temple, (-1.61, -1.61, 0), (1.61, 1.61, height), True)
-                PORTRAITS[name] = (temple, (0, 0, height * 0.425), height + 0.874, 21, True)
+                aim, width = sanctuaries.PORTRAIT_FRAMING[name]
+                PORTRAITS[name] = (temple, (0, 0, aim), width, 21, True)
             for kind in (*CULTURE_BUILDINGS, "university", *stages):
                 name = kind + suffix
                 if name not in STATIC or (module is quarter_late and kind == "temple"):

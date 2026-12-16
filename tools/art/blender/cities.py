@@ -140,6 +140,58 @@ def hall(p, level):
             p.block(x, 1.02, z + 0.39, 0.075, 0.034, 0.075, "gilt", pi / 4)
 
 
+def _forecourt(p, level, culture, era):
+    """Meet the two streets at grade. The south gateway grows around the same lane."""
+    river = culture == "asian" and era == "medieval"
+    late = era in ("industrial", "modern")
+    stone = "chalk" if culture == "mediterranean" or late else "stone"
+    inset = "jade" if culture == "asian" else "lead" if late else "red" if culture == "mediterranean" else "roof"
+
+    # A distinction between the broad ceremonial entrance and a smaller side
+    # street. Keep the centre open, even when the last corner house goes up.
+    for i in range(-3, 4):
+        p.block(i * 0.222, -2.408, 0.006, 0.216, 0.165, 0.036, stone)
+    cross = -0.308 if river else -0.578
+    for i in range(-1, 2):
+        p.block(-2.397, cross + i * 0.184, 0.006, 0.196, 0.179, 0.038, stone)
+    for sign in (-1, 1):
+        # Bronze sockets for the standards, inlaid runners, then the two
+        # shallow returns of the terrace. No continuous wall across a road.
+        x, y = (0.771, -1.683) if river else (0.813, -1.969)
+        p.block(sign * x, y, 0.012, 0.228, 0.228, 0.084, "cobble")
+        p.block(sign * x, y, 0.096, 0.194, 0.194, 0.038, stone)
+        p.post(sign * x, y, 0.133, 0.071, 0.067, "bronze")
+        p.block(sign * 0.677, -1.739, 0.033, 0.094, 1.17, 0.008, stone)
+        p.block(sign * 0.677, -1.739, 0.041, 0.048, 1.17, 0.004, inset)
+        for i in range(2 + level):
+            p.block(sign * (0.961 + 0.361 * i), -2.416, 0.009, 0.354, 0.14, 0.059, "cobble")
+            p.block(sign * (0.961 + 0.361 * i), -2.416, 0.068, 0.354, 0.159, 0.029, stone)
+
+    # Low garden walls and paired evergreen urns frame the steps. Draw these
+    # after the last house so an extra bush cannot reseed the neighbourhood.
+    for sign in (-1, 1):
+        x, y = sign * 0.921, -2.302
+        p.block(x, y, 0.01, 0.297, 0.305, 0.135, stone)
+        p.block(x, y, 0.145, 0.263, 0.268, 0.047, inset)
+        p.block(x, y, 0.192, 0.298, 0.301, 0.044, stone)
+        p.rod((x, y, 0.235), (x, y, 0.341), 0.084, "bronze" if late else "ochre", 0.143)
+        p.post(x, y, 0.341, 0.033, 0.153, "bronze" if late else "pine")
+        for i in range(13):
+            a = i * 2.4
+            r = 0.038 * i**0.5
+            tip = (x + r * cos(a), y + r * sin(a), 0.554 + 0.064 * level - r * 1.1)
+            p.rod((x, y, 0.37), tip, 0.059, "grass", 0.024)
+        if level:
+            p.rail(sign * 1.091, -2.416, 0.097, sign * (0.45 + 0.32 * level), 0, 3 + level, 0.144, stone)
+
+    # Three lozenges across the main avenue, like a civic seal in mosaic.
+    for i in range(-1, 2):
+        w = 0.353 if i == 0 else 0.174
+        for j, mat in enumerate((stone, inset, "gilt" if late else stone)):
+            side = w * (1 - j * 0.34)
+            p.block(i * 0.434, -1.898, 0.033 + j * 0.006, side, side, 0.006, mat, pi / 4)
+
+
 def river_city(level):
     """A five-tile lot. Hold two lanes and the public square open at all tiers."""
     p = Lot(312, 2.5)
@@ -190,6 +242,7 @@ def river_city(level):
         shop(p, 1.521, -2.056, True)
         for sign in (-1, 1):
             p.tree(sign * 2.081, -0.355, 0.819, sign < 0)
+    _forecourt(p, level, "asian", "medieval")
     p.finish()
 
 
@@ -374,7 +427,7 @@ def build(hall_builder, suffix, level):
         p.tree(2.19 * sign, -0.569, 0.801, sign == 1)
     if level == 2:
         _terrace(p, -1.786, -1.983, 1.008, 0.594, 2, era)
-        p.rail(-0.54, -2.286, 0.04, 1.08, 0, 6, 0.136, "stone")
     else:
         p.tree(-1.991, -2.05, 0.772)
+    _forecourt(p, level, culture, era)
     p.finish()

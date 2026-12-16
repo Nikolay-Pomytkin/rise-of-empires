@@ -90,6 +90,17 @@ ROE_SCENERY=1 ROE_HOUR=14.35 cargo run -p client -- --dev-capture streets_ai tar
 
 For the first scene, set `ROE_ERA` to `antiquity`, `medieval`, `industrial` or `modern` and `ROE_BIOME` to `temperate`, `winter` or `desert`. Set `ROE_HOUR=22` to check night lighting. The second scene runs a Hard opponent for four minutes and freezes its town. Set `ROE_CAPTURE_TICK` to inspect another point in that match.
 
+### Building foundations
+
+Compare the medieval Asian court [before](landscape/lots-before-medieval-civic-asia.webp) and [after](landscape/lots-medieval-civic-asia.webp). The temple steps meet a planted stone border, and the university has a compass set into the paving below the benches. The library on the right keeps the earlier stone terrace.
+
+- [Small, Large and Major Cities](landscape/lots-modern-cities-euro.webp) share a five-tile lot. Follow the mosaic from the street toward the fountain. The two sides of the entrance grow with the city.
+- [Fields, granary and mill](landscape/lots-antiquity-fields-med.webp) show the transition from a track to a paved street. The field bank stays put as the crops change.
+- [Barracks, castle and workshop](landscape/lots-medieval-yards-euro.webp) use worn ground, masonry footings and a timber loading edge.
+- [Industrial harbour at dusk](landscape/lots-dusk-industrial-port-med.webp) shows how the loading edge meets the street. Check the boats, lamps and reflections on the opposite side.
+
+These are native client captures with staged lots. The city comparison places all three growth stages together for inspection. Gameplay determines growth from age and distinct building types.
+
 ### Inland landscapes
 
 [First thaw](landscape/first-thaw.webp) and [temperate foothills](landscape/temperate.webp) show the ridges in the native client at the same zoom. Snow recedes around exposed rock and tree roots. The forest floor darkens near trunks and loose stones gather at the foot of the slopes.

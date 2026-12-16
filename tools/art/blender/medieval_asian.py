@@ -8,18 +8,36 @@ import random
 from math import cos, pi, sin
 
 import bpy
+import civic_foundation
 import kit
 import library_foundation
 import market_foundation
+import quay_foundation
 import stable_foundation
+import workshop_foundation
+import yard_foundation
 from kit import cylinder, ring, sphere
 from mathutils import Vector
 
 
 FOUNDATIONS = {
+    "barracks": yard_foundation.barracks,
+    "castle": yard_foundation.castle,
+    "dockyard": quay_foundation.dockyard,
+    "farm": workshop_foundation.farm,
+    "granary": workshop_foundation.granary,
     "library": library_foundation.build,
+    "lumber_camp": workshop_foundation.lumber_camp,
+    "lumber_mill": workshop_foundation.lumber_mill,
     "market": market_foundation.build,
+    "mine": workshop_foundation.mine,
+    "oil_well": quay_foundation.oil_well,
+    "refinery": quay_foundation.refinery,
+    "siege_factory": yard_foundation.siege_factory,
+    "smelter": workshop_foundation.smelter,
     "stable": stable_foundation.build,
+    "temple": civic_foundation.temple,
+    "university": civic_foundation.university,
 }
 
 
@@ -485,7 +503,7 @@ def temple():
         ring(0.053, 0.014, (-0.95 + s * 0.198, -1.02, 0.325), p.mat["bronze"], rot=(pi / 2, 0, 0))
     for j in range(7):
         p.post(-1.03 + 0.025 * j, -1.02, 0.30, p.rng.uniform(0.12, 0.23), 0.006, "cinnabar")
-    p.finish()
+    p.finish("temple")
 
 
 def tent(p, x, y, w, d, height):
@@ -571,7 +589,7 @@ def barracks():
     models._barrel(m, -0.096, -0.255, r=0.096, h=0.271)
     for i in range(3):
         p.block(-0.044, -0.059 + i * 0.143, 0.016, 0.614, 0.116, 0.039, "wood", 0.045 * (-1) ** i)
-    p.finish()
+    p.finish("barracks")
 
 
 def stable():
@@ -719,7 +737,7 @@ def university():
     for a, b in ((-1.16, 0.442), (0.441, -1.161)):
         p.lantern(a, b, 1.089, 1.18)
     p.tree(1.176, -1.254, 0.821, True, base=0.16)
-    p.finish()
+    p.finish("university")
 
 
 # Bench centres, then seat addresses in order of arrival. Use the same

@@ -52,8 +52,8 @@ class Yard(river.Lot):
         m["frame"] = m["red" if self.east else "brick" if self.south else "pine"]
         m["cap"] = m["tile" if self.south else "roof" if self.east else "slate"]
 
-    def finish(self, kind=None):
-        self.foundation(kind, "medieval", self.culture)
+    def finish(self, kind=None, *, era="medieval"):
+        self.foundation(kind, era, self.culture)
         kit.bevel_edges(self.mesh.finish(), 0.005)
 
     def turned(self, x, y, z, profile, mat, n=16, smooth=True):
@@ -1574,7 +1574,7 @@ _BUILDINGS = {
     "town_center": (town_center, 2, 4.41, 1.695, 5.93),
     "library": (library, 1.5, 3.23, 1.26, 4.68),
     "university": (university, 1.5, 2.53, 0.96, 4.36),
-    "temple": (temple, 1.5, 4.61, 1.958, 5.76),
+    "temple": (temple, 1.5, 4.61, 1.89, 5.91),
     "barracks": (barracks, 1.5, 2.4, 0.875, 4.28),
     "stable": (stable, 1.5, 2.25, 0.795, 4.46),
     "siege_factory": (siege_factory, 1.5, 2.72, 1.035, 4.41),
@@ -1603,7 +1603,7 @@ for suffix in _SUFFIXES:
         TOPS["farm" + stage + suffix] = 1.16
     PORTRAIT_FRAMING["farm" + suffix] = ((0, 0, 0.25), 4.47)
     PORTRAIT_FRAMING["dockyard" + suffix] = ((0.32, -0.32, 0.65), 5.61)
-PORTRAIT_FRAMING["temple_mediterranean"] = ((0, 0, 1.607), 5.09)
+PORTRAIT_FRAMING["temple_mediterranean"] = ((0, 0, 1.50), 5.16)
 PORTRAIT_FRAMING["stable_mediterranean"] = ((0, 0, 0.606), 4.43)
 
 
@@ -1616,6 +1616,7 @@ def build(name, original):
         original()
         p = Yard(culture, 311, None)
         farm(p, kind[5:] or "ripe")
+        kind = "farm"
     elif kind not in _BUILDINGS or (culture == "asian" and kind in KEEP):
         return original()
     else:

@@ -10,6 +10,18 @@ import kit
 from quarter_medieval import Yard
 
 
+# Aim height and width at the focus plane. The shorter Modern silhouettes
+# leave more room for the low court than their Industrial predecessors.
+PORTRAIT_FRAMING = {
+    "temple_industrial": (1.61, 5.43),
+    "temple_mediterranean_industrial": (1.36, 4.94),
+    "temple_asian_industrial": (1.73, 5.63),
+    "temple_modern": (1.23, 5.1),
+    "temple_mediterranean_modern": (1.1, 4.58),
+    "temple_asian_modern": (1.48, 5.48),
+}
+
+
 def cathedral(p):
     """Twin open belfries flank a glazed rose in a red brick nave."""
     p.block(0, 0.375, 0.215, 1.66, 1.73, 1.68, "brick")
@@ -222,4 +234,4 @@ def build(culture, modern):
         p.post(x, -1.242, 0.094, 0.396, 0.039, "ink")
         p.post(x, -1.242, 0.49, 0.169, 0.072, "paper")
         p.post(x, -1.242, 0.655, 0.044, 0.095, "gilt")
-    p.finish()
+    p.finish("temple", era="modern" if modern else "industrial")
