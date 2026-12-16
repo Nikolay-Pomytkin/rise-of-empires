@@ -5,9 +5,10 @@
 #
 # Used by .github/workflows/release.yml, once for each architecture; works
 # the same locally. The archive holds one folder, `rise-of-empires`, with the
-# game and its `assets` beside it, which is where the game looks for them
-# (see native_asset_path in client/src/main.rs). It is a tarball and not a
-# zip so that the game stays marked as a program when it is unpacked.
+# game, its `assets` beside it (where the game looks for them; see
+# native_asset_path in client/src/main.rs), and a `licenses` directory beside
+# `assets`. It is a tarball and not a zip so that the game stays marked as a
+# program when it is unpacked.
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -30,6 +31,7 @@ mkdir -p "$dir"
 cp "$binary" "$dir/$name"
 chmod 755 "$dir/$name"
 cp -R client/assets "$dir/assets"
+bash scripts/stage-licenses.sh "$dir/licenses"
 
 rm -f "$out"
 # Owned by root in the archive, whoever packed it.

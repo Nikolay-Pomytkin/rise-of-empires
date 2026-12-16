@@ -1,11 +1,11 @@
 [workspace]
-members = ["shared", "sim", "protocol", "client", "tools"]
+members = ["shared", "sim", "protocol", "client", "tools", "server"]
 resolver = "2"
 
 [workspace.package]
 version = "0.11.0"
 edition = "2021"
-license = "MIT"
+license = "PolyForm-Noncommercial-1.0.0"
 authors = ["Rise RTS Team"]
 
 [workspace.lints.rust]
@@ -85,3 +85,12 @@ inherits = "release"
 opt-level = 3
 lto = "thin"
 codegen-units = 16
+
+# The match server uses thin LTO and keeps Rust's default panic unwinding.
+# The web profile aborts on panic, which would end every running match.
+[profile.server-release]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+strip = "none"
+panic = "unwind"

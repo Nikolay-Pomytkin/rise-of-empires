@@ -8,7 +8,8 @@ Rise RTS is a real-time strategy game. Gameplay lives in a deterministic Rust si
 
 - `shared/`: IDs, commands, resources, snapshots, map generation (`map.rs`). No Bevy.
 - `sim/`: Fixed-tick simulation, `SimRuntime`, optional `wasm_api`.
-- `protocol/`: Multiplayer wire protocol: lobby and match messages, snapshot deltas, and the usage reports a game sends (`telemetry.rs`). No Bevy, no I/O. The match server lives in its own repository (`rise-of-empires-server`) and depends on `shared`, `sim` and `protocol` from this one.
+- `protocol/`: Multiplayer wire protocol: lobby and match messages, snapshot deltas, and the usage reports a game sends (`telemetry.rs`). No Bevy, no I/O.
+- `server/`: Authoritative match server, accounts, match history and usage reports. It uses the local `shared`, `sim` and `protocol` crates. Run `cargo test --locked -p rise-server` and see `server/README.md` for database tests and container builds. Keep service credentials out of the repository.
 - `client/`: Bevy client. Reads snapshots, sends commands. Runs the sim itself in single-player; in multiplayer it shows the snapshots a server sends (`client/src/net.rs`).
 - `tools/`: `headless_sim`, `replay_runner`, and `wiki` (the website's wiki, `tools/src/wiki/`).
 - `assets/`: sim data embedded at compile time (`assets/data/empires/*.roe`, `assets/data/units.roe`, `assets/data/buildings.roe`, `assets/data/techs.roe`) and replay fixtures. The generated art manifest (`art.roe`) lives in `client/assets/data/`.

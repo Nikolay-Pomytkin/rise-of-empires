@@ -1,0 +1,27 @@
+name: Audit workspace dependencies
+
+# Check the shared lockfile on changes and weekly as advisories appear.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  push:
+    branches: [main]
+    paths: ['Cargo.lock', '.cargo/audit.toml', '.github/workflows/audit.yml']
+  pull_request:
+    paths: ['Cargo.lock', '.cargo/audit.toml', '.github/workflows/audit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+
+      - name: Check Cargo.lock for known vulnerabilities
+        run: cargo audit

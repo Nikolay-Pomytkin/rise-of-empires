@@ -200,7 +200,7 @@ impl Page {
         </main>
     </div>
     <footer>
-        <p>Generated from the game's data files. <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Open source on GitHub</a></p>
+        <p>Generated from the game's data files. <a href="https://github.com/Nikolay-Pomytkin/rise-of-empires">Source on GitHub</a> &middot; <a href="../terms/#licensing">Licensing</a></p>
     </footer>
 {ROSE}
 </body>

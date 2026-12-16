@@ -145,7 +145,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item target/native-release/client.exe "$dir/Rise of Empires.exe"
           Copy-Item client/assets -Destination "$dir/assets" -Recurse
-          Compress-Archive -Path $dir -DestinationPath dist/RiseOfEmpires-windows-x64.zip
+
+      # Same notices as the other packages, beside assets. `shell: bash` is
+      # Git Bash on the Windows runner, before the folder is zipped.
+      - name: Add license notices
+        shell: bash
+        run: bash scripts/stage-licenses.sh "dist/Rise of Empires/licenses"
+
+      - name: Zip the Windows package
+        shell: pwsh
+        run: Compress-Archive -Path "dist/Rise of Empires" -DestinationPath dist/RiseOfEmpires-windows-x64.zip
 
       - uses: actions/upload-artifact@v7
         with:
