@@ -73,7 +73,7 @@ Follow the street from the city to the temple on the right. Then follow the lane
 
 Major buildings get paving along their full route to the city. Farms, lumber camps, mines, oil wells and intercity trade use country lanes. On a shared stretch the paved street wins. The landowner sets the era, with Antiquity outside all borders.
 
-Roads follow the tile grid with straight sides, square corners and flat ends. The fill beside each building follows its walls independently. Dirt and gravel keep a softer edge.
+Roads follow the tile grid with straight sides and flat ends. A small radius softens the corners where the paving and kerb turn. The fill beside each building follows its walls independently. Dirt and gravel keep a softer edge.
 
 Industrial brick and Modern asphalt run through connected forecourts. Stone landings fill the space between the street and the buildings. Modern streets have broken lines on straight sections and crosswalks on selected junction approaches. Kerbs open where country lanes connect.
 

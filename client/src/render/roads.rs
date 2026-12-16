@@ -604,6 +604,8 @@ impl<'a> RoadShape<'a> {
         let mut anchor_of =
             |x: i32, z: i32| *anchors.entry((x, z)).or_insert_with(|| self.anchor(x, z));
         let mut best = Sample::default();
+        // Distances to perpendicular streets, excluding their end caps.
+        let mut sides = Vec2::splat(1.);
         for z in tz - 2..=tz + 2 {
             for x in tx - 2..=tx + 2 {
                 if !self.roads.is_road(x, z) {
@@ -644,13 +646,24 @@ impl<'a> RoadShape<'a> {
                     if finish == Finish::Yard {
                         continue;
                     }
-                    // Links only run east or north. Use the larger of the
-                    // two offsets so the strip has flat ends and square
-                    // corners at every width, even at a forecourt.
-                    let dist = (p - p.clamp(centre, end)).abs().max_element();
+                    // Expand a rectangular core to the finished width. This
+                    // keeps straights and the centre of each end flat, with
+                    // a short arc where they meet. The kerb follows the same
+                    // centre of curvature as the paving.
+                    let core = if finish == Finish::Lane { 0.25 } else { 0.34 };
+                    let off = (p - p.clamp(centre, end)).abs();
+                    let dist = if off.min_element() > core {
+                        core + (off - Vec2::splat(core)).length()
+                    } else {
+                        off.max_element()
+                    };
                     best.add(dist - half, finish);
                     if finish >= Finish::Court {
                         best.carriage = best.carriage.min(dist);
+                        let along = if x == tx { 1 } else { 0 };
+                        if off[along] == 0. {
+                            sides[along] = sides[along].min(dist);
+                        }
                     } else if here.street.is_some() || next.street.is_some() {
                         best.ramp(dist);
                     }
@@ -671,6 +684,15 @@ impl<'a> RoadShape<'a> {
                     }
                 }
             }
+        }
+        // Ease just the inside of a turn. Within one tile, two perpendicular
+        // sides can only overlap at a shared node. The quadratic smooth
+        // minimum adds at most 0.05 tile at the very corner.
+        if sides.max_element() < 1. {
+            const BLEND: f32 = 0.2;
+            let overlap = (BLEND - (sides.x - sides.y).abs()).max(0.);
+            let inside = sides.min_element() - overlap * overlap / (4. * BLEND);
+            best.carriage = best.carriage.min(inside.max(0.));
         }
         for &(centre, extent, paved) in &self.alleys {
             let off = (p - centre).abs() - extent;
@@ -851,8 +873,8 @@ fn chunk_mesh(
             })
         });
         let [a, b, c, d] = ids;
-        // A square corner changes slope along one diagonal. Split there
-        // so the two triangles agree on the corner in every orientation.
+        // Follow the bend along the diagonal with the larger change
+        // in distance so both ends have the same corner profile.
         let [da, db, dc, dd] = if depth.iter().any(|s| s.carriage <= STREET_REACH) {
             depth.map(|s| s.carriage)
         } else {
@@ -1453,7 +1475,7 @@ mod tests {
     }
 
     #[test]
-    fn paved_streets_hold_their_width_right_to_the_flat_end() {
+    fn paved_streets_hold_their_width_and_only_round_the_tips() {
         // One end sits across a chunk boundary, the other turns through
         // a forecourt. Check both sides all the way around the outside.
         let roads = line((29..=32).map(|x| (x, 3)).chain((4..=6).map(|z| (29, z))));
@@ -1463,16 +1485,25 @@ mod tests {
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
         let mut anchors = HashMap::new();
         let mut dist = |x, z| shape.sample(Vec2::new(x, z), &mut anchors).carriage;
-        for quarter in -2..=2 {
-            let d = quarter as f32 * 0.25;
-            assert_eq!(dist(32.5, 3. + d), 0.5);
-            assert_eq!(dist(29. + d, 6.5), 0.5);
+        // The middle half tile of each end stays flat. At the corner
+        // the distance falls between a square (0.5) and a full cap (0.707).
+        for d in [-0.25, 0., 0.25] {
+            assert!((dist(32.5, 3. + d) - 0.5).abs() < 1e-5);
+            assert!((dist(29. + d, 6.5) - 0.5).abs() < 1e-5);
         }
-        for quarter in -2..=14 {
+        let tip = dist(32.5, 3.5);
+        assert!((0.53..0.60).contains(&tip), "{tip}");
+        for (x, z) in [(32.5, 2.5), (28.5, 6.5), (29.5, 6.5), (28.5, 2.5)] {
+            assert!((dist(x, z) - tip).abs() < 1e-5, "at ({x}, {z})");
+        }
+        for quarter in -1..=13 {
             let d = quarter as f32 * 0.25;
             assert_eq!(dist(29. + d, 2.5), 0.5);
             assert_eq!(dist(28.5, 3. + d), 0.5);
         }
+        // Inside the L, soften the join but leave the approach alone.
+        assert!((0.44..0.48).contains(&dist(29.5, 3.5)));
+        assert_eq!(dist(30., 3.5), 0.5);
         assert_eq!(dist(32.75, 3.), 0.75);
         assert_eq!(dist(29., 6.75), 0.75);
     }
@@ -1483,10 +1514,10 @@ mod tests {
         let lots = Buildings::new();
         let finishes: Streets = roads.tiles().map(|t| (t, Finish::Street)).collect();
         let shape = RoadShape::with_streets(&roads, &lots, |_, _| false, &finishes);
-        // The asphalt ends right at the seam. Both meshes must see the
-        // same width, and both outer corners need a diagonal along the
-        // crease in the distance field or one will look clipped.
+        // Both meshes must agree on the arc at the seam. Check that
+        // each triangle follows it in the same direction at both corners.
         let seam = CHUNK as f32 - 0.5;
+        let mut seam_distance = None;
         for cx in 0..=1 {
             let mesh = chunk_mesh(&shape, (cx, 0), |_| true).unwrap();
             let Some(VertexAttributeValues::Float32x3(positions)) =
@@ -1509,8 +1540,10 @@ mod tests {
             for side in [-1., 1.] {
                 let corner = vertex(seam, 3. + side * 0.5);
                 let other = vertex(seam + dx, 3. + side * (0.5 + dx));
-                assert_eq!(uvs[corner][0], 0.5);
-                assert_eq!(uvs[other][0], 0.5 + dx);
+                let dist = uvs[corner][0];
+                assert!((0.53..0.60).contains(&dist));
+                assert_eq!(dist, *seam_distance.get_or_insert(dist));
+                assert!((uvs[other][0] - dist) * dx > 0.);
                 assert!(indices
                     .chunks_exact(3)
                     .any(|t| t.contains(&(corner as u32)) && t.contains(&(other as u32))));
