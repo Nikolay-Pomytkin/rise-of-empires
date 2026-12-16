@@ -5,6 +5,8 @@
 //! server runs the sim: the session only holds the snapshots it is sent
 //! (see `crate::net`) and the orders waiting to go back.
 
+pub(crate) mod streets;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::ecs::system::NonSendMut;
@@ -26,7 +28,7 @@ pub const DEFAULT_TICK_RATE: u32 = 20;
 pub const DEFAULT_SEED: u64 = 12345;
 
 /// A building's square footprint as the roads round it see it: its centre
-/// and half its side, in tiles, and whether it is finished.
+/// and half its side in tiles, construction status and alley treatment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BuildingWalls {
     pub x: f32,
@@ -34,6 +36,7 @@ pub struct BuildingWalls {
     pub half: f32,
     pub finished: bool,
     pub is_wall: bool,
+    pub paved: bool,
 }
 
 /// What the client knows about a match besides its snapshots: the map and
@@ -55,6 +58,7 @@ pub struct MatchInfo {
     /// Local building types, counted once per snapshot for all cities.
     city_types: BTreeMap<EntityId, BTreeSet<BuildingType>>,
     roads: RoadNetwork,
+    pub(crate) streets: streets::Streets,
     /// Every tile a building stands on (even in part), finished or not, as
     /// of the same snapshot as `roads`, with that building's walls. And a
     /// digest of them.
@@ -64,7 +68,7 @@ pub struct MatchInfo {
     /// ground between buildings is not paved over them.
     node_tiles: BTreeSet<(i32, i32)>,
     /// What `roads` were worked out from.
-    road_print: Option<RoadFingerprint>,
+    road_print: Option<(RoadFingerprint, u64)>,
     /// How the match is won.
     victory: shared::VictoryCondition,
     /// Whether it is played with buildings' requirements.
@@ -137,6 +141,7 @@ impl MatchInfo {
             territory: Territory::compute(map.half(), &[]),
             city_types: BTreeMap::new(),
             roads: RoadNetwork::default(),
+            streets: streets::Streets::new(),
             buildings: BTreeMap::new(),
             buildings_digest: 0,
             node_tiles: BTreeSet::new(),
@@ -558,16 +563,19 @@ impl MatchInfo {
                 let EntityType::Building(building) = entity.entity_type else {
                     return None;
                 };
-                Some(RoadSite {
-                    id: entity.id.0,
-                    owner: entity.owner,
-                    town_center: building == BuildingType::TownCenter,
-                    x: entity.position[0],
-                    z: entity.position[2],
-                    footprint: self.building_def(building)?.footprint,
-                    finished: entity.construction.is_none(),
-                    barrier: shared::Barrier::of(building),
-                })
+                Some((
+                    building,
+                    RoadSite {
+                        id: entity.id.0,
+                        owner: entity.owner,
+                        town_center: building == BuildingType::TownCenter,
+                        x: entity.position[0],
+                        z: entity.position[2],
+                        footprint: self.building_def(building)?.footprint,
+                        finished: entity.construction.is_none(),
+                        barrier: shared::Barrier::of(building),
+                    },
+                ))
             })
         };
         let nodes = || {
@@ -576,7 +584,11 @@ impl MatchInfo {
                 .map(|node| (node.resource, node.position[0], node.position[2]))
         };
         let mut print = RoadFingerprint::new(&self.map, &self.territory);
-        for site in sites() {
+        // Two sites can have identical footprints and different approaches.
+        let mut kinds = StateHasher::default();
+        for (kind, site) in sites() {
+            kinds.u64(site.id);
+            kinds.u8(kind as u8);
             print.site(&site);
         }
         for (resource, x, z) in nodes() {
@@ -591,10 +603,16 @@ impl MatchInfo {
         for (a, b) in trade_roads() {
             print.trade_road(a, b);
         }
+        let print = (print, kinds.finish());
         if self.road_print == Some(print) {
             return;
         }
-        let inputs = RoadInputs::new(sites(), nodes()).with_trade_roads(trade_roads());
+        let mut kinds = BTreeMap::new();
+        let sites = sites().map(|(kind, site)| {
+            kinds.insert(site.id, kind);
+            site
+        });
+        let inputs = RoadInputs::new(sites, nodes()).with_trade_roads(trade_roads());
         self.buildings = inputs
             .sites()
             .iter()
@@ -605,12 +623,15 @@ impl MatchInfo {
                     half: site.footprint as f32 / 2.0,
                     finished: site.finished,
                     is_wall: site.barrier != shared::Barrier::None,
+                    paved: streets::paved(kinds[&site.id]),
                 };
                 footprint_tiles(site.footprint, site.x, site.z).map(move |tile| (tile, walls))
             })
             .collect();
         let mut hasher = StateHasher::default();
         for (&(x, z), walls) in &self.buildings {
+            hasher.u8(walls.paved as u8);
+            hasher.u8(walls.is_wall as u8);
             hasher.i32(x);
             hasher.i32(z);
             hasher.u64(u64::from(walls.x.to_bits()) << 32 | u64::from(walls.z.to_bits()));
@@ -622,8 +643,13 @@ impl MatchInfo {
             hasher.i32(x);
             hasher.i32(z);
         }
+        (self.roads, self.streets) = streets::layout(&self.map, &self.territory, inputs, &kinds);
+        for (&(x, z), &finish) in &self.streets {
+            hasher.i32(x);
+            hasher.i32(z);
+            hasher.u8(finish as u8);
+        }
         self.buildings_digest = hasher.finish();
-        self.roads = RoadNetwork::compute(&self.map, &self.territory, inputs);
         self.road_print = Some(print);
     }
 }
@@ -805,9 +831,7 @@ fn place_army_on_water(map: &GameMap, snapshot: &mut WorldSnapshot) {
 }
 
 impl SimSession {
-    /// Start a match from `setup`. The local player is player 1; computer
-    /// opponents take the ids after it and play inside the sim.
-    /// Static wall/gate scene for `--dev-capture`: no sim runtime, one snapshot.
+    /// Freeze a staged or simulated scene for `--dev-capture` at one snapshot.
     #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
     pub fn start_dev_capture(
         &mut self,
@@ -817,12 +841,37 @@ impl SimSession {
         scene: &str,
     ) {
         let tick_rate = tick_rate.max(1);
-        let (_runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
-        let info = MatchInfo::new(seed, setup, (Vec::new(), Vec::new()));
-        let mut snapshot = crate::dev_capture::snapshot_for_scene(scene);
+        let (mut snapshot, nodes, rares) = match scene {
+            "streets_ai" => {
+                let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
+                let ticks = std::env::var("ROE_CAPTURE_TICK")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(240 * tick_rate);
+                for _ in 0..ticks {
+                    runtime.step();
+                }
+                runtime.capture_snapshot();
+                (
+                    runtime.get_snapshot().cloned().expect("skirmish snapshot"),
+                    runtime.nodes().to_vec(),
+                    runtime.rares().to_vec(),
+                )
+            }
+            "streets" => {
+                let (snapshot, nodes) = crate::dev_capture::streets();
+                (snapshot, nodes, Vec::new())
+            }
+            _ => (
+                crate::dev_capture::snapshot_for_scene(scene),
+                Vec::new(),
+                Vec::new(),
+            ),
+        };
+        let info = MatchInfo::new(seed, setup, (nodes, rares));
         match scene {
             "army_afloat" => place_army_on_water(info.map(), &mut snapshot),
-            "waterfront" => {} // Already laid out on the fixed coast.
+            "waterfront" | "streets" | "streets_ai" => {} // Already placed on the actual map.
             _ => place_dev_capture_on_land(info.map(), &mut snapshot),
         }
         *self = Self {
@@ -866,6 +915,8 @@ impl SimSession {
         self.show(snapshot, true);
     }
 
+    /// Start a match from `setup`. The local player is player 1; computer
+    /// opponents take the ids after it and play inside the sim.
     pub fn start_skirmish(&mut self, tick_rate: u32, seed: u64, setup: &SkirmishSetup) {
         let tick_rate = tick_rate.max(1);
         let (mut runtime, _) = sim::SimRuntime::start_skirmish(tick_rate, seed, setup);
