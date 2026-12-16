@@ -36,11 +36,10 @@ impl Plugin for CameraPlugin {
                     // Asked for during a match too: a replay seen through
                     // another player's eyes (`CameraHome::go_home_again`).
                     go_home,
-                    camera_pan,
-                    camera_zoom,
-                    camera_edge_pan,
-                    clamp_camera_to_bounds,
+                    // The lower-resolution map camera needs this frame's scale.
+                    move_camera.before(crate::render::apply_render_scale),
                 )
+                    .chain()
                     .run_if(
                         in_state(GameState::InGame).and_then(crate::dev_capture::not_capturing),
                     ),
@@ -55,9 +54,9 @@ pub struct CameraSettings {
     pub pan_speed: f32,
     /// Zoom speed
     pub zoom_speed: f32,
-    /// Minimum zoom (closest - larger scale)
+    /// Smallest projection scale (closest view)
     pub min_zoom: f32,
-    /// Maximum zoom (furthest - smaller scale)
+    /// Largest projection scale (widest view)
     pub max_zoom: f32,
     /// Width of the band along the left, right and top of the screen that
     /// pans the camera, in pixels. Panning is slow at the band's inner edge
@@ -137,25 +136,166 @@ fn setup_camera(mut commands: Commands) {
     bevy::log::info!("Camera spawned at (0, 0, 0)");
 }
 
-/// Handle keyboard camera panning (WASD / Arrow keys)
-fn camera_pan(
+/// Time from the last wheel input to the final scale, in seconds.
+const ZOOM_SECONDS: f32 = 0.15;
+
+struct Zoom {
+    from: f32,
+    to: f32,
+    elapsed: f32,
+    /// Logical pixels from the window centre, with positive Y pointing up.
+    anchor: Vec2,
+}
+
+#[derive(Default)]
+struct CameraMotion {
+    zoom: Option<Zoom>,
+    velocity: Vec2,
+    bottom: BottomRest,
+    last_center: Option<Vec2>,
+}
+
+impl CameraMotion {
+    fn scroll(&mut self, scale: f32, steps: f32, anchor: Vec2, settings: &CameraSettings) {
+        // Accumulate wheel and trackpad input against the pending destination.
+        // Equal opposite gestures undo one another, even mid-animation.
+        let pending = self.zoom.as_ref().map_or(scale, |z| z.to);
+        let target = (pending * (1.0 - settings.zoom_speed).powf(steps))
+            .clamp(settings.min_zoom, settings.max_zoom);
+        if target != pending {
+            self.zoom = Some(Zoom {
+                from: scale,
+                to: target,
+                elapsed: 0.0,
+                anchor,
+            });
+        }
+    }
+
+    fn advance_zoom(&mut self, scale: &mut f32, dt: f32) -> Vec2 {
+        let Some(zoom) = &mut self.zoom else {
+            return Vec2::ZERO;
+        };
+        let previous = *scale;
+        zoom.elapsed += dt;
+        let remaining = (1.0 - zoom.elapsed / ZOOM_SECONDS).max(0.0);
+        *scale = zoom.to + (zoom.from - zoom.to) * remaining * remaining;
+        // The point under the cursor is centre + anchor * scale. Compensate
+        // only for the scale change so deliberate keyboard movement still works.
+        let shift = zoom.anchor * (previous - *scale);
+        if remaining == 0.0 {
+            self.zoom = None;
+        }
+        shift
+    }
+
+    /// Ease toward the new velocity, then brake more quickly on release.
+    /// Use the integral of that curve so a turn covers the same distance
+    /// on a 30 Hz display as on a 120 Hz one.
+    fn pan(&mut self, target: Vec2, dt: f32) -> Vec2 {
+        // 95% of full speed in 75 ms. At 900 px/s a release coasts 9 px.
+        let tau = if target == Vec2::ZERO { 0.010 } else { 0.025 };
+        let start = self.velocity;
+        let residual = (start - target) * (-dt / tau).exp();
+        self.velocity = if residual.length_squared() < 1e-6 {
+            target
+        } else {
+            target + residual
+        };
+        target * dt + (start - self.velocity) * tau
+    }
+}
+
+/// Handle movement in one place so bounds, input and the map camera all see
+/// the same scale. Only the current view is saved, never a pending gesture.
+#[allow(clippy::too_many_arguments)]
+fn move_camera(
+    mut scroll_events: MessageReader<MouseWheel>,
     keyboard: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    game: Res<State<GameState>>,
     settings: Res<CameraSettings>,
+    game_settings: Res<crate::settings::Settings>,
+    extents: Option<Res<MapExtents>>,
+    windows: Query<&Window>,
     mut contexts: EguiContexts,
-    mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
+    mut motion: Local<CameraMotion>,
+    mut camera: Query<(&mut Transform, &mut Projection, &mut CameraState), With<MainCamera>>,
 ) {
-    // Keys typed into a text field (the console) are not for the camera.
-    if contexts
-        .ctx_mut()
-        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input())
-    {
-        return;
-    }
-    let Ok((mut transform, state)) = camera.single_mut() else {
+    let (Ok(window), Ok((mut transform, mut projection, mut state))) =
+        (windows.single(), camera.single_mut())
+    else {
         return;
     };
+    if game.is_changed() || !window.focused {
+        // Never resume a glide or replay scroll input from a menu.
+        *motion = CameraMotion::default();
+        scroll_events.clear();
+        if !window.focused {
+            return;
+        }
+    }
+    let mut center = transform.translation.truncate();
+    if motion.last_center.is_some_and(|last| last != center) {
+        // The minimap, a control group or a replay jump took over.
+        *motion = CameraMotion::default();
+    }
+    let (typing, over_ui) = contexts.ctx_mut().map_or((false, false), |ctx| {
+        (
+            ctx.egui_wants_keyboard_input(),
+            crate::ui::pointer_over_ui(ctx) || ctx.egui_is_using_pointer(),
+        )
+    });
+    let dt = time.delta_secs();
+    let size = window.size();
+    let bar = crate::ui::hud_height(&game_settings) * game_settings.ui_scale;
+    let cursor = window.cursor_position();
+    let steps: f32 = scroll_events
+        .read()
+        .map(|event| match event.unit {
+            MouseScrollUnit::Line => event.y,
+            // Winit reports physical pixels on both macOS and the web.
+            MouseScrollUnit::Pixel => event.y / (100.0 * window.scale_factor()),
+        })
+        .sum();
+    if let Some(pos) = cursor.filter(|_| !over_ui && steps != 0.0) {
+        let anchor = (pos - size * 0.5) * Vec2::new(1.0, -1.0);
+        motion.scroll(state.zoom, steps, anchor, &settings);
+    }
 
+    let keys = if typing {
+        Vec2::ZERO
+    } else {
+        keyboard_pan(&keyboard)
+    };
+    let mut direction = keys;
+    if motion.zoom.is_some() {
+        // Edge scrolling or residual drift would pull the anchor out from
+        // under the pointer. A fresh wheel event can pick a new anchor.
+        motion.bottom = BottomRest::default();
+        if keys == Vec2::ZERO {
+            motion.velocity = Vec2::ZERO;
+        }
+        center += motion.advance_zoom(&mut state.zoom, dt);
+        if let Projection::Orthographic(ortho) = &mut *projection {
+            ortho.scale = state.zoom;
+        }
+    } else if let Some(pos) = cursor.filter(|_| settings.edge_pan_enabled) {
+        direction += camera_edge_pan(pos, size, bar, over_ui, &settings, &mut motion.bottom, dt);
+    } else {
+        motion.bottom = BottomRest::default();
+    }
+    let pan = motion.pan(direction.clamp_length_max(1.0), dt);
+    center += pan * (settings.pan_speed * state.zoom);
+    if let Some(extents) = extents {
+        clamp_camera_to_bounds(&mut center, state.zoom, size, bar, &extents);
+    }
+    transform.translation.x = center.x;
+    transform.translation.y = center.y;
+    motion.last_center = Some(center);
+}
+
+fn keyboard_pan(keyboard: &ButtonInput<KeyCode>) -> Vec2 {
     let mut direction = Vec2::ZERO;
 
     // WASD / Arrow keys - in 2D, X is left/right, Y is up/down
@@ -172,75 +312,20 @@ fn camera_pan(
         direction.x += 1.0;
     }
 
-    if direction != Vec2::ZERO {
-        direction = direction.normalize();
-        // Scale pan speed by zoom level so it feels consistent
-        let adjusted_speed = settings.pan_speed * state.zoom;
-        transform.translation.x += direction.x * adjusted_speed * time.delta_secs();
-        transform.translation.y += direction.y * adjusted_speed * time.delta_secs();
-    }
+    direction.normalize_or_zero()
 }
 
-/// Handle mouse scroll zoom
-pub fn camera_zoom(
-    mut scroll_events: MessageReader<MouseWheel>,
-    settings: Res<CameraSettings>,
-    mut camera: Query<(&mut Projection, &mut CameraState), With<MainCamera>>,
-) {
-    let Ok((mut projection, mut state)) = camera.single_mut() else {
-        return;
-    };
-
-    for event in scroll_events.read() {
-        let scroll_amount = match event.unit {
-            MouseScrollUnit::Line => event.y,
-            MouseScrollUnit::Pixel => event.y / 100.0,
-        };
-
-        // Zoom in/out (scroll up = zoom in = smaller scale)
-        state.zoom -= scroll_amount * settings.zoom_speed * state.zoom;
-        state.zoom = state.zoom.clamp(settings.min_zoom, settings.max_zoom);
-
-        // Update the projection scale
-        if let Projection::Orthographic(ref mut ortho) = *projection {
-            ortho.scale = state.zoom;
-        }
-    }
-}
-
-/// Handle edge-of-screen panning: the left, right and top of the screen, and
-/// the strip of map just above the bottom bar.
+/// Handle the left, right and top of the screen, and the strip of map
+/// just above the bottom bar.
 fn camera_edge_pan(
-    windows: Query<&Window>,
-    settings: Res<CameraSettings>,
-    game_settings: Option<Res<crate::settings::Settings>>,
-    time: Res<Time>,
-    mut contexts: EguiContexts,
-    mut rest: Local<BottomRest>,
-    mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
-) {
-    if !settings.edge_pan_enabled {
-        *rest = BottomRest::default();
-        return;
-    }
-
-    let Ok(window) = windows.single() else {
-        return;
-    };
-
-    // A cursor that has left the window is in no band.
-    let Some(cursor_pos) = window.cursor_position() else {
-        *rest = BottomRest::default();
-        return;
-    };
-
-    let Ok((mut transform, state)) = camera.single_mut() else {
-        return;
-    };
-
-    let over_ui = contexts
-        .ctx_mut()
-        .is_ok_and(|ctx| crate::ui::pointer_over_ui(ctx) || ctx.egui_is_using_pointer());
+    cursor_pos: Vec2,
+    window_size: Vec2,
+    bar: f32,
+    over_ui: bool,
+    settings: &CameraSettings,
+    rest: &mut BottomRest,
+    dt: f32,
+) -> Vec2 {
     let margin = if over_ui {
         settings.edge_pan_margin_over_ui
     } else {
@@ -253,21 +338,9 @@ fn camera_edge_pan(
     } else {
         settings.edge_pan_bottom_band
     };
-    // The bar's top, in the window's pixels: the interface is drawn at
-    // `ui_scale` times its size in points.
-    let bar = game_settings
-        .as_deref()
-        .map_or(196.0, |s| crate::ui::hud_height(s) * s.ui_scale);
-    let window_size = Vec2::new(window.width(), window.height());
-
     let down = bottom_pan(cursor_pos.y, window_size.y - bar, bottom_band);
-    let down = rest.settle(down, time.delta_secs(), settings.edge_pan_bottom_delay);
-    let pan = edge_pan_vector(cursor_pos, window_size, margin, down);
-    if pan != Vec2::ZERO {
-        let adjusted_speed = settings.pan_speed * state.zoom;
-        transform.translation.x += pan.x * adjusted_speed * time.delta_secs();
-        transform.translation.y += pan.y * adjusted_speed * time.delta_secs();
-    }
+    let down = rest.settle(down, dt, settings.edge_pan_bottom_delay);
+    edge_pan_vector(cursor_pos, window_size, margin, down)
 }
 
 /// How far into the bottom band a cursor at height `y` is: 0 above the band
@@ -418,44 +491,28 @@ fn reset_camera(
 
 /// Clamp camera position to map boundaries
 fn clamp_camera_to_bounds(
-    extents: Option<Res<MapExtents>>,
-    mut camera: Query<(&mut Transform, &CameraState), With<MainCamera>>,
-    windows: Query<&Window>,
-    settings: Option<Res<crate::settings::Settings>>,
+    center: &mut Vec2,
+    zoom: f32,
+    size: Vec2,
+    bar: f32,
+    extents: &MapExtents,
 ) {
-    let ui_scale = settings.as_ref().map_or(1.0, |s| s.ui_scale);
-    let hud = settings.as_deref().map_or(196.0, crate::ui::hud_height);
-    let Some(extents) = extents else {
-        return;
-    };
-
-    let Ok((mut transform, state)) = camera.single_mut() else {
-        return;
-    };
-
-    let Ok(window) = windows.single() else {
-        return;
-    };
-
-    let visible_width = window.width() * state.zoom / 2.0;
-    let visible_height = window.height() * state.zoom / 2.0;
-
-    let min_x = -extents.half_x + visible_width;
-    let max_x = extents.half_x - visible_width;
-    // The bottom panels cover the bottom of the screen; let the camera go
-    // far enough down that the map's bottom edge clears them.
-    let bar = hud * ui_scale;
-    let min_y = -extents.half_y + visible_height - bar * state.zoom;
-    let max_y = extents.half_y - visible_height;
-
-    // Only clamp if the map is larger than the visible area
+    let half_view = size * (0.5 * zoom);
+    let min_x = -extents.half_x + half_view.x;
+    let max_x = extents.half_x - half_view.x;
+    // Leave room to bring the bottom of the map above the HUD.
+    let min_y = -extents.half_y + half_view.y - bar * zoom;
+    let max_y = extents.half_y - half_view.y;
     if max_x > min_x {
-        transform.translation.x = transform.translation.x.clamp(min_x, max_x);
+        center.x = center.x.clamp(min_x, max_x);
     }
     if max_y > min_y {
-        transform.translation.y = transform.translation.y.clamp(min_y, max_y);
+        center.y = center.y.clamp(min_y, max_y);
     }
 }
+
+#[cfg(test)]
+mod motion_tests;
 
 #[cfg(test)]
 mod tests {

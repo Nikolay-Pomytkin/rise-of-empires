@@ -126,7 +126,7 @@ ROE_SCENERY=1 ROE_HOUR=13.5 cargo run -p client -- --dev-capture army_afloat tar
 - [ ] Make impact effects more expressive.
 - [x] Offer Clouds, Atlas and Shroud in the same match and compare move feedback with Ripple and Compass.
 - [ ] Improve selection and other command indicators.
-- [ ] Smooth out camera movement and zoom transitions.
+- [x] Ease keyboard and edge panning, and zoom smoothly around the pointer.
 
 ### Compare the options in Settings
 

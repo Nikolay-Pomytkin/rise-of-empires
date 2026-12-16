@@ -394,9 +394,7 @@ impl Plugin for SettingsPlugin {
                     apply_window,
                     apply_ui_scale,
                     crate::render::watch_frames,
-                    // After the zoom, so the map's picture is of this
-                    // frame's view.
-                    crate::render::apply_render_scale.after(crate::camera::camera_zoom),
+                    crate::render::apply_render_scale,
                     crate::pacing::apply_pacing,
                     save,
                 )
