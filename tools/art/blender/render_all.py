@@ -728,10 +728,10 @@ for _era, _modules in ERA_MODULES.items():
 # after other eras have inherited the default bounds and camera.
 for _name, (_top, _aim, _width) in {
     "town_center_asian": (3.45, 1.34, 5.53),
-    "library_asian": (2.92, 1.10, 4.44),
+    "library_asian": (2.92, 1.10, 4.84),
     "university_asian": (2.85, 1.00, 4.52),
     "barracks_asian": (2.41, 0.79, 4.16),
-    "stable_asian": (2.12, 0.76, 4.46),
+    "stable_asian": (2.12, 0.76, 4.66),
     "temple_asian": (4.78, 2.14, 5.61),
 }.items():
     _builder = STATIC[_name][0]

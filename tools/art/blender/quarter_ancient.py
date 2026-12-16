@@ -63,8 +63,9 @@ class Court(river.Lot):
             self.native["terra"] = self.mat["terra"]
         self.mesh.name = "Antiquity court"
 
-    def finish(self):
-        self.verge()
+    def finish(self, kind=None):
+        culture = {north: "european", med: "mediterranean", han: "asian"}[self.culture]
+        self.foundation(kind, "ancient", culture)
         kit.bevel_edges(self.mesh.finish(), 0.004)
 
     def pad(self):
@@ -351,7 +352,11 @@ def library(p):
         p.block(x, -0.815, 0.325, 0.073, 0.132, 0.131, "beam")
     p.block(-0.322, -0.815, 0.453, 0.761, 0.155, 0.049, "wood")
     p.tree(-1.067, 0.046, 0.895, p.culture is han, base=0.303)
-    p.rail(-1.089, -1.051, 0.304, 0, 0.794, 3, 0.149, "frame")
+    if p.culture is north:
+        p.rail(-1.089, -1.051, 0.304, 0, 0.794, 3, 0.149, "frame")
+    else:
+        p.rail(-1.089, -1.051, 0.304, 0, 0.132, 1, 0.149, "frame")
+        p.rail(-1.089, -0.417, 0.304, 0, 0.16, 1, 0.149, "frame")
     p.flag(1.251, -1.099, 0.295, 1.302, 0.315, -1.114)
 
 
@@ -1172,7 +1177,8 @@ PORTRAIT_FRAMING = {
     kind + suffix + "_ancient": ((0, 0, aim), width)
     for suffix in CULTURES
     for kind, aim, width in (
-        ("library", 1.194, 4.132),
+        ("library", 1.155, 4.53),
+        ("market", 0.8, 4.52),
         ("temple", 1.425, 4.472),
         ("mine", 0.625, 2.593),
         ("lumber_mill", 0.573, 2.667),
@@ -1181,7 +1187,7 @@ PORTRAIT_FRAMING = {
         ("lumber_camp", 0.554, 2.643),
         ("siege_factory", 0.947, 4.264),
         ("farm", 0.31, 4.158),
-        ("stable", 0.68, 4.277),
+        ("stable", 0.68, 4.45),
     )
 }
 PORTRAIT_FRAMING.update({"dockyard" + suffix + "_ancient": ((0.786, -0.106, 0.636), 5.504) for suffix in CULTURES})
@@ -1192,8 +1198,10 @@ def build(name, original):
         stage, culture = FARMS[name]
         p = Court(culture, 96, 1.5)
         farm(p, stage, original)
+        kind = "farm"
     elif name in BUILDERS:
         fn, culture = BUILDERS[name]
+        kind = fn.__name__
         if fn in HERITAGE_LOTS and not (fn is temple and culture is med):
             original()
         half = 1 if fn in (mine, granary, lumber_camp, lumber_mill, smelter) else 2 if fn is town_center else 1.5
@@ -1201,4 +1209,4 @@ def build(name, original):
         fn(p)
     else:
         return original()
-    p.finish()
+    p.finish(kind)
