@@ -50,9 +50,12 @@ PORTRAIT_FRAMING = {
     "lumber_camp_industrial": ((0, 0, 0.45), 2.93),
     "lumber_camp_modern": ((0, 0, 0.46), 2.89),
     "lumber_mill_industrial": ((0, 0, 0.48), 2.93),
-    "lumber_mill_modern": ((0, 0, 0.43), 2.94),
+    "lumber_mill_modern": ((0, 0, 0.43), 3.044),
+    "smelter_modern": ((0, 0, 0.85), 3.127),
     "granary_industrial": ((0, 0.05, 0.64), 2.86),
     "mine_modern": ((0, 0, 0.69), 2.9),
+    "dockyard_industrial": ((0.25, -0.25, 0.64), 5.25),
+    "dockyard_modern": ((0.28, -0.28, 0.45), 5.36),
 }
 
 
