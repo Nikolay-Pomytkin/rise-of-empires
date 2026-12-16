@@ -56,8 +56,12 @@ jobs:
       - name: Test the release script
         run: bash scripts/test-release.sh
 
-      - name: Test workspace
-        run: cargo test --workspace
+      - name: Test license packaging
+        run: bash scripts/test-package-licenses.sh
+
+      # server.yml runs the full server suite against Postgres.
+      - name: Test game workspace
+        run: cargo test --locked --workspace --exclude rise-server
 
       - name: Build native client
         run: cargo build -p client
@@ -132,6 +136,10 @@ jobs:
           grep -q 'href="wiki/"' client/dist/index.html
           grep -q "Rise of Empires wiki" client/dist/wiki/index.html
           test -s client/dist/wiki.css
+          for file in LICENSE LICENSE-ASSETS.txt LICENSING.md; do
+            cmp "$file" "client/dist/licenses/$file"
+          done
+          cmp client/assets/fonts/Cinzel-OFL.txt client/dist/licenses/Cinzel-OFL.txt
           test -s client/dist/play/index.html
           grep -q "/play/client-" client/dist/play/index.html
           if grep -qi pixi client/dist/play/index.html; then

@@ -28,8 +28,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/rise-of-empires"
 chmod +x "$app/Contents/MacOS/rise-of-empires"
 # The game looks for Contents/Resources/assets (see native_asset_path in
-# client/src/main.rs).
+# client/src/main.rs). Notices sit beside that folder, and must be in place
+# before the signature below so the signed bundle includes them.
 cp -R client/assets "$app/Contents/Resources/assets"
+bash scripts/stage-licenses.sh "$app/Contents/Resources/licenses"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

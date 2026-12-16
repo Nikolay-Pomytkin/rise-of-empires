@@ -1,0 +1,5 @@
+# Preserve upstream license files byte for byte, including Creative Commons' final blank line.
+/LICENSE text eol=lf
+/LICENSE-ASSETS.txt text eol=lf whitespace=-blank-at-eof
+/tools/art/blender/COPYING text eol=lf
+/client/assets/fonts/Cinzel-OFL.txt text eol=lf

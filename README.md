@@ -21,7 +21,8 @@ A real-time strategy game. The simulation is a deterministic Rust core. The play
 rise/
 ├── shared/     # IDs, commands, resources, snapshots
 ├── sim/        # Deterministic simulation and SimRuntime
-├── protocol/   # Multiplayer wire protocol (the server is a separate repo)
+├── protocol/   # Multiplayer wire protocol
+├── server/     # Multiplayer server, accounts, match history and test bot
 ├── client/     # Bevy 0.20 client (native and WASM)
 ├── tools/      # headless_sim, replay_runner and the website's wiki
 ├── assets/     # Game data (.roe) and replay fixtures
@@ -49,9 +50,15 @@ cargo run -p client
 
 ### Multiplayer
 
-Single-player needs no server. For multiplayer, the client connects to a [rise-of-empires-server](https://github.com/Nikolay-Pomytkin/rise-of-empires-server), which runs the match. Choose **Multiplayer** on the main menu, then host a lobby and share its code, or join one.
+Single-player needs no server. For multiplayer, the client connects to the [match server](server/README.md), which runs the match. Choose **Multiplayer** on the main menu, then host a lobby and share its code, or join one.
 
-Release builds (the website and the desktop downloads) play on the hosted server, `wss://server.rise-of-empires.com/ws`, and development builds on `ws://127.0.0.1:8080/ws`: start a server locally with `cargo run` in that repository. The Multiplayer screen connects to it without asking; **Play on another server** there takes the address of another, which is remembered for next time (the game's own never is, so a later build can move it). `RISE_SERVER_URL` set at build time replaces the default (`net::DEFAULT_SERVER_URL`). A page served over HTTPS can only reach a `wss://` server.
+Release builds use `wss://server.rise-of-empires.com/ws`. Development builds
+connect to `ws://127.0.0.1:8080/ws`. Start the server in a second terminal
+with `BIND=127.0.0.1 cargo run --locked -p rise-server`.
+
+**Play on another server** saves a custom address for next time. The client
+always reads its built-in default from the current build. Set `RISE_SERVER_URL`
+at build time to override it. A page served over HTTPS requires a `wss://` server.
 
 ### Browser client
 
@@ -383,6 +390,12 @@ An empire's file in `assets/data/empires/` gives its `effects` and `starting_res
 - In multiplayer every client is sent the whole world, enemies in the fog included (the fog is drawn by the client)
 - Sprites exist in two team colours. Opponents after the first share the red sprites; the minimap and the empires list give each its own colour
 
-## License
+## Licensing
 
-MIT
+Rise of Empires is source-available. The game and server code use
+[PolyForm Noncommercial 1.0.0](LICENSE). Original game art and animations use
+[CC BY-NC 4.0](LICENSE-ASSETS.txt). You can publish noncommercial forks, host
+free noncommercial matches and monetize gameplay videos and streams.
+
+Read [the licensing guide](LICENSING.md) for credits, commercial inquiries,
+contributions, earlier versions, the Blender scripts and third-party notices.

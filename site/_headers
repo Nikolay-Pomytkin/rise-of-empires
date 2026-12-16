@@ -67,3 +67,7 @@
 
 /play/assets/activity/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Let browsers display the extensionless license and the Markdown guide.
+/licenses/*
+  Content-Type: text/plain; charset=utf-8

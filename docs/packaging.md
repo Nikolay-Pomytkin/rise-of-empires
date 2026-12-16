@@ -2,6 +2,14 @@
 
 The shippable client is the Bevy app in `client/`. Native binaries come from Cargo. The browser build comes from Trunk.
 
+## License notices
+
+`scripts/stage-licenses.sh` copies the software license, art license, licensing
+guide and Cinzel notice into `licenses/` beside the desktop assets, inside
+`Contents/Resources/` on macOS and at `/licenses/` on the website. Run
+`bash scripts/test-package-licenses.sh` to exercise packaging with a tiny asset
+tree. The [server image](../server/README.md) carries its own software notices.
+
 ## Native
 
 Budget up to **10 GB** (10,000,000,000 bytes) per installed application. Measure the unpacked app for each platform, including its executable, bundled libraries and assets. Exclude the download archive, build cache and player saves.

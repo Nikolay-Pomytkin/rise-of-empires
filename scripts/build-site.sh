@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build the website into client/dist:
-#   /       landing page (site/), with links to the desktop downloads
-#   /play/  the web game (Trunk + Bevy WASM)
-#   /wiki/  the wiki, generated from the game's data (tools/src/wiki)
+#   /          landing page (site/), with links to the desktop downloads
+#   /play/     the web game (Trunk + Bevy WASM)
+#   /wiki/     the wiki, generated from the game's data (tools/src/wiki)
+#   /licenses/ LICENSE, LICENSE-ASSETS.txt, LICENSING.md, Cinzel-OFL.txt
 #
 # Used by CI, which deploys main, and by Cloudflare Pages for previews
 # (scripts/cloudflare-pages-build.sh).
@@ -41,6 +42,10 @@ done
 cp -R site/. client/dist/
 cargo run --quiet -p tools --bin wiki -- client/dist/wiki
 
+# The terms page links these four paths. Same files as the desktop packages.
+# Done before the wasm packager walks the tree, so the size check sees them.
+bash scripts/stage-licenses.sh client/dist/licenses
+
 # Keep a single linked game, including when it exceeds Pages' per-file cap.
 # Parts are byte ranges. The script logs wasm, play assets, and the whole
 # site as separate totals.
@@ -54,4 +59,4 @@ if grep -rnE '<script[^>]*>' client/dist --include='*.html' --exclude-dir=play |
   exit 1
 fi
 
-echo "Site built: client/dist (landing at /, game at /play/, wiki at /wiki/)"
+echo "Site built: client/dist (landing at /, game at /play/, wiki at /wiki/, licenses at /licenses/)"
