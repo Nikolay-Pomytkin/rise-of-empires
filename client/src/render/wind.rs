@@ -54,6 +54,10 @@ impl MaterialExtension2d for Breeze {
         Some("shaders/wind.wesl".into())
     }
 
+    fn fragment_shader() -> Option<ShaderRef> {
+        Some("shaders/wind.wesl".into())
+    }
+
     fn specialize(
         _: &Material2dPipeline,
         desc: &mut RenderPipelineDescriptor,
@@ -67,8 +71,13 @@ impl MaterialExtension2d for Breeze {
     }
 }
 
-// Pole top, vector to fly corner, vertical drop. World pixels from ground.
-type Panel = [f32; 5];
+// Pole top, vector to fly corner, vertical drop, then a bit per interior
+// vertex. The exporter excludes the silhouette, mast and occluding scenery.
+#[derive(serde::Deserialize)]
+struct Panel {
+    frame: [f32; 5],
+    rows: Vec<u32>,
+}
 
 fn catalog() -> &'static HashMap<String, Vec<Panel>> {
     static PANELS: OnceLock<HashMap<String, Vec<Panel>>> = OnceLock::new();
@@ -182,34 +191,53 @@ fn flutter(
     }
 }
 
-// Keep the mast fixed and ease back to zero just outside the embroidered
-// edge. The shader receives flexibility, two fabric coordinates and kind.
-fn cloth(p: Vec2, [x, y, dx, dy, h]: Panel) -> [f32; 4] {
-    let u = (p.x - x) / dx;
-    let across = u.clamp(0., 1.);
-    let down = y + dy * across - p.y;
-    let distance = ((u - 1.) * dx.abs()).max(-down).max(down - h);
-    let free = ((across - 0.1) / 0.9).max(0.) * (dx.abs() / 11.).min(1.);
-    let weight = free * (1. - (distance - 0.5).max(0.) / 4.).max(0.);
-    [weight, across, (down / h).clamp(0., 1.), 1.]
+impl Panel {
+    // Integer, ground-relative world pixels. Match cloth_rows in wind.py.
+    fn bounds(&self) -> (IVec2, IVec2) {
+        let [x, y, dx, dy, h] = self.frame;
+        let low = Vec2::new(x.min(x + dx), y.min(y + dy) - h);
+        let high = Vec2::new(x.max(x + dx), y.max(y + dy));
+        (low.floor().as_ivec2(), high.ceil().as_ivec2())
+    }
+
+    fn interior(&self, col: i32, row: i32) -> bool {
+        (0..32).contains(&col)
+            && self
+                .rows
+                .get(row as usize)
+                .is_some_and(|r| r & (1 << col) != 0)
+    }
+
+    fn flex(&self, p: Vec2) -> Option<[f32; 4]> {
+        let offset = p.as_ivec2() - self.bounds().0;
+        let (i, j) = (offset.x, offset.y);
+        if !self.interior(i, j) {
+            return None;
+        }
+        // Limit displacement by the distance to pinned fabric. Avoid folding
+        // triangles over the fixed outline, even in a strong gust.
+        let mut depth = 1;
+        for radius in 1..=2 {
+            if !(j - radius..=j + radius)
+                .all(|row| (i - radius..=i + radius).all(|col| self.interior(col, row)))
+            {
+                break;
+            }
+            depth += 1;
+        }
+        let [x, y, dx, dy, h] = self.frame;
+        let u = ((p.x - x) / dx).clamp(0., 1.);
+        let v = ((y + dy * u - p.y) / h).clamp(0., 1.);
+        let free = (u * 1.35).min(1.) * (dx.abs() / 11.).min(1.);
+        Some([free * depth as f32 / 3., u, v, free])
+    }
 }
 
-// A row of standards can overlap in projection. A neighbouring flag's
-// free edge must never pull another pole along with it.
 fn fabric(p: Vec2, panels: &[Panel]) -> [f32; 4] {
-    let mut best = [0.; 4];
-    let mut clearance: f32 = 1.;
-    for &[x, y, dx, dy, h] in panels {
-        let candidate = cloth(p, [x, y, dx, dy, h]);
-        if candidate[0] > best[0] {
-            best = candidate;
-        }
-        if (y - h - 5.0..=y + 3.0).contains(&p.y) {
-            clearance = clearance.min((p.x - x).abs() / 2.);
-        }
-    }
-    best[0] *= clearance;
-    best
+    panels
+        .iter()
+        .find_map(|panel| panel.flex(p))
+        .unwrap_or_default()
 }
 
 fn canopy(uv: Vec2, height: f32) -> [f32; 4] {
@@ -226,13 +254,12 @@ fn surface(size: Vec2, anchor: Anchor, panels: &[Panel]) -> Mesh {
         xs.extend((1..6).map(|i| low.x + size.x * i as f32 / 6.));
         ys.extend((1..8).map(|i| low.y + size.y * i as f32 / 8.));
     }
-    for &[x, y, dx, dy, h] in panels {
-        xs.extend((0..=6).map(|i| x + dx * i as f32 / 6.));
-        xs.extend([x + dx + dx.signum(), x + dx + dx.signum() * 5.]);
-        let bottom = y + dy.min(0.) - h - 5.;
-        let span = dy.abs() + h + 10.;
-        let rows = if span < 25. { 9 } else { 16 };
-        ys.extend((0..=rows).map(|i| bottom + span * i as f32 / rows as f32));
+    for panel in panels {
+        // Include the fixed perimeter. Without it a triangle can stretch
+        // from a moving vertex across an entire roof.
+        let (min, max) = panel.bounds();
+        xs.extend((min.x..=max.x).map(|i| i as f32));
+        ys.extend((min.y..=max.y).map(|i| i as f32));
     }
     for (axis, min, max) in [(&mut xs, low.x, high.x), (&mut ys, low.y, high.y)] {
         axis.retain(|x| *x >= min && *x <= max);
@@ -277,17 +304,79 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_free_end_and_upper_branches_can_flex() {
-        for dx in [-14., 14.] {
-            let panel = [0., 40., dx, -4., 20.];
-            assert_eq!(cloth(Vec2::new(0., 30.), panel)[0], 0.);
-            assert_eq!(cloth(Vec2::new(dx, 26.), panel)[0], 1.);
-            assert_eq!(cloth(Vec2::new(dx, 10.), panel)[0], 0.);
-            assert_eq!(cloth(Vec2::new(1.5 * dx, 26.), panel)[0], 0.);
+    fn the_outline_and_foreground_objects_are_pinned() {
+        for dx in [-12., 12.] {
+            let mut panel = Panel {
+                frame: [0., 40., dx, 0., 20.],
+                rows: vec![0b1111_1111_1110; 21],
+            };
+            panel.rows[0] = 0;
+            panel.rows[20] = 0;
+            panel.rows[10] &= !(1 << 6); // A post in front of the cloth.
+            let panels = [panel];
+            let weight = |u, y| fabric(Vec2::new(dx * u, y), &panels)[0];
+            assert_eq!(weight(0., 30.), 0.);
+            assert_eq!(weight(1., 30.), 0.);
+            assert_eq!(weight(0.5, 30.), 0.);
+            assert_eq!(weight(0.5, 20.), 0.);
+            assert_eq!(weight(1.25, 26.), 0.);
+            assert!(weight(0.75, 26.) > weight(0.25, 26.));
+            assert!(weight(0.5, 31.) < weight(0.5, 33.));
         }
-        let row = [[0., 10., 7., 3., 5.], [6., 13., 7., 3., 5.]];
-        assert_eq!(fabric(Vec2::new(6., 10.), &row)[0], 0.);
-        assert!(fabric(Vec2::new(4., 10.), &row)[0] > 0.);
+    }
+
+    #[test]
+    fn eaves_in_front_of_a_stable_flag_stay_fixed() {
+        let panels = &catalog()["stable_mediterranean_ancient"];
+        for y in [22., 23.] {
+            assert_eq!(fabric(Vec2::new(-37., y), panels), [0.; 4]);
+            assert!(fabric(Vec2::new(-39., y), panels)[0] > 0.);
+        }
+    }
+
+    #[test]
+    fn an_entrance_flag_cannot_pull_a_triangle_across_the_roof() {
+        use bevy::mesh::VertexAttributeValues;
+        let flags = &catalog()["town_center_mediterranean_ancient"];
+        let mesh = surface(Vec2::splat(360.), Anchor::CENTER, flags);
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing positions");
+        };
+        let Some(VertexAttributeValues::Float32x4(weights)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("missing wind weights");
+        };
+        let Some(Indices::U32(indices)) = mesh.indices() else {
+            panic!("missing triangles");
+        };
+        // The fabric sits over the well and the tiled roof. Even a perfectly
+        // masked vertex would tug on those surfaces with a long triangle.
+        let mut moving = [false; 2];
+        for tri in indices.chunks_exact(3) {
+            for &i in tri {
+                if weights[i as usize][0] == 0. {
+                    continue;
+                }
+                let p = Vec3::from(points[i as usize]);
+                if p.x > 0. {
+                    moving[usize::from(p.x > 60.)] = true;
+                }
+                for &j in tri {
+                    let span = (p - Vec3::from(points[j as usize])).abs();
+                    assert!(
+                        span.max_element() <= 1.,
+                        "moving vertex at {p} spans {span}"
+                    );
+                }
+            }
+        }
+        assert_eq!(moving, [true, true]);
+    }
+
+    #[test]
+    fn only_the_upper_branches_can_flex() {
         for y in [-0.3, 0., 0.2] {
             assert_eq!(canopy(Vec2::ZERO, y)[0], 0.);
         }
@@ -321,9 +410,21 @@ mod tests {
         for (key, panels) in catalog() {
             assert!(sunlight::frames().contains_key(key), "{key}");
             assert!(!panels.is_empty());
-            for &[x, y, dx, dy, h] in panels {
+            for panel in panels {
+                let [x, y, dx, dy, h] = panel.frame;
                 assert!(x.is_finite() && y.is_finite() && dy.is_finite());
                 assert!(dx.abs() >= 4.5 && h > 0., "{key}");
+                let (lo, hi) = panel.bounds();
+                assert_eq!(panel.rows.len(), (hi.y - lo.y + 1) as usize, "{key}");
+                assert!(panel.rows.iter().any(|r| *r != 0), "{key}");
+                assert!(
+                    panel
+                        .rows
+                        .iter()
+                        .all(|r| r & 1 == 0 && r >> (hi.x - lo.x) == 0),
+                    "{key}"
+                );
+                assert_eq!(panel.rows[0] | panel.rows.last().unwrap(), 0, "{key}");
             }
         }
     }

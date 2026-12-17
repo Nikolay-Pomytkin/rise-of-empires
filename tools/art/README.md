@@ -59,7 +59,9 @@ blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/wind.py \
   -- client/assets/data/wind.json
 ```
 
-`Lot.flag` tags the cloth vertices before the lot mesh is finished. A separate flag object can store `wind_panel` with its two top corners and drop in object-local coordinates. The exporter projects both styles from the game camera and tests for occlusion. Edge-on cloth and flags hidden by roofs stay still. Keep wall-mounted trim rigid. The game uses the same mesh for the base and team layer. The only per-instance animation input is the match clock.
+`Lot.flag` tags the cloth vertices before the lot mesh is finished. A separate flag object can store `wind_panel` with its two top corners and drop in object-local coordinates. The exporter projects both styles from the game camera. Each panel in `wind.json` stores its projected frame and a bottom-up bit mask of visible cloth, one bit per world pixel starting at the left of the frame. A vertex moves only when it and all eight neighbours hit that flag. This pins the outline and any foreground objects. Keep wall-mounted trim rigid.
+
+Both the base and team layer use the same mesh, with a one-pixel grid across each panel. Keep a fixed row and column on each side so triangles cannot pull on the surrounding building. The match clock drives folds and shading. Rebuild the wind data if a change affects what sits in front of a flag.
 
 The street edge belongs to the building mesh. `medieval_asian.Lot.foundation` chooses the builder before the mesh is finished. The two cameras, moving shadows and harbour reflections see the same details.
 

@@ -24,7 +24,7 @@ Use the occupied university benches as a model. Tie activity to existing game st
 
 ### Wind and construction
 
-[Watch the flags and trees](settlement-wind.webp) in a native client capture at 20 ticks per second. Look at the free corners of the fabric and the treetops. The poles and tree roots stay put. The same gust moves along the street, while each flag ripples on its own timing. Scenery controls the wind. Pausing holds the pose.
+[Watch the entrance flags](flag-wind.webp) in a native client capture at 20 ticks per second. Folds and embroidered bands ripple inside the cloth. The outer edge stays fixed so the flags never distort the roof, well or paving behind them. The same gust moves through the [treetops along the street](settlement-wind.webp). Scenery controls the wind. Pausing holds the pose.
 
 [Watch a barracks go up](construction.webp) in an accelerated native capture. The foundation gives way to a timber frame around 25% and full scaffolding around 55%. The scaffold and its shadow fade together from 72%. The surrounding road appears on completion. These stages show actual progress with Scenery on or off. Walls and gates keep their own construction treatment.
 
