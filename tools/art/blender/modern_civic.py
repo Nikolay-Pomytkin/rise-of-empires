@@ -1,11 +1,4 @@
-"""The Modern era's looks, one for every culture: see modern.py and
-render_all.py, "Eras".
-
-The civic buildings: the library (a glass reading room beside a brick book
-stack), the university (a concrete faculty slab, a drum-shaped lecture
-hall and a stair tower round a forecourt) and the market (a shopping
-arcade round a glass-vaulted galleria, with a car park). Team colour goes
-on signs, flags, awnings and parasols."""
+"""Modern European shopping arcade with a glass-vaulted galleria."""
 
 import math
 import random
@@ -13,12 +6,11 @@ import random
 import bpy
 import models as mdl
 import modern
-from kit import MeshBuilder, Wall, box, cylinder, lumpy, masonry, paint, ring, solid_emission, sphere, tint, variants
-from modern import bollard, car, concrete_frame, curtain_wall, flagpole, flat_roof, planter, ribbon_windows, sign, street_light
+from kit import MeshBuilder, Wall, box, cylinder, masonry, paint, ring, solid_emission, tint, variants
+from modern import bollard, car, curtain_wall, flat_roof, planter, ribbon_windows, sign, street_light
 
 # Portrait framing where the look differs: look-at target and framed size.
 PORTRAIT_FRAMING = {
-    "library": ((-0.15, 0.15, 1.0), 4.1),
     "market": ((-0.03, 0.03, 0.6), 3.7),
 }
 
@@ -206,13 +198,6 @@ def _table(m, mb, x, y, w, d, z0, h=0.14, chairs=(), lamps=0):
         mb.box((lx, ly, z0 + h + 0.058), (0.05, 0.026, 0.014), m["glow"])
 
 
-def _pendant(m, x, y, z_top, z):
-    """A pendant lamp hanging on a rod."""
-    cylinder(0.003, z_top - z, (x, y, (z_top + z) / 2), m["steel"], verts=4, smooth=False)
-    cylinder(0.05, 0.04, (x, y, z), m["steel"], verts=16, radius_top=0.012)
-    cylinder(0.045, 0.004, (x, y, z - 0.02), m["lamp"], verts=16)
-
-
 def _tree(m, x, y, h=0.8, r=0.2, seed=0):
     """A street tree: a slim trunk forking under a broad, broken crown of
     leafy clumps."""
@@ -232,18 +217,6 @@ def _tree(m, x, y, h=0.8, r=0.2, seed=0):
     mb.finish()
     for k, (cx, cy, cz_, cr) in enumerate(crown):
         mdl._leaf_cluster(cx, cy, cz_, cr, leaves[k % len(leaves)], seed * 7 + k, squash=0.82)
-
-
-def _planted_mat(mat, x0, x1, y0, y1, z, strength=0.03, size=0.04, seed=31):
-    """Low planting (sedum, moss) over a flat roof: a fine grid pushed up
-    and down in clumps by noise."""
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=max(2, round((x1 - x0) / 0.012)), y_subdivisions=max(2, round((y1 - y0) / 0.012)), size=1.0, location=((x0 + x1) / 2, (y0 + y1) / 2, z))
-    obj = bpy.context.active_object
-    obj.scale = (x1 - x0, y1 - y0, 1.0)
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    obj.data.materials.append(mat)
-    lumpy(obj, strength=strength, size=size, seed=seed)
-    return obj
 
 
 def _tree_grate(m, x, y, s=0.2):
@@ -295,41 +268,6 @@ def _bike_rack(m, x, y, n=3, gap=0.14, rot=0.0, paints=None):
         bike = _bike(m, 0.0, dy, 0.0, paint_mat=p)
         bike.parent = root
     return root
-
-
-def _book_return(m, x, y, rot=0.0):
-    """A steel book return box with a team-coloured lid and a slot."""
-    root = mdl._root(x, y, 0.0, rot)
-    box((0.1, 0.08, 0.14), (0, 0, 0.07), m["steel"], parent=root)
-    box((0.11, 0.09, 0.025), (0, 0, 0.15), m["team"], parent=root)
-    box((0.06, 0.004, 0.012), (0, -0.041, 0.12), m["rubber"], parent=root, bevel=False)
-    return root
-
-
-def _clock(m, wall, u, z, r=0.1):
-    """A plain clock face on a wall: a steel rim, ticks and hands."""
-    rot = mdl._disc_rot(wall)
-    cylinder(r + 0.012, 0.02, wall.pt(u, z, 0.01), m["steel"], verts=28, rot=rot)
-    cylinder(r, 0.02, wall.pt(u, z, 0.016), m["line"], verts=28, rot=rot)
-    for k in range(12):
-        a = 2 * math.pi * k / 12
-        wall.box(u + 0.82 * r * math.cos(a), z + 0.82 * r * math.sin(a), 0.014, 0.014, 0.006, m["rubber"], out=0.026, bevel=False)
-    for a, length in ((math.radians(150), 0.5 * r), (math.radians(60), 0.75 * r)):
-        wall.box(u + length / 2 * math.cos(a), z + length / 2 * math.sin(a), length, 0.012, 0.006, m["rubber"], out=0.03, tilt=a, bevel=False)
-
-
-def _crest(m, wall, u, z, s=0.3, out=0.0):
-    """A square team panel with a white emblem: a ring round three bars
-    under a lintel."""
-    wall.box(u, z, s, s, 0.02, m["team"], out=out)
-    wall.box(u, z, s + 0.02, s + 0.02, 0.012, m["mullion"], out=out - 0.006, bevel=False)
-    p = wall.pt(u, z, out + 0.022)
-    rot = (0, math.radians(90), 0) if wall.axis == "x" else (math.radians(90), 0, 0)
-    ring(s * 0.36, 0.008, p, m["line"], rot=rot, segments=32)
-    for k in (-1, 0, 1):
-        wall.box(u + k * s * 0.14, z - s * 0.02, s * 0.06, s * 0.36, 0.006, m["line"], out=out + 0.02, bevel=False)
-    wall.box(u, z + s * 0.2, s * 0.44, s * 0.05, 0.006, m["line"], out=out + 0.02, bevel=False)
-    wall.box(u, z - s * 0.22, s * 0.44, s * 0.04, 0.006, m["line"], out=out + 0.02, bevel=False)
 
 
 def _awning(m, wall, u0, u1, z_back, z_front, reach, stripes=False):
@@ -412,319 +350,6 @@ def _parasol(m, x, y, h=0.32, r=0.13):
 
 
 # Buildings ---------------------------------------------------------------------
-
-
-def library():
-    """A public library: a reading room two storeys tall in clear glass
-    under a thin cantilevered roof, its shelves, gallery, stair and reading
-    tables showing through; a solid brick book stack beside it with slit
-    windows and the sign; an entrance canopy folded like an open book in
-    the team colour; flags, benches, planters, bicycles, trees and a book
-    return about the paving."""
-    m = _mats()
-    mdl.dirt_patch(1.5, 1.5, seed=31, mat=m["plaza"])
-    # The podium the reading room and the stack stand on, a flight of
-    # steps across its front.
-    _slab(m["concrete"], -1.16, 1.42, -0.88, 1.42, 0.0, 0.1)
-    _slab(m["paver"], 0.45, 1.4, -0.86, -0.2, 0.1, 0.108, bevel=False)
-    for k, (y0, y1) in enumerate(((-0.98, -0.88), (-1.08, -0.98))):
-        _slab(m["concrete"], -0.78, 1.38, y0, y1, 0.0, 0.1 - 0.033 * (k + 1))
-
-    # The reading room.
-    X0, X1, Y0, Y1 = -1.1, 0.45, -0.8, 1.3
-    F, H, G = 0.12, 1.28, 0.72  # floor, roof, gallery floor
-    _slab(m["oak"], X0, X1, Y0, Y1, 0.1, F, bevel=False)
-    _slab(m["interior"], X0, X1, Y1 - 0.03, Y1, F, H)
-    _slab(m["interior"], X1 - 0.02, X1, -0.2, Y1, F, H)
-    # The gallery along the back, its glass balustrade and the stair up.
-    GY = 0.55
-    _slab(m["render"], X0, X1 - 0.02, GY, Y1 - 0.03, G - 0.05, G)
-    _slab(m["clear"], X0 + 0.02, 0.2, GY - 0.006, GY + 0.006, G, G + 0.11, bevel=False)
-    cylinder(0.006, 0.2 - X0, ((X0 + 0.2) / 2, GY, G + 0.115), m["steel"], verts=6, rot=(0, math.radians(90), 0))
-    mb = MeshBuilder("stair")
-    steps, y_bot = 12, -0.32
-    run, rise = (GY - y_bot) / steps, (G - F) / steps
-    for k in range(steps):
-        mb.box((0.32, y_bot + run * (k + 0.5), F + rise * (k + 1) - 0.006), (0.2, run + 0.006, 0.012), m["oak"])
-    for x in (0.22, 0.42):
-        mb.box((x, (y_bot + GY) / 2, (F + G) / 2 - 0.02), (0.012, math.hypot(GY - y_bot, G - F), 0.04), m["steel"], rot=(math.atan2(G - F, GY - y_bot), 0, 0))
-    mb.tube([(0.215, y_bot, F + 0.16), (0.215, GY, G + 0.16)], 0.005, m["steel"])
-    # Shelves on both floors along the back and up the stack's wall, low
-    # shelves in rows on the floor, a long reading table and armchairs.
-    for k, x in enumerate((-0.84, -0.37, 0.1)):
-        _shelving(m, mb, x, Y1 - 0.068, F, 0.46, G - 0.06 - F, "-y", shelves=4, seed=10 + k)
-        _shelving(m, mb, x, Y1 - 0.068, G, 0.46, H - 0.05 - G, "-y", shelves=4, seed=20 + k)
-    _shelving(m, mb, X1 - 0.055, 0.92, G, 0.62, H - 0.05 - G, "-x", shelves=4, seed=30)
-    for k, x in enumerate((-0.45, -0.12)):
-        for f in ("-x", "+x"):
-            dx = -0.035 if f == "-x" else 0.035
-            _shelving(m, mb, x + dx, -0.12, F, 0.8, 0.3, f, shelves=2, seed=40 + 2 * k + (f == "+x"))
-        mb.box((x, -0.12, F + 0.305), (0.15, 0.82, 0.012), m["render"])
-    chairs = [(s * 0.1, dy, 0.0 if s < 0 else math.pi) for s in (-1, 1) for dy in (-0.3, -0.1, 0.1, 0.3)]
-    _table(m, mb, -0.82, -0.12, 0.16, 0.86, F, chairs=chairs, lamps=3)
-    for x in (-0.98, -0.72):
-        mb.box((x, -0.64, F + 0.04), (0.14, 0.13, 0.06), m["upholstery"])
-        mb.box((x, -0.58, F + 0.1), (0.14, 0.03, 0.12), m["upholstery"])
-    mb.box((-0.85, -0.69, F + 0.003), (0.42, 0.18, 0.006), m["spines"][5])
-    mb.finish()
-    for x, y in ((-0.6, -0.3), (-0.6, GY), (0.1, GY)):
-        cylinder(0.016, H - F, (x, y, (F + H) / 2), m["steel"], verts=10)
-    for y in (-0.42, -0.12, 0.18):
-        _pendant(m, -0.82, y, H, 0.98)
-    for y in (-0.3, 0.1):
-        _pendant(m, -0.28, y, H, 1.02)
-    # The glass: clear, in a grid of slim mullions; doors under the canopy.
-    left, front = Wall("-x", X0), Wall("-y", Y0)
-    _glazing(m, left, Y0, Y1, F, H, cols=8, transoms=(G,))
-    _glazing(m, front, X0, X1, F, H, cols=6, transoms=(G,))
-    _glazing(m, Wall("+x", X1), Y0, -0.2, F, H, cols=2, transoms=(G,))
-    cx = X0 + (X1 - X0) * 2.5 / 6
-    _glass_doors(m, front, cx, F, w=0.24, h=0.4)
-    box((0.04, 0.04, H - F), (X0, Y0, (F + H) / 2), m["mullion"], bevel=False)
-    # The roof: a thin slab reaching out over the glass.
-    RX0, RY0 = -1.38, -1.12
-    _slab(m["render"], RX0, X1, RY0, 1.42, H, H + 0.07)
-    # A green roof: sedum in clumps inside a gravel margin.
-    _slab(m["gravel_roof"], RX0 + 0.05, X1 - 0.02, RY0 + 0.05, 1.37, H + 0.07, H + 0.082, bevel=False)
-    _planted_mat(m["sedum"], RX0 + 0.14, X1 - 0.1, RY0 + 0.14, 1.28, H + 0.098)
-    for x0, x1, y0, y1 in ((RX0, X1, RY0, RY0 + 0.03), (RX0, RX0 + 0.03, RY0, 1.42)):
-        _slab(m["mullion"], x0, x1, y0, y1, H + 0.07, H + 0.09, bevel=False)
-    for x, y in ((-0.82, -0.25), (-0.82, 0.35), (-0.25, 0.05)):
-        _slab(m["concrete"], x - 0.17, x + 0.17, y - 0.12, y + 0.12, H + 0.07, H + 0.12)
-        _slab(m["curtain"], x - 0.15, x + 0.15, y - 0.1, y + 0.1, H + 0.12, H + 0.14, bevel=False)
-        for k in range(3):
-            _slab(m["mullion"], x - 0.15 + 0.1 * k + 0.045, x - 0.15 + 0.1 * k + 0.055, y - 0.1, y + 0.1, H + 0.14, H + 0.148, bevel=False)
-
-    # The entrance canopy, folded like an open book: white pages on a
-    # team-coloured cover, spine out from the wall, on one slim column.
-    cz, cl, half, tilt = 0.6, 0.48, 0.2, math.radians(13)
-    cy = Y0 - cl / 2 + 0.02
-    for s in (-1, 1):
-        rot = (0, -s * tilt, 0)
-        cover = half + 0.035
-        box((cover, cl + 0.04, 0.014), (cx + s * cover / 2 * math.cos(tilt), cy - 0.01, cz + cover / 2 * math.sin(tilt)), m["team"], rot=rot)
-        box((half, cl, 0.03), (cx + s * half / 2 * math.cos(tilt), cy, cz + half / 2 * math.sin(tilt) + 0.022), m["render"], rot=rot)
-    cylinder(0.016, cl + 0.04, (cx, cy - 0.01, cz + 0.004), m["team"], verts=10, rot=(math.radians(90), 0, 0))
-    cylinder(0.018, cz, (cx, Y0 - cl + 0.07, cz / 2), m["steel"], verts=10)
-    cylinder(0.04, 0.02, (cx, Y0 - cl + 0.07, 0.01), m["concrete"], verts=12)
-
-    # The book stack: brick, with staggered slit windows, a glazed ground
-    # floor showing its shelves, and the sign.
-    SX0, SX1, SY0, SY1, SH = X1, 1.42, -0.2, 1.42, 2.05
-    _slab(m["mortar"], SX0, SX1, SY0 + 0.12, SY1, 0.1, SH)
-    _slab(m["mortar"], SX0, SX1, SY0, SY0 + 0.12, 0.5, SH)
-    for x0, x1 in ((SX0, 0.52), (1.36, SX1)):
-        _slab(m["mortar"], x0, x1, SY0, SY0 + 0.12, 0.1, 0.5)
-    sfront, sleft = Wall("-y", SY0), Wall("-x", SX0)
-    slits = [(u, 0.62, 1.12) for u in (0.6, 0.82, 1.04, 1.26)] + [(u, 1.26, 1.76) for u in (0.71, 0.93, 1.15)]
-    holes = [(u - 0.035, u + 0.035, z0, z1) for u, z0, z1 in slits] + [(0.52, 1.36, 0.2, 0.48)]
-    masonry(sfront, SX0, SX1, 0.2, SH - 0.02, m["modern_brick"], block=(0.09, 0.03), proud=0.006, gap=0.007, holes=holes, seed=31, shade=0.08, rough=0.08)
-    sfront.box((SX0 + SX1) / 2, 0.15, SX1 - SX0 + 0.02, 0.1, 0.03, m["concrete"])
-    lit = {1, 4, 5}
-    for k, (u, z0, z1) in enumerate(slits):
-        sfront.box(u, (z0 + z1) / 2, 0.07, z1 - z0, 0.006, m["lit"] if k in lit else m["curtain"], out=0.0, bevel=False)
-        for e in (-1, 1):
-            sfront.box(u + e * 0.04, (z0 + z1) / 2, 0.012, z1 - z0 + 0.02, 0.03, m["concrete"], bevel=False)
-        sfront.box(u, z0 - 0.01, 0.092, 0.02, 0.035, m["concrete"], bevel=False)
-        sfront.box(u, z1 + 0.008, 0.092, 0.016, 0.03, m["concrete"], bevel=False)
-    # The ground floor's window: shelves of books behind clear glass.
-    _slab(m["interior"], 0.52, 1.36, SY0 + 0.1, SY0 + 0.12, 0.1, 0.5)
-    mb = MeshBuilder("stack_shelves")
-    for k, x in enumerate((0.73, 1.15)):
-        _shelving(m, mb, x, SY0 + 0.075, 0.2, 0.38, 0.27, "-y", d=0.05, shelves=2, seed=50 + k, frame=m["render"])
-    mb.finish()
-    _slab(m["oak"], 0.52, 1.36, SY0, SY0 + 0.11, 0.1, 0.2, bevel=False)
-    _glazing(m, sfront, 0.52, 1.36, 0.2, 0.48, cols=4)
-    sfront.box(0.94, 0.5, 0.88, 0.04, 0.05, m["concrete"])
-    sign(m, sfront, (SX0 + SX1) / 2, 1.9, w=0.8, h=0.12)
-    _letters(m, sfront, (SX0 + SX1) / 2, 1.9, 0.68, 0.07, seed=3)
-    # Its side above the reading room's roof.
-    side_slits = [(u, 1.46, 1.8) for u in (0.0, 0.25, 0.5, 0.75, 1.0, 1.25)]
-    holes = [(u - 0.035, u + 0.035, z0, z1) for u, z0, z1 in side_slits]
-    masonry(sleft, SY0, SY1, H + 0.09, SH - 0.02, m["modern_brick"], block=(0.09, 0.03), proud=0.006, gap=0.007, holes=holes, seed=32, shade=0.08, rough=0.08)
-    for k, (u, z0, z1) in enumerate(side_slits):
-        sleft.box(u, (z0 + z1) / 2, 0.07, z1 - z0, 0.006, m["lit"] if k == 2 else m["curtain"], out=0.0, bevel=False)
-        for e in (-1, 1):
-            sleft.box(u + e * 0.04, (z0 + z1) / 2, 0.012, z1 - z0 + 0.02, 0.03, m["concrete"], bevel=False)
-        sleft.box(u, z0 - 0.01, 0.092, 0.02, 0.035, m["concrete"], bevel=False)
-    sign(m, sleft, 0.62, 1.92, w=0.9, h=0.1)
-    _letters(m, sleft, 0.62, 1.92, 0.76, 0.06, seed=4)
-    flat_roof(m, SX0, SX1, SY0, SY1, SH, seed=31, units=2)
-
-    # The paving: flags, planters, benches, bicycles, trees, a book return
-    # and a street light.
-    for x in (0.72, 0.98, 1.24):
-        flagpole(m, x, -1.32, h=1.15, w=0.3, fh=0.19)
-    planter(m, -0.98, -1.24, seed=31)
-    planter(m, 0.22, -1.26, sx=0.26, seed=32)
-    _book_return(m, -0.14, -1.24)
-    for x in (-0.3, 0.42):
-        bollard(m, x, -1.36)
-    _bench(m, 0.78, -0.52)
-    _bench(m, 1.16, -0.52)
-    planter(m, 1.24, -0.32, sx=0.24, sy=0.14, seed=33)
-    _bike_rack(m, -1.32, -0.25, n=4, gap=0.13, paints=(m["car_paint_red"], None, m["car_green"], m["car_paint"]))
-    for y, seed in ((0.42, 34), (1.08, 35)):
-        _tree_grate(m, -1.32, y)
-        _tree(m, -1.33, y, h=0.82, r=0.19, seed=seed)
-    _bench(m, -1.32, -0.78, rot=math.radians(90))
-    street_light(m, -1.38, 1.38, turn=math.radians(-45))
-
-
-def university():
-    """A modern campus block on a raised forecourt: a concrete-framed
-    faculty slab with ribbon windows on pilotis along the back, a slender
-    stair tower with clocks and a team crown at its end, a round lecture
-    hall in brick and concrete fins under a zinc dome, a brick teaching
-    wing bearing the crest, and a forecourt with flags, a weathering-steel
-    sculpture, benches and trees above a flight of steps."""
-    m = _mats()
-    mdl.dirt_patch(1.5, 1.5, seed=41, mat=m["plaza"])
-    P = 0.12  # the forecourt's height
-    _slab(m["concrete"], -1.42, 1.42, -1.0, 1.42, 0.0, P)
-    _slab(m["paver"], -1.4, 1.4, -0.98, 1.4, P, P + 0.008, bevel=False)
-    for k in range(3):
-        y1 = -1.0 - 0.08 * k
-        _slab(m["concrete"], -0.14, 0.62, y1 - 0.08, y1, 0.0, P - 0.03 * (k + 1))
-    for x0, x1, y0, y1 in ((-1.4, -1.14, -0.98, 0.62), (-1.4, -0.2, -1.4, -1.02)):
-        _slab(m["grass"], x0, x1, y0, y1, P if y0 > -1.0 else 0.0, (P if y0 > -1.0 else 0.0) + 0.016, bevel=False)
-    _slab(m["concrete"], -1.4, -0.16, -1.04, -1.0, 0.0, P + 0.04)
-
-    # The faculty slab: a glazed lobby on pilotis, three floors of ribbon
-    # windows in a concrete frame above.
-    FX0, FX1, FY0, FY1 = -1.0, 1.42, 0.5, 1.42
-    G = 0.55
-    T = G + 3 * 0.4
-    _slab(tint(m["concrete"], 0.8), FX0 + 0.02, FX1, FY0 + 0.2, FY1, P, G)
-    lobby = Wall("-y", FY0 + 0.2)
-    curtain_wall(m, lobby, FX0 + 0.04, FX1 - 0.02, P, G - 0.02, cols=12, rows=2, lit={(2, 0), (5, 0), (6, 0), (9, 1), (7, 1)})
-    _glass_doors(m, lobby, 0.14, P, w=0.26, h=0.3)
-    for x in (-0.86, -0.46, -0.06, 0.34, 0.74, 1.14):
-        cylinder(0.04, G - P, (x, FY0 + 0.06, (P + G) / 2), m["concrete"], verts=14)
-    _slab(tint(m["concrete"], 0.85), FX0, FX1, FY0, FY1, G, T)
-    front, end = Wall("-y", FY0), Wall("-x", FX0)
-    for f in range(3):
-        z = G + 0.4 * f
-        front.box((FX0 + FX1) / 2, z + 0.08, FX1 - FX0, 0.16, 0.02, m["render"])
-        ribbon_windows(m, front, FX0 + 0.03, FX1 - 0.03, z + 0.27, h=0.2, panes=14, lit={(3 + 5 * f) % 14, (8 + 3 * f) % 14})
-    concrete_frame(m, front, FX0, FX1, G, T, bays=6, floors=3)
-    front.box(0.4, G + 0.88, 1.1, 0.11, 0.02, m["team"], out=0.055)
-    front.box(0.4, G + 0.88, 1.12, 0.13, 0.012, m["mullion"], out=0.05, bevel=False)
-    _letters(m, front, 0.4, G + 0.88, 0.96, 0.06, seed=5, out=0.075)
-    for f in range(3):
-        z = G + 0.4 * f
-        for u0, u1 in ((FY0 + 0.02, 0.7), (1.12, FY1 - 0.02)):
-            end.box((u0 + u1) / 2, z + 0.08, u1 - u0, 0.16, 0.02, m["render"])
-            ribbon_windows(m, end, u0 + 0.02, u1, z + 0.27, h=0.2, panes=1 if u1 - u0 < 0.25 else 2)
-    flat_roof(m, FX0, FX1, FY0, FY1, T, seed=41, units=3)
-
-    # The stair tower at the slab's end, rising above it: board-marked
-    # concrete, a tall slot of glass up the stair, clocks and a team crown.
-    tx0, tx1, ty0, ty1, th = -1.38, -1.0, 0.7, 1.12, 2.72
-    _slab(m["dark_concrete"], tx0, tx1, ty0, ty1, P, th)
-    tleft, tfront = Wall("-x", tx0), Wall("-y", ty0)
-    for wall, a, b in ((tleft, ty0, ty1), (tfront, tx0, tx1)):
-        for k in range(1, int((th - P) / 0.1)):
-            wall.box((a + b) / 2, P + 0.1 * k, b - a - 0.02, 0.006, 0.004, tint(m["dark_concrete"], 0.85), out=-0.002, bevel=False)
-    slot = (ty0 + ty1) / 2
-    tleft.box(slot, 1.3, 0.1, 1.8, 0.012, m["curtain"], out=0.0, bevel=False)
-    for k in range(10):
-        z = 0.41 + 0.19 * k
-        tleft.box(slot, z, 0.12, 0.02, 0.03, m["mullion"], bevel=False)
-        if k in (2, 5, 7):
-            tleft.box(slot, z + 0.095, 0.08, 0.16, 0.006, m["lit"], out=0.012, bevel=False)
-    for e in (-1, 1):
-        tleft.box(slot + e * 0.06, 1.3, 0.02, 1.82, 0.035, m["mullion"], bevel=False)
-    _glass_doors(m, tfront, (tx0 + tx1) / 2, P, w=0.2, h=0.3)
-    for wall, u in ((tleft, slot), (tfront, (tx0 + tx1) / 2)):
-        _clock(m, wall, u, th - 0.32, r=0.1)
-    _slab(m["team"], tx0 - 0.01, tx1 + 0.01, ty0 - 0.01, ty1 + 0.01, th - 0.14, th - 0.06, bevel=False)
-    for wall, u in ((tleft, slot), (tfront, (tx0 + tx1) / 2)):
-        _letters(m, wall, u, th - 0.1, 0.3, 0.04, seed=6, out=0.01)
-    _slab(m["concrete"], tx0 - 0.04, tx1 + 0.04, ty0 - 0.04, ty1 + 0.04, th - 0.06, th)
-    cylinder(0.008, 0.2, ((tx0 + tx1) / 2, (ty0 + ty1) / 2, th + 0.1), m["steel"], verts=6)
-
-    # The lecture hall: a drum of brick between concrete fins, a band of
-    # clerestory glass, a team fascia and a shallow zinc dome; a glass link
-    # to the slab.
-    dx, dy, r, dz = -0.55, -0.38, 0.56, 0.88
-    cylinder(r - 0.006, dz - P, (dx, dy, (P + dz) / 2), m["mortar"], verts=48)
-    mb = MeshBuilder("drum_bricks")
-    bricks, rng = variants(m["modern_brick"], 0.08), random.Random(41)
-    courses = round((dz - P) / 0.032)
-    ch, n = (dz - P) / courses, round(2 * math.pi * r / 0.09)
-    for c in range(courses):
-        for k in range(n):
-            a = 2 * math.pi * (k + 0.5 * (c % 2)) / n
-            mb.box((dx + r * math.cos(a), dy + r * math.sin(a), P + ch * (c + 0.5)), (0.014, 2 * math.pi * r / n - 0.007, ch - 0.007), rng.choice(bricks), rot=(0, 0, a))
-    mb.finish()
-    cylinder(r - 0.01, 0.13, (dx, dy, dz + 0.065), m["curtain"], verts=48)
-    for k in range(24):
-        a = 2 * math.pi * k / 24
-        box((0.012, 0.012, 0.13), (dx + r * math.cos(a), dy + r * math.sin(a), dz + 0.065), m["mullion"], rot=(0, 0, a), bevel=False)
-    for k in range(16):
-        a = 2 * math.pi * (k + 0.5) / 16
-        box((0.07, 0.03, dz - P + 0.13), (dx + (r + 0.02) * math.cos(a), dy + (r + 0.02) * math.sin(a), (P + dz + 0.13) / 2), m["concrete"], rot=(0, 0, a))
-    cylinder(r + 0.08, 0.05, (dx, dy, dz + 0.155), m["team"], verts=48)
-    cylinder(r + 0.05, 0.03, (dx, dy, dz + 0.195), m["concrete"], verts=48)
-    sphere(r - 0.04, (dx, dy, dz + 0.2), m["zinc"], scale=(1, 1, 0.34), subdiv=4)
-    for k in range(12):
-        ring(r - 0.04, 0.005, (dx, dy, dz + 0.2), tint(m["zinc"], 0.85), rot=(math.radians(90), 0, math.pi * k / 12), segments=40).scale = (1, 0.34, 1)
-    cylinder(0.08, 0.06, (dx, dy, dz + 0.37), m["curtain"], verts=16)
-    cylinder(0.095, 0.02, (dx, dy, dz + 0.41), m["concrete"], verts=16)
-    # Its doors toward the forecourt, under a team canopy.
-    a = math.radians(-45)
-    ex, ey = dx + (r + 0.005) * math.cos(a), dy + (r + 0.005) * math.sin(a)
-    box((0.02, 0.16, 0.3), (ex, ey, P + 0.15), m["curtain"], rot=(0, 0, a), bevel=False)
-    box((0.03, 0.012, 0.3), (ex, ey, P + 0.15), m["steel"], rot=(0, 0, a), bevel=False)
-    cx2, cy2 = dx + (r + 0.12) * math.cos(a), dy + (r + 0.12) * math.sin(a)
-    box((0.26, 0.34, 0.03), (cx2, cy2, P + 0.36), m["concrete"], rot=(0, 0, a))
-    box((0.27, 0.35, 0.012), (cx2, cy2, P + 0.34), m["team"], rot=(0, 0, a), bevel=False)
-    _slab(tint(m["concrete"], 0.8), -0.72, -0.38, 0.12, FY0 + 0.2, P, 0.52)
-    curtain_wall(m, Wall("-x", -0.72), 0.14, FY0 + 0.2, P, 0.52, cols=3, rows=1, lit={(1, 0)})
-    _slab(m["render"], -0.76, -0.34, 0.1, FY0 + 0.2, 0.52, 0.56)
-
-    # The teaching wing down the side: brick, two floors of ribbon windows,
-    # the crest on its end.
-    WX0, WX1, WY0, WY1, WH = 0.62, 1.42, -0.95, FY0, 1.0
-    _slab(m["mortar"], WX0, WX1, WY0, WY1, P, WH)
-    wleft, wfront = Wall("-x", WX0), Wall("-y", WY0)
-    bands = ((0.25, 0.45), (0.68, 0.88))
-    holes = [(WY0 + 0.06, WY1 - 0.04, z0, z1) for z0, z1 in bands]
-    masonry(wleft, WY0, WY1, P, WH, m["modern_brick"], block=(0.09, 0.03), proud=0.006, gap=0.007, holes=holes, seed=42, shade=0.08, rough=0.08)
-    holes = [(WX0 + 0.06, WX1 - 0.06, 0.25, 0.45), (1.15, 1.38, 0.62, 0.92)]
-    masonry(wfront, WX0, WX1, P, WH, m["modern_brick"], block=(0.09, 0.03), proud=0.006, gap=0.007, holes=holes, seed=43, shade=0.08, rough=0.08)
-    for z0, z1 in bands:
-        ribbon_windows(m, wleft, WY0 + 0.06, WY1 - 0.04, (z0 + z1) / 2, h=z1 - z0, panes=8, lit=(2, 5) if z0 < 0.5 else (6,))
-        wleft.box((WY0 + WY1) / 2 + 0.01, z0 - 0.02, WY1 - WY0 - 0.08, 0.03, 0.04, m["concrete"])
-    ribbon_windows(m, wfront, WX0 + 0.06, WX1 - 0.06, 0.35, h=0.2, panes=4, lit=(1,))
-    wfront.box((WX0 + WX1) / 2, 0.23, WX1 - WX0 - 0.1, 0.03, 0.04, m["concrete"])
-    ribbon_windows(m, wfront, 1.15, 1.38, 0.77, h=0.3, panes=2)
-    _crest(m, wfront, 0.86, 0.75, s=0.3)
-    for wall, a, b in ((wleft, WY0, WY1), (wfront, WX0, WX1)):
-        wall.box((a + b) / 2, WH - 0.03, b - a + 0.02, 0.06, 0.02, m["concrete"])
-    flat_roof(m, WX0, WX1, WY0, WY1, WH, seed=43, units=1)
-
-    # The forecourt: flags at the head of the steps, a sculpture, benches,
-    # trees, bicycles and a street light.
-    for x in (0.0, 0.24, 0.48):
-        flagpole(m, x, -0.88, h=1.2, w=0.28, fh=0.18)
-    # The sculpture: two weathering-steel rings locked into each other.
-    box((0.16, 0.16, 0.06), (0.24, -0.38, P + 0.03), m["concrete"])
-    for turn in (-45, 45):
-        ring(0.14, 0.02, (0.24, -0.38, P + 0.21), m["corten"], rot=(math.radians(90), 0, math.radians(turn)), segments=36)
-    for y in (-0.05, 0.25):
-        _bench(m, 0.05, y, rot=math.radians(90))
-        _bench(m, 0.5, y, rot=math.radians(90))
-    for y, seed in ((-0.72, 44), (0.34, 45)):
-        _tree(m, -1.27, y, h=0.85 + 0.05 * (y > 0), r=0.19, seed=seed)
-    _tree(m, -1.22, -1.22, h=0.72, r=0.17, seed=46)
-    hedge = box((1.1, 0.1, 0.12), (-0.78, -1.11, 0.06), m["hedge"])
-    lumpy(hedge, strength=0.02, size=0.05, seed=47)
-    _bike_rack(m, 1.0, -1.2, n=4, gap=0.12, rot=math.radians(90), paints=(m["car_paint"], m["car_paint_red"], None, m["car_green"]))
-    for x in (0.7, 1.3):
-        bollard(m, x, -1.38)
-    street_light(m, 1.36, -1.36, turn=math.radians(135))
 
 
 def _door(m, wall, u, z0, w=0.11, h=0.32):

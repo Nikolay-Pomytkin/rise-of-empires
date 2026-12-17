@@ -20,7 +20,7 @@ Use the occupied university benches as a model. Tie activity to existing game st
 - [x] Carry gusts through freestanding flags, banners and tree canopies.
 - [x] Show construction progress through distinct visual stages.
 
-[Watch the district in motion](living-settlements.webp). The 37 building looks include seven stables, six mills, eight smelters, eight markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
+[Watch the district in motion](living-settlements.webp). The 41 animated building looks include seven stables, six mills, eight smelters, twelve markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
 
 ### Wind and construction
 
@@ -39,14 +39,67 @@ The second view compares four barracks at 12%, 42%, 76% and completion. Omit `RO
 
 ## 2. Late-era cultural identity
 
-Industrial and Modern temples already retain their cultural identity. Extend that distinction to the European, Mediterranean and Asian versions of the following buildings through the Information Age.
+European, Mediterranean and Asian cities, temples, markets, libraries and universities now keep their regional architecture through the Information Age.
 
-- [ ] Small, Large and Major Cities
-- [ ] Markets
-- [ ] Libraries
-- [ ] Universities
+- [x] Small, Large and Major Cities
+- [x] Markets
+- [x] Libraries
+- [x] Universities
 
-Compare each set side by side at gameplay zoom. Keep the building's function recognizable across cultures and check that portraits, lighting and occupied seats still match the architecture.
+The comparisons below use the same camera at gameplay zoom.
+
+### Growing cities
+
+The city grows around two approach streets, a fountain and a pair of flags on a 5×5 lot. The European station hall becomes a rooftop winter garden. The Mediterranean district keeps its arcades below terraced apartments. In the Asian district, the tiled shops stay on the street as glass towers rise behind them.
+
+The native comparisons use the same camera at gameplay zoom. Four, five and nine distinct neighbouring building types trigger the three sizes. Enlightenment uses Industrial artwork but only unlocks Large Cities. The Major tier unlocks in the Industrial Age. Information Age keeps Modern artwork.
+
+| Era | Culture | Small | Large | Major |
+| --- | --- | --- | --- | --- |
+| Industrial | European | [Day](landscape/skylines/small-industrial-european-day.webp) · [Night](landscape/skylines/small-industrial-european-night.webp) | [Day](landscape/skylines/large-industrial-european-day.webp) · [Night](landscape/skylines/large-industrial-european-night.webp) | [Day](landscape/skylines/industrial-european-day.webp) · [Night](landscape/skylines/industrial-european-night.webp) |
+| Industrial | Mediterranean | [Day](landscape/skylines/small-industrial-mediterranean-day.webp) · [Night](landscape/skylines/small-industrial-mediterranean-night.webp) | [Day](landscape/skylines/large-industrial-mediterranean-day.webp) · [Night](landscape/skylines/large-industrial-mediterranean-night.webp) | [Day](landscape/skylines/industrial-mediterranean-day.webp) · [Night](landscape/skylines/industrial-mediterranean-night.webp) |
+| Industrial | Asian | [Day](landscape/skylines/small-industrial-asian-day.webp) · [Night](landscape/skylines/small-industrial-asian-night.webp) | [Day](landscape/skylines/large-industrial-asian-day.webp) · [Night](landscape/skylines/large-industrial-asian-night.webp) | [Day](landscape/skylines/industrial-asian-day.webp) · [Night](landscape/skylines/industrial-asian-night.webp) |
+| Modern | European | [Day](landscape/skylines/small-modern-european-day.webp) · [Night](landscape/skylines/small-modern-european-night.webp) | [Day](landscape/skylines/large-modern-european-day.webp) · [Night](landscape/skylines/large-modern-european-night.webp) | [Day](landscape/skylines/modern-european-day.webp) · [Night](landscape/skylines/modern-european-night.webp) |
+| Modern | Mediterranean | [Day](landscape/skylines/small-modern-mediterranean-day.webp) · [Night](landscape/skylines/small-modern-mediterranean-night.webp) | [Day](landscape/skylines/large-modern-mediterranean-day.webp) · [Night](landscape/skylines/large-modern-mediterranean-night.webp) | [Day](landscape/skylines/modern-mediterranean-day.webp) · [Night](landscape/skylines/modern-mediterranean-night.webp) |
+| Modern | Asian | [Day](landscape/skylines/small-modern-asian-day.webp) · [Night](landscape/skylines/small-modern-asian-night.webp) | [Day](landscape/skylines/large-modern-asian-day.webp) · [Night](landscape/skylines/large-modern-asian-night.webp) | [Day](landscape/skylines/modern-asian-day.webp) · [Night](landscape/skylines/modern-asian-night.webp) |
+
+### Regional markets
+
+Each market keeps its 3×3 lot. The European glass hall and shopping arcade retain their original designs. Mediterranean traders move from a terracotta fruit exchange to a curved pavilion with a juice counter. Asian shopkeepers sell under lanterns, then beneath a rooftop noodle sign.
+
+Day and night use the same native camera at gameplay zoom. Trade shows one 5.6-second exchange up close with **Scenery and building effects** enabled.
+
+| Culture | Industrial | Modern |
+| --- | --- | --- |
+| European | [Day](landscape/markets/industrial-european-day.webp) · [Night](landscape/markets/industrial-european-night.webp) · [Trade](landscape/markets/industrial-european-move.webp) | [Day](landscape/markets/modern-european-day.webp) · [Night](landscape/markets/modern-european-night.webp) · [Trade](landscape/markets/modern-european-move.webp) |
+| Mediterranean | [Day](landscape/markets/industrial-mediterranean-day.webp) · [Night](landscape/markets/industrial-mediterranean-night.webp) · [Trade](landscape/markets/industrial-mediterranean-move.webp) | [Day](landscape/markets/modern-mediterranean-day.webp) · [Night](landscape/markets/modern-mediterranean-night.webp) · [Trade](landscape/markets/modern-mediterranean-move.webp) |
+| Asian | [Day](landscape/markets/industrial-asian-day.webp) · [Night](landscape/markets/industrial-asian-night.webp) · [Trade](landscape/markets/industrial-asian-move.webp) | [Day](landscape/markets/modern-asian-day.webp) · [Night](landscape/markets/modern-asian-night.webp) · [Trade](landscape/markets/modern-asian-move.webp) |
+
+### Regional libraries
+
+Each library opens onto the street. Two wings of shelves frame a desk on the same 3×3 lot. The European library keeps an open book as its copper dome gives way to a sawtooth roof and a garden terrace. The Mediterranean library keeps a sea atlas beneath a brass armillary sphere and later a tilted sundial. The Asian library displays an illustrated handscroll, first under tiled eaves and then under a skylight and layered roofs.
+
+These native captures use the same camera and road. The first row shows the previous building that all three cultures shared in each era.
+
+| Library | Industrial | Modern |
+| --- | --- | --- |
+| Previous | [Day](landscape/libraries/industrial-original-day.webp) · [Night](landscape/libraries/industrial-original-night.webp) | [Day](landscape/libraries/modern-original-day.webp) · [Night](landscape/libraries/modern-original-night.webp) |
+| European | [Day](landscape/libraries/industrial-european-day.webp) · [Night](landscape/libraries/industrial-european-night.webp) | [Day](landscape/libraries/modern-european-day.webp) · [Night](landscape/libraries/modern-european-night.webp) |
+| Mediterranean | [Day](landscape/libraries/industrial-mediterranean-day.webp) · [Night](landscape/libraries/industrial-mediterranean-night.webp) | [Day](landscape/libraries/modern-mediterranean-day.webp) · [Night](landscape/libraries/modern-mediterranean-night.webp) |
+| Asian | [Day](landscape/libraries/industrial-asian-day.webp) · [Night](landscape/libraries/industrial-asian-night.webp) | [Day](landscape/libraries/modern-asian-day.webp) · [Night](landscape/libraries/modern-asian-night.webp) |
+
+### Regional universities
+
+The European observatory trades its brass telescope for a radio dish. The Mediterranean palm house becomes a marine institute under a wave-shaped roof. The Asian engineering college moves its tower clock into an open timber frame.
+
+Each campus leaves the lecture court open to the street. The native recordings add one scholar every 0.6 seconds for comparison. In a match, the university's actual occupancy determines which seats fill. The previous designs were shared across cultures.
+
+| Campus | Industrial | Modern |
+| --- | --- | --- |
+| Previous | [Day](landscape/universities/industrial-original-day.webp) · [Night](landscape/universities/industrial-original-night.webp) · [Empty](landscape/universities/industrial-original-empty.webp) | [Day](landscape/universities/modern-original-day.webp) · [Night](landscape/universities/modern-original-night.webp) · [Empty](landscape/universities/modern-original-empty.webp) |
+| European | [Day](landscape/universities/industrial-european-day.webp) · [Night](landscape/universities/industrial-european-night.webp) · [Empty](landscape/universities/industrial-european-empty.webp) · [Fill benches](landscape/universities/industrial-european-class.webp) | [Day](landscape/universities/modern-european-day.webp) · [Night](landscape/universities/modern-european-night.webp) · [Empty](landscape/universities/modern-european-empty.webp) · [Fill benches](landscape/universities/modern-european-class.webp) |
+| Mediterranean | [Day](landscape/universities/industrial-mediterranean-day.webp) · [Night](landscape/universities/industrial-mediterranean-night.webp) · [Empty](landscape/universities/industrial-mediterranean-empty.webp) · [Fill benches](landscape/universities/industrial-mediterranean-class.webp) | [Day](landscape/universities/modern-mediterranean-day.webp) · [Night](landscape/universities/modern-mediterranean-night.webp) · [Empty](landscape/universities/modern-mediterranean-empty.webp) · [Fill benches](landscape/universities/modern-mediterranean-class.webp) |
+| Asian | [Day](landscape/universities/industrial-asian-day.webp) · [Night](landscape/universities/industrial-asian-night.webp) · [Empty](landscape/universities/industrial-asian-empty.webp) · [Fill benches](landscape/universities/industrial-asian-class.webp) | [Day](landscape/universities/modern-asian-day.webp) · [Night](landscape/universities/modern-asian-night.webp) · [Empty](landscape/universities/modern-asian-empty.webp) · [Fill benches](landscape/universities/modern-asian-class.webp) |
 
 ## 3. Terrain and environment
 
@@ -94,7 +147,7 @@ For the first scene, set `ROE_ERA` to `antiquity`, `medieval`, `industrial` or `
 
 Compare the medieval Asian court [before](landscape/lots-before-medieval-civic-asia.webp) and [after](landscape/lots-medieval-civic-asia.webp). The temple steps meet a planted stone border, and the university has a compass set into the paving below the benches. The library on the right keeps the earlier stone terrace.
 
-- [Small, Large and Major Cities](landscape/lots-modern-cities-euro.webp) share a five-tile lot. Follow the mosaic from the street toward the fountain. The two sides of the entrance grow with the city.
+- The earlier [Small, Large and Major Cities study](landscape/lots-modern-cities-euro.webp) shows how the entrance fits a five-tile lot. Follow the mosaic from the street toward the fountain. The two sides of the entrance grow with the city.
 - [Fields, granary and mill](landscape/lots-antiquity-fields-med.webp) show the transition from a track to a paved street. The field bank stays put as the crops change.
 - [Barracks, castle and workshop](landscape/lots-medieval-yards-euro.webp) use worn ground, masonry footings and a timber loading edge.
 - [Industrial harbour at dusk](landscape/lots-dusk-industrial-port-med.webp) shows how the loading edge meets the street. Check the boats, lamps and reflections on the opposite side.

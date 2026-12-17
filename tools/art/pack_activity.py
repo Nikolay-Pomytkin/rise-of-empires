@@ -132,6 +132,7 @@ def smelters():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--only", nargs="+", help="replace selected Blender clips in the existing catalog")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
     names = {
@@ -140,12 +141,23 @@ if __name__ == "__main__":
         for era in ("", "_ancient")
         for culture in ("", "_asian", "_mediterranean")
     }
-    names.update({"market_industrial", "market_modern", "barracks_industrial", "barracks_modern", "stable_industrial"})
+    names.update(
+        f"market{culture}_{era}"
+        for era in ("industrial", "modern")
+        for culture in ("", "_asian", "_mediterranean")
+    )
+    names.update({"barracks_industrial", "barracks_modern", "stable_industrial"})
+    catalog = OUTPUT / "clips.json"
+    if args.only:
+        unknown = set(args.only) - names
+        if unknown:
+            parser.error("Unknown clips: " + ", ".join(sorted(unknown)))
+        names = set(args.only)
     missing = sorted(name for name in names if not (args.root / name / "clip.json").exists())
     if missing:
         parser.error("Missing renders for " + ", ".join(missing))
-    clips = dict(smelters())
+    clips = json.loads(catalog.read_text()) if args.only else dict(smelters())
     for name in sorted(names):
         clips[name] = [bake(args.root / name)]
     rows = [f'  "{name}": {json.dumps(clips[name])}' for name in sorted(clips)]
-    (OUTPUT / "clips.json").write_text("{\n" + ",\n".join(rows) + "\n}\n")
+    catalog.write_text("{\n" + ",\n".join(rows) + "\n}\n")

@@ -67,16 +67,58 @@ def _rose(p, cap, accent, metal):
     p.post(c, c, 0.134, 0.014, 0.043, metal)
 
 
+def _lecture_court(p, modern, cap, accent):
+    """Keep the floor, benches and lectern in register with both reader layers."""
+    from medieval_asian import BENCHES
+    from quarter_medieval import book
+
+    # The two colonnades meet the edges of the same paved courtyard. A fine
+    # inlay around the teaching space lines up with the breaks in the curb.
+    rng = Random(174)
+    shades = kit.variants(p.mat[cap], 0.095 if modern else 0.16)
+    n = 8 if modern else 11
+    span = 2.72 / n
+    for row in range(n):
+        for col in range(n):
+            x, y = (-1.36 + (i + 0.5) * span for i in (col, row))
+            p.block(x, y, 0.004, span - 0.007, span - 0.007, 0.023, rng.choice(shades))
+    p.block(-0.39, -1.315, 0.027, 1.797, 0.031, 0.005, accent)
+    p.block(0.494, -0.438, 0.027, 0.031, 1.76, 0.005, accent)
+
+    frame = "lead" if modern else "beam"
+    trim = "ivory" if modern else "gilt"
+    for x, y in BENCHES:
+        for offset in (-0.739, 0, 0.739):
+            p.block(x + offset, y, 0.026, 0.14, 0.226, 0.038, cap)
+            p.block(x + offset, y, 0.063, 0.086, 0.173, 0.135, frame)
+        p.block(x, y, 0.186, 1.78, 0.238, 0.054, frame)
+        for i in (-1, 0, 1):
+            p.block(x, y + i * 0.083, 0.24, 1.81, 0.078, 0.023, "wood")
+        for seat in (-1, 0, 1):
+            u = x + seat * 0.598
+            p.block(u, y, 0.263, 0.412, 0.215, 0.026, "team")
+            p.block(u, y - 0.107, 0.254, 0.394, 0.014, 0.019, trim)
+
+    x, y = -0.46, 0.30
+    p.block(x, y, 0.027, 0.641, 0.348, 0.068, cap)
+    p.block(x, y, 0.095, 0.43, 0.207, 0.389, frame)
+    p.block(x, y - 0.106, 0.157, 0.315, 0.024, 0.266, accent)
+    p.block(x, y, 0.456, 0.571, 0.313, 0.029, trim)
+    p.block(x, y, 0.485, 0.622, 0.337, 0.038, "wood")
+    book(p, x, y, 0.543, 0.412)
+
+
 def university(p, era, culture):
     """Graduated stone borders and a garden at the closed end of the west gallery."""
-    late = culture == "shared"
+    late = era in ("industrial", "modern")
     cap, accent = {
         "european": ("stone", "bronze" if era == "ancient" else "slate"),
         "mediterranean": ("ivory", "terra" if era == "ancient" else "aqua"),
         "asian": ("stone", "jade"),
-        "shared": ("chalk", "deep" if era == "modern" else "brick"),
     }[culture]
-    metal = "zinc" if era == "modern" else "brass" if late else "gilt"
+    if late:
+        _lecture_court(p, era == "modern", cap, accent)
+    metal = "lead" if era == "modern" else "gilt"
     rng = Random(67)
     slabs = kit.variants(p.mat[cap], 0.09 if late else 0.17)
     _rose(p, cap, accent, metal)

@@ -1,8 +1,8 @@
 """Shared steam and steel districts. Built in the lot's frame, before dock rotation.
 
 The stage-aware farm builders, working machinery, vehicles and shop interiors
-stay in their era modules. Both colleges need the full south-west corner for
-the reading court, so they use their own massing and the shared seat layout.
+stay in their era modules. Regional campuses and libraries have their own
+builders and use the same portrait framing table as the shared districts.
 """
 
 import random
@@ -10,7 +10,6 @@ from math import cos, pi, sin, tau
 
 import fields
 import industrial
-import industrial_civic
 import kit
 import medieval_asian
 import modern
@@ -18,7 +17,6 @@ import models
 from kit import Wall
 
 TOPS = {
-    "library_industrial": 3.34,
     "market_industrial": 2.79,
     "barracks_industrial": 2.68,
     "siege_factory_industrial": 2.57,
@@ -35,12 +33,24 @@ TOPS = {
 # Keep the corners of the near court and both reading benches inside
 # the portrait. The map camera uses the separate world bounds above.
 PORTRAIT_FRAMING = {
-    "university_industrial": ((0, 0, 1.19), 4.82),
-    "university_modern": ((0, 0, 1.09), 4.65),
-    "library_industrial": ((0, 0.05, 1.32), 4.83),
-    "library_modern": ((0, 0.05, 0.94), 4.49),
+    "university_industrial": ((0, 0, 1.235), 4.98),
+    "university_modern": ((0, 0, 1.245), 4.99),
+    "university_mediterranean_industrial": ((0, 0, 1.19), 4.98),
+    "university_mediterranean_modern": ((0, 0, 1.21), 5.04),
+    "university_asian_industrial": ((0, 0, 1.392), 5.28),
+    "university_asian_modern": ((0, 0, 1.30), 5.06),
+    "library_industrial": ((0, 0, 1.23), 4.97),
+    "library_modern": ((0, 0, 1.11), 4.76),
+    "library_mediterranean_industrial": ((0, 0, 1.235), 5.05),
+    "library_mediterranean_modern": ((0, 0, 0.982), 4.62),
+    "library_asian_industrial": ((0, 0, 1.235), 5.0),
+    "library_asian_modern": ((0, 0, 1.015), 4.6),
     "market_industrial": ((0, 0, 1.06), 4.53),
     "market_modern": ((0, 0, 0.71), 4.34),
+    "market_mediterranean_industrial": ((0, 0, 0.86), 4.58),
+    "market_mediterranean_modern": ((0, 0, 0.76), 4.58),
+    "market_asian_industrial": ((0, 0, 0.81), 4.57),
+    "market_asian_modern": ((0, 0, 1.04), 4.57),
     "barracks_modern": ((0, 0, 0.68), 4.44),
     "stable_industrial": ((0, 0.04, 0.72), 4.59),
     "stable_modern": ((0, 0.04, 0.51), 4.73),
@@ -203,174 +213,6 @@ class Lot(medieval_asian.Lot):
             a = i * pi / 4
             self.post(x + 0.89 * r * cos(a), y + 0.89 * r * sin(a), z + 0.3 * r, r, 0.084 * r, "ink")
 
-    def book(self, x, y, z, width):
-        """Open folio. The binding and the fanned leaves have separate edges."""
-        for s in (-1, 1):
-            for level, size, mat in ((0, 1, "team"), (0.042, 0.94, "chalk")):
-                self.mesh.box(
-                    (x + s * size * width * 0.24, y, z + (0.065 + level) * width),
-                    (size * width / 2, size * width * 0.56, 0.052 * width),
-                    self.mat[mat],
-                    rot=(0, -s * 0.26, 0),
-                )
-            for i in range(4):
-                self.mesh.box(
-                    (x + s * 0.226 * width, y + (i - 1.5) * width * 0.083, z + width * 0.137),
-                    (0.29 * width, 0.012 * width, 0.006 * width),
-                    self.mat["beam"],
-                    rot=(0, -s * 0.26, 0),
-                )
-
-
-def _court(p):
-    p.path(-0.37, -0.53, 2.14, 1.85, 9, 8)
-    for x, y in medieval_asian.BENCHES:
-        for u in (-0.738, 0, 0.738):
-            p.block(x + u, y, 0.024, 0.1, 0.205, 0.17, "chalk" if p.steel else "ink")
-            p.block(x + u, y, 0.029, 0.14, 0.229, 0.04, "stone")
-        p.block(x, y, 0.18, 1.78, 0.243, 0.062, "ink" if p.steel else "beam")
-        for j in range(3):
-            p.block(x, y + (j - 1) * 0.082, 0.24, 1.81, 0.077, 0.024, "pine")
-        for u in (-0.598, 0, 0.598):
-            p.block(x + u, y, 0.263, 0.41, 0.211, 0.026, "team")
-            p.block(x + u, y - 0.103, 0.252, 0.393, 0.017, 0.02, "zinc" if p.steel else "brass")
-    p.block(-0.47, 0.33, 0.028, 0.56, 0.28, 0.07, "stone")
-    p.block(-0.47, 0.33, 0.091, 0.32, 0.18, 0.38, "deep" if p.steel else "beam")
-    p.block(-0.47, 0.33, 0.46, 0.58, 0.27, 0.046, "pine")
-    p.book(-0.47, 0.33, 0.505, 0.42)
-    p.bed(1.07, -1.22, 0.01, 0.71, 0.32)
-    p.tree(1.09, -1.22, 0.79, not p.steel, base=0.13)
-
-
-def _college(p):
-    """Brick science college, glazed astronomical lantern above the cloister."""
-    m = p.mat
-    for turn in (False, True):
-        x, y = (1.035, -0.193) if turn else (-0.423, 0.96)
-        length, depth = (1.565, 0.684) if turn else (1.85, 0.776)
-        w, d = (depth, length) if turn else (length, depth)
-        p.block(x, y, 0, w, d, 0.116, "stone")
-        p.block(x, y, 0.112, w, d, 1.024, "brick")
-        wall = Wall("-x" if turn else "-y", (x if turn else y) - depth / 2 - 0.012)
-        end = Wall("-y" if turn else "-x", (y if turn else x) - length / 2 - 0.014)
-        mid, face = (y, x) if turn else (x, y)
-        a, b = mid - length / 2, mid + length / 2
-        holes = []
-        for i in range(4):
-            u = a + length * (i + 0.5) / 4
-            holes.extend(industrial_civic._lancet_holes(u, 0.23, 0.224, 0.52))
-            industrial_civic.lancet(m, wall, u, 0.23, 0.224, 0.52, lit=i % 3 != 0, lights=2)
-        industrial.brickwork(m, wall, a, b, 0.118, 1.13, holes=holes)
-        industrial_civic.lancet(m, end, face, 0.222, 0.354, 0.505, lit=True, lights=2)
-        industrial.brickwork(
-            m,
-            end,
-            face - depth / 2,
-            face + depth / 2,
-            0.118,
-            1.13,
-            holes=industrial_civic._lancet_holes(face, 0.222, 0.354, 0.505),
-        )
-        p.block(x, y, 1.066, w + 0.065, d + 0.065, 0.082, "chalk")
-        root = models._root(x, y, 1.14, pi / 2 if turn else 0)
-        kit.tiled_gable(
-            length,
-            depth,
-            0.53,
-            (0, 0, 0),
-            m["slate"],
-            style="slate",
-            overhang=0.074,
-            trim=m["patina"],
-            end_mat=m["brick"],
-            ridge_mat=m["copper"],
-            parent=root,
-        )
-        industrial_civic._arcade(
-            m, Wall("-x" if turn else "-y", wall.plane - 0.164), a, b, 4, 0.437, 0.785, 0.068, pier=0.082
-        )
-        wall.mbox(p.mesh, mid, 0.786, length + 0.04, 0.058, 0.25, m["team"])
-        wall.mbox(p.mesh, mid, 0.836, length + 0.09, 0.044, 0.274, m["patina"])
-        industrial.clock_face(m, end, face, 1.297, 0.097)
-    x, y = 0.877, 0.914
-    p.block(x, y, 0, 0.94, 0.93, 1.8, "brick")
-    for z, w, h, mat in ((1.62, 1, 0.075, "chalk"), (1.7, 0.98, 0.136, "team"), (1.84, 1.09, 0.08, "stone")):
-        p.block(x, y, z, w, w, h, mat)
-    for wall in (Wall("-x", x - 0.472), Wall("-y", y - 0.467)):
-        industrial.brickwork(m, wall, 0.43, 1.32, 0.02, 1.62)
-        industrial_civic.gothic_door(m, Wall("-" + wall.axis, wall.plane - 0.03), 0.76, 0.04, w=0.30, h=0.54)
-    for dx in (-0.436, 0.436):
-        for dy in (-0.436, 0.436):
-            p.block(x + dx, y + dy, 0.078, 0.121, 0.121, 1.78, "stone")
-            industrial_civic._pinnacle(m, x + dx, y + dy, 1.92, h=0.494, r=0.061)
-    p.drum(x, y, 1.912, 0.467, 0.293, "glass")
-    for i in range(16):
-        a = i * pi / 8
-        p.post(x + 0.47 * cos(a), y + 0.47 * sin(a), 1.91, 0.31, 0.024, "copper")
-    p.drum(x, y, 2.192, 0.505, 0.059, "brass")
-    kit.sphere(0.484, (x, y, 2.24), m["patina"], subdiv=3)
-    for i in range(12):
-        a = tau * i / 12
-        p.mesh.tube(
-            [
-                (x + 0.487 * cos(a) * cos(t), y + 0.487 * sin(a) * cos(t), 2.24 + 0.487 * sin(t))
-                for t in (j * pi / 16 for j in range(9))
-            ],
-            0.013,
-            m["copper"],
-        )
-    # Brass refractor aimed out over the reading court.
-    for a, b, r, mat in (
-        (0.30, 0.87, 0.09, "brass"),
-        (0.47, 0.57, 0.125, "ink"),
-        (0.82, 0.935, 0.134, "copper"),
-        (0.93, 0.945, 0.108, "sky"),
-    ):
-        p.rod((x - a * 0.75, y - a * 0.23, 2.24 + a * 0.62), (x - b * 0.75, y - b * 0.23, 2.24 + b * 0.62), r, mat)
-
-
-def _institute(p):
-    """Stepped teaching wings, a planted roof and a kinetic orbital sculpture."""
-    p.glass(-0.454, 0.97, 0.129, 1.8, 0.751, 1.117, 7, 2)
-    p.glass(1.034, -0.2, 0.129, 0.638, 1.51, 0.752, 6)
-    p.block(-0.448, 0.916, 0, 1.91, 0.979, 0.135, "stone")
-    p.block(1.033, -0.2, 0, 0.82, 1.62, 0.135, "stone")
-    p.steps(-1.02, 0.43, 0.134, 0.544, 2, 0.074)
-    for i in range(8):
-        p.block(-1.343 + i * 0.254, 0.505, 0.145, 0.039, 0.184, 1.095, "pine", 0.33)
-    for z in (0.674, 1.216):
-        p.block(-0.478, 0.845, z, 1.895, 1.115, 0.055, "chalk")
-        p.block(-0.478, 0.286, z, 1.89, 0.019, 0.046, "team")
-    p.bed(-0.542, 0.499, 1.27, 1.614, 0.247)
-    p.bed(1.06, -0.23, 0.91, 0.49, 1.36)
-    p.glass(0.878, 0.87, 0.024, 0.941, 0.975, 1.711, 4, 3, "zinc")
-    for z, r, h, mat in (
-        (1.724, 0.57, 0.106, "chalk"),
-        (1.83, 0.532, 0.086, "team"),
-        (1.916, 0.494, 0.034, "ink"),
-        (1.946, 0.123, 0.149, "zinc"),
-    ):
-        p.drum(0.878, 0.87, z, r, h, mat, sides=36)
-    centre = (0.878, 0.87, 2.363)
-    for i in range(3):
-        a = i * pi / 3 - 0.78
-        ring = kit.ring(0.518, 0.031, centre, p.mat[("zinc", "sky", "brass")[i]], rot=(pi / 2, 0, a), segments=48)
-        ring.scale.y = 0.624
-        kit.sphere(
-            0.065, (centre[0] + 0.518 * cos(a), centre[1] + 0.518 * sin(a), centre[2]), p.mat["brass"], subdiv=2
-        )
-    kit.sphere(0.135, centre, p.mat["red"], subdiv=3)
-    p.post(centre[0], centre[1], 2.07, 0.254, 0.022, "zinc")
-
-
-def _university(p):
-    models.dirt_patch(1.5, 1.5, mat=p.mat["cobble"])
-    _court(p)
-    if p.steel:
-        _institute(p)
-    else:
-        _college(p)
-
 
 def _town_center(p):
     if p.steel:
@@ -455,61 +297,6 @@ def _town_center(p):
         p.post(x, -1.482, 0.891, 0.106, 0.05, "brass")
     p.path(0, -1.658, 1.331, 0.564, 6, 3)
     p.path(-1.589, -0.085, 0.405, 1.218, 2, 6)
-
-
-def _library(p):
-    if p.steel:
-        # Garden reading room. The high book stack takes a row of irregular
-        # ceramic fins, like the spines on the open shelves below.
-        for i, mat in enumerate(("patina", "red", "ochre", "deep", "team", "pine", "patina")):
-            y = -0.119 + i * 0.232
-            p.block(0.396, y, 1.391, 0.135, 0.079, 0.713 + 0.047 * (i % 3), mat)
-            p.block(0.394, y, 1.567, 0.138, 0.083, 0.026, "chalk")
-        p.block(0.929, 0.61, 2.112, 1.046, 1.704, 0.044, "ink")
-        p.bed(-1.165, 0.09, 1.399, 0.182, 2.079)
-        p.bed(-0.333, -0.914, 1.39, 1.316, 0.188)
-        p.block(-0.344, 0.924, 1.406, 1.38, 0.598, 0.044, "pine")
-        for x in (-0.917, 0.285):
-            for y in (0.682, 1.146):
-                p.post(x, y, 1.43, 0.492, 0.019, "ink")
-        p.ribs(-0.305, 0.918, 1.909, 1.445, 0.676, 8, "chalk")
-        for x in (-0.678, -0.175):
-            p.block(x, 0.983, 1.447, 0.324, 0.102, 0.126, "zinc")
-            p.block(x, 0.983, 1.568, 0.364, 0.13, 0.04, "team")
-        # Sculpted leaves of a giant open book above the entrance.
-        p.block(-0.28, -0.522, 1.409, 0.694, 0.376, 0.073, "zinc")
-        p.book(-0.28, -0.522, 1.487, 0.963)
-        p.block(0.951, -0.696, 0.102, 0.09, 0.118, 0.197, "ink")
-        p.block(0.951, -0.696, 0.292, 0.588, 0.154, 0.038, "pine")
-        p.book(0.912, -0.696, 0.329, 0.222)
-        return
-
-    # A bigger, ribbed reading-room dome. Leave the original lantern,
-    # drum windows and flag intact.
-    z = 2.27
-    profile = ((0, 0.451), (0.055, 0.439), (0.145, 0.382), (0.247, 0.255), (0.3, 0.108))
-
-    def rib(a):
-        return [(r * cos(a), 0.45 + r * sin(a), z + h) for h, r in profile]
-
-    p.mesh.loft(list(zip(*(rib(tau * i / 32) for i in range(32)))), p.mat["patina"], smooth=True)
-    for j in range(16):
-        p.mesh.tube(rib(tau * j / 16), 0.014, p.mat["brass" if j % 4 == 0 else "copper"])
-    p.drum(0, 0.45, z - 0.081, 0.382, 0.078, "team", 0.449)
-    p.drum(0, 0.45, z - 0.022, 0.468, 0.034, "brass")
-    for x in (-0.95, 0.95):
-        p.block(x, -0.623, 0.016, 0.466, 0.132, 0.178, "beam")
-        p.block(x, -0.623, 0.191, 0.501, 0.149, 0.031, "pine")
-        p.block(x, -0.564, 0.211, 0.48, 0.034, 0.162, "beam")
-        p.block(x, -0.872, 0.011, 0.19, 0.14, 0.272, "ink")
-        p.block(x, -0.872, 0.28, 0.53, 0.231, 0.036, "pine")
-        p.book(x, -0.88, 0.319, 0.372)
-        p.shade(x, -0.679, 0.947, 0.612, 0.528, 0.196, ("patina", "chalk"), trim="patina")
-        for dx in (-0.279, 0.279):
-            p.rod((x + dx, -0.439, 0.668), (x + dx, -0.922, 0.961), 0.016, "ink")
-    p.tree(-1.306, -0.117, 0.759, True)
-    p.bed(1.302, 0.335, 0.008, 0.243, 1.408)
-    p.path(0, -1.349, 1.292, 0.232, 6, 1)
 
 
 def _produce(p, x, y, z, w, mat):
@@ -1067,8 +854,6 @@ def _smelter(p):
 
 _BUILDERS = {
     "town_center": _town_center,
-    "university": _university,
-    "library": _library,
     "market": _market,
     "barracks": _barracks,
     "stable": _stable,
@@ -1091,8 +876,7 @@ def build(name, original):
     if era not in ("industrial", "modern") or (kind != "farm" and kind not in _BUILDERS):
         return original()
     p = Lot(era == "modern")
-    if kind != "university":
-        original()
+    original()
     if kind == "farm":
         _farm(p, pigs=name.startswith("farm_pigs_"))
     else:

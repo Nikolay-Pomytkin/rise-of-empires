@@ -123,6 +123,9 @@ def person(name, x, y, facing, cloth, height=0.68):
     """Reuse the human sculpt and the game's sleeve/shoulder deformation."""
     culture = next((key for key in render_all.CITIZENS if key in name), "european")
     key = "citizen" + name[name.index("_") :] if "_" in name else "citizen"
+    # The late markets have regional architecture but share their era's clothes.
+    if name.endswith(("_industrial", "_modern")):
+        key = "citizen_" + name.rsplit("_", 1)[1]
     rig = render_all.ERA_CITIZENS.get(key, render_all.CITIZENS[culture])()
     rig.root.location = (x, y, 0.042)
     rig.root.rotation_euler.z = facing
@@ -152,6 +155,11 @@ AISLES = {
     "market_mediterranean_ancient": (-0.625, -0.80, -1.01, 0.53),
     "market_industrial": (0.026, -1.25, -0.12, 0.48),
     "market_modern": (-1.115, -0.686, -0.08, 0.39),
+    # Both new street plans leave the south side of the court open for trade.
+    "market_asian_industrial": (-0.40, -1.15, -0.10, 0.53),
+    "market_asian_modern": (-0.40, -1.10, -0.10, 0.53),
+    "market_mediterranean_industrial": (-0.40, -1.15, -0.10, 0.53),
+    "market_mediterranean_modern": (-0.40, -1.15, -0.10, 0.53),
 }
 
 
