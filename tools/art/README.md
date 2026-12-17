@@ -189,6 +189,12 @@ The art aims to look like photographs of models: real proportions, real material
   - **Smoke, dust and wakes** widen the attack and sail frames, so the guns' and ships' sheets are shrunk to fit 2048 px.
 - **Leader portraits** (`blender/leaders.py`): one bust per leader in `assets/data/empires/*.roe`, dressed from a table of skin, hair, beard, clothing and period headwear. They are stylized game portraits, not likenesses. The HUD shows them clipped to a circle, so they're framed tight on the face.
 
+## Building damage and collapse
+
+Run `python3 tools/art/destruction/bake.py` to rebuild `client/assets/sprites/destruction.png`. The first four rows of 256-pixel cells hold the collapse cloud. The next four rows of 128-pixel cells hold two matching smoke and flame loops. The final row has four 512-pixel masonry and timber rubble variations.
+
+The client chooses ignition points from opaque patches of the actual building and fractures the textured surface into rigid sections at runtime. If the atlas layout changes, update `client/src/presentation/destruction.rs` too.
+
 ## Team colours
 
 Parts that should take the player's colour (tunics, banners, shutters, hat bands) use the `team=True` material. Blender renders a second mask pass where those parts are white. `post.py` writes two layers: `*_base.png`, with those parts painted a neutral grey, and `*_team.png`, their shading as grey (divided by `TEAM_SHADE_MAX`) where the mask is. The client draws the team layer over the base, tinted with the player's colour, so any colour works. Citizen sheets also get `*_silhouette.png` (a light cut-out with a dark rim), drawn over buildings and trees when a citizen is behind one. The landing page can't compose layers, so `SHOWCASE_PORTRAITS` also get a ready-coloured `*_showcase.png`.
