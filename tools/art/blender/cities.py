@@ -272,70 +272,9 @@ def _terrace(p, x, y, w, d, floors, era):
     if era == "ancient" and p.north:
         _roundhouse(p, x, y, min(w, d) * 0.49)
         return
-    modern, steam = era == "modern", era == "industrial"
-    h = 0.463 if steam or modern else 0.655
+    h = 0.655
     p.terrace(x, y, 0.027, w + 0.104, d + 0.104, 0.108)
     z = 0.135
-    # Brick warehouses and limestone shops continue into the glass city,
-    # where just the two rear offices and the tallest block have curtain walls.
-    if steam or (modern and (y < 0 or (x < 0 and y < 1))):
-        light = modern or (x > 0 and y < 1)
-        wall = "ivory" if light else "brick"
-        trim = "slate" if light else "chalk"
-        for i in range(floors):
-            p.block(x, y, z, w, d, h, wall)
-            for j in range(3):
-                a = x + w * (j - 1) * 0.313
-                b = y + d * (j - 1) * 0.313
-                pane = "glass" if (i + j) % 3 else "lead"
-                p.block(a, y - d / 2 - 0.012, z + 0.078, w * 0.181, 0.033, h * 0.656, pane)
-                p.block(x - w / 2 - 0.012, b, z + 0.078, 0.033, d * 0.181, h * 0.656, pane)
-                for v in (0.05, 0.38):
-                    p.block(a, y - d / 2 - 0.023, z + v, w * 0.231, 0.065, 0.038, trim)
-                    p.block(x - w / 2 - 0.023, b, z + v, 0.065, d * 0.231, 0.038, trim)
-            if i == 0:
-                p.block(x, y - d / 2 - 0.06, z, w * 0.219, 0.04, 0.349, "ink")
-                p.block(x, y - d / 2 - 0.126, z + 0.358, w * 0.604, 0.243, 0.058, "team")
-            z += h
-        p.block(x, y, z, w + 0.087, d + 0.087, 0.067, "team")
-        p.block(x, y, z + 0.067, w + 0.117, d + 0.117, 0.067, "chalk")
-        z += 0.134
-        if steam and (x < 0 or y < 0):
-            p.cover(x, y, z, w + 0.157, d + 0.143, 0.288, hip=True)
-            p.block(x + w * 0.28, y, z + 0.139, 0.117, 0.151, 0.359, "brick")
-            p.block(x + w * 0.28, y, z + 0.489, 0.152, 0.185, 0.045, "chalk")
-        else:
-            p.block(x, y, z, w - 0.066, d - 0.058, 0.026, "slate")
-            p.block(x + w * 0.212, y + d * 0.161, z + 0.026, 0.241, 0.233, 0.111, "stone")
-            for a in (-0.229, -0.067):
-                p.post(x + a, y - 0.092, z + 0.016, 0.146, 0.061, "lead")
-        return
-    if modern:
-        # Alternating narrow white piers and blue-grey windows, with a
-        # recessed penthouse and a short canopy over the shop entrance.
-        from quarter_late import Lot as Downtown
-
-        Downtown.glass(p, x, y, z, w, d, floors * h, 4, floors)
-        for i in range(3):
-            p.block(
-                x + (i - 1) * w * 0.48,
-                y - d / 2 - 0.029,
-                z,
-                0.043,
-                0.076,
-                floors * h,
-                "chalk",
-            )
-        p.block(x, y - d / 2 - 0.115, z + 0.364, w * 0.81, 0.289, 0.049, "team")
-        z += floors * h
-        p.block(x, y, z, w + 0.096, d + 0.096, 0.076, "team")
-        if floors > 5:
-            Downtown.glass(p, x, y, z + 0.076, w * 0.78, d * 0.78, 0.39, 3)
-            z += 0.39
-            p.post(x, y, z + 0.204, 0.427, 0.026, "zinc")
-        p.block(x + 0.039, y + 0.044, z + 0.076, w * 0.62, d * 0.59, 0.174, "chalk")
-        p.block(x + 0.039, y + 0.044, z + 0.25, w * 0.68, d * 0.65, 0.033, "ink")
-        return
     for i in range(floors):
         p.house(x, y, z, w, d, h, 2 if w < 1.12 else 3, i == 0)
         z += h
@@ -347,36 +286,8 @@ def _terrace(p, x, y, w, d, floors, era):
         p.block(x + w * 0.28, y, z + 0.61, 0.199, 0.213, 0.067, "dress")
 
 
-def build(hall_builder, suffix, level):
-    """Keep streets, market and central landmark in place as density grows."""
-    import bpy
-    from quarter_medieval import Yard
-
-    if suffix == "_asian":
-        river_city(level)
-        return
-
-    # Reuse the complete regional civic landmark, including its forecourt.
-    # Scale the roots only, leaving parented decoration in local coordinates.
-    hall_builder()
-    scale = (0.556, 0.602, 0.639)[level]
-    for obj in bpy.context.scene.objects:
-        if obj.type in ("MESH", "EMPTY", "CURVE") and obj.parent is None:
-            obj.scale *= scale
-            obj.location *= scale
-            obj.location.y += 1.053
-            obj.location.z += 0.024
-
-    era = suffix.split("_")[-1]
-    culture = "asian" if "_asian" in suffix else "mediterranean" if "_mediterranean" in suffix else "european"
-    p = Yard(culture, 312, 2.5)
-    if era == "modern":
-        p.mat.update(
-            deep=p.mat["lead"],
-            curtain=p.mat["glass"],
-            sky=p.mat["aqua"],
-            zinc=p.mat["stone"],
-        )
+def _square(p, era):
+    """Preserve the public square and both approach streets as the city grows."""
     p.path(0, -1.256, 1.516, 2.356, 7, 11)
     p.path(0, -0.578, 4.676, 0.545, 22, 3, z=0.017)
     p.path(-1.597, -1.574, 1.64, 1.554, 8, 7)
@@ -393,22 +304,63 @@ def build(hall_builder, suffix, level):
         sphere(0.099, (0, -0.898, 0.729), p.mat["gilt"])
     else:
         well(p, 0, -0.898)
-    mature = era in ("industrial", "modern")
-    _terrace(p, -1.839, 0.371, 0.872, 1.073, (2, 3, 4)[level] if mature else 1 + level, era)
-    _terrace(p, 1.719, -1.326, 1.087, 0.794, (1, 2, 3)[level], era)
+
+
+def late(culture, era, level):
+    """Fill out the same five-tile square as the regional skyline grows."""
+    import bpy
+    import building_finish
+    import city_asian
+    import city_european
+    import city_mediterranean
+    from quarter_medieval import Yard
+
+    districts = {
+        "european": city_european,
+        "mediterranean": city_mediterranean,
+        "asian": city_asian,
+    }
+    p = Yard(culture, 312, 2.5)
+    _square(p, era)
+    districts[culture].build(p, modern=era == "modern", level=level)
+    for sign in (-1, 1):
+        p.flag(0.813 * sign, -1.969, 0.025, 1.31 + 0.18 * level, 0.426, pi if sign < 0 else 0)
+    _forecourt(p, level, culture, era)
+    p.finish(era=era)
+    building_finish.finish(bpy.context.scene)
+
+
+def build(hall_builder, suffix, level):
+    """Build the ancient and medieval neighbourhoods around the original halls."""
+    import bpy
+    from quarter_medieval import Yard
+
+    if suffix == "_asian":
+        river_city(level)
+        return
+
+    # Reuse the complete regional civic landmark, including its forecourt.
+    # Scale the roots only, leaving parented decoration in local coordinates.
+    hall_builder()
+    scale = (0.556, 0.602)[level]
+    for obj in bpy.context.scene.objects:
+        if obj.type in ("MESH", "EMPTY", "CURVE") and obj.parent is None:
+            obj.scale *= scale
+            obj.location *= scale
+            obj.location.y += 1.053
+            obj.location.z += 0.024
+
+    era = suffix.split("_")[-1]
+    culture = "asian" if "_asian" in suffix else "mediterranean" if "_mediterranean" in suffix else "european"
+    p = Yard(culture, 312, 2.5)
+    _square(p, era)
+    _terrace(p, -1.839, 0.371, 0.872, 1.073, 1 + level, era)
+    _terrace(p, 1.719, -1.326, 1.087, 0.794, 1 + level, era)
     shop(p, -1.536, -1.363, False)
     if level:
-        _terrace(
-            p,
-            1.861,
-            0.482,
-            0.842,
-            1.186,
-            (5 if era == "industrial" else 7) if level == 2 else 2,
-            era,
-        )
-        _terrace(p, -1.855, 1.788, 0.846, 0.905, (5 if era == "industrial" else 6) if level == 2 else 2, era)
-        _terrace(p, 1.858, 1.834, 0.847, 0.817, 4 if level == 2 else 1, era)
+        _terrace(p, 1.861, 0.482, 0.842, 1.186, 2, era)
+        _terrace(p, -1.855, 1.788, 0.846, 0.905, 2, era)
+        _terrace(p, 1.858, 1.834, 0.847, 0.817, 1, era)
         shop(p, 1.661, -2.063, True)
     else:
         for sign in (-1, 1):
@@ -425,9 +377,6 @@ def build(hall_builder, suffix, level):
             pi if sign < 0 else 0,
         )
         p.tree(2.19 * sign, -0.569, 0.801, sign == 1)
-    if level == 2:
-        _terrace(p, -1.786, -1.983, 1.008, 0.594, 2, era)
-    else:
-        p.tree(-1.991, -2.05, 0.772)
+    p.tree(-1.991, -2.05, 0.772)
     _forecourt(p, level, culture, era)
     p.finish()

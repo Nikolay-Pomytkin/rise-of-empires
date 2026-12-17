@@ -15,45 +15,44 @@ def _course(p, side, a, b, reach, depth, bottom, top, stones):
         p.block(x, y, bottom, pitch - 0.006, depth, top - bottom, mat, side * pi / 2)
 
 
-def _plaza(p, modern):
-    """Keep the cast-iron fence, book drop, tree grates and flagpoles in place."""
-    paving = kit.variants(p.mat["cobble"], 0.085 if modern else 0.17)
-    border = "chalk" if modern else "stone"
-    trim = "zinc" if modern else "ink"
+def _reading_court(p, modern):
+    """The two wings share a level floor with the writing desk at z = 0.30."""
+    # Step both street sides back together. Keep the rear corner under the
+    # archive at (+1.36, +1.36) on every course.
     rng = Random(313)
-    for side in (0, 1):
-        # The broad landing continues the existing flight to the pavement.
-        _course(
-            p,
-            side,
-            -1.48 if not side else -1.12,
-            1.46,
-            1.297,
-            0.36,
-            0.002,
-            0.023,
-            rng.choices(paving, k=8 if modern else 12),
-        )
-        _course(p, side, -1.49 if not side else -1.41, 1.47, 1.472, 0.079, 0.009, 0.037, [border] * 8)
-        if not modern:
-            # Rusticated footing under the ironwork. Leave the full gateway open.
-            for a, b in [(-1.34, 1.31)] if side else [(-1.5, -0.856), (0.856, 1.453)]:
-                _course(p, side, a, b, 1.434, 0.156, 0.024, 0.106, rng.choices(paving, k=round((b - a) / 0.26)))
-                _course(p, side, a, b, 1.434, 0.172, 0.106, 0.151, [border] * round((b - a) / 0.38))
-    if modern:
-        # Bench-height return at the corner, staggered to leave the doors clear.
-        for x, y, w, d in ((-1.347, -1.282, 0.193, 0.39), (0.938, -1.217, 0.788, 0.102)):
-            p.block(x, y, 0.018, w, d, 0.105, "ink")
-            p.block(x, y, 0.121, w + 0.032, d + 0.032, 0.058, border)
-            p.block(x, y, 0.175, w - 0.008, d - 0.008, 0.027, "pine")
-    else:
-        for x in (-1.434, -0.89, 0.89, 1.434):
-            p.block(x, -1.434, 0.022, 0.164, 0.164, 0.169, "stone")
-            p.block(x, -1.434, 0.19, 0.185, 0.185, 0.042, border)
-    # A flush drainage grille across the threshold.
-    center, width = (-0.554, 0.43) if modern else (0, 0.878)
-    p.block(center, -1.389, 0.022, width, 0.061, 0.008, "ink")
-    _course(p, 0, center - width / 2, center + width / 2, 1.389, 0.059, 0.03, 0.037, [trim] * round(width / 0.04))
+    stone = "chalk" if modern else "stone"
+    for i in range(3):
+        reach = 1.40 - i * 0.13
+        centre = (1.36 - reach) / 2
+        width = 1.36 + reach
+        z = 0.012 + i * 0.086
+        p.block(centre, centre, z, width, width, 0.058, "cobble")
+        p.block(centre, centre, z + 0.058, width + 0.016, width + 0.016, 0.028, stone)
+
+    # A continuous border frames the manuscript. The smaller Industrial
+    # flagstones give way to wider slabs in the Modern era.
+    n = 7 if modern else 10
+    pitch = 2.50 / n
+    paving = kit.variants(p.mat[stone], 0.115 if modern else 0.19)
+    for row in range(n):
+        for col in range(n):
+            p.block(
+                -1.14 + (col + 0.5) * pitch,
+                -1.14 + (row + 0.5) * pitch,
+                0.27,
+                pitch - 0.006,
+                pitch - 0.006,
+                0.03,
+                rng.choice(paving),
+            )
+    trim = {"european": "slate", "mediterranean": "aqua", "asian": "jade"}[p.culture]
+    for side in (False, True):
+        for edge in (-1.047, 0.225):
+            x, y = (edge, -0.411) if side else (-0.411, edge)
+            p.block(x, y, 0.3, 1.297, 0.026, 0.005, trim, side * pi / 2)
+        for end in (-1.047, 0.225):
+            x, y = (-1.047, end) if side else (0.225, end)
+            p.block(x, y, 0.305, 0.074, 0.074, 0.006, "gilt", pi / 4)
 
 
 def _finial(p, x, y, bottom, culture, rng):
@@ -76,8 +75,7 @@ def _finial(p, x, y, bottom, culture, rng):
 
 def build(p, era, culture):
     if era in ("industrial", "modern"):
-        _plaza(p, era == "modern")
-        return
+        _reading_court(p, era == "modern")
 
     # Wrap the existing terraced floor. Narrow steps below the first riser
     # preserve the tree, lamps, team trim and reading desk at their authored height.

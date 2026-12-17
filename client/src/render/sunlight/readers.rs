@@ -32,6 +32,19 @@ const SHEETS: [(&str, &str); 8] = [
     ),
 ];
 
+// Late campuses have different buildings but share the same student dress
+// and seats in each era. Share the handle as well in mixed-culture matches.
+fn sheet_index(key: &str) -> Option<usize> {
+    let name = match key {
+        "university_asian_industrial" | "university_mediterranean_industrial" => {
+            "university_industrial"
+        }
+        "university_asian_modern" | "university_mediterranean_modern" => "university_modern",
+        other => other,
+    };
+    SHEETS.iter().position(|(building, _)| *building == name)
+}
+
 fn places() -> &'static [[f32; 2]; SEATS] {
     static PLACES: std::sync::OnceLock<[[f32; 2]; SEATS]> = std::sync::OnceLock::new();
     PLACES.get_or_init(|| {
@@ -87,7 +100,7 @@ pub(super) fn study(
         let handle = (sun.enabled && class.0 > 0 && building.revealed)
             .then(|| super::lot(root))
             .flatten()
-            .and_then(|(key, _)| SHEETS.iter().position(|(name, _)| *name == key))
+            .and_then(|(key, _)| sheet_index(key))
             .map(|i| {
                 used[i] = true;
                 &*sheets[i].get_or_insert_with(|| {
@@ -172,10 +185,7 @@ mod tests {
             .keys()
             .filter(|n| n.starts_with("university"))
         {
-            assert!(
-                SHEETS.iter().any(|(key, _)| *key == name),
-                "missing readers for {name}"
-            );
+            assert!(sheet_index(name).is_some(), "missing readers for {name}");
         }
         for (key, path) in SHEETS {
             assert!(super::super::frames().contains_key(key));
@@ -190,6 +200,21 @@ mod tests {
             assert_eq!(width as usize, COLUMNS * 80);
             assert_eq!(height as usize, (SEATS * POSES).div_ceil(COLUMNS) * 96);
         }
+    }
+
+    #[test]
+    fn late_universities_share_one_reader_sheet_per_era() {
+        for era in ["industrial", "modern"] {
+            let index = sheet_index(&format!("university_{era}")).unwrap();
+            assert_eq!(SHEETS[index].1, format!("sunlight/readers_{era}.png"));
+            for culture in ["asian", "mediterranean"] {
+                assert_eq!(
+                    sheet_index(&format!("university_{culture}_{era}")),
+                    Some(index)
+                );
+            }
+        }
+        assert_eq!(sheet_index("library_modern"), None);
     }
 
     #[test]

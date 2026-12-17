@@ -340,8 +340,12 @@ mod tests {
                 }
             }
         }
-        for kind in ["market", "barracks", "smelter"] {
-            for era in ["industrial", "modern"] {
+        for era in ["industrial", "modern"] {
+            for culture in ["", "_asian", "_mediterranean"] {
+                let market = format!("market{culture}_{era}");
+                assert_eq!(catalog()[&market][0].image, market);
+            }
+            for kind in ["barracks", "smelter"] {
                 assert!(catalog().contains_key(&format!("{kind}_{era}")));
             }
         }

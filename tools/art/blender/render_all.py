@@ -18,6 +18,7 @@ import math
 import os
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -803,7 +804,9 @@ def _register_quarters():
                 PORTRAITS[name] = (temple, (0, 0, aim), width, 21, True)
             for kind in (*CULTURE_BUILDINGS, "university", *stages):
                 name = kind + suffix
-                if name not in STATIC or (module is quarter_late and kind == "temple"):
+                if name not in STATIC:
+                    continue
+                if module is quarter_late and kind == "temple":
                     continue
                 if suffix == "_asian" and kind in quarter_medieval.KEEP:
                     continue
@@ -845,28 +848,77 @@ def _register_quarters():
             PORTRAITS[name] = (harbour, aim, width, elevation, tint)
 
 
+def _register_regional_yards():
+    """Late libraries, universities and markets with open courts."""
+    import library_asian
+    import library_european
+    import library_mediterranean
+    import market_asian
+    import market_mediterranean
+    import quarter_late
+    import university_asian
+    import university_european
+    import university_mediterranean
+    from quarter_medieval import Yard
+
+    def build(kind, culture, age, module, seed):
+        p = Yard(culture, seed, 1.5)
+        module.build(p, age == "modern")
+        p.finish(kind, era=age)
+        building_finish.finish(bpy.context.scene)
+
+    # Height limit and deterministic dressing seeds for both eras.
+    bounds = {
+        "library": (3.4, 327, 527),
+        "university": (3.6, 338, 538),
+        "market": (2.8, 312, 513),
+    }
+    # European markets keep the clock hall and galleria in the civic modules.
+    for kind, culture, module in (
+        ("library", "european", library_european),
+        ("library", "mediterranean", library_mediterranean),
+        ("library", "asian", library_asian),
+        ("university", "european", university_european),
+        ("university", "mediterranean", university_mediterranean),
+        ("university", "asian", university_asian),
+        ("market", "mediterranean", market_mediterranean),
+        ("market", "asian", market_asian),
+    ):
+        suffix = "" if culture == "european" else f"_{culture}"
+        height, industrial_seed, modern_seed = bounds[kind]
+        for age, seed in (("industrial", industrial_seed), ("modern", modern_seed)):
+            name = f"{kind}{suffix}_{age}"
+            model = partial(build, kind, culture, age, module, seed)
+            STATIC[name] = (model, (-1.61, -1.61, 0), (1.61, 1.61, height), True)
+            aim, width = quarter_late.PORTRAIT_FRAMING[name]
+            PORTRAITS[name] = (model, aim, width, 21, True)
+
+
 def _register_cities():
     import cities
 
-    # Each hall remains the focal point as the surrounding blocks fill in.
-    cultures = ("", "_mediterranean", "_asian")
-    stages = {s + "_ancient": 1 for s in cultures}
-    stages.update({s: 2 for s in cultures})
-    stages.update({"_industrial": 3, "_modern": 3})
-    for suffix, count in stages.items():
-        hall = STATIC["town_center" + suffix][0]
-        for level, stage in enumerate(("", "_large", "_major")[:count]):
-            name = "town_center" + stage + suffix
+    def register(name, model, level):
+        height = (3.0, 3.64, 4.75)[level]
+        STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
+        PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
 
-            def model(b=hall, s=suffix, i=level):
-                cities.build(b, s, i)
-
-            height = (3.0, 3.64, 4.75)[level]
-            STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
-            PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
+    # Early cities grow around a regional hall. Later ones model the whole
+    # district at once, keeping the same streets and landmarks at each size.
+    stages = ("", "_large", "_major")
+    for culture in ("european", *CULTURES):
+        suffix = "" if culture == "european" else f"_{culture}"
+        for key, count in ((suffix + "_ancient", 1), (suffix, 2)):
+            hall = STATIC["town_center" + key][0]
+            for level, stage in enumerate(stages[:count]):
+                register("town_center" + stage + key, partial(cities.build, hall, key, level), level)
+        for era in ("industrial", "modern"):
+            for level, stage in enumerate(stages):
+                model = partial(cities.late, culture, era, level)
+                register(f"town_center{stage}{suffix}_{era}", model, level)
 
 
 _register_quarters()
+_register_regional_yards()
 _register_cities()
 
 
