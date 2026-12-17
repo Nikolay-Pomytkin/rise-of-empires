@@ -39,14 +39,14 @@ The second view compares four barracks at 12%, 42%, 76% and completion. Omit `RO
 
 ## 2. Late-era cultural identity
 
-Industrial and Modern temples already retain their cultural identity. Extend that distinction to the European, Mediterranean and Asian versions of the following buildings through the Information Age.
+European, Mediterranean and Asian cities, temples, markets, libraries and universities now keep their regional architecture through the Information Age.
 
 - [x] Small, Large and Major Cities
 - [x] Markets
 - [x] Libraries
-- [ ] Universities
+- [x] Universities
 
-Compare each set side by side at gameplay zoom. Keep the building's function recognizable across cultures and check that portraits, lighting and occupied seats still match the architecture.
+The comparisons below use the same camera at gameplay zoom.
 
 ### Growing cities
 
@@ -87,6 +87,19 @@ These native captures use the same camera and road. The first row shows the prev
 | European | [Day](landscape/libraries/industrial-european-day.webp) · [Night](landscape/libraries/industrial-european-night.webp) | [Day](landscape/libraries/modern-european-day.webp) · [Night](landscape/libraries/modern-european-night.webp) |
 | Mediterranean | [Day](landscape/libraries/industrial-mediterranean-day.webp) · [Night](landscape/libraries/industrial-mediterranean-night.webp) | [Day](landscape/libraries/modern-mediterranean-day.webp) · [Night](landscape/libraries/modern-mediterranean-night.webp) |
 | Asian | [Day](landscape/libraries/industrial-asian-day.webp) · [Night](landscape/libraries/industrial-asian-night.webp) | [Day](landscape/libraries/modern-asian-day.webp) · [Night](landscape/libraries/modern-asian-night.webp) |
+
+### Regional universities
+
+The European observatory trades its brass telescope for a radio dish. The Mediterranean palm house becomes a marine institute under a wave-shaped roof. The Asian engineering college moves its tower clock into an open timber frame.
+
+Each campus leaves the lecture court open to the street. The native recordings add one scholar every 0.6 seconds for comparison. In a match, the university's actual occupancy determines which seats fill. The previous designs were shared across cultures.
+
+| Campus | Industrial | Modern |
+| --- | --- | --- |
+| Previous | [Day](landscape/universities/industrial-original-day.webp) · [Night](landscape/universities/industrial-original-night.webp) · [Empty](landscape/universities/industrial-original-empty.webp) | [Day](landscape/universities/modern-original-day.webp) · [Night](landscape/universities/modern-original-night.webp) · [Empty](landscape/universities/modern-original-empty.webp) |
+| European | [Day](landscape/universities/industrial-european-day.webp) · [Night](landscape/universities/industrial-european-night.webp) · [Empty](landscape/universities/industrial-european-empty.webp) · [Fill benches](landscape/universities/industrial-european-class.webp) | [Day](landscape/universities/modern-european-day.webp) · [Night](landscape/universities/modern-european-night.webp) · [Empty](landscape/universities/modern-european-empty.webp) · [Fill benches](landscape/universities/modern-european-class.webp) |
+| Mediterranean | [Day](landscape/universities/industrial-mediterranean-day.webp) · [Night](landscape/universities/industrial-mediterranean-night.webp) · [Empty](landscape/universities/industrial-mediterranean-empty.webp) · [Fill benches](landscape/universities/industrial-mediterranean-class.webp) | [Day](landscape/universities/modern-mediterranean-day.webp) · [Night](landscape/universities/modern-mediterranean-night.webp) · [Empty](landscape/universities/modern-mediterranean-empty.webp) · [Fill benches](landscape/universities/modern-mediterranean-class.webp) |
+| Asian | [Day](landscape/universities/industrial-asian-day.webp) · [Night](landscape/universities/industrial-asian-night.webp) · [Empty](landscape/universities/industrial-asian-empty.webp) · [Fill benches](landscape/universities/industrial-asian-class.webp) | [Day](landscape/universities/modern-asian-day.webp) · [Night](landscape/universities/modern-asian-night.webp) · [Empty](landscape/universities/modern-asian-empty.webp) · [Fill benches](landscape/universities/modern-asian-class.webp) |
 
 ## 3. Terrain and environment
 

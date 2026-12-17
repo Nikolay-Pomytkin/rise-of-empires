@@ -48,6 +48,10 @@ PANES = {
     "info_glass": 0.25,
     "indmerch_lamp_glass": 0.85,
     "ind_clock": 0.35,
+    # A clock is backlit across the dial. Keep its hands legible and avoid
+    # projecting a pool of lamplight from the tower onto the classroom.
+    "campus_dial": 0.24,
+    "institute skylight": 0.065,
     "market_pavilion_glass": 0.23,
     "market_arcade_glass": 0.10,
     "market_arcade_shop": 0.46,

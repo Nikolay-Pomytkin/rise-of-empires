@@ -849,13 +849,16 @@ def _register_quarters():
 
 
 def _register_regional_yards():
-    """The late libraries and markets with their own open courts."""
+    """Late libraries, universities and markets with open courts."""
     import library_asian
     import library_european
     import library_mediterranean
     import market_asian
     import market_mediterranean
     import quarter_late
+    import university_asian
+    import university_european
+    import university_mediterranean
     from quarter_medieval import Yard
 
     def build(kind, culture, age, module, seed):
@@ -864,16 +867,25 @@ def _register_regional_yards():
         p.finish(kind, era=age)
         building_finish.finish(bpy.context.scene)
 
+    # Height limit and deterministic dressing seeds for both eras.
+    bounds = {
+        "library": (3.4, 327, 527),
+        "university": (3.6, 338, 538),
+        "market": (2.8, 312, 513),
+    }
     # European markets keep the clock hall and galleria in the civic modules.
     for kind, culture, module in (
         ("library", "european", library_european),
         ("library", "mediterranean", library_mediterranean),
         ("library", "asian", library_asian),
+        ("university", "european", university_european),
+        ("university", "mediterranean", university_mediterranean),
+        ("university", "asian", university_asian),
         ("market", "mediterranean", market_mediterranean),
         ("market", "asian", market_asian),
     ):
         suffix = "" if culture == "european" else f"_{culture}"
-        height, industrial_seed, modern_seed = (3.4, 327, 527) if kind == "library" else (2.8, 312, 513)
+        height, industrial_seed, modern_seed = bounds[kind]
         for age, seed in (("industrial", industrial_seed), ("modern", modern_seed)):
             name = f"{kind}{suffix}_{age}"
             model = partial(build, kind, culture, age, module, seed)

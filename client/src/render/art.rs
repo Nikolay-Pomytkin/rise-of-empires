@@ -3476,7 +3476,7 @@ mod tests {
                     &catalog.own_era_looks,
                     |name| catalog.looks.contains_key(name),
                 );
-                for kind in ["temple", "market", "library"] {
+                for kind in ["temple", "market", "library", "university"] {
                     let mut expected = cultured(kind, culture);
                     if let Some(age) = era_key(&keys, era) {
                         expected.push('_');
@@ -3494,7 +3494,11 @@ mod tests {
                         "{expected}"
                     );
                     assert_eq!(
-                        wanted.keys().filter(|name| name.starts_with(kind)).count(),
+                        wanted
+                            .keys()
+                            .filter(|name| name.starts_with(kind)
+                                && !CLASSROOMS.contains(&name.as_str()))
+                            .count(),
                         1
                     );
                 }
