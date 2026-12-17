@@ -243,6 +243,7 @@ struct Mixer {
     voices: Vec<Playing>,
     cooldowns: HashMap<Cue, f32>,
     variation: u32,
+    reduction: f32,
 }
 
 impl Mixer {
@@ -286,6 +287,7 @@ impl Mixer {
         self.voices.clear();
         self.requests.best.clear();
         self.cooldowns.clear();
+        self.reduction = 0.0;
         self.scene = Scene::default();
         self.score.calm();
     }
@@ -294,14 +296,8 @@ impl Mixer {
         let Some(output) = self.output.as_mut() else {
             return;
         };
-        self.voices.retain(|playing| {
-            let gain = playing.gain * playing.cue.volume(settings);
-            if playing.voice.finished() || gain == 0.0 {
-                return false;
-            }
-            playing.voice.set_volume(gain);
-            true
-        });
+        let gain = |playing: &Playing| playing.gain * playing.cue.volume(settings);
+        self.voices.retain(|p| !p.voice.finished() && gain(p) > 0.0);
         self.cooldowns.retain(|_, wait| {
             *wait -= dt;
             *wait > 0.0
@@ -325,7 +321,8 @@ impl Mixer {
                     .wrapping_add(1013904223);
                 0.91 + 0.18 * (self.variation as f32 / u32::MAX as f32)
             };
-            if let Some(voice) = output.play(cue.key(), level, source.pan, speed) {
+            let initial = level * (1.0 - self.reduction);
+            if let Some(voice) = output.play(cue.key(), initial, source.pan, speed) {
                 self.voices.push(Playing {
                     cue,
                     gain: source.volume,
@@ -341,6 +338,18 @@ impl Mixer {
             }
         }
         self.requests.best.clear();
+
+        // A volley followed by several alerts can overload a full-volume
+        // mix. Sum the squared gains of independent sources. Lower them as
+        // a group on this frame and ease back over the following half second.
+        let power: f32 = self.voices.iter().map(|p| gain(p).powi(2)).sum();
+        let needed = 1.0 - power.max(1.0).sqrt().recip();
+        self.reduction = needed.max(self.reduction - dt * 2.0);
+        for playing in &self.voices {
+            playing
+                .voice
+                .set_volume(gain(playing) * (1.0 - self.reduction));
+        }
     }
 }
 
@@ -502,6 +511,7 @@ mod tests {
         mixer.requests.notify(Cue::Bow);
         mixer.play(0.05, &settings);
         assert_eq!(mixer.voices.len(), 1);
+        assert_eq!(mixer.reduction, 0.0);
         let stereo: Vec<_> = samples.by_ref().take(10000).collect();
         assert!(stereo.iter().step_by(2).all(|s| s.abs() < 0.0001));
         assert!(stereo.iter().skip(1).step_by(2).any(|s| s.abs() > 0.04));
@@ -513,6 +523,40 @@ mod tests {
             },
         );
         assert!(mixer.voices.is_empty());
+    }
+
+    #[test]
+    fn a_full_volume_volley_leaves_headroom_for_overlapping_alerts() {
+        let mut keys: Vec<_> = Cue::ALL.iter().map(|c| c.key()).collect();
+        keys.push(music::BATTLE);
+        let (mut mixer, mut samples) = fixture(&keys);
+        let settings = Settings {
+            master_volume: 1.0,
+            music_volume: 1.0,
+            effects_volume: 1.0,
+            ambience_volume: 1.0,
+            ..Settings::default()
+        };
+        let _music = mixer
+            .output
+            .as_mut()
+            .unwrap()
+            .play(music::BATTLE, 0.58, 0., 1.)
+            .unwrap();
+        for cue in Cue::ALL.into_iter().filter(|cue| !cue.alert()) {
+            mixer.requests.notify(cue);
+        }
+        mixer.play(1. / 60., &settings);
+        assert!(samples.by_ref().take(1066).all(|s| s.abs() < 1.0));
+        for cue in [Cue::Alarm, Cue::Age, Cue::Order, Cue::Research] {
+            mixer.requests.notify(cue);
+        }
+        mixer.play(1. / 60., &settings);
+        assert_eq!(mixer.voices.len(), 14);
+        assert!(mixer.reduction > 0.25);
+        assert!(samples.by_ref().take(32000 * 8).all(|s| s.abs() < 1.0));
+        mixer.play(0.5, &settings);
+        assert_eq!(mixer.reduction, 0.);
     }
 
     #[test]

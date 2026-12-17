@@ -14,7 +14,7 @@
 
 **Settings → Audio** is available from the main menu and pause screen. Master starts at 72%, Music at 50%, Effects at 80% and Ambience at 55%. Effects includes orders and alerts. Ambience covers construction, markets, smelters and dockyards. Mute preserves all four levels. The browser needs a click, tap or key press before it can play audio.
 
-Zoom in on a busy town and pan across it. A sound takes its position from the camera when it starts. The mix falls away at the edges of the view and as you zoom out. A group of units making the same sound in a frame contributes only its loudest member. The mixer leaves four extra slots for feedback and notifications.
+Zoom in on a busy town and pan across it. A sound takes its position from the camera when it starts. The mix falls away at the edges of the view and as you zoom out. A group of units making the same sound in a frame contributes only its loudest member. The mixer leaves four extra slots for feedback and notifications. If a volley and several alerts overlap at high volume, the effects briefly turn down together to reduce distortion.
 
 Launches and impacts check visibility separately. You can hear a projectile land in view without hearing the shooter in the fog. The attack warning follows the existing alert for the player being viewed, even when the attack is off screen.
 
