@@ -38,6 +38,12 @@ The game draws these 32 × 32 pointers at startup. The first eleven panels enlar
 | Returning scholar | University | Work hand |
 | Scout | Enemy unit | Blocked emblem |
 
+## Identify buildings
+
+Hover over a visible building to see its type above its health bar. A completed workplace shows the name beside its worker count. Move the pointer away from a selected workplace and only the count remains. Construction sites show the type immediately. A city shows its size above the rooftops and keeps its place name below.
+
+![A hovered farm shows its building type and both occupied worker slots](building-hover.webp)
+
 ## Check a refused or limited order
 
 Right-click a full farm with an unassigned citizen. A short message explains why the citizen stayed put. If only some workers fit, the order still goes through. A full garrison also warns, since a space can open while soldiers walk there. Queued scholars reserve university seats.
