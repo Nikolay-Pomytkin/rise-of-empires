@@ -1,5 +1,5 @@
 //! A tab on the bar's top edge for each control group with anyone in it,
-//! beside the clock's: the group's number and how many it holds. A click
+//! showing its number and how many it holds. A click
 //! calls the group up, as its number key does, and a second click soon
 //! after brings the camera to it (`control_groups::call_up`). The tab of
 //! the group that is selected is lit. Tabs that don't fit before the
@@ -22,9 +22,9 @@ use crate::settings::Settings;
 /// The widest a tab is, and the narrowest it gets to fit more.
 const WIDEST: f32 = 46.0;
 const NARROWEST: f32 = 30.0;
-/// Space between the tabs, and before the clock's and the housing.
+/// Space between the tabs, and before the housing.
 const GAP: f32 = 3.0;
-/// How far in each side slants, as on the clock's tab.
+/// How far in each side slants.
 const SLANT: f32 = 6.0;
 
 /// How far right the tabs may reach at height `y` before the minimap's
@@ -77,11 +77,11 @@ pub fn ui_group_tabs(
         return;
     }
     let layout = bar_layout(ctx.viewport_rect(), &settings);
-    let height = layout.tab.height();
-    let left = layout.tab.right() + GAP;
+    let height = layout.tabs.height();
+    let left = layout.tabs.left();
     // The housing slopes away going up, so the tabs' bottom edge is the
     // tightest.
-    let right = room_before_housing(&layout, layout.tab.bottom()) - GAP;
+    let right = room_before_housing(&layout, layout.tabs.bottom()) - GAP;
     let (width, fits) = fit(shown.len(), right - left);
     if fits == 0 {
         return;
@@ -92,7 +92,7 @@ pub fn ui_group_tabs(
     sorted_selection.sort();
     let mut called: Option<usize> = None;
     egui::Area::new(egui::Id::new("group_tabs"))
-        .fixed_pos(pos2(left, layout.tab.top()))
+        .fixed_pos(pos2(left, layout.tabs.top()))
         .constrain(false)
         .show(ctx, |ui| {
             let strip = vec2(fits as f32 * (width + GAP) - GAP, height);
@@ -138,7 +138,7 @@ pub fn ui_group_tabs(
     }
 }
 
-/// A tab with slanted sides standing on the bar's rule, like the clock's:
+/// A tab with slanted sides standing on the bar's rule.
 /// the group's number in gold and how many it holds beside it. Lit while
 /// the group is what is selected.
 fn paint_tab(
@@ -212,9 +212,9 @@ mod tests {
         for size in [vec2(1440.0, 900.0), vec2(1024.0, 700.0)] {
             let layout = bar_layout(Rect::from_min_size(pos2(0.0, 0.0), size), &settings);
             let [top, _, _, left] = super::super::minimap::housing_corners(&layout);
-            let reach = room_before_housing(&layout, layout.tab.bottom());
-            // Right of the clock's tab, inside the housing's corners.
-            assert!(reach > layout.tab.right(), "{size:?}: {reach}");
+            let reach = room_before_housing(&layout, layout.tabs.bottom());
+            // The left slope leaves room for group tabs.
+            assert!(reach > layout.tabs.left(), "{size:?}: {reach}");
             assert!(reach >= left.x && reach <= top.x, "{size:?}: {reach}");
         }
     }

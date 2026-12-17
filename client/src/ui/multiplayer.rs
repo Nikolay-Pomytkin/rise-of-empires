@@ -633,7 +633,10 @@ pub fn ui_connection_banner(mut contexts: EguiContexts, net: NonSend<NetClient>)
         return;
     };
     egui::Area::new(egui::Id::new("connection_banner"))
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0))
+        .anchor(
+            egui::Align2::CENTER_TOP,
+            egui::vec2(0.0, super::top_bar::below_center(ctx)),
+        )
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             theme::hud_frame().show(ui, |ui| {

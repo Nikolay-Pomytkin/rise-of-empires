@@ -216,7 +216,10 @@ The **Move marker** comparison shows **Ripple** on the left and **Compass** on t
 ## 5. Interface
 
 - [ ] Bring menus and technology screens into the same visual style as the world.
-- [ ] Update the HUD, minimap and portraits while preserving readability.
+- [x] Bring resources, the leader, limits, goals and the pause clock into one top bar.
+- [ ] Review the lower HUD, minimap and portraits separately.
+
+[Medieval town with the Crown bar](hud/crown.webp) · [Modern economy at 1024 pixels](hud/crown-modern.webp) · [Two rows at 150% UI scale](hud/crown-compact.webp)
 
 ## WebGL2 checks alongside the art work
 

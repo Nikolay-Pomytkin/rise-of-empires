@@ -189,9 +189,7 @@ pub fn ui_tracker(
         return;
     };
     let me = selection.active_player;
-    let top = ctx
-        .data(|data| data.get_temp::<f32>(egui::Id::new(super::limits::PANEL_BOTTOM)))
-        .unwrap_or(30.0);
+    let top = super::top_bar::height(ctx);
     let mut unpin = None;
     egui::Area::new(egui::Id::new("pin_tracker"))
         .anchor(Align2::RIGHT_TOP, [-6.0, top + BELOW_STRIP])

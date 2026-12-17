@@ -171,8 +171,8 @@ pub const TIPS: &[Tip] = &[
         title: "Control groups",
         text: "Press Ctrl and a number to make what you have selected that number's group, \
                then the number alone to select it again; press it twice to go there. Shift \
-               and the number adds the group to your selection. Each group has a tab beside \
-               the clock.",
+               and the number adds the group to your selection. Each group has a tab above \
+               the commands.",
     },
     Tip {
         title: "Population",
