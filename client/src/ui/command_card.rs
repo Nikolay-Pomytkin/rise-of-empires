@@ -3102,10 +3102,6 @@ fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Opti
     ))
 }
 
-/// How far below the top of the screen the placement prompt sits: just
-/// under the leader's medallion and plaque.
-const PROMPT_TOP: f32 = 132.0;
-
 /// "Placing Farm", with why the spot under the cursor is refused, if it is,
 /// at the top centre of the screen under the leader's plaque.
 fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, session: &SimSession) {
@@ -3119,7 +3115,7 @@ fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, ses
         .map_or("building".to_owned(), |def| def.name.clone());
     // A building may go under it: clicks go through to the map.
     theme::map_label("placement_indicator")
-        .anchor(Align2::CENTER_TOP, [0.0, PROMPT_TOP])
+        .anchor(Align2::CENTER_TOP, [0.0, super::top_bar::below_center(ctx)])
         .show(ctx, |ui| {
             let panel = theme::hud_frame().show(ui, |ui| {
                 ui.vertical_centered(|ui| {

@@ -120,10 +120,15 @@ fn zoom_out_stops_at_the_map_edge_and_leaves_room_for_the_hud() {
         half_y: 1200.,
     };
     let size = Vec2::new(1000., 800.);
-    clamp_camera_to_bounds(&mut center, 1., size, 200., &bounds);
+    clamp_camera_to_bounds(&mut center, 1., size, 80., 200., &bounds);
     assert_eq!(center, Vec2::new(1400., -950.));
-    clamp_camera_to_bounds(&mut center, 2., size, 200., &bounds);
+    clamp_camera_to_bounds(&mut center, 2., size, 80., 200., &bounds);
     assert_eq!(center, Vec2::new(1000., -800.));
+    center.y = 1200.;
+    clamp_camera_to_bounds(&mut center, 2., size, 80., 200., &bounds);
+    assert_eq!(center.y, 560.);
+    // The tip is just below the banner in screen coordinates.
+    assert_eq!(size.y * 0.5 - (bounds.half_y - center.y) / 2., 80.);
 }
 
 #[test]

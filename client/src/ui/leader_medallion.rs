@@ -1,157 +1,122 @@
-//! The chosen leader, in a medallion at the top centre of the screen, over a
-//! plaque with their name, and their empire and the age it has reached.
-//!
-//! Hovering the medallion shows the leader's title, empire, description and
-//! bonuses. A quick battle has no chosen leader, so the medallion shows the
-//! compass rose. It takes no clicks: a building can be placed under it.
-
-use bevy::ecs::system::NonSend;
-use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
-use egui::{pos2, vec2, Align2, FontId, Rect, Stroke};
-use sim::EmpireData;
+//! The portrait and title set into the Crown strip.
+use bevy_egui::egui::{self, pos2, Color32, FontId, Rect, Stroke, StrokeKind};
+use shared::{EmpireDef, LeaderDef};
 
 use super::theme::{self, palette};
-use crate::game_state::GameSetupData;
-use crate::input::SelectionState;
-use crate::render::ArtAssets;
-use crate::session::SimSession;
+use super::top_bar::MUTED;
 
-/// Portrait radius, in logical pixels.
-const RADIUS: f32 = 34.0;
-const PLAQUE: egui::Vec2 = egui::vec2(250.0, 46.0);
-/// The plaque tucks this far up under the medallion.
-const OVERLAP: f32 = 8.0;
-/// Gap from the top of the screen.
-const TOP: f32 = 6.0;
-/// The rim around the portrait.
-const RIM: f32 = RADIUS + 6.0;
-/// Where the plaque ends, from the top of the screen: notices go below it.
-pub const BOTTOM: f32 = TOP + 2.0 * RIM + PLAQUE.y - OVERLAP;
-
-pub fn ui_leader_medallion(
-    mut contexts: EguiContexts,
-    setup: Res<GameSetupData>,
-    empire_data: Res<EmpireData>,
-    art: Option<Res<ArtAssets>>,
-    session: NonSend<SimSession>,
-    selection: Res<SelectionState>,
-    state: Res<State<crate::game_state::GameState>>,
+pub(super) fn show(
+    ui: &egui::Ui,
+    plaque: Rect,
+    chosen: Option<(&EmpireDef, &LeaderDef)>,
+    empire: Option<&str>,
+    age: Option<&str>,
+    texture: Option<egui::TextureId>,
 ) {
-    let in_game = *state.get() == crate::game_state::GameState::InGame;
-    let chosen = setup
-        .player_setup
-        .as_ref()
-        .and_then(|setup| empire_data.get_leader(&setup.leader));
-    // "British Empire · Classical Age"
-    let empire = setup
-        .player_setup
-        .as_ref()
-        .and_then(|setup| empire_data.get_empire(&setup.empire))
-        .map(|empire| empire.name.clone());
-    let age = session
-        .current
-        .as_ref()
-        .and_then(|snapshot| {
-            snapshot
-                .players
-                .iter()
-                .find(|player| player.id == selection.active_player)
-        })
-        .and_then(|player| {
-            let tree = session.info.as_ref()?.tech_tree();
-            Some(tree.get_age(&player.current_age.0)?.name.clone())
-        });
-    let standing = match (empire, age) {
-        (Some(empire), Some(age)) => Some(format!("{empire} · {age}")),
-        (empire, age) => empire.or(age),
+    let response = ui.interact(plaque, ui.id().with("leader"), egui::Sense::hover());
+    let painter = ui.painter();
+    let compact = plaque.height() < 60.0;
+    let corners = if compact { 0 } else { 17 };
+    let rounding = egui::CornerRadius {
+        sw: corners,
+        se: corners,
+        ..Default::default()
     };
-    let texture = chosen
-        .and_then(|(_, leader)| art.as_ref()?.leader_portrait(&leader.id))
-        .map(|image| contexts.add_image(EguiTextureHandle::Strong(image)));
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
+    let mut edge = plaque.shrink(1.0);
+    if !compact {
+        edge.min.y -= 6.0; // Flush with the top of the window.
+    }
+    painter.rect(
+        edge,
+        rounding,
+        palette::INK_DEEP,
+        Stroke::new(1.2_f32, palette::GOLD),
+        StrokeKind::Inside,
+    );
+    painter.rect(
+        edge.shrink(3.0),
+        rounding,
+        Color32::from_rgb(20, 44, 66),
+        Stroke::new(1.0_f32, palette::GOLD_DIM),
+        StrokeKind::Inside,
+    );
+    if !compact {
+        for x in [plaque.left() + 24.0, plaque.right() - 24.0] {
+            theme::paint_diamond(painter, pos2(x, plaque.bottom() - 4.0), 5.5, palette::GOLD);
+        }
+    }
+    let radius = if compact {
+        13.0
+    } else if plaque.width() < 250.0 {
+        21.0
+    } else {
+        26.0
     };
+    let name = chosen.map_or("Skirmish", |(_, leader)| leader.name.as_str());
+    let subtitle = match (empire, age) {
+        (Some(empire), Some(age)) => format!("{empire} · {age}"),
+        _ => empire.or(age).unwrap_or("Quick Battle").to_owned(),
+    };
+    let center = plaque.center();
+    let portrait = if plaque.width() < 130.0 {
+        center
+    } else {
+        let x = plaque.left() + radius + if compact { 17.0 } else { 21.0 };
+        let left = x + radius + if compact { 14.0 } else { 19.0 };
+        let space = plaque.right() - left - 10.0;
+        let title_size = if compact || space < 170.0 { 15.0 } else { 19.0 };
+        let title =
+            theme::display_galley_within(ui, name, title_size, 0.5, palette::GOLD_BRIGHT, space);
+        painter.galley(
+            pos2(left, center.y - title.size().y + 2.0),
+            title,
+            palette::GOLD_BRIGHT,
+        );
+        let sub = painter.layout_no_wrap(
+            subtitle.clone(),
+            FontId::proportional(if space < 200.0 { 12.0 } else { 14.0 }),
+            MUTED,
+        );
+        // Keep the age legible if a full empire name no longer fits.
+        let sub = if sub.size().x <= space {
+            sub
+        } else {
+            painter.layout_no_wrap(
+                age.unwrap_or("Quick Battle").to_owned(),
+                FontId::proportional(11.5),
+                MUTED,
+            )
+        };
+        if sub.size().x <= space {
+            painter.galley(pos2(left, center.y + 3.0), sub, MUTED);
+        }
+        pos2(x, center.y)
+    };
+    theme::paint_medallion(painter, portrait, radius, texture, response.hovered());
 
-    let rim = RIM;
-    let size = vec2(PLAQUE.x, BOTTOM - TOP);
-    theme::map_label("leader_medallion")
-        .anchor(Align2::CENTER_TOP, [0.0, TOP])
-        .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let center = pos2(rect.center().x, rect.top() + rim);
-            // The area takes no pointer input, so hovering is worked out
-            // from where the pointer is: over the medallion, while the match
-            // runs, with nothing that does take the pointer in between (the
-            // pause menu's scrim, a panel).
-            let hovered = in_game
-                && !super::pointer_over_ui(ui.ctx())
-                && ui
-                    .ctx()
-                    .pointer_hover_pos()
-                    .is_some_and(|pointer| pointer.distance(center) <= rim);
-            let painter = ui.painter();
-
-            // Name plaque first, so the medallion overlaps its top edge.
-            let plaque = Rect::from_min_size(pos2(rect.left(), rect.bottom() - PLAQUE.y), PLAQUE);
-            painter.rect(
-                plaque,
-                3.0,
-                palette::HUD,
-                Stroke::new(1.0_f32, palette::GOLD_DIM),
-                egui::StrokeKind::Inside,
-            );
-            theme::paint_hud_ornaments(painter, plaque);
-            let name = chosen.map_or("Skirmish", |(_, leader)| leader.name.as_str());
-            let subtitle = standing.as_deref().unwrap_or("Quick Battle");
-            let galley = theme::display_galley(ui, name, 15.0, 1.0, palette::GOLD_BRIGHT);
-            painter.galley(
-                pos2(
-                    plaque.center().x - galley.size().x / 2.0,
-                    plaque.top() + OVERLAP + 3.0,
-                ),
-                galley,
-                palette::GOLD_BRIGHT,
-            );
-            painter.text(
-                pos2(plaque.center().x, plaque.bottom() - 5.0),
-                Align2::CENTER_BOTTOM,
-                subtitle,
-                FontId::proportional(11.0),
-                palette::PARCHMENT_DIM,
-            );
-
-            theme::paint_medallion(painter, center, RADIUS, texture, hovered);
-
-            if let (true, Some((empire, leader))) = (hovered, chosen) {
-                egui::Tooltip::always_open(
-                    ui.ctx().clone(),
-                    ui.layer_id(),
-                    egui::Id::new("leader_medallion_tooltip"),
-                    egui::PopupAnchor::Pointer,
-                )
-                .gap(12.0)
-                .show(|ui| {
-                    ui.set_max_width(280.0);
-                    ui.label(
-                        egui::RichText::new(format!("{} {}", leader.name, leader.title))
-                            .color(palette::GOLD_BRIGHT)
-                            .strong(),
-                    );
-                    ui.label(
-                        egui::RichText::new(&empire.name)
-                            .color(palette::PARCHMENT_DIM)
-                            .size(11.5),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(&leader.description).color(palette::PARCHMENT));
-                    for line in super::empire_select::empire_bonus_lines(empire)
-                        .into_iter()
-                        .chain(super::leader_select::bonus_lines(leader))
-                    {
-                        ui.label(egui::RichText::new(line).color(palette::BONUS).size(12.0));
-                    }
-                });
-            }
-        });
+    response.on_hover_ui(|ui| {
+        let Some((empire, leader)) = chosen else {
+            ui.label(format!("{name} · {subtitle}"));
+            return;
+        };
+        ui.set_max_width(280.0);
+        ui.label(
+            egui::RichText::new(format!("{} {}", leader.name, leader.title))
+                .color(palette::GOLD_BRIGHT)
+                .strong(),
+        );
+        ui.label(
+            egui::RichText::new(subtitle)
+                .color(palette::PARCHMENT_DIM)
+                .size(11.5),
+        );
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(&leader.description).color(palette::PARCHMENT));
+        for line in super::empire_select::empire_bonus_lines(empire)
+            .into_iter()
+            .chain(super::leader_select::bonus_lines(leader))
+        {
+            ui.label(egui::RichText::new(line).color(palette::BONUS).size(12.0));
+        }
+    });
 }

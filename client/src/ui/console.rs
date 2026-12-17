@@ -350,11 +350,11 @@ pub fn ui_console(
 
     let console = &mut *console;
     // Above the bottom bar's command section and as wide, clear of the
-    // clock tab on the bar's edge.
+    // control group tabs on the bar's edge.
     let layout = bar_layout(ctx.viewport_rect(), &settings);
     let below = layout.commands;
     egui::Area::new(egui::Id::new("dev_console"))
-        .fixed_pos(egui::pos2(below.left() + 8.0, layout.tab.top() - 8.0))
+        .fixed_pos(egui::pos2(below.left() + 8.0, layout.tabs.top() - 8.0))
         .pivot(egui::Align2::LEFT_BOTTOM)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {

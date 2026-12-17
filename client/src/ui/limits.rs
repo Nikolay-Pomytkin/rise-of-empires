@@ -1,28 +1,17 @@
-//! The player's two limits, in a small strip in the top right corner of the
-//! screen: population (of the cap their houses, age and research allow) and
-//! cities (of the number they may found). Each turns red when it is
-//! reached. Then the rare resources they hold, each one's bonus under it. In a browser's full screen the strip's end is where the button
-//! that leaves it is drawn (`fullscreen`).
-
-use bevy::ecs::system::NonSend;
-use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
-use egui::{vec2, Align2, Color32, FontId};
+//! Population, cities, rare resources and goals in the Crown strip.
+use bevy_egui::egui::{self, vec2, Color32, Rect};
 use shared::{BuildingType, EntityType, PlayerSnapshot, WorldSnapshot};
 
-use super::theme::{self, palette};
-use crate::input::SelectionState;
+use super::{
+    goals_panel::GoalsPanel,
+    theme::{self, palette},
+    top_bar,
+};
 use crate::session::SimSession;
 
-/// Height of a count, and the room its icon takes before the number.
-const HEIGHT: f32 = 24.0;
-const ICON: f32 = 24.0;
-/// Between the last separator and the leave-full-screen button's square.
-const BEFORE_BUTTON: f32 = 7.0;
-
-/// The key the panel's bottom edge is kept under in egui's memory, for the
-/// debug window under it.
-pub const PANEL_BOTTOM: &str = "limits_panel_bottom";
+pub(super) fn start_column(ctx: &egui::Context, bottom: f32) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(COLUMN_BOTTOM), bottom));
+}
 
 /// The key the bottom of what is stacked under the strip (the goals panel
 /// or the pin tracker, if up; else the strip itself) is kept under this
@@ -65,172 +54,101 @@ pub fn cities(
     Some((towns, limit))
 }
 
-pub fn ui_limits_panel(
-    mut contexts: EguiContexts,
-    session: NonSend<SimSession>,
-    selection: Res<SelectionState>,
-    mut goals: ResMut<super::goals_panel::GoalsPanel>,
+pub(super) fn show(
+    ui: &egui::Ui,
+    rect: Rect,
+    session: &SimSession,
+    snapshot: &WorldSnapshot,
+    player: &PlayerSnapshot,
+    goals: &mut GoalsPanel,
 ) {
-    let Some(snapshot) = session.current.as_ref() else {
-        return;
-    };
-    let Some(player) = snapshot
-        .players
-        .iter()
-        .find(|player| player.id == selection.active_player)
-    else {
-        return;
-    };
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
+    let cities = cities(session, snapshot, player);
+    let goals_info = session
+        .info
+        .as_ref()
+        .filter(|info| !info.goals().is_empty());
+    // Give population the most room, then cities and goals. Keep the
+    // controls close to the portrait even on ultrawide monitors.
+    let weight = 1.35
+        + 0.75
+        + if cities.is_some() { 1.0 } else { 0.0 }
+        + if goals_info.is_some() { 1.0 } else { 0.0 };
+    let pad = (rect.width() * 0.04).min(24.0);
+    let unit = ((rect.width() - pad) / weight).min(87.0);
+    let mut x = rect.left() + pad;
+    let mut slot = |part: f32| {
+        let cell = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(part * unit, rect.height()));
+        x = cell.right();
+        cell
     };
     let at_cap = player.population >= player.population_cap;
-    let cities = cities(&session, snapshot, player);
+    let population = cell(
+        ui,
+        slot(1.35),
+        Stat::Population,
+        player.population as usize,
+        Some(player.population_cap as usize),
+        if at_cap {
+            palette::DANGER
+        } else {
+            top_bar::IVORY
+        },
+    );
+    population.on_hover_ui(|ui| {
+        title(ui, "Population");
+        line(
+            ui,
+            &format!("{} of {}", player.population, player.population_cap),
+        );
+        if at_cap {
+            warning(
+                ui,
+                "Population cap reached. Advance to the next age, or research \
+                     Military at a library, to raise it.",
+            );
+        }
+    });
 
-    // The leave-full-screen button is drawn over the panel's end, so the
-    // panel reaches the corner under it and keeps its counts clear of it.
-    let button = super::fullscreen::corner_room();
-    let mut frame = theme::hud_corner_frame();
-    if button > 0.0 {
-        frame.inner_margin.right = 0;
-    }
-
-    egui::Area::new(egui::Id::new("limits_panel"))
-        // Right in the top right corner, with no border along the screen's
-        // edges.
-        .anchor(Align2::RIGHT_TOP, [0.0, 0.0])
-        .show(ctx, |ui| {
-            let panel = frame.show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                ui.horizontal(|ui| {
-                    cell(
-                        ui,
-                        |painter, at, colour| theme::paint_population_glyph(painter, at, colour),
-                        player.population as usize,
-                        player.population_cap as usize,
-                    )
-                    .on_hover_ui(|ui| {
-                        title(ui, "Population");
-                        line(
-                            ui,
-                            &format!("{} of {}", player.population, player.population_cap),
-                        );
-                        if at_cap {
-                            warning(
-                                ui,
-                                "Population cap reached. Advance to the next age, or research Military at a library, to raise it.",
-                            );
-                        }
-                    });
-                    if let Some((towns, limit)) = cities {
-                        separator(ui);
-                        cell(
-                            ui,
-                            |painter, at, colour| theme::paint_city_glyph(painter, at, colour),
-                            towns,
-                            limit,
-                        )
-                        .on_hover_ui(|ui| {
-                            title(ui, "Cities");
-                            line(ui, &format!("{towns} of {limit}"));
-                            if towns >= limit {
-                                warning(
-                                    ui,
-                                    "At the city limit. Civic research at a library raises it.",
-                                );
-                            } else {
-                                line(
-                                    ui,
-                                    "Citizens can found a Small City on a clear 5×5 lot inside your borders.",
-                                );
-                            }
-                        });
-                    }
-                    separator(ui);
-                    rares_cell(ui, &session, player);
-                    if let Some(info) = session.info.as_ref().filter(|i| !i.goals().is_empty()) {
-                        separator(ui);
-                        let reached = info
-                            .goals()
-                            .iter()
-                            .filter(|goal| player.goals.contains(&goal.id))
-                            .count();
-                        let cell = goals_cell(ui, reached, info.goals().len(), goals.open);
-                        if cell.clicked() {
-                            goals.open = !goals.open;
-                        }
-                    }
-                    if button > 0.0 {
-                        separator(ui);
-                        ui.add_space(BEFORE_BUTTON + button - ui.spacing().item_spacing.x);
-                    }
-                });
-            });
-            theme::paint_corner_border(ui.painter(), panel.response.rect, egui::Align::Max);
-            let bottom = panel.response.rect.bottom();
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(egui::Id::new(PANEL_BOTTOM), bottom);
-                // The column starts over every frame at the strip.
-                data.insert_temp(egui::Id::new(COLUMN_BOTTOM), bottom);
-            });
+    if let Some((towns, limit)) = cities {
+        cell(
+            ui,
+            slot(1.0),
+            Stat::Cities,
+            towns,
+            Some(limit),
+            if towns >= limit {
+                palette::DANGER
+            } else {
+                top_bar::IVORY
+            },
+        )
+        .on_hover_ui(|ui| {
+            title(ui, "Cities");
+            line(ui, &format!("{towns} of {limit}"));
+            if towns >= limit {
+                warning(
+                    ui,
+                    "At the city limit. Civic research at a library raises it.",
+                );
+            } else {
+                line(
+                    ui,
+                    "Citizens can found a Small City on a clear 5×5 lot inside your borders.",
+                );
+            }
         });
-}
-
-/// One count: an icon, then "used/limit", red once the limit is reached.
-fn cell(
-    ui: &mut egui::Ui,
-    icon: impl FnOnce(&egui::Painter, egui::Pos2, Color32),
-    used: usize,
-    limit: usize,
-) -> egui::Response {
-    let full = used >= limit;
-    let colour = if full {
-        palette::DANGER
-    } else {
-        palette::PARCHMENT
-    };
-    let value = theme::display_galley(ui, &used.to_string(), 15.0, 0.5, colour);
-    let of = ui.painter().layout_no_wrap(
-        format!("/{limit}"),
-        FontId::proportional(11.5),
-        palette::PARCHMENT_DIM,
-    );
-    let width = ICON + value.size().x + 2.0 + of.size().x;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), egui::Sense::hover());
-    let painter = ui.painter();
-    icon(painter, rect.left_center() + vec2(9.0, 0.0), colour);
-    let value_size = value.size();
-    painter.galley(
-        rect.left_center() + vec2(ICON, -value_size.y / 2.0),
-        value,
-        colour,
-    );
-    painter.galley(
-        rect.left_center() + vec2(ICON + value_size.x + 2.0, 1.0 - of.size().y / 2.0),
-        of,
-        palette::PARCHMENT_DIM,
-    );
-    response
-}
-
-/// The rare resources `player` holds: how many, and each with what it
-/// gives under the pointer.
-fn rares_cell(ui: &mut egui::Ui, session: &SimSession, player: &PlayerSnapshot) {
-    let colour = if player.rares.is_empty() {
-        palette::PARCHMENT_DIM
-    } else {
-        palette::PARCHMENT
-    };
-    let value = theme::display_galley(ui, &player.rares.len().to_string(), 15.0, 0.5, colour);
-    let width = ICON + value.size().x;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), egui::Sense::hover());
-    let painter = ui.painter();
-    paint_gem(painter, rect.left_center() + vec2(9.0, 0.0), colour);
-    let value_size = value.size();
-    painter.galley(
-        rect.left_center() + vec2(ICON, -value_size.y / 2.0),
-        value,
-        colour,
+    }
+    let response = cell(
+        ui,
+        slot(0.75),
+        Stat::Rare,
+        player.rares.len(),
+        None,
+        if player.rares.is_empty() {
+            top_bar::MUTED
+        } else {
+            top_bar::IVORY
+        },
     );
     response.on_hover_ui(|ui| {
         title(ui, "Rare resources");
@@ -260,47 +178,99 @@ fn rares_cell(ui: &mut egui::Ui, session: &SimSession, player: &PlayerSnapshot) 
             }
         }
     });
+
+    if let Some(info) = goals_info {
+        let all = info.goals().len();
+        let reached = info
+            .goals()
+            .iter()
+            .filter(|goal| player.goals.contains(&goal.id))
+            .count();
+        let response = cell(
+            ui,
+            slot(1.0),
+            Stat::Goals,
+            reached,
+            Some(all),
+            if goals.open {
+                palette::GOLD_BRIGHT
+            } else {
+                top_bar::IVORY
+            },
+        );
+        let flag = response.on_hover_ui(|ui| {
+            title(ui, "Goals");
+            line(ui, &format!("{reached} of {all} reached"));
+            line(
+                ui,
+                &format!(
+                    "Click, or press {}, for the list.",
+                    super::goals_panel::GOALS_KEY.1
+                ),
+            );
+        });
+        if flag.clicked() {
+            goals.open = !goals.open;
+        }
+    }
 }
 
-/// The goals reached, of all the match's: opens the goals panel.
-fn goals_cell(ui: &mut egui::Ui, reached: usize, all: usize, open: bool) -> egui::Response {
-    let colour = if open {
-        palette::GOLD_BRIGHT
+#[derive(Debug, Clone, Copy, Hash, PartialEq)]
+enum Stat {
+    Population,
+    Cities,
+    Rare,
+    Goals,
+}
+
+fn cell(
+    ui: &egui::Ui,
+    rect: Rect,
+    stat: Stat,
+    value: usize,
+    limit: Option<usize>,
+    colour: Color32,
+) -> egui::Response {
+    if stat != Stat::Population {
+        top_bar::separator(ui, rect);
+    }
+    let sense = if stat == Stat::Goals {
+        egui::Sense::click()
     } else {
-        palette::PARCHMENT
+        egui::Sense::hover()
     };
-    let value = theme::display_galley(ui, &reached.to_string(), 15.0, 0.5, colour);
-    let of = ui.painter().layout_no_wrap(
-        format!("/{all}"),
-        FontId::proportional(11.5),
-        palette::PARCHMENT_DIM,
+    let response = ui.interact(rect, ui.id().with(("limit", stat)), sense);
+    let p = ui.painter().with_clip_rect(rect);
+    if response.hovered() {
+        p.rect_filled(rect.shrink(4.0), 3.0, palette::BUTTON_HOVER);
+    }
+    let center = rect.left_center() + vec2((rect.width() * 0.23).clamp(12.0, 22.0), -1.0);
+    let icon = match stat {
+        Stat::Population => theme::paint_population_glyph,
+        Stat::Cities => theme::paint_city_glyph,
+        Stat::Rare => paint_gem,
+        Stat::Goals => paint_flag,
+    };
+    icon(
+        &p,
+        center,
+        if colour == top_bar::IVORY {
+            palette::GOLD_BRIGHT
+        } else {
+            colour
+        },
     );
-    let width = ICON + value.size().x + 2.0 + of.size().x;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), egui::Sense::click());
-    let painter = ui.painter();
-    paint_flag(painter, rect.left_center() + vec2(9.0, 0.0), colour);
-    let value_size = value.size();
-    painter.galley(
-        rect.left_center() + vec2(ICON, -value_size.y / 2.0),
+    let mut text = rect;
+    text.min.x = center.x + 13.0;
+    top_bar::count(
+        ui,
+        text,
         value,
+        limit,
+        top_bar::CountStyle::Inline(19.0),
         colour,
     );
-    painter.galley(
-        rect.left_center() + vec2(ICON + value_size.x + 2.0, 1.0 - of.size().y / 2.0),
-        of,
-        palette::PARCHMENT_DIM,
-    );
-    response.on_hover_ui(|ui| {
-        title(ui, "Goals");
-        line(ui, &format!("{reached} of {all} reached"));
-        line(
-            ui,
-            &format!(
-                "Click, or press {}, for the list.",
-                super::goals_panel::GOALS_KEY.1
-            ),
-        );
-    })
+    response
 }
 
 /// A pennant on a pole: the goals' glyph.
@@ -336,12 +306,6 @@ fn paint_gem(painter: &egui::Painter, at: egui::Pos2, colour: Color32) {
         [at + vec2(-7.0, -2.5), at + vec2(7.0, -2.5)],
         egui::Stroke::new(1.0_f32, colour),
     );
-}
-
-fn separator(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(1.0, HEIGHT - 6.0), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 0.0, palette::GOLD.gamma_multiply(0.35));
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
