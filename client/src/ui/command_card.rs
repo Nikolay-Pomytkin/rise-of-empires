@@ -1172,8 +1172,6 @@ pub fn ui_command_card(
     if let (Some(order), true) = (order, running) {
         session.enqueue(order);
     }
-
-    placement_prompt(ctx, &placement, &session);
 }
 
 fn choose_card(
@@ -3068,98 +3066,6 @@ fn checklist_line(ui: &mut egui::Ui, line: &crate::session::Checked) {
 
 fn tooltip_note(ui: &mut egui::Ui, text: &str, colour: Color32) {
     ui.label(egui::RichText::new(text).color(colour).size(12.0));
-}
-
-/// For a building that claims nodes (a lumber camp): how many it would
-/// claim under the cursor and what that's worth, e.g. "4 trees (max 6) ·
-/// 4 woodcutters · 96 wood/min".
-fn claims_line(placement: &BuildingPlacementState, session: &SimSession) -> Option<String> {
-    let def = session.info.as_ref()?.building_def(placement.placing?)?;
-    let work = def.work.filter(|work| work.per_node)?;
-    let trees = placement.claims.len() as u32;
-    // Two to a node where there is room for both (nearly always).
-    let workers = trees * work.workers_per_node;
-    let (node, worker) = match work.resource {
-        shared::ResourceType::Wood => ("tree", "woodcutter"),
-        shared::ResourceType::Stone => ("peak", "quarryman"),
-        shared::ResourceType::Food => ("field", "farmer"),
-        shared::ResourceType::Gold
-        | shared::ResourceType::Knowledge
-        | shared::ResourceType::Oil => ("site", "worker"),
-    };
-    let plural = |n: u32, word: &str| match (n, word) {
-        (1, _) => format!("{n} {word}"),
-        (_, "quarryman") => format!("{n} quarrymen"),
-        _ => format!("{n} {word}s"),
-    };
-    let resource = format!("{:?}", work.resource).to_lowercase();
-    Some(format!(
-        "{} (max {}) · {} · {} {resource}/min",
-        plural(trees, node),
-        work.slots,
-        plural(workers, worker),
-        workers * work.per_minute
-    ))
-}
-
-/// "Placing Farm", with why the spot under the cursor is refused, if it is,
-/// at the top centre of the screen under the leader's plaque.
-fn placement_prompt(ctx: &egui::Context, placement: &BuildingPlacementState, session: &SimSession) {
-    let Some(building) = placement.placing else {
-        return;
-    };
-    let name = session
-        .info
-        .as_ref()
-        .and_then(|info| info.building_def(building))
-        .map_or("building".to_owned(), |def| def.name.clone());
-    // A building may go under it: clicks go through to the map.
-    theme::map_label("placement_indicator")
-        .anchor(Align2::CENTER_TOP, [0.0, super::top_bar::below_center(ctx)])
-        .show(ctx, |ui| {
-            let panel = theme::hud_frame().show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    let title = theme::display_galley(
-                        ui,
-                        &format!("Placing {name}"),
-                        15.0,
-                        1.0,
-                        palette::GOLD_BRIGHT,
-                    );
-                    let (rect, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
-                    ui.painter().galley(rect.min, title, palette::GOLD_BRIGHT);
-                    let walling = building == BuildingType::Wall;
-                    let line = if walling {
-                        placement.wall_note.clone()
-                    } else {
-                        claims_line(placement, session)
-                    };
-                    if let Some(line) = line {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(line)
-                                    .size(12.5)
-                                    .color(palette::PARCHMENT),
-                            )
-                            .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    }
-                    let ready = if !walling {
-                        "Click to place · the selected citizens build it · Esc to cancel"
-                    } else if placement.wall_from.is_none() {
-                        "Click your border or beach to start the wall · Esc to cancel"
-                    } else {
-                        "Click where it ends · the selected citizens build it · Esc to cancel"
-                    };
-                    let (hint, color) = match placement.blocked.as_deref() {
-                        Some(reason) => (reason, palette::DANGER),
-                        None => (ready, palette::PARCHMENT_DIM),
-                    };
-                    ui.label(egui::RichText::new(hint).size(11.5).color(color));
-                });
-            });
-            theme::paint_hud_ornaments(ui.painter(), panel.response.rect);
-        });
 }
 
 #[cfg(test)]

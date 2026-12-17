@@ -292,6 +292,12 @@ impl MatchInfo {
         self.city_types.get(&id).map_or(0, BTreeSet::len)
     }
 
+    pub(crate) fn city_has(&self, city: EntityId, kind: BuildingType) -> bool {
+        self.city_types
+            .get(&city)
+            .is_some_and(|types| types.contains(&kind))
+    }
+
     pub fn city_size(&self, id: EntityId, owner: Option<PlayerId>) -> CitySize {
         owner
             .and_then(|id| self.looks.get(&id))
@@ -555,29 +561,35 @@ impl MatchInfo {
         self.lay_roads(snapshot);
     }
 
+    /// Include foundations as obstacles, and give gates their real passability.
+    pub(crate) fn road_sites<'a>(
+        &'a self,
+        snapshot: &'a WorldSnapshot,
+    ) -> impl Iterator<Item = (BuildingType, RoadSite)> + 'a {
+        snapshot.entities.iter().filter_map(move |entity| {
+            let EntityType::Building(building) = entity.entity_type else {
+                return None;
+            };
+            Some((
+                building,
+                RoadSite {
+                    id: entity.id.0,
+                    owner: entity.owner,
+                    town_center: building == BuildingType::TownCenter,
+                    x: entity.position[0],
+                    z: entity.position[2],
+                    footprint: self.building_def(building)?.footprint,
+                    finished: entity.construction.is_none(),
+                    barrier: shared::Barrier::of(building),
+                },
+            ))
+        })
+    }
+
     /// Bring the roads up to date with `snapshot` and the borders, as the
     /// sim's `road_system` does.
     fn lay_roads(&mut self, snapshot: &WorldSnapshot) {
-        let sites = || {
-            snapshot.entities.iter().filter_map(|entity| {
-                let EntityType::Building(building) = entity.entity_type else {
-                    return None;
-                };
-                Some((
-                    building,
-                    RoadSite {
-                        id: entity.id.0,
-                        owner: entity.owner,
-                        town_center: building == BuildingType::TownCenter,
-                        x: entity.position[0],
-                        z: entity.position[2],
-                        footprint: self.building_def(building)?.footprint,
-                        finished: entity.construction.is_none(),
-                        barrier: shared::Barrier::of(building),
-                    },
-                ))
-            })
-        };
+        let sites = || self.road_sites(snapshot);
         let nodes = || {
             self.nodes
                 .iter()

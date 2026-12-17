@@ -123,7 +123,12 @@ impl Plugin for RenderPlugin {
         )
         .add_systems(
             Update,
-            (update_placement_ghost, walls::update_wall_ghost).run_if(in_state(GameState::InGame)),
+            (
+                update_placement_ghost.after(crate::input::handle_pointer),
+                update_plan_marks.after(update_placement_ghost),
+                walls::update_wall_ghost,
+            )
+                .run_if(in_state(GameState::InGame)),
         )
         // Once the pieces are drawn.
         .add_systems(

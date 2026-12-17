@@ -741,10 +741,8 @@ pub fn work_system(
             .gather_rate_bonus
             .get(&workplace.resource)
             .copied()
-            .unwrap_or(0)
-            .max(-100);
-        let percent = (100 + bonus) as u32 + city_boost;
-        let gained = workplace.milli_per_tick * workers * percent / 100;
+            .unwrap_or(0);
+        let gained = shared::workplace_output(workplace.milli_per_tick, workers, bonus, city_boost);
         *income
             .entry((owner.player_id.0, workplace.resource as u8))
             .or_default() += u64::from(gained);

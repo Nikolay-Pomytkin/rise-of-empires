@@ -30,6 +30,7 @@ mod match_settings;
 mod minimap;
 mod multiplayer;
 mod pause_menu;
+mod planning;
 mod play_menu;
 mod profile_screen;
 mod replay_bar;
@@ -356,6 +357,7 @@ impl Plugin for UiPlugin {
                     city_labels::ui_city_labels,
                     loot_text::ui_loot_text,
                     ui_command_card,
+                    planning::placement_prompt.after(ui_command_card),
                     ui_minimap,
                     loading_note::ui_loading_note,
                     group_tabs::ui_group_tabs,

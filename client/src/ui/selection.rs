@@ -42,6 +42,7 @@ pub fn ui_selection_panel(
     state: Res<State<crate::game_state::GameState>>,
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<super::Tips>,
+    mut ledger: Local<Option<EntityId>>,
 ) {
     // The player's own units among them, which they may delete (none in a
     // replay, which takes no orders).
@@ -89,10 +90,6 @@ pub fn ui_selection_panel(
         })
         .collect();
 
-    let city = match selected.as_slice() {
-        [one] => city_summary(&session, one),
-        _ => None,
-    };
     // A town center goes by its city's name.
     let city_name = match selected.as_slice() {
         [one] => cities.of(one.id).map(str::to_owned),
@@ -103,6 +100,25 @@ pub fn ui_selection_panel(
         _ => None,
     };
     let me = selection.active_player;
+    let overview = match selected.as_slice() {
+        [one] if !session.watching() => crate::planning::Overview::for_city(&session, me, one),
+        _ => None,
+    };
+    let town_id = overview.as_ref().map(|_| selected[0].id);
+    if *ledger != town_id {
+        *ledger = None;
+    }
+    let city = match selected.as_slice() {
+        [one] if one.owner == Some(me) || session.watching() => city_summary(
+            &session,
+            one,
+            overview
+                .as_ref()
+                .filter(|_| ledger.is_none())
+                .map(super::planning::jobs),
+        ),
+        _ => None,
+    };
     // Growth for our cities, or instructions for an unseated scholar.
     let note = match selected.as_slice() {
         [one]
@@ -177,6 +193,19 @@ pub fn ui_selection_panel(
     let mut delete = false;
     let watching = session.watching();
     super::hud_bar::show_panel(ctx, "selection_panel", well, |ui, width| {
+        if let Some(report) = overview.as_ref().filter(|_| ledger.is_some()) {
+            super::planning::city_overview(
+                ui,
+                width,
+                city_name.as_deref().unwrap_or(report.size.name()),
+                report,
+                city.as_deref(),
+            );
+            if super::planning::overview_button(ui, true) {
+                *ledger = None;
+            }
+            return;
+        }
         match selected.as_slice() {
             [] => empty_state(ui, width, watching),
             [one] => single(
@@ -187,6 +216,7 @@ pub fn ui_selection_panel(
                 &names,
                 Lines {
                     city: city.as_deref(),
+                    overview: town_id.is_some(),
                     city_name: city_name.as_deref(),
                     stats: stats.as_deref(),
                     fight: fight.as_deref(),
@@ -201,6 +231,9 @@ pub fn ui_selection_panel(
                     selection.select(vec![many[index].id]);
                 }
             }
+        }
+        if town_id.is_some() && super::planning::overview_button(ui, false) {
+            *ledger = town_id;
         }
         // Over what is under it, so it takes the pointer.
         if !doomed.is_empty() {
@@ -294,6 +327,8 @@ struct Names<'a> {
 
 /// Lines under a single selection's name, where they apply.
 struct Lines<'a> {
+    /// Leave room for the overview button in the title row.
+    overview: bool,
     /// A town center's city: its farms and improvements.
     city: Option<&'a str>,
     /// A town center's city: its name, which titles the panel.
@@ -347,19 +382,35 @@ fn single(
     lines: Lines,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, LARGE + 8.0), egui::Sense::hover());
-    let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(LARGE, LARGE));
+    let side = if lines.overview {
+        (width - 218.).clamp(0., LARGE)
+    } else {
+        LARGE
+    };
+    let frame = Rect::from_min_size(rect.min + vec2(0.0, 4.0), vec2(side, side));
     let kind = (names.thing)(shown_as(entity), entity);
-    paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
+    if side > 30. {
+        paint_portrait(ui.painter(), frame, entity, portrait, true, &kind);
+    }
 
     let painter = ui.painter();
-    let left = frame.right() + 14.0;
+    let left = if side > 30. {
+        frame.right() + 14.0
+    } else {
+        rect.left()
+    };
     let text_width = rect.right() - left;
-    let galley = theme::display_galley(
+    let galley = theme::display_galley_within(
         ui,
         lines.city_name.unwrap_or(&kind),
         16.0,
         1.0,
         palette::GOLD_BRIGHT,
+        if lines.overview {
+            (text_width - 98.).max(1.)
+        } else {
+            text_width
+        },
     );
     painter.galley(pos2(left, frame.top()), galley, palette::GOLD_BRIGHT);
     // What it is, when it goes by another name: a town center under its
@@ -655,9 +706,12 @@ fn combat_line(entity: &EntitySnapshot, tick_rate: u32) -> Option<String> {
     )
 }
 
-/// For a finished town center: its city's farms against the limit, and
-/// whether it has a granary and a lumber mill.
-fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String> {
+/// Show the farm limit with jobs in the compact view and services in the ledger.
+fn city_summary(
+    session: &SimSession,
+    entity: &EntitySnapshot,
+    jobs: Option<String>,
+) -> Option<String> {
     use shared::BuildingType;
     if entity.entity_type != EntityType::Building(shared::BuildingType::TownCenter)
         || entity.construction.is_some()
@@ -667,33 +721,35 @@ fn city_summary(session: &SimSession, entity: &EntitySnapshot) -> Option<String>
     let (info, snapshot) = (session.info.as_ref()?, session.current.as_ref()?);
     let owner = entity.owner?;
     let territory = info.territory();
-    // Foundations count toward the farm limit (the sim counts them too), but
-    // a granary or lumber mill only helps once it's finished.
-    let in_city = |kind: BuildingType, finished_only: bool| {
-        snapshot
-            .entities
-            .iter()
-            .filter(|e| e.entity_type == EntityType::Building(kind) && e.owner == Some(owner))
-            .filter(|e| !finished_only || e.construction.is_none())
-            .filter(|e| {
-                territory
+    // Foundations count toward the farm limit but not toward growth.
+    let farms = snapshot
+        .entities
+        .iter()
+        .filter(|e| {
+            e.owner == Some(owner)
+                && e.entity_type == EntityType::Building(BuildingType::Farm)
+                && territory
                     .city_at(owner, e.position[0], e.position[2])
-                    .is_some_and(|city| city.id == entity.id.0)
-            })
-            .count()
-    };
+                    .is_some_and(|c| c.id == entity.id.0)
+        })
+        .count();
     let mut parts = vec![match info.building_def(BuildingType::Farm)?.per_city {
-        Some(limit) => format!("Farms {} / {limit}", in_city(BuildingType::Farm, false)),
-        None => format!("Farms {}", in_city(BuildingType::Farm, false)),
+        Some(limit) => format!("Farms {farms} / {limit}"),
+        None => format!("Farms {farms}"),
     }];
+    if let Some(jobs) = jobs {
+        parts.push(jobs);
+        return Some(parts.join(" · "));
+    }
     for (kind, name) in [
         (BuildingType::Granary, "granary"),
         (BuildingType::LumberMill, "lumber mill"),
         (BuildingType::Smelter, "smelter"),
+        (BuildingType::Refinery, "refinery"),
         (BuildingType::Market, "market"),
         (shared::BuildingType::Temple, "temple"),
     ] {
-        if in_city(kind, true) > 0 {
+        if info.city_has(entity.id, kind) {
             parts.push(name.to_owned());
         }
     }
