@@ -2,6 +2,8 @@
 
 Keep the miniature proportions, natural materials and readable silhouettes. Judge motion at normal gameplay zoom and use it to show what a settlement is doing.
 
+See [ideas after 0.12.0](ideas.md) for the broader shortlist, suggested priorities and longer-term gameplay ideas.
+
 ## Merged
 
 - [x] [Units and movement](https://github.com/Nikolay-Pomytkin/rise-of-empires/pull/153) — updated anatomy, animations, movement speed and team colours. See the [unit review](miniatures.md).
