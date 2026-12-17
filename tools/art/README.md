@@ -15,6 +15,12 @@ The same pass also renders the HUD portraits: close-ups of each unit, building a
 
 See [Unit review](../../docs/miniatures.md) for the full roster, in-game checks and browser packing checks.
 
+## Ranged combat
+
+Run `python3 tools/art/combat/bake.py` from the repository root to rebuild `client/assets/sprites/combat.png`. The sheet packs 24-frame siege, shell and water impacts, smaller strike and discharge clips and four projectile stills. Keep the layout in sync with `client/src/arrows/effects.rs`. Each frame has a three-pixel transparent margin for linear sampling.
+
+The ground or contact point is halfway across and 70% down each cell. The muzzle flash points right from a quarter of the way across and halfway down. Land guns already fire in their attack sheets. If the models change, check their first-frame barrel positions in `client/src/arrows.rs` against the baked art.
+
 ## Building activity
 
 The map keeps the original building sprite and its pick bounds. Blender moves the horse rig, tagged wheel vertices, cloth and people in the actual lot so the fences, eaves and shadows cover them correctly. The packer keeps a soft mask around the full range of motion, with two transparent texels around each animation cell. The furnace glow and plume sheets are shared across eras.

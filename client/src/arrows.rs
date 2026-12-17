@@ -1,29 +1,22 @@
-//! Missiles in flight: each blow an archer, mounted archer or galley strikes
-//! looses an arrow from the shooter to its target (a slinger, the archers'
-//! first tier, a small stone flown the same way), and each a siege engine
-//! strikes flings a stone, higher and slower, that raises a puff of dust
-//! where it lands; the bombard, the first gun, fires its ball flat. From the Industrial era's tier on ([`FIREARMS_TIER`])
-//! they shoot with guns: riflemen and dragoons fire bullets, fast and flat,
-//! and guns and steam warships fire shells that burst where they land. A
-//! heavy warship looses a heavier stone, and from the Industrial tier a
-//! larger shell, still fired flat from the ship. A
-//! building that shoots (a castle) looses a volley of arrows from high on
-//! its walls, or of shots once its owner is in that era.
-//!
-//! Presentation only. The sim lands a ranged blow the moment it is struck
-//! (missiles always hit); a new blow shows as a rise in the shooter's
-//! `CombatState::strikes`, and the missile flies after it.
+//! Ranged combat presentation. Each new strike launches a projectile.
+//! The simulation resolves damage at the strike, independently of the art.
+//! The projectile and its contact clip keep playing if the target dies.
+
+mod effects;
+pub(crate) use effects::Effect;
+use effects::{Budget, Clip};
 
 use std::collections::HashMap;
 
 use bevy::ecs::system::NonSend;
 use bevy::prelude::*;
-use shared::{BuildingType, EntityId, EntityType, UnitType};
+use shared::{BuildingType, EntityId, EntityType, PlayerId, UnitType};
 
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
 use crate::iso::grid_to_screen;
+use crate::presentation::{CitizenVisual, VisualMap};
 use crate::render::layers;
 use crate::session::SimSession;
 
@@ -31,9 +24,6 @@ use crate::session::SimSession;
 const SPEED: f32 = 18.0;
 /// Shortest flight, in seconds, so a close shot is still seen.
 const SHORTEST: f32 = 0.15;
-/// Shaft size, in world px.
-const SHAFT: Vec2 = Vec2::new(16.0, 2.0);
-const COLOR: Color = Color::srgb(0.32, 0.22, 0.12);
 /// How far above its feet a shooter looses and a target is struck, in world
 /// px.
 const LOOSE_HEIGHT: f32 = 24.0;
@@ -46,42 +36,24 @@ const MOST_IN_A_VOLLEY: u32 = 6;
 
 /// Tiles a stone covers in a second: slower than an arrow.
 const STONE_SPEED: f32 = 8.0;
-/// A stone's colour, and its dust's.
-const STONE_COLOR: Color = Color::srgb(0.36, 0.33, 0.3);
-const DUST_COLOR: Color = Color::srgba(0.62, 0.55, 0.45, 0.7);
-/// Seconds a puff of dust takes to spread and settle, and how wide it
-/// spreads, in world px.
-const DUST_LIFE: f32 = 0.45;
-const DUST_REACH: f32 = 14.0;
-
-/// Tiles a bullet covers in a second, its streak's size in world px, and
-/// its colour.
+/// Tiles a bullet covers in a second.
 const BULLET_SPEED: f32 = 45.0;
-const STREAK: Vec2 = Vec2::new(7.0, 1.5);
-const BULLET_COLOR: Color = Color::srgb(1.0, 0.86, 0.55);
 /// Tiles a shell covers in a second: lobbed from a gun's high barrel, or
 /// fired flat from a ship's.
 const LOBBED_SHELL_SPEED: f32 = 11.0;
 const FLAT_SHELL_SPEED: f32 = 26.0;
-const SHELL_COLOR: Color = Color::srgb(0.16, 0.15, 0.14);
-/// A shell's burst: smoke, darker than a stone's dust.
-const BURST_COLOR: Color = Color::srgba(0.3, 0.28, 0.26, 0.75);
-
 /// The first tier (an era's: tier 3 is the Industrial era's) whose units
 /// shoot with guns.
 pub const FIREARMS_TIER: u8 = 3;
 /// The catapult line's tier that is a gun (the bombard), and the archers'
 /// first that shoots arrows rather than stones.
 const BOMBARD_TIER: u8 = 2;
-/// A slinger's stone, its radius in world px.
-const SLING_STONE: f32 = 1.6;
-
 /// What a unit looses: arrows, bullets, (a siege engine) a stone of this
 /// radius in world px, or (a gun) a shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Missile {
     Arrow,
-    /// A slinger's stone: flown like an arrow, landing without a puff.
+    /// A slinger's stone: flown like an arrow.
     Sling,
     Bullet,
     Stone(f32),
@@ -147,15 +119,14 @@ impl Missile {
         }
     }
 
-    /// Whether it raises a puff where it lands.
+    /// Whether the shot is heavy enough to throw up a column of water.
     fn bursts(self) -> bool {
         matches!(self, Missile::Stone(_) | Missile::Shell { .. })
     }
 }
 
 /// One missile, from `from` to `to` in world px.
-#[derive(Component)]
-pub struct Arrow {
+struct Flight {
     from: Vec2,
     to: Vec2,
     age: f32,
@@ -163,7 +134,7 @@ pub struct Arrow {
     missile: Missile,
 }
 
-impl Arrow {
+impl Flight {
     fn new(from: Vec2, to: Vec2, tiles: f32, missile: Missile) -> Self {
         let speed = match missile {
             Missile::Arrow | Missile::Sling => SPEED,
@@ -205,19 +176,79 @@ impl Arrow {
     }
 }
 
-/// A puff of dust where a stone came down.
-#[derive(Component)]
-pub struct Dust {
-    age: f32,
-    material: Handle<ColorMaterial>,
+/// Fog uses the entity position, not the offset of a muzzle, a volley or a
+/// wall's decorative curve. Recheck it at contact and while the clip plays.
+#[derive(Clone, Copy)]
+struct Endpoint {
+    grid: Vec2,
+    owner: Option<PlayerId>,
 }
 
-/// The shapes stones, shells and dust are drawn with, made once.
-#[derive(Clone)]
-pub struct StoneArt {
-    circle: Handle<Mesh>,
-    stone: Handle<ColorMaterial>,
-    shell: Handle<ColorMaterial>,
+impl Endpoint {
+    fn of(entity: &shared::EntitySnapshot) -> Self {
+        Self {
+            grid: Vec2::new(entity.position[0], entity.position[2]),
+            owner: entity.owner,
+        }
+    }
+
+    fn shown(self, fog: Option<&FogOfWar>, viewer: PlayerId) -> bool {
+        fog.is_none_or(|f| f.shows(viewer, self.owner, self.grid.x, self.grid.y))
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct Arrow {
+    path: Flight,
+    muzzle: Option<Endpoint>,
+    target: Endpoint,
+    water: bool,
+    flip: bool,
+}
+
+/// Height, forward reach and lateral offset of the flashes on the first
+/// attack frame, in world pixels. Match the eight baked headings. Infantry
+/// and field guns already have their own recoil, flash and powder smoke.
+fn barrel(unit: UnitType, tier: u8, heading: f32) -> Vec2 {
+    use UnitType::*;
+    let (height, reach, side) = match (unit, tier) {
+        (Archer, 3..) => (28., 46., -5.),
+        (MountedArcher, 3) => (52., 39., -4.),
+        (MountedArcher, 4..) => (24., 44., 0.),
+        (Catapult, 2) => (16., 22., 0.),
+        (Catapult, 3..) => (20., 42., 0.),
+        (Trebuchet, 3) => (45., 48., 0.),
+        (Trebuchet, 4..) => (55., 60., 0.),
+        _ => return Vec2::Y * LOOSE_HEIGHT,
+    };
+    let axis = Vec2::from_angle(heading + std::f32::consts::FRAC_PI_4);
+    let tip = axis * reach + axis.perp() * side;
+    Vec2::new(tip.x, height + tip.y * 0.5)
+}
+
+/// Project attachment points on the hull, using the row that is actually
+/// on screen. A ship can fire broadside without turning toward the target.
+fn hull(unit: UnitType, heading: f32, toward: Vec2) -> (Vec2, Vec2) {
+    let scale = match unit {
+        UnitType::HeavyWarship => 1.,
+        UnitType::Warship => 0.80,
+        _ => 0.48, // fishing boats and transports
+    };
+    let axis = Vec2::from_angle(heading);
+    let screen = |v: Vec2| grid_to_screen(v.x, v.y) * scale;
+    let turret = if toward.dot(axis) >= 0. { 0.92 } else { -0.76 };
+    let gun = screen(axis * turret) + Vec2::Y * (17. * scale);
+    // The near side points down the screen. For a bow-on view, move
+    // toward the near end instead of drawing the splash over the deck.
+    let near = |v: Vec2| if v.x + v.y > 0. { -v } else { v };
+    let beam = near(axis.perp());
+    let forward = if (axis.x + axis.y).abs() > 0.5 {
+        near(axis) * 0.87
+    } else {
+        axis * turret * 0.63
+    };
+    let waterline = screen(forward + beam * 0.55) - Vec2::Y * 4.;
+    (gun, waterline)
 }
 
 /// Loose a missile for every new blow by a unit that shoots, where the
@@ -230,37 +261,30 @@ pub fn loose_arrows(
     selection: Res<SelectionState>,
     fog: Option<Res<FogOfWar>>,
     curved_network: Res<crate::render::curved_walls::CurvedWallNetwork>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    mut stone_art: Local<Option<StoneArt>>,
+    visuals: Res<VisualMap>,
+    poses: Query<(&CitizenVisual, &Transform)>,
+    server: Res<AssetServer>,
+    mut art: Local<Option<Handle<Image>>>,
     // Blows each ranged unit had struck when last seen fighting (zero for
     // one not yet seen to fight), kept between fights.
     mut seen: Local<HashMap<EntityId, u32>>,
 ) {
-    let stone_art = stone_art
-        .get_or_insert_with(|| StoneArt {
-            circle: meshes.add(Circle::new(1.0)),
-            stone: materials.add(ColorMaterial::from(STONE_COLOR)),
-            shell: materials.add(ColorMaterial::from(SHELL_COLOR)),
-        })
-        .clone();
     if *state.get() != GameState::InGame {
         return;
     }
     let (Some(current), Some(info)) = (session.current.as_ref(), session.info.as_ref()) else {
         return;
     };
+    let art = art.get_or_insert_with(|| effects::atlas(&server));
     let me = selection.active_player;
     let mut now = HashMap::with_capacity(seen.len());
     for shooter in &current.entities {
         // What it looses, from how high, and how far from its centre the
         // arrows of a volley may start (a building's walls), in tiles.
-        let (missile, height, walls) = match shooter.entity_type {
-            EntityType::Unit(unit) if info.unit_def(unit).is_some_and(|def| def.is_ranged()) => (
-                Missile::of(unit, info.tier_of(shooter.owner, unit)),
-                LOOSE_HEIGHT,
-                None,
-            ),
+        let (missile, walls) = match shooter.entity_type {
+            EntityType::Unit(unit) if info.unit_def(unit).is_some_and(|def| def.is_ranged()) => {
+                (Missile::of(unit, info.tier_of(shooter.owner, unit)), None)
+            }
             EntityType::Building(kind) => match info.building_def(kind) {
                 // A town center shoots while a temple arms it; a gate once
                 // fitted with arrow slits (its snapshot `combat` then says
@@ -283,7 +307,7 @@ pub fn loose_arrows(
                         Missile::of_building(info.era_of(shooter.owner))
                     };
                     let half = def.footprint as f32 / 2.0;
-                    (missile, WALL_HEIGHT, Some(half))
+                    (missile, Some(half))
                 }
                 _ => continue,
             },
@@ -313,14 +337,19 @@ pub fn loose_arrows(
         else {
             continue;
         };
-        let mut from = Vec2::new(shooter.position[0], shooter.position[2]);
+        let source = Endpoint::of(shooter);
+        let target_site = Endpoint::of(&target);
+        if !source.shown(fog.as_deref(), me) && !target_site.shown(fog.as_deref(), me) {
+            continue;
+        }
+        let mut from = source.grid;
         if shooter.entity_type == EntityType::Building(BuildingType::Gate) {
             if let Some(pos) = curved_network.gate_tower_pos(crate::render::walls::tile_of(shooter))
             {
                 from = pos;
             }
         }
-        let mut to = Vec2::new(target.position[0], target.position[2]);
+        let mut to = target_site.grid;
         if matches!(target.entity_type, EntityType::Building(b) if b.is_wall()) {
             if let Some(pos) =
                 curved_network.piece_drawn_pos(crate::render::walls::tile_of(&target))
@@ -328,84 +357,79 @@ pub fn loose_arrows(
                 to = pos;
             }
         }
-        let shown = |owner, at: Vec2| {
-            fog.as_deref()
-                .is_none_or(|fog| fog.shows(me, owner, at.x, at.y))
-        };
-        if !shown(shooter.owner, from) && !shown(target.owner, to) {
-            continue;
-        }
-        // A unit looses one at a time; a building a volley, its arrows
-        // from about its walls.
-        let flights: Vec<(Vec2, Vec2)> = match walls {
-            None => vec![(from, to)],
-            Some(half) => {
-                let arrows = combat
-                    .strikes
-                    .wrapping_sub(before.unwrap_or(0))
-                    .clamp(1, MOST_IN_A_VOLLEY);
-                (0..arrows)
-                    .map(|k| volley_spread(from, to, half, k))
-                    .collect()
+        let pose = |entity: &shared::EntitySnapshot, site: Endpoint, toward: Vec2| {
+            if let Some((visual, transform)) = visuals
+                .root(entity.id)
+                .and_then(|root| poses.get(root).ok())
+            {
+                let offset =
+                    transform.translation.truncate() - grid_to_screen(site.grid.x, site.grid.y);
+                return (visual.displayed_heading(), visual.afloat(), offset);
             }
+            // A killed unit may only be in the previous snapshot.
+            let facing = entity.facing.map(Vec2::from).unwrap_or(toward);
+            (
+                facing.to_angle(),
+                !info.map().is_land(site.grid.x, site.grid.y),
+                Vec2::ZERO,
+            )
         };
-        for (from, to) in flights {
-            let arrow = Arrow::new(
-                grid_to_screen(from.x, from.y) + Vec2::Y * height,
-                grid_to_screen(to.x, to.y) + Vec2::Y * STRIKE_HEIGHT,
+        let (offset, needs_flash) = if let EntityType::Unit(unit) = shooter.entity_type {
+            let (heading, water, delta) = pose(shooter, source, to - from);
+            let offset = if water {
+                hull(unit, heading, to - from).0
+            } else {
+                barrel(unit, info.tier_of(shooter.owner, unit), heading)
+            };
+            (offset + delta, water)
+        } else {
+            (Vec2::Y * WALL_HEIGHT, true)
+        };
+        let muzzle = (needs_flash && matches!(missile, Missile::Bullet | Missile::Shell { .. }))
+            .then_some(source);
+        let (contact, water) = if let EntityType::Unit(unit) = target.entity_type {
+            let (heading, water, delta) = pose(&target, target_site, from - to);
+            let offset = if water {
+                hull(unit, heading, from - to).1
+            } else {
+                Vec2::Y * STRIKE_HEIGHT
+            };
+            (offset + delta, water)
+        } else {
+            (Vec2::Y * STRIKE_HEIGHT, false)
+        };
+        let count = if walls.is_some() {
+            combat
+                .strikes
+                .wrapping_sub(before.unwrap_or(0))
+                .clamp(1, MOST_IN_A_VOLLEY)
+        } else {
+            1
+        };
+        for k in 0..count {
+            let (from, to) = walls.map_or((from, to), |half| volley_spread(from, to, half, k));
+            let path = Flight::new(
+                grid_to_screen(from.x, from.y) + offset,
+                grid_to_screen(to.x, to.y) + contact,
                 from.distance(to),
                 missile,
             );
-            let (place, angle) = arrow.at(0.0);
-            let at = Transform::from_translation(place.extend(layers::OVERLAY - 0.5));
-            match missile {
-                Missile::Arrow => {
-                    commands.spawn((
-                        Sprite {
-                            color: COLOR,
-                            custom_size: Some(SHAFT),
-                            ..default()
-                        },
-                        at.with_rotation(Quat::from_rotation_z(angle)),
-                        arrow,
-                    ));
-                }
-                Missile::Bullet => {
-                    commands.spawn((
-                        Sprite {
-                            color: BULLET_COLOR,
-                            custom_size: Some(STREAK),
-                            ..default()
-                        },
-                        at.with_rotation(Quat::from_rotation_z(angle)),
-                        arrow,
-                    ));
-                }
-                Missile::Sling => {
-                    commands.spawn((
-                        Mesh2d(stone_art.circle.clone()),
-                        MeshMaterial2d(stone_art.stone.clone()),
-                        at.with_scale(Vec3::splat(SLING_STONE)),
-                        arrow,
-                    ));
-                }
-                Missile::Stone(radius) => {
-                    commands.spawn((
-                        Mesh2d(stone_art.circle.clone()),
-                        MeshMaterial2d(stone_art.stone.clone()),
-                        at.with_scale(Vec3::splat(radius)),
-                        arrow,
-                    ));
-                }
-                Missile::Shell { radius, .. } => {
-                    commands.spawn((
-                        Mesh2d(stone_art.circle.clone()),
-                        MeshMaterial2d(stone_art.shell.clone()),
-                        at.with_scale(Vec3::splat(radius)),
-                        arrow,
-                    ));
-                }
+            let (place, angle) = path.at(0.);
+            let mut at = Transform::from_translation(place.extend(layers::FOG - 0.1));
+            if matches!(missile, Missile::Arrow | Missile::Bullet) {
+                at.rotation = Quat::from_rotation_z(angle);
             }
+            commands.spawn((
+                effects::projectile(art, missile),
+                at,
+                Arrow {
+                    path,
+                    muzzle,
+                    target: target_site,
+                    water,
+                    flip: (shooter.id.0 as u32 ^ combat.strikes ^ k) & 1 == 1,
+                },
+            ));
         }
     }
     *seen = now;
@@ -422,63 +446,81 @@ fn volley_spread(from: Vec2, to: Vec2, half: f32, k: u32) -> (Vec2, Vec2) {
     (start, land)
 }
 
-/// Move missiles along their arcs and remove those that have landed, a
-/// stone leaving a puff of dust. They hang in the air while the game is
-/// paused.
+/// Pause the missiles and their clips together. Discharge and contact are
+/// separate visibility events, even if the same projectile connects them.
 #[allow(clippy::type_complexity)]
 pub fn fly_arrows(
     mut commands: Commands,
     time: Res<Time>,
     state: Res<State<GameState>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    mut arrows: Query<(Entity, &mut Arrow, &mut Transform, Option<&Mesh2d>), Without<Dust>>,
-    mut dust: Query<(Entity, &mut Dust, &mut Transform), Without<Arrow>>,
+    selection: Res<SelectionState>,
+    fog: Option<Res<FogOfWar>>,
+    mut arrows: Query<(Entity, &mut Arrow, &mut Transform, &Sprite)>,
+    mut effects: Query<(Entity, &mut Effect, &mut Sprite), Without<Arrow>>,
 ) {
     if *state.get() != GameState::InGame {
         return;
     }
-    for (entity, mut arrow, mut transform, mesh) in arrows.iter_mut() {
-        arrow.age += time.delta_secs();
-        let t = arrow.age / arrow.flight;
+    let shown = |site: Endpoint| site.shown(fog.as_deref(), selection.active_player);
+    let dt = time.delta_secs();
+    let mut budget = Budget(0);
+    for (entity, mut effect, mut sprite) in &mut effects {
+        if shown(effect.site) && effect.advance(dt, &mut sprite) {
+            budget.0 += 1;
+        } else {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (entity, mut shot, mut transform, sprite) in &mut arrows {
+        let shot = &mut *shot;
+        let path = &mut shot.path;
+        if let Some(site) = shot.muzzle.take().filter(|s| shown(*s)) {
+            let angle = path.at(0.).1;
+            let size = if path.missile.bursts() { 54. } else { 25. };
+            budget.spawn(
+                &mut commands,
+                &sprite.image,
+                site,
+                path.from,
+                Clip::Flash,
+                size,
+                angle,
+                false,
+            );
+            budget.spawn(
+                &mut commands,
+                &sprite.image,
+                site,
+                path.from + Vec2::from_angle(angle) * size * 0.22,
+                Clip::Smoke,
+                size * 1.2,
+                0.,
+                shot.flip,
+            );
+        }
+        path.age += dt;
+        let t = path.age / path.flight;
         if t >= 1.0 {
             commands.entity(entity).despawn();
-            if let (true, Some(mesh)) = (arrow.missile.bursts(), mesh) {
-                let color = match arrow.missile {
-                    Missile::Shell { .. } => BURST_COLOR,
-                    _ => DUST_COLOR,
-                };
-                let material = materials.add(ColorMaterial::from(color));
-                commands.spawn((
-                    Mesh2d(mesh.0.clone()),
-                    MeshMaterial2d(material.clone()),
-                    Transform::from_translation(arrow.to.extend(layers::OVERLAY - 0.6))
-                        .with_scale(Vec3::new(2.0, 1.0, 1.0)),
-                    Dust { age: 0.0, material },
-                ));
+            if shown(shot.target) {
+                let (clip, size) = Clip::impact(path.missile, shot.water);
+                budget.spawn(
+                    &mut commands,
+                    &sprite.image,
+                    shot.target,
+                    path.to,
+                    clip,
+                    size,
+                    0.,
+                    shot.flip,
+                );
             }
             continue;
         }
-        let (place, angle) = arrow.at(t);
+        let (place, angle) = path.at(t);
         transform.translation = place.extend(transform.translation.z);
-        if matches!(arrow.missile, Missile::Arrow | Missile::Bullet) {
+        if matches!(path.missile, Missile::Arrow | Missile::Bullet) {
             transform.rotation = Quat::from_rotation_z(angle);
-        }
-    }
-    // Dust spreads flat over the ground (twice as wide as it is deep, as
-    // the camera sees the ground) and fades.
-    for (entity, mut puff, mut transform) in dust.iter_mut() {
-        puff.age += time.delta_secs();
-        let k = puff.age / DUST_LIFE;
-        if k >= 1.0 {
-            materials.remove(&puff.material);
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let spread = DUST_REACH * (0.35 + 0.65 * (1.0 - (1.0 - k) * (1.0 - k)));
-        transform.scale = Vec3::new(spread, spread * 0.5, 1.0);
-        if let Some(mut material) = materials.get_mut(&puff.material) {
-            let alpha = material.color.alpha();
-            material.color = material.color.with_alpha(alpha.min(0.75 * (1.0 - k)));
         }
     }
 }
@@ -488,8 +530,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_bore_and_waterline_follow_the_displayed_heading() {
+        let right = -std::f32::consts::FRAC_PI_4;
+        let muzzle = barrel(UnitType::Trebuchet, 4, right);
+        assert!(muzzle.distance(Vec2::new(60., 55.)) < 0.1);
+        for i in 0..16 {
+            let heading = std::f32::consts::TAU * i as f32 / 16.;
+            let (gun, contact) = hull(UnitType::HeavyWarship, heading, Vec2::X);
+            assert!(contact.y < -12., "splash must stay below deck at {i}");
+            assert!(gun.y > contact.y);
+        }
+    }
+
+    #[test]
+    fn fog_checks_each_end_and_a_pause_freezes_live_effects() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::time::Duration;
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<SelectionState>();
+        world.insert_resource(State::new(GameState::InGame));
+        let mut fog = FogOfWar::new(16, default(), default());
+        let target = Endpoint {
+            grid: Vec2::new(8., 0.),
+            owner: Some(PlayerId(2)),
+        };
+        let source = Endpoint {
+            grid: Vec2::new(-8., 0.),
+            ..target
+        };
+        fog.restamp(&[(source.grid, 3.)]);
+        world.insert_resource(fog);
+        let launch = |world: &mut World, muzzle, target| {
+            world.spawn((
+                Sprite::default(),
+                Arrow {
+                    path: Flight::new(Vec2::ZERO, Vec2::X * 12., 1., Missile::Bullet),
+                    muzzle: Some(muzzle),
+                    target,
+                    water: false,
+                    flip: false,
+                },
+            ));
+        };
+        let step = |world: &mut World, ms| {
+            world
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(ms));
+            world.run_system_once(fly_arrows).unwrap();
+            world
+                .query::<&Effect>()
+                .iter(world)
+                .map(|fx| fx.site.grid)
+                .collect::<Vec<_>>()
+        };
+        launch(&mut world, source, target);
+        assert_eq!(step(&mut world, 10), [source.grid; 2]);
+        world.insert_resource(State::new(GameState::Paused));
+        assert_eq!(step(&mut world, 1000), [source.grid; 2]);
+        assert_eq!(world.query::<&Arrow>().iter(&world).count(), 1);
+        world.insert_resource(State::new(GameState::InGame));
+        world.resource_mut::<FogOfWar>().restamp(&[]);
+        assert!(step(&mut world, 200).is_empty());
+        launch(&mut world, source, target);
+        assert!(step(&mut world, 10).is_empty());
+        world
+            .resource_mut::<FogOfWar>()
+            .restamp(&[(target.grid, 3.)]);
+        assert_eq!(step(&mut world, 200), [target.grid]);
+        assert!(step(&mut world, 400).is_empty());
+        assert_eq!(world.query::<&Arrow>().iter(&world).count(), 0);
+    }
+
+    #[test]
     fn an_arrow_arcs_from_shooter_to_target() {
-        let arrow = Arrow::new(Vec2::ZERO, Vec2::new(100.0, 0.0), 5.0, Missile::Arrow);
+        let arrow = Flight::new(Vec2::ZERO, Vec2::new(100.0, 0.0), 5.0, Missile::Arrow);
         let (start, rising) = arrow.at(0.0);
         let (top, level) = arrow.at(0.5);
         let (end, falling) = arrow.at(1.0);
@@ -535,8 +650,8 @@ mod tests {
             Missile::Stone(_)
         ));
         let to = Vec2::new(100.0, 0.0);
-        let arrow = Arrow::new(Vec2::ZERO, to, 5.0, Missile::Arrow);
-        let stone = Arrow::new(Vec2::ZERO, to, 5.0, Missile::of(UnitType::Catapult, 1));
+        let arrow = Flight::new(Vec2::ZERO, to, 5.0, Missile::Arrow);
+        let stone = Flight::new(Vec2::ZERO, to, 5.0, Missile::of(UnitType::Catapult, 1));
         assert!(stone.arc() > arrow.arc());
         assert!(stone.flight > arrow.flight);
         let (end, _) = stone.at(1.0);
@@ -595,7 +710,7 @@ mod tests {
         // A bullet is quicker and flatter than an arrow; a gun's shell is
         // lobbed like a stone, a ship's flies flatter.
         let to = Vec2::new(200.0, 0.0);
-        let shot = |missile| Arrow::new(Vec2::ZERO, to, 10.0, missile);
+        let shot = |missile| Flight::new(Vec2::ZERO, to, 10.0, missile);
         let (arrow, bullet) = (shot(Missile::Arrow), shot(Missile::Bullet));
         assert!(bullet.flight < arrow.flight && bullet.arc() < arrow.arc());
         let lobbed = shot(Missile::of(Catapult, FIREARMS_TIER));
