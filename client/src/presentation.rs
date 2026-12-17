@@ -477,7 +477,7 @@ pub(crate) fn teardown_match(
             With<Silhouette>,
             With<Fading>,
             With<crate::arrows::Arrow>,
-            With<crate::arrows::Dust>,
+            With<crate::arrows::Effect>,
         )>,
     >,
 ) {
