@@ -30,6 +30,7 @@ use crate::render::{
 use crate::session::SimSession;
 
 mod construction;
+mod destruction;
 pub(crate) mod locomotion;
 
 use construction::{Site, Worksites};
@@ -305,6 +306,7 @@ pub struct PresentationPlugin;
 impl Plugin for PresentationPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VisualMap>()
+            .init_resource::<destruction::DamageArt>()
             .init_resource::<NodeVisuals>()
             .init_resource::<crate::rare_sites::RareVisuals>()
             .init_resource::<FarmStages>()
@@ -348,6 +350,9 @@ impl Plugin for PresentationPlugin {
                 Update,
                 (
                     sync_presentation,
+                    destruction::scorch,
+                    destruction::collapse,
+                    destruction::settle,
                     sync_nodes,
                     crate::rare_sites::sync_rare_sites,
                     show_wonder_tops,
@@ -469,6 +474,7 @@ pub(crate) fn teardown_match(
         Entity,
         Or<(
             With<SimVisual>,
+            With<destruction::Remains>,
             With<TerrainChunk>,
             With<SelectionRing>,
             With<HealthBar>,
@@ -655,7 +661,7 @@ pub fn sync_presentation(
         };
         if map.entities.get(&entity.id).is_some_and(redraw) {
             if let Some(link) = map.entities.remove(&entity.id) {
-                despawn_link(&mut commands, link, false);
+                despawn_link(&mut commands, entity.id, link, false);
             }
         }
         let selected = selection.selected.contains(&entity.id);
@@ -897,7 +903,7 @@ pub fn sync_presentation(
             let seen = roots
                 .get(link.root)
                 .is_ok_and(|(visual, ..)| visual.revealed);
-            despawn_link(&mut commands, link, link.fades && seen);
+            despawn_link(&mut commands, id, link, link.fades && seen);
         }
     }
 }
@@ -1652,6 +1658,11 @@ fn spawn_visual(
             sprite.anchor,
         );
         if matches!(entity.entity_type, EntityType::Building(_)) {
+            if let Some(tiles) = footprint_tiles {
+                commands
+                    .entity(root)
+                    .insert(destruction::Structure::new(tiles));
+            }
             if let Some(activity) = crate::render::activity::Activity::for_sprite(&root_sprite) {
                 commands.entity(root).insert(activity);
             }
@@ -1861,12 +1872,15 @@ pub(crate) fn show_wonder_tops(
 
 /// Remove a visual and everything drawn with it. One that was in view
 /// and `fades` is left to fade out instead of vanishing.
-fn despawn_link(commands: &mut Commands, link: VisualLink, fade: bool) {
+fn despawn_link(commands: &mut Commands, id: EntityId, link: VisualLink, fade: bool) {
     if fade {
-        commands
-            .entity(link.root)
-            .remove::<(SimVisual, CitizenVisual)>()
-            .insert(Fading { left: FADE_SECONDS });
+        let mut root = commands.entity(link.root);
+        root.remove::<(SimVisual, CitizenVisual)>();
+        if let Some(fall) = destruction::Falling::from_link(id, &link) {
+            root.insert(fall);
+        } else {
+            root.insert(Fading { left: FADE_SECONDS });
+        }
     } else {
         commands.entity(link.root).despawn();
     }

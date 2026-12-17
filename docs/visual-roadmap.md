@@ -37,6 +37,12 @@ ROE_SCENERY=1 ROE_HOUR=14.7 cargo run -p client -- --dev-capture worksites targe
 
 The second view compares four barracks at 12%, 42%, 76% and completion. Omit `ROE_SCENERY` for a still comparison or set `ROE_HOUR=22` to check the team colours after dark.
 
+### Building damage and collapse
+
+Compare the [European keep](destruction/keep.webp) and the [industrial Asian city](destruction/city.webp). These staged native captures show 69%, 43% and 19% health, followed by destruction. Look for smoke at 75% health, fire at 50% and spreading fire at 25%. Repairs reverse the stages.
+
+The walls give way first, followed by the roof. The building's own artwork and team paint break apart together. A little fire survives in the wreckage. Rubble clears after eight seconds or when a visible replacement overlaps it. It never blocks movement or building placement. A cancelled construction site still fades away.
+
 ## 2. Late-era cultural identity
 
 European, Mediterranean and Asian cities, temples, markets, libraries and universities now keep their regional architecture through the Information Age.
