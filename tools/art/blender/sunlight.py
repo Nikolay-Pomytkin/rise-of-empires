@@ -48,6 +48,11 @@ PANES = {
     "info_glass": 0.25,
     "indmerch_lamp_glass": 0.85,
     "ind_clock": 0.35,
+    "market_pavilion_glass": 0.23,
+    "market_arcade_glass": 0.10,
+    "market_arcade_shop": 0.46,
+    # Light the continuous strips without projecting a pool from every panel.
+    "market_arcade_sign": 0.76,
 }
 
 
@@ -91,6 +96,9 @@ ARCADE_LIGHTS = {
     **{"lumber_camp" + c: [(0.66, 0.05, 0.62)] for c in ("", "_mediterranean")},
     **{"lumber_mill" + c: [(0.29, -0.25, 0.72)] for c in ("", "_mediterranean")},
     "market_ancient": [(0.56, -0.29, 0.51)],
+    "market_mediterranean_industrial": [(0.15, -0.36, 0.76), (-0.61, -0.76, 0.56)],
+    "market_mediterranean_modern": [(0.37, -0.81, 0.54)],
+    "market_asian_modern": [(-1.31, 0.12, 0.51), (0.57, -0.84, 0.48)],
     "market_mediterranean_ancient": [(-0.76, 0.70, 1.23), (0.91, 0.70, 1.23)],
     "market_mediterranean": [
         (-0.86, 0.64, 0.76),

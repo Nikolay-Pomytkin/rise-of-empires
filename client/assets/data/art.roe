@@ -355,6 +355,10 @@
         "town_center_asian_modern": (path: "sprites/buildings/town_center_asian_modern_{layer}.png", size: (961, 601), anchor: (478.64, 241.32), footprint: 848.5, pick: Some((40, 14, 930, 598))),
         "town_center_large_asian_industrial": (path: "sprites/buildings/town_center_large_asian_industrial_{layer}.png", size: (1003, 645), anchor: (478.64, 241.32), footprint: 848.5, pick: Some((13, 15, 931, 642))),
         "town_center_large_asian_modern": (path: "sprites/buildings/town_center_large_asian_modern_{layer}.png", size: (1003, 735), anchor: (478.64, 241.32), footprint: 848.5, pick: Some((35, 15, 904, 732))),
+        "market_asian_industrial": (path: "sprites/buildings/market_asian_industrial_{layer}.png", size: (702, 523), anchor: (287.12, 147.56), footprint: 509.1, pick: Some((6, 3, 571, 521))),
+        "market_mediterranean_industrial": (path: "sprites/buildings/market_mediterranean_industrial_{layer}.png", size: (592, 500), anchor: (287.12, 147.56), footprint: 509.1, pick: Some((9, 3, 571, 498))),
+        "market_mediterranean_modern": (path: "sprites/buildings/market_mediterranean_modern_{layer}.png", size: (666, 452), anchor: (287.12, 137.56), footprint: 509.1, pick: Some((5, 6, 554, 449))),
+        "market_asian_modern": (path: "sprites/buildings/market_asian_modern_{layer}.png", size: (592, 544), anchor: (287.12, 139.56), footprint: 509.1, pick: Some((5, 4, 561, 541))),
     },
     citizen: (
         sheet: "sprites/units/citizen_{anim}_{layer}.png",
@@ -1371,5 +1375,9 @@
         "town_center_asian_modern": "sprites/portraits/town_center_asian_modern_{layer}.png",
         "town_center_large_asian_industrial": "sprites/portraits/town_center_large_asian_industrial_{layer}.png",
         "town_center_large_asian_modern": "sprites/portraits/town_center_large_asian_modern_{layer}.png",
+        "market_asian_industrial": "sprites/portraits/market_asian_industrial_{layer}.png",
+        "market_mediterranean_industrial": "sprites/portraits/market_mediterranean_industrial_{layer}.png",
+        "market_mediterranean_modern": "sprites/portraits/market_mediterranean_modern_{layer}.png",
+        "market_asian_modern": "sprites/portraits/market_asian_modern_{layer}.png",
     },
 )

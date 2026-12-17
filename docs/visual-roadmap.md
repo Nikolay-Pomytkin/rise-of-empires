@@ -20,7 +20,7 @@ Use the occupied university benches as a model. Tie activity to existing game st
 - [x] Carry gusts through freestanding flags, banners and tree canopies.
 - [x] Show construction progress through distinct visual stages.
 
-[Watch the district in motion](living-settlements.webp). The 37 building looks include seven stables, six mills, eight smelters, eight markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
+[Watch the district in motion](living-settlements.webp). The 41 animated building looks include seven stables, six mills, eight smelters, twelve markets and eight barracks. Only your own barracks signal the production queue. Switch off **Scenery and building effects** for the still versions.
 
 ### Wind and construction
 
@@ -42,7 +42,7 @@ The second view compares four barracks at 12%, 42%, 76% and completion. Omit `RO
 Industrial and Modern temples already retain their cultural identity. Extend that distinction to the European, Mediterranean and Asian versions of the following buildings through the Information Age.
 
 - [x] Small, Large and Major Cities
-- [ ] Markets
+- [x] Markets
 - [ ] Libraries
 - [ ] Universities
 
@@ -62,6 +62,18 @@ The native comparisons use the same camera at gameplay zoom. Four, five and nine
 | Modern | European | [Day](landscape/skylines/small-modern-european-day.webp) · [Night](landscape/skylines/small-modern-european-night.webp) | [Day](landscape/skylines/large-modern-european-day.webp) · [Night](landscape/skylines/large-modern-european-night.webp) | [Day](landscape/skylines/modern-european-day.webp) · [Night](landscape/skylines/modern-european-night.webp) |
 | Modern | Mediterranean | [Day](landscape/skylines/small-modern-mediterranean-day.webp) · [Night](landscape/skylines/small-modern-mediterranean-night.webp) | [Day](landscape/skylines/large-modern-mediterranean-day.webp) · [Night](landscape/skylines/large-modern-mediterranean-night.webp) | [Day](landscape/skylines/modern-mediterranean-day.webp) · [Night](landscape/skylines/modern-mediterranean-night.webp) |
 | Modern | Asian | [Day](landscape/skylines/small-modern-asian-day.webp) · [Night](landscape/skylines/small-modern-asian-night.webp) | [Day](landscape/skylines/large-modern-asian-day.webp) · [Night](landscape/skylines/large-modern-asian-night.webp) | [Day](landscape/skylines/modern-asian-day.webp) · [Night](landscape/skylines/modern-asian-night.webp) |
+
+### Regional markets
+
+Each market keeps its 3×3 lot. The European glass hall and shopping arcade retain their original designs. Mediterranean traders move from a terracotta fruit exchange to a curved pavilion with a juice counter. Asian shopkeepers sell under lanterns, then beneath a rooftop noodle sign.
+
+Day and night use the same native camera at gameplay zoom. Trade shows one 5.6-second exchange up close with **Scenery and building effects** enabled.
+
+| Culture | Industrial | Modern |
+| --- | --- | --- |
+| European | [Day](landscape/markets/industrial-european-day.webp) · [Night](landscape/markets/industrial-european-night.webp) · [Trade](landscape/markets/industrial-european-move.webp) | [Day](landscape/markets/modern-european-day.webp) · [Night](landscape/markets/modern-european-night.webp) · [Trade](landscape/markets/modern-european-move.webp) |
+| Mediterranean | [Day](landscape/markets/industrial-mediterranean-day.webp) · [Night](landscape/markets/industrial-mediterranean-night.webp) · [Trade](landscape/markets/industrial-mediterranean-move.webp) | [Day](landscape/markets/modern-mediterranean-day.webp) · [Night](landscape/markets/modern-mediterranean-night.webp) · [Trade](landscape/markets/modern-mediterranean-move.webp) |
+| Asian | [Day](landscape/markets/industrial-asian-day.webp) · [Night](landscape/markets/industrial-asian-night.webp) · [Trade](landscape/markets/industrial-asian-move.webp) | [Day](landscape/markets/modern-asian-day.webp) · [Night](landscape/markets/modern-asian-night.webp) · [Trade](landscape/markets/modern-asian-move.webp) |
 
 ## 3. Terrain and environment
 

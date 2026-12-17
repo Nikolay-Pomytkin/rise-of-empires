@@ -3463,8 +3463,9 @@ mod tests {
     }
 
     #[test]
-    fn temples_keep_their_culture_through_every_age() {
+    fn temples_and_markets_keep_their_culture_through_every_age() {
         let keys = era_keys();
+        let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
         for culture in Culture::ALL {
             for era in 1..=4 {
@@ -3475,19 +3476,24 @@ mod tests {
                     &catalog.own_era_looks,
                     |name| catalog.looks.contains_key(name),
                 );
-                let mut expected = cultured("temple", culture);
-                if let Some(age) = era_key(&keys, era) {
-                    expected.push('_');
-                    expected.push_str(age);
+                for kind in ["temple", "market"] {
+                    let mut expected = cultured(kind, culture);
+                    if let Some(age) = era_key(&keys, era) {
+                        expected.push('_');
+                        expected.push_str(age);
+                    }
+                    assert_eq!(wanted[&expected], [culture], "{expected}");
+                    assert_eq!(catalog.groups[&expected], Group::Culture(culture));
+                    assert!(manifest.portraits.contains_key(&expected), "{expected}");
+                    assert!(
+                        crate::render::sunlight::frames().contains_key(&expected),
+                        "{expected}"
+                    );
+                    assert_eq!(
+                        wanted.keys().filter(|name| name.starts_with(kind)).count(),
+                        1
+                    );
                 }
-                assert_eq!(wanted[&expected], [culture]);
-                assert_eq!(
-                    wanted
-                        .keys()
-                        .filter(|name| name.starts_with("temple"))
-                        .count(),
-                    1
-                );
             }
         }
     }

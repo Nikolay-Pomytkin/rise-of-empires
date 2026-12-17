@@ -776,6 +776,8 @@ for _key, (_rig, *_settings) in UNITS.items():
 # Install one builder for both cameras, after era and culture inheritance.
 # Each port is dressed facing the sea (+X), then turned as a complete scene.
 def _register_quarters():
+    import market_asian
+    import market_mediterranean
     import quarter_ancient
     import quarter_late
     import quarter_medieval
@@ -802,9 +804,26 @@ def _register_quarters():
                 STATIC[name] = (temple, (-1.61, -1.61, 0), (1.61, 1.61, height), True)
                 aim, width = sanctuaries.PORTRAIT_FRAMING[name]
                 PORTRAITS[name] = (temple, (0, 0, aim), width, 21, True)
+                if culture:
+                    # The clock hall and galleria already use the European slot.
+                    shops = market_asian if culture == "_asian" else market_mediterranean
+
+                    def market(m=shops, c=culture[1:], era=age):
+                        modern = era == "modern"
+                        p = quarter_medieval.Yard(c, 513 if modern else 312, 1.5)
+                        m.build(p, modern)
+                        p.finish("market", era=era)
+                        building_finish.finish(bpy.context.scene)
+
+                    name = "market" + suffix
+                    STATIC[name] = (market, (-1.61, -1.61, 0), (1.61, 1.61, 2.8), True)
+                    aim, width = quarter_late.PORTRAIT_FRAMING[name]
+                    PORTRAITS[name] = (market, aim, width, 21, True)
             for kind in (*CULTURE_BUILDINGS, "university", *stages):
                 name = kind + suffix
-                if name not in STATIC or (module is quarter_late and kind == "temple"):
+                if name not in STATIC:
+                    continue
+                if module is quarter_late and (kind == "temple" or (culture and kind == "market")):
                     continue
                 if suffix == "_asian" and kind in quarter_medieval.KEEP:
                     continue
