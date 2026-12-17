@@ -16,6 +16,11 @@
 //! the human's input. A decision ([`decide`]) depends only on what it is
 //! given, that generator's state included.
 
+mod strategy;
+mod tactics;
+pub use strategy::Strategy;
+use tactics::Campaign;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
@@ -37,6 +42,8 @@ use crate::{
 /// How one difficulty level plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiProfile {
+    /// Its economic and military priorities, determined by the match and seat.
+    pub strategy: Strategy,
     /// Ticks between decisions.
     pub think_interval: u64,
     /// Citizens it trains up to.
@@ -107,6 +114,7 @@ impl AiProfile {
     /// every opponent at that level is a variation on.
     pub fn for_difficulty(difficulty: AiDifficulty) -> Self {
         let plain = Self {
+            strategy: Strategy::Balanced,
             think_interval: 0,
             citizens: 0,
             soldiers: 0,
@@ -188,7 +196,15 @@ impl AiProfile {
     /// pauses for a different while after each purchase, so two opponents
     /// with the same leanings still drift apart.
     pub fn for_opponent(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> Self {
-        Self::for_difficulty(difficulty).tempered(&mut Dice::for_opponent(seed, player))
+        Self::opening(difficulty, seed, player).0
+    }
+
+    fn opening(difficulty: AiDifficulty, seed: u64, player: PlayerId) -> (Self, Dice) {
+        let mut dice = Dice::for_opponent(seed, player);
+        let profile = Self::for_difficulty(difficulty)
+            .tempered(&mut dice)
+            .specialize(Strategy::for_seat(difficulty, seed, player));
+        (profile, dice)
     }
 
     fn tempered(mut self, dice: &mut Dice) -> Self {
@@ -264,7 +280,7 @@ impl Dice {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct AiController {
     difficulty: AiDifficulty,
     /// How this opponent plays: its difficulty, with its own temperament.
@@ -278,7 +294,7 @@ struct AiController {
 
 /// What an opponent carries from one decision to the next, besides what it
 /// can see in the world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Mind {
     /// Its source of chance: the wait between decisions, its whims, the
     /// length of its pauses.
@@ -286,18 +302,21 @@ struct Mind {
     /// It orders no unit or building before this tick (see
     /// [`AiProfile::breather`]).
     rest_until: u64,
+    campaign: Campaign,
 }
 
 /// Where one computer opponent's mind is, as a saved match keeps it: the
 /// sequence number of its next command, the tick of its next decision, its
-/// generator's state and the end of its current pause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// generator's state, spending pause and any expedition in the field.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedOpponent {
     pub player: u8,
     pub next_sequence: u64,
     pub next_think: u64,
     pub dice: u64,
     pub rest_until: u64,
+    #[serde(default)]
+    campaign: Campaign,
 }
 
 /// The computer-controlled players in this match.
@@ -318,8 +337,7 @@ impl AiPlayers {
 
     /// Hand `player` to the computer, in the match seeded with `seed`.
     pub fn add(&mut self, player: PlayerId, difficulty: AiDifficulty, seed: u64) {
-        let mut dice = Dice::for_opponent(seed, player);
-        let profile = AiProfile::for_difficulty(difficulty).tempered(&mut dice);
+        let (profile, mut dice) = AiProfile::opening(difficulty, seed, player);
         // Opponents get going at different moments: some at once, some
         // after as long as their longest pause, or ten of their usual waits
         // if that is sooner (a hard opponent is never slow off the mark).
@@ -335,6 +353,7 @@ impl AiPlayers {
                 mind: Mind {
                     dice,
                     rest_until: 0,
+                    campaign: Campaign::default(),
                 },
             },
         );
@@ -372,6 +391,7 @@ impl AiPlayers {
                 next_think: c.next_think,
                 dice: c.mind.dice.0,
                 rest_until: c.mind.rest_until,
+                campaign: c.mind.campaign.clone(),
             })
             .collect()
     }
@@ -390,16 +410,17 @@ impl AiPlayers {
             controller.next_think = opponent.next_think;
             controller.mind.dice = Dice(opponent.dice);
             controller.mind.rest_until = opponent.rest_until;
+            controller.mind.campaign.clone_from(&opponent.campaign);
         }
         true
     }
 
     /// Everything about each opponent that decides its future, for the
     /// state hash: (player, difficulty, next command sequence, tick of its
-    /// next decision, generator state, end of its current pause). Its
+    /// next decision, generator state, end of its current pause, campaign). Its
     /// profile is not listed: it follows from the match seed, the player and
     /// the difficulty.
-    pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 6]> + '_ {
+    pub(crate) fn fingerprint(&self) -> impl Iterator<Item = [u64; 7]> + '_ {
         self.controllers.iter().map(|(id, c)| {
             [
                 u64::from(*id),
@@ -408,6 +429,7 @@ impl AiPlayers {
                 c.next_think,
                 c.mind.dice.0,
                 c.mind.rest_until,
+                c.mind.campaign.fingerprint(),
             ]
         })
     }
@@ -542,6 +564,10 @@ struct UnitView {
     moving: bool,
     /// Fighting, or under orders to.
     engaged: bool,
+    /// Close enough to strike, as opposed to still marching.
+    in_range: bool,
+    /// Health, as a percentage of the current tier's maximum.
+    health: u32,
     /// A fishing boat sent to a fish site.
     fishing: bool,
     /// A caravan with a trade route, or waiting at its market for one.
@@ -638,6 +664,7 @@ type AiUnits<'w, 's> = Query<
         Option<&'static CitizenTask>,
         Option<&'static MoveTarget>,
         Option<&'static Combatant>,
+        &'static Health,
         Option<&'static Fisher>,
         Option<&'static Trader>,
         (Option<&'static Inside>, Option<&'static Merchant>),
@@ -751,8 +778,19 @@ fn collect_view(
     rares: &MapRares,
 ) -> WorldView {
     let mut view = WorldView::default();
-    for (sim, owner, pos, unit, task, target, fighter, fisher, trader, (inside, merchant)) in
-        units.iter()
+    for (
+        sim,
+        owner,
+        pos,
+        unit,
+        task,
+        target,
+        fighter,
+        health,
+        fisher,
+        trader,
+        (inside, merchant),
+    ) in units.iter()
     {
         view.units.push(UnitView {
             id: sim.id,
@@ -763,6 +801,8 @@ fn collect_view(
             task: task.map(|task| task.task),
             moving: target.is_some(),
             engaged: fighter.is_some_and(|f| f.engaged()),
+            in_range: fighter.is_some_and(|f| f.in_range),
+            health: health.current.saturating_mul(100) / health.max.max(1),
             fishing: fisher.is_some_and(|f| f.node.is_some()),
             trading: trader.is_some_and(|t| t.home.is_some() || t.away.is_some()),
             inside: inside.map(|inside| inside.0),
@@ -915,9 +955,7 @@ fn decide(
 
     turn.resume_abandoned_sites();
     turn.employ_idle_citizens();
-    if !turn.defend() && !turn.attack() {
-        turn.muster_soldiers();
-    }
+    turn.command_army(&mut mind.campaign);
     turn.trade_at_the_market();
     // Units with work to go back to (boats, caravans, merchants, a wonder's
     // crew) are sent every turn, whatever it is saving for: the gold they
@@ -1402,59 +1440,6 @@ impl<'a> Turn<'a> {
         LAND_ARMY.iter().map(|unit| self.count_units(*unit)).sum()
     }
 
-    /// Send the army against enemy soldiers inside its borders: every
-    /// soldier not already fighting attack-moves on the nearest intruder.
-    /// Returns whether there were any.
-    fn defend(&mut self) -> bool {
-        let territory = self.rules.territory;
-        let map = self.rules.map;
-        // Soldiers on foot answer only what stands on land (a galley off the
-        // coast is out of their reach).
-        let intruders: Vec<&UnitView> = self
-            .view
-            .units
-            .iter()
-            .filter(|unit| {
-                unit.owner != self.player
-                    && !unit.owner.is_neutral()
-                    && unit.unit_type.is_land_military()
-                    && map.is_land(unit.x, unit.z)
-                    && territory.owner_at(unit.x, unit.z) == Some(self.player)
-            })
-            .collect();
-        if intruders.is_empty() {
-            return false;
-        }
-        let free: Vec<&UnitView> = self.army().into_iter().filter(|u| !u.engaged).collect();
-        let Some(first) = free.first() else {
-            return true;
-        };
-        // Only those on the land its army stands on.
-        let same_land = |unit: &UnitView| {
-            self.rules
-                .regions
-                .is_none_or(|regions| regions.at(first.x, first.z) == regions.at(unit.x, unit.z))
-        };
-        let nearest = intruders
-            .iter()
-            .filter(|unit| same_land(unit))
-            .min_by(|a, b| {
-                let da = shared::distance(first.x, first.z, a.x, a.z);
-                let db = shared::distance(first.x, first.z, b.x, b.z);
-                da.total_cmp(&db).then(a.id.cmp(&b.id))
-            })
-            .copied();
-        let Some(intruder) = nearest else {
-            return false;
-        };
-        self.commands.push(GameCommand::AttackMove {
-            entities: free.iter().map(|u| u.id).collect(),
-            target_x: intruder.x,
-            target_z: intruder.z,
-        });
-        true
-    }
-
     /// Once its time has come and its army is at strength, send every
     /// soldier not already fighting against the nearest enemy city.
     /// Returns whether it attacked.
@@ -1483,10 +1468,6 @@ impl<'a> Turn<'a> {
         let Some(target) = target else {
             return false;
         };
-        if self.across_water(home, target) {
-            self.invade(home, target);
-            return true;
-        }
         let free: Vec<EntityId> = self
             .army()
             .iter()
@@ -1501,29 +1482,6 @@ impl<'a> Turn<'a> {
             });
         }
         true
-    }
-
-    /// Send the army across the sea to `target`, a rival city. Once a
-    /// dockyard is finished, everyone free goes together, the same order
-    /// a march on land is: one attack-move, not a soldier at a time.
-    /// Without a dockyard they wait (`needs_a_dockyard` builds one).
-    fn invade(&mut self, _home: &BuildingView, target: &BuildingView) {
-        if !self.has_a_finished(BuildingType::Dockyard) {
-            return;
-        }
-        let free: Vec<EntityId> = self
-            .army()
-            .iter()
-            .filter(|u| !u.engaged && !u.moving)
-            .map(|u| u.id)
-            .collect();
-        if !free.is_empty() {
-            self.commands.push(GameCommand::AttackMove {
-                entities: free,
-                target_x: target.x,
-                target_z: target.z,
-            });
-        }
     }
 
     /// Whether every rival city is across the water from its home, so its
@@ -1869,12 +1827,16 @@ impl<'a> Turn<'a> {
         // library, research and advance come before improvements, the rest
         // of the army and new cities, so an opponent that goes up the ages
         // is in the second before its army is at full strength.
-        if self.climbs_early() && self.army_size() * EARLY_GUARD >= soldiers {
+        let army = self.army_size();
+        if self.climbs_early() && army * EARLY_GUARD >= soldiers {
             match self.climb_or_save() {
                 Progress::Ordered => return true,
                 Progress::Saving => return false,
                 Progress::Underway | Progress::OutOfReach => {}
             }
+        }
+        if army * EARLY_GUARD >= soldiers && self.strategic_purchase(army) {
+            return true;
         }
         let before_the_army = if self.profile.improves_first {
             Improve::Everything
@@ -1884,7 +1846,6 @@ impl<'a> Turn<'a> {
         if self.profile.improves && self.improve_a_city(before_the_army) {
             return true;
         }
-        let army = self.army_size();
         let towns = self
             .own_buildings()
             .filter(|b| b.building_type == BuildingType::TownCenter)
@@ -1896,8 +1857,7 @@ impl<'a> Turn<'a> {
         // Even an opponent that normally stays in one city needs a way off
         // its island. Buy the same charter as a human and settle toward a
         // real port before spending that charter on an inland trading city.
-        let needs_port =
-            self.rules.map.opening() == shared::Opening::Inland && self.needs_a_dockyard();
+        let needs_port = self.needs_a_dockyard();
         let expand_to_sea = needs_port && !growing && !self.coast_in_reach();
         let wants_a_city =
             (self.profile.expands || expand_to_sea) && !growing && towns < self.towns_wanted();
@@ -2866,9 +2826,7 @@ impl<'a> Turn<'a> {
         {
             return false;
         }
-        let coastal = self.rules.map.opening() == shared::Opening::Inland
-            && self.needs_a_dockyard()
-            && !self.coast_in_reach();
+        let coastal = self.needs_a_dockyard() && !self.coast_in_reach();
         let Some(site) = coastal
             .then(|| self.port_city_site(def))
             .flatten()
@@ -4246,6 +4204,7 @@ fn muster_post(home: &BuildingView, index: usize) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    mod maneuvers;
     use super::*;
     use shared::{grid_position, Claim, GateUpgrade, MapKind};
 
@@ -4341,6 +4300,8 @@ mod tests {
                 task,
                 moving: false,
                 engaged: false,
+                in_range: false,
+                health: 100,
                 fishing: false,
                 trading: false,
                 inside: None,
@@ -4369,6 +4330,7 @@ mod tests {
 
         /// A decision by `profile` at tick `now`.
         fn decide_as(&self, profile: &AiProfile, now: u64, mind: &mut Mind) -> Vec<GameCommand> {
+            let regions = self.map.land_regions();
             decide(
                 ME,
                 profile,
@@ -4378,7 +4340,7 @@ mod tests {
                     data: &self.data,
                     map: &self.map,
                     territory: &self.territory,
-                    regions: None,
+                    regions: Some(&regions),
                     victory: self.victory,
                     requirements: self.requirements,
                     market: shared::MarketPrices::default(),
@@ -4447,6 +4409,7 @@ mod tests {
         Mind {
             dice: Dice(7),
             rest_until: 0,
+            campaign: Campaign::default(),
         }
     }
 
