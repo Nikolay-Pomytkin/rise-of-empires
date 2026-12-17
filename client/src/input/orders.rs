@@ -43,6 +43,8 @@ pub(crate) type Marches = BTreeMap<EntityId, March>;
 #[derive(Default)]
 pub(crate) struct Feedback {
     pub marches: Marches,
+    /// Local input only. Coalesce a frame of orders into one acknowledgement.
+    pub(crate) orders: u64,
     attack: Option<(EntityId, f32)>,
     notice: Option<(&'static str, f32)>,
 }
@@ -68,6 +70,7 @@ impl Feedback {
     /// Both minimap and world clicks pass through SimSession::enqueue.
     pub(crate) fn issued(&mut self, command: &GameCommand, tick: u64) {
         use GameCommand::*;
+        self.orders = self.orders.wrapping_add(1);
         let (ids, goal) = match command {
             Move {
                 entities,

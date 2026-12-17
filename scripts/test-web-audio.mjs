@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+// The browser gets an ES module through wasm-bindgen. Load it as ESM even
+// under Node 20 with no package.json.
+const code = readFileSync(new URL("../client/src/sound/web.js", import.meta.url));
+const { Sink } = await import("data:text/javascript;base64," + code.toString("base64"));
+
+class Context {
+  state = "suspended";
+  decodes = [];
+  async resume() { this.state = "running"; }
+  async close() { this.state = "closed"; }
+  async suspend() {
+    await Promise.resolve();
+    this.state = "suspended";
+  }
+  decodeAudioData(bytes) {
+    return new Promise(resolve => this.decodes.push({ bytes, resolve }));
+  }
+  createBufferSource() {
+    return {
+      playbackRate: {}, connect() {}, disconnect() {},
+      start() { this.playing = true; },
+      stop() { this.playing = false; },
+    };
+  }
+  createGain() {
+    return {
+      gain: { setTargetAtTime(v) { this.value = v; } },
+      connect() {}, disconnect() {},
+    };
+  }
+  createStereoPanner() { return { pan: {}, connect() {}, disconnect() {} }; }
+}
+
+function setup() {
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  globalThis.AudioContext = Context;
+  return new Sink();
+}
+
+test("no audio before input, pending decodes cannot revive a forgotten clip", async () => {
+  const sink = setup();
+  assert.equal(sink.ready(), false);
+  assert.equal(sink.ctx, undefined);
+  window.dispatchEvent(new Event("pointerdown"));
+  assert.ok(sink.ready());
+  const bytes = Uint8Array.of(3);
+  sink.prepare("bow", bytes);
+  bytes.fill(0);
+  sink.forget("bow");
+  sink.prepare("bow", bytes);
+  const [old, current] = sink.ctx.decodes;
+  assert.equal(new Uint8Array(old.bytes)[0], 3);
+  old.resolve({ numberOfChannels: 2 });
+  await Promise.resolve();
+  assert.equal(sink.play("bow", 1, 0, 1), undefined);
+  current.resolve({ numberOfChannels: 1 });
+  await Promise.resolve();
+  assert.equal(sink.voices.size, 0);
+  const voice = sink.play("bow", 0.4, -0.7, 0.94);
+  assert.equal(voice.panner.pan.value, -0.7);
+  assert.equal(voice.source.playbackRate.value, 0.94);
+  voice.set_volume(0.23);
+  assert.equal(voice.gain.gain.value, 0.23);
+  voice.source.onended();
+  assert.ok(voice.finished());
+  sink.dispose();
+});
+
+test("a tab switch drops old effects, preserves music and recovers from a late suspend", async () => {
+  const sink = setup();
+  window.dispatchEvent(new Event("keydown"));
+  for (const [key, channels] of [["order", 1], ["hearth", 2]]) {
+    sink.prepare(key, Uint8Array.of(1));
+    sink.ctx.decodes.at(-1).resolve({ numberOfChannels: channels });
+  }
+  await Promise.resolve();
+  const track = sink.play("hearth", 1, 0, 1);
+  const order = sink.play("order", 1, 0, 1);
+  assert.equal(track.panner, undefined);
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(sink.ready(), false);
+  assert.ok(order.finished());
+  assert.equal(sink.play("order", 1, 0, 1), undefined);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(sink.ready());
+  assert.equal(track.finished(), false);
+  sink.dispose();
+  assert.ok(track.finished());
+  window.dispatchEvent(new Event("touchend"));
+  assert.equal(sink.ready(), false);
+});
+
+test("device denial stays silent and can be retried on another gesture", () => {
+  const sink = setup();
+  globalThis.AudioContext = class { constructor() { throw new Error("blocked"); } };
+  window.dispatchEvent(new Event("touchend"));
+  assert.equal(sink.ready(), false);
+  globalThis.AudioContext = Context;
+  window.dispatchEvent(new Event("touchend"));
+  assert.ok(sink.ready());
+  sink.dispose();
+});

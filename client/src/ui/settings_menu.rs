@@ -67,6 +67,29 @@ pub fn ui_settings_menu(
                             slider(ui, &mut edited.pan_speed, Settings::PAN_SPEED_RANGE)
                         });
 
+                        section(ui, "Audio");
+                        row(ui, "Mute all", |ui| on_off(ui, &mut edited.muted));
+                        note(
+                            ui,
+                            "Silence everything. The levels below stay as you set them.",
+                        );
+                        row(ui, "Master", |ui| {
+                            volume_slider(ui, &mut edited.master_volume)
+                        });
+                        note(ui, "How loud music, effects and ambience are together.");
+                        row(ui, "Music", |ui| {
+                            volume_slider(ui, &mut edited.music_volume)
+                        });
+                        note(ui, "The menu and the match.");
+                        row(ui, "Effects", |ui| {
+                            volume_slider(ui, &mut edited.effects_volume)
+                        });
+                        note(ui, "Units, combat, the interface and alerts.");
+                        row(ui, "Ambience", |ui| {
+                            volume_slider(ui, &mut edited.ambience_volume)
+                        });
+                        note(ui, "Markets, harbors, construction and workshops.");
+
                         section(ui, "Interface");
                         row(ui, "Health bars", |ui| {
                             for mode in HealthBars::ALL {
@@ -327,4 +350,22 @@ fn slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f3
             .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
             .text_color(Color32::TRANSPARENT),
     );
+}
+
+/// Loudness as a whole percent. The stored level stays linear, from silent
+/// to full, and changes only when the slider moves.
+fn volume_slider(ui: &mut egui::Ui, value: &mut f32) {
+    let mut percent = (*value * 100.0).round().clamp(0.0, 100.0);
+    ui.spacing_mut().slider_width = WIDTH - LABEL_WIDTH - 70.0;
+    let response = ui.add(
+        egui::Slider::new(&mut percent, 0.0..=100.0)
+            .integer()
+            .suffix("%"),
+    );
+    if response.changed() {
+        *value = (percent / 100.0).clamp(
+            *Settings::VOLUME_RANGE.start(),
+            *Settings::VOLUME_RANGE.end(),
+        );
+    }
 }
