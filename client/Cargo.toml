@@ -48,6 +48,8 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 
 # Desktop: the cryptography behind `wss://`. The browser brings its own.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Stream the score on desktop. The browser plays the same assets with Web Audio.
+rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # One small request at startup: is a newer version out? (src/update.rs)
 # And the account's and the match history's requests (src/http.rs).

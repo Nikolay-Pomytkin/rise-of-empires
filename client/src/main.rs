@@ -34,6 +34,7 @@ mod replay;
 mod save_load;
 mod session;
 mod settings;
+mod sound;
 mod telemetry;
 mod ui;
 mod update;
@@ -135,6 +136,7 @@ fn main() {
             telemetry::TelemetryPlugin,
             control_groups::ControlGroupsPlugin,
         ))
+        .add_plugins(sound::SoundPlugin)
         // The account on the game's server, and the matches it keeps.
         .add_plugins((
             account::AccountPlugin,
