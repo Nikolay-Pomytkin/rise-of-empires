@@ -1,23 +1,18 @@
 //! The bar along the bottom of the screen, docked edge to edge: the commands
 //! at the left, the minimap beside them in its housing, and the selection
-//! filling the rest. A tab on the bar's top edge holds the pause button and
-//! the match clock.
+//! filling the rest. Control groups sit along its top edge.
 //!
 //! This module lays the bar out ([`bar_layout`]), paints its sections
-//! ([`paint_section`]), shows the two side sections ([`show_panel`]) and draws
-//! the tab ([`ui_bar_tab`]). The sections draw their own contents
+//! ([`paint_section`]) and shows the two side sections ([`show_panel`]).
+//! The sections draw their own contents
 //! (`command_card`, `selection`); the minimap draws its own section and
 //! housing. Each section's size is a setting ([`Settings`]).
 
-use bevy::ecs::system::NonSend;
-use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
-use egui::{pos2, vec2, Align2, Color32, FontId, Mesh, Painter, Rect, Shape, Stroke};
+use bevy_egui::egui;
+use egui::{pos2, vec2, Color32, Mesh, Painter, Rect, Shape, Stroke};
 
 use super::minimap::minimap_extent;
 use super::theme::{self, palette};
-use crate::game_state::GameState;
-use crate::session::SimSession;
 use crate::settings::Settings;
 
 /// Height of the bar at its normal size, in logical pixels.
@@ -29,8 +24,8 @@ const COMMANDS_WIDTH: f32 = 420.0;
 const SELECTION_MIN: f32 = 300.0;
 /// Room either side of the minimap's housing.
 const MINIMAP_SIDE: f32 = 10.0;
-/// The tab on the bar's top edge.
-const TAB: egui::Vec2 = vec2(136.0, 24.0);
+/// Height of control group tabs on the top edge.
+const TAB_HEIGHT: f32 = 24.0;
 /// Space between a section's edge and its contents.
 pub(super) const WELL_MARGIN: egui::Vec2 = vec2(14.0, 12.0);
 
@@ -54,8 +49,8 @@ pub struct BarLayout {
     pub minimap_scale: f32,
     /// The selection section: the rest of the bar.
     pub selection: Rect,
-    /// The tab on the bar's top edge, above the commands.
-    pub tab: Rect,
+    /// Where control group tabs start, above the commands.
+    pub tabs: Rect,
 }
 
 /// The bar's height: the taller of the command and selection sections.
@@ -103,14 +98,17 @@ pub fn bar_layout(screen: Rect, settings: &Settings) -> BarLayout {
     let commands = split(bar.left(), bar.left() + commands_width);
     let minimap = split(commands.right(), commands.right() + minimap_width);
     let selection = split(minimap.right().min(bar.right()), bar.right());
-    let tab = Rect::from_min_size(pos2(bar.left() + 16.0, bar.top() - TAB.y), TAB);
+    let tabs = Rect::from_min_max(
+        pos2(bar.left() + 16.0, bar.top() - TAB_HEIGHT),
+        commands.right_top(),
+    );
     BarLayout {
         bar,
         commands,
         minimap,
         minimap_scale,
         selection,
-        tab,
+        tabs,
     }
 }
 
@@ -192,85 +190,6 @@ pub(super) fn show_panel(
         });
 }
 
-/// "08:05", or "1:02:09" past the hour.
-pub(super) fn clock_label(seconds: u64) -> String {
-    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m:02}:{s:02}")
-    }
-}
-
-/// The tab on the bar's top edge: a pause button and the match clock.
-pub fn ui_bar_tab(
-    mut contexts: EguiContexts,
-    session: NonSend<SimSession>,
-    settings: Res<Settings>,
-    state: Res<State<GameState>>,
-    mut next_state: ResMut<NextState<GameState>>,
-) {
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-    let tab = bar_layout(ctx.viewport_rect(), &settings).tab;
-    let seconds = session.tick() / u64::from(session.tick_rate.max(1));
-    let paused = *state.get() == GameState::Paused;
-    egui::Area::new(egui::Id::new("bar_tab"))
-        .fixed_pos(tab.min)
-        .constrain(false)
-        .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(tab.size(), egui::Sense::hover());
-            let painter = ui.painter();
-            // A tab with slanted sides, standing on the bar's gilded rule.
-            // It stops at the bar, so it looks the same whichever of the
-            // bar's areas egui draws last.
-            let slant = 10.0;
-            let outline = vec![
-                rect.left_bottom(),
-                rect.left_top() + vec2(slant, 0.0),
-                rect.right_top() - vec2(slant, 0.0),
-                rect.right_bottom(),
-            ];
-            painter.add(Shape::convex_polygon(
-                outline.clone(),
-                BAR_TOP_COLOR,
-                Stroke::NONE,
-            ));
-            painter.add(Shape::line(outline, Stroke::new(1.5_f32, palette::GOLD)));
-
-            // Pause.
-            let button = Rect::from_center_size(
-                pos2(rect.left() + slant + 14.0, rect.center().y + 1.0),
-                vec2(22.0, 18.0),
-            );
-            let response = ui
-                .interact(button, ui.id().with("pause"), egui::Sense::click())
-                .on_hover_text(if paused { "Paused" } else { "Pause (Esc)" });
-            let color = if response.hovered() && !paused {
-                palette::GOLD_BRIGHT
-            } else {
-                palette::GOLD
-            };
-            for dx in [-3.5, 3.5] {
-                let bar = Rect::from_center_size(button.center() + vec2(dx, 0.0), vec2(3.5, 11.0));
-                painter.rect_filled(bar, 1.0, color);
-            }
-            if response.clicked() && !paused {
-                next_state.set(GameState::Paused);
-            }
-
-            // The clock.
-            painter.text(
-                pos2(button.right() + 10.0, rect.center().y + 1.0),
-                Align2::LEFT_CENTER,
-                clock_label(seconds),
-                FontId::monospace(13.0),
-                palette::PARCHMENT,
-            );
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,7 +236,7 @@ mod tests {
             assert_eq!((section.top(), section.bottom()), (layout.bar.top(), 900.0));
         }
         // The tab sits on the bar's top edge.
-        assert_eq!(layout.tab.bottom(), layout.bar.top());
+        assert_eq!(layout.tabs.bottom(), layout.bar.top());
         assert_eq!(hud_height(&settings), layout.bar.height());
     }
 
@@ -368,12 +287,5 @@ mod tests {
             ..Settings::default()
         };
         assert!(bar_height(&large) > bar_height(&normal));
-    }
-
-    #[test]
-    fn clock_reads_minutes_and_seconds() {
-        assert_eq!(clock_label(0), "00:00");
-        assert_eq!(clock_label(485), "08:05");
-        assert_eq!(clock_label(3729), "1:02:09");
     }
 }

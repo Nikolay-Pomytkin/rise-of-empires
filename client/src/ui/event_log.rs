@@ -388,10 +388,7 @@ pub fn ui_event_log(mut contexts: EguiContexts, log: Res<EventLog>) {
     if shown.is_empty() {
         return;
     }
-    let top = ctx
-        .data(|data| data.get_temp::<f32>(egui::Id::new(super::resources::PANEL_BOTTOM)))
-        .unwrap_or(220.0)
-        + 8.0;
+    let top = super::top_bar::height(ctx) + 8.0;
     let strongest = shown.iter().map(|(_, _, a)| *a).fold(0.0, f32::max);
     egui::Area::new(egui::Id::new("event_log"))
         .order(egui::Order::Background)

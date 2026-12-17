@@ -1104,7 +1104,7 @@ fn controls(data: &Data) -> Page {
         ("<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, arrows", "Pan"),
         ("Idle buttons", "Under the minimap: click for the nearest idle unit, double-click for all of them"),
         ("<kbd>Ctrl</kbd> + <kbd>1</kbd>…<kbd>0</kbd>", "Make the selection that number's control group (<kbd>⌘</kbd> on a Mac works too). With <kbd>Shift</kbd> as well, add the selection to the group"),
-        ("<kbd>1</kbd>…<kbd>0</kbd>", "Select that control group; press it twice quickly to go there. With <kbd>Shift</kbd>, add the group to the selection. Each group also has a tab beside the clock"),
+        ("<kbd>1</kbd>…<kbd>0</kbd>", "Select that control group; press it twice quickly to go there. With <kbd>Shift</kbd>, add the group to the selection. Each group also has a tab above the commands"),
         ("<kbd>G</kbd>", "The goals panel: every goal, what it pays and how far along you are (or click the flag in the top right corner)"),
         ("<kbd>F3</kbd>", "Debug readout, with a reveal-map switch"),
         ("<kbd>Enter</kbd>", "Chat, in a multiplayer match: <kbd>Enter</kbd> again sends, <kbd>Esc</kbd> closes"),

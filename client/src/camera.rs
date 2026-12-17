@@ -288,7 +288,9 @@ fn move_camera(
     let pan = motion.pan(direction.clamp_length_max(1.0), dt);
     center += pan * (settings.pan_speed * state.zoom);
     if let Some(extents) = extents {
-        clamp_camera_to_bounds(&mut center, state.zoom, size, bar, &extents);
+        let scale = game_settings.ui_scale;
+        let top = crate::ui::top_bar_depth(size.x / scale) * scale;
+        clamp_camera_to_bounds(&mut center, state.zoom, size, top, bar, &extents);
     }
     transform.translation.x = center.x;
     transform.translation.y = center.y;
@@ -331,7 +333,7 @@ fn camera_edge_pan(
     } else {
         settings.edge_pan_margin
     };
-    // The bottom band is map: a panel there (the clock's tab, the minimap's
+    // The bottom band is map: a panel there (group tabs, the minimap's
     // housing) pans nothing down, and neither does the bar itself.
     let bottom_band = if over_ui {
         0.0
@@ -494,15 +496,16 @@ fn clamp_camera_to_bounds(
     center: &mut Vec2,
     zoom: f32,
     size: Vec2,
+    top: f32,
     bar: f32,
     extents: &MapExtents,
 ) {
     let half_view = size * (0.5 * zoom);
     let min_x = -extents.half_x + half_view.x;
     let max_x = extents.half_x - half_view.x;
-    // Leave room to bring the bottom of the map above the HUD.
+    // Let both tips of the map scroll clear of the HUD.
     let min_y = -extents.half_y + half_view.y - bar * zoom;
-    let max_y = extents.half_y - half_view.y;
+    let max_y = extents.half_y - half_view.y + top * zoom;
     if max_x > min_x {
         center.x = center.x.clamp(min_x, max_x);
     }

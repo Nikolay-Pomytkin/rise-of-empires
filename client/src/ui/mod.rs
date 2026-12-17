@@ -40,6 +40,7 @@ mod selection;
 mod settings_menu;
 pub mod theme;
 mod tips;
+mod top_bar;
 mod tracker;
 pub mod tutorial;
 mod unit_icons;
@@ -56,7 +57,6 @@ pub use empire_select::*;
 pub use empires_panel::*;
 pub use event_log::EventLog;
 pub use hud_bar::*;
-pub use leader_medallion::*;
 pub use leader_select::*;
 pub use main_menu::*;
 pub use match_settings::*;
@@ -65,11 +65,11 @@ pub use multiplayer::*;
 pub use pause_menu::*;
 pub use play_menu::*;
 pub use profile_screen::ProfileScreen;
-pub use resources::*;
 pub use saves::{saves_closed, SavesMenu};
 pub use selection::*;
 pub use settings_menu::*;
 pub use tips::Tips;
+pub(crate) use top_bar::top_bar_depth;
 
 #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
 pub(crate) use tips::suppress_for_capture as suppress_tips_for_capture;
@@ -346,13 +346,11 @@ impl Plugin for UiPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 (
-                    ui_resources_panel,
+                    top_bar::ui_top_bar,
                     event_log::ui_event_log,
-                    ui_leader_medallion,
                     ui_empires_panel,
-                    limits::ui_limits_panel,
-                    goals_panel::ui_goals_panel.after(limits::ui_limits_panel),
-                    tracker::ui_tracker.after(limits::ui_limits_panel),
+                    goals_panel::ui_goals_panel.after(top_bar::ui_top_bar),
+                    tracker::ui_tracker.after(top_bar::ui_top_bar),
                     ui_selection_panel,
                     workplace_label::ui_workplace_labels,
                     city_labels::ui_city_labels,
@@ -360,7 +358,6 @@ impl Plugin for UiPlugin {
                     ui_command_card,
                     ui_minimap,
                     loading_note::ui_loading_note,
-                    ui_bar_tab,
                     group_tabs::ui_group_tabs,
                     ui_connection_banner,
                     ui_battle_news,

@@ -8,16 +8,14 @@
 //! ([`esc_kept`]); a sign-in (on the Profile page or in the account panel)
 //! also leaves by one press of Esc while it waits for an emailed code, which
 //! the player must leave to read.
-//! During a match the limits panel is in that corner: it
-//! keeps its end clear ([`corner_room`]) and the button is drawn over it.
+//! During a match the top bar reserves room in the corner ([`corner_room`]).
 //! The desktop game has no such button.
 
 use bevy_egui::{egui, EguiContexts};
 
 use super::theme::palette;
 
-/// The button's side, and its distance from the window's edges, which puts
-/// it at mid-height of the limits panel.
+/// The button's side and its distance from the window's edges.
 const SIZE: f32 = 26.0;
 const MARGIN: f32 = 8.0;
 

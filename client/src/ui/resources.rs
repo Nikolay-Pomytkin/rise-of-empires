@@ -1,38 +1,26 @@
-//! Resource bar driven by the latest sim snapshot, in the top left corner
-//! of the screen: the resources and nothing else (the leader's plaque names
-//! the empire). Population is with the city count in the top right
-//! (`limits`).
+//! Resource cells along the left of the top bar.
+use bevy_egui::egui::{self, pos2, vec2, FontId, Rect};
+use shared::{BuildingType, PlayerSnapshot, ResourceType};
 
-use bevy::ecs::system::NonSend;
-use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
-use egui::vec2;
-use shared::{BuildingType, ResourceType};
-
-use super::theme::{self, palette};
-use crate::input::SelectionState;
+use super::{
+    theme::{self, palette},
+    top_bar,
+};
 use crate::session::SimSession;
 
-pub fn ui_resources_panel(
-    mut contexts: EguiContexts,
-    session: NonSend<SimSession>,
-    selection: Res<SelectionState>,
-) {
-    let Some(snapshot) = session.current.as_ref() else {
-        return;
-    };
-    let Some(player) = snapshot
-        .players
-        .iter()
-        .find(|player| player.id == selection.active_player)
-    else {
-        return;
-    };
-    let Ok(ctx) = contexts.ctx_mut() else {
-        return;
-    };
-
+pub(super) fn show(ui: &egui::Ui, rect: Rect, session: &SimSession, player: &PlayerSnapshot) {
     let resources = &player.resources;
+    // Show oil from the age that allows wells or as soon as some is held.
+    let oil_shown = resources.oil > 0
+        || session.info.as_ref().is_some_and(|info| {
+            info.building_def(BuildingType::OilWell)
+                .and_then(|def| def.required_age.as_deref())
+                .is_none_or(|age| info.tech_tree().age_reached(&player.current_age.0, age))
+        });
+    let items = ResourceType::ALL
+        .into_iter()
+        .filter(|&r| r != ResourceType::Oil || oil_shown);
+    let width = rect.width() / items.clone().count() as f32;
     // The buildings that raise each resource's storage, for the tooltip:
     // "Granary +300, City +500".
     let storehouses = |resource: ResourceType| -> String {
@@ -61,73 +49,89 @@ pub fn ui_resources_panel(
         parts.join(", ")
     };
 
-    egui::Area::new(egui::Id::new("resources_area"))
-        // Right in the top left corner, with no border along the screen's
-        // edges.
-        .fixed_pos(egui::pos2(0.0, 0.0))
-        .show(ctx, |ui| {
-            let panel = theme::hud_corner_frame().show(ui, |ui| {
-                ui.set_width(PANEL_WIDTH);
-                // Oil once it can be pumped: from the age that allows oil
-                // wells, or as soon as there is some.
-                let oil_shown = resources.oil > 0
-                    || session.info.as_ref().is_some_and(|info| {
-                        info.building_def(BuildingType::OilWell)
-                            .and_then(|def| def.required_age.as_deref())
-                            .is_none_or(|age| {
-                                info.tech_tree().age_reached(&player.current_age.0, age)
-                            })
-                    });
-                for resource in ResourceType::ALL {
-                    if resource == ResourceType::Oil && !oil_shown {
-                        continue;
-                    }
-                    let amount = resources.get(resource);
-                    let limit = player.storage.get(resource);
-                    let rate = player.income.get(resource);
-                    let full = amount >= limit;
-                    let response = row(
-                        ui,
-                        |painter, at| theme::paint_resource_glyph(painter, at, resource),
-                        &amount.to_string(),
-                        &format!("/{limit}"),
-                        &format!("+{rate}/min"),
-                        if full {
-                            palette::DANGER
-                        } else {
-                            palette::PARCHMENT
-                        },
-                    );
-                    let more = storehouses(resource);
-                    response.on_hover_ui(|ui| {
-                        tooltip_title(ui, resource_name(resource));
-                        tooltip_line(ui, &format!("{amount} stored of {limit}"));
-                        tooltip_line(ui, &format!("+{rate} per minute"));
-                        if full {
-                            ui.label(
-                                egui::RichText::new("Storage full: anything more is lost.")
-                                    .color(palette::DANGER)
-                                    .size(12.0),
-                            );
-                        }
-                        if !more.is_empty() {
-                            tooltip_line(ui, &format!("Store more with: {more}"));
-                        }
-                    });
-                }
-            });
-            theme::paint_corner_border(ui.painter(), panel.response.rect, egui::Align::Min);
-            // Where the panel ends, for the event log under it.
-            let bottom = panel.response.rect.bottom();
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(egui::Id::new(PANEL_BOTTOM), bottom));
+    for (index, resource) in items.enumerate() {
+        let cell = Rect::from_min_size(
+            rect.min + vec2(index as f32 * width, 0.0),
+            vec2(width, rect.height()),
+        );
+        if index > 0 {
+            top_bar::separator(ui, cell);
+        }
+        let response = ui.interact(cell, ui.id().with(resource), egui::Sense::hover());
+        let amount = resources.get(resource);
+        let limit = player.storage.get(resource);
+        let rate = player.income.get(resource);
+        let full = amount >= limit;
+        let colour = if full {
+            palette::DANGER
+        } else {
+            top_bar::IVORY
+        };
+        let painter = ui.painter().with_clip_rect(cell);
+        if response.hovered() {
+            painter.rect_filled(cell.shrink(4.0), 3.0, palette::BUTTON_HOVER);
+        }
+        let big = width >= 116.0;
+        let narrow = width < 94.0;
+        let icon_x = cell.left() + if big { 23.0 } else { 12.0 };
+        let left = icon_x + if big { 19.0 } else { 12.0 };
+        let mid = cell.center().y;
+        let icon = pos2(icon_x, mid - if narrow { 7.0 } else { 1.0 });
+        let scale = if big { 1.34 } else { 1.0 };
+        if resource == ResourceType::Oil {
+            // The dark drop needs a light backing on navy.
+            painter.circle_filled(icon, 9.0 * scale, top_bar::MUTED);
+        }
+        theme::paint_resource_glyph_scaled(&painter, icon, resource, scale);
+        let bounds =
+            Rect::from_min_max(pos2(left, mid - 23.0), pos2(cell.right() - 2.0, mid + 5.0));
+        top_bar::count(
+            ui,
+            bounds,
+            amount as usize,
+            Some(limit as usize),
+            if narrow {
+                top_bar::CountStyle::Stacked
+            } else {
+                top_bar::CountStyle::Inline(if big { 20.0 } else { 17.0 })
+            },
+            colour,
+        );
+        // Even a four-digit income must fit with the units. Use the full
+        // cell width below the icon in narrow cells.
+        let rate_text = format!("+{rate}/min");
+        let font = FontId::proportional(if big { 13.0 } else { 11.0 });
+        let ink = if rate > 0 {
+            palette::BONUS
+        } else {
+            top_bar::MUTED
+        };
+        let line = painter.layout_no_wrap(rate_text, font, ink);
+        let x = if narrow {
+            cell.center().x - line.size().x * 0.5
+        } else {
+            left
+        };
+        let y = mid + if narrow { 13.0 } else { 11.0 };
+        painter.galley(pos2(x, y - line.size().y * 0.5), line, ink);
+        response.on_hover_ui(|ui| {
+            let more = storehouses(resource);
+            tooltip_title(ui, resource_name(resource));
+            tooltip_line(ui, &format!("{amount} stored of {limit}"));
+            tooltip_line(ui, &format!("+{rate} per minute"));
+            if full {
+                ui.label(
+                    egui::RichText::new("Storage full: anything more is lost.")
+                        .color(palette::DANGER)
+                        .size(12.0),
+                );
+            }
+            if !more.is_empty() {
+                tooltip_line(ui, &format!("Store more with: {more}"));
+            }
         });
+    }
 }
-
-/// The key the panel's bottom edge is kept under in egui's memory.
-pub const PANEL_BOTTOM: &str = "resources_panel_bottom";
-
-const PANEL_WIDTH: f32 = 172.0;
 
 fn resource_name(resource: ResourceType) -> &'static str {
     match resource {
@@ -154,46 +158,4 @@ fn tooltip_line(ui: &mut egui::Ui, text: &str) {
             .color(palette::PARCHMENT)
             .size(12.0),
     );
-}
-
-/// One line: an icon, the amount and its limit, and the rate on the right.
-/// Words are left to the tooltip.
-fn row(
-    ui: &mut egui::Ui,
-    icon: impl FnOnce(&egui::Painter, egui::Pos2),
-    value: &str,
-    limit: &str,
-    rate: &str,
-    color: egui::Color32,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(PANEL_WIDTH, 24.0), egui::Sense::hover());
-    let painter = ui.painter();
-    icon(painter, rect.left_center() + vec2(10.0, 0.0));
-    let galley = theme::display_galley(ui, value, 16.0, 0.5, color);
-    let value_width = galley.size().x;
-    painter.galley(
-        rect.left_center() + vec2(28.0, -galley.size().y / 2.0),
-        galley,
-        color,
-    );
-    painter.text(
-        rect.left_center() + vec2(30.0 + value_width, 1.0),
-        egui::Align2::LEFT_CENTER,
-        limit,
-        egui::FontId::proportional(11.0),
-        palette::PARCHMENT_DIM,
-    );
-    painter.text(
-        rect.right_center(),
-        egui::Align2::RIGHT_CENTER,
-        rate,
-        egui::FontId::proportional(11.0),
-        // Green while something is coming in.
-        if rate.starts_with("+0/") {
-            palette::PARCHMENT_DIM
-        } else {
-            palette::BONUS
-        },
-    );
-    response
 }

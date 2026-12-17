@@ -669,7 +669,7 @@ pub fn ui_battle_news(mut contexts: EguiContexts, news: Res<BattleNews>) {
     egui::Area::new(egui::Id::new("battle_news"))
         .anchor(
             egui::Align2::CENTER_TOP,
-            egui::vec2(0.0, super::leader_medallion::BOTTOM + 10.0),
+            egui::vec2(0.0, super::top_bar::below_center(ctx)),
         )
         .order(egui::Order::Foreground)
         .interactable(false)
