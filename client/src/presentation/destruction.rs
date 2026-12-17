@@ -522,6 +522,7 @@ mod tests {
         VisualLink {
             root,
             ring,
+            footprint: 180.,
             bar: None,
             site: default(),
             bar_height: 100.,
@@ -539,6 +540,7 @@ mod tests {
                 health: 0.2,
                 revealed: true,
                 selected: false,
+                targeted: false,
                 show_bar: false,
                 hide_post: false,
             }),

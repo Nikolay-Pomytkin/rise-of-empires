@@ -153,6 +153,7 @@ struct BuildingView {
     health: f32,
     revealed: bool,
     selected: bool,
+    targeted: bool,
     show_bar: bool,
     hide_post: bool,
 }
@@ -161,6 +162,7 @@ struct BuildingView {
 struct VisualLink {
     root: Entity,
     ring: Entity,
+    footprint: f32,
     bar: Option<Entity>,
     /// Only visible, unfinished buildings have any active site layers.
     site: Site,
@@ -289,6 +291,10 @@ impl VisualMap {
     /// The sprite an entity is drawn with, if it is drawn.
     pub fn root(&self, id: EntityId) -> Option<Entity> {
         self.entities.get(&id).map(|link| link.root)
+    }
+
+    pub(crate) fn footprint(&self, id: EntityId) -> Option<f32> {
+        self.entities.get(&id).map(|link| link.footprint)
     }
 
     /// How far above an entity's ground point its health bar floats, in
@@ -557,7 +563,10 @@ pub fn sync_presentation(
         &mut Visibility,
         Option<(&mut CitizenVisual, &mut Anchor)>,
     )>,
-    mut rings: Query<(&mut Transform, &mut Visibility), (With<SelectionRing>, Without<SimVisual>)>,
+    mut rings: Query<
+        (&mut Transform, &mut Visibility, &mut Sprite),
+        (With<SelectionRing>, Without<SimVisual>),
+    >,
     mut health_bars: HealthBars,
     mut worksites: Worksites,
 ) {
@@ -664,7 +673,14 @@ pub fn sync_presentation(
                 despawn_link(&mut commands, entity.id, link, false);
             }
         }
-        let selected = selection.selected.contains(&entity.id);
+        // During a drag, dim new picks and hide the rings a release would
+        // drop. Shift keeps previous picks in the preview at full strength.
+        let in_box = hud.input.dragging && hud.input.box_preview.contains(&entity.id);
+        let selected = (!hud.input.dragging || in_box) && selection.selected.contains(&entity.id);
+        let targeted = hud
+            .input
+            .routes
+            .contains_key(&crate::input::orders::Destination::Target(entity.id));
         let ratio = health_ratio(entity);
         let show_bar = revealed
             && hud.settings.health_bars.shows(
@@ -693,6 +709,7 @@ pub fn sync_presentation(
                     health: ratio,
                     revealed,
                     selected,
+                    targeted,
                     show_bar,
                     hide_post,
                 };
@@ -860,9 +877,21 @@ pub fn sync_presentation(
                 }
             }
         }
-        if let Ok((mut transform, mut visibility)) = rings.get_mut(link.ring) {
+        if let Ok((mut transform, mut visibility, mut sprite)) = rings.get_mut(link.ring) {
+            let preview = !selected && in_box;
+            let show_ring = revealed && (selected || preview || targeted);
+            if show_ring {
+                let tint = if targeted {
+                    Color::srgb(1., 0.28, 0.17)
+                } else {
+                    Color::srgba(0.98, 0.86, 0.5, if preview { 0.48 } else { 0.95 })
+                };
+                if sprite.color != tint {
+                    sprite.color = tint;
+                }
+            }
             transform.translation = screen.extend(layers::GROUND_DECAL);
-            visibility.set_if_neq(if revealed && selected {
+            visibility.set_if_neq(if show_ring {
                 Visibility::Visible
             } else {
                 Visibility::Hidden
@@ -1772,6 +1801,7 @@ fn spawn_visual(
     VisualLink {
         root,
         ring,
+        footprint,
         bar,
         site,
         bar_height,

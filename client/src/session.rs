@@ -659,6 +659,7 @@ impl MatchInfo {
 /// `SimRuntime` owns a Bevy `App`, and that app is not `Send`. The session
 /// therefore lives in a non-send resource and is stepped on the main thread.
 pub struct SimSession {
+    pub(crate) feedback: crate::input::orders::Feedback,
     /// The sim, in a single-player match. `None` in a multiplayer match,
     /// where the server runs it.
     pub runtime: Option<sim::SimRuntime>,
@@ -695,6 +696,7 @@ pub struct SimSession {
 impl Default for SimSession {
     fn default() -> Self {
         Self {
+            feedback: default(),
             runtime: None,
             info: None,
             remote: false,
@@ -945,6 +947,7 @@ impl SimSession {
             seed,
             setup,
             next_sequence,
+            view,
             ..
         } = loaded;
         runtime.capture_snapshot();
@@ -963,6 +966,7 @@ impl SimSession {
             next_sequence,
             ..Self::default()
         };
+        self.feedback.marches = view.marches;
         if let Some(snap) = snap {
             self.show(snap, true);
         }
@@ -1023,6 +1027,12 @@ impl SimSession {
         if let Some(info) = self.info.as_mut() {
             info.observe(&snapshot);
         }
+        self.feedback.observe(
+            &snapshot,
+            self.current.as_ref(),
+            self.player,
+            self.tick_rate,
+        );
         self.previous = if jump {
             Some(snapshot.clone())
         } else {
@@ -1043,6 +1053,9 @@ impl SimSession {
         // A replay plays the orders it recorded, and no others.
         if self.watching() {
             return;
+        }
+        if self.remote && self.started || !self.remote && self.runtime.is_some() {
+            self.feedback.issued(&command, self.tick());
         }
         if self.remote {
             if self.started {
