@@ -339,6 +339,7 @@ pub fn ui_minimap(
         }
         if response.secondary_clicked() && d.contains(pointer) && !selection.is_empty() {
             let grid = d.to_grid(pointer);
+            crate::input::travel_hint(&mut session, &selection.selected, grid, fog.as_deref());
             session.enqueue(GameCommand::Move {
                 entities: selection.selected.clone(),
                 target_x: grid.x,

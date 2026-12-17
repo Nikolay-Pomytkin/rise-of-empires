@@ -13,6 +13,9 @@ use crate::iso::screen_to_grid;
 use crate::presentation::SimVisual;
 use crate::session::SimSession;
 
+mod intent;
+pub(crate) mod orders;
+
 pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
@@ -20,17 +23,32 @@ impl Plugin for InputPlugin {
         app.init_resource::<InputState>()
             .init_resource::<SelectionState>()
             .init_resource::<BuildingPlacementState>()
-            .add_systems(Update, handle_pointer.run_if(in_state(GameState::InGame)))
+            .add_systems(
+                Update,
+                (
+                    handle_pointer,
+                    orders::inspect
+                        .after(crate::session::drive_sim)
+                        .before(crate::presentation::sync_presentation),
+                )
+                    .run_if(in_state(GameState::InGame)),
+            )
             .add_systems(OnExit(GameState::InGame), cancel_right_press)
             .add_systems(
                 EguiPrimaryContextPass,
-                draw_drag_box.run_if(in_state(GameState::InGame)),
+                (draw_drag_box, orders::draw).run_if(in_state(GameState::InGame)),
             );
     }
 }
 
 #[derive(Resource, Default)]
 pub struct InputState {
+    pub(crate) order_cursor: crate::cursor::OrderCursor,
+    /// Exact result of releasing the current drag, including Shift and the
+    /// army/civilian preference. Previewing never changes the real selection.
+    pub(crate) box_preview: Vec<EntityId>,
+    pub(crate) routes: orders::Routes,
+    inspect: bool,
     pub left_held: bool,
     pub drag_start: Option<Vec2>,
     pub dragging: bool,
@@ -122,6 +140,13 @@ impl InputState {
 /// doesn't send its order on coming back.
 fn cancel_right_press(mut input: ResMut<InputState>) {
     input.cancel_right_press();
+    input.left_held = false;
+    input.dragging = false;
+    input.drag_start = None;
+    input.box_preview.clear();
+    input.inspect = false;
+    input.routes.clear();
+    input.order_cursor = default();
 }
 
 /// A formation drag shorter than this on the grid, in tiles, gives no
@@ -206,7 +231,12 @@ pub fn handle_pointer(
     mut move_markers: ResMut<crate::render::MoveMarkerQueue>,
     art_loading: Res<crate::render::MatchArtLoading>,
     tips: Res<crate::ui::Tips>,
+    fog: Option<Res<crate::fog::FogOfWar>>,
 ) {
+    session.feedback.tick(time.delta_secs());
+    input_state.inspect = false;
+    input_state.order_cursor = default();
+    input_state.box_preview.clear();
     // A local match waiting for its art takes no orders: there is nothing
     // to see to give them by. Nor one held for its tips (`Tips::holds`).
     if (art_loading.0 || tips.holds()) && !session.remote {
@@ -227,6 +257,8 @@ pub fn handle_pointer(
         Err(_) => (false, false),
     };
 
+    input_state.inspect =
+        !keyboard_blocked && keyboard.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let cursor = window.cursor_position();
     if let Some(cursor) = cursor {
         input_state.mouse_screen = Some(cursor);
@@ -235,12 +267,11 @@ pub fn handle_pointer(
             input_state.mouse_grid = Some(screen_to_grid(world));
         }
     }
-    input_state.hovered = match (cursor, input_state.mouse_world) {
-        (Some(_), Some(world)) if !pointer_blocked => pick_kind(&visuals, world, |kind| {
-            matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
-        }),
-        _ => None,
+    let hits = match (cursor, input_state.mouse_world) {
+        (Some(_), Some(world)) if !pointer_blocked => intent::pick(&visuals, world),
+        _ => default(),
     };
+    input_state.hovered = hits.object;
 
     // What has died or been destroyed drops out of the selection, and so
     // does whoever went into a building: out of sight, it
@@ -338,6 +369,7 @@ pub fn handle_pointer(
                     Some((center, facing)) => (center, Some([facing.x, facing.y])),
                     None => (press.grid, None),
                 };
+                travel_hint(&mut session, &selection.selected, target, fog.as_deref());
                 session.enqueue(GameCommand::Move {
                     entities: selection.selected.clone(),
                     target_x: target.x,
@@ -363,6 +395,7 @@ pub fn handle_pointer(
     if mouse.just_pressed(MouseButton::Left) {
         if let Some(armed) = input_state.armed.take() {
             if let Some(grid) = input_state.mouse_grid {
+                travel_hint(&mut session, &fighters, grid, fog.as_deref());
                 session.enqueue(armed.order(fighters.clone(), grid));
                 move_markers.0.push(grid);
             }
@@ -442,57 +475,43 @@ pub fn handle_pointer(
         }
     }
 
+    let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+    let snapshot = session.current.as_ref();
+    if let (true, Some(start), Some(end)) = (
+        input_state.dragging,
+        input_state.drag_start,
+        input_state.mouse_screen,
+    ) {
+        let mut boxed = Vec::new();
+        for (visual, transform) in &visuals {
+            if !visual.revealed || !matches!(visual.kind, EntityType::Unit(_)) {
+                continue;
+            }
+            let center = visual.pick_center(transform.translation.truncate());
+            let Ok(screen) = camera.world_to_viewport(camera_transform, center.extend(0.0)) else {
+                continue;
+            };
+            if rect_contains(start, end, screen) && owned(snapshot, visual.sim_id, me) {
+                boxed.push(visual.sim_id);
+            }
+        }
+        input_state.box_preview = drag_result(snapshot, &selection, &boxed, shift);
+    }
+
     if mouse.just_released(MouseButton::Left) && input_state.order_press {
         // The click that said where an armed order goes selects nothing.
         input_state.order_press = false;
     } else if mouse.just_released(MouseButton::Left) {
-        let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-        let snapshot = session.current.clone();
         if input_state.dragging {
-            if let (Some(start), Some(end)) = (input_state.drag_start, input_state.mouse_screen) {
-                let mut boxed = Vec::new();
-                for (visual, transform) in visuals.iter() {
-                    if !visual.revealed
-                        || matches!(visual.kind, EntityType::ResourceNode(_))
-                        || !owned(snapshot.as_ref(), visual.sim_id, selection.active_player)
-                    {
-                        continue;
-                    }
-                    let center = visual.pick_center(transform.translation.truncate());
-                    let Ok(screen) = camera.world_to_viewport(camera_transform, center.extend(0.0))
-                    else {
-                        continue;
-                    };
-                    if rect_contains(start, end, screen) && !boxed.contains(&visual.sim_id) {
-                        boxed.push(visual.sim_id);
-                    }
-                }
-                let mut picked = if shift && mine_only(snapshot.as_ref(), &selection) {
-                    selection.selected.clone()
-                } else {
-                    Vec::new()
-                };
-                for id in box_pick(snapshot.as_ref(), &boxed) {
-                    if !picked.contains(&id) {
-                        picked.push(id);
-                    }
-                }
-                selection.select(picked);
-            }
+            selection.select(std::mem::take(&mut input_state.box_preview));
         } else if let Some(world) = input_state.mouse_world {
-            if let Some(id) =
-                pick_closest(&visuals, snapshot.as_ref(), selection.active_player, world)
-            {
-                if shift && mine_only(snapshot.as_ref(), &selection) {
+            if let Some(id) = pick_closest(&visuals, snapshot, selection.active_player, world) {
+                if shift && mine_only(snapshot, &selection) {
                     selection.add(id);
                 } else {
                     selection.select(vec![id]);
                 }
-            } else if let Some(enemy) = pick_kind(&visuals, world, |kind| {
-                matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
-            })
-            .filter(|id| enemy_of(snapshot.as_ref(), *id, me))
-            {
+            } else if let Some(enemy) = hits.object.filter(|id| enemy_of(snapshot, *id, me)) {
                 // A rival's, to look at: it takes no orders.
                 selection.select(vec![enemy]);
             } else if !shift {
@@ -509,174 +528,68 @@ pub fn handle_pointer(
         input_state.armed = None;
         return;
     }
-    // Only what is the player's own takes orders.
-    if mouse.just_pressed(MouseButton::Right)
-        && !selection.is_empty()
-        && mine_only(session.current.as_ref(), &selection)
+    if input_state.armed.is_some()
+        || placement.placing.is_some()
+        || input_state.left_held
+        || pointer_blocked
+        || selection.is_empty()
+        || session.watching()
+        || !mine_only(snapshot, &selection)
     {
-        let snapshot = session.current.clone();
-        // Only buildings that train units selected: right click sets their
-        // rally point instead of ordering anyone.
-        let trainers = trainers_only(&session, &selection);
-        if !trainers.is_empty() {
-            if let (Some(world), Some(grid)) = (input_state.mouse_world, input_state.mouse_grid) {
-                let target = pick_kind(&visuals, world, |kind| {
-                    matches!(kind, EntityType::Building(_))
-                })
-                .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
-                for building in trainers {
-                    let rally = match target {
-                        // Right click the building itself to clear its rally point.
-                        Some(id) if id == building => None,
-                        Some(id) => Some(RallyPoint::Building(id)),
-                        None => Some(RallyPoint::Ground {
-                            x: grid.x,
-                            z: grid.y,
-                        }),
-                    };
-                    session.enqueue(GameCommand::SetRally { building, rally });
-                }
-                if target.is_none() {
-                    move_markers.0.push(grid);
-                }
-            }
-            return;
-        }
-        if let Some(world) = input_state.mouse_world {
-            // Right click a fish site with fishing boats: they go fishing
-            // (anyone else selected goes there).
-            let fish = pick_kind(&visuals, world, |kind| {
-                kind == EntityType::ResourceNode(shared::ResourceType::Food)
-            });
-            let (boats, others): (Vec<EntityId>, Vec<EntityId>) =
-                selection.selected.iter().partition(|id| {
-                    snapshot.as_ref().is_some_and(|s| {
-                        s.entities.iter().any(|e| {
-                            e.id == **id
-                                && e.entity_type == EntityType::Unit(shared::UnitType::FishingBoat)
-                        })
-                    })
-                });
-            if let (Some(node), false) = (fish, boats.is_empty()) {
-                session.enqueue(GameCommand::Fish { boats, node });
-                if let (Some(grid), false) = (input_state.mouse_grid, others.is_empty()) {
-                    session.enqueue(GameCommand::Move {
-                        entities: others,
-                        target_x: grid.x,
-                        target_z: grid.y,
-                        facing: None,
-                    });
-                }
-                return;
-            }
-            // Right click a rare site with merchants: they camp there, once
-            // the player's age shows what it is (anyone else selected goes
-            // there).
-            let merchants: Vec<EntityId> = selection
-                .selected
-                .iter()
-                .copied()
-                .filter(|id| is_merchant(snapshot.as_ref(), *id))
-                .collect();
-            let site = input_state.mouse_grid.and_then(|grid| {
-                let info = session.info.as_ref()?;
-                let site = crate::rare_sites::site_at(info, grid)?;
-                let player = snapshot.as_ref()?.players.iter().find(|p| p.id == me)?;
-                info.rare_revealed(&player.current_age.0, site.rare)
-                    .then_some(site.id)
-            });
-            if let (Some(site), false) = (site, merchants.is_empty()) {
-                let others: Vec<EntityId> = selection
-                    .selected
-                    .iter()
-                    .copied()
-                    .filter(|id| !merchants.contains(id))
-                    .collect();
-                session.enqueue(GameCommand::Exploit { merchants, site });
-                if let (Some(grid), false) = (input_state.mouse_grid, others.is_empty()) {
-                    session.enqueue(GameCommand::Move {
-                        entities: others,
-                        target_x: grid.x,
-                        target_z: grid.y,
-                        facing: None,
-                    });
-                }
-                return;
-            }
-            // Right click a rival's unit or building: attack it. Those that
-            // can't fight stay where they are. A finished wonder can't be
-            // attacked: a click on one is a move.
-            let enemy = pick_kind(&visuals, world, |kind| {
-                matches!(kind, EntityType::Unit(_) | EntityType::Building(_))
-            })
-            .filter(|id| enemy_of(snapshot.as_ref(), *id, me))
-            .filter(|id| !finished_wonder(&session, snapshot.as_ref(), *id));
-            if let Some(target) = enemy {
-                session.enqueue(GameCommand::Attack {
-                    entities: selection.selected.clone(),
-                    target,
-                });
-                return;
-            }
-            // Right click on one of your buildings: build it if unfinished,
-            // otherwise work in it (or repair it, if damaged); soldiers go
-            // into a finished castle. Anywhere else: move there.
-            let own_building = pick_kind(&visuals, world, |kind| {
-                matches!(kind, EntityType::Building(_))
-            })
-            .filter(|id| owned(snapshot.as_ref(), *id, selection.active_player));
-            // A finished trade post (a market or town center) with caravans
-            // selected: they trade with it (the sim pairs it with the post
-            // nearest each in another city). Anyone else works there.
-            let caravans = caravans_selected(&session, &selection);
-            let trade_post = own_building.filter(|id| finished_trade_post(&session, *id));
-            if let (Some(to), false) = (trade_post, caravans.is_empty()) {
-                session.enqueue(GameCommand::Trade {
-                    caravans: caravans.clone(),
-                    to,
-                });
-                let others: Vec<EntityId> = selection
-                    .selected
-                    .iter()
-                    .copied()
-                    .filter(|id| !caravans.contains(id))
-                    .collect();
-                if !others.is_empty() {
-                    session.enqueue(GameCommand::Work {
-                        entities: others,
-                        building: to,
-                    });
-                }
-            } else if let Some(building) = own_building {
-                let (garrison, rest) =
-                    garrison_split(&session, snapshot.as_ref(), building, &selection.selected);
-                if !garrison.is_empty() {
-                    session.enqueue(GameCommand::Garrison {
-                        entities: garrison,
-                        building,
-                    });
-                }
-                if !rest.is_empty() {
-                    session.enqueue(GameCommand::Work {
-                        entities: rest,
-                        building,
-                    });
-                }
-            } else if let (Some(grid), Some(screen)) =
-                (input_state.mouse_grid, input_state.mouse_screen)
-            {
-                // Sent when the button is let go: a move, or a formation
-                // if it is dragged first.
-                input_state.right_press = Some(RightPress { screen, grid });
-                input_state.formation_to = None;
-            }
-        }
+        return;
+    }
+    let (Some(grid), Some(screen)) = (input_state.mouse_grid, cursor) else {
+        return;
+    };
+    let intent = intent::resolve(&session, &selection, hits, grid, fog.as_deref());
+    input_state.order_cursor = intent.cursor;
+    if !mouse.just_pressed(MouseButton::Right) {
+        return;
+    }
+    session.feedback.explain(intent.notice);
+    if intent.move_ground {
+        input_state.right_press = Some(RightPress { screen, grid });
+        input_state.formation_to = None;
+        return;
+    }
+    if intent.rally_ground {
+        move_markers.0.push(grid);
+    }
+    for command in intent.commands {
+        session.enqueue(command);
     }
 }
 
-fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
+/// Travel is still issued. On incompatible terrain the sim usually moves
+/// the group as close as it can, and can spread a formation over both banks.
+pub(crate) fn travel_hint(
+    session: &mut SimSession,
+    selected: &[EntityId],
+    to: Vec2,
+    fog: Option<&crate::fog::FogOfWar>,
+) {
+    let (Some(info), Some(snapshot)) = (&session.info, &session.current) else {
+        return;
+    };
+    if let Some(note) = intent::travel_warning(info, snapshot, session.player, selected, to, fog) {
+        session.feedback.explain(Some(note));
+    }
+}
+
+/// Entries in a snapshot are in simulation id order.
+fn lookup(snapshot: &shared::WorldSnapshot, id: EntityId) -> Option<&shared::EntitySnapshot> {
+    let i = snapshot.entities.binary_search_by_key(&id, |e| e.id).ok()?;
+    Some(&snapshot.entities[i])
+}
+
+fn draw_drag_box(
+    mut contexts: EguiContexts,
+    input: Res<InputState>,
+    settings: Res<crate::settings::Settings>,
+) {
+    let scale = settings.ui_scale.max(0.1);
     if let Some(armed) = input.armed {
-        draw_armed_cursor(&mut contexts, &input, armed);
+        draw_armed_cursor(&mut contexts, &input, armed, scale);
     }
     if !input.dragging {
         return;
@@ -687,32 +600,39 @@ fn draw_drag_box(mut contexts: EguiContexts, input: Res<InputState>) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let rect = egui::Rect::from_two_pos(egui::pos2(start.x, start.y), egui::pos2(end.x, end.y));
-    egui::Area::new(egui::Id::new("selection_drag"))
-        .fixed_pos(egui::pos2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            ui.painter().rect_stroke(
-                rect,
-                2.0,
-                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(90, 220, 120)),
-                egui::StrokeKind::Outside,
-            );
-            ui.painter().rect_filled(
-                rect,
-                2.0,
-                egui::Color32::from_rgba_premultiplied(80, 200, 100, 40),
-            );
-        });
+    let rect = egui::Rect::from_two_pos(
+        egui::pos2(start.x / scale, start.y / scale),
+        egui::pos2(end.x / scale, end.y / scale),
+    );
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("selection_drag"),
+    ));
+    painter.rect_filled(
+        rect,
+        2.0,
+        egui::Color32::from_rgba_unmultiplied(250, 218, 144, 18),
+    );
+    for (width, colour) in [
+        (3.0, egui::Color32::from_black_alpha(120)),
+        (1.2, egui::Color32::from_rgb(252, 222, 159)),
+    ] {
+        painter.rect_stroke(
+            rect,
+            2.0,
+            egui::Stroke::new(width, colour),
+            egui::StrokeKind::Middle,
+        );
+    }
 }
 
 /// A ring at the cursor while an order is armed, with its name: red for an
 /// attack-move, gold for a patrol.
-fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Armed) {
+fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Armed, scale: f32) {
     let (Some(at), Ok(ctx)) = (input.mouse_screen, contexts.ctx_mut()) else {
         return;
     };
-    let centre = egui::pos2(at.x, at.y);
+    let centre = egui::pos2(at.x / scale, at.y / scale);
     let colour = match armed {
         Armed::AttackMove => egui::Color32::from_rgb(230, 70, 60),
         Armed::Patrol => egui::Color32::from_rgb(236, 196, 92),
@@ -743,15 +663,6 @@ fn draw_armed_cursor(contexts: &mut EguiContexts, input: &InputState, armed: Arm
         });
 }
 
-/// Whether `id` is a merchant in `snapshot`.
-fn is_merchant(snapshot: Option<&shared::WorldSnapshot>, id: EntityId) -> bool {
-    snapshot.is_some_and(|s| {
-        s.entities
-            .iter()
-            .any(|e| e.id == id && e.entity_type == EntityType::Unit(shared::UnitType::Merchant))
-    })
-}
-
 fn rect_contains(a: Vec2, b: Vec2, point: Vec2) -> bool {
     let min_x = a.x.min(b.x);
     let max_x = a.x.max(b.x);
@@ -769,7 +680,7 @@ fn trainers_only(session: &SimSession, selection: &SelectionState) -> Vec<Entity
     let mine: Vec<&shared::EntitySnapshot> = selection
         .selected
         .iter()
-        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter_map(|id| lookup(snapshot, *id))
         .filter(|e| e.owner == Some(selection.active_player))
         .collect();
     if mine
@@ -810,15 +721,15 @@ fn own_units(
 ) -> Vec<EntityId> {
     selected
         .iter()
-        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter_map(|id| lookup(snapshot, *id))
         .filter(|e| e.owner == Some(player) && e.inside.is_none())
         .filter(|e| matches!(e.entity_type, EntityType::Unit(_)))
         .map(|e| e.id)
         .collect()
 }
 
-/// The selected units of the player's own that are sent to fight:
-/// soldiers and both warship lines (citizens only strike back).
+/// Soldiers and warships eligible for an armed attack-move or patrol.
+/// Citizens can attack a specific enemy by right-click instead.
 pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
@@ -826,9 +737,8 @@ pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Ve
     selection
         .selected
         .iter()
-        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
+        .filter_map(|id| lookup(snapshot, *id))
         .filter(|e| e.owner == Some(selection.active_player))
-        // Soldiers and warships: citizens fight back, but aren't sent to.
         .filter(|e| match e.entity_type {
             EntityType::Unit(unit) => {
                 unit != shared::UnitType::Citizen
@@ -838,44 +748,6 @@ pub fn fighters_selected(session: &SimSession, selection: &SelectionState) -> Ve
         })
         .map(|e| e.id)
         .collect()
-}
-
-/// The player's own selected units that trade (caravans).
-fn caravans_selected(session: &SimSession, selection: &SelectionState) -> Vec<EntityId> {
-    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
-        return Vec::new();
-    };
-    selection
-        .selected
-        .iter()
-        .filter_map(|id| snapshot.entities.iter().find(|e| e.id == *id))
-        .filter(|e| e.owner == Some(selection.active_player))
-        .filter(|e| match e.entity_type {
-            EntityType::Unit(unit) => info.unit_def(unit).is_some_and(|def| def.trades),
-            _ => false,
-        })
-        .map(|e| e.id)
-        .collect()
-}
-
-/// Whether `id` is a finished building caravans trade at (a market or a
-/// town center; a captured one once it has assimilated).
-fn finished_trade_post(session: &SimSession, id: EntityId) -> bool {
-    let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
-        return false;
-    };
-    snapshot
-        .entities
-        .iter()
-        .find(|e| e.id == id)
-        .is_some_and(|e| match e.entity_type {
-            EntityType::Building(kind) => {
-                e.construction.is_none()
-                    && e.assimilating.is_none()
-                    && info.building_def(kind).is_some_and(|d| d.trade_post)
-            }
-            _ => false,
-        })
 }
 
 /// Whether everything selected is the player's own (a rival's unit or
@@ -890,7 +762,7 @@ fn mine_only(snapshot: Option<&shared::WorldSnapshot>, selection: &SelectionStat
 /// Whether `id` belongs to another player (not to nature, nor to `player`).
 fn enemy_of(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
     snapshot
-        .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
+        .and_then(|snapshot| lookup(snapshot, id))
         .and_then(|entity| entity.owner)
         .is_some_and(|owner| owner != player && !owner.is_neutral())
 }
@@ -901,7 +773,7 @@ fn finished_wonder(
     snapshot: Option<&shared::WorldSnapshot>,
     id: EntityId,
 ) -> bool {
-    let Some(entity) = snapshot.and_then(|s| s.entities.iter().find(|e| e.id == id)) else {
+    let Some(entity) = snapshot.and_then(|s| lookup(s, id)) else {
         return false;
     };
     let EntityType::Building(kind) = entity.entity_type else {
@@ -913,31 +785,6 @@ fn finished_wonder(
             .as_ref()
             .and_then(|info| info.building_def(kind))
             .is_some_and(|def| def.is_wonder())
-}
-
-/// `selected` split into those that go into `building` (it is finished and
-/// settled), and the rest: its garrison, if it holds one and admits their
-/// type, or the citizens let out of such a building who go back to work
-/// inside it (scholars into a university).
-fn garrison_split(
-    session: &SimSession,
-    snapshot: Option<&shared::WorldSnapshot>,
-    building: EntityId,
-    selected: &[EntityId],
-) -> (Vec<EntityId>, Vec<EntityId>) {
-    let find = |id: EntityId| snapshot.and_then(|s| s.entities.iter().find(|e| e.id == id));
-    let def = find(building)
-        .filter(|e| e.construction.is_none() && e.assimilating.is_none())
-        .and_then(|e| match e.entity_type {
-            EntityType::Building(kind) => session.info.as_ref()?.building_def(kind),
-            _ => None,
-        });
-    let Some(def) = def else {
-        return (Vec::new(), selected.to_vec());
-    };
-    selected
-        .iter()
-        .partition(|id| find(**id).is_some_and(|unit| goes_inside(def, unit)))
 }
 
 /// Whether `unit` goes into a finished building of `def`'s kind: a soldier
@@ -956,9 +803,28 @@ pub(crate) fn goes_inside(def: &shared::BuildingDef, unit: &shared::EntitySnapsh
 
 fn owned(snapshot: Option<&shared::WorldSnapshot>, id: EntityId, player: PlayerId) -> bool {
     snapshot
-        .and_then(|snapshot| snapshot.entities.iter().find(|entity| entity.id == id))
+        .and_then(|snapshot| lookup(snapshot, id))
         .and_then(|entity| entity.owner)
         == Some(player)
+}
+
+fn drag_result(
+    snapshot: Option<&shared::WorldSnapshot>,
+    selection: &SelectionState,
+    boxed: &[EntityId],
+    shift: bool,
+) -> Vec<EntityId> {
+    let mut picks = if shift && mine_only(snapshot, selection) {
+        selection.selected.clone()
+    } else {
+        Vec::new()
+    };
+    for id in box_pick(snapshot, boxed) {
+        if !picks.contains(&id) {
+            picks.push(id);
+        }
+    }
+    picks
 }
 
 /// Which of the things in a drag's box it selects: units only, never a
@@ -969,7 +835,7 @@ fn box_pick(snapshot: Option<&shared::WorldSnapshot>, boxed: &[EntityId]) -> Vec
     let (soldiers, others): (Vec<_>, Vec<_>) = boxed
         .iter()
         .filter_map(|id| {
-            let entity = snapshot?.entities.iter().find(|entity| entity.id == *id)?;
+            let entity = lookup(snapshot?, *id)?;
             match entity.entity_type {
                 EntityType::Unit(unit) => Some((*id, unit)),
                 _ => None,
@@ -1003,29 +869,6 @@ fn pick_closest(
         if !owned(snapshot, visual.sim_id, player) {
             continue;
         }
-        if best.is_none_or(|(_, best_d)| distance < best_d) {
-            best = Some((visual.sim_id, distance));
-        }
-    }
-    best.map(|(id, _)| id)
-}
-
-/// The nearest thing under the cursor that `pred` likes the kind of: a
-/// unit, a building, or one of the map's resource nodes (a fish site).
-fn pick_kind(
-    visuals: &Query<(&SimVisual, &Transform)>,
-    world: Vec2,
-    pred: impl Fn(EntityType) -> bool,
-) -> Option<EntityId> {
-    let mut best: Option<(EntityId, f32)> = None;
-    for (visual, transform) in visuals.iter() {
-        // Things hidden in the fog can't be targeted.
-        if !visual.revealed || !pred(visual.kind) {
-            continue;
-        }
-        let Some(distance) = visual.pick_distance(transform.translation.truncate(), world) else {
-            continue;
-        };
         if best.is_none_or(|(_, best_d)| distance < best_d) {
             best = Some((visual.sim_id, distance));
         }
@@ -1160,5 +1003,13 @@ mod tests {
         assert!(pick(&[1, 7]).is_empty());
         // Only one kind: all of it.
         assert_eq!(pick(&[4, 2]), ids(&[4, 2]));
+        let previous = SelectionState {
+            selected: ids(&[2, 3]),
+            ..default()
+        };
+        let drag = |shift| drag_result(Some(&snapshot), &previous, &ids(&[1, 2, 3, 5, 6]), shift);
+        assert_eq!(drag(false), ids(&[3, 5, 6]));
+        assert_eq!(drag(true), ids(&[2, 3, 5, 6]));
+        assert_eq!(previous.selected, ids(&[2, 3]));
     }
 }
