@@ -19,7 +19,7 @@ jobs:
   fmt-test-native:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -39,7 +39,7 @@ jobs:
             pkg-config
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -72,7 +72,7 @@ jobs:
   build-wasm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@master
@@ -81,7 +81,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Install trunk
-        uses: jetli/trunk-action@v0.5.0
+        uses: jetli/trunk-action@v0.5.1
         with:
           # Pinned: for `latest` the action asks GitHub's API without
           # credentials, and when the runner is rate-limited it quietly
@@ -89,7 +89,7 @@ jobs:
           version: v0.22.2
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -100,11 +100,11 @@ jobs:
             wasm-cargo-1.100.1-
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install the sprite packer dependency
@@ -160,7 +160,7 @@ jobs:
           echo "sim wasm exports: $exports"
 
       - name: Upload WASM artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wasm-build
           path: client/dist/
@@ -193,7 +193,7 @@ jobs:
 
       - name: Download the checked website
         if: steps.preview.outputs.requested == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: wasm-build
           path: client/dist
@@ -229,7 +229,7 @@ jobs:
       deployments: write
     steps:
       # For wrangler.toml, and the commit Cloudflare shows beside the deploy.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Runs finish in any order. An older commit must not replace a newer
       # one, so only the tip of main deploys.
@@ -245,7 +245,7 @@ jobs:
 
       - name: Download the built website
         if: steps.tip.outputs.deploy == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: wasm-build
           path: client/dist
