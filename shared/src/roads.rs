@@ -629,6 +629,23 @@ impl RoadNetwork {
         grid.index(x, z).is_some_and(|i| links[i] & bit != 0)
     }
 
+    /// Joined segments of the ring this site would have in this network.
+    /// An approach preview needs the ring too, since the route ends on it.
+    pub fn ring_links(&self, site: &RoadSite) -> impl Iterator<Item = [(i32, i32); 2]> + '_ {
+        let inner = Rect::footprint(site);
+        let outer = inner.grow(1);
+        inner.ring().flat_map(move |(x, z)| {
+            [(x + 1, z), (x, z + 1)]
+                .into_iter()
+                .filter_map(move |(nx, nz)| {
+                    (outer.contains(nx, nz)
+                        && !inner.contains(nx, nz)
+                        && self.joined(x, z, nx != x))
+                    .then_some([(x, z), (nx, nz)])
+                })
+        })
+    }
+
     /// Whether the tile under grid position (x, z) is road.
     pub fn road_at(&self, x: f32, z: f32) -> bool {
         x.is_finite()

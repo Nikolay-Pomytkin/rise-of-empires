@@ -74,7 +74,7 @@ impl Workplace {
         Self {
             resource,
             slots,
-            milli_per_tick: per_minute * 1000 / (60 * tick_rate.max(1)),
+            milli_per_tick: shared::worker_rate(per_minute, tick_rate),
             accumulator: 0,
             city_boost: 0,
             claim_pending: false,

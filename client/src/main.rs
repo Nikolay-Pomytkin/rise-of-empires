@@ -27,6 +27,7 @@ mod iso;
 mod net;
 mod overlays;
 mod pacing;
+mod planning;
 mod presentation;
 mod rare_sites;
 mod render;

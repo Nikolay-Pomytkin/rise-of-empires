@@ -69,11 +69,17 @@ impl CitySize {
         }
     }
 
+    pub(crate) fn next(self) -> Option<(Self, &'static str, usize)> {
+        match self {
+            Self::Small => Some((Self::Large, "Medieval", Self::LARGE_TYPES)),
+            Self::Large => Some((Self::Major, "Industrial", Self::MAJOR_TYPES)),
+            Self::Major => None,
+        }
+    }
+
     pub fn progress(self, types: usize) -> String {
-        let (next, age, goal) = match self {
-            Self::Small => (Self::Large, "Medieval", Self::LARGE_TYPES),
-            Self::Large => (Self::Major, "Industrial", Self::MAJOR_TYPES),
-            Self::Major => return format!("{types} distinct building types"),
+        let Some((next, age, goal)) = self.next() else {
+            return format!("{types} distinct building types");
         };
         if types >= goal {
             format!("Reach the {age} Age for a {}", next.name())

@@ -74,7 +74,12 @@ pub fn claimed_nodes(snapshot: &WorldSnapshot) -> BTreeSet<EntityId> {
 /// The nodes `building` would claim centred on grid step `step`, if it is a
 /// building whose workers each need a node of their own; empty otherwise.
 /// The same rule the sim applies when the foundation is laid.
-pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) -> Vec<EntityId> {
+fn claim_preview(
+    session: &SimSession,
+    building: BuildingType,
+    step: IVec2,
+    fog: Option<&crate::fog::FogOfWar>,
+) -> Vec<shared::NodeClaim> {
     let (Some(info), Some(snapshot)) = (session.info.as_ref(), session.current.as_ref()) else {
         return Vec::new();
     };
@@ -89,15 +94,18 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
         Placement::Anywhere | Placement::Coast | Placement::OnDeposit { .. } => 0.0,
     };
     let claimed = claimed_nodes(snapshot);
-    let free = info
-        .nodes()
-        .iter()
+    // Project only explored nodes. The actual foundation is still checked
+    // against all nodes by the simulation.
+    let known = || {
+        info.nodes()
+            .iter()
+            .filter(|n| fog.is_none_or(|f| f.explored_near(n.position[0], n.position[2], 0)))
+    };
+    let free = known()
         .filter(|node| node.resource == work.resource && !claimed.contains(&node.id))
         .map(|node| (node.id, node.position[0], node.position[2]));
     // Every tree and peak, which stand in the workers' way.
-    let solids: Vec<(f32, f32, f32)> = info
-        .nodes()
-        .iter()
+    let solids: Vec<(f32, f32, f32)> = known()
         .filter(|node| node.resource.solid_half() > 0.0)
         .map(|node| {
             (
@@ -116,11 +124,8 @@ pub fn claim_preview(session: &SimSession, building: BuildingType, step: IVec2) 
         free,
         work.resource.solid_half(),
         &solids,
-        1,
+        work.workers_per_node,
     )
-    .into_iter()
-    .map(|claim| claim.node)
-    .collect()
 }
 
 /// How near the pointer a deposit must be, in tiles, for a building that
@@ -206,6 +211,7 @@ pub fn placement_problem(
     if let Some(lacking) = info.requires_first(building, player, snapshot) {
         return Some(lacking);
     }
+    let taken = occupants(session);
     if let Err(problem) = check_site(
         info.map(),
         info.territory(),
@@ -213,11 +219,57 @@ pub fn placement_problem(
         def,
         step.x,
         step.y,
-        &occupants(session),
+        &taken,
     ) {
-        return Some(problem.describe());
+        use shared::SiteProblem;
+        // Name our own obstructions only. An overlap must never identify
+        // an unseen rival, or a resource in unexplored territory.
+        let (x, z) = grid_position(step.x, step.y);
+        let reason = match problem {
+            SiteProblem::Occupied => taken
+                .iter()
+                .find_map(|o| {
+                    let OccupantKind::Building(kind) = o.kind else {
+                        return None;
+                    };
+                    if o.owner != Some(player)
+                        || !shared::squares_overlap(x, z, def.footprint, o.x, o.z, o.size)
+                        || (building == BuildingType::Dockyard
+                            && o.replaced_by_dockyard(player, (x, z), def.footprint))
+                    {
+                        return None;
+                    }
+                    Some(format!("Overlaps your {}", kind.noun()))
+                })
+                .unwrap_or_else(|| "Move clear of buildings and resources".into()),
+            SiteProblem::OutsideCity => "Place the center inside a dashed city circle".into(),
+            SiteProblem::NeedsResource(resource) => {
+                match def.placement {
+                    Placement::NearResource { radius, .. } => {
+                        let what = if resource == shared::ResourceType::Stone {
+                            "peak"
+                        } else {
+                            "tree"
+                        };
+                        format!("Needs an unclaimed {what} within {radius} tiles that workers can reach")
+                    }
+                    _ => problem.describe(),
+                }
+            }
+            _ => problem.describe(),
+        };
+        return Some(reason);
     }
-    (!me.resources.can_afford(&def.cost)).then(|| "Not enough resources".to_owned())
+    (!me.resources.can_afford(&def.cost)).then(|| {
+        let missing = shared::ResourceType::ALL
+            .into_iter()
+            .filter_map(|r| {
+                let n = def.cost.get(r).saturating_sub(me.resources.get(r));
+                (n > 0).then(|| format!("{n} {}", r.word()))
+            })
+            .collect::<Vec<_>>();
+        format!("Short by {}", missing.join(", "))
+    })
 }
 
 /// Marker component for placement ghost.
@@ -233,6 +285,8 @@ pub fn update_placement_ghost(
     session: NonSend<SimSession>,
     art: Option<Res<ArtAssets>>,
     cultures: Res<crate::game_state::PlayerCultures>,
+    fog: Option<Res<crate::fog::FogOfWar>>,
+    mut roads: Local<crate::planning::RoadPreview>,
     mut ghost: Query<(
         Entity,
         &PlacementGhost,
@@ -241,6 +295,8 @@ pub fn update_placement_ghost(
         &mut bevy::sprite::Anchor,
     )>,
 ) {
+    placement.forecast = None;
+    placement.claims.clear();
     // A wall is laid by two clicks along the border, and drawn as it would
     // go by `walls::update_wall_ghost`.
     if placement.placing.is_some_and(|building| building.is_wall()) {
@@ -263,12 +319,20 @@ pub fn update_placement_ghost(
         }
         _ => None,
     };
-    let claims = match (placement.placing, step) {
-        (Some(building), Some(step)) => claim_preview(&session, building, step),
-        _ => Vec::new(),
-    };
-    if placement.claims != claims {
-        placement.claims = claims;
+    if let (Some(building), Some(step), None) = (placement.placing, step, &placement.blocked) {
+        let claims = claim_preview(&session, building, step, fog.as_deref());
+        placement
+            .claims
+            .extend(claims.iter().map(|claim| claim.node));
+        placement.forecast = crate::planning::Forecast::at(
+            &session,
+            selection.active_player,
+            building,
+            step,
+            &claims,
+            fog.as_deref(),
+            &mut roads,
+        );
     }
     let tint = if placement.blocked.is_some() {
         GHOST_BLOCKED
@@ -353,6 +417,112 @@ pub fn update_placement_ghost(
     }
 }
 
+/// Paint the planned streets and affected lots on the ground so they stay
+/// under roofs, units and fog, and move with the camera between snapshots.
+#[derive(Component)]
+pub(crate) struct PlanMark;
+
+#[derive(Default, PartialEq)]
+pub(super) struct PlanLines {
+    ring: Vec<[Vec2; 2]>,
+    path: Vec<[Vec2; 2]>,
+    plots: Vec<[Vec2; 2]>,
+}
+
+impl PlanLines {
+    fn for_site(plan: &crate::planning::Forecast, known: impl Fn(f32, f32) -> bool) -> Self {
+        let mut lines = Self::default();
+        let point = |(x, z): (i32, i32)| Vec2::new(x as f32, z as f32);
+        let seen = |p: Vec2| known(p.x, p.y);
+        lines.ring.extend(
+            plan.road
+                .ring
+                .iter()
+                .map(|link| link.map(point))
+                .filter(|link| link.iter().copied().all(seen)),
+        );
+        for pair in plan.road.path.windows(2) {
+            let segment = [point(pair[0]), point(pair[1])];
+            if segment.into_iter().all(seen) {
+                lines.path.push(segment);
+            }
+        }
+        // Small brass diamonds mark even a one-tile connection between rings.
+        for (i, &tile) in plan.road.path.iter().enumerate() {
+            if i == 0 || i + 1 == plan.road.path.len() {
+                let p = point(tile);
+                if seen(p) {
+                    outline(&mut lines.path, p, 0.11);
+                }
+            }
+        }
+        if let Some(bonus) = &plan.improvement {
+            for &(center, half) in &bonus.plots {
+                outline(&mut lines.plots, center, half + 0.10);
+            }
+        }
+        lines
+    }
+}
+
+fn outline(lines: &mut Vec<[Vec2; 2]>, center: Vec2, h: f32) {
+    let corners = [(-h, -h), (h, -h), (h, h), (-h, h)].map(|(x, z)| center + Vec2::new(x, z));
+    for i in 0..4 {
+        lines.push([corners[i], corners[(i + 1) % 4]]);
+    }
+}
+
+pub(super) fn update_plan_marks(
+    mut commands: Commands,
+    placement: Res<BuildingPlacementState>,
+    fog: Option<Res<crate::fog::FogOfWar>>,
+    marks: Query<Entity, With<PlanMark>>,
+    mut drawn: Local<PlanLines>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<super::LineMaterial>>,
+) {
+    let wanted = placement
+        .forecast
+        .as_ref()
+        .map(|plan| {
+            PlanLines::for_site(plan, |x, z| {
+                fog.as_ref().is_none_or(|f| f.explored_near(x, z, 0))
+            })
+        })
+        .unwrap_or_default();
+    if *drawn == wanted && (!marks.is_empty() || placement.forecast.is_none()) {
+        return;
+    }
+    *drawn = wanted;
+    for e in &marks {
+        commands.entity(e).despawn();
+    }
+    if drawn.path.is_empty() && drawn.plots.is_empty() && drawn.ring.is_empty() {
+        return;
+    }
+    let material = materials.add(super::LineMaterial::default());
+    for (lines, width, color) in [
+        (&drawn.ring, 2.3, Color::srgba(1.0, 0.80, 0.39, 0.92)),
+        (&drawn.path, 4.0, Color::srgb(1.0, 0.89, 0.56)),
+        (&drawn.plots, 3.0, Color::srgb(0.62, 0.94, 0.70)),
+    ] {
+        if lines.is_empty() {
+            continue;
+        }
+        for (offset, w, tint) in [
+            (0.08, width + 3., Color::srgba(0.09, 0.07, 0.04, 0.65)),
+            (0.09, width, color),
+        ] {
+            commands.spawn((
+                PlanMark,
+                Mesh2d(meshes.add(super::lines::ribbon(lines, w, tint))),
+                MeshMaterial2d(material.clone()),
+                Transform::from_xyz(0., 0., layers::GROUND_DECAL + offset),
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +596,10 @@ mod tests {
         let me = PlayerId::PLAYER_1;
         let step = IVec2::new(shared::tile_grid_step(-37), shared::tile_grid_step(-148));
         // A dockyard costs 50 stone, and a skirmish starts with none.
+        assert_eq!(
+            placement_problem(&session, me, BuildingType::Dockyard, step).as_deref(),
+            Some("Short by 50 stone")
+        );
         session.current.as_mut().unwrap().players[0].resources.stone = 50;
         assert_eq!(
             placement_problem(&session, me, BuildingType::Dockyard, step),
@@ -440,12 +614,16 @@ mod tests {
         }
         .entity();
         session.current.as_mut().unwrap().entities.push(piece);
-        let blocked = Some(shared::SiteProblem::Occupied.describe());
+        let blocked = Some("Move clear of buildings and resources".to_owned());
         for (kind, owner, expected) in [
             (BuildingType::Wall, me, None),
             (BuildingType::Gate, me, None),
-            (BuildingType::Wall, PlayerId::PLAYER_2, blocked.clone()),
-            (BuildingType::Barracks, me, blocked),
+            (BuildingType::Wall, PlayerId::PLAYER_2, blocked),
+            (
+                BuildingType::Barracks,
+                me,
+                Some("Overlaps your barracks".to_owned()),
+            ),
         ] {
             {
                 let placed = session
@@ -464,5 +642,27 @@ mod tests {
                 "{kind:?} owned by {owner:?}",
             );
         }
+    }
+
+    #[test]
+    fn a_route_never_bridges_an_unexplored_tile() {
+        let plan = crate::planning::Forecast {
+            kind: BuildingType::Farm,
+            city: None,
+            growth: None,
+            work: None,
+            improvement: None,
+            road: crate::planning::Approach {
+                path: vec![(0, 0), (1, 0), (2, 0), (3, 0)],
+                ring: vec![[(0, 0), (1, 0)]],
+            },
+        };
+        let lines = PlanLines::for_site(&plan, |x, _| x != 1.);
+        assert!(lines.ring.is_empty());
+        assert!(lines.path.contains(&[Vec2::new(2., 0.), Vec2::new(3., 0.)]));
+        assert!(lines
+            .path
+            .iter()
+            .all(|s| s.iter().all(|p| p.x < 0.5) || s.iter().all(|p| p.x > 1.5)));
     }
 }

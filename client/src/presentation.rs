@@ -485,6 +485,7 @@ pub(crate) fn teardown_match(
             With<SelectionRing>,
             With<HealthBar>,
             With<PlacementGhost>,
+            With<crate::render::PlanMark>,
             With<Scaffold>,
             With<Silhouette>,
             With<Fading>,
@@ -498,7 +499,7 @@ pub(crate) fn teardown_match(
     }
     map.entities.clear();
     *nodes = NodeVisuals::default();
-    placement.placing = None;
+    *placement = BuildingPlacementState::default();
     *session = SimSession::default();
     roster.seats.clear();
 }
