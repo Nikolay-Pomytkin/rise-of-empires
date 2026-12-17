@@ -854,22 +854,19 @@ def _register_cities():
         STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
         PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
 
-    # Small and Large cities grow around an existing hall. Late-era Major
-    # cities have their own full blocks and only exist from Industrial on.
-    suffixes = ("", *(f"_{culture}" for culture in CULTURES))
-    stages = {s + "_ancient": 1 for s in suffixes}
-    stages.update({s: 2 for s in suffixes})
-    stages.update({"_industrial": 2, "_modern": 2})
-    for suffix, count in stages.items():
-        hall = STATIC["town_center" + suffix][0]
-        for level, stage in enumerate(("", "_large")[:count]):
-            model = partial(cities.build, hall, suffix, level)
-            register("town_center" + stage + suffix, model, level)
-
-    for era in ("industrial", "modern"):
-        for suffix in suffixes:
-            culture = suffix.removeprefix("_") or "european"
-            register(f"town_center_major{suffix}_{era}", partial(cities.major, culture, era), 2)
+    # Early cities grow around a regional hall. Later ones model the whole
+    # district at once, keeping the same streets and landmarks at each size.
+    stages = ("", "_large", "_major")
+    for culture in ("european", *CULTURES):
+        suffix = "" if culture == "european" else f"_{culture}"
+        for key, count in ((suffix + "_ancient", 1), (suffix, 2)):
+            hall = STATIC["town_center" + key][0]
+            for level, stage in enumerate(stages[:count]):
+                register("town_center" + stage + key, partial(cities.build, hall, key, level), level)
+        for era in ("industrial", "modern"):
+            for level, stage in enumerate(stages):
+                model = partial(cities.late, culture, era, level)
+                register(f"town_center{stage}{suffix}_{era}", model, level)
 
 
 _register_quarters()

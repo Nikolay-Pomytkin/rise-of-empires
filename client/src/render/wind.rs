@@ -309,14 +309,14 @@ mod tests {
             "barracks_industrial",
             "barracks_modern",
             "town_center_asian",
-            "town_center_major_industrial",
-            "town_center_major_mediterranean_industrial",
-            "town_center_major_asian_industrial",
-            "town_center_major_modern",
-            "town_center_major_mediterranean_modern",
-            "town_center_major_asian_modern",
         ] {
             assert!(catalog().contains_key(look));
+        }
+        for key in sunlight::frames().keys().filter(|key| {
+            key.starts_with("town_center")
+                && (key.ends_with("_industrial") || key.ends_with("_modern"))
+        }) {
+            assert_eq!(catalog()[key].len(), 2, "both entrance flags on {key}");
         }
         for (key, panels) in catalog() {
             assert!(sunlight::frames().contains_key(key), "{key}");

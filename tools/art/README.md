@@ -31,7 +31,7 @@ For a retake, append individual look names such as `stable_asian` to the Blender
 
 ## Rebuild the building sets
 
-Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 19 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
+Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 27 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
 
 ```bash
 set -e
@@ -57,7 +57,7 @@ blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/wind.py \
 
 The street edge belongs to the building mesh. `medieval_asian.Lot.foundation` chooses the builder before the mesh is finished. The two cameras, moving shadows and harbour reflections see the same details.
 
-- `cities.major` builds the Industrial and Modern skylines with `city_european`, `city_mediterranean` and `city_asian`. These six lots share the square, approach streets, fountain and flags. They have no medieval counterpart.
+- `cities.late` builds the Industrial and Modern districts with `city_european`, `city_mediterranean` and `city_asian`. Keep the streets, fountain and two flag sockets in place as each skyline grows through Small, Large and Major. Only the first two sizes have medieval counterparts.
 - `cities._forecourt` works on the outer five-tile block once the houses and market are in place. Keep both approaches open at all three city sizes. The smaller regional hall inside the block has its own ground.
 - Libraries, markets and stables use individual foundation modules. `civic_foundation.py` dresses university courts and temple steps. Check the classroom with all six seats filled.
 - `yard_foundation.py` follows the training lanes, workshop doors and fortress walls. `workshop_foundation.py` covers fields and resource buildings. Use an independent seed for the field edge so the bank stays fixed when the crop changes.
@@ -93,7 +93,7 @@ To re-render only some assets, list them after the output folder, e.g. `-- targe
 
 Each era's looks are built in modules of their own, listed under the era's key in `ERA_MODULES` in `render_all.py` (`industrial.py` for buildings, `industrial_units.py` for units). A module defines only what the era has:
 
-- **Buildings:** a builder named for the building (`town_center`, a `farm(stage)`, a `dockyard` built with the water toward +X) is the look every culture shares in the era, rendered once as `town_center_industrial`; one with a culture's suffix (`town_center_asian`) is that culture's own (`town_center_asian_industrial`). The game draws a culture's own look first, then the era's shared one, then the culture's plain look. `TOPS` gives a taller look its height, and `PORTRAIT_FRAMING` its portrait's target and size.
+- **Buildings:** an era with a single model for a building uses the plain key (`barracks_industrial`) for all cultures. When regional models exist, the plain key (`town_center_industrial`) is European and the other two include the culture before the era (`town_center_asian_industrial`, `town_center_mediterranean_industrial`). The game draws a culture's own look first, then the era's shared one, then the culture's plain look. `TOPS` gives a taller look its height, and `PORTRAIT_FRAMING` its portrait's target and size.
 - **Units:** `UNITS` maps a line's sheet (`infantry`) to the era's rig, rendered as `infantry_industrial` with the plain one's animations, bounds and portrait pose (`UNIT_BOUNDS` and `UNIT_ANIMS` where they differ). `Citizen` is the rig every culture's citizens wear in the era (`citizen_industrial`); `Citizen_mediterranean` and `Citizen_asian` are a culture's own dress (`citizen_mediterranean_ancient`), as in Antiquity, whose modules (`ancient_european.py`, `ancient_mediterranean.py`, `ancient_asian.py`, `ancient_units.py`, `ancient_engines.py`, `ancient_citizens.py`) give every culture its own buildings and citizens.
 - **Other sprites:** `LOOKS` maps a static sprite outside the buildings (a wall's pieces, the merchant's camp) to the era's builder, rendered as `wall_post_industrial` in the plain one's bounds (`LOOK_BOUNDS`, or `TOPS`, where it needs more room) and with its team layer or none, and `PORTRAIT_LOOKS` does the same for portraits (`wall`, `gate`). The game draws them in their owner's era, every culture alike, and loads them with the era.
 - **Materials:** an era's palette (`industrial.mats()`) names its materials its own way (`ind_brick`), because `kit.paint` keeps one material per name: asking for `brick` with other colours would return the old one.

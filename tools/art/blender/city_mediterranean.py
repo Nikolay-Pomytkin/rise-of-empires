@@ -110,14 +110,16 @@ def _pergola(p, x, y, z, w, d):
         p.block(x + (j - 3) * w * 0.15, y, z + 0.364, w * 0.092, d + 0.081, 0.03, "canvas")
 
 
-def _tower(p):
+def _tower(p, *, clock):
     """Clock chamber, open bell stage and a glazed octagonal lantern."""
+    # The upper clock chamber is added at Major City size.
+    drop = 0 if clock else 0.723
     x, y = -0.61, 0.51
     p.terrace(x, y, 0.019, 1.078, 1.089, 0.145)
-    p.block(x, y, 0.164, 0.934, 0.934, 2.177, "chalk")
+    p.block(x, y, 0.164, 0.934, 0.934, 2.177 - drop, "chalk")
     for s in (-1, 1):
         for t in (-1, 1):
-            p.block(x + s * 0.432, y + t * 0.432, 0.164, 0.125, 0.125, 2.178, "ivory")
+            p.block(x + s * 0.432, y + t * 0.432, 0.164, 0.125, 0.125, 2.178 - drop, "ivory")
     for side in range(2):
 
         def face(u, depth, z):
@@ -126,6 +128,8 @@ def _tower(p):
         p.arch(*face(0, 0.484, 0.164), 0.483, 0.706, side, "dark", "ivory")
         for s in (-1, 1):
             p.arch(*face(0.165 * s, 0.48, 1.101), 0.197, 0.423, side, "aqua", "ivory", 0.035)
+        if not clock:
+            continue
         axis = (0, pi / 2, 0) if side else (pi / 2, 0, 0)
         for depth, r, mat in ((0.49, 0.316, "stone"), (0.51, 0.27, "bronze"), (0.53, 0.219, "paper")):
             kit.cylinder(r, 0.039, face(0, depth, 1.98), p.mat[mat], verts=24, rot=axis)
@@ -138,27 +142,30 @@ def _tower(p):
             p.rod(tick(0.16), tick(0.206), 0.011, "wood")
             if index in (2, 10):
                 p.rod(tick(0), tick(0.16 if index == 2 else 0.111), 0.021, "ink")
-    for z in (0.92, 1.584, 2.307):
+    for z in (0.92, 1.584, 2.307) if clock else (0.92, 1.584):
         p.block(x, y, z, 1.036, 1.036, 0.067, "ivory")
-    p.stripe(x, y, 2.374, 1.079, 1.079, h=0.097)
-    p.block(x, y, 2.471, 1.152, 1.152, 0.069, "ivory")
+    p.stripe(x, y, 2.374 - drop, 1.079, 1.079, h=0.097)
+    p.block(x, y, 2.471 - drop, 1.152, 1.152, 0.069, "ivory")
     for s in (-1, 1):
         for t in (-1, 1):
-            p.block(x + s * 0.388, y + t * 0.388, 2.54, 0.128, 0.128, 0.635, "ivory")
-            p.block(x + s * 0.388, y + t * 0.388, 2.816, 0.177, 0.177, 0.063, "stone")
+            p.block(x + s * 0.388, y + t * 0.388, 2.54 - drop, 0.128, 0.128, 0.635, "ivory")
+            p.block(x + s * 0.388, y + t * 0.388, 2.816 - drop, 0.177, 0.177, 0.063, "stone")
     for side in (0, 1):
-        p.arch(x - side * 0.389, y - (1 - side) * 0.389, 2.54, 0.653, 0.604, side, stone="ivory")
-    p.post(x, y, 2.7, 0.47, 0.038, "lead")
-    p.turned(x, y, 2.626, [(0, 0.21), (0.07, 0.174), (0.268, 0.101), (0.295, 0.018)], "gilt")
-    p.block(x, y, 3.147, 1.019, 1.019, 0.082, "ivory")
-    p.turned(x, y, 3.229, [(0, 0.517), (0.086, 0.458), (0.297, 0.212), (0.33, 0.132)], "jade", 8, False)
+        p.arch(x - side * 0.389, y - (1 - side) * 0.389, 2.54 - drop, 0.653, 0.604, side, stone="ivory")
+    p.post(x, y, 2.7 - drop, 0.47, 0.038, "lead")
+    p.turned(x, y, 2.626 - drop, [(0, 0.21), (0.07, 0.174), (0.268, 0.101), (0.295, 0.018)], "gilt")
+    p.block(x, y, 3.147 - drop, 1.019, 1.019, 0.082, "ivory")
+    p.turned(x, y, 3.229 - drop, [(0, 0.517), (0.086, 0.458), (0.297, 0.212), (0.33, 0.132)], "jade", 8, False)
     for i in range(8):
         a = i * pi / 4
         p.rod(
-            (x + 0.51 * cos(a), y + 0.51 * sin(a), 3.25), (x + 0.14 * cos(a), y + 0.14 * sin(a), 3.555), 0.017, "gilt"
+            (x + 0.51 * cos(a), y + 0.51 * sin(a), 3.25 - drop),
+            (x + 0.14 * cos(a), y + 0.14 * sin(a), 3.555 - drop),
+            0.017,
+            "gilt",
         )
-    p.post(x, y, 3.555, 0.083, 0.083, "gilt")
-    p.post(x, y, 3.636, 0.194, 0.017, "bronze")
+    p.post(x, y, 3.555 - drop, 0.083, 0.083, "gilt")
+    p.post(x, y, 3.636 - drop, 0.194, 0.017, "bronze")
 
 
 def _galleria(p):
@@ -187,18 +194,37 @@ def _galleria(p):
         p.rod((x, y - d / 2, 1.097), vault(j * pi / 10, -d / 2), 0.017, "bronze")
 
 
-def _industrial(p):
-    _tower(p)
-    _pension(p, -1.791, 0.873, 0.918, 1.622, 3, "rose")
-    _pension(p, 0.429, 1.725, 2.899, 1.019, 4)
-    _galleria(p)
+def _industrial(p, level):
+    if level:
+        _tower(p, clock=level == 2)
+    else:
+        # A vine terrace before the town can afford its campanile.
+        p.terrace(-0.61, 0.51, 0.019, 1.078, 1.089, 0.145)
+        _pergola(p, -0.61, 0.67, 0.164, 0.988, 0.664)
+        _flower_box(p, -0.61, 0.364, 0.554, 0.894)
+        _cypress(p, -1.016, 0.142, 1.27, 0.164)
+        p.jar(-0.184, 0.189, 0.164, 0.113)
+    _pension(p, -1.791, 0.873, 0.918, 1.622, 3 if level else 2, "rose")
+    if level == 2:
+        _pension(p, 0.429, 1.725, 2.899, 1.019, 4)
+    else:
+        p.tree(-0.421, 1.682, 1.375)
+        _cypress(p, 0.28, 1.887, 1.739)
+        _cypress(p, 0.711, 1.739, 1.223)
+    if level:
+        _galleria(p)
+
     p.terrace(0.49, 0.461, 0.021, 1.044, 1.09, 0.151)
     p.steps(0.49, -0.086, 0.172, 0.777, 2)
     p.walk(0.49, 0.455, 0.172, 0.951, 0.971, 0.765, 2)
     p.house(0.49, 0.455, 1.018, 0.954, 0.954, 0.793, 2, False)
     p.cover(0.49, 0.455, 1.842, 1.129, 1.171, 0.263)
-    _pension(p, 1.73, -1.806, 0.947, 0.723, 2, "rose")
-    _pension(p, -1.674, -1.498, 1.12, 0.841, 1)
+    # The shorter standards need room to fly below the eaves.
+    _pension(p, 1.73 if level == 2 else 1.861, -1.806, 0.947, 0.723, 2 if level else 1, "rose")
+    if level == 2:
+        _pension(p, -1.674, -1.498, 1.12, 0.841, 1)
+    else:
+        _pension(p, -1.854, -1.399, 0.917, 0.841, 1)
     _cypress(p, -2.28, -2.152, 1.082)
     _cypress(p, -1.37, -2.277, 0.689)
     _cypress(p, 2.192, 1.7, 1.442)
@@ -218,9 +244,12 @@ def _slab(p, x, y, z, w, d, r, h, color):
     p.mesh.loft([list(_oval(x, y, w, d, r, t)) for t in (z, z + h)], p.mat[color])
 
 
-def _hotel(p):
+def _hotel(p, level):
     """Cantilevered crescent balconies step back from the square to roof gardens."""
     x, y, w, d = 0.151, 1.012, 2.362, 2.115
+    if level == 0:
+        # Retain the street entrance as the rear and seaward wings extend.
+        w, d, y = 1.892, 1.605, 0.757
     _slab(p, x, y, 0.014, w, d, 0.485, 0.113, "stone")
     _slab(p, x + 0.082, y + 0.112, 0.127, w - 0.57, d - 0.58, 0.321, 0.608, "glass")
     for i, (a, b, z) in enumerate(_oval(x, y, w - 0.201, d - 0.189, 0.4, 0.127)):
@@ -232,7 +261,7 @@ def _hotel(p):
     p.block(-0.034, -0.097, 0.64, 1.256, 0.403, 0.045, "white")
     p.steps(-0.031, -0.055, 0.124, 0.906, 2)
     z = 0.707
-    for i in range(7):
+    for i in range((2, 4, 7)[level]):
         if i in (3, 5):
             # Shift toward the rear to free a broad terrace at the front.
             w -= 0.392
@@ -276,6 +305,12 @@ def _hotel(p):
             _flower_box(p, x + 0.08, y - d / 2 - 0.018, z + 0.055, 0.804)
     _slab(p, x, y, z - 0.019, w + 0.357, d + 0.36, 0.587, 0.089, "white")
     _slab(p, x, y, z + 0.071, w + 0.124, d + 0.124, 0.46, 0.033, "stone")
+    if level == 0:
+        _pergola(p, x + 0.177, y + 0.275, z + 0.104, 1.146, 0.663)
+        _cypress(p, x - 0.677, y + 0.024, 0.538, z + 0.104)
+        _slab(p, x + 0.08, y - 0.33, z + 0.104, 0.945, 0.307, 0.138, 0.045, "aqua")
+        _flower_box(p, x - 0.067, y - 0.663, z + 0.104, 0.863)
+        return
     _slab(p, x + 0.203, y + 0.14, z + 0.1, w - 0.456, d - 0.382, 0.291, 0.31, "glass")
     _slab(p, x + 0.203, y + 0.14, z + 0.382, w - 0.244, d - 0.193, 0.35, 0.044, "team")
     _slab(p, x + 0.203, y + 0.14, z + 0.426, w - 0.178, d - 0.119, 0.369, 0.064, "white")
@@ -287,14 +322,20 @@ def _hotel(p):
     _slab(p, x - 0.121, y - d * 0.345, z + 0.101, 0.789, 0.224, 0.109, 0.029, "aqua")
 
 
-def _modern(p):
-    _hotel(p)
-    _pension(p, -1.839, 1.11, 0.818, 1.888, 4, tiled=False)
-    _pension(p, 1.926, 1.118, 0.789, 1.972, 5, tiled=False)
-    _pension(p, 1.802, -0.584, 0.996, 0.868, 3, "rose", False)
-    _pension(p, 1.734, -1.778, 1.031, 0.716, 1)
-    # Arcaded cafe on the near corner with a rooftop dining terrace.
-    x, y = -1.751, -1.549
+def _modern(p, level):
+    _hotel(p, level)
+    _pension(p, -1.839, 1.11, 0.818, 1.888, 2 + level, tiled=level == 0)
+    if level == 2:
+        _pension(p, 1.926, 1.118, 0.789, 1.972, 5, tiled=False)
+    elif level == 1:
+        _cypress(p, 1.807, 1.259, 1.736)
+        _cypress(p, 2.154, 1.769, 1.228)
+    if level:
+        _pension(p, 1.802, -0.584, 0.996, 0.868, 3, "rose", False)
+    east, width = (1.734, 1.031) if level == 2 else (1.861, 0.947)
+    _pension(p, east, -1.778, width, 0.716, 1)
+    # The cafe terrace extends toward the piazza once the standards rise above it.
+    x, y = (-1.751, -1.549) if level == 2 else (-1.879, -1.426)
     p.terrace(x, y, 0.014, 1.152, 1.054, 0.113)
     p.walk(x, y, 0.127, 1.099, 0.917, 0.584, 2)
     p.block(x, y + 0.084, 0.127, 0.785, 0.479, 0.518, "jade")
@@ -310,13 +351,20 @@ def _modern(p):
     p.tree(-1.796, -2.222, 0.633)
 
 
-def build(p, modern: bool):
+def build(p, modern: bool, level=2):
     """Fill the blocks around the common city fountain and approach."""
     for name, color in (("sea", (0.013, 0.16, 0.226)), ("white", (0.991, 0.965, 0.864))):
         mat = kit.paint("riviera_" + name, color, scale=8, roughness=0.33 if name == "sea" else 0.72)
         mat.node_tree.nodes["Bump"].inputs["Distance"].default_value = 0.003
         p.mat[name] = mat
     if modern:
-        _modern(p)
+        _modern(p, level)
     else:
-        _industrial(p)
+        _industrial(p, level)
+    if level == 0:
+        # The east garden later makes way for the market or apartments.
+        p.terrace(1.738, 0.786, 0.021, 1.085, 1.699, 0.103)
+        p.tree(1.754, 1.127, 1.408, base=0.124)
+        _cypress(p, 2.067, 0.223, 1.115, 0.124)
+        _flower_box(p, 1.583, 0.036, 0.124, 0.671)
+        p.rail(1.259, 0.139, 0.124, 0, 1.355, 5, 0.172, "ivory")

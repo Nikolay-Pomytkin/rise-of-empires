@@ -12,7 +12,7 @@ def _facades(x, y, w, d):
     yield kit.Wall("-y", y - d / 2), x, w
 
 
-def _shops(p, x, y, w, d, floors, wall):
+def _shops(p, x, y, w, d, floors, wall, *, stacks=(-1, 1)):
     """Brick and stone shop fronts, cut slate mansards and projecting dormers."""
     p.terrace(x, y, 0.026, w + 0.09, d + 0.09, 0.092)
     top = 0.65 + (floors - 1) * 0.425
@@ -50,9 +50,7 @@ def _shops(p, x, y, w, d, floors, wall):
         ],
         p.mat["roof"],
     )
-    for side in (-1, 1):
-        if y > 1 and side == 1:
-            continue  # Give the clock lantern clear sky.
+    for side in stacks:
         a = x + side * (w / 2 - 0.154)
         p.block(a, y + d * 0.19, top + 0.181, 0.13, 0.214, 0.37, "brick")
         p.block(a, y + d * 0.19, top + 0.54, 0.16, 0.241, 0.042, "stone")
@@ -60,21 +58,27 @@ def _shops(p, x, y, w, d, floors, wall):
             p.post(a, y + d * b, top + 0.582, 0.089, 0.037, "brick")
 
 
-def _clock(p, x, y):
+def _clock(p, x, y, level=2):
     """Two enamel faces and a seamed copper fleche with a louvred lantern."""
     # The two dials are backlit. Keep the surrounding stone trim dark.
     p.mat["dial"] = kit.paint("ind_clock", (0.97, 0.892, 0.713))
-    p.block(x, y, 0.03, 1.034, 1.034, 2.95, "brick")
+    # An extra storey of high windows raises the entire clock and lantern at Major.
+    drop = (1.153, 0.821, 0)[level]
+    p.block(x, y, 0.03, 1.034, 1.034, 2.95 - drop, "brick")
     for face, mid, _ in _facades(x, y, 1.034, 1.034):
-        for i in (-1, 0, 1):
-            u = mid + i * 0.251
-            a, b, _ = face.pt(u, 0, 0.018)
-            p.arch(a, b, 0.93, 0.162, 0.94, side=face.axis == "x", fill="glass", stone="chalk", band=0.022)
-            face.mbox(p.mesh, u, 2.02, 0.18, 0.088, 0.045, p.mat["patina"])
+        if level == 2:
+            for i in (-1, 0, 1):
+                u = mid + i * 0.251
+                a, b, _ = face.pt(u, 0, 0.018)
+                p.arch(a, b, 0.93, 0.162, 0.94, side=face.axis == "x", fill="glass", stone="chalk", band=0.022)
+                face.mbox(p.mesh, u, 2.02, 0.18, 0.088, 0.045, p.mat["patina"])
+        elif level == 1:
+            for i in (-1, 0, 1):
+                face.mbox(p.mesh, mid + i * 0.23, 0.996, 0.164, 0.102, 0.043, p.mat["patina"])
         a, b, _ = face.pt(mid, 0, 0.019)
         p.arch(a, b, 0.105, 0.56, 0.711, side=face.axis == "x", fill="dark", stone="chalk")
         # Clock dials. Draw the hands proud of both the markers and the enamel.
-        height = 2.577
+        height = 2.577 - drop
         for r, out, colour in ((0.352, 0.035, "lead"), (0.323, 0.057, "gilt"), (0.295, 0.072, "dial")):
             p.mesh.tube([face.pt(mid, height, out - 0.034), face.pt(mid, height, out)], r, p.mat[colour], sides=32)
         for k in range(12):
@@ -97,23 +101,31 @@ def _clock(p, x, y):
     for z, h, span, mat in (
         (0.04, 0.08, 1.16, "stone"),
         (0.844, 0.062, 1.117, "chalk"),
-        (1.9, 0.061, 1.098, "stone"),
-        (2.086, 0.098, 1.124, "team"),
-        (2.184, 0.055, 1.168, "chalk"),
-        (2.929, 0.069, 1.165, "chalk"),
-        (2.998, 0.067, 1.209, "gilt"),
+        (1.9 - drop if level else 0.104, 0.061, 1.098, "stone"),
+        (2.086 - drop, 0.098, 1.124, "team"),
+        (2.184 - drop, 0.055, 1.168, "chalk"),
+        (2.929 - drop, 0.069, 1.165, "chalk"),
+        (2.998 - drop, 0.067, 1.209, "gilt"),
     ):
         p.block(x, y, z, span, span, h, mat)
-    profile = ((3.065, 0.638), (3.152, 0.51), (3.457, 0.287), (3.512, 0.229))
+    if level == 0:
+        # The original town hall has a low pyramidal roof and a brass ball.
+        profile = ((1.912, 0.638), (2.017, 0.404), (2.234, 0.046))
+    else:
+        profile = [(z - drop, r) for z, r in ((3.065, 0.638), (3.152, 0.51), (3.457, 0.287), (3.512, 0.229))]
     corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
     p.mesh.loft([[(x + s * r, y + t * r, z) for s, t in corners] for z, r in profile], p.mat["patina"])
     for s, t in corners:
-        p.block(x + s * 0.491, y + t * 0.491, 0.09, 0.126, 0.126, 2.85, "chalk")
+        p.block(x + s * 0.491, y + t * 0.491, 0.09, 0.126, 0.126, 2.85 - drop, "chalk")
         p.mesh.tube([(x + s * r, y + t * r, z) for z, r in profile], 0.022, p.mat["bronze"])
-        p.post(x + s * 0.133, y + t * 0.133, 3.508, 0.223, 0.03, "gilt")
-    p.turned(x, y, 3.49, [(0, 0.23), (0.05, 0.229), (0.05, 0.166), (0.209, 0.166)], "lead", n=8)
-    p.turned(x, y, 3.699, [(0, 0.267), (0.07, 0.16), (0.149, 0.131), (0.235, 0.023)], "patina")
-    p.post(x, y, 3.917, 0.13, 0.021, "gilt")
+        if level:
+            p.post(x + s * 0.133, y + t * 0.133, 3.508 - drop, 0.223, 0.03, "gilt")
+    if not level:
+        kit.sphere(0.063, (x, y, 2.269), p.mat["gilt"])
+        return
+    p.turned(x, y, 3.49 - drop, [(0, 0.23), (0.05, 0.229), (0.05, 0.166), (0.209, 0.166)], "lead", n=8)
+    p.turned(x, y, 3.699 - drop, [(0, 0.267), (0.07, 0.16), (0.149, 0.131), (0.235, 0.023)], "patina")
+    p.post(x, y, 3.917 - drop, 0.13, 0.021, "gilt")
 
 
 def _station(p):
@@ -149,9 +161,13 @@ def _fanlight(p, front, y, z, length, radius, rise):
     p.block(front + length / 2, y, z + rise - 0.017, length + 0.077, radius * 0.341, 0.061, "patina")
 
 
-def _deco(p, x, y):
+def _deco(p, x, y, level=2):
     """A tiered stone tower. Paired ribs run above the parapets at each setback."""
-    for z, w, rows, cols in ((0.06, 1.627, 6, 7), (2.01, 1.213, 3, 5), (2.985, 0.844, 2, 3)):
+    # The large city's three setbacks have five fewer storeys in total.
+    tiers = ((0.06, 1.627, 6, 7), (2.01, 1.213, 3, 5), (2.985, 0.844, 2, 3))
+    if level == 1:
+        tiers = ((0.06, 1.627, 3, 7), (1.035, 1.213, 2, 5), (1.685, 0.844, 1, 3))
+    for z, w, rows, cols in tiers:
         height = rows * 0.325
         top = z + height
         p.block(x, y, z, w, w, height, "deep")
@@ -178,17 +194,20 @@ def _deco(p, x, y):
                         face.mbox(p.mesh, u + step / 2, z + 0.185 + j * 0.325, step - 0.058, 0.239, 0.018, p.mat[pane])
             face.mbox(p.mesh, mid, top - 0.064, w + 0.03, 0.09, 0.03, p.mat["team"])
         p.block(x, y, top, w + 0.073, w + 0.073, 0.047, "limestone")
+    drop = 1.625 if level == 1 else 0
     # The pair of sunburst screens face the avenue and the side street.
-    p.turned(x, y, 3.681, [(0, 0.397), (0.191, 0.331), (0.568, 0.105), (0.648, 0.04)], "patina", n=8, smooth=False)
+    p.turned(
+        x, y, 3.681 - drop, [(0, 0.397), (0.191, 0.331), (0.568, 0.105), (0.648, 0.04)], "patina", n=8, smooth=False
+    )
     for face, mid, _ in _facades(x, y, 0.608, 0.608):
         for i in range(-3, 4):
             x0 = mid + i * 0.093
             h = 0.499 - 0.114 * abs(i)
-            face.mbox(p.mesh, x0, 3.681 + h / 2, 0.093, h, 0.113, p.mat["bronze"], -0.093)
-            face.mbox(p.mesh, x0, 3.704 + h / 2, 0.034, h + 0.033, 0.021, p.mat["gilt"], 0.02)
-            p.rod(face.pt(mid, 3.693, 0.055), face.pt(x0, 3.667 + h, 0.055), 0.014, "gilt")
-    p.rod((x, y, 4.266), (x, y, 4.537), 0.037, "gilt", 0.013)
-    kit.sphere(0.036, (x, y, 4.54), p.mat["gilt"])
+            face.mbox(p.mesh, x0, 3.681 - drop + h / 2, 0.093, h, 0.113, p.mat["bronze"], -0.093)
+            face.mbox(p.mesh, x0, 3.704 - drop + h / 2, 0.034, h + 0.033, 0.021, p.mat["gilt"], 0.02)
+            p.rod(face.pt(mid, 3.693 - drop, 0.055), face.pt(x0, 3.667 - drop + h, 0.055), 0.014, "gilt")
+    p.rod((x, y, 4.266 - drop), (x, y, 4.537 - drop), 0.037, "gilt", 0.013)
+    kit.sphere(0.036, (x, y, 4.54 - drop), p.mat["gilt"])
     for face, mid, _ in _facades(x, y, 1.627, 1.627):
         face.mbox(p.mesh, mid, 0.39, 0.697, 0.732, 0.12, p.mat["lead"])
         for i in (-1, 0, 1):
@@ -248,7 +267,7 @@ def _office(p, x, y, w, d, n, *, garden=False, steel=False):
             p.block(x + w * (0.32 - 0.12 * i), y, z + 0.158, 0.058, d * 0.33, 0.021, "lead")
 
 
-def _kiosks(p):
+def _kiosks(p, level=2):
     """A small glazed newsstand and a copper-roofed flower shop toward the square."""
     _shops(p, -1.733, -1.401, 0.947, 0.738, 1, "limestone")
     p.block(-1.733, -1.401, 0.739, 0.73, 0.542, 0.042, "lead")
@@ -260,29 +279,94 @@ def _kiosks(p):
         mat = "team" if i % 2 == 0 else "ivory"
         p.mesh.box((x, -1.884, 0.523), (0.101, 0.26, 0.021), p.mat[mat], rot=(0.4, 0, 0))
         p.block(x, -2.001, 0.395, 0.1, 0.029, 0.083, mat)
-    x, y = 1.753, -1.94
-    _shops(p, x, y, 0.989, 0.621, 1, "brick")
-    p.turned(x, y, 0.735, [(0, 0.329), (0.13, 0.246), (0.193, 0.063)], "patina", n=12, smooth=False)
-    p.post(x, y, 0.927, 0.09, 0.043, "gilt")
-    for i in range(6):
-        a = x + (i - 2.5) * 0.144
-        p.jar(a, -2.322, 0.026, 0.062, "tile")
-        for j in range(6):
-            b = tau * j / 6
-            p.rod((a, -2.322, 0.154), (a + 0.053 * cos(b), -2.322 + 0.053 * sin(b), 0.223), 0.012, "grass", 0.028)
-        kit.sphere(0.046, (a, -2.322, 0.238), p.mat["ochre" if i % 2 else "red"], subdiv=1)
+    if level:
+        x, y = 1.753, -1.94
+        _shops(p, x, y, 0.989, 0.621, 1, "brick")
+        p.turned(x, y, 0.735, [(0, 0.329), (0.13, 0.246), (0.193, 0.063)], "patina", n=12, smooth=False)
+        p.post(x, y, 0.927, 0.09, 0.043, "gilt")
+        for i in range(6):
+            a = x + (i - 2.5) * 0.144
+            p.jar(a, -2.322, 0.026, 0.062, "tile")
+            for j in range(6):
+                b = tau * j / 6
+                p.rod((a, -2.322, 0.154), (a + 0.053 * cos(b), -2.322 + 0.053 * sin(b), 0.223), 0.012, "grass", 0.028)
+            kit.sphere(0.046, (a, -2.322, 0.238), p.mat["ochre" if i % 2 else "red"], subdiv=1)
     p.tree(-2.063, -2.188, 0.738)
     p.tree(-1.054, -1.164, 0.57)
 
 
-def build(p, modern: bool):
+def _green(p):
+    """Benches under the limes, on the plot later occupied by the flower shop."""
+    p.terrace(1.76, -1.862, 0.025, 1.166, 0.81, 0.074)
+    for x in (1.425, 2.075):
+        p.post(x, -1.78, 0.099, 0.091, 0.196, "cobble")
+        p.post(x, -1.78, 0.19, 0.018, 0.174, "dark")
+        p.tree(x, -1.78, 0.847 if x > 2 else 0.639, base=0.207)
+    for x in (1.51, 2.0):
+        p.block(x, -2.13, 0.209, 0.414, 0.133, 0.031, "wood")
+        p.block(x, -2.067, 0.254, 0.414, 0.026, 0.092, "wood")
+        for sign in (-1, 1):
+            p.block(x + sign * 0.144, -2.13, 0.099, 0.033, 0.131, 0.11, "lead")
+            p.post(x + sign * 0.144, -2.051, 0.207, 0.145, 0.012, "lead")
+
+
+def _town(p, modern):
+    """The ward office keeps the old clock when the meeting hall is rebuilt."""
+    _clock(p, 0.306, 0.58, 0)
+    if modern:
+        _office(p, 0.222, 1.768, 2.316, 1.027, 3, steel=True)
+        _office(p, 1.721, -0.381, 1.092, 1.299, 3, garden=True)
+    else:
+        x, y = 0.222, 1.768
+        p.terrace(x, y, 0.03, 2.42, 1.112, 0.114)
+        p.block(x, y, 0.144, 2.316, 1.027, 0.892, "brick")
+        for face, mid, span in _facades(x, y, 2.316, 1.027):
+            bays = 5 if span > 2 else 2
+            for i in range(bays):
+                u = mid + span * ((i + 0.5) / bays - 0.5)
+                a, b, _ = face.pt(u, 0, 0.019)
+                p.arch(a, b, 0.254, 0.292, 0.652, side=face.axis == "x", fill="glass", stone="chalk", band=0.043)
+        p.stripe(x, y, 1.036, 2.374, 1.092)
+        p.cover(x, y, 1.142, 2.556, 1.263, 0.412, hip=True, tile="roof")
+        _shops(p, 1.721, -0.495, 1.092, 0.982, 2, "rose")
+    _green(p)
+    p.terrace(-1.679, 1.65, 0.018, 1.266, 1.267, 0.071)
+    p.post(-1.679, 1.65, 0.09, 0.053, 0.341, "cobble")
+    p.tree(-1.679, 1.65, 1.527, autumn=True, base=0.142)
+    p.tree(1.926, 1.693, 0.897)
+    p.tree(1.806, 0.662, 0.971)
+    p.rail(-2.263, 0.953, 0.026, 1.134, 0, 5, 0.201, "lead")
+
+
+def _district(p, modern):
+    """The station occupies the west grove. Room remains for a courtyard to the east."""
+    if modern:
+        _deco(p, 0.407, 0.789, 1)
+        _office(p, -1.407, 1.539, 1.562, 1.217, 4, garden=True)
+        _office(p, 1.879, 0.885, 0.835, 1.414, 3, steel=True)
+        _office(p, 1.713, -0.692, 1.126, 1.014, 3, garden=True)
+    else:
+        _clock(p, 0.306, 0.58, 1)
+        _station(p)
+        _shops(p, 1.04, 1.82, 2.311, 0.939, 2, "limestone", stacks=(-1,))
+        _shops(p, 1.721, -0.964, 1.092, 0.858, 2, "rose")
+        p.tree(1.708, 0.655, 1.402)
+        p.tree(1.921, -0.052, 0.926, autumn=True)
+        p.rail(1.155, -0.268, 0.026, 1.098, 0, 5, 0.201, "lead")
+
+
+def build(p, modern: bool, level=2):
     p.mat.update(
         patina=kit.paint("square_patina", (0.048, 0.36, 0.246), roughness=0.49, metallic=0.31),
         deep=kit.paint("square_deep", (0.025, 0.088, 0.123), roughness=0.26),
         sky=kit.paint("district_sky", (0.112, 0.344, 0.399), roughness=0.23),
         limestone=kit.paint("square_sandstone", (0.73, 0.578, 0.402)),
     )
-    if modern:
+    if level == 0:
+        _town(p, modern)
+    elif level == 1:
+        _district(p, modern)
+    elif modern:
         _deco(p, 0.407, 0.789)
         _office(p, 1.879, 0.885, 0.835, 1.414, 9, steel=True)
         _office(p, -1.407, 1.539, 1.562, 1.217, 6, garden=True)
@@ -292,7 +376,9 @@ def build(p, modern: bool):
         _clock(p, 0.306, 0.58)
         _station(p)
         _shops(p, 1.591, 0.411, 1.144, 1.423, 4, "brick")
-        _shops(p, 1.04, 1.82, 2.311, 0.939, 4, "limestone")
+        _shops(p, 1.04, 1.82, 2.311, 0.939, 4, "limestone", stacks=(-1,))
         _shops(p, 1.721, -0.964, 1.092, 0.858, 2, "rose")
-    _shops(p, -1.394, 0.25, 1.398, 0.779, 3, "brick")
-    _kiosks(p)
+    # Leave the second chimney off until the clock dials clear it.
+    floors, stacks = (3, (-1, 1)) if level == 2 else (2, (-1,))
+    _shops(p, -1.394, 0.25, 1.398, 0.779, floors, "brick", stacks=stacks)
+    _kiosks(p, level)

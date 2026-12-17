@@ -41,25 +41,27 @@ The second view compares four barracks at 12%, 42%, 76% and completion. Omit `RO
 
 Industrial and Modern temples already retain their cultural identity. Extend that distinction to the European, Mediterranean and Asian versions of the following buildings through the Information Age.
 
-- [x] Major Cities
-- [ ] Small and Large Cities
+- [x] Small, Large and Major Cities
 - [ ] Markets
 - [ ] Libraries
 - [ ] Universities
 
 Compare each set side by side at gameplay zoom. Keep the building's function recognizable across cultures and check that portraits, lighting and occupied seats still match the architecture.
 
-### Major Cities
+### Growing cities
 
-The six skylines share a 5×5 footprint, two streets, a fountain and a pair of flags. In Industrial, look for the station clock, the terracotta roofs around a covered market and the tiled trading hall. In Modern, the old street fronts survive below a stepped stone tower, rounded terraces or a sloping glass crown. Information Age keeps the Modern artwork.
+The city grows around two approach streets, a fountain and a pair of flags on a 5×5 lot. The European station hall becomes a rooftop winter garden. The Mediterranean district keeps its arcades below terraced apartments. In the Asian district, the tiled shops stay on the street as glass towers rise behind them.
 
-These native captures use the same streets and camera at gameplay zoom. Nine different neighbouring buildings qualify each city for the Major tier.
+The native comparisons use the same camera at gameplay zoom. Four, five and nine distinct neighbouring building types trigger the three sizes. Enlightenment uses Industrial artwork but only unlocks Large Cities. The Major tier unlocks in the Industrial Age. Information Age keeps Modern artwork.
 
-| Culture | Industrial | Modern |
-| --- | --- | --- |
-| European | [Day](landscape/skylines/industrial-european-day.webp) · [Night](landscape/skylines/industrial-european-night.webp) | [Day](landscape/skylines/modern-european-day.webp) · [Night](landscape/skylines/modern-european-night.webp) |
-| Mediterranean | [Day](landscape/skylines/industrial-mediterranean-day.webp) · [Night](landscape/skylines/industrial-mediterranean-night.webp) | [Day](landscape/skylines/modern-mediterranean-day.webp) · [Night](landscape/skylines/modern-mediterranean-night.webp) |
-| Asian | [Day](landscape/skylines/industrial-asian-day.webp) · [Night](landscape/skylines/industrial-asian-night.webp) | [Day](landscape/skylines/modern-asian-day.webp) · [Night](landscape/skylines/modern-asian-night.webp) |
+| Era | Culture | Small | Large | Major |
+| --- | --- | --- | --- | --- |
+| Industrial | European | [Day](landscape/skylines/small-industrial-european-day.webp) · [Night](landscape/skylines/small-industrial-european-night.webp) | [Day](landscape/skylines/large-industrial-european-day.webp) · [Night](landscape/skylines/large-industrial-european-night.webp) | [Day](landscape/skylines/industrial-european-day.webp) · [Night](landscape/skylines/industrial-european-night.webp) |
+| Industrial | Mediterranean | [Day](landscape/skylines/small-industrial-mediterranean-day.webp) · [Night](landscape/skylines/small-industrial-mediterranean-night.webp) | [Day](landscape/skylines/large-industrial-mediterranean-day.webp) · [Night](landscape/skylines/large-industrial-mediterranean-night.webp) | [Day](landscape/skylines/industrial-mediterranean-day.webp) · [Night](landscape/skylines/industrial-mediterranean-night.webp) |
+| Industrial | Asian | [Day](landscape/skylines/small-industrial-asian-day.webp) · [Night](landscape/skylines/small-industrial-asian-night.webp) | [Day](landscape/skylines/large-industrial-asian-day.webp) · [Night](landscape/skylines/large-industrial-asian-night.webp) | [Day](landscape/skylines/industrial-asian-day.webp) · [Night](landscape/skylines/industrial-asian-night.webp) |
+| Modern | European | [Day](landscape/skylines/small-modern-european-day.webp) · [Night](landscape/skylines/small-modern-european-night.webp) | [Day](landscape/skylines/large-modern-european-day.webp) · [Night](landscape/skylines/large-modern-european-night.webp) | [Day](landscape/skylines/modern-european-day.webp) · [Night](landscape/skylines/modern-european-night.webp) |
+| Modern | Mediterranean | [Day](landscape/skylines/small-modern-mediterranean-day.webp) · [Night](landscape/skylines/small-modern-mediterranean-night.webp) | [Day](landscape/skylines/large-modern-mediterranean-day.webp) · [Night](landscape/skylines/large-modern-mediterranean-night.webp) | [Day](landscape/skylines/modern-mediterranean-day.webp) · [Night](landscape/skylines/modern-mediterranean-night.webp) |
+| Modern | Asian | [Day](landscape/skylines/small-modern-asian-day.webp) · [Night](landscape/skylines/small-modern-asian-night.webp) | [Day](landscape/skylines/large-modern-asian-day.webp) · [Night](landscape/skylines/large-modern-asian-night.webp) | [Day](landscape/skylines/modern-asian-day.webp) · [Night](landscape/skylines/modern-asian-night.webp) |
 
 ## 3. Terrain and environment
 

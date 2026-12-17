@@ -1649,11 +1649,23 @@
     341.33333,
     202.66667
   ],
+  "town_center_asian_industrial": [
+    -0.66667,
+    13.33333,
+    334.66667,
+    224.0
+  ],
+  "town_center_asian_modern": [
+    1.33333,
+    12.0,
+    328.0,
+    221.33333
+  ],
   "town_center_industrial": [
-    -11.33333,
-    16.66667,
-    393.33333,
-    212.0
+    -22.66667,
+    5.33333,
+    376.0,
+    218.66667
   ],
   "town_center_large": [
     -18.0,
@@ -1667,11 +1679,23 @@
     448.0,
     244.0
   ],
+  "town_center_large_asian_industrial": [
+    -57.33333,
+    18.66667,
+    469.33333,
+    237.33333
+  ],
+  "town_center_large_asian_modern": [
+    -29.33333,
+    34.0,
+    488.0,
+    268.0
+  ],
   "town_center_large_industrial": [
-    -21.33333,
-    21.33333,
-    405.33333,
-    218.66667
+    -8.66667,
+    20.66667,
+    438.66667,
+    249.33333
   ],
   "town_center_large_mediterranean": [
     -20.0,
@@ -1679,11 +1703,23 @@
     365.33333,
     222.66667
   ],
+  "town_center_large_mediterranean_industrial": [
+    -35.33333,
+    16.66667,
+    409.33333,
+    217.33333
+  ],
+  "town_center_large_mediterranean_modern": [
+    -24.0,
+    42.66667,
+    485.33333,
+    264.0
+  ],
   "town_center_large_modern": [
-    -20.66667,
-    23.33333,
-    366.66667,
-    222.66667
+    -12.0,
+    17.33333,
+    402.66667,
+    242.66667
   ],
   "town_center_major_asian_industrial": [
     -41.33333,
@@ -1733,11 +1769,23 @@
     336.0,
     202.66667
   ],
-  "town_center_modern": [
-    -18.0,
+  "town_center_mediterranean_industrial": [
+    17.33333,
+    16.0,
+    370.66667,
+    218.66667
+  ],
+  "town_center_mediterranean_modern": [
     18.66667,
-    337.33333,
-    216.0
+    14.66667,
+    365.33333,
+    213.33333
+  ],
+  "town_center_modern": [
+    -1.33333,
+    5.33333,
+    352.0,
+    218.66667
   ],
   "tree_0": [
     -4.0,

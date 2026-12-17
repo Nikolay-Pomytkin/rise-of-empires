@@ -499,7 +499,7 @@ enum Group {
     /// look it is.
     Culture(Culture),
     /// An era's look that every culture draws (no culture has one of its
-    /// own in that era: `town_center_industrial`, or something with one
+    /// own in that era: `barracks_industrial`, or something with one
     /// look for every culture, as a wall's pieces and a merchant's camp:
     /// `wall_post_industrial`), with a match that has a player in that era.
     Shared,
@@ -530,7 +530,7 @@ struct Catalog {
     wonders: HashMap<String, SpriteDef>,
     /// Animated units other than citizens, by manifest name.
     units: HashMap<String, CitizenDef>,
-    /// Portraits of an era's look (`town_center_industrial`), by name, with
+    /// Portraits of an era's look (`barracks_industrial`), by name, with
     /// their manifest paths: they load while their era is in play.
     era_portraits: HashMap<String, String>,
     /// Plain names in an era (`town_center_ancient`) that are the European
@@ -789,7 +789,7 @@ fn base_of<'a>(name: &'a str, eras: &[Option<String>]) -> &'a str {
 /// some other culture has a look of its own in that era: of
 /// `town_center_asian_ancient`, `town_center_ancient`. `names` is
 /// everything in the manifest. Any other plain name in an era is a look
-/// every culture shares (`town_center_industrial`), so it comes before a
+/// every culture shares (`barracks_industrial`), so it comes before a
 /// culture's look from another era ([`looks`]).
 fn own_era_looks<'a>(
     names: impl IntoIterator<Item = &'a String>,
@@ -3433,19 +3433,17 @@ mod tests {
                 );
                 let mut city_count = 0;
                 for size in [Small, Large, Major].into_iter().take(usize::from(era)) {
-                    let mut expected = if era < 3 || size == Major {
-                        cultured(size.art(), culture)
-                    } else {
-                        size.art().to_owned()
-                    };
+                    let mut expected = cultured(size.art(), culture);
                     if let Some(key) = era_key(&keys, era) {
                         expected.push('_');
                         expected.push_str(key);
                     }
                     assert_eq!(wanted[&expected], [culture], "{expected}");
-                    if size == Major {
-                        assert_eq!(catalog.groups[&expected], Group::Culture(culture));
-                    }
+                    assert_eq!(catalog.groups[&expected], Group::Culture(culture));
+                    assert!(
+                        crate::render::sunlight::frames().contains_key(&expected),
+                        "{expected}"
+                    );
                     assert!(manifest.portraits.contains_key(&expected), "{expected}");
                     assert!(
                         manifest.sprites[&expected].path.contains("{layer}"),
@@ -3605,19 +3603,19 @@ mod tests {
         let keys = era_keys();
         let industrial = era_key(&keys, 3).expect("the Industrial era has its own art");
         let catalog = Catalog::new(manifest, &wonder_names(), &keys);
-        let town_hall = format!("town_center_{industrial}");
-        assert_eq!(catalog.groups.get(&town_hall), Some(&Group::Shared));
+        let barracks = format!("barracks_{industrial}");
+        assert_eq!(catalog.groups.get(&barracks), Some(&Group::Shared));
         for culture in Culture::ALL {
-            // The town hall, in every culture's hands in the era.
+            // The barracks, in every culture's hands in the era.
             let best = looks(
-                "town_center",
+                "barracks",
                 culture,
                 Some(industrial),
                 &catalog.own_era_looks,
             )
             .into_iter()
             .find(|name| catalog.looks.contains_key(name));
-            assert_eq!(best.as_deref(), Some(town_hall.as_str()), "{culture:?}");
+            assert_eq!(best.as_deref(), Some(barracks.as_str()), "{culture:?}");
             // Every era's buildings load for the culture, and resolve.
             let every_era = [1, 2, 3, 4].map(|era| (culture, era));
             let wanted = wanted_looks(
@@ -3627,7 +3625,7 @@ mod tests {
                 &catalog.own_era_looks,
                 |name| catalog.looks.contains_key(name),
             );
-            assert!(wanted.contains_key(&town_hall), "{culture:?}");
+            assert!(wanted.contains_key(&barracks), "{culture:?}");
             for building in BuildingType::ALL {
                 let def = sim::GameData::embedded()
                     .building_defs

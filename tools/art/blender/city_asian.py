@@ -61,10 +61,10 @@ def _warehouse(p, x, y, w, d, levels, wall):
     return z + 0.104
 
 
-def _exchange(p):
+def _exchange(p, level):
     """A square clock lantern above an arched masonry trading floor."""
     x, y = 0.015, 1.005
-    z = _warehouse(p, x, y, 1.736, 1.533, 3, "brick")
+    z = _warehouse(p, x, y, 1.736, 1.533, 3 if level == 2 else 2, "brick")
     p.steps(x, y - 0.829, 0.171, 0.84, 4)
     for s in (-1, 1):
         p.block(x + s * 0.83, y - 0.755, 0.14, 0.125, 0.125, z - 0.14, "ivory")
@@ -77,9 +77,13 @@ def _exchange(p):
         p.lantern(x + s * 0.325, -0.03, 1.102)
     p.block(x, 0.062, 1.099, 1.18, 0.34, 0.084, "beam")
     p.roof(x, 0.078, 1.178, 1.367, 0.697, 0.25, "jade", trim="team")
-    p.hall(x, y, z, 1.714, 1.526, 0.548, 5, 4, "red", "ivory", "glass", False)
-    z += 0.556
+    if level == 2:
+        p.hall(x, y, z, 1.714, 1.526, 0.548, 5, 4, "red", "ivory", "glass", False)
+        z += 0.556
     p.roof(x, y, z, 2.324, 2.065, 0.562, "jade", trim="team")
+
+    if level == 0:
+        return
 
     # The clock lantern emerges through the copper roof's central ridge.
     z += 0.274
@@ -102,21 +106,32 @@ def _exchange(p):
     kit.sphere(0.077, (x, y, z + 1.098), p.mat["gilt"])
 
 
-def _port(p):
-    _exchange(p)
+def _port(p, level):
+    _exchange(p, level)
     # The silk works, with a banded chimney and a glazed monitor for daylight.
     x, y = -1.76, 1.557
-    z = _warehouse(p, x, y, 0.926, 1.374, 3, "brick")
+    z = _warehouse(p, x, y, 0.926, 1.374, 1 + level, "brick")
     p.roof(x, y, z, 1.639, 1.169, 0.317, turn=True)
-    p.rod((x, y + 0.323, z + 0.08), (x, y + 0.323, 3.065), 0.195, "brick", 0.131)
+    drop = (1.231, 0.622, 0)[level]
+    p.rod((x, y + 0.323, z + 0.08), (x, y + 0.323, 3.065 - drop), 0.195, "brick", 0.131)
     for k in (2.514, 2.893, 3.012):
-        p.post(x, y + 0.323, k, 0.056, 0.171, "ivory")
-    p.post(x, y + 0.323, 3.062, 0.01, 0.097, "ink")
+        p.post(x, y + 0.323, k - drop, 0.056, 0.171, "ivory")
+    p.post(x, y + 0.323, 3.062 - drop, 0.01, 0.097, "ink")
     p.block(x, y - 0.253, z + 0.195, 0.405, 0.544, 0.271, "glass")
     p.block(x, y - 0.253, z + 0.466, 0.488, 0.628, 0.055, "roof")
     for i in (-1, 0, 1):
         p.block(x - 0.213, y - 0.253 + i * 0.197, z + 0.218, 0.04, 0.033, 0.251, "lead")
         p.block(x + i * 0.181, y - 0.534, z + 0.218, 0.037, 0.036, 0.25, "lead")
+    if level == 0:
+        return
+    if level == 2:
+        _engine_house(p)
+    z = _warehouse(p, 1.785, 0.341, 0.954, 1.167, 2, "brick")
+    p.roof(1.785, 0.341, z, 1.472, 1.22, 0.307, turn=True)
+    _shops(p, -1.765, 0.241, 0.931, 0.695, level)
+
+
+def _engine_house(p):
     z = _warehouse(p, 1.79, 1.773, 1.005, 1.013, 3, "ivory")
     # Engine-house glazing, brick chimneys and coping across the roof.
     p.block(1.79, 1.773, z, 1.134, 1.128, 0.075, "stone")
@@ -135,9 +150,6 @@ def _port(p):
         p.post(x, 2.012, z + 0.09, 0.606, 0.106, "brick")
         p.post(x, 2.012, z + 0.632, 0.073, 0.135, "ivory")
         p.post(x, 2.012, z + 0.705, 0.012, 0.069, "ink")
-    z = _warehouse(p, 1.785, 0.341, 0.954, 1.167, 2, "brick")
-    p.roof(1.785, 0.341, z, 1.472, 1.22, 0.307, turn=True)
-    _shops(p, -1.765, 0.241, 0.931, 0.695, 2)
 
 
 def _garden(p, x, y, z, width):
@@ -155,7 +167,7 @@ def _garden(p, x, y, z, width):
         )
 
 
-def _garden_tower(p):
+def _garden_tower(p, level):
     """An asymmetrical shard with chamfered corners and a split lantern crown."""
     x, y = 0.15, 1.182
     p.terrace(x, y, 0.031, 1.873, 1.828, 0.17)
@@ -172,11 +184,12 @@ def _garden_tower(p):
         (-0.5, -0.34),
     ]
 
-    for lower, upper, w0, w1, floors, tilt in (
+    tiers = (
         (0.195, 1.33, 1.707, 1.755, 3, 0),
         (1.659, 2.745, 1.589, 1.467, 3, 0),
         (3.041, 4.029, 1.399, 1.118, 3, 0.417),
-    ):
+    )
+    for tier, (lower, upper, w0, w1, floors, tilt) in enumerate(tiers):
 
         def point(a, b, t, extra=0):
             size = w0 + t * (w1 - w0) + extra
@@ -205,6 +218,18 @@ def _garden_tower(p):
             for a in (-0.22, 0, 0.22):
                 p.rod(point(a, -0.48, 1.089), point(a, 0.48, 1.089), 0.016, "zinc")
             continue
+        if tier == level:
+            # The tea garden moves up to the next setback as the tower grows.
+            z = point(0, 0, 1.056)[2]
+            _garden(p, x, y - w1 * 0.48, z, w1 * 0.712)
+            p.tree(x - w1 * 0.307, y + 0.103, 0.425 if level else 0.697, True, z)
+            p.block(x + 0.16, y + 0.15, z, 0.734, 0.54, 0.302, "glass")
+            for i in range(4):
+                p.block(x - 0.188 + i * 0.232, y - 0.122, z, 0.042, 0.059, 0.302, "red")
+            p.block(x + 0.16, y + 0.15, z + 0.302, 0.917, 0.744, 0.061, "zinc")
+            if not level:
+                p.roof(x + 0.16, y + 0.15, z + 0.363, 1.016, 0.89, 0.205, "jade", trim="team")
+            break
         p.block(x, y, upper, w1 * 0.59, w1 * 0.59, 0.38, "beam")
         _garden(p, x, y - w1 * 0.48, upper + 0.058, w1 * 0.712)
         for j in range(3):
@@ -268,21 +293,47 @@ def _apartments(p, x, y, w, d, floors):
             p.post(a, y - 0.151, z + 0.288, 0.019, 0.081, "ink")
 
 
-def build(p, modern: bool):
+def _courtyard(p, level):
+    """A walled maple garden and a tea terrace on the future east block."""
+    p.block(1.789, 2.266, 0.025, 1.112, 0.124, 0.352, "chalk")
+    p.block(1.789, 2.266, 0.377, 1.166, 0.159, 0.073, "roof")
+    p.rail(2.339, 2.255, 0.038, 0, -1.122, 5)
+    p.tree(1.766, 1.712, 1.313, autumn=True)
+    p.tree(2.054, 1.152, 0.881)
+    if not level:
+        p.path(1.755, 0.382, 1.176, 1.28, 5, 6)
+        p.rail(2.339, 1.134, 0.038, 0, -1.288, 5)
+        # A low table flanked by benches beneath the maple.
+        p.block(1.736, 0.48, 0.031, 0.279, 0.192, 0.206, "beam")
+        p.block(1.736, 0.48, 0.237, 0.636, 0.326, 0.046, "wood")
+        for y in (0.162, 0.799):
+            p.block(1.736, y, 0.031, 0.536, 0.122, 0.105, "red")
+            p.block(1.736, y, 0.136, 0.616, 0.156, 0.036, "wood")
+        p.path(-1.755, 0.214, 1.204, 1.018, 5, 4)
+        p.tree(-2.054, 0.245, 0.969)
+
+
+def build(p, modern: bool, level=2):
     """Fill a five-tile civic lot while keeping the public square open."""
     if modern:
         p.mat["sea"] = kit.paint("bay_mirror", (0.025, 0.154, 0.224), roughness=0.2, metallic=0.28)
         p.mat["zinc"] = kit.paint("bay_zinc", (0.53, 0.675, 0.706), metallic=0.45)
         p.mat["leaf"] = kit.paint("bay_bamboo", (0.252, 0.427, 0.071))
-        _garden_tower(p)
-        _apartments(p, -1.648, 1.455, 1.028, 1.423, 7)
-        _apartments(p, 1.834, 1.588, 0.87, 1.281, 8)
-        _apartments(p, 1.81, 0.164, 0.864, 0.974, 5)
-        _shops(p, -1.625, 0.151, 1.156, 0.505, 2)
+        _garden_tower(p, level)
+        _apartments(p, -1.648, 1.455, 1.028, 1.423, 3 + 2 * level)
+        if level == 2:
+            _apartments(p, 1.834, 1.588, 0.87, 1.281, 8)
+        if level:
+            _apartments(p, 1.81, 0.164, 0.864, 0.974, 1 + 2 * level)
+            _shops(p, -1.625, 0.151, 1.156, 0.505, level)
     else:
-        _port(p)
-    _shops(p, -1.835, -1.593, 0.714, 0.773, 1)
-    _shops(p, 1.699, -1.211, 1.046, 0.783, 2)
+        _port(p, level)
+    if level < 2:
+        _courtyard(p, level)
+    # Keep the roof tip clear of the shorter west standard at street level.
+    west = (-1.835, -1.593) if level else (-1.876, -1.418)
+    _shops(p, *west, 0.714, 0.773, 1)
+    _shops(p, 1.699, -1.211, 1.046, 0.783, 2 if level else 1)
     p.tree(-1.093, -1.249, 0.661, autumn=True)
     p.tree(1.815, -2.108, 0.728)
     p.tree(-1.035, 0.017, 0.666)
