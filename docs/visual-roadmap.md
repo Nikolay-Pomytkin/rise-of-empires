@@ -41,12 +41,25 @@ The second view compares four barracks at 12%, 42%, 76% and completion. Omit `RO
 
 Industrial and Modern temples already retain their cultural identity. Extend that distinction to the European, Mediterranean and Asian versions of the following buildings through the Information Age.
 
-- [ ] Small, Large and Major Cities
+- [x] Major Cities
+- [ ] Small and Large Cities
 - [ ] Markets
 - [ ] Libraries
 - [ ] Universities
 
 Compare each set side by side at gameplay zoom. Keep the building's function recognizable across cultures and check that portraits, lighting and occupied seats still match the architecture.
+
+### Major Cities
+
+The six skylines share a 5×5 footprint, two streets, a fountain and a pair of flags. In Industrial, look for the station clock, the terracotta roofs around a covered market and the tiled trading hall. In Modern, the old street fronts survive below a stepped stone tower, rounded terraces or a sloping glass crown. Information Age keeps the Modern artwork.
+
+These native captures use the same streets and camera at gameplay zoom. Nine different neighbouring buildings qualify each city for the Major tier.
+
+| Culture | Industrial | Modern |
+| --- | --- | --- |
+| European | [Day](landscape/skylines/industrial-european-day.webp) · [Night](landscape/skylines/industrial-european-night.webp) | [Day](landscape/skylines/modern-european-day.webp) · [Night](landscape/skylines/modern-european-night.webp) |
+| Mediterranean | [Day](landscape/skylines/industrial-mediterranean-day.webp) · [Night](landscape/skylines/industrial-mediterranean-night.webp) | [Day](landscape/skylines/modern-mediterranean-day.webp) · [Night](landscape/skylines/modern-mediterranean-night.webp) |
+| Asian | [Day](landscape/skylines/industrial-asian-day.webp) · [Night](landscape/skylines/industrial-asian-night.webp) | [Day](landscape/skylines/modern-asian-day.webp) · [Night](landscape/skylines/modern-asian-night.webp) |
 
 ## 3. Terrain and environment
 
@@ -94,7 +107,7 @@ For the first scene, set `ROE_ERA` to `antiquity`, `medieval`, `industrial` or `
 
 Compare the medieval Asian court [before](landscape/lots-before-medieval-civic-asia.webp) and [after](landscape/lots-medieval-civic-asia.webp). The temple steps meet a planted stone border, and the university has a compass set into the paving below the benches. The library on the right keeps the earlier stone terrace.
 
-- [Small, Large and Major Cities](landscape/lots-modern-cities-euro.webp) share a five-tile lot. Follow the mosaic from the street toward the fountain. The two sides of the entrance grow with the city.
+- The earlier [Small, Large and Major Cities study](landscape/lots-modern-cities-euro.webp) shows how the entrance fits a five-tile lot. Follow the mosaic from the street toward the fountain. The two sides of the entrance grow with the city.
 - [Fields, granary and mill](landscape/lots-antiquity-fields-med.webp) show the transition from a track to a paved street. The field bank stays put as the crops change.
 - [Barracks, castle and workshop](landscape/lots-medieval-yards-euro.webp) use worn ground, masonry footings and a timber loading edge.
 - [Industrial harbour at dusk](landscape/lots-dusk-industrial-port-med.webp) shows how the loading edge meets the street. Check the boats, lamps and reflections on the opposite side.

@@ -309,7 +309,12 @@ mod tests {
             "barracks_industrial",
             "barracks_modern",
             "town_center_asian",
+            "town_center_major_industrial",
+            "town_center_major_mediterranean_industrial",
+            "town_center_major_asian_industrial",
             "town_center_major_modern",
+            "town_center_major_mediterranean_modern",
+            "town_center_major_asian_modern",
         ] {
             assert!(catalog().contains_key(look));
         }

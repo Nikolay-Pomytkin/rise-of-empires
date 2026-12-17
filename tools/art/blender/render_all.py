@@ -18,6 +18,7 @@ import math
 import os
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -848,22 +849,27 @@ def _register_quarters():
 def _register_cities():
     import cities
 
-    # Each hall remains the focal point as the surrounding blocks fill in.
-    cultures = ("", "_mediterranean", "_asian")
-    stages = {s + "_ancient": 1 for s in cultures}
-    stages.update({s: 2 for s in cultures})
-    stages.update({"_industrial": 3, "_modern": 3})
+    def register(name, model, level):
+        height = (3.0, 3.64, 4.75)[level]
+        STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
+        PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
+
+    # Small and Large cities grow around an existing hall. Late-era Major
+    # cities have their own full blocks and only exist from Industrial on.
+    suffixes = ("", *(f"_{culture}" for culture in CULTURES))
+    stages = {s + "_ancient": 1 for s in suffixes}
+    stages.update({s: 2 for s in suffixes})
+    stages.update({"_industrial": 2, "_modern": 2})
     for suffix, count in stages.items():
         hall = STATIC["town_center" + suffix][0]
-        for level, stage in enumerate(("", "_large", "_major")[:count]):
-            name = "town_center" + stage + suffix
+        for level, stage in enumerate(("", "_large")[:count]):
+            model = partial(cities.build, hall, suffix, level)
+            register("town_center" + stage + suffix, model, level)
 
-            def model(b=hall, s=suffix, i=level):
-                cities.build(b, s, i)
-
-            height = (3.0, 3.64, 4.75)[level]
-            STATIC[name] = (model, (-2.67, -2.67, 0), (2.67, 2.67, height), True)
-            PORTRAITS[name] = (model, (0, 0, (0.82, 1.0, 1.48)[level]), 7.1, 27, True)
+    for era in ("industrial", "modern"):
+        for suffix in suffixes:
+            culture = suffix.removeprefix("_") or "european"
+            register(f"town_center_major{suffix}_{era}", partial(cities.major, culture, era), 2)
 
 
 _register_quarters()

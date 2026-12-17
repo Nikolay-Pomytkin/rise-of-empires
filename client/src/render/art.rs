@@ -702,13 +702,13 @@ fn group_of(
     if wonders.contains(&without_era(name, eras)) {
         return Group::Wonder;
     }
+    // Major cities first appear in Industrial. Their European key has
+    // regional siblings in that era but no medieval sprite to look up.
+    if own.contains(name) {
+        return Group::Culture(Culture::European);
+    }
     if let Some(culture) = culture_of(name, &has, eras) {
-        // A plain name in an era is every culture's look there, unless
-        // another culture has one of its own.
-        let shared = culture == Culture::European
-            && era_of_name(name, eras).is_some()
-            && !own.contains(name);
-        return if shared {
+        return if culture == Culture::European && era_of_name(name, eras).is_some() {
             Group::Shared
         } else {
             Group::Culture(culture)
@@ -3433,7 +3433,7 @@ mod tests {
                 );
                 let mut city_count = 0;
                 for size in [Small, Large, Major].into_iter().take(usize::from(era)) {
-                    let mut expected = if era < 3 {
+                    let mut expected = if era < 3 || size == Major {
                         cultured(size.art(), culture)
                     } else {
                         size.art().to_owned()
@@ -3442,7 +3442,10 @@ mod tests {
                         expected.push('_');
                         expected.push_str(key);
                     }
-                    assert!(wanted.contains_key(&expected), "{expected}");
+                    assert_eq!(wanted[&expected], [culture], "{expected}");
+                    if size == Major {
+                        assert_eq!(catalog.groups[&expected], Group::Culture(culture));
+                    }
                     assert!(manifest.portraits.contains_key(&expected), "{expected}");
                     assert!(
                         manifest.sprites[&expected].path.contains("{layer}"),

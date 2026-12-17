@@ -31,7 +31,7 @@ For a retake, append individual look names such as `stable_asian` to the Blender
 
 ## Rebuild the building sets
 
-Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 15 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
+Rebuild a set with Bash from the repository root. Choose `ancient`, `medieval`, `late`, `cities`, `sites`, `walls` or `wonders`. The cities set covers all 19 combinations of architecture and size. The `sites` group includes the foundation, timber frame and full scaffold for each footprint from 2×2 through 6×6.
 
 ```bash
 set -e
@@ -57,6 +57,7 @@ blender -b --factory-startup --python-exit-code 1 -P tools/art/blender/wind.py \
 
 The street edge belongs to the building mesh. `medieval_asian.Lot.foundation` chooses the builder before the mesh is finished. The two cameras, moving shadows and harbour reflections see the same details.
 
+- `cities.major` builds the Industrial and Modern skylines with `city_european`, `city_mediterranean` and `city_asian`. These six lots share the square, approach streets, fountain and flags. They have no medieval counterpart.
 - `cities._forecourt` works on the outer five-tile block once the houses and market are in place. Keep both approaches open at all three city sizes. The smaller regional hall inside the block has its own ground.
 - Libraries, markets and stables use individual foundation modules. `civic_foundation.py` dresses university courts and temple steps. Check the classroom with all six seats filled.
 - `yard_foundation.py` follows the training lanes, workshop doors and fortress walls. `workshop_foundation.py` covers fields and resource buildings. Use an independent seed for the field edge so the bank stays fixed when the crop changes.

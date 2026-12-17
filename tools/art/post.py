@@ -86,7 +86,6 @@ RARE_SITES = tuple(
 ASSETS_CFG = {
     "town_center": ("buildings", 6, 0.0, 2.5),
     "town_center_large": ("buildings", 6, 0.0, 2.5),
-    "town_center_major": ("buildings", 6, 0.0, 2.5),
     "barracks": ("buildings", 6, 0.0, 1.75),
     "stable": ("buildings", 6, 0.0, 1.75),
     "siege_factory": ("buildings", 6, 0.0, 1.75),
@@ -229,6 +228,7 @@ def at_density(images, anchor, scale):
 
 # Culture variants share their European counterpart's settings.
 CULTURES = ("mediterranean", "asian")
+MAJOR_CITIES = {"town_center_major", *(f"town_center_major_{c}" for c in CULTURES)}
 for _culture in CULTURES:
     for _building in (
         "town_center",
@@ -284,7 +284,11 @@ def strip_era(name):
 
 def asset_cfg(name):
     """A sprite's settings: its own, or its plain look's."""
-    return ASSETS_CFG.get(name) or ASSETS_CFG.get(strip_era(name)[0])
+    base, era = strip_era(name)
+    # Major cities have no plain (medieval) sprite to process in a full bake.
+    if base in MAJOR_CITIES and era in ("industrial", "modern"):
+        return ASSETS_CFG["town_center"]
+    return ASSETS_CFG.get(name) or ASSETS_CFG.get(base)
 
 
 def unit_cfg(name):
