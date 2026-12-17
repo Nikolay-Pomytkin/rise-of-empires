@@ -346,6 +346,18 @@ impl BuildingDef {
     }
 }
 
+/// Thousandths per worker per tick. Truncate here, before applying bonuses,
+/// so a placement estimate and actual production round at the same point.
+pub fn worker_rate(per_minute: u32, tick_rate: u32) -> u32 {
+    per_minute * 1000 / (60 * tick_rate.max(1))
+}
+
+/// Thousandths produced by one workplace per tick, before storage limits.
+pub fn workplace_output(rate: u32, workers: u32, gather_bonus: i32, city_boost: u32) -> u32 {
+    let percent = (100 + gather_bonus.max(-100)) as u32 + city_boost;
+    rate * workers * percent / 100
+}
+
 /// A city-wide bonus to one resource (a granary for farms).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoostDef {

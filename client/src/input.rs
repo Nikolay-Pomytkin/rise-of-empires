@@ -203,6 +203,8 @@ pub struct BuildingPlacementState {
     /// For a building that claims resource nodes (a lumber camp's trees):
     /// the ones it would claim under the cursor, highlighted on the map.
     pub claims: Vec<shared::EntityId>,
+    /// For the valid snapped site only. Never used to approve an order.
+    pub(crate) forecast: Option<crate::planning::Forecast>,
     /// Placing a wall: the border tile clicked first, where it starts. The
     /// second click is where it ends (`GameCommand::BuildWall`).
     pub wall_from: Option<(i32, i32)>,
