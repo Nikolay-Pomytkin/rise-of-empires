@@ -18,7 +18,6 @@ import models
 from kit import Wall
 
 TOPS = {
-    "library_industrial": 3.34,
     "market_industrial": 2.79,
     "barracks_industrial": 2.68,
     "siege_factory_industrial": 2.57,
@@ -37,8 +36,12 @@ TOPS = {
 PORTRAIT_FRAMING = {
     "university_industrial": ((0, 0, 1.19), 4.82),
     "university_modern": ((0, 0, 1.09), 4.65),
-    "library_industrial": ((0, 0.05, 1.32), 4.83),
-    "library_modern": ((0, 0.05, 0.94), 4.49),
+    "library_industrial": ((0, 0, 1.23), 4.97),
+    "library_modern": ((0, 0, 1.11), 4.76),
+    "library_mediterranean_industrial": ((0, 0, 1.235), 5.05),
+    "library_mediterranean_modern": ((0, 0, 0.982), 4.62),
+    "library_asian_industrial": ((0, 0, 1.235), 5.0),
+    "library_asian_modern": ((0, 0, 1.015), 4.6),
     "market_industrial": ((0, 0, 1.06), 4.53),
     "market_modern": ((0, 0, 0.71), 4.34),
     "market_mediterranean_industrial": ((0, 0, 0.86), 4.58),
@@ -459,61 +462,6 @@ def _town_center(p):
         p.post(x, -1.482, 0.891, 0.106, 0.05, "brass")
     p.path(0, -1.658, 1.331, 0.564, 6, 3)
     p.path(-1.589, -0.085, 0.405, 1.218, 2, 6)
-
-
-def _library(p):
-    if p.steel:
-        # Garden reading room. The high book stack takes a row of irregular
-        # ceramic fins, like the spines on the open shelves below.
-        for i, mat in enumerate(("patina", "red", "ochre", "deep", "team", "pine", "patina")):
-            y = -0.119 + i * 0.232
-            p.block(0.396, y, 1.391, 0.135, 0.079, 0.713 + 0.047 * (i % 3), mat)
-            p.block(0.394, y, 1.567, 0.138, 0.083, 0.026, "chalk")
-        p.block(0.929, 0.61, 2.112, 1.046, 1.704, 0.044, "ink")
-        p.bed(-1.165, 0.09, 1.399, 0.182, 2.079)
-        p.bed(-0.333, -0.914, 1.39, 1.316, 0.188)
-        p.block(-0.344, 0.924, 1.406, 1.38, 0.598, 0.044, "pine")
-        for x in (-0.917, 0.285):
-            for y in (0.682, 1.146):
-                p.post(x, y, 1.43, 0.492, 0.019, "ink")
-        p.ribs(-0.305, 0.918, 1.909, 1.445, 0.676, 8, "chalk")
-        for x in (-0.678, -0.175):
-            p.block(x, 0.983, 1.447, 0.324, 0.102, 0.126, "zinc")
-            p.block(x, 0.983, 1.568, 0.364, 0.13, 0.04, "team")
-        # Sculpted leaves of a giant open book above the entrance.
-        p.block(-0.28, -0.522, 1.409, 0.694, 0.376, 0.073, "zinc")
-        p.book(-0.28, -0.522, 1.487, 0.963)
-        p.block(0.951, -0.696, 0.102, 0.09, 0.118, 0.197, "ink")
-        p.block(0.951, -0.696, 0.292, 0.588, 0.154, 0.038, "pine")
-        p.book(0.912, -0.696, 0.329, 0.222)
-        return
-
-    # A bigger, ribbed reading-room dome. Leave the original lantern,
-    # drum windows and flag intact.
-    z = 2.27
-    profile = ((0, 0.451), (0.055, 0.439), (0.145, 0.382), (0.247, 0.255), (0.3, 0.108))
-
-    def rib(a):
-        return [(r * cos(a), 0.45 + r * sin(a), z + h) for h, r in profile]
-
-    p.mesh.loft(list(zip(*(rib(tau * i / 32) for i in range(32)))), p.mat["patina"], smooth=True)
-    for j in range(16):
-        p.mesh.tube(rib(tau * j / 16), 0.014, p.mat["brass" if j % 4 == 0 else "copper"])
-    p.drum(0, 0.45, z - 0.081, 0.382, 0.078, "team", 0.449)
-    p.drum(0, 0.45, z - 0.022, 0.468, 0.034, "brass")
-    for x in (-0.95, 0.95):
-        p.block(x, -0.623, 0.016, 0.466, 0.132, 0.178, "beam")
-        p.block(x, -0.623, 0.191, 0.501, 0.149, 0.031, "pine")
-        p.block(x, -0.564, 0.211, 0.48, 0.034, 0.162, "beam")
-        p.block(x, -0.872, 0.011, 0.19, 0.14, 0.272, "ink")
-        p.block(x, -0.872, 0.28, 0.53, 0.231, 0.036, "pine")
-        p.book(x, -0.88, 0.319, 0.372)
-        p.shade(x, -0.679, 0.947, 0.612, 0.528, 0.196, ("patina", "chalk"), trim="patina")
-        for dx in (-0.279, 0.279):
-            p.rod((x + dx, -0.439, 0.668), (x + dx, -0.922, 0.961), 0.016, "ink")
-    p.tree(-1.306, -0.117, 0.759, True)
-    p.bed(1.302, 0.335, 0.008, 0.243, 1.408)
-    p.path(0, -1.349, 1.292, 0.232, 6, 1)
 
 
 def _produce(p, x, y, z, w, mat):
@@ -1072,7 +1020,6 @@ def _smelter(p):
 _BUILDERS = {
     "town_center": _town_center,
     "university": _university,
-    "library": _library,
     "market": _market,
     "barracks": _barracks,
     "stable": _stable,

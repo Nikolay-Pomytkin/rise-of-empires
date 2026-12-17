@@ -3463,7 +3463,7 @@ mod tests {
     }
 
     #[test]
-    fn temples_and_markets_keep_their_culture_through_every_age() {
+    fn regional_buildings_keep_their_culture_through_every_age() {
         let keys = era_keys();
         let manifest: Manifest = ron::from_str(MANIFEST).unwrap();
         let catalog = Catalog::new(ron::from_str(MANIFEST).unwrap(), &wonder_names(), &keys);
@@ -3476,7 +3476,7 @@ mod tests {
                     &catalog.own_era_looks,
                     |name| catalog.looks.contains_key(name),
                 );
-                for kind in ["temple", "market"] {
+                for kind in ["temple", "market", "library"] {
                     let mut expected = cultured(kind, culture);
                     if let Some(age) = era_key(&keys, era) {
                         expected.push('_');
@@ -3485,6 +3485,10 @@ mod tests {
                     assert_eq!(wanted[&expected], [culture], "{expected}");
                     assert_eq!(catalog.groups[&expected], Group::Culture(culture));
                     assert!(manifest.portraits.contains_key(&expected), "{expected}");
+                    assert!(
+                        manifest.sprites[&expected].path.contains("{layer}"),
+                        "{expected}"
+                    );
                     assert!(
                         crate::render::sunlight::frames().contains_key(&expected),
                         "{expected}"

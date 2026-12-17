@@ -1,7 +1,4 @@
-"""The Industrial era's civic buildings, one look for every culture: a
-neoclassical public library, a Victorian Gothic college and a covered
-market hall of cast iron and glass. See industrial.py and render_all.py,
-"Eras"."""
+"""Industrial college and European covered market hall of cast iron and glass."""
 
 import math
 import random
@@ -31,7 +28,6 @@ from kit import (
 # Portrait framing where the looks stand taller than the plain buildings:
 # look-at target and framed size (render_all.PORTRAITS).
 PORTRAIT_FRAMING = {
-    "library": ((0, 0.1, 1.4), 4.3),
     "university": ((0.1, 0.1, 1.55), 4.8),
     "market": ((0.1, 0.0, 1.0), 4.3),
 }
@@ -84,13 +80,6 @@ def _arch_holes(u, z0, zs, half, c):
         if hw > 0.0:
             holes.append((u - hw, u + hw, za, zb))
     return holes
-
-
-def _sash_holes(u, z, w, h, arch=True):
-    """The holes `industrial.sash` needs in the brick round it."""
-    if not arch:
-        return [(u - w / 2 - 0.035, u + w / 2 + 0.035, z - h / 2 - 0.045, z + h / 2 + 0.06)]
-    return _arch_holes(u, z - h / 2 - 0.045, z + h / 2, w / 2 + 0.083, 0.0)
 
 
 def _door_holes(u, z0, w, h, sharp=0.6):
@@ -196,50 +185,6 @@ def _gable_bricks(m, wall, uc, half, z0, rise, holes=(), seed=0):
             masonry(wall, uc - hw, uc + hw, za, za + bh, m["brick"], block=(0.13, 0.055), proud=0.008, gap=0.011, holes=holes, seed=seed + r, shade=0.12, rough=0.08)
 
 
-def _dentils(m, wall, u0, u1, z, size=0.026, gap=0.02, out=0.0):
-    """A row of small square blocks under a cornice."""
-    mb = MeshBuilder("dentils")
-    n = max(1, int((u1 - u0) / (size + gap)))
-    for k in range(n):
-        wall.mbox(mb, u0 + (k + 0.5) * (u1 - u0) / n, z, size, size * 1.3, 0.035, m["dressing"], out=out)
-    mb.finish()
-
-
-def _balustrade(m, a, b, z, h=0.16, step=0.062):
-    """A stone balustrade from a to b standing on z: a plinth, turned
-    balusters and a coping rail."""
-    ax, ay = a
-    bx, by = b
-    ln = math.hypot(bx - ax, by - ay)
-    ang = math.atan2(by - ay, bx - ax)
-    mid = ((ax + bx) / 2, (ay + by) / 2)
-    st = m["dressing"]
-    box((ln, 0.08, 0.035), (mid[0], mid[1], z + 0.0175), st, rot=(0, 0, ang))
-    box((ln + 0.02, 0.1, 0.035), (mid[0], mid[1], z + h - 0.0175), st, rot=(0, 0, ang))
-    mb = MeshBuilder("balusters")
-    n = max(2, int(ln / step))
-    z0, z1 = z + 0.035, z + h - 0.035
-    zm = z0 + (z1 - z0) * 0.38
-    for k in range(n):
-        t = (k + 0.5) / n
-        x, y = ax + (bx - ax) * t, ay + (by - ay) * t
-        mb.tube([(x, y, z0), (x, y, zm)], 0.011, st, sides=6, radius_end=0.021)
-        mb.tube([(x, y, zm), (x, y, z1)], 0.021, st, sides=6, radius_end=0.01)
-    mb.finish()
-
-
-def _urn(m, x, y, z=0.0, s=1.0, plant=True, seed=0):
-    """A stone urn on a square pedestal, planted with a clipped shrub."""
-    st = m["dressing"]
-    box((0.11 * s, 0.11 * s, 0.03 * s), (x, y, z + 0.015 * s), st)
-    cylinder(0.03 * s, 0.05 * s, (x, y, z + 0.055 * s), st, verts=10, radius_top=0.02 * s)
-    sphere(0.06 * s, (x, y, z + 0.11 * s), st, scale=(1, 1, 0.7), subdiv=2)
-    ring(0.058 * s, 0.01 * s, (x, y, z + 0.14 * s), st, segments=14)
-    if plant:
-        bush = sphere(0.065 * s, (x, y, z + 0.19 * s), m["hedge"], subdiv=2)
-        lumpy(bush, strength=0.015 * s, size=0.04, seed=seed)
-
-
 def _railing_on(m, a, b, z, h=0.14):
     """Iron railings from a to b standing on a wall top at z."""
     ax, ay = a
@@ -299,64 +244,6 @@ def _bicycle(m, x, y, rot=0.0, lean=0.2):
     return root
 
 
-def _notice_board(m, x, y, rot=0.0, seed=0):
-    """A notice board on two posts under a little roof, pinned with bills."""
-    root = mdl._root(x, y, 0.0, rot)
-    rng = random.Random(seed)
-    for dx in (-0.14, 0.14):
-        box((0.025, 0.025, 0.5), (dx, 0, 0.25), m["cast_iron"], parent=root)
-    box((0.3, 0.025, 0.22), (0, 0, 0.36), m["wood"], parent=root)
-    box((0.34, 0.06, 0.02), (0, -0.005, 0.485), m["cast_iron"], parent=root)
-    bills = [m["paper"], tint(m["paper"], 0.9, warm=0.08), m["canvas"]]
-    for k in range(5):
-        w, h = rng.uniform(0.06, 0.09), rng.uniform(0.07, 0.1)
-        bx, bz = -0.1 + 0.05 * k + rng.uniform(-0.01, 0.01), 0.36 + rng.uniform(-0.05, 0.05)
-        box((w, 0.006, h), (bx, -0.014, bz), rng.choice(bills), rot=(0, rng.uniform(-0.12, 0.12), 0), parent=root, bevel=False)
-    return root
-
-
-# Library ----------------------------------------------------------------------
-
-
-def _ionic(m, x, y, z0, z1, r=0.05):
-    """A stone column: a square plinth and moulded base, a gently tapering
-    shaft, and an Ionic capital with its scrolls to the front and back."""
-    st = m["dressing"]
-    box((2.7 * r, 2.7 * r, 0.035), (x, y, z0 + 0.0175), st)
-    cylinder(r * 1.25, 0.03, (x, y, z0 + 0.05), st, verts=16, radius_top=r * 1.05)
-    ring(r * 1.02, 0.01, (x, y, z0 + 0.068), st, segments=16)
-    cylinder(r, z1 - z0 - 0.14, (x, y, (z0 + z1) / 2 - 0.0), st, verts=16, radius_top=r * 0.86)
-    ring(r * 0.88, 0.009, (x, y, z1 - 0.072), st, segments=16)
-    cylinder(r * 1.0, 0.03, (x, y, z1 - 0.05), st, verts=16, radius_top=r * 1.15)
-    for s in (-1, 1):
-        cylinder(0.022, 2.3 * r, (x + s * r * 1.08, y, z1 - 0.042), st, verts=12, rot=(math.pi / 2, 0, 0))
-    box((2.5 * r, 2.5 * r, 0.025), (x, y, z1 - 0.0125), st)
-
-
-def _grand_door(m, wall, u, z0, w=0.3, h=0.5):
-    """Panelled double doors in the team colour under a fanlight, in a
-    stone architrave with a cornice on consoles."""
-    leaf = w / 2
-    wall.box(u, z0 + h / 2, w + 0.01, h, 0.02, m["window"], out=-0.02, bevel=False)
-    for s in (-1, 1):
-        lu = u + s * leaf / 2
-        wall.box(lu, z0 + h / 2, leaf - 0.008, h, 0.025, m["team"], out=-0.018)
-        for zz, hh in ((0.27, 0.36), (0.72, 0.4)):
-            wall.box(lu, z0 + h * zz, leaf * 0.6, h * hh * 0.8, 0.012, m["team"], out=0.004)
-        sphere(0.011, wall.pt(u + s * 0.022, z0 + h * 0.5, 0.012), m["gold"], subdiv=1)
-    top = z0 + h + 0.025
-    wall.box(u, z0 + h + 0.0125, w + 0.02, 0.025, 0.03, m["frame"])  # transom
-    mdl._arch(wall, u, top, 0.003, w / 2, 0.02, m["lit"], out=-0.016)
-    for k in range(1, 6):
-        a = math.pi * k / 6
-        wall.box(u + w / 4 * math.cos(a), top + w / 4 * math.sin(a), w / 2, 0.009, 0.012, m["frame"], tilt=a, bevel=False)
-    for s in (-1, 1):
-        wall.box(u + s * (w / 2 + 0.03), z0 + (h + 0.025) / 2, 0.05, h + 0.025, 0.04, m["dressing"])
-        wall.box(u + s * (w / 2 + 0.05), top + w / 2 + 0.04, 0.035, 0.09, 0.07, m["dressing"])  # consoles
-    mdl._arch(wall, u, top, w / 2, w / 2 + 0.05, 0.04, m["dressing"])
-    wall.box(u, top + w / 2 + 0.1, w + 0.22, 0.04, 0.09, m["dressing"])  # cornice hood
-
-
 def _lettering(m, wall, u, z, width, h=0.035, out=0.0, seed=0):
     """Gilt letters across a frieze: a row of small blocks in words."""
     rng = random.Random(seed)
@@ -370,167 +257,6 @@ def _lettering(m, wall, u, z, width, h=0.035, out=0.0, seed=0):
         wall.mbox(mb, p + lw / 2, z, lw, h, 0.008, m["gold"], out=out)
         p += lw + 0.011
     mb.finish()
-
-
-def _cellar_window(m, wall, u, z, w=0.14, h=0.1):
-    """A low window into the basement, barred."""
-    wall.box(u, z, w, h, 0.02, m["glass"], out=-0.012, bevel=False)
-    for k in range(4):
-        wall.box(u - w / 2 + w * (k + 0.5) / 4, z, 0.009, h, 0.012, m["cast_iron"], out=0.0, bevel=False)
-    wall.box(u, z - h / 2 - 0.012, w + 0.04, 0.025, 0.035, m["dressing"])
-
-
-def library():
-    """A public library in the classical manner: a brick hall with stone
-    dressings on a rusticated plinth, tall arched sash windows, a dentilled
-    cornice under a balustrade, and an Ionic portico up a flight of steps,
-    its pediment bearing the team's arms over gilt lettering. A copper
-    dome on a windowed drum, with a lantern and the flag, rises from the
-    slate roof. Gas lamps, railings, urns and a bicycle in the forecourt."""
-    m = ind.mats()
-    mdl.dirt_patch(1.5, 1.5, seed=31, mat=m["paving"])
-    x0, x1, y0, y1 = -1.15, 1.15, -0.42, 1.22
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    plinth, frieze, cornice = 0.3, 1.42, 1.5
-
-    # The block: rusticated stone plinth, brick walls, a stone frieze.
-    box((x1 - x0, y1 - y0, plinth), (cx, cy, plinth / 2), tint(m["dressing"], 0.85))
-    box((x1 - x0 - 0.06, y1 - y0 - 0.06, frieze - plinth), (cx, cy, (plinth + frieze) / 2), tint(m["brick"], 0.75))
-    box((x1 - x0 - 0.02, y1 - y0 - 0.02, cornice - frieze), (cx, cy, (frieze + cornice) / 2), m["dressing"])
-    front, left = Wall("-y", y0 + 0.03), Wall("-x", x0 + 0.03)
-    pfront, pleft = Wall("-y", y0), Wall("-x", x0)
-    front_wins = (-0.82, 0.82)
-    left_wins = (0.0, 0.4, 0.8)
-    wz, ww, wh = 0.86, 0.2, 0.52
-    for wall, pwall, (a, b), wins, seed in ((front, pfront, (x0, x1), front_wins, 1), (left, pleft, (y0, y1), left_wins, 2)):
-        cellars = [(u - 0.09, u + 0.09, 0.08, 0.22) for u in wins]
-        masonry(pwall, a, b, 0.0, plinth - 0.02, m["dressing"], block=(0.3, 0.1), proud=0.02, holes=cellars, seed=seed)
-        pwall.box((a + b) / 2, plinth - 0.01, b - a + 0.03, 0.04, 0.05, m["dressing"])  # plinth cap
-        holes = [hh for u in wins for hh in _sash_holes(u, wz, ww, wh)]
-        if wall is front:
-            holes.append((-0.56, 0.56, plinth, frieze))
-            # Ashlar behind the portico, round the door.
-            masonry(wall, -0.56, 0.56, plinth, frieze, m["dressing"], block=(0.26, 0.09), proud=0.01, holes=((-0.24, 0.24, plinth, 1.08),), seed=6, shade=0.06)
-        ind.brickwork(m, wall, a + 0.03, b - 0.03, plinth, frieze, holes=holes, seed=seed + 3)
-        for k, u in enumerate(wins):
-            ind.sash(m, wall, u, wz, w=ww, h=wh, arch=True, lit=(k + seed) % 2 == 0)
-            _cellar_window(m, pwall, u, 0.15)
-            # A stone apron under the window.
-            wall.box(u, wz - wh / 2 - 0.09, ww + 0.06, 0.1, 0.012, m["dressing"])
-        # Frieze and cornice: dentils under a projecting slab.
-        _dentils(m, Wall("-y", y0 + 0.01) if wall is front else Wall("-x", x0 + 0.01), a, b, cornice - 0.03)
-    box((x1 - x0 + 0.12, y1 - y0 + 0.12, 0.055), (cx, cy, cornice + 0.0275), m["dressing"])
-    for x, y, dx, dy in ((x0 + 0.03, y0 + 0.03, 1, 1), (x1 - 0.03, y0 + 0.03, -1, 1), (x0 + 0.03, y1 - 0.03, 1, -1)):
-        quoins(x, y, plinth, frieze, m["dressing"], dx=dx, dy=dy, long=0.14, short=0.08, course=0.11, seed=3)
-
-    # Balustrade along the roof, round the pediment; urns on the corners.
-    top = cornice + 0.055
-    for a, b in (((x0 + 0.02, y0 + 0.03), (-0.64, y0 + 0.03)), ((0.64, y0 + 0.03), (x1 - 0.02, y0 + 0.03)), ((x0 + 0.03, y0 + 0.02), (x0 + 0.03, y1 - 0.02)), ((x1 - 0.03, y0 + 0.02), (x1 - 0.03, y1 - 0.02)), ((x0 + 0.02, y1 - 0.03), (x1 - 0.02, y1 - 0.03))):
-        _balustrade(m, a, b, top)
-    for x, y in ((x0 + 0.03, y0 + 0.03), (x1 - 0.03, y0 + 0.03), (x0 + 0.03, y1 - 0.03), (x1 - 0.03, y1 - 0.03), (-0.64, y0 + 0.03), (0.64, y0 + 0.03), (x0 + 0.03, cy)):
-        box((0.09, 0.09, 0.17), (x, y, top + 0.085), m["dressing"])
-        box((0.11, 0.11, 0.025), (x, y, top + 0.18), m["dressing"])
-    for x, y in ((x0 + 0.03, y0 + 0.03), (x1 - 0.03, y0 + 0.03), (x0 + 0.03, y1 - 0.03)):
-        _urn(m, x, y, top + 0.19, s=0.8, plant=False)
-
-    # The slate roof behind it, chimney stacks, and the dome.
-    tiled_hip(x1 - x0 - 0.12, y1 - y0 - 0.12, 0.3, (cx, cy, top), m["slate"], style="slate", overhang=0.0, ridge=0.6, thickness=0.04, seed=33)
-    ind.stack(m, -0.8, 1.0, top, 2.08, w=0.2, seed=34)
-    ind.stack(m, 0.8, 1.0, top, 2.08, w=0.2, seed=35)
-    dx_, dy_ = 0.0, 0.45
-    # A square brick attic under the drum, then the drum itself.
-    box((0.8, 0.8, 0.24), (dx_, dy_, top + 0.2), tint(m["brick"], 0.75))
-    for wall, (a, b) in ((Wall("-y", dy_ - 0.4), (dx_ - 0.4, dx_ + 0.4)), (Wall("-x", dx_ - 0.4), (dy_ - 0.4, dy_ + 0.4))):
-        ind.brickwork(m, wall, a, b, top + 0.12, top + 0.3, seed=37)
-        wall.box((a + b) / 2, top + 0.3, b - a + 0.03, 0.04, 0.03, m["dressing"])
-    quoins(dx_ - 0.4, dy_ - 0.4, top + 0.12, top + 0.3, m["dressing"], long=0.1, short=0.06, course=0.06, seed=38)
-    box((0.88, 0.88, 0.035), (dx_, dy_, top + 0.33), m["dressing"])
-    z_drum = top + 0.345
-    cylinder(0.33, 0.32, (dx_, dy_, z_drum + 0.16), tint(m["brick"], 0.9), verts=28)
-    for k in range(8):
-        a = 2 * math.pi * k / 8
-        box((0.05, 0.06, 0.32), (dx_ + 0.335 * math.cos(a), dy_ + 0.335 * math.sin(a), z_drum + 0.16), m["dressing"], rot=(0, 0, a))
-        b = a + math.pi / 8
-        box((0.04, 0.09, 0.17), (dx_ + 0.325 * math.cos(b), dy_ + 0.325 * math.sin(b), z_drum + 0.15), m["lit"] if k % 2 else m["glass"], rot=(0, 0, b), bevel=False)
-        box((0.05, 0.13, 0.03), (dx_ + 0.335 * math.cos(b), dy_ + 0.335 * math.sin(b), z_drum + 0.25), m["dressing"], rot=(0, 0, b))
-    cylinder(0.37, 0.05, (dx_, dy_, z_drum + 0.345), m["dressing"], verts=28)
-    z_dome = z_drum + 0.37
-    sphere(0.32, (dx_, dy_, z_dome), m["verdigris"], scale=(1, 1, 0.92), subdiv=3)
-    for k in range(8):
-        ring(0.32, 0.011, (dx_, dy_, z_dome), tint(m["verdigris"], 0.8), rot=(math.radians(90), 0, math.pi * k / 8), segments=28).scale = (1, 0.92, 1)
-    z_lant = z_dome + 0.29
-    cylinder(0.07, 0.15, (dx_, dy_, z_lant + 0.075), m["lit"], verts=12)
-    for k in range(6):
-        a = 2 * math.pi * k / 6
-        cylinder(0.011, 0.15, (dx_ + 0.08 * math.cos(a), dy_ + 0.08 * math.sin(a), z_lant + 0.075), m["dressing"], verts=6)
-    cylinder(0.1, 0.03, (dx_, dy_, z_lant + 0.165), m["dressing"], verts=14)
-    sphere(0.075, (dx_, dy_, z_lant + 0.18), m["verdigris"], scale=(1, 1, 0.85), subdiv=2)
-    sphere(0.025, (dx_, dy_, z_lant + 0.265), m["gold"], subdiv=2)
-    mdl._flag(m, dx_, dy_, z_lant + 0.28, pole=0.4, w=0.34, h=0.2)
-
-    # The portico: a podium and steps, four Ionic columns, an entablature
-    # with gilt lettering, and the pediment.
-    px, py0 = 0.56, -0.98
-    box((2 * px, y0 - py0 + 0.02, plinth), (0, (py0 + y0) / 2, plinth / 2), tint(m["dressing"], 0.85))
-    masonry(Wall("-x", -px), py0, y0, 0.0, plinth, m["dressing"], block=(0.22, 0.1), proud=0.02, seed=5)
-    for k in range(3):
-        d = 0.1 * (3 - k)
-        box((2 * px - 0.14, d, 0.1), (0, py0 - d / 2, 0.05 + 0.1 * k), m["dressing"])
-    for s in (-1, 1):  # cheek blocks with urns
-        box((0.09, 0.3, plinth + 0.04), (s * (px - 0.045), py0 - 0.15, (plinth + 0.04) / 2), m["dressing"])
-        _urn(m, s * (px - 0.045), py0 - 0.22, plinth + 0.04, s=1.0, seed=7 + s)
-    cols = (-0.42, -0.14, 0.14, 0.42)
-    cz1 = frieze - 0.06
-    for x in cols:
-        _ionic(m, x, py0 + 0.1, plinth, cz1)
-    # Responds on the wall behind, and the door between them.
-    for u in (-0.42, 0.42):
-        front.box(u, (plinth + cz1) / 2, 0.08, cz1 - plinth, 0.03, m["dressing"])
-    _grand_door(m, front, 0.0, plinth, w=0.28, h=0.5)
-    for u in (-0.28, 0.28):
-        mdl._wall_banner(m, front, u, cz1 - 0.06, w=0.14, h=0.48, out=0.03)
-    box((2 * px, y0 - py0 + 0.02, 0.06), (0, (py0 + y0) / 2, cz1 + 0.03), m["dressing"])
-    box((2 * px - 0.02, y0 - py0, frieze - cz1 + (cornice - frieze) - 0.06), (0, (py0 + y0) / 2 + 0.01, (cz1 + 0.06 + cornice) / 2), m["dressing"])
-    # The name on the frieze: gilt letters on a board in the team colour.
-    pf = Wall("-y", py0 + 0.01)
-    zf = (frieze + cornice) / 2
-    pf.box(0.0, zf, 0.8, 0.062, 0.012, m["team"])
-    for dz in (-0.034, 0.034):
-        pf.box(0.0, zf + dz, 0.8, 0.008, 0.016, m["gold"], bevel=False)
-    _lettering(m, pf, 0.0, zf, 0.66, h=0.03, out=0.012, seed=31)
-    _dentils(m, Wall("-y", py0 - 0.005), -px, px, cornice - 0.025)
-    _dentils(m, Wall("-x", -px - 0.005), py0, y0, cornice - 0.025)
-    box((2 * px + 0.1, y0 - py0 + 0.08, 0.055), (0, (py0 + y0) / 2 - 0.03, cornice + 0.0275), m["dressing"])
-    pz = cornice + 0.055
-    ped_w = y0 - py0 + 0.32
-    root = mdl._root(0, py0 - 0.06 + ped_w / 2, pz, math.radians(90))
-    tiled_gable(ped_w, 2 * px + 0.1, 0.36, (0, 0, 0), m["slate"], style="slate", overhang=0.03, thickness=0.035, end_mat=tint(m["dressing"], 0.92), trim=m["dressing"], seed=36, parent=root)
-    tym = Wall("-y", py0 - 0.06)
-    mdl._round_shield(m, tym, 0.0, pz + 0.13, r=0.075, boss="gold")
-    ring(0.088, 0.012, tym.pt(0.0, pz + 0.13, 0.02), m["gold"], rot=mdl._disc_rot(tym), segments=20)
-    for s in (-1, 1):  # sprays of laurel either side of the arms
-        tym.box(s * 0.16, pz + 0.1, 0.16, 0.025, 0.02, tint(m["dressing"], 0.85), tilt=-s * 0.35)
-    box((0.06, 0.06, 0.05), (0, py0 - 0.06, pz + 0.39), m["dressing"])
-    sphere(0.035, (0, py0 - 0.06, pz + 0.44), m["dressing"], subdiv=2)
-    for s in (-1, 1):
-        box((0.07, 0.07, 0.06), (s * (px + 0.03), py0 - 0.06, pz + 0.03), m["dressing"])
-
-    # The forecourt: gas lamps by the steps, railings, a notice board, a
-    # bench with books, a bicycle and a few crates of new books.
-    for x in (-0.74, 0.74):
-        ind.gas_lamp(m, x, -1.24)
-    ind.railing(m, (-1.44, -1.44), (-0.86, -1.44))
-    ind.railing(m, (0.86, -1.44), (1.44, -1.44))
-    ind.railing(m, (-1.44, -1.44), (-1.44, 1.3))
-    _notice_board(m, 1.16, -1.18, seed=3)
-    mdl._bench(m, -1.3, 0.4, length=0.42, rot=math.radians(90))
-    mdl._book_stack(m, -1.3, 0.5, z=0.15, n=3, seed=5)
-    _bicycle(m, -1.06, -1.34, rot=0.0, lean=0.25)
-    _urn(m, -1.3, -0.62, 0.0, s=1.3, seed=4)
-    _urn(m, 1.32, -0.62, 0.0, s=1.3, seed=5)
-    mdl._crate(m, -1.3, 1.0, s=0.16, rot=0.2)
-    mdl._crate(m, -1.28, 1.18, s=0.13, rot=-0.3)
-    mdl._book_stack(m, -1.3, 1.0, z=0.16, n=2, seed=8)
 
 
 # University -------------------------------------------------------------------

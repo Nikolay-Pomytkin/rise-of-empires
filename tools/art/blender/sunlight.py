@@ -111,6 +111,8 @@ ARCADE_LIGHTS = {
         (0.69, -0.46, 0.72),
     ],
     "library_mediterranean": [(-0.67, 0.55, 0.89), (0.54, -0.74, 0.89)],
+    "library_mediterranean_industrial": [(0.51, -0.86, 0.98)],
+    "library_mediterranean_modern": [(0.56, -0.82, 0.99)],
 }
 
 

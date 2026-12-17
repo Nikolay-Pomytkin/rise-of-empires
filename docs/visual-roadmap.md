@@ -43,7 +43,7 @@ Industrial and Modern temples already retain their cultural identity. Extend tha
 
 - [x] Small, Large and Major Cities
 - [x] Markets
-- [ ] Libraries
+- [x] Libraries
 - [ ] Universities
 
 Compare each set side by side at gameplay zoom. Keep the building's function recognizable across cultures and check that portraits, lighting and occupied seats still match the architecture.
@@ -74,6 +74,19 @@ Day and night use the same native camera at gameplay zoom. Trade shows one 5.6-s
 | European | [Day](landscape/markets/industrial-european-day.webp) · [Night](landscape/markets/industrial-european-night.webp) · [Trade](landscape/markets/industrial-european-move.webp) | [Day](landscape/markets/modern-european-day.webp) · [Night](landscape/markets/modern-european-night.webp) · [Trade](landscape/markets/modern-european-move.webp) |
 | Mediterranean | [Day](landscape/markets/industrial-mediterranean-day.webp) · [Night](landscape/markets/industrial-mediterranean-night.webp) · [Trade](landscape/markets/industrial-mediterranean-move.webp) | [Day](landscape/markets/modern-mediterranean-day.webp) · [Night](landscape/markets/modern-mediterranean-night.webp) · [Trade](landscape/markets/modern-mediterranean-move.webp) |
 | Asian | [Day](landscape/markets/industrial-asian-day.webp) · [Night](landscape/markets/industrial-asian-night.webp) · [Trade](landscape/markets/industrial-asian-move.webp) | [Day](landscape/markets/modern-asian-day.webp) · [Night](landscape/markets/modern-asian-night.webp) · [Trade](landscape/markets/modern-asian-move.webp) |
+
+### Regional libraries
+
+Each library opens onto the street. Two wings of shelves frame a desk on the same 3×3 lot. The European library keeps an open book as its copper dome gives way to a sawtooth roof and a garden terrace. The Mediterranean library keeps a sea atlas beneath a brass armillary sphere and later a tilted sundial. The Asian library displays an illustrated handscroll, first under tiled eaves and then under a skylight and layered roofs.
+
+These native captures use the same camera and road. The first row shows the previous building that all three cultures shared in each era.
+
+| Library | Industrial | Modern |
+| --- | --- | --- |
+| Previous | [Day](landscape/libraries/industrial-original-day.webp) · [Night](landscape/libraries/industrial-original-night.webp) | [Day](landscape/libraries/modern-original-day.webp) · [Night](landscape/libraries/modern-original-night.webp) |
+| European | [Day](landscape/libraries/industrial-european-day.webp) · [Night](landscape/libraries/industrial-european-night.webp) | [Day](landscape/libraries/modern-european-day.webp) · [Night](landscape/libraries/modern-european-night.webp) |
+| Mediterranean | [Day](landscape/libraries/industrial-mediterranean-day.webp) · [Night](landscape/libraries/industrial-mediterranean-night.webp) | [Day](landscape/libraries/modern-mediterranean-day.webp) · [Night](landscape/libraries/modern-mediterranean-night.webp) |
+| Asian | [Day](landscape/libraries/industrial-asian-day.webp) · [Night](landscape/libraries/industrial-asian-night.webp) | [Day](landscape/libraries/modern-asian-day.webp) · [Night](landscape/libraries/modern-asian-night.webp) |
 
 ## 3. Terrain and environment
 
