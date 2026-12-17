@@ -176,10 +176,16 @@ ROE_SCENERY=1 ROE_HOUR=13.5 cargo run -p client -- --dev-capture army_afloat tar
 ## 4. Visual feedback and polish
 
 - [ ] Refine construction and destruction animations.
-- [ ] Make impact effects more expressive.
+- [x] Make impact effects more expressive.
 - [x] Offer Clouds, Atlas and Shroud in the same match and compare move feedback with Ripple and Compass.
 - [ ] Improve selection and other command indicators.
 - [x] Ease keyboard and edge panning, and zoom smoothly around the pointer.
+
+### Ranged combat
+
+Watch the [medieval siege](combat/siege.webp), [modern field guns](combat/modern.webp) and [naval exchange](combat/naval.webp). These are staged native captures at 15 fps. The first two show the difference between a heavy impact and a volley of small hits. In the third, follow the smoke from the gun and the ring of foam left beside the other ship.
+
+The simulation still applies damage at the strike. The visual impact follows the projectile's flight. Discharge and impact each require sight of their own endpoint. A pause freezes both.
 
 ### Compare the options in Settings
 
