@@ -97,6 +97,9 @@ pub struct SavedView {
     pub groups: Vec<Vec<EntityId>>,
     /// What was selected.
     pub selected: Vec<EntityId>,
+    /// The shared destinations the player clicked, before units spread out.
+    #[serde(default)]
+    pub(crate) marches: crate::input::orders::Marches,
     /// What was pinned to the tracker (`ui::Pins`).
     #[serde(default)]
     pub pins: Vec<crate::ui::Pin>,
@@ -671,6 +674,7 @@ fn save_match(
             cities: cities.named_in_order().to_vec(),
             groups: groups.all().to_vec(),
             selected: selection.selected.clone(),
+            marches: session.feedback.marches.clone(),
             pins: pins.all().to_vec(),
             history: record.saved(),
         };
@@ -799,6 +803,7 @@ mod tests {
             cities: vec![(EntityId::new(1), PlayerId::PLAYER_1)],
             groups: vec![vec![EntityId::new(4), EntityId::new(5)], Vec::new()],
             selected: vec![EntityId::new(4)],
+            marches: Default::default(),
             pins: vec![
                 crate::ui::Pin::Building(shared::BuildingType::HagiaSophia),
                 crate::ui::Pin::Goal("settlers".to_owned()),
@@ -890,6 +895,7 @@ mod tests {
             cities: cities.named_in_order().to_vec(),
             groups: groups.all().to_vec(),
             selected: vec![town_centers[0].0],
+            marches: Default::default(),
             pins: vec![crate::ui::Pin::Goal("three_cities".to_owned())],
             history: crate::history::SavedRecord::default(),
         };

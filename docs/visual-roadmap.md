@@ -184,7 +184,7 @@ ROE_SCENERY=1 ROE_HOUR=13.5 cargo run -p client -- --dev-capture army_afloat tar
 - [ ] Refine construction and destruction animations.
 - [x] Make impact effects more expressive.
 - [x] Offer Clouds, Atlas and Shroud in the same match and compare move feedback with Ripple and Compass.
-- [ ] Improve selection and other command indicators.
+- [x] Preview box selection, right-click actions and attack targets. [Review order indicators and warnings](commands/README.md).
 - [x] Ease keyboard and edge panning, and zoom smoothly around the pointer.
 
 ### Ranged combat

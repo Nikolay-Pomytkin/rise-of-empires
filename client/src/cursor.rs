@@ -1,10 +1,13 @@
 //! The game's own pointers, painted here at startup so they need no files:
 //! a steel arrowhead in two facets, lit from the upper left, and a hammer
-//! (a steel head on a wooden handle) while a building is being placed. Both
-//! have a dark edge and a soft shadow. The window gets the arrow, swapped
-//! for the hammer while placing ([`show_cursor`]); egui is told not to swap
-//! either for the system's cursors (a pointing hand over buttons, a text
-//! bar over text).
+//! (a steel head on a wooden handle) for building and repair. Both have a
+//! dark edge and a soft shadow. The other orders keep that arrow, and the
+//! tip it points with, and carry a small emblem at the lower right
+//! ([`badges`]). The window gets whichever [`show_cursor`] chooses; egui is
+//! told not to swap it for the system's cursors (a pointing hand over
+//! buttons, a text bar over text).
+
+mod badges;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -48,20 +51,64 @@ const ARROW: [(f32, f32); 7] = [
 /// Where the two facets meet: from the tip to the middle of the tail.
 const RIDGE: ((f32, f32), (f32, f32)) = ((2.0, 2.0), (13.6, 27.3));
 
+/// Which pointer an order asks for. [`OrderCursor::Arrow`] is a move, or any
+/// menu. The hammer is build and repair. The rest keep the arrow's tip and
+/// add an emblem.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum OrderCursor {
+    #[default]
+    Arrow,
+    Attack,
+    Hammer,
+    Wheat,
+    Pickaxe,
+    Axe,
+    Shield,
+    Fish,
+    Trade,
+    Work,
+    Blocked,
+}
+
+impl OrderCursor {
+    const COUNT: usize = 11;
+    const ALL: [OrderCursor; Self::COUNT] = [
+        OrderCursor::Arrow,
+        OrderCursor::Attack,
+        OrderCursor::Hammer,
+        OrderCursor::Wheat,
+        OrderCursor::Pickaxe,
+        OrderCursor::Axe,
+        OrderCursor::Shield,
+        OrderCursor::Fish,
+        OrderCursor::Trade,
+        OrderCursor::Work,
+        OrderCursor::Blocked,
+    ];
+}
+
 pub struct CursorPlugin;
 
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, set_cursor)
-            .add_systems(Update, show_cursor);
+            // After input has settled `order_cursor` for this frame, and
+            // before winit copies the icon in `Last`.
+            .add_systems(PostUpdate, show_cursor);
     }
 }
 
-/// The two pointers, ready to set on the window.
+/// Every pointer, painted once at startup.
 #[derive(Resource)]
 struct Cursors {
-    arrow: CursorIcon,
-    hammer: CursorIcon,
+    icons: [CursorIcon; OrderCursor::COUNT],
+}
+
+impl Cursors {
+    fn of(&self, order: OrderCursor) -> &CursorIcon {
+        &self.icons[order as usize]
+    }
 }
 
 fn set_cursor(
@@ -90,27 +137,50 @@ fn set_cursor(
             ..default()
         }))
     };
-    let cursors = Cursors {
-        arrow: cursor(cursor_pixels(), HOTSPOT),
-        hammer: cursor(hammer_pixels(), HAMMER_HOTSPOT),
-    };
+    let icons = std::array::from_fn(|index| {
+        let order = OrderCursor::ALL[index];
+        let hotspot = if order == OrderCursor::Hammer {
+            HAMMER_HOTSPOT
+        } else {
+            HOTSPOT
+        };
+        cursor(badges::pixels(order), hotspot)
+    });
+    let cursors = Cursors { icons };
     for window in &windows {
-        commands.entity(window).insert(cursors.arrow.clone());
+        commands
+            .entity(window)
+            .insert(cursors.of(OrderCursor::Arrow).clone());
     }
     commands.insert_resource(cursors);
 }
 
-/// Whether the pointer is the hammer: while a building is being placed in
+/// Whether the pointer is the hammer because a building is being placed in
 /// a match that is going on. Over the pause menu (the building stays
 /// chosen, for when the match goes on) it is the arrow, like on any menu.
 fn hammer_shown(state: Option<&GameState>, placing: bool) -> bool {
     placing && state == Some(&GameState::InGame)
 }
 
-/// The hammer while a building is being placed, the arrow otherwise.
+/// Placement wins over the order under the pointer. A menu, including the
+/// pause menu, is always the plain arrow. In a match, the order decides,
+/// and that includes the hammer for build and repair.
+fn cursor_kind(state: Option<&GameState>, placing: bool, order: OrderCursor) -> OrderCursor {
+    if hammer_shown(state, placing) {
+        OrderCursor::Hammer
+    } else if state == Some(&GameState::InGame) {
+        order
+    } else {
+        OrderCursor::Arrow
+    }
+}
+
+/// The pointer for this frame: the hammer while placing, the menu's arrow
+/// outside a match, otherwise the order [`crate::input::InputState`] names.
 fn show_cursor(
     cursors: Option<Res<Cursors>>,
     placement: Option<Res<crate::input::BuildingPlacementState>>,
+    input: Option<Res<crate::input::InputState>>,
     state: Option<Res<State<GameState>>>,
     mut windows: Query<&mut CursorIcon, With<PrimaryWindow>>,
 ) {
@@ -118,11 +188,15 @@ fn show_cursor(
         return;
     };
     let placing = placement.is_some_and(|placement| placement.placing.is_some());
-    let wanted = if hammer_shown(state.as_deref().map(|state| state.get()), placing) {
-        &cursors.hammer
-    } else {
-        &cursors.arrow
-    };
+    let order = input
+        .as_ref()
+        .map(|input| input.order_cursor)
+        .unwrap_or_default();
+    let wanted = cursors.of(cursor_kind(
+        state.as_deref().map(|state| state.get()),
+        placing,
+        order,
+    ));
     for mut icon in &mut windows {
         if *icon != *wanted {
             *icon = wanted.clone();
@@ -247,10 +321,28 @@ pub fn hammer_pixels() -> Vec<u8> {
 /// at a point that far inside it, with a dark edge and a soft shadow, as
 /// sRGB RGBA bytes.
 fn paint(distance: impl Fn(Vec2) -> f32, colour_at: impl Fn(Vec2, f32) -> [f32; 3]) -> Vec<u8> {
-    const SAMPLES: usize = 4;
     const EDGE: f32 = 1.15;
     let outline = [0.07, 0.06, 0.05];
     let shadow_offset = Vec2::new(1.4, 1.8);
+    raster(|p| {
+        let d = distance(p);
+        if d < -0.55 {
+            (colour_at(p, -d), 1.0)
+        } else if d < EDGE {
+            (outline, 1.0)
+        } else if distance(p - shadow_offset) < 0.8 {
+            ([0.0; 3], 0.32)
+        } else {
+            ([0.0; 3], 0.0)
+        }
+    })
+}
+
+/// `SIZE` pixels square, sRGB RGBA, from a sample at each subpixel:
+/// straight colour and its coverage. Subpixel colours are averaged in
+/// premultiplied form and stored straight.
+fn raster(sample: impl Fn(Vec2) -> ([f32; 3], f32)) -> Vec<u8> {
+    const SAMPLES: usize = 4;
     let mut pixels = Vec::with_capacity(SIZE * SIZE * 4);
     for y in 0..SIZE {
         for x in 0..SIZE {
@@ -262,16 +354,7 @@ fn paint(distance: impl Fn(Vec2) -> f32, colour_at: impl Fn(Vec2, f32) -> [f32; 
                         x as f32 + (sx as f32 + 0.5) / SAMPLES as f32,
                         y as f32 + (sy as f32 + 0.5) / SAMPLES as f32,
                     );
-                    let d = distance(p);
-                    let (colour, a) = if d < -0.55 {
-                        (colour_at(p, -d), 1.0)
-                    } else if d < EDGE {
-                        (outline, 1.0)
-                    } else if distance(p - shadow_offset) < 0.8 {
-                        ([0.0; 3], 0.32)
-                    } else {
-                        ([0.0; 3], 0.0)
-                    };
+                    let (colour, a) = sample(p);
                     for c in 0..3 {
                         rgb[c] += colour[c] * a;
                     }
@@ -281,7 +364,6 @@ fn paint(distance: impl Fn(Vec2) -> f32, colour_at: impl Fn(Vec2, f32) -> [f32; 
             let n = (SAMPLES * SAMPLES) as f32;
             let a = alpha / n;
             for value in rgb {
-                // Premultiplied sums back to straight colour.
                 let straight = if alpha > 0.0 { value / alpha } else { 0.0 };
                 pixels.push((straight.clamp(0.0, 1.0) * 255.0).round() as u8);
             }
@@ -301,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hammer_is_shown_only_while_placing_in_a_match_that_is_going_on() {
+    fn placement_requests_the_hammer_only_in_a_running_match() {
         assert!(hammer_shown(Some(&GameState::InGame), true));
         assert!(!hammer_shown(Some(&GameState::InGame), false));
         // Paused with a building still chosen: the menu gets the arrow.
@@ -349,5 +431,126 @@ mod tests {
         // Clear well away from it.
         assert_eq!(pixel(&pixels, 2, 30)[3], 0);
         assert_eq!(pixel(&pixels, 30, 2)[3], 0);
+    }
+
+    #[test]
+    fn order_cursors_are_indexed_in_declaration_order() {
+        assert_eq!(OrderCursor::default(), OrderCursor::Arrow);
+        for (index, order) in OrderCursor::ALL.into_iter().enumerate() {
+            assert_eq!(order as usize, index, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn placement_overrides_the_order_and_a_menu_stays_the_arrow() {
+        let in_game = Some(&GameState::InGame);
+        assert_eq!(
+            cursor_kind(in_game, true, OrderCursor::Attack),
+            OrderCursor::Hammer
+        );
+        assert_eq!(
+            cursor_kind(in_game, false, OrderCursor::Shield),
+            OrderCursor::Shield
+        );
+        assert_eq!(
+            cursor_kind(in_game, false, OrderCursor::Hammer),
+            OrderCursor::Hammer
+        );
+        assert_eq!(
+            cursor_kind(in_game, false, OrderCursor::Arrow),
+            OrderCursor::Arrow
+        );
+        for state in [Some(&GameState::Paused), Some(&GameState::MainMenu), None] {
+            assert_eq!(
+                cursor_kind(state, true, OrderCursor::Fish),
+                OrderCursor::Arrow,
+                "{state:?}"
+            );
+            assert_eq!(
+                cursor_kind(state, false, OrderCursor::Blocked),
+                OrderCursor::Arrow,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_order_keeps_the_arrow_tip_and_adds_its_own_emblem() {
+        let arrow = cursor_pixels();
+        let mut seen = Vec::new();
+        for order in OrderCursor::ALL {
+            let pixels = badges::pixels(order);
+            assert_eq!(pixels.len(), SIZE * SIZE * 4, "{order:?}");
+            if order == OrderCursor::Hammer {
+                assert_eq!(pixels, hammer_pixels());
+                continue;
+            }
+            // The tip, and the steel just inside it, are the arrow's.
+            let (hx, hy) = (HOTSPOT.0 as usize, HOTSPOT.1 as usize);
+            assert!(pixel(&pixels, hx, hy)[3] > 100, "{order:?}");
+            assert_eq!(pixel(&pixels, 5, 12), pixel(&arrow, 5, 12), "{order:?}");
+            assert_eq!(pixel(&pixels, 8, 8), pixel(&arrow, 8, 8), "{order:?}");
+            if order == OrderCursor::Arrow {
+                assert_eq!(pixels, arrow);
+                continue;
+            }
+            assert_ne!(pixels, arrow, "{order:?}");
+            let fill = badge_fill(&pixels);
+            assert!(
+                fill.len() > 40,
+                "{order:?} emblem is too small ({})",
+                fill.len()
+            );
+            // The corner above the emblem stays clear, as on the plain arrow.
+            assert_eq!(pixel(&pixels, 28, 4)[3], 0, "{order:?}");
+            seen.push((order, pixels));
+        }
+        for (i, (left_order, left)) in seen.iter().enumerate() {
+            for (right_order, right) in seen.iter().skip(i + 1) {
+                let different = left
+                    .chunks_exact(4)
+                    .zip(right.chunks_exact(4))
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert!(
+                    different > 24,
+                    "{left_order:?} and {right_order:?} are too alike ({different})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn emblem_colours_survive_at_pointer_size() {
+        // Count actual coloured pixels in the emblem. Thin steel tools and
+        // solid coins have different amounts of outline and shadow.
+        for order in [
+            OrderCursor::Blocked,
+            OrderCursor::Wheat,
+            OrderCursor::Trade,
+            OrderCursor::Fish,
+        ] {
+            let pixels = badges::pixels(order);
+            let coloured = badge_fill(&pixels)
+                .into_iter()
+                .filter(|&[r, g, b, _]| match order {
+                    OrderCursor::Blocked => r > 155 && g < 105 && b < 105,
+                    OrderCursor::Wheat | OrderCursor::Trade => r > 160 && g > 110 && b < 125,
+                    OrderCursor::Fish => g > 105 && b > r.saturating_add(30),
+                    _ => false,
+                })
+                .count();
+            assert!(
+                coloured >= 8,
+                "{order:?} has only {coloured} distinct colour pixels"
+            );
+        }
+    }
+
+    fn badge_fill(pixels: &[u8]) -> Vec<[u8; 4]> {
+        (18..SIZE)
+            .flat_map(|y| (19..SIZE).map(move |x| pixel(pixels, x, y)))
+            .filter(|&[r, g, b, a]| a >= 220 && r.max(g).max(b) >= 45)
+            .collect()
     }
 }
