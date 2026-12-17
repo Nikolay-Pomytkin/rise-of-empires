@@ -18,7 +18,7 @@ Budget up to **10 GB** (10,000,000,000 bytes) per installed application. Measure
 cargo build -p client --release
 ```
 
-The binary is `target/release/client`. This uses the `release` profile (`opt-level = 3`, fat LTO). Do not enable the `dev` feature for this build. Linux packages need the usual Bevy runtime libraries (Wayland or X11, `libxkbcommon`).
+The binary is `target/release/client`. This uses the `release` profile (`opt-level = 3`, fat LTO). Do not enable the `dev` feature for this build. Linux packages need the usual Bevy runtime libraries (Wayland or X11, `libxkbcommon`) and `libasound` for audio.
 
 Releases for players are built by `.github/workflows/release.yml`, with `--profile native-release` (see the README): a zip for Windows, a universal app for macOS (`scripts/package-macos.sh`) and a tarball for each of Linux x64 and ARM64 (`scripts/package-linux.sh`). The game finds its `assets` folder beside the executable, or in the macOS app's `Contents/Resources`.
 

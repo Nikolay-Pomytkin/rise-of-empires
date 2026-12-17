@@ -15,9 +15,11 @@ use super::{SimVisual, VisualMap};
 use crate::fog::FogOfWar;
 use crate::game_state::GameState;
 use crate::input::SelectionState;
-use crate::iso::TILE_W;
+use crate::iso::{grid_to_screen, TILE_W};
 use crate::overlays::TeamLayer;
 use crate::render::layers;
+use crate::session::SimSession;
+use crate::sound::{Cue, WorldSound};
 
 const SMOKE: f32 = 0.75;
 const FIRE: f32 = 0.50;
@@ -309,6 +311,17 @@ impl Cloud {
     }
 }
 
+/// Play moved from one tick to the next. A seek, a capture or a load shows
+/// one snapshot as both the last world and the next, so a building that is
+/// simply gone did not fall.
+fn in_play(session: &SimSession) -> bool {
+    session
+        .previous
+        .as_ref()
+        .zip(session.current.as_ref())
+        .is_some_and(|(before, now)| before.tick != now.tick)
+}
+
 fn timber(kind: BuildingType) -> bool {
     use BuildingType::*;
     matches!(
@@ -337,6 +350,8 @@ pub(super) fn collapse(
     plumes: Query<(&Sprite, &Transform), With<Plume>>,
     fog: Option<Res<FogOfWar>>,
     selection: Res<SelectionState>,
+    session: NonSend<SimSession>,
+    mut sounds: MessageWriter<WorldSound>,
 ) {
     for (root, fall, transform, sprite, anchor, structure, children) in &fallen {
         commands.entity(root).despawn();
@@ -350,6 +365,14 @@ pub(super) fn collapse(
         let (Some(structure), Some(size)) = (structure, sprite.custom_size) else {
             continue;
         };
+        // Heard once, as the pieces leave the building. A seek, a capture
+        // or a load has not advanced a tick, so that same fall stays silent.
+        if in_play(&session) {
+            sounds.write(WorldSound {
+                cue: Cue::Collapse,
+                position: grid_to_screen(p.x, p.y),
+            });
+        }
         let sheet = atlas.load(&server);
         let variant = u32::from(timber(fall.kind)) * 2 + (fall.id.0 & 1) as u32;
         let ground = layers::GROUND_DECAL - 0.1;
@@ -515,6 +538,8 @@ pub(super) fn settle(
 mod tests {
     use super::*;
     use crate::presentation::{despawn_link, BuildingView, VisualLink};
+    use crate::session::SimSession;
+    use crate::sound::{Cue, WorldSound};
     use bevy::ecs::system::RunSystemOnce;
     use std::time::Duration;
 
@@ -597,7 +622,9 @@ mod tests {
             .init_resource::<DamageArt>()
             .init_resource::<VisualMap>()
             .init_resource::<SelectionState>()
-            .insert_resource(State::new(GameState::InGame));
+            .insert_resource(State::new(GameState::InGame))
+            .add_message::<WorldSound>()
+            .insert_non_send(SimSession::default());
         let w = app.world_mut();
         let mut img = Image::default();
         img.texture_descriptor.size.width = 64;
@@ -693,5 +720,70 @@ mod tests {
         w.insert_resource(FogOfWar::new(4, default(), default()));
         assert_eq!(advance(w, 0.1), 0);
         assert_eq!(w.query::<&Cloud>().iter(w).count(), 0);
+    }
+
+    #[test]
+    fn a_collapse_is_heard_once_when_the_ruin_is_in_sight_and_play_advanced() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<DamageArt>()
+            .init_resource::<SelectionState>()
+            .add_message::<WorldSound>()
+            .insert_non_send(SimSession::default());
+        let w = app.world_mut();
+        let play = |w: &mut World, before: u64, now: u64| {
+            let mut session = w.non_send_mut::<SimSession>();
+            session.previous = Some(shared::WorldSnapshot::new(before));
+            session.current = Some(shared::WorldSnapshot::new(now));
+        };
+        let fall = |w: &mut World| {
+            w.spawn((
+                Falling {
+                    grid: Vec2::new(3., 1.),
+                    owner: Some(PlayerId(2)),
+                    kind: BuildingType::Barracks,
+                    id: EntityId(9),
+                },
+                Sprite {
+                    custom_size: Some(Vec2::splat(64.)),
+                    ..default()
+                },
+                Transform::from_translation(grid_to_screen(3., 1.).extend(1.)),
+                Anchor::CENTER,
+                Structure::new(1),
+            ));
+            w.run_system_once(collapse).unwrap();
+            let sounds: Vec<WorldSound> =
+                w.resource_mut::<Messages<WorldSound>>().drain().collect();
+            let ruins = w.query::<&Remains>().iter(w).count();
+            let gone: Vec<Entity> = w
+                .query_filtered::<Entity, With<Remains>>()
+                .iter(w)
+                .collect();
+            for id in gone {
+                w.despawn(id);
+            }
+            (sounds, ruins)
+        };
+        // The picture still falls when the world was replaced. It is not heard.
+        play(w, 4, 4);
+        let (sounds, ruins) = fall(w);
+        assert!(sounds.is_empty());
+        assert_eq!(ruins, 1);
+        play(w, 4, 5);
+        let (sounds, ruins) = fall(w);
+        assert_eq!(ruins, 1);
+        assert_eq!(sounds.len(), 1);
+        assert!(matches!(sounds[0].cue, Cue::Collapse));
+        assert!(sounds[0].position.distance(grid_to_screen(3., 1.)) < 1e-3);
+        // A rival lost in the fog leaves nothing, and no report.
+        w.insert_resource(FogOfWar::new(8, default(), default()));
+        play(w, 5, 6);
+        let (sounds, ruins) = fall(w);
+        assert!(sounds.is_empty());
+        assert_eq!(ruins, 0);
     }
 }

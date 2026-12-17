@@ -19,6 +19,7 @@ use crate::iso::grid_to_screen;
 use crate::presentation::{CitizenVisual, VisualMap};
 use crate::render::layers;
 use crate::session::SimSession;
+use crate::sound::{Cue, WorldSound};
 
 /// Tiles an arrow covers in a second.
 const SPEED: f32 = 18.0;
@@ -123,6 +124,26 @@ impl Missile {
     fn bursts(self) -> bool {
         matches!(self, Missile::Stone(_) | Missile::Shell { .. })
     }
+
+    /// What one volley sounds like as it leaves. A sling is a bow, a
+    /// thrown stone is a siege engine, a bullet is a shot, a shell a cannon.
+    fn loosed(self) -> Cue {
+        match self {
+            Self::Arrow | Self::Sling => Cue::Bow,
+            Self::Stone(_) => Cue::Siege,
+            Self::Bullet => Cue::Shot,
+            Self::Shell { .. } => Cue::Cannon,
+        }
+    }
+
+    /// What that volley sounds like where it lands. A shell or a heavy
+    /// stone bursts; an arrow, a sling stone or a bullet only strikes.
+    fn struck(self) -> Cue {
+        match self {
+            Self::Arrow | Self::Sling | Self::Bullet => Cue::Hit,
+            Self::Stone(_) | Self::Shell { .. } => Cue::Blast,
+        }
+    }
 }
 
 /// One missile, from `from` to `to` in world px.
@@ -204,6 +225,8 @@ pub(crate) struct Arrow {
     target: Endpoint,
     water: bool,
     flip: bool,
+    /// The volley's landing, carried by one of its shots. The rest stay quiet.
+    landing: Option<Cue>,
 }
 
 /// Height, forward reach and lateral offset of the flashes on the first
@@ -268,6 +291,7 @@ pub fn loose_arrows(
     // Blows each ranged unit had struck when last seen fighting (zero for
     // one not yet seen to fight), kept between fights.
     mut seen: Local<HashMap<EntityId, u32>>,
+    mut sounds: MessageWriter<WorldSound>,
 ) {
     if *state.get() != GameState::InGame {
         return;
@@ -414,6 +438,13 @@ pub fn loose_arrows(
                 from.distance(to),
                 missile,
             );
+            // One report per volley. Check each end separately when it occurs.
+            if k == 0 && source.shown(fog.as_deref(), me) {
+                sounds.write(WorldSound {
+                    cue: missile.loosed(),
+                    position: path.from,
+                });
+            }
             let (place, angle) = path.at(0.);
             let mut at = Transform::from_translation(place.extend(layers::FOG - 0.1));
             if matches!(missile, Missile::Arrow | Missile::Bullet) {
@@ -428,6 +459,7 @@ pub fn loose_arrows(
                     target: target_site,
                     water,
                     flip: (shooter.id.0 as u32 ^ combat.strikes ^ k) & 1 == 1,
+                    landing: (k == 0).then(|| missile.struck()),
                 },
             ));
         }
@@ -448,7 +480,7 @@ fn volley_spread(from: Vec2, to: Vec2, half: f32, k: u32) -> (Vec2, Vec2) {
 
 /// Pause the missiles and their clips together. Discharge and contact are
 /// separate visibility events, even if the same projectile connects them.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn fly_arrows(
     mut commands: Commands,
     time: Res<Time>,
@@ -457,6 +489,7 @@ pub fn fly_arrows(
     fog: Option<Res<FogOfWar>>,
     mut arrows: Query<(Entity, &mut Arrow, &mut Transform, &Sprite)>,
     mut effects: Query<(Entity, &mut Effect, &mut Sprite), Without<Arrow>>,
+    mut sounds: MessageWriter<WorldSound>,
 ) {
     if *state.get() != GameState::InGame {
         return;
@@ -503,6 +536,12 @@ pub fn fly_arrows(
         if t >= 1.0 {
             commands.entity(entity).despawn();
             if shown(shot.target) {
+                if let Some(cue) = shot.landing {
+                    sounds.write(WorldSound {
+                        cue,
+                        position: path.to,
+                    });
+                }
                 let (clip, size) = Clip::impact(path.missile, shot.water);
                 budget.spawn(
                     &mut commands,
@@ -549,6 +588,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Time>();
         world.init_resource::<SelectionState>();
+        world.init_resource::<Messages<WorldSound>>();
         world.insert_resource(State::new(GameState::InGame));
         let mut fog = FogOfWar::new(16, default(), default());
         let target = Endpoint {
@@ -570,6 +610,7 @@ mod tests {
                     target,
                     water: false,
                     flip: false,
+                    landing: Some(Cue::Hit),
                 },
             ));
         };
@@ -584,22 +625,66 @@ mod tests {
                 .map(|fx| fx.site.grid)
                 .collect::<Vec<_>>()
         };
+        let heard = |world: &mut World| {
+            world
+                .resource_mut::<Messages<WorldSound>>()
+                .drain()
+                .collect::<Vec<_>>()
+        };
         launch(&mut world, source, target);
         assert_eq!(step(&mut world, 10), [source.grid; 2]);
+        assert!(heard(&mut world).is_empty());
         world.insert_resource(State::new(GameState::Paused));
         assert_eq!(step(&mut world, 1000), [source.grid; 2]);
+        assert!(heard(&mut world).is_empty());
         assert_eq!(world.query::<&Arrow>().iter(&world).count(), 1);
         world.insert_resource(State::new(GameState::InGame));
         world.resource_mut::<FogOfWar>().restamp(&[]);
         assert!(step(&mut world, 200).is_empty());
+        assert!(heard(&mut world).is_empty());
         launch(&mut world, source, target);
         assert!(step(&mut world, 10).is_empty());
+        assert!(heard(&mut world).is_empty());
         world
             .resource_mut::<FogOfWar>()
             .restamp(&[(target.grid, 3.)]);
         assert_eq!(step(&mut world, 200), [target.grid]);
+        let hit = heard(&mut world);
+        assert_eq!(hit.len(), 1);
+        assert!(matches!(hit[0].cue, Cue::Hit));
+        assert!(hit[0].position.distance(Vec2::X * 12.) < 1e-3);
         assert!(step(&mut world, 400).is_empty());
+        assert!(heard(&mut world).is_empty());
         assert_eq!(world.query::<&Arrow>().iter(&world).count(), 0);
+    }
+
+    #[test]
+    fn each_shot_has_one_voice_for_the_loose_and_one_for_the_strike() {
+        use Missile::*;
+        assert!(matches!(Arrow.loosed(), Cue::Bow));
+        assert!(matches!(Sling.loosed(), Cue::Bow));
+        assert!(matches!(Bullet.loosed(), Cue::Shot));
+        assert!(matches!(Stone(4.).loosed(), Cue::Siege));
+        assert!(matches!(
+            Shell {
+                radius: 3.,
+                lobbed: true
+            }
+            .loosed(),
+            Cue::Cannon
+        ));
+        assert!(matches!(Arrow.struck(), Cue::Hit));
+        assert!(matches!(Sling.struck(), Cue::Hit));
+        assert!(matches!(Bullet.struck(), Cue::Hit));
+        assert!(matches!(Stone(6.).struck(), Cue::Blast));
+        assert!(matches!(
+            Shell {
+                radius: 2.5,
+                lobbed: false
+            }
+            .struck(),
+            Cue::Blast
+        ));
     }
 
     #[test]

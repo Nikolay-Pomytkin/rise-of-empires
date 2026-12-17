@@ -1,4 +1,4 @@
-//! Player settings: camera, interface and display preferences.
+//! Player settings: camera, audio, interface and display preferences.
 //!
 //! Settings are saved whenever they change: to `settings.ron` in the user's
 //! config folder on desktop, and to `localStorage` in the browser. They are
@@ -264,6 +264,16 @@ pub struct Settings {
     /// match history (`history.rs`). Multiplayer matches the server records
     /// itself.
     pub match_history: bool,
+    /// Silence every sound. The volumes stay as they are.
+    pub muted: bool,
+    /// Overall loudness, linear in [`Self::VOLUME_RANGE`].
+    pub master_volume: f32,
+    /// Menu and match music, linear in [`Self::VOLUME_RANGE`].
+    pub music_volume: f32,
+    /// Units, combat, the interface and alerts, linear in [`Self::VOLUME_RANGE`].
+    pub effects_volume: f32,
+    /// Markets, workshops, harbors and construction, linear in [`Self::VOLUME_RANGE`].
+    pub ambience_volume: f32,
 }
 
 impl Default for Settings {
@@ -297,6 +307,11 @@ impl Default for Settings {
             share_usage: true,
             install_id: None,
             match_history: true,
+            muted: false,
+            master_volume: Self::MASTER_VOLUME,
+            music_volume: Self::MUSIC_VOLUME,
+            effects_volume: Self::EFFECTS_VOLUME,
+            ambience_volume: Self::AMBIENCE_VOLUME,
         }
     }
 }
@@ -306,6 +321,13 @@ impl Settings {
     pub const UI_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.8..=1.5;
     /// Sizes the bottom panels may take, as multiples of their defaults.
     pub const PANEL_SIZE_RANGE: std::ops::RangeInclusive<f32> = 0.7..=1.5;
+    /// Linear loudness for master, music, effects and ambience: silent to full.
+    pub const VOLUME_RANGE: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+    const MASTER_VOLUME: f32 = 0.72;
+    const MUSIC_VOLUME: f32 = 0.5;
+    const EFFECTS_VOLUME: f32 = 0.8;
+    const AMBIENCE_VOLUME: f32 = 0.55;
+
     /// The choices the settings menu offers for each bottom panel.
     pub const PANEL_SIZES: [(&'static str, f32); 3] =
         [("Small", 0.85), ("Normal", 1.0), ("Large", 1.2)];
@@ -323,6 +345,26 @@ impl Settings {
         ] {
             *size = clamp_to(*size, Self::PANEL_SIZE_RANGE, 1.0);
         }
+        settings.master_volume = clamp_to(
+            settings.master_volume,
+            Self::VOLUME_RANGE,
+            Self::MASTER_VOLUME,
+        );
+        settings.music_volume = clamp_to(
+            settings.music_volume,
+            Self::VOLUME_RANGE,
+            Self::MUSIC_VOLUME,
+        );
+        settings.effects_volume = clamp_to(
+            settings.effects_volume,
+            Self::VOLUME_RANGE,
+            Self::EFFECTS_VOLUME,
+        );
+        settings.ambience_volume = clamp_to(
+            settings.ambience_volume,
+            Self::VOLUME_RANGE,
+            Self::AMBIENCE_VOLUME,
+        );
         settings.auto_scale = settings
             .auto_scale
             .filter(|scale| scale.is_finite() && *scale > 0.0);
@@ -529,6 +571,11 @@ mod tests {
             share_usage: false,
             install_id: Some("0123456789abcdef0123456789abcdef".to_owned()),
             match_history: false,
+            muted: true,
+            master_volume: 0.25,
+            music_volume: 0.0,
+            effects_volume: 1.0,
+            ambience_volume: 0.4,
         };
         let text = settings.encode().unwrap();
         assert_eq!(Settings::parse(&text), Some(settings));
@@ -570,6 +617,70 @@ mod tests {
         // And the Defaults button puts both back.
         assert_eq!(unlimited.defaults(), Settings::default());
         assert_eq!(Settings::parse("not ron"), None);
+    }
+
+    #[test]
+    fn audio_levels_keep_old_files_and_stay_in_range() {
+        let fresh = Settings::default();
+        assert!(!fresh.muted);
+        assert_eq!(fresh.master_volume, 0.72);
+        assert_eq!(fresh.music_volume, 0.5);
+        assert_eq!(fresh.effects_volume, 0.8);
+        assert_eq!(fresh.ambience_volume, 0.55);
+
+        // A file from before there was audio keeps what it set and gains
+        // the default levels, unmuted. One level on its own leaves the rest.
+        let old = Settings::parse("(edge_pan: false, pan_speed: 1.5)").unwrap();
+        assert!(!old.edge_pan);
+        assert_eq!(old.pan_speed, 1.5);
+        assert!(!old.muted);
+        assert_eq!(old.master_volume, fresh.master_volume);
+        assert_eq!(old.music_volume, fresh.music_volume);
+        assert_eq!(old.effects_volume, fresh.effects_volume);
+        assert_eq!(old.ambience_volume, fresh.ambience_volume);
+        let music_only = Settings::parse("(music_volume: 0.2)").unwrap();
+        assert_eq!(music_only.music_volume, 0.2);
+        assert_eq!(music_only.master_volume, fresh.master_volume);
+        assert!(!music_only.muted);
+
+        // The ends of the range are kept. Past either end comes back to the
+        // end. A number that is not one comes back to that level's default.
+        // Mute does not clear the levels.
+        let ends = Settings::parse("(master_volume: 0.0, ambience_volume: 1.0)").unwrap();
+        assert_eq!(ends.master_volume, 0.0);
+        assert_eq!(ends.ambience_volume, 1.0);
+        let odd = Settings::parse(
+            "(muted: true, master_volume: 2.0, music_volume: -0.2, \
+             effects_volume: inf, ambience_volume: NaN)",
+        )
+        .unwrap();
+        assert!(odd.muted);
+        assert_eq!(odd.master_volume, *Settings::VOLUME_RANGE.end());
+        assert_eq!(odd.music_volume, *Settings::VOLUME_RANGE.start());
+        assert_eq!(odd.effects_volume, fresh.effects_volume);
+        assert_eq!(odd.ambience_volume, fresh.ambience_volume);
+
+        let set = Settings {
+            muted: true,
+            master_volume: 0.25,
+            music_volume: 0.0,
+            effects_volume: 1.0,
+            ambience_volume: 0.4,
+            ..Settings::default()
+        };
+        let saved = Settings::parse(&set.encode().unwrap()).unwrap();
+        assert!(saved.muted);
+        assert_eq!(saved.master_volume, 0.25);
+        assert_eq!(saved.music_volume, 0.0);
+        assert_eq!(saved.effects_volume, 1.0);
+        assert_eq!(saved.ambience_volume, 0.4);
+        // The Defaults button restores the levels and the mute.
+        let restored = saved.defaults();
+        assert!(!restored.muted);
+        assert_eq!(restored.master_volume, fresh.master_volume);
+        assert_eq!(restored.music_volume, fresh.music_volume);
+        assert_eq!(restored.effects_volume, fresh.effects_volume);
+        assert_eq!(restored.ambience_volume, fresh.ambience_volume);
     }
 
     #[test]
