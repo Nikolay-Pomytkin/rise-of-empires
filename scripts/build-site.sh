@@ -5,8 +5,7 @@
 #   /wiki/     the wiki, generated from the game's data (tools/src/wiki)
 #   /licenses/ LICENSE, LICENSE-ASSETS.txt, LICENSING.md, Cinzel-OFL.txt
 #
-# Used by CI, which deploys main, and by Cloudflare Pages for previews
-# (scripts/cloudflare-pages-build.sh).
+# CI checks the site on pull requests and deploys it only from main.
 # Needs cargo, wasm32-unknown-unknown, trunk, Node.js 20+ and Python 3 with Pillow.
 # `trunk serve` does not run this packaging step.
 set -euo pipefail
