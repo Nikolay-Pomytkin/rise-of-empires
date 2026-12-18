@@ -1,7 +1,7 @@
 //! The Profile page (`GameState::Profile`): the player's account and the
 //! matches it holds, as the game's server keeps them
 //! (`docs/accounts-plan.md`). It opens from the account's button in the
-//! corner of the main menu ([`account_chip`]), and from a match's Results.
+//! main menu ([`profile_label`]), and from a match's Results.
 //!
 //! The account is on the left (`account_panel::in_place`: who the player
 //! is, signing in, and what can be done with the account) and the match
@@ -516,42 +516,21 @@ fn kept_to(account: &Account) -> &'static str {
     }
 }
 
-/// The button in the top right corner of the main menu that opens the
-/// Profile page: it reads the address signed in, or "Profile". Whether it
-/// was clicked.
-pub fn account_chip(ctx: &egui::Context, account: &Account) -> bool {
-    // Clear of the button that leaves the browser's full screen.
-    let right = 18.0 + super::fullscreen::corner_room();
-    let mut clicked = false;
-    egui::Area::new(egui::Id::new("account_chip"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-right, 16.0))
-        .show(ctx, |ui| {
-            let full = account_label(account);
-            let label = chip_words(&full);
-            // Measured in the button's own lettering.
-            let height = 32.0_f32;
-            let text_size = (height * 0.41).clamp(13.0, 24.0);
-            let text_width =
-                theme::display_galley(ui, &label, text_size, text_size * 0.1, palette::PARCHMENT)
-                    .size()
-                    .x;
-            let size = egui::vec2((text_width + 40.0).clamp(110.0, 400.0), height);
-            let about = if account.suggest_sign_in() {
-                "Your match history, and signing in to keep it on every computer and browser"
-                    .to_owned()
-            } else if label == full {
-                "Your match history and your account".to_owned()
-            } else {
-                format!("{full}: your match history and your account")
-            };
-            clicked = theme::atlas_button(ui, &label, size, true)
-                .on_hover_text(about)
-                .clicked();
-        });
-    clicked
+/// The main menu keeps the full address in a tooltip even if it has
+/// to shorten the label for the width of the menu.
+pub(super) fn profile_label(account: &Account) -> (String, String) {
+    let full = account_label(account);
+    let about = if account.suggest_sign_in() {
+        "Your match history, and signing in to keep it on every computer and browser".to_owned()
+    } else if account.email().is_some() {
+        format!("{full}\nYour match history and your account")
+    } else {
+        "Your match history and your account".to_owned()
+    };
+    (chip_words(&full), about)
 }
 
-/// The longest the corner's chip writes an address out.
+/// Limit the length of an address in the menu.
 const CHIP_CHARS: usize = 28;
 
 /// What the chip says: the account's name, a long one cut short.

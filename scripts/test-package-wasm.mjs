@@ -179,6 +179,23 @@ if (process.env.TEST_SITE) {
       assert.ok(!files.some(file => /_bg\.wasm$/.test(file)), "the unsplit module must be removed");
     }
     assert.ok(bytes.length > 1000000 && WebAssembly.validate(bytes));
+    // Check both Trunk's published files and the versioned asset paths
+    // compiled into the shipped module, even when it's split into parts.
+    const menu = join(play, "assets/menu");
+    const scenes = ["express", "harbor", "lantern", "rome", "terrace", "thebes"];
+    const files1080 = scenes.map(scene => `${scene}-1080.webp`);
+    const expected = [...files1080, "wordmark.png"];
+    assert.deepEqual(readdirSync(menu).sort(), expected.sort());
+    for (const name of expected) {
+      assert.ok(readFileSync(join(menu, name)).length > 0, name);
+      assert.ok(bytes.includes(`menu/${name}`), name);
+    }
+    for (const scene of scenes) {
+      for (const height of [1440, 2160]) {
+        const path = `menu/${scene}-${height}.webp`;
+        assert.equal(bytes.includes(path), false, path);
+      }
+    }
     console.log(`Validated wasm ${bytes.length} bytes (${(bytes.length / MiB).toFixed(2)} MiB) from ${files.length} shipped file(s) in ${site}`);
   });
 }
