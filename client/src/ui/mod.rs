@@ -111,6 +111,7 @@ pub struct UiPlugin;
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PauseMenuState>()
+            .add_systems(OnEnter(GameState::InGame), pause_menu::prepare)
             // The Save Game and Load Game screens, over the pause menu or
             // the play menu.
             .init_resource::<SavesMenu>()

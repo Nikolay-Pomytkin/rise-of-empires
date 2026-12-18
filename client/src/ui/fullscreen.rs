@@ -79,7 +79,10 @@ pub fn ui_leave_fullscreen(mut contexts: EguiContexts) {
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    egui::Area::new(egui::Id::new("leave_fullscreen"))
+    // The pause modal covers the HUD, but the browser control stays usable.
+    let id = egui::Id::new("leave_fullscreen");
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, id));
+    egui::Area::new(id)
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::RIGHT_TOP, [-MARGIN, MARGIN])
         .show(ctx, |ui| {
