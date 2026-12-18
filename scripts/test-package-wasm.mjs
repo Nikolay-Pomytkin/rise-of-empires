@@ -184,7 +184,7 @@ if (process.env.TEST_SITE) {
     const menu = join(play, "assets/menu");
     const scenes = ["express", "harbor", "lantern", "rome", "terrace", "thebes"];
     const files1080 = scenes.map(scene => `${scene}-1080.webp`);
-    const expected = [...files1080, "wordmark.png"];
+    const expected = [...files1080, "wordmark.png", "pause.png"];
     assert.deepEqual(readdirSync(menu).sort(), expected.sort());
     for (const name of expected) {
       assert.ok(readFileSync(join(menu, name)).length > 0, name);

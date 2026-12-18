@@ -217,7 +217,7 @@ fn pause_clock(ui: &egui::Ui, rect: Rect, seconds: u64, paused: bool) -> bool {
 }
 
 /// "08:05", or "1:02:09" past the hour.
-fn clock_label(seconds: u64) -> String {
+pub(super) fn clock_label(seconds: u64) -> String {
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if h > 0 {
         format!("{h}:{m:02}:{s:02}")
