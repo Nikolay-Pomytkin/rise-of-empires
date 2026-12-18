@@ -165,61 +165,7 @@ jobs:
           name: wasm-build
           path: client/dist/
 
-  # Opt in when the Pages git build times out. Only the owner can request
-  # this on an in-repo PR. Never check out or run PR code in the upload job.
-  preview-site:
-    needs: [fmt-test-native, build-wasm]
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.actor == github.repository_owner
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    env:
-      PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-    steps:
-      - name: Check for an explicit Pages preview request
-        id: preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          message=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$PR_HEAD" --jq '.message')
-          if [[ "$message" == '[CF-Pages-Skip] [preview] '* ]]; then
-            echo "requested=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download the checked website
-        if: steps.preview.outputs.requested == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: wasm-build
-          path: client/dist
-
-      - name: Check the PR is still open at this commit
-        if: steps.preview.outputs.requested == 'true'
-        id: tip
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'select(.state == "open") | .head.sha')
-          if [[ "$tip" == "$PR_HEAD" ]]; then
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish the PR preview
-        if: steps.tip.outputs.deploy == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy client/dist --project-name=rise-of-empires --branch=pr-${{ env.PR_NUMBER }} --commit-hash=${{ env.PR_HEAD }}
-
-  # Production. Cloudflare Pages hosts the site, but does not build `main`
-  # itself: this uploads the site that build-wasm just built and checked.
-  # Cloudflare normally builds previews of other branches.
+  # Pull requests keep the checked artifact. Only pushes to main publish it.
   deploy-site:
     needs: [fmt-test-native, build-wasm]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

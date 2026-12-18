@@ -58,7 +58,7 @@ Serve the directory over HTTPS or on localhost so the browser can verify the par
 
 ### Cloudflare Pages
 
-The site is the Cloudflare Pages project `rise-of-empires`. Production and previews reach it by different routes. Both run `bash scripts/build-site.sh` from the repository root.
+GitHub Actions builds the site with `bash scripts/build-site.sh` and publishes production to the Cloudflare Pages project `rise-of-empires`.
 
 `scripts/package-wasm.mjs` checks every site file against the [25 MiB per-file limit](https://developers.cloudflare.com/pages/platform/limits/). The game stays one linked Rust program:
 
@@ -82,26 +82,15 @@ To force parts on a smaller build, run `WASM_PART_MIB=12 bash scripts/build-site
 
 A plain `trunk build --release` in `client/` still builds only the game, into `client/dist/`, without the landing page, the wiki, or the part split.
 
-**Production** is deployed by GitHub Actions. On a push to `main`, once the tests and the site build pass, the `deploy-site` job in `.github/workflows/ci.yml` uploads `client/dist` with `wrangler pages deploy`. Cloudflare builds one site at a time, from nothing, so its own build of `main` could wait an hour behind previews; the Actions build has a cache and takes a few minutes. The job needs:
+**Production** deploys from `main` after tests and the site build pass. The `deploy-site` job in `.github/workflows/ci.yml` uploads `client/dist` with `wrangler pages deploy`. It uses the repository secrets `CLOUDFLARE_API_TOKEN` (Account → Cloudflare Pages → Edit) and `CLOUDFLARE_ACCOUNT_ID`.
 
-- Two repository secrets: `CLOUDFLARE_API_TOKEN` (a token with the permission Account → Cloudflare Pages → Edit) and `CLOUDFLARE_ACCOUNT_ID`.
-- In the dashboard, **Settings → Build → Branch control**: automatic production branch deployments turned off. Left on, Cloudflare also builds every push to `main` itself, slowly, and deploys it a second time.
+In Cloudflare Pages branch controls, keep `main` as the production branch, automatic production deployments off and preview deployments set to **None**. Keep PR comments disabled. This leaves GitHub Actions as the sole publisher.
 
 `site/_headers` is copied to the root of what is deployed, and Cloudflare Pages sends the headers in it: every page refuses to be shown in another site's frame, and the pages around the game (landing, sign-in, privacy, terms, wiki) run only the site's own script files and talk only to this site, GitHub and the game's server. A page there with a script written into it would silently not run, so `build-site.sh` fails on one. The game's own page (`/play/`) has no such policy yet. A site built for another server (`RISE_SERVER_URL`) needs that server's address in `site/_headers` and `site/signin/signin.js` too.
 
 Only the newest commit on `main` is deployed. A run that finds `main` has moved on skips its deploy and leaves it to the newer commit's run.
 
-**Previews** of other branches are built by Cloudflare's git integration (Branch control: preview branch set to all non-production branches). `client/dist` is not committed, so the dashboard must run a build. In **Settings → Builds → Build configuration**:
-
-| Field | Value |
-| --- | --- |
-| Build command | `bash scripts/cloudflare-pages-build.sh` |
-| Build output directory | `client/dist` |
-| Root directory | `/` |
-
-Leave the output directory as `client/dist`. A blank build command skips Trunk and then fails with `Output directory "client/dist" not found`. `RUSTUP_TOOLCHAIN=stable` does not install Rust; the script does, then runs `scripts/build-site.sh`. The Pages build image supplies Node.js.
-
-GitHub Actions also checks the site and saves the `wasm-build` artifact on pull requests. If the Pages git build keeps timing out, the repository owner can prefix the subject of a commit on an open, same-repository PR with `[CF-Pages-Skip] [preview] ` followed by the description. The [first tag skips the Pages git build](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/#skipping-a-build-via-a-commit-message). With both tags, the `preview-site` job uploads the checked artifact to `https://pr-<number>.rise-of-empires.pages.dev/` after both CI jobs pass, provided that commit is still the open PR's head. The next ordinary push resumes the usual branch preview. Production still deploys only from `main`.
+**Pull requests** still run the site build and checks. Download the `wasm-build` artifact from the GitHub Actions run and serve it locally to review the site. PRs do not publish a Pages deployment.
 
 ## Sim exports
 

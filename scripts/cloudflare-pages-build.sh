@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Cloudflare Pages git build, for previews of branches other than main (CI
-# deploys main; see docs/packaging.md). The dashboard build command cannot be
-# set from the repo; point it at this script. Output is client/dist: the
-# landing page at /, the web game at /play/ (see scripts/build-site.sh).
+# Fallback build command still configured in the Pages dashboard.
+# Automatic Git builds are disabled. CI uses scripts/build-site.sh directly.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
