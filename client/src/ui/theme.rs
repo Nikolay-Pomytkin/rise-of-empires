@@ -1050,19 +1050,19 @@ pub fn paint_medallion(
     painter.circle_stroke(center, radius, Stroke::new(1.25_f32, GOLD));
 }
 
-/// Keep the atlas backdrop behind the settings screen when it is opened from
-/// the main menu (which stops drawing while settings are open).
-pub fn backdrop_behind_settings(
-    mut contexts: bevy_egui::EguiContexts,
-    menu: bevy::prelude::Res<crate::settings::SettingsMenu>,
-    state: bevy::prelude::Res<bevy::prelude::State<crate::game_state::GameState>>,
+/// The shared Crown sheet uses 442 × 512 design points (two texels per point).
+pub fn crown_sprite(
+    painter: &Painter,
+    texture: egui::TextureId,
+    dst: Rect,
+    src: Rect,
+    tint: Color32,
 ) {
-    if !menu.open || *state.get() != crate::game_state::GameState::MainMenu {
-        return;
-    }
-    if let Ok(ctx) = contexts.ctx_mut() {
-        paint_atlas_backdrop(ctx);
-    }
+    let uv = egui::emath::RectTransform::from_to(
+        Rect::from_min_size(Pos2::ZERO, vec2(442., 512.)),
+        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
+    );
+    painter.image(texture, dst, uv.transform_rect(src), tint);
 }
 
 #[cfg(test)]
