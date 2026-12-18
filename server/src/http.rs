@@ -1,6 +1,6 @@
 //! The HTTP side: the WebSocket upgrade, the public lobby list, a health
-//! check, the usage reports: taking them in (`/events`) and the page that
-//! adds them up (`/stats`), and the accounts and histories (`api.rs`).
+//! check, usage reports (`/events`), the stats dashboard (`stats_api`),
+//! and the accounts and histories (`api.rs`).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -10,10 +10,9 @@ use std::time::Instant;
 
 use axum::body::Bytes;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE,
-    ORIGIN, USER_AGENT, VARY, WWW_AUTHENTICATE,
+    ACCEPT_LANGUAGE, ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, ORIGIN, USER_AGENT, VARY,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -25,20 +24,7 @@ use protocol::telemetry::{Report, EVENTS_PATH, MAX_REPORT_BYTES};
 use protocol::MAX_CLIENT_FRAME_BYTES;
 use serde::Serialize;
 
-use crate::stats::{self, Stats};
-use crate::{api, connection, edge, events, hub, unix_now, AppState, Events};
-
-/// Most rows the CSV of reports holds.
-const CSV_ROWS: u32 = 500_000;
-/// Most reports the stats page adds up: they are all read into memory to
-/// do it. A stretch with more is not added up; the page says so.
-const STATS_ROWS: u32 = 500_000;
-// However fast reports come, the limiter takes no more in a day than the
-// page adds up: `/stats?days=1` always has an answer.
-const _: () = assert!(
-    events::Rates::REPORTS.overall_burst + events::Rates::REPORTS.overall_per_second * 86_400.0
-        <= STATS_ROWS as f64
-);
+use crate::{api, connection, edge, events, hub, stats_api, unix_now, AppState, Events};
 
 /// The one path answered whoever asks, with `CLOUDFLARE_ONLY` too: the
 /// host's own health check comes from inside, through no proxy.
@@ -53,8 +39,7 @@ pub fn router(state: AppState) -> Router {
             EVENTS_PATH,
             post(take_report).layer(DefaultBodyLimit::max(MAX_REPORT_BYTES)),
         )
-        .route("/stats", get(stats_page))
-        .route("/stats/events.csv", get(stats_csv))
+        .merge(stats_api::routes(state.clone()))
         .merge(api::routes(state.clone()))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -335,7 +320,9 @@ async fn take_report(
     if !state.config.origin_allowed(origin_of(&headers)) {
         return StatusCode::FORBIDDEN;
     }
-    if !state.limiter.allow(sender(&headers, peer), Instant::now()) {
+    let from = sender(&headers, peer);
+    if !state.limiter.allow(from, Instant::now()) {
+        state.metrics.inc_rate_limited_events();
         return StatusCode::TOO_MANY_REQUESTS;
     }
     // A browser sends it as plain text, the desktop game as JSON: read
@@ -361,8 +348,25 @@ async fn take_report(
     } else {
         String::new()
     };
+    let country = headers
+        .get("cf-ipcountry")
+        .and_then(|value| value.to_str().ok())
+        .map(events::clean_country)
+        .unwrap_or_default();
+    let lang = headers
+        .get(ACCEPT_LANGUAGE)
+        .and_then(|value| value.to_str().ok())
+        .map(events::primary_lang)
+        .unwrap_or_default();
+    let ip_hash = events::hash_ip(from, &state.config.ip_salt());
+    let meta = events::EventMeta {
+        agent,
+        country,
+        lang,
+        ip_hash,
+    };
     // The store says so itself, once, when the database stops answering.
-    match store.keep(unix_now(), &agent, &report).await {
+    match store.keep(unix_now(), &meta, &report).await {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(_) => StatusCode::SERVICE_UNAVAILABLE,
     }
@@ -406,17 +410,9 @@ pub(crate) fn sender(headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
         .unwrap_or(nearest)
 }
 
-/// The stretch of days a stats request asks for.
-fn days_asked(query: &HashMap<String, String>) -> u32 {
-    query
-        .get("days")
-        .and_then(|days| days.parse::<u32>().ok())
-        .map_or(stats::DEFAULT_STRETCH, |days| days.clamp(1, 366))
-}
-
 /// Whether a request carries the stats password: as HTTP Basic's password
 /// (a browser asks for it; any user name does) or as a bearer token.
-fn authorized(headers: &HeaderMap, token: &str) -> bool {
+pub(crate) fn authorized(headers: &HeaderMap, token: &str) -> bool {
     let Some(given) = headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -441,143 +437,13 @@ fn authorized(headers: &HeaderMap, token: &str) -> bool {
 
 /// Whether two texts are the same, taking as long to say so wherever they
 /// first differ.
-fn same(given: &str, wanted: &str) -> bool {
+pub(crate) fn same(given: &str, wanted: &str) -> bool {
     let (given, wanted) = (given.as_bytes(), wanted.as_bytes());
     let mut differs = given.len() ^ wanted.len();
     for index in 0..wanted.len() {
         differs |= usize::from(given.get(index).copied().unwrap_or(0) ^ wanted[index]);
     }
     differs == 0
-}
-
-/// What a stats request is answered with before any figures: nothing at
-/// all where there is no page, a request for the password without it, and
-/// with it, word that there is no database to read where that is so.
-fn stats_gate(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<std::sync::Arc<events::Store>, Response> {
-    let token = match (&state.config.stats_token, &state.events) {
-        (None, _) | (_, Events::Off) => return Err(StatusCode::NOT_FOUND.into_response()),
-        (Some(token), _) => token,
-    };
-    if !authorized(headers, token) {
-        let ask = HeaderValue::from_static("Basic realm=\"Rise RTS stats\", charset=\"UTF-8\"");
-        return Err((StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, ask)]).into_response());
-    }
-    match &state.events {
-        Events::Kept(store) => Ok(store.clone()),
-        Events::Off | Events::Unavailable => Err(no_database(
-            "DATABASE_URL can't be read, so no usage reports are kept. The server's log says what is wrong with it.",
-        )),
-    }
-}
-
-/// The answer when the reports can't be read: said in words, since it is
-/// their owner who is asking.
-fn no_database(why: &str) -> Response {
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        private("text/plain; charset=utf-8"),
-        why.to_owned(),
-    )
-        .into_response()
-}
-
-/// Headers of a private answer: not to be kept by anything on the way.
-fn private(content_type: &'static str) -> [(axum::http::HeaderName, HeaderValue); 2] {
-    [
-        (CONTENT_TYPE, HeaderValue::from_static(content_type)),
-        (CACHE_CONTROL, HeaderValue::from_static("no-store")),
-    ]
-}
-
-/// The stats page, behind the password.
-async fn stats_page(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    let store = match stats_gate(&state, &headers) {
-        Ok(store) => store,
-        Err(response) => return response,
-    };
-    let days = days_asked(&query);
-    let keep_days = state.config.events_keep_days;
-    let now = unix_now();
-    let since = stats::since(now, days);
-    let read = async {
-        let Some(reports) = store.since(since, STATS_ROWS).await? else {
-            return Ok(None);
-        };
-        Ok::<_, String>(Some((
-            reports,
-            store.first_seen(since).await?,
-            store.count().await?,
-        )))
-    };
-    // Counts only, and only where the accounts are answering.
-    let accounts = match state.accounts.store() {
-        Some(store) => store.counts().await.ok(),
-        None => None,
-    };
-    let (reports, first_seen, held) = match read.await {
-        Ok(Some(read)) => read,
-        Ok(None) => {
-            return (
-                private("text/plain; charset=utf-8"),
-                format!(
-                    "More than {STATS_ROWS} usage reports arrived in the last {days} days: \
-                     too many to add up at once. Ask for a shorter stretch \
-                     (/stats?days=1), or take them as they are (/stats/events.csv?days=1)."
-                ),
-            )
-                .into_response();
-        }
-        Err(err) => {
-            tracing::warn!("the stats page could not be made: {err}");
-            return no_database("The database isn't answering. The server's log says more.");
-        }
-    };
-    // Adding a long stretch up takes a while: not on the threads that
-    // carry the matches' messages.
-    let page = tokio::task::spawn_blocking(move || {
-        let stats = Stats::of(&reports, &first_seen, now, days);
-        stats::page(&stats, held, keep_days, accounts.as_ref())
-    })
-    .await;
-    match page {
-        Ok(page) => (private("text/html; charset=utf-8"), page).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
-}
-
-/// The reports themselves as CSV, behind the same password.
-async fn stats_csv(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    let store = match stats_gate(&state, &headers) {
-        Ok(store) => store,
-        Err(response) => return response,
-    };
-    let since = stats::since(unix_now(), days_asked(&query));
-    match store.csv(since, CSV_ROWS).await {
-        Ok(csv) => (
-            private("text/csv; charset=utf-8"),
-            [(
-                CONTENT_DISPOSITION,
-                HeaderValue::from_static("attachment; filename=\"rise-events.csv\""),
-            )],
-            csv,
-        )
-            .into_response(),
-        Err(err) => {
-            tracing::warn!("the reports could not be read: {err}");
-            no_database("The database isn't answering. The server's log says more.")
-        }
-    }
 }
 
 #[cfg(test)]
@@ -757,15 +623,5 @@ mod tests {
         );
         assert_eq!(network("2001:db8:1:2::1"), network("2001:db8:1:2:ffff::9"));
         assert_ne!(network("2001:db8:1:2::1"), network("2001:db8:1:3::1"));
-    }
-
-    #[test]
-    fn a_stretch_asked_for_is_kept_within_reason() {
-        let asked = |days: &str| days_asked(&HashMap::from([("days".to_owned(), days.to_owned())]));
-        assert_eq!(days_asked(&HashMap::new()), stats::DEFAULT_STRETCH);
-        assert_eq!(asked("7"), 7);
-        assert_eq!(asked("0"), 1);
-        assert_eq!(asked("100000"), 366);
-        assert_eq!(asked("a week"), stats::DEFAULT_STRETCH);
     }
 }

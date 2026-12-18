@@ -19,15 +19,22 @@ use serde::{Deserialize, Serialize};
 pub const EVENTS_PATH: &str = "/events";
 
 /// Largest report a server reads, in bytes. A real one is a few hundred.
-pub const MAX_REPORT_BYTES: usize = 1024;
+pub const MAX_REPORT_BYTES: usize = 2048;
 
 /// Letters in an [`Report::install`] and a [`Report::session`], which are
 /// lower-case hexadecimal.
 pub const INSTALL_LEN: usize = 32;
 pub const SESSION_LEN: usize = 16;
 
+/// Letters in a [`Report::device_hash`]: SHA-256 as lower-case hexadecimal.
+pub const DEVICE_HASH_LEN: usize = 64;
+
 /// Most letters in a label, such as a map's or an empire's.
 pub const MAX_LABEL: usize = 32;
+/// Most letters in free text on a launch (a referrer, a GPU name).
+pub const MAX_TEXT: usize = 96;
+/// Most letters in a [`Event::ClientError`] message.
+pub const MAX_ERROR_MESSAGE: usize = 200;
 const MAX_VERSION: usize = 24;
 
 /// One thing that happened in one copy of the game.
@@ -42,6 +49,10 @@ pub struct Report {
     pub version: String,
     /// What it runs on: `web`, `windows`, `macos`, `linux`.
     pub platform: String,
+    /// SHA-256 of the copy's device key, as [`DEVICE_HASH_LEN`] hexadecimal
+    /// digits. Older games send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_hash: Option<String>,
     #[serde(flatten)]
     pub event: Event,
 }
@@ -52,7 +63,26 @@ pub struct Report {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
     /// The game started.
-    Launch,
+    Launch {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        referrer: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        utm_source: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        utm_campaign: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        gpu: String,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        viewport_w: u16,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        viewport_h: u16,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        dpr_x100: u16,
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        cores: u8,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        render_scale: String,
+    },
     /// A match began, or a saved one was carried on.
     MatchStart {
         number: u32,
@@ -73,6 +103,12 @@ pub enum Event {
         /// Whether buildings have requirements, and the match goals.
         requirements: bool,
         goals: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        opening: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        match_id: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        quick_battle: bool,
     },
     /// A match is still being played.
     MatchProgress {
@@ -87,6 +123,8 @@ pub enum Event {
         /// Frames a second since the last report, to the nearest; 0 when
         /// there is nothing to go by.
         fps: u16,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        render_scale_x100: u16,
     },
     /// A match was won, lost, or left before either.
     MatchEnd {
@@ -97,9 +135,27 @@ pub enum Event {
         clock: u32,
         age: u8,
         fps: u16,
+        #[serde(default, skip_serializing_if = "is_false")]
+        console: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        resigned: bool,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        render_scale_x100: u16,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        match_id: String,
     },
     /// The tutorial's player got past a step: `step` of `of` are done.
     TutorialStep { step: u8, of: u8 },
+    /// The lobby was listed, joined, left, or otherwise used.
+    Lobby {
+        action: String,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        public_lobbies: u16,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        detail: String,
+    },
+    /// Something went wrong in this copy of the game.
+    ClientError { source: String, message: String },
 }
 
 /// Why a server turns a report away.
@@ -117,6 +173,18 @@ impl std::error::Error for Invalid {}
 /// The longest match a report may tell of, in seconds: a month. Past it
 /// the number is somebody's invention.
 const MAX_SECONDS: u32 = 31 * 24 * 60 * 60;
+
+fn is_zero_u16(value: &u16) -> bool {
+    *value == 0
+}
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 impl Report {
     /// Whether this is something a game would send: ids of the right
@@ -139,6 +207,11 @@ impl Report {
         if !is_label(&self.platform) || self.platform.is_empty() {
             return Err(Invalid("platform"));
         }
+        if let Some(hash) = &self.device_hash {
+            if !is_hex(hash, DEVICE_HASH_LEN) {
+                return Err(Invalid("device_hash"));
+            }
+        }
         self.event.validate()
     }
 
@@ -150,9 +223,32 @@ impl Report {
         json.text("session", &self.session);
         json.text("version", &self.version);
         json.text("platform", &self.platform);
+        if let Some(hash) = &self.device_hash {
+            json.text("device_hash", hash);
+        }
         json.text("kind", self.event.kind());
         match &self.event {
-            Event::Launch => {}
+            Event::Launch {
+                referrer,
+                utm_source,
+                utm_campaign,
+                gpu,
+                viewport_w,
+                viewport_h,
+                dpr_x100,
+                cores,
+                render_scale,
+            } => {
+                json.text_nonempty("referrer", referrer);
+                json.text_nonempty("utm_source", utm_source);
+                json.text_nonempty("utm_campaign", utm_campaign);
+                json.text_nonempty("gpu", gpu);
+                json.number_nonzero("viewport_w", u32::from(*viewport_w));
+                json.number_nonzero("viewport_h", u32::from(*viewport_h));
+                json.number_nonzero("dpr_x100", u32::from(*dpr_x100));
+                json.number_nonzero("cores", u32::from(*cores));
+                json.text_nonempty("render_scale", render_scale);
+            }
             Event::MatchStart {
                 number,
                 mode,
@@ -165,6 +261,9 @@ impl Report {
                 leader,
                 requirements,
                 goals,
+                opening,
+                match_id,
+                quick_battle,
             } => {
                 json.number("number", *number);
                 json.text("mode", mode);
@@ -177,6 +276,9 @@ impl Report {
                 json.text("leader", leader);
                 json.flag("requirements", *requirements);
                 json.flag("goals", *goals);
+                json.text_nonempty("opening", opening);
+                json.text_nonempty("match_id", match_id);
+                json.flag_true("quick_battle", *quick_battle);
             }
             Event::MatchProgress {
                 number,
@@ -184,12 +286,14 @@ impl Report {
                 clock,
                 age,
                 fps,
+                render_scale_x100,
             } => {
                 json.number("number", *number);
                 json.number("played", *played);
                 json.number("clock", *clock);
                 json.number("age", u32::from(*age));
                 json.number("fps", u32::from(*fps));
+                json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
             }
             Event::MatchEnd {
                 number,
@@ -198,6 +302,10 @@ impl Report {
                 clock,
                 age,
                 fps,
+                console,
+                resigned,
+                render_scale_x100,
+                match_id,
             } => {
                 json.number("number", *number);
                 json.text("result", result);
@@ -205,10 +313,27 @@ impl Report {
                 json.number("clock", *clock);
                 json.number("age", u32::from(*age));
                 json.number("fps", u32::from(*fps));
+                json.flag_true("console", *console);
+                json.flag_true("resigned", *resigned);
+                json.number_nonzero("render_scale_x100", u32::from(*render_scale_x100));
+                json.text_nonempty("match_id", match_id);
             }
             Event::TutorialStep { step, of } => {
                 json.number("step", u32::from(*step));
                 json.number("of", u32::from(*of));
+            }
+            Event::Lobby {
+                action,
+                public_lobbies,
+                detail,
+            } => {
+                json.text("action", action);
+                json.number_nonzero("public_lobbies", u32::from(*public_lobbies));
+                json.text_nonempty("detail", detail);
+            }
+            Event::ClientError { source, message } => {
+                json.text("source", source);
+                json.text("message", message);
             }
         }
         json.finish()
@@ -216,20 +341,38 @@ impl Report {
 }
 
 impl Event {
+    /// A launch with nothing extra said of it: what older games send.
+    pub fn launch_plain() -> Self {
+        Event::Launch {
+            referrer: String::new(),
+            utm_source: String::new(),
+            utm_campaign: String::new(),
+            gpu: String::new(),
+            viewport_w: 0,
+            viewport_h: 0,
+            dpr_x100: 0,
+            cores: 0,
+            render_scale: String::new(),
+        }
+    }
+
     /// The event's name in a report's `kind`.
     pub fn kind(&self) -> &'static str {
         match self {
-            Event::Launch => "launch",
+            Event::Launch { .. } => "launch",
             Event::MatchStart { .. } => "match_start",
             Event::MatchProgress { .. } => "match_progress",
             Event::MatchEnd { .. } => "match_end",
             Event::TutorialStep { .. } => "tutorial_step",
+            Event::Lobby { .. } => "lobby",
+            Event::ClientError { .. } => "client_error",
         }
     }
 
     fn validate(&self) -> Result<(), Invalid> {
         let labels: &[(&'static str, &String)] = match self {
-            Event::Launch | Event::MatchProgress { .. } | Event::TutorialStep { .. } => &[],
+            Event::Launch { render_scale, .. } => &[("render_scale", render_scale)],
+            Event::MatchProgress { .. } | Event::TutorialStep { .. } => &[],
             Event::MatchStart {
                 mode,
                 map,
@@ -237,6 +380,7 @@ impl Event {
                 victory,
                 empire,
                 leader,
+                opening,
                 ..
             } => &[
                 ("mode", mode),
@@ -245,54 +389,132 @@ impl Event {
                 ("victory", victory),
                 ("empire", empire),
                 ("leader", leader),
+                ("opening", opening),
             ],
             Event::MatchEnd { result, .. } => &[("result", result)],
+            Event::Lobby { action, detail, .. } => &[("action", action), ("detail", detail)],
+            Event::ClientError { source, .. } => &[("source", source)],
         };
         if let Some((name, _)) = labels.iter().find(|(_, label)| !is_label(label)) {
             return Err(Invalid(name));
         }
-        match *self {
-            Event::Launch => Ok(()),
-            Event::MatchStart {
-                opponents, humans, ..
+        match self {
+            Event::Launch {
+                referrer,
+                utm_source,
+                utm_campaign,
+                gpu,
+                viewport_w,
+                viewport_h,
+                dpr_x100,
+                ..
             } => {
-                if opponents > 64 || humans > 64 {
-                    return Err(Invalid("players"));
+                if !is_clean_text(referrer, MAX_TEXT) {
+                    return Err(Invalid("referrer"));
+                }
+                if !is_clean_text(utm_source, 48) {
+                    return Err(Invalid("utm_source"));
+                }
+                if !is_clean_text(utm_campaign, 48) {
+                    return Err(Invalid("utm_campaign"));
+                }
+                if !is_clean_text(gpu, MAX_TEXT) {
+                    return Err(Invalid("gpu"));
+                }
+                if *viewport_w > 16384 || *viewport_h > 16384 {
+                    return Err(Invalid("viewport"));
+                }
+                if *dpr_x100 > 1000 {
+                    return Err(Invalid("dpr_x100"));
                 }
                 Ok(())
+            }
+            Event::MatchStart {
+                opponents,
+                humans,
+                match_id,
+                ..
+            } => {
+                if *opponents > 64 || *humans > 64 {
+                    return Err(Invalid("players"));
+                }
+                check_match_id(match_id)
             }
             Event::MatchProgress {
                 played,
                 clock,
                 age,
                 fps,
+                render_scale_x100,
                 ..
+            } => {
+                check_match_clock(*played, *clock, *age, *fps)?;
+                check_render_scale_x100(*render_scale_x100)
             }
-            | Event::MatchEnd {
+            Event::MatchEnd {
                 played,
                 clock,
                 age,
                 fps,
+                render_scale_x100,
+                match_id,
                 ..
             } => {
-                if played > MAX_SECONDS || clock > MAX_SECONDS {
-                    return Err(Invalid("seconds"));
-                }
-                if age > 64 {
-                    return Err(Invalid("age"));
-                }
-                if fps > 2000 {
-                    return Err(Invalid("fps"));
-                }
-                Ok(())
+                check_match_clock(*played, *clock, *age, *fps)?;
+                check_render_scale_x100(*render_scale_x100)?;
+                check_match_id(match_id)
             }
             Event::TutorialStep { step, of } => {
-                if step > of || of > 64 {
+                if *step > *of || *of > 64 {
                     return Err(Invalid("step"));
                 }
                 Ok(())
             }
+            Event::Lobby { action, .. } => {
+                if action.is_empty() {
+                    return Err(Invalid("action"));
+                }
+                Ok(())
+            }
+            Event::ClientError { source, message } => {
+                if source.is_empty() {
+                    return Err(Invalid("source"));
+                }
+                if message.is_empty() || !is_clean_text(message, MAX_ERROR_MESSAGE) {
+                    return Err(Invalid("message"));
+                }
+                Ok(())
+            }
         }
+    }
+}
+
+fn check_match_id(match_id: &str) -> Result<(), Invalid> {
+    if match_id.is_empty() || crate::history::MatchId::parse(match_id).is_some() {
+        Ok(())
+    } else {
+        Err(Invalid("match_id"))
+    }
+}
+
+fn check_match_clock(played: u32, clock: u32, age: u8, fps: u16) -> Result<(), Invalid> {
+    if played > MAX_SECONDS || clock > MAX_SECONDS {
+        return Err(Invalid("seconds"));
+    }
+    if age > 64 {
+        return Err(Invalid("age"));
+    }
+    if fps > 2000 {
+        return Err(Invalid("fps"));
+    }
+    Ok(())
+}
+
+fn check_render_scale_x100(value: u16) -> Result<(), Invalid> {
+    if value > 1000 {
+        Err(Invalid("render_scale_x100"))
+    } else {
+        Ok(())
     }
 }
 
@@ -324,6 +546,27 @@ fn is_hex(text: &str, len: usize) -> bool {
             .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
+/// Trim, replace control characters with spaces, collapse whitespace, and
+/// keep at most `max_chars`.
+pub fn clean_text(text: &str, max_chars: usize) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = collapsed.chars().take(max_chars).collect();
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+/// Whether `text` is free of control characters and no longer than
+/// `max_chars`. It may be empty.
+pub fn is_clean_text(text: &str, max_chars: usize) -> bool {
+    text.chars().count() <= max_chars && text.chars().all(|c| !c.is_control())
+}
+
 /// A flat JSON object being written.
 #[derive(Default)]
 struct Json(String);
@@ -352,14 +595,32 @@ impl Json {
         self.0.push('"');
     }
 
+    fn text_nonempty(&mut self, key: &str, value: &str) {
+        if !value.is_empty() {
+            self.text(key, value);
+        }
+    }
+
     fn number(&mut self, key: &str, value: u32) {
         self.key(key);
         self.0.push_str(&value.to_string());
     }
 
+    fn number_nonzero(&mut self, key: &str, value: u32) {
+        if value != 0 {
+            self.number(key, value);
+        }
+    }
+
     fn flag(&mut self, key: &str, value: bool) {
         self.key(key);
         self.0.push_str(if value { "true" } else { "false" });
+    }
+
+    fn flag_true(&mut self, key: &str, value: bool) {
+        if value {
+            self.flag(key, value);
+        }
     }
 
     fn finish(mut self) -> String {
@@ -375,69 +636,150 @@ impl Json {
 mod tests {
     use super::*;
 
+    const MATCH_ID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const DEVICE_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
     fn report(event: Event) -> Report {
         Report {
             install: "0123456789abcdef0123456789abcdef".to_owned(),
             session: "fedcba9876543210".to_owned(),
             version: "0.6.0".to_owned(),
             platform: "web".to_owned(),
+            device_hash: None,
             event,
+        }
+    }
+
+    fn match_start(opening: &str, match_id: &str, quick_battle: bool) -> Event {
+        Event::MatchStart {
+            number: 2,
+            mode: "skirmish".to_owned(),
+            map: "east_west".to_owned(),
+            opponents: 3,
+            humans: 1,
+            difficulty: "medium".to_owned(),
+            victory: "capital".to_owned(),
+            empire: "british".to_owned(),
+            leader: "elizabeth".to_owned(),
+            requirements: true,
+            goals: false,
+            opening: opening.to_owned(),
+            match_id: match_id.to_owned(),
+            quick_battle,
+        }
+    }
+
+    fn match_progress(render_scale_x100: u16) -> Event {
+        Event::MatchProgress {
+            number: 2,
+            played: 300,
+            clock: 1500,
+            age: 3,
+            fps: 58,
+            render_scale_x100,
+        }
+    }
+
+    fn match_end(console: bool, resigned: bool, render_scale_x100: u16, match_id: &str) -> Event {
+        Event::MatchEnd {
+            number: 2,
+            result: "won".to_owned(),
+            played: 2400,
+            clock: 3600,
+            age: 6,
+            fps: 0,
+            console,
+            resigned,
+            render_scale_x100,
+            match_id: match_id.to_owned(),
         }
     }
 
     fn every_event() -> Vec<Event> {
         vec![
-            Event::Launch,
-            Event::MatchStart {
-                number: 2,
-                mode: "skirmish".to_owned(),
-                map: "east_west".to_owned(),
-                opponents: 3,
-                humans: 1,
-                difficulty: "medium".to_owned(),
-                victory: "capital".to_owned(),
-                empire: "british".to_owned(),
-                leader: "elizabeth".to_owned(),
-                requirements: true,
-                goals: false,
-            },
-            Event::MatchProgress {
-                number: 2,
-                played: 300,
-                clock: 1500,
-                age: 3,
-                fps: 58,
-            },
-            Event::MatchEnd {
-                number: 2,
-                result: "won".to_owned(),
-                played: 2400,
-                clock: 3600,
-                age: 6,
-                fps: 0,
-            },
+            Event::launch_plain(),
+            match_start("", "", false),
+            match_progress(0),
+            match_end(false, false, 0, ""),
             Event::TutorialStep { step: 4, of: 9 },
+            Event::Launch {
+                referrer: "https://example.com/play".to_owned(),
+                utm_source: "newsletter".to_owned(),
+                utm_campaign: "winter".to_owned(),
+                gpu: "Apple M3".to_owned(),
+                viewport_w: 1440,
+                viewport_h: 900,
+                dpr_x100: 200,
+                cores: 8,
+                render_scale: "high".to_owned(),
+            },
+            match_start("inland", MATCH_ID, true),
+            match_progress(50),
+            match_end(true, true, 75, MATCH_ID),
+            Event::Lobby {
+                action: "listed".to_owned(),
+                public_lobbies: 3,
+                detail: "open".to_owned(),
+            },
+            Event::Lobby {
+                action: "joined".to_owned(),
+                public_lobbies: 0,
+                detail: String::new(),
+            },
+            Event::ClientError {
+                source: "wasm".to_owned(),
+                message: "out of memory".to_owned(),
+            },
         ]
+    }
+
+    fn round_trip(report: &Report) {
+        let json = report.to_json();
+        assert!(json.len() <= MAX_REPORT_BYTES, "{json}");
+        let read: Report = serde_json::from_str(&json).expect(&json);
+        assert_eq!(read, *report);
+        let by_hand: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(by_hand, serde_json::to_value(report).unwrap(), "{json}");
+        assert_eq!(by_hand["kind"], report.event.kind());
+        assert_eq!(report.validate(), Ok(()));
     }
 
     #[test]
     fn the_json_written_by_hand_is_what_serde_reads_and_writes() {
         for event in every_event() {
-            let report = report(event);
-            let json = report.to_json();
-            assert!(json.len() <= MAX_REPORT_BYTES, "{json}");
-            let read: Report = serde_json::from_str(&json).expect(&json);
-            assert_eq!(read, report);
-            let by_hand: serde_json::Value = serde_json::from_str(&json).unwrap();
-            assert_eq!(by_hand, serde_json::to_value(&report).unwrap(), "{json}");
-            assert_eq!(by_hand["kind"], report.event.kind());
-            assert_eq!(report.validate(), Ok(()));
+            round_trip(&report(event));
         }
+        let mut with_hash = report(Event::launch_plain());
+        with_hash.device_hash = Some(DEVICE_HASH.to_owned());
+        round_trip(&with_hash);
+        let mut full = report(match_start("waterside", MATCH_ID, true));
+        full.device_hash = Some(DEVICE_HASH.to_owned());
+        round_trip(&full);
+    }
+
+    #[test]
+    fn older_reports_are_read() {
+        let launch = r#"{"install":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210","version":"0.6.0","platform":"web","kind":"launch"}"#;
+        let read: Report = serde_json::from_str(launch).unwrap();
+        assert_eq!(read, report(Event::launch_plain()));
+        assert_eq!(read.validate(), Ok(()));
+
+        let start = r#"{"install":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210","version":"0.6.0","platform":"web","kind":"match_start","number":2,"mode":"skirmish","map":"east_west","opponents":3,"humans":1,"difficulty":"medium","victory":"capital","empire":"british","leader":"elizabeth","requirements":true,"goals":false}"#;
+        let read: Report = serde_json::from_str(start).unwrap();
+        assert_eq!(read, report(match_start("", "", false)));
+
+        let progress = r#"{"install":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210","version":"0.6.0","platform":"web","kind":"match_progress","number":2,"played":300,"clock":1500,"age":3,"fps":58}"#;
+        let read: Report = serde_json::from_str(progress).unwrap();
+        assert_eq!(read, report(match_progress(0)));
+
+        let end = r#"{"install":"0123456789abcdef0123456789abcdef","session":"fedcba9876543210","version":"0.6.0","platform":"web","kind":"match_end","number":2,"result":"won","played":2400,"clock":3600,"age":6,"fps":0}"#;
+        let read: Report = serde_json::from_str(end).unwrap();
+        assert_eq!(read, report(match_end(false, false, 0, "")));
     }
 
     #[test]
     fn text_is_escaped_whatever_it_holds() {
-        let mut odd = report(Event::Launch);
+        let mut odd = report(Event::launch_plain());
         odd.platform = "a\"b\\c\nd\u{1}é".to_owned();
         let read: Report = serde_json::from_str(&odd.to_json()).unwrap();
         assert_eq!(read, odd);
@@ -445,12 +787,12 @@ mod tests {
 
     #[test]
     fn a_field_a_server_does_not_know_is_passed_over() {
-        let json = report(Event::Launch).to_json().replace(
+        let json = report(Event::launch_plain()).to_json().replace(
             "\"kind\"",
             "\"from_a_newer_game\":[1,{\"a\":null}],\"kind\"",
         );
         let read: Report = serde_json::from_str(&json).expect(&json);
-        assert_eq!(read, report(Event::Launch));
+        assert_eq!(read, report(Event::launch_plain()));
         // But not a kind it doesn't know.
         let other = json.replace("launch", "something_new");
         assert!(serde_json::from_str::<Report>(&other).is_err());
@@ -458,7 +800,7 @@ mod tests {
 
     #[test]
     fn ids_must_have_their_shape() {
-        let good = report(Event::Launch);
+        let good = report(Event::launch_plain());
         for install in [
             "",
             "0123",
@@ -505,6 +847,50 @@ mod tests {
     }
 
     #[test]
+    fn new_fields_must_have_their_shape() {
+        let mut bad_hash = report(Event::launch_plain());
+        bad_hash.device_hash = Some("nope".to_owned());
+        assert_eq!(bad_hash.validate(), Err(Invalid("device_hash")));
+        bad_hash.device_hash = Some(DEVICE_HASH.to_ascii_uppercase());
+        assert_eq!(bad_hash.validate(), Err(Invalid("device_hash")));
+        bad_hash.device_hash = Some(DEVICE_HASH[..63].to_owned());
+        assert_eq!(bad_hash.validate(), Err(Invalid("device_hash")));
+
+        let mut bad_start = report(match_start("", "not-a-uuid", false));
+        assert_eq!(bad_start.validate(), Err(Invalid("match_id")));
+        if let Event::MatchStart { match_id, .. } = &mut bad_start.event {
+            *match_id = "g".repeat(36);
+        }
+        assert_eq!(bad_start.validate(), Err(Invalid("match_id")));
+
+        let bad_end = report(match_end(false, false, 0, "abc"));
+        assert_eq!(bad_end.validate(), Err(Invalid("match_id")));
+
+        let mut long_gpu = report(Event::launch_plain());
+        if let Event::Launch { gpu, .. } = &mut long_gpu.event {
+            *gpu = "x".repeat(MAX_TEXT + 1);
+        }
+        assert_eq!(long_gpu.validate(), Err(Invalid("gpu")));
+
+        let long_message = Event::ClientError {
+            source: "wasm".to_owned(),
+            message: "x".repeat(MAX_ERROR_MESSAGE + 1),
+        };
+        assert_eq!(report(long_message).validate(), Err(Invalid("message")));
+
+        let control = Event::ClientError {
+            source: "wasm".to_owned(),
+            message: "out\nof memory".to_owned(),
+        };
+        assert_eq!(report(control).validate(), Err(Invalid("message")));
+        let tab = Event::ClientError {
+            source: "wasm".to_owned(),
+            message: "out\tof memory".to_owned(),
+        };
+        assert_eq!(report(tab).validate(), Err(Invalid("message")));
+    }
+
+    #[test]
     fn a_label_is_made_of_whatever_text_there_is() {
         assert_eq!(label("East-West"), "east-west");
         assert_eq!(label("Élan vital!"), "_lan_vital_");
@@ -512,5 +898,14 @@ mod tests {
         for text in ["East West", "", "a/b", "ÅÄÖ", "<script>"] {
             assert!(is_label(&label(text)), "{text}");
         }
+        assert_eq!(clean_text("  Apple\nM3  ", MAX_TEXT), "Apple M3");
+        assert!(is_clean_text("Apple M3", MAX_TEXT));
+        assert!(!is_clean_text("Apple\nM3", MAX_TEXT));
+        assert_eq!(
+            clean_text(&"x".repeat(MAX_TEXT + 8), MAX_TEXT)
+                .chars()
+                .count(),
+            MAX_TEXT
+        );
     }
 }

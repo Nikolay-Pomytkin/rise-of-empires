@@ -1002,6 +1002,7 @@ async fn send_code(
     for code in &made {
         let email = mailer.email(&code.to, &code.code, code.purpose);
         if let Err(err) = mailer.send(email, format!("rise-code-{}", code.id)).await {
+            state.metrics.inc_mail_failures();
             // What for, and the email service's own reason
             // (`mail::refusal`): never to whom.
             tracing::warn!(

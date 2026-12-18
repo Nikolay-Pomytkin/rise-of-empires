@@ -14,16 +14,26 @@
 //! background: a report that can't be delivered is dropped, and nothing in
 //! the game waits for one or learns how it went. Tests send nothing.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
+
 use bevy::prelude::*;
-use protocol::history::map_label;
-use protocol::telemetry::{label, Event, Report, EVENTS_PATH, INSTALL_LEN, SESSION_LEN};
+use bevy::window::PrimaryWindow;
+use protocol::history::{map_label, opening_label};
+use protocol::telemetry::{
+    clean_text, label, Event, Report, EVENTS_PATH, INSTALL_LEN, MAX_ERROR_MESSAGE, MAX_TEXT,
+    SESSION_LEN,
+};
 use shared::{AiDifficulty, PlayerStatus, VictoryCondition, WorldSnapshot};
 
+use crate::account::Account;
 use crate::game_state::{random_u64, GameSetupData, GameState};
+use crate::history::MatchRecord;
 use crate::net::DEFAULT_SERVER_URL;
+use crate::render::{active_scale_x100, AutoScale};
 use crate::session::SimSession;
 use crate::settings::Settings;
-use crate::ui::Tutorial;
+use crate::ui::{DevConsole, Tutorial};
 
 /// How long into a match (in seconds played) the first progress reports
 /// are sent: most players who leave early leave in the first minutes, so
@@ -39,6 +49,18 @@ const LONGEST_FRAME: f32 = 1.0;
 /// The fewest seconds of frames a frames-a-second figure is worked out
 /// from.
 const FPS_NEEDS_SECONDS: f32 = 5.0;
+
+/// Client errors sent in one run, at most: a per-frame failure must not
+/// fill `/events`.
+const MOST_ERRORS: u8 = 10;
+
+/// Seconds between writes of the web pagehide snapshot of a match.
+#[cfg_attr(not(all(target_arch = "wasm32", not(test))), expect(dead_code))]
+const UNLOAD_EVERY: f32 = 5.0;
+
+/// Frames a launch may wait for a real window (and GPU) before it is sent
+/// as it stands. [`Telemetry::observe`] still emits it on the first call.
+const LAUNCH_WAIT_FRAMES: u8 = 2;
 
 pub struct TelemetryPlugin;
 
@@ -62,6 +84,16 @@ pub struct Telemetry {
     /// Reports are switched off.
     quiet: bool,
     outbox: Outbox,
+    /// Lobby and error events pushed from the rest of the client, sent
+    /// the next time [`report`] runs with reports on.
+    queued: Vec<Event>,
+    errors_sent: u8,
+    last_error: Option<(String, String)>,
+    /// A launch held until the window has a size.
+    held_launch: Option<Event>,
+    launch_wait: u8,
+    #[cfg_attr(not(all(target_arch = "wasm32", not(test))), expect(dead_code))]
+    last_unload_at: f32,
 }
 
 impl Default for Telemetry {
@@ -73,6 +105,12 @@ impl Default for Telemetry {
             open: None,
             quiet: false,
             outbox: Outbox::default(),
+            queued: Vec::new(),
+            errors_sent: 0,
+            last_error: None,
+            held_launch: None,
+            launch_wait: 0,
+            last_unload_at: f32::NEG_INFINITY,
         }
     }
 }
@@ -93,6 +131,15 @@ struct OpenMatch {
     frame_seconds: f32,
     /// The tutorial's steps reported done.
     steps: usize,
+    /// Last seen match clock, age and render scale: a leave has no scene.
+    last_clock: u32,
+    last_age: u8,
+    last_render_scale_x100: u16,
+    match_id: String,
+    console: bool,
+    /// [`DevConsole::changes`] when this match was first seen.
+    console_seen: u32,
+    resigned: bool,
 }
 
 impl OpenMatch {
@@ -117,6 +164,32 @@ impl OpenMatch {
             return 0;
         }
         (frames as f32 / seconds).round().clamp(0.0, 2000.0) as u16
+    }
+
+    fn remember(&mut self, scene: &Scene) {
+        self.last_clock = scene.clock();
+        self.last_age = scene.age;
+        self.last_render_scale_x100 = scene.render_scale_x100;
+        self.console |= scene.console || scene.console_changes != self.console_seen;
+        self.resigned |= scene.resigned;
+        if !scene.match_id.is_empty() {
+            self.match_id.clone_from(&scene.match_id);
+        }
+    }
+
+    fn end_left(&mut self) -> Event {
+        Event::MatchEnd {
+            number: self.number,
+            result: "left".to_owned(),
+            played: self.played as u32,
+            clock: self.last_clock,
+            age: self.last_age,
+            fps: self.take_fps(),
+            console: self.console,
+            resigned: self.resigned,
+            render_scale_x100: self.last_render_scale_x100,
+            match_id: self.match_id.clone(),
+        }
     }
 }
 
@@ -145,6 +218,12 @@ struct Scene<'a> {
     runs: bool,
     /// The tutorial's steps done and how many there are, in the tutorial.
     tutorial: Option<(usize, usize)>,
+    match_id: String,
+    quick_battle: bool,
+    render_scale_x100: u16,
+    console: bool,
+    console_changes: u32,
+    resigned: bool,
 }
 
 impl Scene<'_> {
@@ -179,6 +258,9 @@ impl Scene<'_> {
             leader: ruler.map_or_else(String::new, |ruler| label(&ruler.leader.0)),
             requirements: self.setup.requirements,
             goals: self.setup.goals,
+            opening: opening_label(self.setup.opening).to_owned(),
+            match_id: self.match_id.clone(),
+            quick_battle: self.quick_battle,
         }
     }
 }
@@ -190,7 +272,7 @@ impl Telemetry {
     fn observe(&mut self, scene: Option<&Scene>, seconds: f32) -> Vec<Event> {
         let mut events = Vec::new();
         if !std::mem::replace(&mut self.launched, true) {
-            events.push(Event::Launch);
+            events.push(Event::launch_plain());
         }
 
         // A match that is no longer the one on screen was left.
@@ -202,15 +284,7 @@ impl Telemetry {
         if gone {
             if let Some(mut open) = self.open.take() {
                 if !open.ended {
-                    events.push(Event::MatchEnd {
-                        number: open.number,
-                        result: "left".to_owned(),
-                        played: open.played as u32,
-                        // The match is gone, and its clock with it.
-                        clock: 0,
-                        age: 0,
-                        fps: open.take_fps(),
-                    });
+                    events.push(open.end_left());
                 }
             }
         }
@@ -231,11 +305,19 @@ impl Telemetry {
                 frames: 0,
                 frame_seconds: 0.0,
                 steps: 0,
+                last_clock: scene.clock(),
+                last_age: scene.age,
+                last_render_scale_x100: scene.render_scale_x100,
+                match_id: scene.match_id.clone(),
+                console: scene.console,
+                console_seen: scene.console_changes,
+                resigned: scene.resigned,
             });
         }
         let Some(open) = self.open.as_mut() else {
             return events;
         };
+        open.remember(scene);
 
         if let Some((done, of)) = scene.tutorial {
             if done > open.steps {
@@ -267,6 +349,10 @@ impl Telemetry {
                 clock: scene.clock(),
                 age: scene.age,
                 fps: open.take_fps(),
+                console: open.console,
+                resigned: open.resigned,
+                render_scale_x100: scene.render_scale_x100,
+                match_id: open.match_id.clone(),
             });
         } else if open.played as u32 >= open.next_mark {
             open.next_mark = next_mark(open.played as u32);
@@ -276,9 +362,80 @@ impl Telemetry {
                 clock: scene.clock(),
                 age: scene.age,
                 fps: open.take_fps(),
+                render_scale_x100: scene.render_scale_x100,
             });
         }
         events
+    }
+
+    /// Queue an event from the rest of the client. Sent when reports are
+    /// on; a per-frame error is counted and dropped after [`MOST_ERRORS`].
+    pub fn queue_event(&mut self, event: Event) {
+        if self.quiet {
+            return;
+        }
+        match event {
+            Event::ClientError { source, message } => {
+                if self.errors_sent >= MOST_ERRORS {
+                    return;
+                }
+                let source = label(&source);
+                let message = clean_text(&message, MAX_ERROR_MESSAGE);
+                if source.is_empty() || message.is_empty() {
+                    return;
+                }
+                if self
+                    .last_error
+                    .as_ref()
+                    .is_some_and(|(last_source, last_message)| {
+                        last_source == &source && last_message == &message
+                    })
+                {
+                    return;
+                }
+                self.last_error = Some((source.clone(), message.clone()));
+                self.errors_sent += 1;
+                self.queued.push(Event::ClientError { source, message });
+            }
+            Event::Lobby {
+                action,
+                public_lobbies,
+                detail,
+            } => {
+                if action.is_empty() {
+                    return;
+                }
+                self.queued.push(Event::Lobby {
+                    action: label(&action),
+                    public_lobbies,
+                    detail: if detail.is_empty() {
+                        String::new()
+                    } else {
+                        label(&detail)
+                    },
+                });
+            }
+            other => self.queued.push(other),
+        }
+    }
+
+    pub fn push_lobby(&mut self, action: &str, public_lobbies: usize, detail: &str) {
+        self.queue_event(Event::Lobby {
+            action: action.to_owned(),
+            public_lobbies: public_lobbies.min(usize::from(u16::MAX)) as u16,
+            detail: detail.to_owned(),
+        });
+    }
+
+    pub fn push_error(&mut self, source: &str, message: &str) {
+        self.queue_event(Event::ClientError {
+            source: source.to_owned(),
+            message: message.to_owned(),
+        });
+    }
+
+    fn take_queued(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.queued)
     }
 
     /// Reports were switched off: forget the match and say nothing of it.
@@ -288,6 +445,14 @@ impl Telemetry {
         if !std::mem::replace(&mut self.quiet, true) {
             self.open = None;
             self.session = random_hex(SESSION_LEN / 8);
+            self.queued.clear();
+            self.errors_sent = 0;
+            self.last_error = None;
+            self.held_launch = None;
+            self.launch_wait = 0;
+            #[cfg(not(target_arch = "wasm32"))]
+            clear_panic_context();
+            clear_unload_snapshot();
         }
     }
 }
@@ -358,6 +523,7 @@ fn keep_install_id(mut settings: ResMut<Settings>) {
 }
 
 /// Watch the game and send what [`Telemetry::observe`] finds to report.
+#[allow(clippy::too_many_arguments)]
 fn report(
     settings: Res<Settings>,
     state: Res<State<GameState>>,
@@ -366,6 +532,12 @@ fn report(
     tutorial: Res<Tutorial>,
     time: Res<Time<Real>>,
     mut telemetry: ResMut<Telemetry>,
+    account: Res<Account>,
+    record: Res<MatchRecord>,
+    console: Res<DevConsole>,
+    auto: Res<AutoScale>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
 ) {
     let install = match settings.install_id.as_deref() {
         Some(install) if settings.share_usage => install,
@@ -376,6 +548,17 @@ fn report(
             return;
         }
     };
+
+    let window = windows.single().ok();
+    let display = window.map(|window| window.scale_factor()).unwrap_or(0.0);
+    let render_scale_x100 = active_scale_x100(&settings, &auto, display);
+    let match_id = record.entry.map(|id| id.to_string()).unwrap_or_default();
+    let resigned = session.current.as_ref().is_some_and(|snapshot| {
+        snapshot
+            .players
+            .iter()
+            .any(|player| player.id == session.player && player.resigned)
+    });
 
     // A replay watched is no match played.
     let in_match = matches!(state.get(), GameState::InGame | GameState::Paused)
@@ -407,6 +590,12 @@ fn report(
                 age,
                 runs: crate::pacing::match_runs(state.get(), session.remote),
                 tutorial: tutorial.progress(),
+                match_id,
+                quick_battle: setup.quick_battle && !session.remote && !session.loaded,
+                render_scale_x100,
+                console: record.console_used(),
+                console_changes: console.changes,
+                resigned,
             })
         }
         _ => None,
@@ -415,12 +604,59 @@ fn report(
     // Most frames have nothing to report: leave the resource unchanged then.
     let telemetry = telemetry.bypass_change_detection();
     telemetry.quiet = false;
-    for event in telemetry.observe(scene.as_ref(), time.delta_secs()) {
+    let device_hash = Some(account.key_hash_hex());
+    #[cfg(not(target_arch = "wasm32"))]
+    record_panic_context(
+        events_url(DEFAULT_SERVER_URL).as_deref().unwrap_or(""),
+        install,
+        &telemetry.session,
+        env!("CARGO_PKG_VERSION"),
+        platform(),
+        device_hash.as_deref(),
+    );
+
+    let gpu = gpu_name(adapter.as_deref());
+    let cores = cpu_cores();
+    let render_scale = settings.render_scale.label().to_ascii_lowercase();
+    let attribution = launch_attribution();
+    let mut events = telemetry.observe(scene.as_ref(), time.delta_secs());
+    events.extend(telemetry.take_queued());
+
+    let mut send = Vec::new();
+    for event in events {
+        if matches!(event, Event::Launch { .. }) {
+            let enriched = enrich_launch(event, &gpu, window, cores, &render_scale, &attribution);
+            if should_hold_launch(window, telemetry.launch_wait) {
+                telemetry.held_launch = Some(enriched);
+                telemetry.launch_wait = telemetry.launch_wait.saturating_add(1);
+                continue;
+            }
+            send.push(enriched);
+        } else {
+            send.push(event);
+        }
+    }
+    if let Some(held) = telemetry.held_launch.take() {
+        let enriched = enrich_launch(held, &gpu, window, cores, &render_scale, &attribution);
+        if should_hold_launch(window, telemetry.launch_wait) {
+            telemetry.held_launch = Some(enriched);
+            telemetry.launch_wait = telemetry.launch_wait.saturating_add(1);
+        } else {
+            send.push(enriched);
+        }
+    }
+
+    let mut match_start = false;
+    let mut match_end = false;
+    for event in send {
+        match_start |= matches!(event, Event::MatchStart { .. });
+        match_end |= matches!(event, Event::MatchEnd { .. });
         let report = Report {
             install: install.to_owned(),
             session: telemetry.session.clone(),
             version: env!("CARGO_PKG_VERSION").to_owned(),
             platform: platform().to_owned(),
+            device_hash: device_hash.clone(),
             event,
         };
         if let Err(err) = report.validate() {
@@ -429,6 +665,263 @@ fn report(
             continue;
         }
         telemetry.outbox.post(&report);
+    }
+
+    refresh_unload_snapshot(
+        telemetry,
+        install,
+        device_hash.as_deref(),
+        time.elapsed_secs(),
+        match_start,
+        match_end,
+    );
+}
+
+fn should_hold_launch(window: Option<&Window>, waited: u8) -> bool {
+    let ready =
+        window.is_some_and(|window| window.physical_width() > 0 && window.physical_height() > 0);
+    !ready && waited < LAUNCH_WAIT_FRAMES
+}
+
+fn enrich_launch(
+    _event: Event,
+    gpu: &str,
+    window: Option<&Window>,
+    cores: u8,
+    render_scale: &str,
+    attribution: &(String, String, String),
+) -> Event {
+    let (viewport_w, viewport_h, dpr_x100) = window.map_or((0, 0, 0), |window| {
+        (
+            window.width().round().clamp(0.0, 16384.0) as u16,
+            window.height().round().clamp(0.0, 16384.0) as u16,
+            (window.scale_factor() * 100.0).round().clamp(0.0, 1000.0) as u16,
+        )
+    });
+    Event::Launch {
+        referrer: attribution.0.clone(),
+        utm_source: attribution.1.clone(),
+        utm_campaign: attribution.2.clone(),
+        gpu: clean_text(gpu, MAX_TEXT),
+        viewport_w,
+        viewport_h,
+        dpr_x100,
+        cores,
+        render_scale: label(render_scale),
+    }
+}
+
+fn gpu_name(adapter: Option<&bevy::render::renderer::RenderAdapterInfo>) -> String {
+    adapter
+        .map(|info| info.name.clone())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_default()
+}
+
+fn cpu_cores() -> u8 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .map(|window| window.navigator().hardware_concurrency())
+            .map(|cores| cores.round().clamp(0.0, 255.0) as u8)
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::available_parallelism()
+            .map(|n| n.get().min(255) as u8)
+            .unwrap_or(0)
+    }
+}
+
+fn launch_attribution() -> (String, String, String) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(stored) = stored_attribution() {
+            return stored;
+        }
+        document_attribution()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        (String::new(), String::new(), String::new())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn stored_attribution() -> Option<(String, String, String)> {
+    let text = web_sys::window()?
+        .local_storage()
+        .ok()
+        .flatten()?
+        .get_item("rise-rts.ref")
+        .ok()
+        .flatten()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let text_of = |key: &str, max: usize| {
+        value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(|v| clean_text(v, max))
+            .unwrap_or_default()
+    };
+    Some((
+        text_of("referrer", MAX_TEXT),
+        text_of("utm_source", 48),
+        text_of("utm_campaign", 48),
+    ))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn document_attribution() -> (String, String, String) {
+    let Some(window) = web_sys::window() else {
+        return (String::new(), String::new(), String::new());
+    };
+    let referrer = window
+        .document()
+        .map(|document| document.referrer())
+        .unwrap_or_default();
+    let page_host = js_string(&window, "location", "hostname");
+    let referrer = match web_sys::Url::new(&referrer) {
+        Ok(url) if !url.hostname().is_empty() && url.hostname() != page_host => {
+            clean_text(&url.hostname().to_ascii_lowercase(), MAX_TEXT)
+        }
+        _ => String::new(),
+    };
+    let search = js_string(&window, "location", "search");
+    let utm_source = query_param(&search, "utm_source")
+        .or_else(|| query_param(&search, "ref"))
+        .map(|v| clean_text(&v, 48))
+        .unwrap_or_default();
+    let utm_campaign = query_param(&search, "utm_campaign")
+        .map(|v| clean_text(&v, 48))
+        .unwrap_or_default();
+    (referrer, utm_source, utm_campaign)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn js_string(window: &web_sys::Window, object: &str, field: &str) -> String {
+    js_sys::Reflect::get(window, &object.into())
+        .ok()
+        .and_then(|value| js_sys::Reflect::get(&value, &field.into()).ok())
+        .and_then(|value| value.as_string())
+        .unwrap_or_default()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn query_param(search: &str, key: &str) -> Option<String> {
+    let search = search.trim().trim_start_matches('?');
+    for pair in search.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        if parts.next() != Some(key) {
+            continue;
+        }
+        let raw = parts.next().unwrap_or("");
+        return Some(raw.replace('+', " "));
+    }
+    None
+}
+
+fn refresh_unload_snapshot(
+    telemetry: &mut Telemetry,
+    install: &str,
+    device_hash: Option<&str>,
+    elapsed: f32,
+    match_start: bool,
+    match_end: bool,
+) {
+    #[cfg(not(all(target_arch = "wasm32", not(test))))]
+    {
+        let _ = (
+            telemetry,
+            install,
+            device_hash,
+            elapsed,
+            match_start,
+            match_end,
+        );
+    }
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    {
+        publish_events_url();
+        if match_end || telemetry.open.as_ref().map_or(true, |open| open.ended) {
+            clear_unload_snapshot();
+            return;
+        }
+        let Some(open) = telemetry.open.as_ref() else {
+            return;
+        };
+        let due = match_start || elapsed - telemetry.last_unload_at >= UNLOAD_EVERY;
+        if !due {
+            return;
+        }
+        let Some(url) = events_url(DEFAULT_SERVER_URL) else {
+            return;
+        };
+        let report = Report {
+            install: install.to_owned(),
+            session: telemetry.session.clone(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            platform: platform().to_owned(),
+            device_hash: device_hash.map(str::to_owned),
+            event: Event::MatchEnd {
+                number: open.number,
+                result: "left".to_owned(),
+                played: open.played as u32,
+                clock: open.last_clock,
+                age: open.last_age,
+                fps: 0,
+                console: open.console,
+                resigned: open.resigned,
+                render_scale_x100: open.last_render_scale_x100,
+                match_id: open.match_id.clone(),
+            },
+        };
+        if report.validate().is_err() {
+            return;
+        }
+        write_unload_snapshot(&url, &report.to_json());
+        telemetry.last_unload_at = elapsed;
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", not(test)))]
+fn write_unload_snapshot(url: &str, body: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let snap = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&snap, &"url".into(), &wasm_bindgen::JsValue::from_str(url));
+    let _ = js_sys::Reflect::set(
+        &snap,
+        &"body".into(),
+        &wasm_bindgen::JsValue::from_str(body),
+    );
+    let _ = js_sys::Reflect::set(&window, &"__riseTelemetryUnload".into(), &snap);
+}
+
+fn clear_unload_snapshot() {
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    if let Some(window) = web_sys::window() {
+        let _ = js_sys::Reflect::set(
+            &window,
+            &"__riseTelemetryUnload".into(),
+            &wasm_bindgen::JsValue::NULL,
+        );
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", not(test)))]
+fn publish_events_url() {
+    let Some(url) = events_url(DEFAULT_SERVER_URL) else {
+        return;
+    };
+    if let Some(window) = web_sys::window() {
+        let _ = js_sys::Reflect::set(
+            &window,
+            &"__riseTelemetryUrl".into(),
+            &wasm_bindgen::JsValue::from_str(&url),
+        );
     }
 }
 
@@ -446,6 +939,105 @@ fn events_url(server: &str) -> Option<String> {
     let host = host.strip_suffix("/ws").unwrap_or(host);
     (!host.is_empty()).then(|| format!("{scheme}{host}{EVENTS_PATH}"))
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+struct PanicContext {
+    url: String,
+    install: String,
+    session: String,
+    version: String,
+    platform: String,
+    device_hash: Option<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static PANIC_CONTEXT: Mutex<Option<PanicContext>> = Mutex::new(None);
+
+/// Remember enough of this run to send one [`Event::ClientError`] from a
+/// native panic hook. Cleared when reports are off.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn record_panic_context(
+    url: &str,
+    install: &str,
+    session: &str,
+    version: &str,
+    platform: &str,
+    device_hash: Option<&str>,
+) {
+    let Ok(mut slot) = PANIC_CONTEXT.lock() else {
+        return;
+    };
+    *slot = Some(PanicContext {
+        url: url.to_owned(),
+        install: install.to_owned(),
+        session: session.to_owned(),
+        version: version.to_owned(),
+        platform: platform.to_owned(),
+        device_hash: device_hash.map(str::to_owned),
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clear_panic_context() {
+    if let Ok(mut slot) = PANIC_CONTEXT.lock() {
+        *slot = None;
+    }
+}
+
+/// One best-effort POST of the panic, then the caller runs the previous hook.
+/// Never panics: a failure here is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn send_panic_report(info: &std::panic::PanicHookInfo<'_>) {
+    let ctx = match PANIC_CONTEXT.lock() {
+        Ok(slot) => slot.clone(),
+        Err(_) => None,
+    };
+    let Some(ctx) = ctx else {
+        return;
+    };
+    if ctx.url.is_empty() || !is_install_id(&ctx.install) {
+        return;
+    }
+    let message = clean_text(&info.to_string(), MAX_ERROR_MESSAGE);
+    if message.is_empty() {
+        return;
+    }
+    let report = Report {
+        install: ctx.install,
+        session: ctx.session,
+        version: ctx.version,
+        platform: ctx.platform,
+        device_hash: ctx.device_hash,
+        event: Event::ClientError {
+            source: "panic".to_owned(),
+            message,
+        },
+    };
+    if report.validate().is_err() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        post_panic(&ctx.url, &report.to_json());
+    }));
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+fn post_panic(url: &str, body: &str) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_millis(1500)))
+        .http_status_as_error(false)
+        .user_agent(concat!("RiseOfEmpires/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+    let _ = agent
+        .post(url)
+        .header("content-type", "application/json")
+        .send(body);
+}
+
+#[cfg(all(not(target_arch = "wasm32"), test))]
+fn post_panic(_url: &str, _body: &str) {}
 
 /// The way out: a thread of its own on desktop, the browser's own
 /// background sending on the web, and a list to look at in tests.
@@ -575,6 +1167,12 @@ mod tests {
             age: 2,
             runs: true,
             tutorial: None,
+            match_id: String::new(),
+            quick_battle: false,
+            render_scale_x100: 0,
+            console: false,
+            console_changes: 0,
+            resigned: false,
         }
     }
 
@@ -598,7 +1196,11 @@ mod tests {
         assert_eq!(kinds(&telemetry.observe(None, 0.1)), ["launch"]);
         assert!(telemetry.observe(None, 0.1).is_empty());
 
-        let events = telemetry.observe(Some(&scene(7, &setup, &playing, "skirmish")), 0.02);
+        let mut at = scene(7, &setup, &playing, "skirmish");
+        at.quick_battle = true;
+        at.match_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned();
+        at.render_scale_x100 = 150;
+        let events = telemetry.observe(Some(&at), 0.02);
         let [Event::MatchStart {
             number,
             mode,
@@ -609,6 +1211,9 @@ mod tests {
             victory,
             requirements,
             goals,
+            opening,
+            match_id,
+            quick_battle,
             ..
         }] = &events[..]
         else {
@@ -621,11 +1226,14 @@ mod tests {
         assert_eq!((*opponents, *humans), (3, 1));
         assert_eq!((difficulty.as_str(), victory.as_str()), ("hard", "wonders"));
         assert!(*requirements && *goals);
+        assert_eq!(opening, opening_label(setup.opening));
+        assert_eq!(match_id, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        assert!(*quick_battle);
 
         // A minute of frames, 50 a second: the first progress report.
         let mut reported = Vec::new();
         for _ in 0..(61 * 50) {
-            reported.extend(telemetry.observe(Some(&scene(7, &setup, &playing, "skirmish")), 0.02));
+            reported.extend(telemetry.observe(Some(&at), 0.02));
         }
         let [Event::MatchProgress {
             number: 1,
@@ -633,6 +1241,7 @@ mod tests {
             clock: 2,
             age: 2,
             fps,
+            render_scale_x100: 150,
         }] = &reported[..]
         else {
             panic!("{reported:?}");
@@ -642,21 +1251,32 @@ mod tests {
 
         // Won: said once, and nothing after, whatever the player goes on to do.
         let won = snapshot(4000, PlayerStatus::Won);
-        let events = telemetry.observe(Some(&scene(7, &setup, &won, "skirmish")), 0.02);
+        let mut ended = scene(7, &setup, &won, "skirmish");
+        ended.render_scale_x100 = 150;
+        ended.match_id = at.match_id.clone();
+        ended.console = true;
+        ended.resigned = false;
+        let events = telemetry.observe(Some(&ended), 0.02);
         let [Event::MatchEnd {
             number: 1,
             result,
             clock: 200,
+            console,
+            resigned,
+            render_scale_x100,
+            match_id,
             ..
         }] = &events[..]
         else {
             panic!("{events:?}");
         };
         assert_eq!(result, "won");
+        assert!(*console);
+        assert!(!*resigned);
+        assert_eq!(*render_scale_x100, 150);
+        assert_eq!(match_id, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
         for _ in 0..(400 * 50) {
-            assert!(telemetry
-                .observe(Some(&scene(7, &setup, &won, "skirmish")), 0.02)
-                .is_empty());
+            assert!(telemetry.observe(Some(&ended), 0.02).is_empty());
         }
         assert!(telemetry.observe(None, 0.02).is_empty());
     }
@@ -666,15 +1286,26 @@ mod tests {
         let setup = SkirmishSetup::default();
         let playing = snapshot(40, PlayerStatus::Playing);
         let mut telemetry = Telemetry::default();
-        telemetry.observe(Some(&scene(7, &setup, &playing, "skirmish")), 0.02);
+        let mut at = scene(7, &setup, &playing, "skirmish");
+        at.render_scale_x100 = 100;
+        at.resigned = true;
+        telemetry.observe(Some(&at), 0.02);
         let events = telemetry.observe(None, 0.02);
         let [Event::MatchEnd {
-            number: 1, result, ..
+            number: 1,
+            result,
+            clock,
+            age,
+            render_scale_x100,
+            resigned,
+            ..
         }] = &events[..]
         else {
             panic!("{events:?}");
         };
         assert_eq!(result, "left");
+        assert_eq!((*clock, *age, *render_scale_x100), (2, 2, 100));
+        assert!(*resigned);
 
         // Another match on screen without a menu between (a load): the one
         // before it was left, and this one is the run's third.
@@ -784,12 +1415,14 @@ mod tests {
         let mut events = telemetry.observe(Some(&scene(7, &setup, &playing, "skirmish")), 0.02);
         events.extend(telemetry.observe(None, 0.02));
         assert_eq!(kinds(&events), ["launch", "match_start", "match_end"]);
+        let hash = Account::load_or_make().key_hash_hex();
         for event in events {
             let report = Report {
                 install: install.clone(),
                 session: telemetry.session.clone(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 platform: platform().to_owned(),
+                device_hash: Some(hash.clone()),
                 event,
             };
             assert_eq!(report.validate(), Ok(()), "{report:?}");
@@ -844,5 +1477,30 @@ mod tests {
         let second = app.world().resource::<Settings>().install_id.clone();
         assert!(second.as_deref().is_some_and(is_install_id));
         assert_ne!(second, first);
+    }
+
+    #[test]
+    fn lobby_and_error_events_are_queued_and_errors_are_capped() {
+        let mut telemetry = Telemetry::default();
+        telemetry.queue_event(Event::Lobby {
+            action: "open_screen".to_owned(),
+            public_lobbies: 3,
+            detail: String::new(),
+        });
+        telemetry.push_lobby("join", 3, "code");
+        telemetry.push_error("ws_error", "The connection to the server was lost.");
+        telemetry.push_error("ws_error", "The connection to the server was lost.");
+        for i in 0..20 {
+            telemetry.push_error("wasm", &format!("error {i}"));
+        }
+        let queued = telemetry.take_queued();
+        assert_eq!(queued[0].kind(), "lobby");
+        assert_eq!(queued[1].kind(), "lobby");
+        let errors = queued
+            .iter()
+            .filter(|event| event.kind() == "client_error")
+            .count();
+        assert_eq!(errors, MOST_ERRORS as usize);
+        assert!(queued.len() <= 2 + usize::from(MOST_ERRORS));
     }
 }

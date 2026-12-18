@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use bevy::ecs::message::MessageReader;
 use bevy::prelude::*;
 use protocol::history::{
-    difficulty_label, map_label, victory_label, MatchId, Outcome, PlayerResult, SingleReport,
-    SINGLE_PATH,
+    difficulty_label, map_label, opening_label, victory_label, MatchId, Outcome, PlayerResult,
+    SingleReport, SINGLE_PATH,
 };
 use serde::{Deserialize, Serialize};
 use shared::figures::{figures, Timeline, TimelineBuilder};
@@ -140,6 +140,11 @@ impl MatchRecord {
         self.entry = keyed.then_some(id);
     }
 
+    /// Whether the developer console changed something in this match.
+    pub fn console_used(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.console)
+    }
+
     /// What a save of the match keeps.
     pub fn saved(&self) -> SavedRecord {
         let Some(live) = &self.live else {
@@ -247,6 +252,7 @@ pub fn report_of(
         map: map_label(setup.map).to_owned(),
         victory: victory_label(setup.victory).to_owned(),
         difficulty: difficulty_label(setup.difficulty).to_owned(),
+        opening: opening_label(setup.opening).to_owned(),
         requirements: setup.requirements,
         goals: setup.goals,
         decided: decided(snapshot),
@@ -708,6 +714,10 @@ mod tests {
         assert_eq!(report.validate(), Ok(()));
         assert!(report.decided);
         assert_eq!(report.seconds, 600);
+        assert_eq!(
+            report.opening,
+            opening_label(SkirmishSetup::default().opening)
+        );
         let (me, rival) = (&report.players[0], &report.players[1]);
         assert!(me.you && me.human);
         assert_eq!(me.name, "Ada");
